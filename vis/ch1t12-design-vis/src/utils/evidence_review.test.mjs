@@ -17,9 +17,18 @@ test("supported result keeps each verbatim excerpt separate", () => {
     verdict: "supported",
     concise_quotations: ["甲", "乙"],
     reason: "两段共同支持。",
+    suggestion: "无需修改。",
+    checks: {
+      event_type: { verdict: "supported", concise_quotations: ["置"], reason: "事件类型明确。", suggestion: "无需修改。" },
+      time_type: { verdict: "supported", concise_quotations: ["年"], reason: "时间明确。", suggestion: "无需修改。" },
+      lifecycle_effect: { verdict: "supported", concise_quotations: ["置"], reason: "存续明确。", suggestion: "无需修改。" },
+    },
   });
   assert.deepEqual(sections.map((item) => item.label), [
-    "核验结论：", "支持片段：", "支持片段：", "判断理由：",
+    "核验结论：", "支持片段：", "支持片段：", "事件判断理由：", "事件修改建议：",
+    "事件类型核验：", "事件类型相关片段：", "事件类型判断理由：", "事件类型修改建议：",
+    "时间类型核验：", "时间类型相关片段：", "时间类型判断理由：", "时间类型修改建议：",
+    "存废影响核验：", "存废影响相关片段：", "存废影响判断理由：", "存废影响修改建议：",
   ]);
   assert.equal(sections[0].reviewTone, "green");
   assert.equal(sections[1].reviewTone, "green");
@@ -29,43 +38,48 @@ test("all related verdicts highlight only exact excerpts inside the original quo
   const result = {
     verdict: "supported",
     concise_quotations: ["甲司改隶乙司", "不在原文", "甲司改隶乙司"],
+    checks: {
+      event_type: { verdict: "supported", concise_quotations: ["改隶"] },
+      time_type: { verdict: "supported", concise_quotations: ["某年"] },
+      lifecycle_effect: { verdict: "supported", concise_quotations: ["改隶"] },
+    },
   };
   assert.deepEqual(
     evidenceReviewQuotationHighlights(result, "某年，甲司改隶乙司。"),
-    ["甲司改隶乙司"],
+    ["甲司改隶乙司", "改隶", "某年"],
   );
   assert.deepEqual(
     evidenceReviewQuotationHighlights({ ...result, verdict: "not_supported" }, "某年，甲司改隶乙司。"),
-    ["甲司改隶乙司"],
+    ["甲司改隶乙司", "改隶", "某年"],
   );
   assert.deepEqual(
     evidenceReviewQuotationHighlights({ ...result, verdict: "contradicted" }, "某年，甲司改隶乙司。"),
-    ["甲司改隶乙司"],
+    ["甲司改隶乙司", "改隶", "某年"],
   );
   assert.deepEqual(
     evidenceReviewQuotationHighlights({ ...result, verdict: "irrelevant" }, "某年，甲司改隶乙司。"),
-    [],
+    ["改隶", "某年"],
   );
 });
 
 test("evidence verdicts expose distinct severity and excerpt labels", () => {
   const insufficient = evidenceReviewSections({
-    verdict: "not_supported", concise_quotations: ["只记甲司"], reason: "缺少改隶对象。",
+    verdict: "not_supported", concise_quotations: ["只记甲司"], reason: "缺少改隶对象。", suggestion: "改为一般记载。",
   });
   assert.equal(insufficient[0].reviewTone, "amber");
   assert.equal(insufficient[1].label, "相关片段：");
 
   const contradicted = evidenceReviewSections({
-    verdict: "contradicted", concise_quotations: ["仍隶甲司"], reason: "与改隶乙司冲突。",
+    verdict: "contradicted", concise_quotations: ["仍隶甲司"], reason: "与改隶乙司冲突。", suggestion: "改为隶属变化。",
   });
   assert.equal(contradicted[0].reviewTone, "red");
   assert.equal(contradicted[1].label, "冲突片段：");
 
   const irrelevant = evidenceReviewSections({
-    verdict: "irrelevant", concise_quotations: [], reason: "没有相关内容。",
+    verdict: "irrelevant", concise_quotations: [], reason: "没有相关内容。", suggestion: "人工复核。",
   });
   assert.equal(irrelevant[0].reviewTone, "critical");
-  assert.equal(irrelevant.length, 2);
+  assert.equal(irrelevant.length, 3);
 });
 
 test("runtime error is neutral rather than red evidence verdict", () => {
@@ -81,6 +95,12 @@ test("persistent review lookup restores a result without invoking model generati
       verdict: "supported",
       concise_quotations: ["甲司改隶乙司"],
       reason: "支持。",
+      suggestion: "无需修改。",
+      checks: {
+        event_type: { verdict: "supported", concise_quotations: ["改隶"], reason: "类型明确。", suggestion: "无需修改。" },
+        time_type: { verdict: "supported", concise_quotations: ["某年"], reason: "明确。", suggestion: "无需修改。" },
+        lifecycle_effect: { verdict: "supported", concise_quotations: ["改隶"], reason: "变化。", suggestion: "无需修改。" },
+      },
       timepoint_id: 2,
       citation_row_id: 3,
       cached: true,

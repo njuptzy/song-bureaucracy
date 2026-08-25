@@ -15,9 +15,15 @@ export function evidenceReviewKey(timepointId, citationRowId, evidenceText = "")
 }
 
 export function evidenceReviewQuotationHighlights(result, quotation = "") {
-  if (!EVIDENCE_VERDICT_META[result?.verdict] || result.verdict === "irrelevant") return [];
+  if (!result) return [];
   const source = String(quotation || "");
-  return [...new Set(result.concise_quotations || [])]
+  const spans = [
+    ...(result.verdict === "irrelevant" ? [] : result.concise_quotations || []),
+    ...Object.values(result.checks || {}).flatMap((check) => (
+      check?.verdict === "irrelevant" ? [] : check?.concise_quotations || []
+    )),
+  ];
+  return [...new Set(spans)]
     .map((span) => String(span || "").trim())
     .filter((span) => span && source.includes(span));
 }
@@ -43,7 +49,40 @@ export function evidenceReviewSections(result) {
   for (const quotation of result.concise_quotations || []) {
     sections.push({ label: meta.excerptLabel, value: quotation, reviewTone: meta.marker });
   }
-  sections.push({ label: "判断理由：", value: result.reason });
+  sections.push({ label: "事件判断理由：", value: result.reason });
+  if (result.suggestion) {
+    sections.push({ label: "事件修改建议：", value: result.suggestion, reviewTone: meta.marker });
+  }
+  const checkLabels = {
+    event_type: "事件类型",
+    time_type: "时间类型",
+    lifecycle_effect: "存废影响",
+  };
+  for (const [key, check] of Object.entries(result.checks || {})) {
+    const checkMeta = EVIDENCE_VERDICT_META[check?.verdict];
+    if (!checkMeta) continue;
+    sections.push({
+      label: `${checkLabels[key] || key}核验：`,
+      value: `${checkMeta.symbol} ${checkMeta.label}`,
+      reviewTone: checkMeta.marker,
+    });
+    for (const quotation of check.concise_quotations || []) {
+      sections.push({
+        label: `${checkLabels[key] || key}相关片段：`,
+        value: quotation,
+        reviewTone: checkMeta.marker,
+      });
+    }
+    sections.push({
+      label: `${checkLabels[key] || key}判断理由：`,
+      value: check.reason,
+    });
+    sections.push({
+      label: `${checkLabels[key] || key}修改建议：`,
+      value: check.suggestion,
+      reviewTone: checkMeta.marker,
+    });
+  }
   return sections;
 }
 

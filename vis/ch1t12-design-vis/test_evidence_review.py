@@ -23,10 +23,13 @@ class EvidenceReviewTest(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         conn.executescript("""
         CREATE TABLE Entities(id INTEGER PRIMARY KEY, title TEXT);
-        CREATE TABLE Timepoints(id INTEGER PRIMARY KEY, entity_id INTEGER, time TEXT, event TEXT);
+        CREATE TABLE Timepoints(
+            id INTEGER PRIMARY KEY, entity_id INTEGER, time TEXT, event TEXT,
+            event_type TEXT, time_type TEXT, lifecycle_effect TEXT
+        );
         CREATE TABLE Citations(id INTEGER PRIMARY KEY, target_table TEXT, target_id INTEGER, citation TEXT, quotation TEXT);
         INSERT INTO Entities VALUES(1, '秘书省');
-        INSERT INTO Timepoints VALUES(2, 1, '南宋建炎元年五月', '于省内复建史馆');
+        INSERT INTO Timepoints VALUES(2, 1, '南宋建炎元年五月', '于省内复建史馆', 'restore', 'exact', 'preserve');
         INSERT INTO Citations VALUES(3, 'Timepoints', 2, '第161页史馆条', '至南宋建炎元年五月，于秘书省复建史馆。');
         INSERT INTO Citations VALUES(4, 'Timepoints', 99, '错误归属', '无关文字');
         """)
@@ -50,15 +53,38 @@ class EvidenceReviewTest(unittest.TestCase):
             "verdict": "supported",
             "concise_quotations": ["南宋建炎元年五月，于秘书省复建史馆"],
             "reason": "时间、地点和行为相符。",
+            "suggestion": "无需修改。",
+            "checks": {
+                "event_type": {"verdict": "supported", "concise_quotations": ["复建史馆"], "reason": "复建支持恢复类型。", "suggestion": "无需修改。"},
+                "time_type": {"verdict": "supported", "concise_quotations": ["建炎元年五月"], "reason": "引文有明确年月。", "suggestion": "无需修改。"},
+                "lifecycle_effect": {"verdict": "supported", "concise_quotations": ["复建史馆"], "reason": "复建表示恢复。", "suggestion": "无需修改。"},
+            },
         }, "至南宋建炎元年五月，于秘书省复建史馆。")
         self.assertEqual(result["verdict"], "supported")
+
+    def test_maps_only_punctuation_variants_back_to_verbatim_source(self):
+        result = validate_model_result({
+            "verdict": "supported",
+            "concise_quotations": ["南宋沿置，仅建炎三年至绍兴十年间省太常寺主簿不置"],
+            "reason": "引文明示该事件。",
+            "suggestion": "无需修改。",
+            "checks": {
+                "event_type": {"verdict": "supported", "concise_quotations": ["主簿不置"], "reason": "类型明确。", "suggestion": "无需修改。"},
+                "time_type": {"verdict": "supported", "concise_quotations": ["建炎三年至绍兴十年间"], "reason": "区间明确。", "suggestion": "无需修改。"},
+                "lifecycle_effect": {"verdict": "supported", "concise_quotations": ["南宋沿置"], "reason": "主体仍存续。", "suggestion": "无需修改。"},
+            },
+        }, "南宋沿置,仅建炎三年至绍兴十年间省太常寺主簿不置。")
+        self.assertEqual(
+            result["concise_quotations"],
+            ["南宋沿置,仅建炎三年至绍兴十年间省太常寺主簿不置"],
+        )
 
     def test_rejects_paraphrase_and_extra_fields(self):
         for value in ({
             "verdict": "supported", "concise_quotations": ["建炎元年在秘书省重建史馆"],
-            "reason": "支持。",
+            "reason": "支持。", "suggestion": "无需修改。", "checks": {},
         }, {
-            "verdict": "not_supported", "concise_quotations": [], "reason": "不支持。", "marker": "red",
+            "verdict": "not_supported", "concise_quotations": [], "reason": "不支持。", "suggestion": "复核。", "checks": {}, "marker": "red",
         }):
             with self.assertRaises(EvidenceReviewError):
                 validate_model_result(value, "至南宋建炎元年五月，于秘书省复建史馆。")
@@ -69,23 +95,37 @@ class EvidenceReviewTest(unittest.TestCase):
                 "verdict": verdict,
                 "concise_quotations": ["只记秘书省"],
                 "reason": "文字相关，但不足以支持目标事件。",
+                "suggestion": "改为一般记载。",
+                "checks": {
+                    "event_type": {"verdict": "not_supported", "concise_quotations": ["只记秘书省"], "reason": "类型依据不足。", "suggestion": "改为record。"},
+                    "time_type": {"verdict": "supported", "concise_quotations": ["只记秘书省"], "reason": "有相关记载。", "suggestion": "无需修改。"},
+                    "lifecycle_effect": {"verdict": "supported", "concise_quotations": ["只记秘书省"], "reason": "有相关记载。", "suggestion": "无需修改。"},
+                },
             }, "原文只记秘书省，未记复建史馆。")
             self.assertEqual(result["concise_quotations"], ["只记秘书省"])
             with self.assertRaises(EvidenceReviewError):
                 validate_model_result({
                     "verdict": verdict,
                     "concise_quotations": [],
-                    "reason": "缺少判断片段。",
+                    "reason": "缺少判断片段。", "suggestion": "复核。", "checks": {},
                 }, "原文只记秘书省，未记复建史馆。")
 
     def test_irrelevant_is_the_only_verdict_without_excerpt(self):
         result = validate_model_result({
-            "verdict": "irrelevant", "concise_quotations": [], "reason": "原文与目标事件无关。",
+            "verdict": "irrelevant", "concise_quotations": [], "reason": "原文与目标事件无关。", "suggestion": "人工复核。", "checks": {
+                "event_type": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无事件内容。", "suggestion": "人工复核。"},
+                "time_type": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无时间内容。", "suggestion": "人工复核。"},
+                "lifecycle_effect": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无存废内容。", "suggestion": "人工复核。"},
+            },
         }, "无关文字")
         self.assertEqual(result["verdict"], "irrelevant")
         with self.assertRaises(EvidenceReviewError):
             validate_model_result({
-                "verdict": "irrelevant", "concise_quotations": ["无关文字"], "reason": "无关。",
+                "verdict": "irrelevant", "concise_quotations": ["无关文字"], "reason": "无关。", "suggestion": "人工复核。", "checks": {
+                    "event_type": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无。", "suggestion": "复核。"},
+                    "time_type": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无。", "suggestion": "复核。"},
+                    "lifecycle_effect": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无。", "suggestion": "复核。"},
+                },
             }, "无关文字")
 
     def test_deepseek_official_defaults_and_key_file(self):
@@ -104,6 +144,12 @@ class EvidenceReviewTest(unittest.TestCase):
             "verdict": "supported",
             "concise_quotations": ["南宋建炎元年五月，于秘书省复建史馆"],
             "reason": "引文明示目标事件。",
+            "suggestion": "无需修改。",
+            "checks": {
+                "event_type": {"verdict": "supported", "concise_quotations": ["复建史馆"], "reason": "恢复。", "suggestion": "无需修改。"},
+                "time_type": {"verdict": "supported", "concise_quotations": ["建炎元年五月"], "reason": "明确。", "suggestion": "无需修改。"},
+                "lifecycle_effect": {"verdict": "supported", "concise_quotations": ["复建史馆"], "reason": "恢复。", "suggestion": "无需修改。"},
+            },
         }
         with (
             patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test-key"}, clear=True),
@@ -120,6 +166,12 @@ class EvidenceReviewTest(unittest.TestCase):
             "verdict": "supported",
             "concise_quotations": ["南宋建炎元年五月，于秘书省复建史馆"],
             "reason": "引文明示目标事件。",
+            "suggestion": "无需修改。",
+            "checks": {
+                "event_type": {"verdict": "supported", "concise_quotations": ["复建史馆"], "reason": "恢复。", "suggestion": "无需修改。"},
+                "time_type": {"verdict": "supported", "concise_quotations": ["建炎元年五月"], "reason": "明确。", "suggestion": "无需修改。"},
+                "lifecycle_effect": {"verdict": "supported", "concise_quotations": ["复建史馆"], "reason": "恢复。", "suggestion": "无需修改。"},
+            },
         }
         first_service = EvidenceReviewService(self.path, cache_db_path=self.cache_path)
         with (
