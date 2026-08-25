@@ -29,6 +29,15 @@ export function evolutionEventIconSize(iconType, selected = false) {
   return 4.2 + emphasis;
 }
 
+export function evolutionRangeMarkGeometry(y) {
+  return {
+    bracketY: y - 19,
+    tickEndY: y - 12,
+    linkStartY: y - 8.8,
+    linkEndY: y - 10.5,
+  };
+}
+
 export function compositeBandMarkerType(event) {
   return event?.iconType === "affiliation_change" ? "affiliation_change" : "record";
 }
@@ -2396,8 +2405,10 @@ function renderEventMark(parent, event, selected, dimmed, handlers) {
   if (event.timeType === "range" && event.yearStart != null && event.yearEnd != null) {
     const startX = event.rangeStartX ?? event.baseX;
     const endX = event.rangeEndX ?? event.baseX;
+    const rangeGeometry = evolutionRangeMarkGeometry(y);
     group.appendChild(svgElement("path", {
-      d: `M${startX} ${y - 17}V${y - 26}H${endX}V${y - 17}`,
+      d: `M${startX} ${rangeGeometry.tickEndY}V${rangeGeometry.bracketY}`
+        + `H${endX}V${rangeGeometry.tickEndY}`,
       fill: "none", stroke: COLORS.olive, "stroke-width": 0.8,
     }));
     // The mark describes the complete period, so its leader points to the
@@ -2405,7 +2416,8 @@ function renderEventMark(parent, event, selected, dimmed, handlers) {
     const middleX = (startX + endX) / 2;
     group.appendChild(svgElement("line", {
       class: "evolution-event-range-link",
-      x1: x, y1: y - 8.8, x2: middleX, y2: y - 15.5,
+      x1: x, y1: rangeGeometry.linkStartY,
+      x2: middleX, y2: rangeGeometry.linkEndY,
       stroke: COLORS.olive, "stroke-width": 0.65, "stroke-opacity": 0.85,
       "pointer-events": "none",
     }));

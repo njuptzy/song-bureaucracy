@@ -5,6 +5,7 @@ import {
   compositeBandYearGuides,
   EVOLUTION_SELECTOR_SLOT_STEP,
   evolutionEventIconSize,
+  evolutionRangeMarkGeometry,
   evolutionEndpointClearance,
   evolutionIdentityGlyphMetrics,
   evolutionLaneIdentityLayout,
@@ -24,6 +25,19 @@ import {
   layoutCompositeMainLaneEvents,
   compositeSectionLayout,
 } from "../renderers/evolution_renderer.js";
+
+it("明确年份区间贴近对应事件点且保持上下分离", () => {
+  const geometry = evolutionRangeMarkGeometry(100);
+
+  assert.deepEqual(geometry, {
+    bracketY: 81,
+    tickEndY: 88,
+    linkStartY: 91.2,
+    linkEndY: 89.5,
+  });
+  assert.ok(geometry.linkStartY - geometry.linkEndY < 2);
+  assert.ok(geometry.tickEndY < geometry.linkEndY);
+});
 
 it("机构信息带使用菱形区分改隶事件", () => {
   assert.equal(compositeBandMarkerType({ iconType: "affiliation_change" }), "affiliation_change");
