@@ -28,6 +28,14 @@ export function evidenceReviewQuotationHighlights(result, quotation = "") {
     .filter((span) => span && source.includes(span));
 }
 
+export function evidenceReviewDictionaryHighlights(result, dictionaryOriginal = "") {
+  if (!result) return [];
+  const source = String(dictionaryOriginal || "");
+  return [...new Set(result.dictionary_quotations || [])]
+    .map((span) => String(span || "").trim())
+    .filter((span) => span && source.includes(span));
+}
+
 export function evidenceReviewSections(result) {
   if (!result) return [];
   if (result.status === "loading") {

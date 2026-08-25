@@ -98,6 +98,7 @@ import {
 } from "../utils/evidence_highlight";
 import { relationOriginalSections } from "../utils/relation_detail_sections";
 import {
+  evidenceReviewDictionaryHighlights,
   evidenceReviewKey,
   evidenceReviewQuotationHighlights,
   evidenceReviewSections,
@@ -4703,7 +4704,7 @@ function evolutionDetailPayload(svg) {
       void hydrateEvidenceReview(event.id, citation, key);
     });
     const dictionaryReviewHighlights = citationRows.flatMap((citation) => (
-      evidenceReviewQuotationHighlights(reviewStateForCitation(citation), dictionaryOriginal)
+      evidenceReviewDictionaryHighlights(reviewStateForCitation(citation), dictionaryOriginal)
     ));
     const comparison = evolutionSelectionComparison(selected, evolutionEntryYear());
     const related = (model?.relations || []).filter((relation) => (

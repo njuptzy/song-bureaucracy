@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  evidenceReviewDictionaryHighlights,
   evidenceReviewKey,
   evidenceReviewQuotationHighlights,
   evidenceReviewSections,
@@ -59,6 +60,19 @@ test("all related verdicts highlight only exact excerpts inside the original quo
   assert.deepEqual(
     evidenceReviewQuotationHighlights({ ...result, verdict: "irrelevant" }, "某年，甲司改隶乙司。"),
     ["改隶", "某年"],
+  );
+});
+
+test("dictionary highlights use model-selected semantic matches from dictionary original", () => {
+  const original = "职源与沿革：南宋继续设置太常寺，但建炎三年至绍兴十年间不设主簿。";
+  const result = {
+    verdict: "supported",
+    concise_quotations: ["南宋沿置，仅建炎三年至绍兴十年间省太常寺主簿不置"],
+    dictionary_quotations: ["南宋继续设置太常寺，但建炎三年至绍兴十年间不设主簿", "不存在的片段"],
+  };
+  assert.deepEqual(
+    evidenceReviewDictionaryHighlights(result, original),
+    ["南宋继续设置太常寺，但建炎三年至绍兴十年间不设主簿"],
   );
 });
 

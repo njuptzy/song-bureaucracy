@@ -86,6 +86,8 @@ def get_evidence_review_service() -> EvidenceReviewService:
     if _evidence_review_service is None:
         _evidence_review_service = EvidenceReviewService(
             ENTRIES_DB,
+            dictionary_db_path=DICT_DB,
+            dictionary_table=DICT_TABLE,
             cache_db_path=EVIDENCE_REVIEWS_DB,
         )
     return _evidence_review_service
@@ -1965,6 +1967,8 @@ def main():
     _revision_store = RevisionStore(ENTRIES_DB, _normalized_time_payload, revisions_db)
     _evidence_review_service = EvidenceReviewService(
         ENTRIES_DB,
+        dictionary_db_path=DICT_DB,
+        dictionary_table=DICT_TABLE,
         cache_db_path=EVIDENCE_REVIEWS_DB,
     )
     server = BoundedThreadingHTTPServer((args.host, args.port), Handler)
