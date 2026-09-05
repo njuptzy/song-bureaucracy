@@ -7,7 +7,10 @@ import {
 import {
   evolutionSelectionComparison,
 } from "../utils/evolution_context.js";
-import { visibleCompositeNodes } from "../utils/composite_evolution_model.js";
+import {
+  visibleCompositeNodes,
+  visibleEvolutionObjects,
+} from "../utils/composite_evolution_model.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
@@ -563,6 +566,7 @@ function renderCompositeScope(parent, options) {
   const indentStep = 16;
   const expandedIds = options.compositeExpandedEntityIds || [];
   const nodes = visibleCompositeNodes(model, expandedIds);
+  const objectGroups = visibleEvolutionObjects(model, expandedIds);
   let scroll = compositeTreeScrollMetrics(
     nodes.length,
     rowHeight,
@@ -582,7 +586,7 @@ function renderCompositeScope(parent, options) {
     class: "evolution-composite-path",
   });
   const treeTotal = model.treeNodes?.length ?? model.nodes.length;
-  appendText(group, `机构树${nodes.length}/${treeTotal} · ${model.changes.length}项变化`, {
+  appendText(group, `下属机构${nodes.length}/${treeTotal} · ${model.changes.length}项变化`, {
     x: right,
     y: top,
     class: "evolution-composite-summary",
@@ -595,6 +599,12 @@ function renderCompositeScope(parent, options) {
     x,
     y: top + 42,
     class: "evolution-composite-categories",
+  });
+  appendText(group, `编制 ${objectGroups.staff.length}项  ·  职责 ${objectGroups.responsibility.length}项`, {
+    x: right,
+    y: top + 58,
+    class: "evolution-composite-summary",
+    "text-anchor": "end",
   });
   group.appendChild(svgElement("line", {
     x1: x,
@@ -1282,8 +1292,9 @@ function renderEvolutionLegend(parent, layout) {
 }
 
 const COMPOSITE_BAND_META = Object.freeze({
-  institution: { label: "机构结构演变", color: COLORS.line },
+  subordinate: { label: "下属机构演变", color: COLORS.line },
   staff: { label: "官员 / 吏员 / 编制", color: COLORS.selected },
+  responsibility: { label: "职责变化", color: COLORS.olive },
 });
 
 function compositeEventVisible(event, visibleIds) {

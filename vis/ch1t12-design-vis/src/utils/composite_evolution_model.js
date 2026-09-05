@@ -262,8 +262,10 @@ function sortChanges(changes) {
 
 function eventBand(category) {
   if (category === "staff") return "staff";
-  if (category === "duty") return "duty";
-  return "institution";
+  if (category === "duty") return "responsibility";
+  if (category === "structure") return "subordinate";
+  // 名称变化属于研究机构自身主线；主线由渲染器单独绘制。
+  return "main";
 }
 
 function endpointPayload(entityMap, id, fallback = {}) {
@@ -283,13 +285,14 @@ function buildBandEvents(changes, model) {
     const subjectId = change.entityId ?? sourceEndpoints[0]?.entityId ?? targetEndpoints[0]?.entityId ?? null;
     const transitionTitle = `${sourceEndpoints.map((endpoint) => endpoint.title).join("、") || "来源未定"}`
       + ` → ${targetEndpoints.map((endpoint) => endpoint.title).join("、") || "去向未定"}`;
-    const structuredInstitutionChange = band === "institution"
+    const structuredInstitutionChange = change.category === "structure"
       && (sourceEndpoints.length || targetEndpoints.length);
     const relationType = change.relationType || change.categoryLabel || "前后演变";
     const unclassifiedEvolution = /未分类/.test(relationType);
     return {
       id: change.id,
       band,
+      laneType: band,
       category: change.category,
       subtype: change.relationType || change.eventType || change.category,
       subject: endpointPayload(model.entityMap, subjectId, { type: band === "staff" ? "官职" : "机构" }),
@@ -339,6 +342,7 @@ function buildBandEvents(changes, model) {
       events.push({
         id,
         band: "staff",
+        laneType: "staff",
         category: "staff",
         subtype: "编制隶属",
         subject: endpointPayload(model.entityMap, edge.official, { type: "官职" }),
@@ -460,6 +464,12 @@ export function buildCompositeEvolutionModel(data, focusEntityId, options = {}) 
       childIds: [],
       changeIds: [],
       expanded: id === focusId,
+      laneType: isOfficial ? "staff" : (id === focusId ? "main" : "subordinate"),
+      parentEntityId: parentId,
+      parentRelationType: isOfficial ? "编制隶属" : (parentId == null ? null : "上下级机构"),
+      displayTitle: entity.title || "",
+      timepoints: timepoints.get(id) || [],
+      relations: [],
     });
   }
   for (const node of nodesById.values()) {
@@ -651,6 +661,20 @@ export function buildCompositeEvolutionModel(data, focusEntityId, options = {}) 
     });
   }
 
+  // 为对象树提供稳定的关系索引；官职只通过编制隶属连接到机构，
+  // 不写入机构 childIds，避免在树中伪装成机构下级。
+  for (const change of changes) {
+    const ids = new Set([
+      change.entityId,
+      ...(change.sourceIds || []),
+      ...(change.targetIds || []),
+    ].filter((id) => id != null));
+    ids.forEach((id) => nodesById.get(id)?.relations.push(change.id));
+  }
+  nodesById.forEach((node) => {
+    node.relations = [...new Set(node.relations)];
+  });
+
   sortChanges(changes);
   const root = nodesById.get(focusId);
   const hierarchyPath = [];
@@ -689,9 +713,27 @@ export function buildCompositeEvolutionModel(data, focusEntityId, options = {}) 
   model.categories = categories;
   model.bandEvents = buildBandEvents(changes, model);
   model.bands = {
-    institution: model.bandEvents.filter((event) => event.band === "institution"),
+    main: model.bandEvents.filter((event) => event.band === "main"),
+    subordinate: model.bandEvents.filter((event) => event.band === "subordinate"),
     staff: model.bandEvents.filter((event) => event.band === "staff"),
-    duty: model.bandEvents.filter((event) => event.band === "duty"),
+    responsibility: model.bandEvents.filter((event) => event.band === "responsibility"),
+    // 兼容旧状态和旧调用方；新渲染不再把它作为“机构主线”。
+    institution: model.bandEvents
+      .filter((event) => event.band === "subordinate")
+      .map((event) => ({ ...event, band: "institution", laneType: "subordinate" })),
+    duty: model.bandEvents
+      .filter((event) => event.band === "responsibility")
+      .map((event) => ({ ...event, band: "duty", laneType: "responsibility" })),
+  };
+  // 面向渲染器的稳定对象树：机构节点按上下级关系递归，官职节点只
+  // 挂在编制分组中，职责作为独立的变化分组而不是伪造实体节点。
+  model.objectTree = {
+    root: model.root,
+    children: model.root
+      ? (model.root.childIds || []).map((id) => nodesById.get(id)).filter(Boolean)
+      : [],
+    staff: model.officialsByInstitution?.get(focusId) || [],
+    responsibility: model.bandEvents.filter((event) => event.band === "responsibility"),
   };
   return model;
 }
@@ -708,6 +750,32 @@ export function visibleCompositeNodes(model, expandedIds = []) {
   };
   visit(model.root, true);
   return visible;
+}
+
+/** 返回左侧对象树的可见机构、编制官职和职责分组，保持泳道语义。 */
+export function visibleEvolutionObjects(model, expandedIds = []) {
+  const institutions = visibleCompositeNodes(model, expandedIds).map((node) => ({
+    ...node,
+    laneType: node.laneType || (node.id === model.focusEntityId ? "main" : "subordinate"),
+  }));
+  const visibleIds = new Set(institutions.map((node) => node.id));
+  const staff = institutions.flatMap((institution) => (
+    (model.officialsByInstitution?.get(institution.id) || []).map((official) => ({
+      ...official,
+      parentEntityId: institution.id,
+      parentRelationType: "编制隶属",
+      laneType: "staff",
+      hierarchyDepth: (institution.depth || 0) + 1,
+    }))
+  ));
+  return {
+    institutions,
+    staff,
+    responsibility: (model?.bandEvents || [])
+      .filter((event) => event.band === "responsibility")
+      .filter((event) => [event.subject?.entityId, ...(event.sourceEndpoints || []).map((item) => item.entityId), ...(event.targetEndpoints || []).map((item) => item.entityId)]
+        .some((id) => visibleIds.has(id))),
+  };
 }
 
 export { CHANGE_CATEGORIES, classifyCompositeChange };
