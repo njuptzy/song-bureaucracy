@@ -574,7 +574,7 @@ function renderCompositeScope(parent, options) {
     options.compositeScrollOffset,
   );
 
-  appendText(group, "综合对象", {
+  appendText(group, "对象树 · 当前研究范围", {
     x,
     y: top,
     class: "evolution-composite-heading",
@@ -1744,7 +1744,8 @@ function renderCompositeBands(parent, layout, options) {
     const bandTop = startY + bandIndex * bandHeight;
     const bandGroup = svgElement("g", { class: `evolution-composite-band evolution-composite-band-${band}` });
     const bandToggle = svgElement("g", { class: "evolution-composite-band-toggle" });
-    appendText(bandToggle, meta.label, {
+    const laneNumber = band === "subordinate" ? "②" : band === "staff" ? "③" : "④";
+    appendText(bandToggle, `${laneNumber} ${meta.label}`, {
       x: labelX,
       y: bandTop + 18,
       class: "evolution-composite-band-label",
@@ -2143,7 +2144,7 @@ function renderCompositeMainLane(parent, layout, options) {
     : String(selectionFocus.mainTimepointId);
   const group = svgElement("g", { class: "evolution-composite-main-lane" });
 
-  appendText(group, "机构演变主线", {
+  appendText(group, "① 当前机构 · 机构演变主线", {
     x: labelX,
     y: sections.mainTop + 18,
     class: "evolution-composite-main-heading",
