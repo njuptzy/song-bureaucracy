@@ -300,6 +300,25 @@ let reduceMotionQuery = null;
 const expandedChangeEvidenceKeys = new Set();
 const transitionTrackItemKeyCache = new WeakMap();
 
+// 服务器接口仍兼容旧的 institution/duty 键；进入新综合时间线前统一
+// 映射为下属机构/职责泳道，避免异步返回后把新泳道重新覆盖成旧结构。
+function normalizeCompositeBands(bands) {
+  if (!bands || typeof bands !== "object") return bands;
+  const subordinate = bands.subordinate || bands.institution || [];
+  const responsibility = bands.responsibility || bands.duty || [];
+  const remap = (items, lane) => (items || []).map((event) => ({
+    ...event,
+    band: lane,
+    laneType: lane,
+  }));
+  return {
+    main: remap(bands.main, "main"),
+    subordinate: remap(subordinate, "subordinate"),
+    staff: remap(bands.staff, "staff"),
+    responsibility: remap(responsibility, "responsibility"),
+  };
+}
+
 function requestCompositeEvents(focusEntityId, year) {
   if (focusEntityId == null) return;
   const normalizedYear = Number.isFinite(Number(year)) ? Math.round(Number(year)) : "all";
@@ -324,7 +343,8 @@ function requestCompositeEvents(focusEntityId, year) {
       if (!result) return null;
       compositeEventCache.set(key, result);
       if (compositeEvolutionModelCacheKey === key && compositeEvolutionModelCache) {
-        compositeEvolutionModelCache.bands = result.bands || compositeEvolutionModelCache.bands;
+        compositeEvolutionModelCache.bands = normalizeCompositeBands(result.bands)
+          || compositeEvolutionModelCache.bands;
         compositeEvolutionModelCache.bandEvents = Object.values(compositeEvolutionModelCache.bands)
           .flat();
         // 新焦点的异步事件到达时必须直接可见。此前整带误触会留下
@@ -3700,7 +3720,7 @@ function renderDynamicEvolution(svg) {
       : new Set([compositeFocusId, ...restoredExpanded]);
     compositeScopeScrollOffset.value = 0;
     compositeStaffScrollOffset.value = 0;
-    compositeExpandedBands.value = new Set(["institution", "staff"]);
+    compositeExpandedBands.value = new Set(["subordinate", "staff", "responsibility"]);
     compositeBandScrollOffsets.value = { subordinate: 0, staff: 0, responsibility: 0 };
     compositeSelectedEvent.value = null;
   }
@@ -3713,8 +3733,8 @@ function renderDynamicEvolution(svg) {
     && compositeApiResult?.error !== true;
   const compositeEventsError = compositeApiResult?.error === true;
   if (compositeApiResult?.bands && compositeEvolutionModelCache) {
-    compositeEvolutionModelCache.bands = compositeApiResult.bands;
-    compositeEvolutionModelCache.bandEvents = Object.values(compositeApiResult.bands).flat();
+    compositeEvolutionModelCache.bands = normalizeCompositeBands(compositeApiResult.bands);
+    compositeEvolutionModelCache.bandEvents = Object.values(compositeEvolutionModelCache.bands).flat();
   }
   const windowedModel = windowEvolutionModel(evolutionModelCache, evolutionLanePage.value, 8);
   if (windowedModel.laneWindow.page !== evolutionLanePage.value) {
