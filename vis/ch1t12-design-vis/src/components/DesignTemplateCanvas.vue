@@ -2404,9 +2404,11 @@ function renderDynamicHierarchy(svg) {
     }
   }
 
+  // 模板节点使用 2px 居中描边，滚动范围须包含外侧 1px，避免端点裁掉半边框。
+  const nodeStrokeOutset = 1;
   const horizontalBounds = [...nodeLayout.values()].map((layout) => ({
-    left: layout.left ?? layout.x - (layout.width || 34) / 2,
-    right: layout.right ?? layout.x + (layout.width || 34) / 2,
+    left: (layout.left ?? layout.x - (layout.width || 34) / 2) - nodeStrokeOutset,
+    right: (layout.right ?? layout.x + (layout.width || 34) / 2) + nodeStrokeOutset,
   }));
   const contentLeft = d3.min(horizontalBounds, (bounds) => bounds.left) ?? area.left;
   const contentRight = d3.max(horizontalBounds, (bounds) => bounds.right) ?? area.right;
