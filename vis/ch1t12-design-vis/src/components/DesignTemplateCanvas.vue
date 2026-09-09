@@ -38,7 +38,7 @@ import {
   nextHierarchyLayerY,
   panFromScrollbarOffset,
   panScrollbarGeometry,
-  pushOverlappingRanges,
+  pushOverlappingBranches,
   relativeAffineMatrix,
   virtualBusRange,
   virtualBusY,
@@ -1528,14 +1528,20 @@ function openGroupChangeTrack(nodeData, event = null) {
   refreshTemplate();
 }
 
-function appendNodeChangeIndicator(nodeGroup, node, hitBounds) {
+function hierarchyChangeIndicatorGeometry(node) {
   // 类别根仅作导航，不显示组内变化圆圈。
-  if (node.data.isVirtual && !node.parent) return;
+  if (node.data.isVirtual && !node.parent) return null;
   const summary = nodeStructuralChangeSummary(node);
-  if (!summary || !summary.total || !hitBounds) return;
+  if (!summary?.total) return null;
   const items = nodeChangeIndicatorItems(summary);
-  if (!items.length) return;
-  const layout = nodeChangeIndicatorLayout(items);
+  return items.length ? { summary, layout: nodeChangeIndicatorLayout(items) } : null;
+}
+
+function appendNodeChangeIndicator(
+  nodeGroup, node, hitBounds, geometry = hierarchyChangeIndicatorGeometry(node),
+) {
+  if (!geometry || !hitBounds) return;
+  const { summary, layout } = geometry;
   const marker = svgElement("g", { class: "node-change-indicator" });
   const centerX = hitBounds.x + hitBounds.width / 2;
   marker.setAttribute(
@@ -2128,7 +2134,6 @@ function renderDynamicHierarchy(svg) {
       return Math.max(a.parent === b.parent ? 1 : 1.25, requiredDistance / 52);
     })(root);
   const hierarchyNodes = root.descendants();
-  const hierarchyLinks = root.links();
 
   // 制度组是稳定导航层，必须完整铺在中央区域；下方机构树单独按当前组定位。
   // 不能直接用整棵不对称树的坐标，否则展开某组时会把其他制度组推出画布。
@@ -2328,34 +2333,83 @@ function renderDynamicHierarchy(svg) {
     }];
   }));
 
+  // 碰撞与绘制共用折线路由，防止只避让节点，却把另一组的线压进空隙。
+  // 中央到各制度组的公共总线不属于单组占位；组内连线随整组一起移动。
+  const linksFromNode = (node) => {
+    if (!node.children?.length || node.data.isLayoutRoot) return [];
+    const source = nodeLayout.get(node);
+    const targets = node.children.map((child) => nodeLayout.get(child));
+    if (node.data.isVirtual) {
+      const busY = virtualBusY(
+        source.bottom, Math.min(...targets.map((target) => target.top)), node.depth,
+      );
+      const [left, right] = virtualBusRange(source.x, targets.map((target) => target.x));
+      return [
+        { points: [[source.x, source.bottom], [source.x, busY]] },
+        { points: [[left, busY], [right, busY]] },
+        ...targets.map((target) => ({ points: [[target.x, busY], [target.x, target.top]] })),
+      ];
+    }
+    return targets.map((target, index) => {
+      const middleY = (source.bottom + target.top) / 2;
+      return {
+        points: [
+          [source.x, source.bottom], [source.x, middleY],
+          [target.x, middleY], [target.x, target.top],
+        ],
+        endpoints: { sourceId: node.data.id, targetId: node.children[index].data.id },
+      };
+    });
+  };
+  const indicatorGeometryByNode = new Map(hierarchyNodes.map((node) => (
+    [node, hierarchyChangeIndicatorGeometry(node)]
+  )));
+
   // 虚拟节点开启时按制度组打包；关闭后则直接按真实根机构打包。
   // 两种模式都必须让整条分支一起平移，否则点击展开真实机构后，各根分支
-  // 只使用 D3 的节点中心间距，详情和后代的实际范围仍可能互相覆盖。
+  // 仍可能互相覆盖。占位按实际高度分段，不把最深层宽度扩成整高矩形。
   const packingBranchNodes = hierarchyPackingBranches(
     root.children,
     showVirtualNodes.value,
   );
   if (packingBranchNodes.length > 1) {
-    const branchRanges = packingBranchNodes
+    const branches = packingBranchNodes
       .map((branchNode) => {
         const branchNodes = branchNode.descendants();
-        const bounds = branchNodes
-          .map((node) => nodeLayout.get(node))
-          .filter(Boolean)
-          .map((layout) => ({
+        const bounds = [];
+        for (const node of branchNodes) {
+          const layout = nodeLayout.get(node);
+          bounds.push({
             left: layout.left ?? layout.x - (layout.width || 34) / 2,
             right: layout.right ?? layout.x + (layout.width || 34) / 2,
-          }));
-        if (!bounds.length) return null;
-        return {
-          id: branchNode.data.id,
-          left: Math.min(...bounds.map((bound) => bound.left)),
-          right: Math.max(...bounds.map((bound) => bound.right)),
-        };
-      })
-      .filter(Boolean);
-    const packedRanges = pushOverlappingRanges(branchRanges, 24);
-    const originalRangeById = new Map(branchRanges.map((range) => [range.id, range]));
+            top: layout.top,
+            bottom: layout.bottom,
+          });
+          const indicator = indicatorGeometryByNode.get(node)?.layout;
+          if (indicator) {
+            const top = node.data.isVirtual
+              ? layout.top
+              : layout.y + templatePolygonBounds.y - 196.11;
+            bounds.push({
+              left: layout.x - indicator.width / 2,
+              right: layout.x + indicator.width / 2,
+              top: top - indicator.height - 2,
+              bottom: top - 2,
+            });
+          }
+          for (const { points } of linksFromNode(node)) {
+            for (let index = 1; index < points.length; index += 1) {
+              const [a, b] = [points[index - 1], points[index]];
+              bounds.push({
+                left: Math.min(a[0], b[0]), right: Math.max(a[0], b[0]),
+                top: Math.min(a[1], b[1]), bottom: Math.max(a[1], b[1]),
+              });
+            }
+          }
+        }
+        return { id: branchNode.data.id, bounds };
+      });
+    const packedBranches = pushOverlappingBranches(branches, 24);
     const groupById = new Map(
       packingBranchNodes.map((node) => [node.data.id, node]),
     );
@@ -2365,11 +2419,9 @@ function renderDynamicHierarchy(svg) {
       if (layout.left != null) layout.left += delta;
       if (layout.right != null) layout.right += delta;
     };
-    for (const packedRange of packedRanges) {
-      const originalRange = originalRangeById.get(packedRange.id);
-      const group = groupById.get(packedRange.id);
-      if (!originalRange || !group) continue;
-      const delta = packedRange.left - originalRange.left;
+    for (const { id, offset: delta } of packedBranches) {
+      const group = groupById.get(id);
+      if (!group) continue;
       if (!delta) continue;
       group.descendants().forEach((node) => {
         shiftLayout(nodeLayout.get(node), delta);
@@ -2716,35 +2768,11 @@ function renderDynamicHierarchy(svg) {
     layer.appendChild(polyline);
   };
 
-  // 每个虚拟节点使用独立横向总线，虚拟分组不冒充数据库中的历史层级边。
-  const virtualParents = hierarchyNodes.filter((node) => (
-    node.data.isVirtual && !node.data.isLayoutRoot && node.children?.length
-  ));
-  for (const virtualParent of virtualParents) {
-    const source = nodeLayout.get(virtualParent);
-    const targets = virtualParent.children.map((child) => nodeLayout.get(child));
-    const targetTop = Math.min(...targets.map((target) => target.top));
-    const busY = virtualBusY(source.bottom, targetTop, virtualParent.depth);
-    const [busLeft, busRight] = virtualBusRange(
-      source.x,
-      targets.map((target) => target.x)
-    );
-    appendLink(`${source.x},${source.bottom} ${source.x},${busY}`);
-    appendLink(`${busLeft},${busY} ${busRight},${busY}`);
-    targets.forEach((target) => {
-      appendLink(`${target.x},${busY} ${target.x},${target.top}`);
-    });
-  }
-
-  // 更深层级严格从父节点外框底边连到子节点外框顶边。
-  for (const link of hierarchyLinks.filter((item) => !item.source.data.isVirtual)) {
-    const source = nodeLayout.get(link.source);
-    const target = nodeLayout.get(link.target);
-    const middleY = (source.bottom + target.top) / 2;
-    appendLink(
-      `${source.x},${source.bottom} ${source.x},${middleY} ${target.x},${middleY} ${target.x},${target.top}`,
-      { sourceId: link.source.data.id, targetId: link.target.data.id },
-    );
+  // 平移后重新计算同一套路由，节点与所有连线端点保持同步。
+  for (const node of hierarchyNodes) {
+    for (const { points, endpoints } of linksFromNode(node)) {
+      appendLink(points.map((point) => point.join(",")).join(" "), endpoints);
+    }
   }
 
   let expandedDetailNode = null;
@@ -2847,7 +2875,7 @@ function renderDynamicHierarchy(svg) {
         nodeGroup.appendChild(bar);
       }
     }
-    appendNodeChangeIndicator(nodeGroup, node, hitBounds);
+    appendNodeChangeIndicator(nodeGroup, node, hitBounds, indicatorGeometryByNode.get(node));
 
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     const interactionHint = node.data.childCount

@@ -146,6 +146,73 @@ export function pushOverlappingRanges(ranges, gap = 18) {
   });
 }
 
+// 以实际纵向占位比较分支：深层伸出的节点不占用另一分支空着的上层。
+// y 边界压缩后维护所有已放置分支的右轮廓，查询/写入为 O(log n)，
+// 不逐一比较两个分支的所有节点。闭区间也保留零高度连线的碰撞。
+export function pushOverlappingBranches(branches = [], gap = 18) {
+  const ordered = Array.isArray(branches) ? branches : [];
+  const boundsByBranch = ordered.map((branch) => (
+    (Array.isArray(branch?.bounds) ? branch.bounds : [])
+      .filter((bound) => bound && [bound.left, bound.right, bound.top, bound.bottom]
+        .every(Number.isFinite))
+      .map((bound) => ({
+        left: Math.min(bound.left, bound.right),
+        right: Math.max(bound.left, bound.right),
+        top: Math.min(bound.top, bound.bottom),
+        bottom: Math.max(bound.top, bound.bottom),
+      }))
+  ));
+  const yCoordinates = [...new Set(boundsByBranch.flatMap((bounds) => (
+    bounds.flatMap((bound) => [bound.top, bound.bottom])
+  )))].sort((a, b) => a - b);
+  const yIndex = new Map(yCoordinates.map((y, index) => [y, index]));
+  const treeSize = Math.max(1, yCoordinates.length * 4);
+  const rightContour = new Float64Array(treeSize).fill(-Infinity);
+  const wholeIntervalRight = new Float64Array(treeSize).fill(-Infinity);
+  const clearance = Number.isFinite(gap) ? Math.max(0, gap) : 18;
+
+  const queryRight = (from, to, node = 1, start = 0, end = yCoordinates.length - 1) => {
+    if (from <= start && end <= to) return rightContour[node];
+    const middle = Math.floor((start + end) / 2);
+    let right = wholeIntervalRight[node];
+    if (from <= middle) right = Math.max(right,
+      queryRight(from, to, node * 2, start, middle));
+    if (to > middle) right = Math.max(right,
+      queryRight(from, to, node * 2 + 1, middle + 1, end));
+    return right;
+  };
+  const includeRight = (from, to, right, node = 1, start = 0, end = yCoordinates.length - 1) => {
+    if (from <= start && end <= to) {
+      wholeIntervalRight[node] = Math.max(wholeIntervalRight[node], right);
+      rightContour[node] = Math.max(rightContour[node], right);
+      return;
+    }
+    const middle = Math.floor((start + end) / 2);
+    if (from <= middle) includeRight(from, to, right, node * 2, start, middle);
+    if (to > middle) includeRight(from, to, right, node * 2 + 1, middle + 1, end);
+    rightContour[node] = Math.max(
+      wholeIntervalRight[node], rightContour[node * 2], rightContour[node * 2 + 1],
+    );
+  };
+
+  let cumulativeOffset = 0;
+  return ordered.map((branch, index) => {
+    const bounds = boundsByBranch[index];
+    // 先对全部左侧分支求最小必要位移，再写入本组，不能把组内节点当碰撞。
+    for (const bound of bounds) {
+      const previousRight = queryRight(yIndex.get(bound.top), yIndex.get(bound.bottom));
+      if (Number.isFinite(previousRight)) {
+        cumulativeOffset = Math.max(cumulativeOffset, previousRight + clearance - bound.left);
+      }
+    }
+    for (const bound of bounds) {
+      includeRight(yIndex.get(bound.top), yIndex.get(bound.bottom), bound.right + cumulativeOffset);
+    }
+    // 与一维推移相同，右侧全部分支继承累计位移，内部相对坐标原样保留。
+    return { ...branch, offset: cumulativeOffset };
+  });
+}
+
 export function buildHierarchyEdgeIndex(edges = []) {
   const normalizedEdges = Array.isArray(edges) ? edges : [];
   const childrenByParent = new Map();

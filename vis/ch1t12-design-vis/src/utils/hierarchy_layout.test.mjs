@@ -15,6 +15,7 @@ import {
   packHorizontalRanges,
   panFromScrollbarOffset,
   panScrollbarGeometry,
+  pushOverlappingBranches,
   pushOverlappingRanges,
   relativeAffineMatrix,
   subordinateGroupAncestorId,
@@ -255,6 +256,188 @@ test("重叠范围向同一方向整体平移，后续范围保持相对位置",
     { id: "right", left: 264, right: 364, offset: 44 },
   ]);
   assert.equal(shifted[2].left - shifted[1].left, 140);
+});
+
+test("深层单侧伸出不占满整组高度，相邻浅分支只补足同层间距", () => {
+  const branches = [
+    { id: "deep", bounds: [
+      { left: -20, right: 20, top: 0, bottom: 20 },
+      { left: -100, right: 100, top: 40, bottom: 70 },
+      { left: -20, right: 210, top: 100, bottom: 140 },
+    ] },
+    { id: "shallow", bounds: [
+      { left: 130, right: 170, top: 0, bottom: 20 },
+      { left: 120, right: 300, top: 40, bottom: 70 },
+    ] },
+  ];
+  const shifted = pushOverlappingBranches(branches, 24);
+  assert.deepEqual(shifted.map((branch) => branch.offset), [0, 4]);
+  const rectangular = pushOverlappingRanges([
+    { left: -100, right: 210 }, { left: 120, right: 300 },
+  ], 24);
+  assert.equal(rectangular[1].offset - shifted[1].offset, 110);
+});
+
+test("纵向没有交集时不因水平范围重合而推开", () => {
+  const shifted = pushOverlappingBranches([
+    { id: "upper", bounds: [{ left: 0, right: 100, top: 0, bottom: 20 }] },
+    { id: "lower", bounds: [{ left: 0, right: 100, top: 40, bottom: 60 }] },
+  ], 24);
+  assert.deepEqual(shifted.map((branch) => branch.offset), [0, 0]);
+});
+
+test("两侧深层都有内容时保留真实轮廓间距", () => {
+  const shifted = pushOverlappingBranches([
+    { id: "left", bounds: [
+      { left: 0, right: 100, top: 0, bottom: 30 },
+      { left: 0, right: 200, top: 80, bottom: 100 },
+    ] },
+    { id: "right", bounds: [
+      { left: 130, right: 180, top: 0, bottom: 30 },
+      { left: 150, right: 260, top: 80, bottom: 100 },
+    ] },
+  ], 24);
+  assert.deepEqual(shifted.map((branch) => branch.offset), [0, 74]);
+});
+
+test("中间浅分支不会遮蔽更左侧深分支的占位", () => {
+  const shifted = pushOverlappingBranches([
+    { id: "deep-left", bounds: [{ left: 0, right: 300, top: 100, bottom: 150 }] },
+    { id: "shallow-middle", bounds: [{ left: 350, right: 400, top: 0, bottom: 30 }] },
+    { id: "deep-right", bounds: [{ left: 250, right: 330, top: 100, bottom: 150 }] },
+  ], 24);
+  assert.deepEqual(shifted.map((branch) => branch.offset), [0, 0, 74]);
+});
+
+test("二维避让仍让右侧全部分支继承累计位移，不改分支内部坐标", () => {
+  const branches = [
+    { id: "left", bounds: [{ left: 0, right: 100, top: 0, bottom: 30 }] },
+    { id: "middle", bounds: [{ left: 80, right: 180, top: 0, bottom: 30 }] },
+    { id: "right", bounds: [{ left: 220, right: 320, top: 0, bottom: 30 }] },
+    { id: "lower-right", bounds: [{ left: 360, right: 460, top: 100, bottom: 130 }] },
+  ];
+  const shifted = pushOverlappingBranches(branches, 24);
+  assert.deepEqual(shifted.map((branch) => branch.offset), [0, 44, 44, 44]);
+  for (const [index, branch] of shifted.entries()) {
+    assert.deepEqual(branch.bounds, branches[index].bounds);
+  }
+  assert.equal(
+    shifted[2].bounds[0].left + shifted[2].offset
+      - shifted[1].bounds[0].left - shifted[1].offset,
+    140,
+  );
+});
+
+test("展开宽详情按实际高度阻挡相邻分支，不依赖节点深度", () => {
+  const shifted = pushOverlappingBranches([
+    { id: "detail", bounds: [{ left: 0, right: 330, top: 10, bottom: 150 }] },
+    { id: "node", bounds: [{ left: 200, right: 234, top: 100, bottom: 130 }] },
+  ], 24);
+  assert.deepEqual(shifted.map((branch) => branch.offset), [0, 154]);
+});
+
+test("零高度连线与相接边界也纳入轮廓碰撞，不丢失水平总线", () => {
+  const line = { id: "line", bounds: [{ left: 0, right: 200, top: 50, bottom: 50 }] };
+  for (const bottom of [50, 75]) {
+    const shifted = pushOverlappingBranches([
+      line,
+      { id: "neighbor", bounds: [{ left: 150, right: 180, top: 50, bottom }] },
+    ], 24);
+    assert.equal(shifted[1].offset, 74);
+  }
+  assert.equal(pushOverlappingBranches([
+    line,
+    { id: "below", bounds: [{ left: 150, right: 180, top: 51, bottom: 75 }] },
+  ], 24)[1].offset, 0);
+});
+
+test("无碰撞布局保持位置，输入冻结后也可确定性重复计算", () => {
+  const branches = Object.freeze([
+    Object.freeze({ id: "left", bounds: Object.freeze([
+      Object.freeze({ left: 0, right: 100, top: 0, bottom: 30 }),
+    ]) }),
+    Object.freeze({ id: "right", bounds: Object.freeze([
+      Object.freeze({ left: 124, right: 200, top: 0, bottom: 30 }),
+    ]) }),
+  ]);
+  const first = pushOverlappingBranches(branches, 24);
+  assert.deepEqual(first.map((branch) => branch.offset), [0, 0]);
+  assert.deepEqual(pushOverlappingBranches(branches, 24), first);
+  assert.notEqual(first[0], branches[0]);
+  assert.equal(branches[0].offset, undefined);
+});
+
+test("空分支继承已有位移，空输入与仅一个分支不产生推移", () => {
+  assert.deepEqual(pushOverlappingBranches(), []);
+  assert.deepEqual(pushOverlappingBranches(null), []);
+  assert.deepEqual(pushOverlappingBranches([{ id: "empty", bounds: [] }]), [
+    { id: "empty", bounds: [], offset: 0 },
+  ]);
+  const bounds = [
+    { left: 0, right: 100, top: 0, bottom: 50 },
+    { left: 0, right: 100, top: 20, bottom: 70 },
+  ];
+  assert.equal(pushOverlappingBranches([{ id: "self", bounds }])[0].offset, 0);
+  assert.deepEqual(pushOverlappingBranches([
+    { id: "left", bounds },
+    { id: "overlap", bounds },
+    { id: "empty", bounds: [] },
+  ], 24).map((branch) => branch.offset), [0, 124, 124]);
+});
+
+test("整体平移坐标系不改变二维轮廓需要的避让量", () => {
+  const branches = [
+    { id: "a", bounds: [{ left: -50, right: 100, top: 0, bottom: 40 }] },
+    { id: "b", bounds: [{ left: 70, right: 110, top: 30, bottom: 90 }] },
+    { id: "c", bounds: [{ left: 110, right: 200, top: 80, bottom: 120 }] },
+  ];
+  const translated = branches.map((branch) => ({
+    ...branch,
+    bounds: branch.bounds.map((bound) => ({
+      left: bound.left - 300, right: bound.right - 300,
+      top: bound.top + 500, bottom: bound.bottom + 500,
+    })),
+  }));
+  assert.deepEqual(
+    pushOverlappingBranches(translated, 24).map((branch) => branch.offset),
+    pushOverlappingBranches(branches, 24).map((branch) => branch.offset),
+  );
+});
+
+test("压缩轮廓对多种深浅交错输入与直接几何检查结果一致", () => {
+  let seed = 1080;
+  const next = (limit) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % limit;
+  };
+  for (let sample = 0; sample < 100; sample += 1) {
+    const branches = Array.from({ length: 2 + next(5) }, (_, index) => ({
+      id: index,
+      bounds: Array.from({ length: next(8) }, () => {
+        const left = index * 150 + next(100) - 50;
+        const top = next(200);
+        return { left, right: left + next(200), top, bottom: top + next(150) };
+      }),
+    }));
+    let offset = 0;
+    const placed = [];
+    const expected = branches.map((branch) => {
+      for (const bound of branch.bounds) {
+        for (const previous of placed) {
+          if (bound.top <= previous.bottom && previous.top <= bound.bottom) {
+            offset = Math.max(offset, previous.right + 24 - bound.left);
+          }
+        }
+      }
+      placed.push(...branch.bounds.map((bound) => ({ ...bound, right: bound.right + offset })));
+      return offset;
+    });
+    assert.deepEqual(
+      pushOverlappingBranches(branches, 24).map((branch) => branch.offset),
+      expected,
+      `deterministic sample ${sample}`,
+    );
+  }
 });
 
 test("机构树溢出时滚动条覆盖完整平移范围", () => {
