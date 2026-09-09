@@ -1536,9 +1536,17 @@ function appendNodeChangeIndicator(nodeGroup, node, hitBounds) {
   const layout = nodeChangeIndicatorLayout(items);
   const marker = svgElement("g", { class: "node-change-indicator" });
   const centerX = hitBounds.x + hitBounds.width / 2;
+  // 类别根紧贴视口上沿，上方徽标会被裁成小弧线；改放右侧，保留变化入口。
+  const isCategoryRoot = node.data.isVirtual && !node.parent;
+  const markerX = isCategoryRoot
+    ? hitBounds.x + hitBounds.width + 8
+    : centerX - layout.width / 2;
+  const markerY = isCategoryRoot
+    ? hitBounds.y + (hitBounds.height - layout.height) / 2
+    : hitBounds.y - layout.height - 2;
   marker.setAttribute(
     "transform",
-    `translate(${centerX - layout.width / 2} ${hitBounds.y - layout.height - 2})`,
+    `translate(${markerX} ${markerY})`,
   );
   marker.setAttribute("aria-label", nodeChangeIndicatorAriaLabel(
     node.data.title,
