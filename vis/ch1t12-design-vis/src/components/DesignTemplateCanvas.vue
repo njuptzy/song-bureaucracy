@@ -33,6 +33,7 @@ import {
   focusPanToCenter,
   hierarchyNodeGap,
   hierarchyPackingBranches,
+  hierarchyPanBounds,
   isHorizontalWheelGesture,
   nextHierarchyLayerY,
   panFromScrollbarOffset,
@@ -2409,14 +2410,16 @@ function renderDynamicHierarchy(svg) {
   const contentRight = d3.max(horizontalBounds, (bounds) => bounds.right) ?? area.right;
   const contentWidth = contentRight - contentLeft;
   const viewportWidth = area.right - area.left;
-  const minPan = contentWidth <= viewportWidth ? 0 : area.right - contentRight;
-  const maxPan = contentWidth <= viewportWidth ? 0 : area.left - contentLeft;
+  const { minPan, maxPan } = hierarchyPanBounds(
+    contentLeft, contentRight, area.left, area.right,
+  );
   const contentTop = d3.min([...nodeLayout.values()], (layout) => layout.top) ?? area.top;
   const contentBottom = d3.max([...nodeLayout.values()], (layout) => layout.bottom) ?? area.bottom;
   const contentHeight = contentBottom - contentTop;
   const viewportHeight = area.bottom - area.top;
-  const minPanY = contentHeight <= viewportHeight ? 0 : area.bottom - contentBottom;
-  const maxPanY = contentHeight <= viewportHeight ? 0 : area.top - contentTop;
+  const { minPan: minPanY, maxPan: maxPanY } = hierarchyPanBounds(
+    contentTop, contentBottom, area.top, area.bottom,
+  );
   const panControls = document.createElementNS("http://www.w3.org/2000/svg", "g");
   panControls.classList.add("dynamic-tree-pan-controls");
   viewport.appendChild(panControls);

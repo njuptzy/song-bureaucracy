@@ -7,6 +7,7 @@ import {
   fitRangeShift,
   focusPanToCenter,
   hierarchyNodeGap,
+  hierarchyPanBounds,
   hierarchyPackingBranches,
   horizontalRangesFit,
   isHorizontalWheelGesture,
@@ -94,6 +95,101 @@ test("下级子树利用可用宽度，不在左侧裁断后留下右侧空白",
   assert.equal(fitRangeShift(380, 1280, 500, 1810), 120);
   assert.equal(fitRangeShift(620, 1920, 500, 1810), -110);
   assert.equal(fitRangeShift(620, 1280, 500, 1810), 0);
+});
+
+test("空间展开总宽可放下但偏出右侧时整体左移，不能把平移锁在零位", () => {
+  const bounds = hierarchyPanBounds(1000, 1950, 500, 1830);
+
+  assert.deepEqual(bounds, { minPan: -120, maxPan: -120 });
+  assert.equal(1950 + bounds.minPan, 1830);
+  assert.ok(1000 + bounds.minPan >= 500);
+  const scrollbar = panScrollbarGeometry({
+    viewportSize: 1330,
+    contentSize: 950,
+    ...bounds,
+    currentPan: bounds.minPan,
+  });
+  assert.equal(scrollbar.enabled, false);
+});
+
+test("空间展开总宽可放下但偏出左侧时只补足左侧缺口", () => {
+  const bounds = hierarchyPanBounds(380, 1280, 500, 1830);
+
+  assert.deepEqual(bounds, { minPan: 120, maxPan: 120 });
+  assert.equal(380 + bounds.maxPan, 500);
+  assert.ok(1280 + bounds.maxPan <= 1830);
+});
+
+test("内容刚好等于视口宽度时仍纠正整体偏移", () => {
+  const bounds = hierarchyPanBounds(620, 1950, 500, 1830);
+
+  assert.deepEqual(bounds, { minPan: -120, maxPan: -120 });
+  assert.deepEqual([620 + bounds.minPan, 1950 + bounds.minPan], [500, 1830]);
+});
+
+test("已经完整可见的内容保留原位置，不强行居中", () => {
+  assert.deepEqual(hierarchyPanBounds(620, 1280, 500, 1830), {
+    minPan: 0,
+    maxPan: 0,
+  });
+});
+
+test("多个分支向右避让后统一纠偏，保留分支宽度和相邻间距", () => {
+  const branches = pushOverlappingRanges([
+    { id: "left", left: 900, right: 1200 },
+    { id: "middle", left: 1160, right: 1660 },
+    { id: "right", left: 1620, right: 1820 },
+  ], 24);
+  assert.ok(branches.at(-1).right > 1830);
+  assert.ok(branches.at(-1).right - branches[0].left < 1330);
+  const bounds = hierarchyPanBounds(branches[0].left, branches.at(-1).right, 500, 1830);
+  assert.equal(bounds.minPan, bounds.maxPan);
+  const visible = branches.map((branch) => ({
+    ...branch,
+    left: branch.left + bounds.minPan,
+    right: branch.right + bounds.minPan,
+  }));
+
+  assert.ok(horizontalRangesFit(visible, 500, 1830, 24));
+  assert.equal(visible.at(-1).right, 1830);
+  for (const [index, branch] of visible.entries()) {
+    assert.equal(branch.right - branch.left, branches[index].right - branches[index].left);
+    if (index === 0) continue;
+    assert.equal(branch.left - visible[index - 1].right,
+      branches[index].left - branches[index - 1].right);
+    assert.equal(branch.left - visible[0].left, branches[index].left - branches[0].left);
+  }
+});
+
+test("超宽内容保留双向平移范围，滚条两端分别抵达内容首尾", () => {
+  const bounds = hierarchyPanBounds(300, 2230, 500, 1830);
+  assert.deepEqual(bounds, { minPan: -400, maxPan: 200 });
+  const scrollbar = panScrollbarGeometry({
+    viewportSize: 1330,
+    contentSize: 1930,
+    ...bounds,
+    currentPan: 0,
+  });
+  assert.equal(scrollbar.enabled, true);
+  assert.ok(scrollbar.thumbTravel > 0);
+  const leftPan = panFromScrollbarOffset(0, scrollbar.thumbTravel, bounds.minPan, bounds.maxPan);
+  const rightPan = panFromScrollbarOffset(
+    scrollbar.thumbTravel, scrollbar.thumbTravel, bounds.minPan, bounds.maxPan,
+  );
+
+  assert.equal(300 + leftPan, 500);
+  assert.equal(2230 + rightPan, 1830);
+});
+
+test("纵向使用相同纠偏规则，短内容偏出下缘时向上移回，超高内容保留滚动", () => {
+  assert.deepEqual(hierarchyPanBounds(260, 970, 130, 850), {
+    minPan: -120,
+    maxPan: -120,
+  });
+  assert.deepEqual(hierarchyPanBounds(80, 1100, 130, 850), {
+    minPan: -250,
+    maxPan: 50,
+  });
 });
 
 test("左右分类分支互不重叠且位于视口内时可同时展示", () => {

@@ -75,6 +75,19 @@ export function fitRangeShift(contentLeft, contentRight, viewportLeft, viewportR
   return 0;
 }
 
+export function hierarchyPanBounds(contentStart, contentEnd, viewportStart, viewportEnd) {
+  if (contentEnd - contentStart <= viewportEnd - viewportStart) {
+    // 能放下不代表当前位置可见：分支避让后可能整体偏出视口。
+    // 固定在最小纠偏量，整棵树一起移动，已在视口内则保持原位。
+    const shift = fitRangeShift(contentStart, contentEnd, viewportStart, viewportEnd);
+    return { minPan: shift, maxPan: shift };
+  }
+  return {
+    minPan: viewportEnd - contentEnd,
+    maxPan: viewportStart - contentStart,
+  };
+}
+
 export function horizontalRangesFit(ranges, viewportLeft, viewportRight, gap = 18) {
   const ordered = [...ranges].sort((a, b) => a.left - b.left);
   if (ordered.some((range) => range.left < viewportLeft || range.right > viewportRight)) {
