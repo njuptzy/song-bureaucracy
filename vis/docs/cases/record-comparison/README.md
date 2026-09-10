@@ -11,6 +11,7 @@
 - 在左栏切换“记录索引／逐项表”，查看所有时间点的去向；“上一条／下一条”可连续对读。
 - 右栏切换“原文证据／参与关系／全部原关系”。长表或长引文只在相应栏内滚动，当前记录与判断保持固定。相同引文在页面合并显示一次，来源编号全部保留，原数据不做去重。
 - 格子和结果列表不表示时间比例或连续存续。
+- 类别配色：前史／背景为石墨灰，已有状态为绿，自身变化为赭橙，下级机构相关为蓝，官职与编制相关为紫。选中格子使用该类别的实色底与深色外框，关联格子加深同类底色；图例、记录和结果选择保持颜色对应。
 
 当前四个例子：
 
@@ -51,6 +52,7 @@ python3 vis/docs/cases/record-comparison/build.py \
 | `records[].destinations` | 一条原记录可对应多个结果；始终保留双向可追溯映射 |
 | `records[].actual_object/reason/route_status` | 实际作用对象、逐条判断理由、已整理或待核状态 |
 | `results[].category` | `change` 自身变化、`state` 已有状态、`context` 前史背景、`configuration` 官职时期配置、`later` 后续层次候选、`pending` 待判读 |
+| `results[].dimension` | 后续层次候选的语义维度：`institution_structure` 下级机构结构、`office_staffing` 官职与编制；用于类别配色，不依赖对象或结果 ID。旧数据未提供时保留后续层次默认蓝色 |
 | `results[].direct_ids/participant_ids` | 直接记录与参与者对照分别保存；不把共用一段引文的记录全部算成同一事件 |
 | `results[].kind` | 事件语义。未知种类显示通用记载符号，文字标题仍完整可读 |
 | `results[].configuration` | 时期员额、品秩、官职性质／职事及出处；未知值使用 `null` |

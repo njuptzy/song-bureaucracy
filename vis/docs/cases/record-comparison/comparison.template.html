@@ -1,6 +1,6 @@
 <div id="sansi-comparison">
   <style>
-    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#715124;--ss-later:#65776c;--ss-office:#766a8a;--ss-history:#80705c;--ss-selected:#866d6d;--ss-red:#a0432e;box-sizing:border-box;width:100%;height:100dvh;min-height:0;overflow:hidden;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px;padding:16px 24px 10px;background:var(--ss-paper);color:var(--ss-ink);font:15px/1.55 "Songti SC","STSong","Noto Serif SC",serif;color-scheme:light}
+    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#a24e16;--ss-later:#2c6596;--ss-office:#80548f;--ss-history:#63666a;--ss-state:#2d7354;--ss-selected:#866d6d;--ss-red:#a0432e;box-sizing:border-box;width:100%;height:100dvh;min-height:0;overflow:hidden;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px;padding:16px 24px 10px;background:var(--ss-paper);color:var(--ss-ink);font:15px/1.55 "Songti SC","STSong","Noto Serif SC",serif;color-scheme:light}
     #sansi-comparison *{box-sizing:border-box}
     #sansi-comparison h2,#sansi-comparison h3,#sansi-comparison p{margin:0;font-weight:500}
     #sansi-comparison h2{font-size:22px;letter-spacing:.04em}
@@ -30,11 +30,12 @@
     #sansi-comparison #ss-focus-label{margin-bottom:10px}
     #sansi-comparison .ss-category-key{display:flex;flex-wrap:wrap;gap:7px 16px;margin-bottom:14px}
     #sansi-comparison .ss-group-title{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--ss-muted);min-width:0;overflow-wrap:anywhere}
+    #sansi-comparison .ss-category-key .ss-group-title{color:var(--ss-ink)}
     #sansi-comparison .ss-swatch{width:9px;height:9px;display:inline-block;flex:none}
     #sansi-comparison .ss-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px;padding:2px}
-    #sansi-comparison .ss-tile{min-height:38px;padding:5px 2px;text-align:center;font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;background:color-mix(in srgb,var(--ss-tone) 11%,var(--ss-paper));border-bottom:3px solid var(--ss-tone)}
-    #sansi-comparison .ss-tile[data-linked="true"]{outline:1px solid var(--ss-selected);outline-offset:1px;background:color-mix(in srgb,var(--ss-selected) 13%,var(--ss-paper))}
-    #sansi-comparison .ss-tile[aria-pressed="true"]{background:var(--ss-selected);color:var(--ss-paper);outline:2px solid var(--ss-selected);border-color:var(--ss-selected)}
+    #sansi-comparison .ss-tile{min-height:38px;padding:5px 2px;text-align:center;font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;background:color-mix(in srgb,var(--ss-tone) 18%,var(--ss-paper));border-bottom:3px solid var(--ss-tone)}
+    #sansi-comparison .ss-tile[data-linked="true"]{outline:1px solid var(--ss-tone);outline-offset:1px;background:color-mix(in srgb,var(--ss-tone) 26%,var(--ss-paper))}
+    #sansi-comparison .ss-tile[aria-pressed="true"]{background:var(--ss-tone);color:var(--ss-paper);outline:2px solid var(--ss-ink);border-color:var(--ss-tone)}
     #sansi-comparison .ss-tile:hover{border-top-color:var(--ss-selected)}
     #sansi-comparison .ss-supplement{border-top:1px dashed var(--ss-line);padding-top:12px;margin-top:16px}
     #sansi-comparison .ss-supplement .ss-group-title{margin-bottom:8px}
@@ -44,9 +45,9 @@
     #sansi-comparison .ss-outcomes{display:grid;gap:5px}
     #sansi-comparison #ss-config-results:not(:empty){margin-top:10px}
     #sansi-comparison .ss-outcome{width:100%;display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:9px 10px;border-bottom:1px solid var(--ss-line);align-items:start}
-    #sansi-comparison .ss-outcome[aria-pressed="true"]{background:color-mix(in srgb,var(--ss-selected) 12%,var(--ss-paper));border-color:var(--ss-selected);outline:1px solid var(--ss-selected);outline-offset:-1px}
+    #sansi-comparison .ss-outcome[aria-pressed="true"]{background:color-mix(in srgb,var(--ss-tone) 12%,var(--ss-paper));border-color:var(--ss-tone);outline:1px solid var(--ss-tone);outline-offset:-1px}
     #sansi-comparison .ss-outcome:hover{background:var(--ss-panel)}
-    #sansi-comparison .ss-result-glyph{width:26px;height:26px;color:var(--ss-core);margin-top:2px}
+    #sansi-comparison .ss-result-glyph{width:26px;height:26px;color:var(--ss-tone);margin-top:2px}
     #sansi-comparison .ss-outcome-head{display:flex;gap:2px 8px;justify-content:space-between;align-items:baseline;flex-wrap:wrap}
     #sansi-comparison .ss-outcome-label{font-weight:500}
     #sansi-comparison .ss-outcome-date,#sansi-comparison .ss-outcome-sub{font-size:13px;color:var(--ss-muted)}
@@ -142,7 +143,8 @@
       const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       const tone = dest => {
         const r=results.get(dest);
-        return r.category==='later'?'var(--ss-later)':r.category==='configuration'?'var(--ss-office)':['state','context','pending'].includes(r.category)?'var(--ss-history)':'var(--ss-core)';
+        if(r.category==='later')return r.dimension==='office_staffing'?'var(--ss-office)':'var(--ss-later)';
+        return ({configuration:'var(--ss-office)',state:'var(--ss-state)',context:'var(--ss-history)',pending:'var(--ss-history)'})[r.category]||'var(--ss-core)';
       };
       const members = dest => [...results.get(dest).direct_ids,...results.get(dest).participant_ids];
       let selection;
@@ -171,7 +173,7 @@
         return '<svg class="ss-result-glyph" viewBox="0 0 26 26" aria-hidden="true"><g stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">'+(paths[kind]||'<circle cx="13" cy="13" r="7"/>')+'</g></svg>';
       };
       const recordButton = (r, supplemental=false) => '<button type="button" class="ss-tile" data-record="'+r.id+'" aria-pressed="false" style="--ss-tone:'+tone(r.destinations[0])+'" aria-label="'+esc('TP'+r.id+'，'+r.time+'，'+r.event+'；去向：'+r.destinations.map(id=>results.get(id).title).join('、'))+'">'+(supplemental?'<span class="ss-mono">TP'+r.id+' · '+esc(r.entity.title)+'</span><br>'+esc(r.event):'TP'+r.id)+'</button>';
-      const outcomeButton = r => '<button type="button" class="ss-outcome" data-result="'+esc(r.id)+'" aria-pressed="false">'+(['change','configuration'].includes(r.category)?glyph(r.kind):'')+'<span><span class="ss-outcome-head"><span class="ss-outcome-label">'+esc(r.title)+'</span><span class="ss-outcome-date">'+esc(r.date_label)+'</span></span><span class="ss-outcome-sub">'+esc(r.subtitle)+'</span></span></button>';
+      const outcomeButton = r => '<button type="button" class="ss-outcome" data-result="'+esc(r.id)+'" aria-pressed="false" style="--ss-tone:'+tone(r.id)+'">'+(['change','configuration'].includes(r.category)?glyph(r.kind):'')+'<span><span class="ss-outcome-head"><span class="ss-outcome-label">'+esc(r.title)+'</span><span class="ss-outcome-date">'+esc(r.date_label)+'</span></span><span class="ss-outcome-sub">'+esc(r.subtitle)+'</span></span></button>';
       const inlineRecord = id => {
         const r = records.get(id);
         return '<button type="button" class="ss-inline-record" data-record="'+id+'" aria-pressed="false">TP'+id+' · '+esc(r.entity.title)+'</button>';

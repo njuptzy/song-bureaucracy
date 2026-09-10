@@ -126,9 +126,9 @@ def build_sansi():
         results.append(dict(event, date_label=date, title=title, subtitle=subtitle, drawing=drawing,
                             direct_ids=DIRECT[eid], participant_ids=PARTICIPANTS.get(eid, []),
                             category="change" if eid not in ("SS-EARLY", "SS-PREHISTORY") else "state" if eid == "SS-EARLY" else "context"))
-    for dest, title, subtitle in (("L2", "下级机构相关", "33 条 · 第二层候选"), ("L3", "官职与编制相关", "3 条 · 第三层候选")):
+    for dest, dimension, title, subtitle in (("L2", "institution_structure", "下级机构相关", "33 条 · 第二层候选"), ("L3", "office_staffing", "官职与编制相关", "3 条 · 第三层候选")):
         ids = [tid for tid, item in LATER.items() if item[0] == dest]
-        results.append(dict(id=dest, category="later", date_label="待后续整理", title=title, subtitle=subtitle,
+        results.append(dict(id=dest, category="later", dimension=dimension, date_label="待后续整理", title=title, subtitle=subtitle,
                             direct_ids=ids, participant_ids=[], evidence=[], source_relationship_ids=[],
                             assertion="完成了记录去向判别；尚未完成第二、三层的事件组织、关系类型与关系段起讫核定。",
                             drawing="保留原记录供后续层次使用；本轮不生成已核定的隶属存续线。"))

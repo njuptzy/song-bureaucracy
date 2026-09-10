@@ -2926,6 +2926,7 @@
         {
           "id": "L2",
           "category": "later",
+          "dimension": "institution_structure",
           "date_label": "待后续整理",
           "title": "下级机构相关",
           "subtitle": "33 条 · 第二层候选",
@@ -2973,6 +2974,7 @@
         {
           "id": "L3",
           "category": "later",
+          "dimension": "office_staffing",
           "date_label": "待后续整理",
           "title": "官职与编制相关",
           "subtitle": "3 条 · 第三层候选",
