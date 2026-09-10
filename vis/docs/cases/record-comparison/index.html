@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>职官与机构 · 记录整理对照</title></head><body>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>职官与机构 · 记录整理对照</title><style>html,body{margin:0;padding:0;min-height:100%;background:#fbfaf7}body{min-height:100dvh}</style></head><body>
 <div id="sansi-comparison">
   <style>
-    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#715124;--ss-later:#65776c;--ss-office:#766a8a;--ss-history:#80705c;--ss-selected:#866d6d;--ss-red:#a0432e;color:var(--ss-ink);background:var(--ss-paper);font:14px/1.6 "Songti SC","STSong","Noto Serif SC",serif;max-width:1100px;margin:0 auto;padding:22px;box-sizing:border-box;color-scheme:light}
+    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#715124;--ss-later:#65776c;--ss-office:#766a8a;--ss-history:#80705c;--ss-selected:#866d6d;--ss-red:#a0432e;color:var(--ss-ink);background:var(--ss-paper);font:14px/1.6 "Songti SC","STSong","Noto Serif SC",serif;width:100%;min-height:100dvh;margin:0;padding:22px;box-sizing:border-box;color-scheme:light}
     #sansi-comparison *{box-sizing:border-box}
     #sansi-comparison h2,#sansi-comparison h3,#sansi-comparison p{margin:0}
     #sansi-comparison h2{font-size:22px;font-weight:500;letter-spacing:.07em}
@@ -78,6 +78,22 @@
     #sansi-comparison .ss-table button{padding:0;text-decoration:underline;text-underline-offset:3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
     #sansi-comparison .ss-footer{font-size:12px;color:var(--ss-muted);border-top:1px solid var(--ss-line);padding-top:10px;margin-top:16px}
     #sansi-comparison [hidden]{display:none!important}
+    @media(min-width:1440px){
+      #sansi-comparison{padding:20px 28px;font-size:16px}
+      #sansi-comparison h2{font-size:26px}
+      #sansi-comparison h3{font-size:18px}
+      #sansi-comparison .ss-small,#sansi-comparison .ss-controls,#sansi-comparison .ss-group-title,#sansi-comparison .ss-outcome-date,#sansi-comparison .ss-outcome-sub,#sansi-comparison .ss-inspector-label,#sansi-comparison .ss-facts,#sansi-comparison .ss-linked-count,#sansi-comparison .ss-source-line,#sansi-comparison .ss-footer,#sansi-comparison summary{font-size:14px}
+      #sansi-comparison .ss-mono,#sansi-comparison .ss-tile,#sansi-comparison .ss-table button{font-size:13px}
+      #sansi-comparison .ss-columns{grid-template-columns:minmax(0,1fr) 36px minmax(0,1fr);gap:18px}
+      #sansi-comparison .ss-grid{grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
+      #sansi-comparison .ss-tile{min-height:40px}
+      #sansi-comparison .ss-supplement .ss-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+      #sansi-comparison .ss-supplement .ss-tile,#sansi-comparison .ss-inline-record,#sansi-comparison .ss-table{font-size:14px}
+      #sansi-comparison .ss-outcome{padding:8px 12px}
+      #sansi-comparison .ss-inspector-grid{gap:48px}
+      #sansi-comparison .ss-original-event{font-size:18px}
+      #sansi-comparison .ss-table th:first-child{width:90px}
+    }
     @media(max-width:680px){#sansi-comparison{padding:14px}#sansi-comparison .ss-columns{grid-template-columns:1fr;gap:16px}#sansi-comparison .ss-between{display:none}#sansi-comparison .ss-inspector-grid{grid-template-columns:1fr;gap:14px}#sansi-comparison .ss-table th:last-child{width:28%}}
     @media(max-width:370px){#sansi-comparison .ss-grid{grid-template-columns:repeat(4,minmax(0,1fr))}#sansi-comparison .ss-retained{grid-template-columns:1fr}#sansi-comparison .ss-table th:first-child{width:65px}}
     @media(pointer:coarse){#sansi-comparison .ss-tile,#sansi-comparison .ss-inline-record,#sansi-comparison summary{min-height:44px}#sansi-comparison summary{padding-block:8px}}
