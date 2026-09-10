@@ -420,6 +420,10 @@ def main():
         (HERE/name).write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
     write('data.json',data)
     write('source-entries.json',sorted(entries.values(),key=lambda x:x['id']))
+    web=HERE.parent/'record-comparison/second-layer'
+    web.mkdir(parents=True,exist_ok=True)
+    for name,obj in [('data.json',data),('sources.json',sorted(entries.values(),key=lambda x:x['id'])),('raw-relations.json',raw)]:
+        (web/name).write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
     write('raw-records.json',dict(hierarchy_edges=raw,candidate_entity_timepoints=raw_tps,original_L2_records=focal,
         dictionary_discovery_index=discovery,discovery_note='全文含三司的检索索引，含官职、散阶等噪声；不代表全部为机构关系'))
     out=io.StringIO();writer=csv.writer(out,lineterminator='\n')

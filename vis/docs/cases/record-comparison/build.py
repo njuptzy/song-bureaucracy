@@ -136,6 +136,8 @@ def build_sansi():
             dest, obj, reason = (CORE | LATER)[tid]
             r.update(destinations=[dest], actual_object=obj, reason=reason, role="直接记录")
             r["route_status"] = "后续层次候选；未完成关系段核定" if tid in LATER else "第一层案例判断"
+            if tid in LATER and LATER[tid][0]=='L2':
+                r['route_status']='已完成第二层初审；可画段、单端点和待核项分别保留'
         else:
             direct = [eid for eid, ids in DIRECT.items() if tid in ids]
             related = [eid for eid, ids in PARTICIPANTS.items() if tid in ids]
@@ -162,6 +164,10 @@ def build_sansi():
                             direct_ids=ids, participant_ids=[], evidence=[], source_relationship_ids=[],
                             assertion="完成了记录去向判别；尚未完成第二、三层的事件组织、关系类型与关系段起讫核定。",
                             drawing="保留原记录供后续层次使用；本轮不生成已核定的隶属存续线。"))
+        if dest=='L2':
+            results[-1].update(date_label='第二层已初审',subtitle='33 条均有去向 · 查看第二层数据',
+                assertion='已补查75条候选关系和专条；完成66个对象初审。10段可绘关系、12个单端点及待核项分别保存。',
+                drawing='从页首“第二层下属机构”进入同屏审查；每项独立给出关系绘图条件和原文依据。')
     relationship_ids = sorted({rid for event in results for rid in event.get("source_relationship_ids", [])})
     relationships = []
     for rid in relationship_ids:
@@ -184,7 +190,7 @@ def build_sansi():
                 scope="三司 E406 的全部 43 条时间点与第一层案例的对照；后两层仅判别记录去向",
                 account="43 条 ＝ 5 条本体变化 ＋ 1 条沿置 ＋ 1 条前史 ＋ 36 条后两层相关",
                 supplement_note="5 次 ＋ 总计司补入 1 次 ＝ 第一层 6 次变化",
-                footer="候选分流：33 条下级机构相关、3 条官职与编制相关。后两层尚未完成关系段核定。格子数表示时间点数，关系边与引文另计。",
+                footer="33条下级相关记录已接入第二层初审页面；3条官职编制记录仍待第三层核定。格子数表示原时间点数。",
                 counts=dict(focal=43, focal_changes=5, early_state=1, prehistory=1, later_institutions=33, later_offices=3, supplemented_changes=1, changes=6),
                 records=records, results=results, relationships=relationships, evidence=case["evidence"],
                 provenance=dict(source_db=str(DB.relative_to(ROOT)), curated_case_sha256=hashlib.sha256((SANSI / "data.json").read_bytes()).hexdigest(),

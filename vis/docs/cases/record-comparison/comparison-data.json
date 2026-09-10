@@ -17,7 +17,7 @@
       "scope": "三司 E406 的全部 43 条时间点与第一层案例的对照；后两层仅判别记录去向",
       "account": "43 条 ＝ 5 条本体变化 ＋ 1 条沿置 ＋ 1 条前史 ＋ 36 条后两层相关",
       "supplement_note": "5 次 ＋ 总计司补入 1 次 ＝ 第一层 6 次变化",
-      "footer": "候选分流：33 条下级机构相关、3 条官职与编制相关。后两层尚未完成关系段核定。格子数表示时间点数，关系边与引文另计。",
+      "footer": "33条下级相关记录已接入第二层初审页面；3条官职编制记录仍待第三层核定。格子数表示原时间点数。",
       "counts": {
         "focal": 43,
         "focal_changes": 5,
@@ -430,7 +430,7 @@
           "actual_object": "三部勾院",
           "reason": "盐铁、户部二勾院合并；改变的是所属勾院组合。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -477,7 +477,7 @@
           "actual_object": "三部勾院",
           "reason": "三部勾院合为三司勾院；不能将勾院合并当作三司本体合并。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -524,7 +524,7 @@
           "actual_object": "三部勾院",
           "reason": "再次分为盐铁、度支、户部勾院，属于下级机构结构变化。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -571,7 +571,7 @@
           "actual_object": "三部勾院",
           "reason": "三部勾院合为三司都勾院，保留为下级结构事件候选。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -618,7 +618,7 @@
           "actual_object": "三部勾院",
           "reason": "五月分为三部勾院，与同月三部合为三司分别记事；同年同月不足以合并事件。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -665,7 +665,7 @@
           "actual_object": "三部勾院",
           "reason": "十二月二十五日分为三部勾院；三司本体分治是二十四日，不能混成一个日期。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -712,7 +712,7 @@
           "actual_object": "三部勾院",
           "reason": "复并三部勾院为三司都勾院；变化对象是勾院。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -759,7 +759,7 @@
           "actual_object": "三部勾院",
           "reason": "复分为三部勾院；变化对象是勾院。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -806,7 +806,7 @@
           "actual_object": "三部勾院",
           "reason": "七月十六日三部勾院合一，与六月丁亥三部统合分开记录。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -853,7 +853,7 @@
           "actual_object": "三部勾院",
           "reason": "三勾院合为三司都勾院；staffing_change 字段在此对应机构结构，不是官职员额。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -900,7 +900,7 @@
           "actual_object": "征欠司",
           "reason": "三部各置征欠司，是下级机构设置。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -947,7 +947,7 @@
           "actual_object": "征欠司／蠲纳司",
           "reason": "下级机构避讳改名，不能画成三司改名。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -994,7 +994,7 @@
           "actual_object": "蠲纳司／理欠司",
           "reason": "下级机构改名，保留其名称变化，后续核定对应关系段。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1041,7 +1041,7 @@
           "actual_object": "三部凭由司",
           "reason": "合置三司都凭由司，合并主体是下级凭由司。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1088,7 +1088,7 @@
           "actual_object": "都理欠司、都凭由司",
           "reason": "两个下级机构合并；不能将 merge 字段直接当成三司合并。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1135,7 +1135,7 @@
           "actual_object": "勾簿司",
           "reason": "原文的始置指勾簿司；三司只是该记录的挂载对象。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "▲ 设置",
           "legacy_display": {
             "marker": "establish",
@@ -1182,7 +1182,7 @@
           "actual_object": "承受御宝凭由司",
           "reason": "在三司设置下级机构；与入内内侍省的前后关系需在第二层进一步核定。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1229,7 +1229,7 @@
           "actual_object": "河渠司",
           "reason": "始置的是河渠司。不能在三司主线上标成三司于此年新设。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "▲ 设置",
           "legacy_display": {
             "marker": "establish",
@@ -1276,7 +1276,7 @@
           "actual_object": "推勘院",
           "reason": "始置的是掌理三司狱案的推勘院，属于下级机构记录。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "▲ 设置",
           "legacy_display": {
             "marker": "establish",
@@ -1417,7 +1417,7 @@
           "actual_object": "粮料院",
           "reason": "粮料院一分为三；这是下级机构分合。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1464,7 +1464,7 @@
           "actual_object": "帐司勾院磨勘提举司",
           "reason": "始置的是所属机构；对应关系何时起始仍需结合关系与原文核定。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "▲ 设置",
           "legacy_display": {
             "marker": "establish",
@@ -1511,7 +1511,7 @@
           "actual_object": "帐司勾院磨勘提举司",
           "reason": "罢废的是帐司勾院磨勘提举司。三司的 preserve 字段也表明此记录不结束三司自身存续。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "▼ 罢废",
           "legacy_display": {
             "marker": "abolish",
@@ -1558,7 +1558,7 @@
           "actual_object": "金耀门书库",
           "reason": "创置的是金耀门书库，保留到下级机构层次。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "▲ 设置",
           "legacy_display": {
             "marker": "establish",
@@ -1614,7 +1614,7 @@
           "actual_object": "左藏库与三司的隶属关系",
           "reason": "曾隶三司是关系记载；开始日期未详，不据宋前期直接画精确起点。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1661,7 +1661,7 @@
           "actual_object": "祗候库与三司的隶属关系",
           "reason": "先后隶属提供相对顺序；元丰改制前这一时间口径尚须核定。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1708,7 +1708,7 @@
           "actual_object": "布库与三司的隶属关系",
           "reason": "建隆元年是原文所记布库设置时间；是否等于隶属三司起点，需另行核定。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1755,7 +1755,7 @@
           "actual_object": "都商税院与三司的隶属关系",
           "reason": "先后隶属三司、都提举市易司、太府寺；保留先后次序，不凭空补起讫年。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1802,7 +1802,7 @@
           "actual_object": "都提举市易司与三司的隶属关系",
           "reason": "原引文只载先后隶三司、太府寺，未载本记录的精确日期；日期证据待核。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1849,7 +1849,7 @@
           "actual_object": "在京粮料院与三司的隶属关系",
           "reason": "先后统辖是一条关系记载，不能转为三司本体变化；关系起讫待核。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1932,7 +1932,7 @@
           "actual_object": "西染院与三司的隶属关系",
           "reason": "原文为分隶，可能涉及多重管理；关系性质与时间均待第二层核定。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -1979,7 +1979,7 @@
           "actual_object": "南、北作坊与三司的隶属关系",
           "reason": "先后隶属的记录涉及两作坊，不能预先当作一条已核定的连续关系段。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -2026,7 +2026,7 @@
           "actual_object": "作坊物料库与三司的隶属关系",
           "reason": "先后隶属的关系记录，保留元丰前后转属线索；确切起讫待核。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -2073,7 +2073,7 @@
           "actual_object": "弓弩院与三司的隶属关系",
           "reason": "开宝九年明确用于弓弩院始置；与隶属关系起点是否一致，后续核定。",
           "role": "直接记录",
-          "route_status": "后续层次候选；未完成关系段核定",
+          "route_status": "已完成第二层初审；可画段、单端点和待核项分别保留",
           "old_glyph": "○ 一般记录",
           "legacy_display": {
             "marker": "record",
@@ -3399,9 +3399,9 @@
           "id": "L2",
           "category": "later",
           "dimension": "institution_structure",
-          "date_label": "待后续整理",
+          "date_label": "第二层已初审",
           "title": "下级机构相关",
-          "subtitle": "33 条 · 第二层候选",
+          "subtitle": "33 条均有去向 · 查看第二层数据",
           "direct_ids": [
             1105,
             1106,
@@ -3440,8 +3440,8 @@
           "participant_ids": [],
           "evidence": [],
           "source_relationship_ids": [],
-          "assertion": "完成了记录去向判别；尚未完成第二、三层的事件组织、关系类型与关系段起讫核定。",
-          "drawing": "保留原记录供后续层次使用；本轮不生成已核定的隶属存续线。"
+          "assertion": "已补查75条候选关系和专条；完成66个对象初审。10段可绘关系、12个单端点及待核项分别保存。",
+          "drawing": "从页首“第二层下属机构”进入同屏审查；每项独立给出关系绘图条件和原文依据。"
         },
         {
           "id": "L3",
