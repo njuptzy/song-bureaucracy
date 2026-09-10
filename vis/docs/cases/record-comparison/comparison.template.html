@@ -1,0 +1,307 @@
+<div id="sansi-comparison">
+  <style>
+    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#715124;--ss-later:#65776c;--ss-office:#766a8a;--ss-history:#80705c;--ss-selected:#866d6d;--ss-red:#a0432e;color:var(--ss-ink);background:var(--ss-paper);font:14px/1.6 "Songti SC","STSong","Noto Serif SC",serif;max-width:1100px;margin:0 auto;padding:22px;box-sizing:border-box;color-scheme:light}
+    #sansi-comparison *{box-sizing:border-box}
+    #sansi-comparison h2,#sansi-comparison h3,#sansi-comparison p{margin:0}
+    #sansi-comparison h2{font-size:22px;font-weight:500;letter-spacing:.07em}
+    #sansi-comparison h3{font-size:16px;font-weight:500}
+    #sansi-comparison button,#sansi-comparison summary{font:inherit;color:inherit;cursor:pointer}
+    #sansi-comparison button{appearance:none;background:none;border:1px solid transparent;text-align:left;min-width:0}
+    #sansi-comparison button:focus-visible,#sansi-comparison summary:focus-visible{outline:2px solid var(--ss-selected);outline-offset:3px}
+    #sansi-comparison .ss-small{font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;letter-spacing:0}
+    #sansi-comparison .ss-heading{display:flex;gap:14px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+    #sansi-comparison .ss-account{display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-block:1px solid var(--ss-line);padding:10px 0;margin-bottom:20px}
+    #sansi-comparison .ss-account strong{font-weight:500}
+    #sansi-comparison .ss-account .ss-add{color:var(--ss-red)}
+    #sansi-comparison .ss-controls{display:flex;gap:10px 18px;align-items:center;flex-wrap:wrap;margin:8px 0 15px;font-size:12px}
+    #sansi-comparison .ss-controls label{display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:100%}
+    #sansi-comparison .ss-controls select{font:inherit;font-size:14px;color:var(--ss-ink);background:var(--ss-panel);border:1px solid var(--ss-line);padding:6px 8px;border-radius:3px;max-width:100%}
+    #sansi-comparison .ss-controls input{font:inherit;max-width:220px;width:100%;color:var(--ss-muted)}
+    #sansi-comparison #ss-import-error{color:var(--ss-red);font-size:12px}
+    #sansi-comparison #ss-config-results:not(:empty){margin-top:8px}
+    #sansi-comparison .ss-config-values{display:flex;gap:6px 15px;flex-wrap:wrap;margin-top:7px}
+    #sansi-comparison .ss-columns{display:grid;grid-template-columns:minmax(0,1fr) 26px minmax(0,1fr);gap:12px;align-items:start}
+    #sansi-comparison .ss-column{min-width:0}
+    #sansi-comparison .ss-between{padding-top:110px;color:var(--ss-selected);font:24px/1.3 serif;text-align:center}
+    #sansi-comparison .ss-column-title{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+    #sansi-comparison .ss-group{margin:12px 0}
+    #sansi-comparison .ss-group-title{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:12px;color:var(--ss-muted);flex-wrap:wrap}
+    #sansi-comparison .ss-swatch{width:10px;height:10px;display:inline-block;background:var(--ss-core);flex:none}
+    #sansi-comparison .ss-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+    #sansi-comparison .ss-tile{min-height:36px;padding:5px 2px;text-align:center;border-radius:3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;background:color-mix(in srgb,var(--ss-tone) 11%,var(--ss-paper));border-bottom:3px solid var(--ss-tone)}
+    #sansi-comparison .ss-tile[data-linked="true"]{outline:2px solid var(--ss-selected);outline-offset:1px;background:color-mix(in srgb,var(--ss-selected) 17%,var(--ss-paper))}
+    #sansi-comparison .ss-tile[aria-pressed="true"]{background:var(--ss-selected);color:var(--ss-paper);border-color:var(--ss-selected)}
+    #sansi-comparison .ss-tile:hover{border-top-color:var(--ss-selected)}
+    #sansi-comparison .ss-supplement{border-top:1px dashed var(--ss-line);padding-top:10px;margin-top:14px}
+    #sansi-comparison .ss-supplement .ss-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+    #sansi-comparison .ss-supplement .ss-tile{font-family:inherit;font-size:12px;min-height:45px;padding:5px}
+    #sansi-comparison .ss-linked-count{margin-top:9px;min-height:20px;font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-outcomes{display:grid;gap:5px}
+    #sansi-comparison .ss-outcome{width:100%;display:grid;grid-template-columns:27px minmax(0,1fr);gap:9px;padding:6px 8px;border-radius:3px;border-bottom:1px solid var(--ss-line);align-items:start}
+    #sansi-comparison .ss-outcome[aria-pressed="true"]{background:color-mix(in srgb,var(--ss-selected) 11%,var(--ss-paper));border-color:var(--ss-selected);box-shadow:inset 3px 0 var(--ss-selected)}
+    #sansi-comparison .ss-outcome:hover{background:var(--ss-panel)}
+    #sansi-comparison .ss-result-glyph{width:26px;height:26px;color:var(--ss-core);margin-top:3px}
+    #sansi-comparison .ss-outcome-head{display:flex;gap:5px 10px;justify-content:space-between;flex-wrap:wrap}
+    #sansi-comparison .ss-outcome-date{font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-outcome-label{font-weight:500}
+    #sansi-comparison .ss-outcome-sub{font-size:12px;color:var(--ss-muted);display:block}
+    #sansi-comparison .ss-retained{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:5px}
+    #sansi-comparison .ss-retained .ss-outcome{grid-template-columns:1fr;gap:0}
+    #sansi-comparison .ss-later{border-top:1px dashed var(--ss-line);padding-top:10px;margin-top:10px}
+    #sansi-comparison .ss-later .ss-retained{margin-top:5px}
+    #sansi-comparison .ss-inspector{border-top:2px solid var(--ss-selected);margin-top:20px;padding-top:12px}
+    #sansi-comparison .ss-selection-title{display:flex;gap:6px 14px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
+    #sansi-comparison .ss-inspector-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+    #sansi-comparison .ss-inspector-grid>div{min-width:0}
+    #sansi-comparison .ss-inspector-label{font-size:12px;color:var(--ss-muted);margin-bottom:5px}
+    #sansi-comparison .ss-original-event{font-size:16px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-reason{margin-top:8px}
+    #sansi-comparison .ss-facts{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-inline-records{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}
+    #sansi-comparison .ss-inline-record{font-size:12px;padding:3px 7px;border:1px solid var(--ss-line);border-radius:3px}
+    #sansi-comparison .ss-inline-record[aria-pressed="true"]{background:var(--ss-selected);color:var(--ss-paper)}
+    #sansi-comparison details{margin-top:13px;border-top:1px solid var(--ss-line);padding-top:10px}
+    #sansi-comparison summary{font-size:12px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-evidence-body{margin-top:10px}
+    #sansi-comparison .ss-quote{border-left:3px solid var(--ss-line);padding:4px 0 4px 12px;margin:7px 0 12px;overflow-wrap:anywhere;white-space:pre-line}
+    #sansi-comparison .ss-source-line{font-size:12px;color:var(--ss-muted);overflow-wrap:anywhere}
+    #sansi-comparison .ss-relation{display:flex;gap:8px;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--ss-line)}
+    #sansi-comparison .ss-table{border-collapse:collapse;width:100%;table-layout:fixed;margin-top:8px;font-size:12px}
+    #sansi-comparison .ss-table th{text-align:left;font-weight:500;color:var(--ss-muted)}
+    #sansi-comparison .ss-table th,#sansi-comparison .ss-table td{padding:8px 7px;border-bottom:1px solid var(--ss-line);vertical-align:top;overflow-wrap:anywhere}
+    #sansi-comparison .ss-table th:first-child{width:74px}
+    #sansi-comparison .ss-table th:last-child{width:30%}
+    #sansi-comparison .ss-table tr[data-linked="true"]{background:color-mix(in srgb,var(--ss-selected) 10%,var(--ss-paper))}
+    #sansi-comparison .ss-table button{padding:0;text-decoration:underline;text-underline-offset:3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
+    #sansi-comparison .ss-footer{font-size:12px;color:var(--ss-muted);border-top:1px solid var(--ss-line);padding-top:10px;margin-top:16px}
+    #sansi-comparison [hidden]{display:none!important}
+    @media(max-width:680px){#sansi-comparison{padding:14px}#sansi-comparison .ss-columns{grid-template-columns:1fr;gap:16px}#sansi-comparison .ss-between{display:none}#sansi-comparison .ss-inspector-grid{grid-template-columns:1fr;gap:14px}#sansi-comparison .ss-table th:last-child{width:28%}}
+    @media(max-width:370px){#sansi-comparison .ss-grid{grid-template-columns:repeat(4,minmax(0,1fr))}#sansi-comparison .ss-retained{grid-template-columns:1fr}#sansi-comparison .ss-table th:first-child{width:65px}}
+    @media(pointer:coarse){#sansi-comparison .ss-tile,#sansi-comparison .ss-inline-record,#sansi-comparison summary{min-height:44px}#sansi-comparison summary{padding-block:8px}}
+  </style>
+  <header class="ss-heading"><h2>职官与机构 · 整理对照</h2><span class="ss-small">每格一条原记录 · 点击两侧联动</span></header>
+  <div class="ss-controls">
+    <label>研究对象 <select id="ss-case-select" aria-label="切换研究对象"></select></label>
+    <label class="ss-import">载入对象数据 <input id="ss-case-file" type="file" accept=".json,application/json" aria-label="载入其他机构或官职的对照JSON"></label>
+    <span id="ss-case-status" class="ss-small"></span>
+  </div>
+  <div id="ss-import-error" role="alert" hidden></div>
+  <div class="ss-account">
+    <span id="ss-account"></span><span id="ss-supplement-note" class="ss-add"></span>
+  </div>
+  <div class="ss-columns">
+    <section class="ss-column" aria-label="研究对象的全部原始时间点">
+      <div class="ss-column-title"><h3>原始记录</h3><span id="ss-focus-label" class="ss-small"></span></div>
+      <div id="ss-source-groups"></div>
+      <div id="ss-supplement-container" class="ss-supplement">
+        <div id="ss-supplement-label" class="ss-group-title"></div>
+        <div id="ss-supplement" class="ss-grid"></div>
+      </div>
+      <div id="ss-source-count" class="ss-linked-count" aria-live="polite"></div>
+    </section>
+    <div class="ss-between" aria-hidden="true">→</div>
+    <section class="ss-column" aria-label="整理结果及后续记录去向">
+      <div class="ss-column-title"><h3>整理结果</h3><span class="ss-small">按发生顺序 · 非比例时间轴</span></div>
+      <div id="ss-change-results" class="ss-outcomes"></div>
+      <div id="ss-config-results" class="ss-outcomes"></div>
+      <div id="ss-context-results" class="ss-retained"></div>
+      <div id="ss-later-container" class="ss-later">
+        <div id="ss-later-label" class="ss-group-title"></div>
+        <div id="ss-later-results" class="ss-retained"></div>
+      </div>
+    </section>
+  </div>
+  <section class="ss-inspector" aria-label="当前选择的原记录与整理判断">
+    <div class="ss-selection-title"><h3 id="ss-selection-title"></h3><span id="ss-selection-status" class="ss-small"></span></div>
+    <div class="ss-inspector-grid">
+      <div><div class="ss-inspector-label">来源记录</div><div id="ss-selected-source"></div></div>
+      <div><div class="ss-inspector-label">整理判断与画法</div><div id="ss-selected-result"></div></div>
+    </div>
+    <div id="ss-selected-links"></div>
+    <details id="ss-evidence"><summary id="ss-evidence-summary">原文与判断依据</summary><div id="ss-evidence-body" class="ss-evidence-body"></div></details>
+    <details id="ss-related"><summary id="ss-related-summary">参与者与关系记录</summary><div id="ss-related-body" class="ss-evidence-body"></div></details>
+  </section>
+  <details id="ss-all-records"><summary id="ss-all-summary"></summary><div id="ss-all-table"></div></details>
+  <details id="ss-raw-relations"><summary id="ss-raw-relations-summary"></summary><div id="ss-raw-relations-body"></div></details>
+  <footer id="ss-footer" class="ss-footer"></footer>
+  <script type="application/json" id="ss-comparison-data">__COMPARISON_DATA__</script>
+  <script>
+    (() => {
+      const root = document.getElementById('sansi-comparison');
+      const bundle = JSON.parse(root.querySelector('#ss-comparison-data').textContent);
+      const cases = new Map(bundle.cases.map(c=>[c.id,c]));
+      const $ = id => root.querySelector('#'+id);
+      let data, records, results, evidence;
+      const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const tone = dest => {
+        const r=results.get(dest);
+        return r.category==='later'?'var(--ss-later)':r.category==='configuration'?'var(--ss-office)':['state','context','pending'].includes(r.category)?'var(--ss-history)':'var(--ss-core)';
+      };
+      const members = dest => [...results.get(dest).direct_ids,...results.get(dest).participant_ids];
+      let selection;
+      const glyph = kind => {
+        const paths = {
+          divide_administration:'<path d="M3 13H12M12 13L22 5M12 13H23M12 13L22 21"/>',
+          reunify_administration:'<path d="M3 5L14 13M3 13H23M3 21L14 13"/>',
+          rename_and_reorganize:'<path d="M1 13H6M20 13H25"/><path d="M13 5L21 13L13 21L5 13Z" fill="var(--ss-paper)"/>',
+          abolish_and_transfer_duties:'<path d="M1 13H9M9 3V23M14 13H24M20 9L24 13L20 17"/>',
+          abolish:'<path d="M2 13H17M17 3V23"/>',
+          configuration:'<rect x="5" y="4" width="16" height="18" rx="2"/><path d="M9 10H17M9 16H17"/>',
+        };
+        return '<svg class="ss-result-glyph" viewBox="0 0 26 26" aria-hidden="true"><g stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">'+(paths[kind]||'<circle cx="13" cy="13" r="7"/>')+'</g></svg>';
+      };
+      const recordButton = (r, supplemental=false) => '<button type="button" class="ss-tile" data-record="'+r.id+'" aria-pressed="false" style="--ss-tone:'+tone(r.destinations[0])+'" aria-label="'+esc('TP'+r.id+'，'+r.time+'，'+r.event+'；去向：'+r.destinations.map(id=>results.get(id).title).join('、'))+'">'+(supplemental?'<span class="ss-mono">TP'+r.id+' · '+esc(r.entity.title)+'</span><br>'+esc(r.event):'TP'+r.id)+'</button>';
+      const outcomeButton = r => '<button type="button" class="ss-outcome" data-result="'+esc(r.id)+'" aria-pressed="false">'+(['change','configuration'].includes(r.category)?glyph(r.kind):'')+'<span><span class="ss-outcome-head"><span class="ss-outcome-label">'+esc(r.title)+'</span><span class="ss-outcome-date">'+esc(r.date_label)+'</span></span><span class="ss-outcome-sub">'+esc(r.subtitle)+'</span></span></button>';
+      const inlineRecord = id => {
+        const r = records.get(id);
+        return '<button type="button" class="ss-inline-record" data-record="'+id+'" aria-pressed="false">TP'+id+' · '+esc(r.entity.title)+'</button>';
+      };
+      const table = list => '<table class="ss-table"><thead><tr><th>记录</th><th>原时间与原事件</th><th>整理去向</th></tr></thead><tbody>'+list.map(r=>'<tr data-table-record="'+r.id+'"><td><button type="button" data-record="'+r.id+'">TP'+r.id+'</button></td><td><div class="ss-small">'+esc(r.time)+'</div>'+esc(r.event)+'</td><td>'+esc(r.destinations.map(id=>results.get(id).title).join('；'))+'<div class="ss-small">'+esc(r.reason)+'</div></td></tr>').join('')+'</tbody></table>';
+      function quoteBlock(q, source) {return '<div class="ss-source-line">'+esc(source)+'</div><blockquote class="ss-quote">'+esc(q)+'</blockquote>';}
+      function relationBlock(r){
+        const source=records.get(r.subject_id),recipient=records.get(r.object_id);
+        const sourceLabel=source?source.entity.title+' E'+source.entity_id:(r.source_title||'实体')+' E'+r.source_entity;
+        const targetLabel=recipient?recipient.entity.title+' E'+recipient.entity_id:(r.target_title||'实体')+' E'+r.target_entity;
+        return '<div class="ss-relation"><span class="ss-mono">R'+r.id+'</span><span>'+esc(sourceLabel)+' / TP'+r.subject_id+' → '+esc(targetLabel)+' / TP'+r.object_id+'</span><span>'+esc(r.relation_type)+'</span>'+(r.staff_quota!=null?'<span>原员额 '+esc(r.staff_quota)+'</span>':'')+'</div>'+quoteBlock(r.quotation,'关系原始引文')+(r.citations||[]).map(c=>'<div class="ss-source-line">C'+c.id+' · '+esc(c.citation)+'</div>').join('');
+      }
+      function loadCase(id){
+        data=cases.get(id);
+        records=new Map(data.records.map(r=>[r.id,r]));
+        results=new Map(data.results.map(r=>[r.id,r]));
+        evidence=new Map(data.evidence.map(q=>[q.id,q]));
+        const focal=data.records.filter(r=>r.origin==='focal');
+        const groups=new Map();
+        const labels={change:data.focus.type+'自身变化',state:'已有状态',context:'前史／背景',configuration:'官职配置',pending:'待判读'};
+        focal.forEach(r=>{
+          const targets=r.destinations.map(dest=>results.get(dest));
+          const categories=new Set(targets.map(t=>t.category));
+          const key=categories.size>1?'mixed':targets[0].category==='later'?targets[0].id:targets[0].category;
+          if(!groups.has(key))groups.set(key,{label:key==='mixed'?'跨类信息':targets[0].category==='later'?targets[0].title+'（候选）':labels[key]||'其他信息',records:[],dest:r.destinations[0]});
+          groups.get(key).records.push(r);
+        });
+        $('ss-source-groups').innerHTML=[...groups.values()].map(g=>'<div class="ss-group"><div class="ss-group-title"><span class="ss-swatch" style="background:'+tone(g.dest)+'" aria-hidden="true"></span>'+esc(g.label)+' · '+g.records.length+' 条</div><div class="ss-grid">'+g.records.map(r=>recordButton(r)).join('')+'</div></div>').join('');
+        const supplement=data.records.filter(r=>r.origin==='supplement'&&data.results.some(result=>result.direct_ids.includes(r.id)));
+        $('ss-supplement-container').hidden=!supplement.length;
+        $('ss-supplement-label').textContent='补充直接记录 · 不计入该对象的 '+focal.length+' 条';
+        $('ss-supplement').innerHTML=supplement.map(r=>recordButton(r,true)).join('');
+        $('ss-change-results').innerHTML=data.results.filter(r=>r.category==='change').map(outcomeButton).join('');
+        $('ss-config-results').innerHTML=data.results.filter(r=>r.category==='configuration').map(outcomeButton).join('');
+        $('ss-context-results').innerHTML=data.results.filter(r=>['state','context'].includes(r.category)).map(outcomeButton).join('');
+        const later=data.results.filter(r=>['later','pending'].includes(r.category));
+        $('ss-later-container').hidden=!later.length;
+        $('ss-later-label').textContent=later.some(r=>r.category==='pending')?'原始数据待判读':'仅判别去向 · 后续层次尚待整理';
+        $('ss-later-results').innerHTML=later.map(outcomeButton).join('');
+        $('ss-account').textContent=data.account;
+        $('ss-supplement-note').textContent=data.supplement_note||'';
+        $('ss-case-status').textContent=data.status;
+        $('ss-focus-label').textContent=data.focus.title+' E'+data.focus.id+' · '+focal.length+' 条';
+        $('ss-all-summary').textContent='全部 '+focal.length+' 条逐项对照 · 原时间、原事件、去向与理由';
+        $('ss-all-table').innerHTML=table(focal);
+        $('ss-footer').textContent=data.footer;
+        const rawRelations=data.raw_relationships||[];
+        $('ss-raw-relations').hidden=!rawRelations.length;
+        $('ss-raw-relations-summary').textContent='该对象关联的原始关系 · '+rawRelations.length+' 条（尚未逐条核定到整理结果）';
+        $('ss-raw-relations-body').innerHTML=rawRelations.map(relationBlock).join('');
+        root.querySelectorAll('details').forEach(d=>d.open=false);
+        selection=data.initial_selection||{type:'record',id:focal[0]?.id};
+        if(selection.id==null)selection={type:'result',id:data.results[0].id};
+        update();
+      }
+      function update() {
+        const raw = selection.type==='record'?records.get(selection.id):null;
+        const target = results.get(raw?(selection.destination||raw.destinations[0]):selection.id);
+        const linked = new Set(members(target.id));
+        const linkedFocal = [...linked].filter(id=>records.get(id).origin==='focal').length;
+        const linkedSupplement = [...linked].length-linkedFocal;
+        $('ss-source-count').textContent='当前对应：'+data.focus.title+' '+linkedFocal+' 条'+(linkedSupplement?' ＋ 外部时间点 '+linkedSupplement+' 条':'')+' → '+target.title;
+        $('ss-selection-title').textContent=raw?'TP'+raw.id+' → '+target.title:target.title+' ← 来源对照';
+        $('ss-selection-status').textContent=raw?raw.route_status:['later','pending'].includes(target.category)?'待后续判读／核定':'案例判断';
+        if(raw){
+          $('ss-selected-source').innerHTML='<div class="ss-small">'+esc(raw.time)+'</div><div class="ss-original-event">'+esc(raw.event)+'</div><div class="ss-facts"><span>挂载：'+esc(raw.entity.title)+' E'+raw.entity_id+'</span>'+(data.focus.type==='机构'?'<span>旧机构图规则：'+esc(raw.old_glyph)+'</span>':'')+'</div><div class="ss-facts"><span>原类型 <span class="ss-mono">'+esc(raw.event_type)+'</span></span><span>原存续字段 <span class="ss-mono">'+esc(raw.lifecycle_effect)+'</span></span></div>'+(raw.entity.type==='官职'?'<div class="ss-facts"><span>原品秩：'+esc(raw.attr_grade||'未载')+'</span><span>原性质字段：'+esc(raw.attr_officer_type||'未载')+'</span><span>原类别：'+esc(raw.attr_category||'未载')+'</span></div>':'');
+          $('ss-selected-result').innerHTML='<div class="ss-original-event">实际对象：'+esc(raw.actual_object)+'</div><div class="ss-reason">'+esc(raw.reason)+'</div><div class="ss-small" style="margin-top:6px">'+esc(target.drawing)+'</div>';
+        } else {
+          $('ss-selected-source').innerHTML='<div class="ss-original-event">'+linkedFocal+' 条'+esc(data.focus.title)+'记录'+(linkedSupplement?' ＋ '+linkedSupplement+' 条外部时间点':'')+'</div><div class="ss-small">'+(['later','pending'].includes(target.category)?'原记录完整保留，记录条数不等于变化事件数。':'直接记录与参与者对照分开列出；一段引文可支持多个事件。')+'</div>';
+          $('ss-selected-result').innerHTML='<div class="ss-original-event">'+esc(target.date_label)+'</div><div class="ss-reason">'+esc(target.assertion)+'</div><div class="ss-small" style="margin-top:6px">'+esc(target.drawing)+'</div>';
+        }
+        if(target.configuration){
+          const cfg=target.configuration;
+          $('ss-selected-result').insertAdjacentHTML('beforeend','<div class="ss-config-values"><span>员额：'+esc(cfg.staff_quota??'未载')+'</span><span>品秩：'+esc(cfg.grade??'未载')+'</span><span>性质／职事：'+esc(cfg.office_nature??'未载')+'</span></div><div class="ss-small">'+esc(cfg.source)+'</div>');
+        }
+        $('ss-selected-links').innerHTML=['later','pending'].includes(target.category)?'<details><summary>'+target.direct_ids.length+' 条记录的逐项去向</summary>'+table(target.direct_ids.map(id=>records.get(id)))+'</details>':'<div class="ss-small" style="margin-top:10px">直接记录</div><div class="ss-inline-records">'+target.direct_ids.map(inlineRecord).join('')+'</div>';
+        if(raw&&raw.destinations.length>1)$('ss-selected-links').insertAdjacentHTML('afterbegin','<div class="ss-small">此记录同时支持多项结果</div><div class="ss-inline-records">'+raw.destinations.map(id=>'<button type="button" class="ss-inline-record" data-destination="'+esc(id)+'">'+esc(results.get(id).title)+'</button>').join('')+'</div>');
+        let quotes='';
+        if(raw){
+          quotes+=quoteBlock(raw.quotation,'TP'+raw.id+' 的原始引文');
+          quotes+=raw.citations.map(c=>'<div class="ss-source-line">C'+c.id+' · '+esc(c.citation)+'</div>'+(c.quotation&&c.quotation!==raw.quotation?quoteBlock(c.quotation,'该引用保存的引文'):'')).join('');
+        }
+        quotes+=target.evidence.map(id=>{const q=evidence.get(id);return quoteBlock(q.quotation,q.id+' · 《'+q.entry_title+'》 #'+q.entry_id+' · p.'+q.page+' · '+q.field);}).join('');
+        $('ss-evidence-summary').textContent='原文与判断依据'+(target.status==='source_boundary_conflict'?' · 含来源差异':'');
+        $('ss-evidence-body').innerHTML=quotes||'<div class="ss-small">选择左侧任一记录查看原始引文；此组尚未完成后续层次的逐事件整理。</div>';
+        const rels=data.relationships.filter(r=>(target.source_relationship_ids||[]).includes(r.id));
+        $('ss-related').hidden=['later','pending'].includes(target.category);
+        $('ss-related-summary').textContent='参与者与关系记录 · '+target.participant_ids.length+' 条参与者时间点 / '+rels.length+' 条关系';
+        let related='<div class="ss-inline-records">'+target.participant_ids.map(inlineRecord).join('')+'</div>';
+        if(rels.length){
+          related+='<div class="ss-small">原关系类型按数据保留；整理语义依据原文判定。关系数不计入时间点数。</div>';
+          related+=rels.map(relationBlock).join('');
+        }else{related+='<div class="ss-small">此项未挂接已核定的事件参与关系；判断依据保留在时间点与引文中。</div>';}
+        $('ss-related-body').innerHTML=related;
+        root.querySelectorAll('[data-record]').forEach(b=>{
+          const id=Number(b.dataset.record);
+          b.setAttribute('aria-pressed',String(raw?.id===id));
+          b.dataset.linked=String(linked.has(id));
+        });
+        root.querySelectorAll('[data-result]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.result===target.id)));
+        root.querySelectorAll('[data-table-record]').forEach(row=>row.dataset.linked=String(linked.has(Number(row.dataset.tableRecord))));
+      }
+      root.addEventListener('click',event=>{
+        const input=event.target.closest('button[data-record]');
+        const output=event.target.closest('button[data-result]');
+        const destination=event.target.closest('button[data-destination]');
+        if(input&&root.contains(input)){selection={type:'record',id:Number(input.dataset.record)};update();}
+        else if(output&&root.contains(output)){selection={type:'result',id:output.dataset.result};update();}
+        else if(destination&&selection.type==='record'){selection.destination=destination.dataset.destination;update();}
+      });
+      function refreshOptions(){
+        $('ss-case-select').innerHTML=[...cases.values()].map(c=>'<option value="'+esc(c.id)+'">'+esc(c.focus.title)+' · '+esc(c.focus.type)+' · '+esc(c.id)+'</option>').join('');
+      }
+      function validateImportedCase(c){
+        if(!c||c.schema_version!==2||typeof c.id!=='string'||!c.focus||!Number.isInteger(c.focus.id)||!['机构','官职'].includes(c.focus.type)||!Array.isArray(c.records)||!Array.isArray(c.results)||!c.results.length||!Array.isArray(c.evidence)||!Array.isArray(c.relationships))throw Error('对象数据缺少版本、对象类型、原记录或整理结果。');
+        const rs=new Map(c.results.map(r=>[r.id,r]));
+        const tps=new Set(c.records.map(r=>r.id));
+        if(rs.size!==c.results.length||tps.size!==c.records.length)throw Error('记录或结果编号重复。');
+        c.results.forEach(r=>{
+          if(typeof r.id!=='string'||!['change','state','context','configuration','later','pending'].includes(r.category)||!Array.isArray(r.direct_ids)||!Array.isArray(r.participant_ids)||!Array.isArray(r.evidence))throw Error('结果分类或来源列表不完整。');
+          if([...r.direct_ids,...r.participant_ids].some(id=>!tps.has(id)))throw Error('结果引用了不存在的原记录。');
+          if(r.evidence.some(id=>!c.evidence.some(q=>q.id===id)))throw Error('结果引用了不存在的证据。');
+        });
+        c.records.forEach(r=>{
+          if(!Number.isInteger(r.id)||!Number.isInteger(r.entity_id)||!r.entity||!Array.isArray(r.citations)||!r.citations.every(c=>Number.isInteger(c.id))||!Array.isArray(r.destinations)||!r.destinations.length||!['focal','supplement'].includes(r.origin))throw Error('原记录缺少有效编号、对象、引用或去向。');
+          if((r.entity_id===c.focus.id)!==(r.origin==='focal'))throw Error('本体记录与补充记录的计数范围不一致。');
+          r.destinations.forEach(id=>{const out=rs.get(id);if(!out||![...out.direct_ids,...out.participant_ids].includes(r.id))throw Error('原记录与整理结果的双向映射不一致。');});
+        });
+        c.results.forEach(r=>[...r.direct_ids,...r.participant_ids].forEach(id=>{if(!c.records.find(t=>t.id===id).destinations.includes(r.id))throw Error('整理结果与原记录的反向映射不一致。');}));
+        [...c.relationships,...(c.raw_relationships||[])].forEach(r=>{if(!Number.isInteger(r.id)||!Number.isInteger(r.subject_id)||!Number.isInteger(r.object_id)||(r.citations||[]).some(q=>!Number.isInteger(q.id)))throw Error('关系编号或引用编号无效。');});
+        if(c.initial_selection&&((c.initial_selection.type==='record'&&!tps.has(c.initial_selection.id))||(c.initial_selection.type==='result'&&!rs.has(c.initial_selection.id))))throw Error('默认选择不存在。');
+      }
+      $('ss-case-select').addEventListener('change',e=>loadCase(e.target.value));
+      $('ss-case-file').addEventListener('change',async e=>{
+        const field=e.target;
+        const file=field.files[0];if(!file)return;
+        try{
+          const parsed=JSON.parse(await file.text());
+          const additions=parsed.cases||[parsed];
+          if(!Array.isArray(additions)||!additions.length)throw Error('文件中没有对象数据。');
+          additions.forEach(validateImportedCase);
+          additions.forEach(c=>cases.set(c.id,c));
+          refreshOptions();$('ss-case-select').value=additions[0].id;loadCase(additions[0].id);
+          $('ss-import-error').hidden=true;
+        }catch(error){$('ss-import-error').textContent='未载入：'+error.message;$('ss-import-error').hidden=false;}
+        field.value='';
+      });
+      refreshOptions();
+      loadCase(bundle.cases[0].id);
+    })();
+  </script>
+</div>
