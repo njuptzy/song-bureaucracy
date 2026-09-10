@@ -64,7 +64,18 @@
     #sansi-comparison .ss-reason{margin-top:7px;overflow-wrap:anywhere}
     #sansi-comparison .ss-facts{display:flex;gap:3px 12px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--ss-muted);overflow-wrap:anywhere}
     #sansi-comparison .ss-config-values{display:flex;gap:5px 12px;flex-wrap:wrap;margin-top:7px}
-    #sansi-comparison .ss-inspector{min-width:0;min-height:0;border-left:1px solid var(--ss-line);padding-left:20px;display:grid;grid-template-rows:auto auto auto minmax(0,1fr);gap:12px;overflow:hidden}
+    #sansi-comparison .ss-inspector{min-width:0;min-height:0;border-left:1px solid var(--ss-line);padding-left:20px;display:grid;grid-template-rows:auto auto auto auto minmax(0,1fr);gap:12px;overflow:hidden}
+    #sansi-comparison .ss-visual-comparison{border-block:1px solid var(--ss-line);padding:10px 0;min-width:0}
+    #sansi-comparison .ss-visual-heading{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:14px}
+    #sansi-comparison .ss-visual-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+    #sansi-comparison .ss-visual-side{min-width:0;display:grid;grid-template-rows:auto 106px auto;align-content:start;font-size:13px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-visual-side h4{margin:0;font-size:14px;font-weight:500}
+    #sansi-comparison .ss-mini{display:block;width:100%;height:106px;color:var(--ss-tone,var(--ss-ink))}
+    #sansi-comparison .ss-mini text{font-family:"Songti SC","STSong",serif;fill:var(--ss-ink);font-size:12px}
+    #sansi-comparison .ss-mini .ss-mini-note{fill:var(--ss-muted);font-size:11px}
+    #sansi-comparison .ss-visual-description{line-height:1.6}
+    #sansi-comparison .ss-visual-basis{margin-top:7px;font-size:11px;color:var(--ss-muted)}
+    @media(max-width:1000px){#sansi-comparison .ss-inspector{overflow:auto;grid-template-rows:auto auto auto minmax(140px,1fr)!important}}
     #sansi-comparison .ss-selection-title{display:grid;gap:4px}
     #sansi-comparison #ss-selection-title{font-size:16px;overflow-wrap:anywhere}
     #sansi-comparison .ss-evidence-panes{min-height:0;display:grid;grid-template-rows:minmax(0,1fr)}
@@ -123,6 +134,11 @@
     <aside class="ss-inspector" aria-label="对应原文与关系证据">
       <div class="ss-column-title"><h3>原文与依据</h3><span class="ss-small">随选择联动</span></div>
       <div class="ss-selection-title"><h3 id="ss-selection-title"></h3></div>
+      <section class="ss-visual-comparison" aria-label="原图与拟采用的图形表达对照">
+        <div class="ss-visual-heading"><span>图中表示对照</span><span class="ss-small">局部示意 · 非比例时间轴</span></div>
+        <div class="ss-visual-pair"><div class="ss-visual-side"><h4>原来怎么画</h4><div id="ss-old-visual"></div><div id="ss-old-description" class="ss-visual-description"></div></div><div class="ss-visual-side"><h4>现在准备怎么画</h4><div id="ss-new-visual"></div><div id="ss-new-description" class="ss-visual-description"></div></div></div>
+        <div class="ss-visual-basis">原图按现有演变图规则示意；右图为拟采用表达。细灰线仅定位，粗线表示有据阶段。</div>
+      </section>
       <div class="ss-tabs" role="tablist" aria-label="证据类型"><button type="button" id="ss-evidence-tab" role="tab" data-evidence-view="evidence" aria-controls="ss-evidence" aria-selected="true">原文证据</button><button type="button" id="ss-related-tab" role="tab" data-evidence-view="related" aria-controls="ss-related" aria-selected="false">参与关系</button><button type="button" id="ss-raw-tab" role="tab" data-evidence-view="raw" aria-controls="ss-raw-relations" aria-selected="false">全部原关系</button></div>
       <div class="ss-evidence-panes">
         <section class="ss-scroll" id="ss-evidence" role="tabpanel" aria-labelledby="ss-evidence-tab"><div id="ss-selected-links"></div><div id="ss-evidence-summary" class="ss-panel-summary"></div><div id="ss-evidence-body"></div></section>
@@ -179,6 +195,76 @@
         return '<button type="button" class="ss-inline-record" data-record="'+id+'" aria-pressed="false">TP'+id+' · '+esc(r.entity.title)+'</button>';
       };
       const table = list => '<table class="ss-table"><thead><tr><th>记录</th><th>原时间与原事件</th><th>整理去向</th></tr></thead><tbody>'+list.map(r=>'<tr data-table-record="'+r.id+'"><td><button type="button" data-record="'+r.id+'">TP'+r.id+'</button></td><td><div class="ss-small">'+esc(r.time)+'</div>'+esc(r.event)+'</td><td>'+esc(r.destinations.map(id=>results.get(id).title).join('；'))+'<div class="ss-small">'+esc(r.reason)+'</div></td></tr>').join('')+'</tbody></table>';
+      const miniText=(x,y,value,anchor='middle',small=false)=>'<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'"'+(small?' class="ss-mini-note"':'')+'>'+esc(value)+'</text>';
+      const miniPath=(d,width=5,extra='')=>'<path d="'+d+'" fill="none" stroke="currentColor" stroke-width="'+width+'" stroke-linecap="butt" stroke-linejoin="round" '+extra+'/>';
+      const miniSvg=(body,label,color)=>'<svg class="ss-mini" viewBox="0 0 300 106" role="img" aria-label="'+esc(label)+'" style="--ss-tone:'+color+'"><title>'+esc(label)+'</title>'+body+'</svg>';
+      function oldMarker(marker,x=150,y=49){
+        if(marker==='none')return '';
+        if(marker==='establish')return '<path d="M'+x+' '+(y-8)+'L'+(x+8)+' '+(y+6.5)+'H'+(x-8)+'Z" fill="#563905"/>';
+        if(marker==='abolish')return '<path d="M'+x+' '+(y+8)+'L'+(x+8)+' '+(y-6.5)+'H'+(x-8)+'Z" fill="var(--ss-red)"/>';
+        if(marker==='affiliation_change')return '<path d="M'+x+' '+(y-8)+'L'+(x+8)+' '+y+'L'+x+' '+(y+8)+'L'+(x-8)+' '+y+'Z" fill="var(--ss-paper)" stroke="var(--ss-selected)"/>';
+        return '<circle cx="'+x+'" cy="'+y+'" r="4.2" fill="var(--ss-paper)" stroke="#563905"/>';
+      }
+      const oldMarkerLabel=marker=>({establish:'设置／复置',abolish:'罢废',record:'一般记录',affiliation_change:'改隶',none:'不绘轴上标记'})[marker]||'未核对';
+      function oldVisual(raw,target){
+        if(!raw){
+          const direct=target.direct_ids.map(id=>records.get(id));
+          const grouped=new Map();
+          direct.forEach(r=>{const v=r.legacy_display;const key=v?v.placement+':'+v.marker:'unknown';if(!grouped.has(key))grouped.set(key,{v,count:0});grouped.get(key).count++;});
+          const body=[...grouped.values()].map(({v,count},i)=>{const x=50+(i%3)*100,y=22+Math.floor(i/3)*48;return (v?oldMarker(v.marker,x,y):miniText(x,y,'待核'))+miniText(x,y+20,(v?.placement==='off_axis'?'轴外':v?.placement==='structure'?'结构带':v?oldMarkerLabel(v.marker):'未核对')+' × '+count,'middle',true);}).join('');
+          return {body,description:direct.length+' 条直接记录，分布在 '+new Set(direct.map(r=>r.entity_id)).size+' 个对象名下。选择一条记录可查看原符号及归属；符号数量不等于事件数。'};
+        }
+        const v=raw.legacy_display;
+        if(!v)return {body:miniText(150,46,'原图规则尚未核对'),description:'该导入记录未提供原图表示依据，暂不猜测原符号。'};
+        if(v.placement==='detail_only')return {body:miniText(150,38,'宋前信息 · 仅保留详情')+miniText(150,69,'原时间轴上没有独立标记','middle',true),description:'记录归“'+raw.entity.title+'”，作为宋前详情保留，原图不绘制独立时间轴符号。'};
+        const onAxis=v.placement==='lane';
+        const body=miniText(150,18,v.label)+(onAxis?miniPath('M20 49H280',1,'style="stroke:var(--ss-line)"'):'')+oldMarker(v.marker)+miniText(150,79,oldMarkerLabel(v.marker))+(onAxis?miniText(150,99,'细线为定位轴，不表示存续','middle',true):'');
+        const effect={preserve:'该记录保留原存续状态',deactivate:'原字段要求结束挂载对象的存续',activate:'原字段要求开启挂载对象的存续',ignore:'该记录不参与存续推断'}[v.lifecycle_effect]||'存续影响待核';
+        return {body,description:'挂在“'+raw.entity.title+'”名下。'+effect+'；符号与存续影响分开判断。'+(v.time_kind==='bounded'?'时间为时期锚定，不是精确始年。':'')};
+      }
+      function proposedVisual(raw,r){
+        let body,description=r.drawing;
+        if(r.category==='pending'){
+          body=miniText(150,42,'待核定变化对象与证据')+miniText(150,71,'暂不生成事件点或存续段','middle',true);
+        }else if(r.category==='later'){
+          const office=r.dimension==='office_staffing';
+          body=miniText(150,21,'第一层：不加本体变化点')+miniPath('M150 31V51M145 46L150 51L155 46',2)+miniText(150,73,office?'第三层 · 官职与编制':'第二层 · 下级机构关系')+miniText(150,96,'关系起讫、事件位置待核','middle',true);
+          description=(raw?'实际对象：'+raw.actual_object+'。':'')+'先归入'+(office?'官职与编制层':'下级机构关系层')+'；核定后再画关系段与事件标记，当前不补画起止点。';
+        }else if(r.category==='context'){
+          body=miniText(150,26,'前史旁注')+miniPath('M35 36V72H265',1)+miniText(150,59,r.date_label)+miniText(150,96,'与宋代存续线分开','middle',true);
+        }else if(r.category==='state'){
+          body=miniText(150,24,'已有建制 · 始年未详')+miniPath('M25 52H85',5,'stroke-dasharray="4 4"')+miniPath('M85 52H280')+miniText(150,92,'不把“沿置”画成精确设置点','middle',true);
+        }else if(r.category==='configuration'){
+          const cfg=r.configuration||{},q=cfg.staff_quota;
+          const maximum=Math.max(1,...data.results.map(v=>typeof v.configuration?.staff_quota==='number'?v.configuration.staff_quota:0));
+          const height=32*Math.max(0,q||0)/maximum;
+          body=miniText(150,18,r.date_label)+miniPath('M25 66H275',1,'style="stroke:var(--ss-line)"')+(typeof q==='number'&&q>=0?'<rect x="45" y="'+(66-height)+'" width="20" height="'+height+'" fill="currentColor"/>'+miniText(55,29,q+' 人'):miniText(55,48,'员额未载'))+miniText(172,45,'品秩：'+(cfg.grade||'未载'))+miniText(172,62,'性质／职事：'+(cfg.office_nature?'有据':'未载'))+miniText(150,95,'同一官职行 · 同一时期配置','middle',true);
+          description=r.drawing+(cfg.office_nature?'职事：'+cfg.office_nature+'。':'')+'柱高按本对象最大已知员额缩放。';
+        }else if(r.kind==='rename_and_reorganize'){
+          const rename=(Array.isArray(r.effects)?r.effects:[]).find(e=>e.operation==='rename');
+          body=miniText(73,24,rename?.from||'原名')+miniText(227,24,rename?.to||'新名')+miniPath('M20 53H280')+'<path d="M150 44L159 53L150 62L141 53Z" fill="var(--ss-paper)" stroke="currentColor" stroke-width="3"/>'+miniText(150,94,'改名 · 同一阶段连续','middle',true);
+        }else if(r.kind==='divide_administration'){
+          body=miniText(66,25,'统合阶段结束')+miniPath('M20 53H113M113 40V66')+miniPath('M145 53H163M163 53L182 35M163 53H187M163 53L182 71',3)+miniText(236,40,'分为多部')+miniText(236,63,'分别治理')+miniText(150,97,'分治符号 ≠ 各部实体消失','middle',true);
+        }else if(r.kind==='reunify_administration'){
+          const conflict=r.status==='source_boundary_conflict';
+          body=miniText(49,23,'多部合一')+miniPath('M24 36L49 53M24 53H73M24 70L49 53',3)+(conflict?miniPath('M100 53H145',5,'stroke-dasharray="5 4"')+miniPath('M145 53H280'):miniPath('M100 53H280'))+'<circle cx="100" cy="53" r="7" fill="currentColor"/>'+miniText(193,28,'统合阶段开始')+miniText(150,96,conflict?'起点有来源差异 · 保留争议':'各部是否继续存在另行判断','middle',true);
+        }else if(['abolish','abolish_and_transfer_duties'].includes(r.kind)){
+          const transfer=r.kind==='abolish_and_transfer_duties';
+          const recipient=(Array.isArray(r.participants)?r.participants:[]).find(p=>p.role==='recipient_of_duties');
+          body=miniText(76,25,'有据存续结束')+miniPath('M20 53H132M132 39V67')+(transfer?miniText(214,25,'职事转移')+miniPath('M160 53H279M271 46L279 53L271 60',3)+miniText(219,81,recipient?.label||'接收方'):'')+miniText(150,101,transfer?'终止符号 ＋ 转移箭头':'终止符号 · 不延长存续线','middle',true);
+        }else{
+          body=miniText(150,40,'已保留整理判断')+miniText(150,70,'具体图形尚未设计','middle',true);
+        }
+        if(raw&&r.participant_ids.includes(raw.id))description='此条是参与者对照；右图表示它所支持的共同事件。'+description;
+        return {body,description};
+      }
+      function updateVisualComparison(raw,target){
+        const old=oldVisual(raw,target),next=proposedVisual(raw,target);
+        $('ss-old-visual').innerHTML=miniSvg(old.body,'原图：'+old.description,'var(--ss-history)');
+        $('ss-new-visual').innerHTML=miniSvg(next.body,'拟采用：'+next.description,tone(target.id));
+        $('ss-old-description').textContent=old.description;
+        $('ss-new-description').textContent=next.description;
+      }
       function quoteBlock(q, source) {return '<div class="ss-source-line">'+esc(source)+'</div><blockquote class="ss-quote">'+esc(q)+'</blockquote>';}
       function relationBlock(r){
         const source=records.get(r.subject_id),recipient=records.get(r.object_id);
@@ -241,8 +327,9 @@
         $('ss-source-count').textContent='当前对应：'+data.focus.title+' '+linkedFocal+' 条'+(linkedSupplement?' ＋ 外部时间点 '+linkedSupplement+' 条':'')+' → '+target.title;
         $('ss-selection-title').textContent=raw?'TP'+raw.id+' → '+target.title:target.title+' ← 来源对照';
         $('ss-selection-status').textContent=raw?raw.route_status:['later','pending'].includes(target.category)?'待后续判读／核定':'案例判断';
+        updateVisualComparison(raw,target);
         if(raw){
-          $('ss-selected-source').innerHTML='<div class="ss-small">'+esc(raw.time)+'</div><div class="ss-original-event">'+esc(raw.event)+'</div><div class="ss-facts"><span>挂载：'+esc(raw.entity.title)+' E'+raw.entity_id+'</span>'+(data.focus.type==='机构'?'<span>旧机构图规则：'+esc(raw.old_glyph)+'</span>':'')+'</div><div class="ss-facts"><span>原类型 <span class="ss-mono">'+esc(raw.event_type)+'</span></span><span>原存续字段 <span class="ss-mono">'+esc(raw.lifecycle_effect)+'</span></span></div>'+(raw.entity.type==='官职'?'<div class="ss-facts"><span>原品秩：'+esc(raw.attr_grade||'未载')+'</span><span>原性质字段：'+esc(raw.attr_officer_type||'未载')+'</span><span>原类别：'+esc(raw.attr_category||'未载')+'</span></div>':'');
+          $('ss-selected-source').innerHTML='<div class="ss-small">'+esc(raw.time)+'</div><div class="ss-original-event">'+esc(raw.event)+'</div><div class="ss-facts"><span>挂载：'+esc(raw.entity.title)+' E'+raw.entity_id+'</span>'+(raw.legacy_display?'<span>原图位置：'+esc(raw.legacy_display.label)+'</span>':'')+'</div><div class="ss-facts"><span>原类型 <span class="ss-mono">'+esc(raw.event_type)+'</span></span><span>原存续字段 <span class="ss-mono">'+esc(raw.lifecycle_effect)+'</span></span></div>'+(raw.entity.type==='官职'?'<div class="ss-facts"><span>原品秩：'+esc(raw.attr_grade||'未载')+'</span><span>原性质字段：'+esc(raw.attr_officer_type||'未载')+'</span><span>原类别：'+esc(raw.attr_category||'未载')+'</span></div>':'');
           $('ss-selected-result').innerHTML='<div class="ss-original-event">实际对象：'+esc(raw.actual_object)+'</div><div class="ss-reason">'+esc(raw.reason)+'</div><div class="ss-small" style="margin-top:6px">'+esc(target.drawing)+'</div>';
         } else {
           $('ss-selected-source').innerHTML='<div class="ss-original-event">'+linkedFocal+' 条'+esc(data.focus.title)+'记录'+(linkedSupplement?' ＋ '+linkedSupplement+' 条外部时间点':'')+'</div><div class="ss-small">'+(['later','pending'].includes(target.category)?'原记录完整保留，记录条数不等于变化事件数。':'直接记录与参与者对照分开列出；一段引文可支持多个事件。')+'</div>';

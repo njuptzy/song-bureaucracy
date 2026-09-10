@@ -66,7 +66,15 @@
           "reason": "906 年只记名称源流，不能作为宋代三司机构的设置时间。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "none",
+            "placement": "detail_only",
+            "label": "宋前信息 · 仅保留详情",
+            "time_kind": "pre_song",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 788,
@@ -123,7 +131,15 @@
           "reason": "沿置说明宋初已有该建制；不把时期记载转成精确设置日期。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 789,
@@ -162,7 +178,15 @@
           "reason": "三司分为三部各治。三条参与关系共同表达这一次分治。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 790,
@@ -201,7 +225,15 @@
           "reason": "三司条明确记五月合并；三部条将分治期记至十月，两个来源主张都保留。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "activate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 791,
@@ -249,7 +281,15 @@
           "reason": "总计司条明确说改名。保持此阶段身份连续，不能只据 deactivate 字段画成三司灭亡。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 792,
@@ -297,7 +337,15 @@
           "reason": "记录三部重新统合。六月丁亥由三部条补足；同年七月的勾院合并是另一件事。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "activate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 793,
@@ -336,7 +384,15 @@
           "reason": "原文同时支持罢三司与职事转移。接收方是既存的尚书省户部 E1368。",
           "role": "直接记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1105,
@@ -375,7 +431,15 @@
           "reason": "盐铁、户部二勾院合并；改变的是所属勾院组合。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1106,
@@ -414,7 +478,15 @@
           "reason": "三部勾院合为三司勾院；不能将勾院合并当作三司本体合并。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1107,
@@ -453,7 +525,15 @@
           "reason": "再次分为盐铁、度支、户部勾院，属于下级机构结构变化。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1108,
@@ -492,7 +572,15 @@
           "reason": "三部勾院合为三司都勾院，保留为下级结构事件候选。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1109,
@@ -531,7 +619,15 @@
           "reason": "五月分为三部勾院，与同月三部合为三司分别记事；同年同月不足以合并事件。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1110,
@@ -570,7 +666,15 @@
           "reason": "十二月二十五日分为三部勾院；三司本体分治是二十四日，不能混成一个日期。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1111,
@@ -609,7 +713,15 @@
           "reason": "复并三部勾院为三司都勾院；变化对象是勾院。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1112,
@@ -648,7 +760,15 @@
           "reason": "复分为三部勾院；变化对象是勾院。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1113,
@@ -687,7 +807,15 @@
           "reason": "七月十六日三部勾院合一，与六月丁亥三部统合分开记录。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1114,
@@ -726,7 +854,15 @@
           "reason": "三勾院合为三司都勾院；staffing_change 字段在此对应机构结构，不是官职员额。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1163,
@@ -765,7 +901,15 @@
           "reason": "三部各置征欠司，是下级机构设置。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1166,
@@ -804,7 +948,15 @@
           "reason": "下级机构避讳改名，不能画成三司改名。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1167,
@@ -843,7 +995,15 @@
           "reason": "下级机构改名，保留其名称变化，后续核定对应关系段。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1175,
@@ -882,7 +1042,15 @@
           "reason": "合置三司都凭由司，合并主体是下级凭由司。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1179,
@@ -921,7 +1089,15 @@
           "reason": "两个下级机构合并；不能将 merge 字段直接当成三司合并。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1185,
@@ -960,7 +1136,15 @@
           "reason": "原文的始置指勾簿司；三司只是该记录的挂载对象。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1194,
@@ -999,7 +1183,15 @@
           "reason": "在三司设置下级机构；与入内内侍省的前后关系需在第二层进一步核定。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1196,
@@ -1038,7 +1230,15 @@
           "reason": "始置的是河渠司。不能在三司主线上标成三司于此年新设。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1202,
@@ -1077,7 +1277,15 @@
           "reason": "始置的是掌理三司狱案的推勘院，属于下级机构记录。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1207,
@@ -1116,7 +1324,15 @@
           "reason": "复置的是官职／差遣；应检查编制隶属，不能画成三司复置。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置／复置"
+          "old_glyph": "▲ 设置／复置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1211,
@@ -1155,7 +1371,15 @@
           "reason": "始置的是官职，后续同名专职官的职分差异也需保留。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1214,
@@ -1194,7 +1418,15 @@
           "reason": "粮料院一分为三；这是下级机构分合。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1252,
@@ -1233,7 +1465,15 @@
           "reason": "始置的是所属机构；对应关系何时起始仍需结合关系与原文核定。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1253,
@@ -1272,7 +1512,15 @@
           "reason": "罢废的是帐司勾院磨勘提举司。三司的 preserve 字段也表明此记录不结束三司自身存续。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▼ 罢废"
+          "old_glyph": "▼ 罢废",
+          "legacy_display": {
+            "marker": "abolish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 1263,
@@ -1311,7 +1559,15 @@
           "reason": "创置的是金耀门书库，保留到下级机构层次。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 6453,
@@ -1359,7 +1615,15 @@
           "reason": "曾隶三司是关系记载；开始日期未详，不据宋前期直接画精确起点。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 6531,
@@ -1398,7 +1662,15 @@
           "reason": "先后隶属提供相对顺序；元丰改制前这一时间口径尚须核定。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 6548,
@@ -1437,7 +1709,15 @@
           "reason": "建隆元年是原文所记布库设置时间；是否等于隶属三司起点，需另行核定。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 6579,
@@ -1476,7 +1756,15 @@
           "reason": "先后隶属三司、都提举市易司、太府寺；保留先后次序，不凭空补起讫年。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "off_axis",
+            "label": "时间未明（轴外）",
+            "time_kind": "undated",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 6598,
@@ -1515,7 +1803,15 @@
           "reason": "原引文只载先后隶三司、太府寺，未载本记录的精确日期；日期证据待核。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 6817,
@@ -1554,7 +1850,15 @@
           "reason": "先后统辖是一条关系记载，不能转为三司本体变化；关系起讫待核。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "off_axis",
+            "label": "时间未明（轴外）",
+            "time_kind": "undated",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 7831,
@@ -1629,7 +1933,15 @@
           "reason": "原文为分隶，可能涉及多重管理；关系性质与时间均待第二层核定。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 7911,
@@ -1668,7 +1980,15 @@
           "reason": "先后隶属的记录涉及两作坊，不能预先当作一条已核定的连续关系段。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 7977,
@@ -1707,7 +2027,15 @@
           "reason": "先后隶属的关系记录，保留元丰前后转属线索；确切起讫待核。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 8055,
@@ -1746,7 +2074,15 @@
           "reason": "开宝九年明确用于弓弩院始置；与隶属关系起点是否一致，后续核定。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 15149,
@@ -1785,7 +2121,15 @@
           "reason": "大将归三司为衙职，属于机构与官职的关系；不能解释为三司机构自身存废。",
           "role": "直接记录",
           "route_status": "后续层次候选；未完成关系段核定",
-          "old_glyph": "本体事件带跳过"
+          "old_glyph": "本体事件带跳过",
+          "legacy_display": {
+            "marker": "affiliation_change",
+            "placement": "structure",
+            "label": "主线跳过；归入结构信息带",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 794,
@@ -1824,7 +2168,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 795,
@@ -1863,7 +2215,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 796,
@@ -1902,7 +2262,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 797,
@@ -1950,7 +2318,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 798,
@@ -1989,7 +2365,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 799,
@@ -2028,7 +2412,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 800,
@@ -2067,7 +2459,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 801,
@@ -2106,7 +2506,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 802,
@@ -2145,7 +2553,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 803,
@@ -2184,7 +2600,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 804,
@@ -2232,7 +2656,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "activate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 805,
@@ -2280,7 +2712,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 806,
@@ -2319,7 +2759,15 @@
           "role": "补充直接记录",
           "reason": "总计司名下的改名记录补足身份连续与日期；和 TP791 对应同一次改名。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 807,
@@ -2367,7 +2815,15 @@
           "role": "补充直接记录",
           "reason": "994 年分治记在总计司名下，三司的 43 条时间点没有对应日期的直接记录；补入这次本体变化。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 825,
@@ -2406,7 +2862,15 @@
           "role": "补充直接记录",
           "reason": "总计司名下的改名记录补足身份连续与日期；和 TP791 对应同一次改名。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "activate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 2741,
@@ -2472,7 +2936,15 @@
           "role": "参与者对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "▼ 罢废"
+          "old_glyph": "▼ 罢废",
+          "legacy_display": {
+            "marker": "abolish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         }
       ],
       "results": [
@@ -3436,7 +3908,15 @@
           "reason": "总计司条明确说改名。保持此阶段身份连续，不能只据 deactivate 字段画成三司灭亡。",
           "role": "关联对照记录",
           "route_status": "第一层案例判断",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 796,
@@ -3475,7 +3955,15 @@
           "role": "关联对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 800,
@@ -3514,7 +4002,15 @@
           "role": "关联对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 804,
@@ -3562,7 +4058,15 @@
           "role": "关联对照记录",
           "reason": "与三司记录共同对照，不增加独立事件次数。",
           "route_status": "第一层案例补证",
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "establish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "activate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 806,
@@ -3601,7 +4105,15 @@
           "role": "直接记录",
           "reason": "总计司名下的改名记录补足身份连续与日期；和 TP791 对应同一次改名。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 807,
@@ -3649,7 +4161,15 @@
           "role": "直接记录",
           "reason": "该记录直接记载总计司再分三部，形成一次分治事件；三条参与边共同保存参与机构。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 825,
@@ -3688,7 +4208,15 @@
           "role": "直接记录",
           "reason": "总计司名下的改名记录补足身份连续与日期；和 TP791 对应同一次改名。",
           "route_status": "第一层案例补证",
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "activate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         }
       ],
       "results": [
@@ -4246,7 +4774,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "none",
+            "placement": "detail_only",
+            "label": "宋前信息 · 仅保留详情",
+            "time_kind": "pre_song",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 829,
@@ -4294,7 +4830,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 830,
@@ -4333,7 +4877,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "▼ 罢废"
+          "old_glyph": "▼ 罢废",
+          "legacy_display": {
+            "marker": "abolish",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         }
       ],
       "relationships": [],
@@ -4494,7 +5046,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 3026,
@@ -4533,7 +5093,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "none",
+            "placement": "detail_only",
+            "label": "宋前信息 · 仅保留详情",
+            "time_kind": "pre_song",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 3027,
@@ -4572,7 +5140,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "▲ 设置"
+          "old_glyph": "▲ 设置",
+          "legacy_display": {
+            "marker": "none",
+            "placement": "detail_only",
+            "label": "宋前信息 · 仅保留详情",
+            "time_kind": "pre_song",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 3028,
@@ -4638,7 +5214,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "deactivate",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 13869,
@@ -4677,7 +5261,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "bounded",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         },
         {
           "id": 13870,
@@ -4725,7 +5317,15 @@
               "conflict_flag": 0
             }
           ],
-          "old_glyph": "○ 一般记录"
+          "old_glyph": "○ 一般记录",
+          "legacy_display": {
+            "marker": "record",
+            "placement": "lane",
+            "label": "挂载对象的事件标记",
+            "time_kind": "exact",
+            "lifecycle_effect": "preserve",
+            "basis": "evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线"
+          }
         }
       ],
       "relationships": [],

@@ -9,11 +9,41 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 DB = ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
 SANSI = HERE.parent / "sansi-first-layer"
+sys.path.insert(0, str(ROOT))
+from vis.backend.normalize_times import normalize_time
+
+
+def legacy_display(record):
+    """Reconstruct the old evolution lane's marker rule, not its full layout.
+
+    Sources: evolution_model.js eventGlyphType/buildLane/classifyOffAxis and
+    evolution_layout.js detailOnly and evolution_renderer.js marker drawing.
+    Viewport clipping and chain geometry are
+    deliberately not inferred from a single database row.
+    """
+    event_type = record["event_type"]
+    marker = {"establish": "establish", "restore": "establish", "abolish": "abolish"}.get(event_type, "record")
+    time = normalize_time(record["time"])
+    if event_type == "affiliation_change":
+        placement, label = "structure", "主线跳过；归入结构信息带"
+        marker = "affiliation_change"
+    elif time.time_type == "pre_song":
+        placement, label, marker = "detail_only", "宋前信息 · 仅保留详情", "none"
+    elif time.time_type in ("undated", "unresolved"):
+        placement = "off_axis"
+        marker = "record"
+        label = {"undated": "时间未明（轴外）", "unresolved": "时间待解析（轴外）"}[time.time_type]
+    else:
+        placement, label = "lane", "挂载对象的事件标记"
+    return dict(marker=marker, placement=placement, label=label, time_kind=time.time_type,
+                lifecycle_effect=record.get("lifecycle_effect", "ignore"),
+                basis="evolution_model.js / evolution_layout.js / evolution_renderer.js；符号与分流规则示意，未复原视窗及整条存续线")
 
 # These are explicit case judgments, not a keyword classifier for other entities.
 CORE = {
@@ -278,6 +308,8 @@ if __name__ == "__main__":
         if f"E{eid}" not in {c["id"] for c in cases}:
             cases.append(build_unreviewed(eid))
     for case in cases:
+        for record in case["records"]:
+            record["legacy_display"] = legacy_display(record)
         validate_case(case)
     data = dict(schema_version=2, cases=cases)
     args.output_dir.mkdir(parents=True, exist_ok=True)
