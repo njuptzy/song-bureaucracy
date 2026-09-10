@@ -1,145 +1,135 @@
 <div id="sansi-comparison">
   <style>
-    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#715124;--ss-later:#65776c;--ss-office:#766a8a;--ss-history:#80705c;--ss-selected:#866d6d;--ss-red:#a0432e;color:var(--ss-ink);background:var(--ss-paper);font:14px/1.6 "Songti SC","STSong","Noto Serif SC",serif;width:100%;min-height:100dvh;margin:0;padding:22px;box-sizing:border-box;color-scheme:light}
+    #sansi-comparison{--ss-paper:#fbfaf7;--ss-panel:#f5f3ec;--ss-ink:#351704;--ss-muted:#756156;--ss-line:#d9d0c3;--ss-core:#715124;--ss-later:#65776c;--ss-office:#766a8a;--ss-history:#80705c;--ss-selected:#866d6d;--ss-red:#a0432e;box-sizing:border-box;width:100%;height:100dvh;min-height:0;overflow:hidden;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px;padding:16px 24px 10px;background:var(--ss-paper);color:var(--ss-ink);font:15px/1.55 "Songti SC","STSong","Noto Serif SC",serif;color-scheme:light}
     #sansi-comparison *{box-sizing:border-box}
-    #sansi-comparison h2,#sansi-comparison h3,#sansi-comparison p{margin:0}
-    #sansi-comparison h2{font-size:22px;font-weight:500;letter-spacing:.07em}
-    #sansi-comparison h3{font-size:16px;font-weight:500}
-    #sansi-comparison button,#sansi-comparison summary{font:inherit;color:inherit;cursor:pointer}
-    #sansi-comparison button{appearance:none;background:none;border:1px solid transparent;text-align:left;min-width:0}
-    #sansi-comparison button:focus-visible,#sansi-comparison summary:focus-visible{outline:2px solid var(--ss-selected);outline-offset:3px}
-    #sansi-comparison .ss-small{font-size:12px;color:var(--ss-muted)}
-    #sansi-comparison .ss-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;letter-spacing:0}
-    #sansi-comparison .ss-heading{display:flex;gap:14px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:14px}
-    #sansi-comparison .ss-account{display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-block:1px solid var(--ss-line);padding:10px 0;margin-bottom:20px}
-    #sansi-comparison .ss-account strong{font-weight:500}
-    #sansi-comparison .ss-account .ss-add{color:var(--ss-red)}
-    #sansi-comparison .ss-controls{display:flex;gap:10px 18px;align-items:center;flex-wrap:wrap;margin:8px 0 15px;font-size:12px}
-    #sansi-comparison .ss-controls label{display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:100%}
-    #sansi-comparison .ss-controls select{font:inherit;font-size:14px;color:var(--ss-ink);background:var(--ss-panel);border:1px solid var(--ss-line);padding:6px 8px;border-radius:3px;max-width:100%}
-    #sansi-comparison .ss-controls input{font:inherit;max-width:220px;width:100%;color:var(--ss-muted)}
-    #sansi-comparison #ss-import-error{color:var(--ss-red);font-size:12px}
-    #sansi-comparison #ss-config-results:not(:empty){margin-top:8px}
-    #sansi-comparison .ss-config-values{display:flex;gap:6px 15px;flex-wrap:wrap;margin-top:7px}
-    #sansi-comparison .ss-columns{display:grid;grid-template-columns:minmax(0,1fr) 26px minmax(0,1fr);gap:12px;align-items:start}
-    #sansi-comparison .ss-column{min-width:0}
-    #sansi-comparison .ss-between{padding-top:110px;color:var(--ss-selected);font:24px/1.3 serif;text-align:center}
-    #sansi-comparison .ss-column-title{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
-    #sansi-comparison .ss-group{margin:12px 0}
-    #sansi-comparison .ss-group-title{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:12px;color:var(--ss-muted);flex-wrap:wrap}
-    #sansi-comparison .ss-swatch{width:10px;height:10px;display:inline-block;background:var(--ss-core);flex:none}
-    #sansi-comparison .ss-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
-    #sansi-comparison .ss-tile{min-height:36px;padding:5px 2px;text-align:center;border-radius:3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;background:color-mix(in srgb,var(--ss-tone) 11%,var(--ss-paper));border-bottom:3px solid var(--ss-tone)}
-    #sansi-comparison .ss-tile[data-linked="true"]{outline:2px solid var(--ss-selected);outline-offset:1px;background:color-mix(in srgb,var(--ss-selected) 17%,var(--ss-paper))}
-    #sansi-comparison .ss-tile[aria-pressed="true"]{background:var(--ss-selected);color:var(--ss-paper);border-color:var(--ss-selected)}
+    #sansi-comparison h2,#sansi-comparison h3,#sansi-comparison p{margin:0;font-weight:500}
+    #sansi-comparison h2{font-size:22px;letter-spacing:.04em}
+    #sansi-comparison h3{font-size:17px}
+    #sansi-comparison button,#sansi-comparison summary,#sansi-comparison select,#sansi-comparison input{font:inherit;color:inherit}
+    #sansi-comparison button{appearance:none;cursor:pointer;background:none;border:1px solid transparent;min-width:0;text-align:left;border-radius:3px}
+    #sansi-comparison button:focus-visible,#sansi-comparison select:focus-visible{outline:2px solid var(--ss-selected);outline-offset:2px}
+    #sansi-comparison button:disabled{opacity:.4;cursor:default}
+    #sansi-comparison .ss-small{font-size:13px;color:var(--ss-muted)}
+    #sansi-comparison .ss-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;letter-spacing:0}
+    #sansi-comparison .ss-heading{display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap}
+    #sansi-comparison .ss-controls{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;font-size:13px;min-width:0}
+    #sansi-comparison .ss-controls label{display:flex;gap:8px;align-items:center;max-width:100%}
+    #sansi-comparison .ss-controls select{max-width:100%;font-size:14px;background:var(--ss-panel);border:1px solid var(--ss-line);padding:5px 8px;border-radius:3px}
+    #sansi-comparison .ss-controls input{font-size:12px;max-width:190px;width:100%;color:var(--ss-muted)}
+    #sansi-comparison #ss-import-error{font-size:13px;color:var(--ss-red);padding-top:6px}
+    #sansi-comparison .ss-account{display:flex;gap:4px 24px;align-items:center;flex-wrap:wrap;border-block:1px solid var(--ss-line);padding:8px 0;font-size:14px}
+    #sansi-comparison .ss-add{color:var(--ss-red)}
+    #sansi-comparison .ss-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.12fr);gap:20px;min-height:0;overflow:hidden}
+    #sansi-comparison .ss-column{min-height:0;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) clamp(170px,20dvh,200px);gap:12px;overflow:hidden}
+    #sansi-comparison .ss-column-title{display:flex;gap:8px 12px;justify-content:space-between;align-items:center;min-height:30px;flex-wrap:wrap}
+    #sansi-comparison .ss-tabs{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+    #sansi-comparison .ss-tabs button{font-size:13px;padding:4px 9px;color:var(--ss-muted);border-bottom:2px solid transparent;border-radius:0}
+    #sansi-comparison .ss-tabs button[aria-selected="true"]{color:var(--ss-ink);border-bottom-color:var(--ss-selected);background:var(--ss-panel)}
+    #sansi-comparison .ss-scroll{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:2px 6px 4px 2px}
+    #sansi-comparison .ss-source-panes{min-height:0;display:grid;grid-template-rows:minmax(0,1fr)}
+    #sansi-comparison #ss-focus-label{margin-bottom:10px}
+    #sansi-comparison .ss-category-key{display:flex;flex-wrap:wrap;gap:7px 16px;margin-bottom:14px}
+    #sansi-comparison .ss-group-title{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--ss-muted);min-width:0;overflow-wrap:anywhere}
+    #sansi-comparison .ss-swatch{width:9px;height:9px;display:inline-block;flex:none}
+    #sansi-comparison .ss-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px;padding:2px}
+    #sansi-comparison .ss-tile{min-height:38px;padding:5px 2px;text-align:center;font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;background:color-mix(in srgb,var(--ss-tone) 11%,var(--ss-paper));border-bottom:3px solid var(--ss-tone)}
+    #sansi-comparison .ss-tile[data-linked="true"]{outline:1px solid var(--ss-selected);outline-offset:1px;background:color-mix(in srgb,var(--ss-selected) 13%,var(--ss-paper))}
+    #sansi-comparison .ss-tile[aria-pressed="true"]{background:var(--ss-selected);color:var(--ss-paper);outline:2px solid var(--ss-selected);border-color:var(--ss-selected)}
     #sansi-comparison .ss-tile:hover{border-top-color:var(--ss-selected)}
-    #sansi-comparison .ss-supplement{border-top:1px dashed var(--ss-line);padding-top:10px;margin-top:14px}
+    #sansi-comparison .ss-supplement{border-top:1px dashed var(--ss-line);padding-top:12px;margin-top:16px}
+    #sansi-comparison .ss-supplement .ss-group-title{margin-bottom:8px}
     #sansi-comparison .ss-supplement .ss-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-    #sansi-comparison .ss-supplement .ss-tile{font-family:inherit;font-size:12px;min-height:45px;padding:5px}
-    #sansi-comparison .ss-linked-count{margin-top:9px;min-height:20px;font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-supplement .ss-tile{font:13px/1.55 "Songti SC",serif;padding:7px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-linked-count{font-size:13px;color:var(--ss-muted);margin-top:12px;overflow-wrap:anywhere}
     #sansi-comparison .ss-outcomes{display:grid;gap:5px}
-    #sansi-comparison .ss-outcome{width:100%;display:grid;grid-template-columns:27px minmax(0,1fr);gap:9px;padding:6px 8px;border-radius:3px;border-bottom:1px solid var(--ss-line);align-items:start}
-    #sansi-comparison .ss-outcome[aria-pressed="true"]{background:color-mix(in srgb,var(--ss-selected) 11%,var(--ss-paper));border-color:var(--ss-selected);box-shadow:inset 3px 0 var(--ss-selected)}
+    #sansi-comparison #ss-config-results:not(:empty){margin-top:10px}
+    #sansi-comparison .ss-outcome{width:100%;display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:9px 10px;border-bottom:1px solid var(--ss-line);align-items:start}
+    #sansi-comparison .ss-outcome[aria-pressed="true"]{background:color-mix(in srgb,var(--ss-selected) 12%,var(--ss-paper));border-color:var(--ss-selected);outline:1px solid var(--ss-selected);outline-offset:-1px}
     #sansi-comparison .ss-outcome:hover{background:var(--ss-panel)}
-    #sansi-comparison .ss-result-glyph{width:26px;height:26px;color:var(--ss-core);margin-top:3px}
-    #sansi-comparison .ss-outcome-head{display:flex;gap:5px 10px;justify-content:space-between;flex-wrap:wrap}
-    #sansi-comparison .ss-outcome-date{font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-result-glyph{width:26px;height:26px;color:var(--ss-core);margin-top:2px}
+    #sansi-comparison .ss-outcome-head{display:flex;gap:2px 8px;justify-content:space-between;align-items:baseline;flex-wrap:wrap}
     #sansi-comparison .ss-outcome-label{font-weight:500}
-    #sansi-comparison .ss-outcome-sub{font-size:12px;color:var(--ss-muted);display:block}
-    #sansi-comparison .ss-retained{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:5px}
+    #sansi-comparison .ss-outcome-date,#sansi-comparison .ss-outcome-sub{font-size:13px;color:var(--ss-muted)}
+    #sansi-comparison .ss-outcome-sub{display:block;margin-top:2px}
+    #sansi-comparison .ss-retained{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
     #sansi-comparison .ss-retained .ss-outcome{grid-template-columns:1fr;gap:0}
-    #sansi-comparison .ss-later{border-top:1px dashed var(--ss-line);padding-top:10px;margin-top:10px}
-    #sansi-comparison .ss-later .ss-retained{margin-top:5px}
-    #sansi-comparison .ss-inspector{border-top:2px solid var(--ss-selected);margin-top:20px;padding-top:12px}
-    #sansi-comparison .ss-selection-title{display:flex;gap:6px 14px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
-    #sansi-comparison .ss-inspector-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-    #sansi-comparison .ss-inspector-grid>div{min-width:0}
-    #sansi-comparison .ss-inspector-label{font-size:12px;color:var(--ss-muted);margin-bottom:5px}
-    #sansi-comparison .ss-original-event{font-size:16px;overflow-wrap:anywhere}
-    #sansi-comparison .ss-reason{margin-top:8px}
-    #sansi-comparison .ss-facts{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:12px;color:var(--ss-muted)}
+    #sansi-comparison .ss-later{border-top:1px dashed var(--ss-line);padding-top:12px;margin-top:12px}
+    #sansi-comparison .ss-later .ss-retained{margin-top:6px}
+    #sansi-comparison .ss-current{min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr);gap:10px;border-top:2px solid var(--ss-selected);padding-top:12px}
+    #sansi-comparison .ss-current-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-height:32px}
+    #sansi-comparison .ss-record-nav{display:flex;align-items:center;gap:7px;font-size:12px}
+    #sansi-comparison .ss-record-nav button{font-size:12px;padding:4px 7px;border:1px solid var(--ss-line)}
+    #sansi-comparison .ss-original-event{font-size:17px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-reason{margin-top:7px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-facts{display:flex;gap:3px 12px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--ss-muted);overflow-wrap:anywhere}
+    #sansi-comparison .ss-config-values{display:flex;gap:5px 12px;flex-wrap:wrap;margin-top:7px}
+    #sansi-comparison .ss-inspector{min-width:0;min-height:0;border-left:1px solid var(--ss-line);padding-left:20px;display:grid;grid-template-rows:auto auto auto minmax(0,1fr);gap:12px;overflow:hidden}
+    #sansi-comparison .ss-selection-title{display:grid;gap:4px}
+    #sansi-comparison #ss-selection-title{font-size:16px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-evidence-panes{min-height:0;display:grid;grid-template-rows:minmax(0,1fr)}
+    #sansi-comparison .ss-panel-summary{font-size:13px;color:var(--ss-muted);margin-bottom:10px}
     #sansi-comparison .ss-inline-records{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}
-    #sansi-comparison .ss-inline-record{font-size:12px;padding:3px 7px;border:1px solid var(--ss-line);border-radius:3px}
+    #sansi-comparison .ss-inline-record{font-size:12px;padding:4px 7px;border:1px solid var(--ss-line)}
     #sansi-comparison .ss-inline-record[aria-pressed="true"]{background:var(--ss-selected);color:var(--ss-paper)}
-    #sansi-comparison details{margin-top:13px;border-top:1px solid var(--ss-line);padding-top:10px}
-    #sansi-comparison summary{font-size:12px;overflow-wrap:anywhere}
-    #sansi-comparison .ss-evidence-body{margin-top:10px}
-    #sansi-comparison .ss-quote{border-left:3px solid var(--ss-line);padding:4px 0 4px 12px;margin:7px 0 12px;overflow-wrap:anywhere;white-space:pre-line}
+    #sansi-comparison .ss-quote{margin:8px 0 18px;padding:0 0 0 12px;border-left:1px solid var(--ss-line);font-size:15px;line-height:1.85;overflow-wrap:anywhere;white-space:pre-line}
     #sansi-comparison .ss-source-line{font-size:12px;color:var(--ss-muted);overflow-wrap:anywhere}
-    #sansi-comparison .ss-relation{display:flex;gap:8px;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--ss-line)}
-    #sansi-comparison .ss-table{border-collapse:collapse;width:100%;table-layout:fixed;margin-top:8px;font-size:12px}
-    #sansi-comparison .ss-table th{text-align:left;font-weight:500;color:var(--ss-muted)}
-    #sansi-comparison .ss-table th,#sansi-comparison .ss-table td{padding:8px 7px;border-bottom:1px solid var(--ss-line);vertical-align:top;overflow-wrap:anywhere}
+    #sansi-comparison .ss-relation{display:flex;gap:5px 10px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--ss-line);font-size:13px;overflow-wrap:anywhere}
+    #sansi-comparison .ss-table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}
+    #sansi-comparison .ss-table th{text-align:left;font-weight:500;color:var(--ss-muted);position:sticky;top:-2px;background:var(--ss-paper)}
+    #sansi-comparison .ss-table th,#sansi-comparison .ss-table td{padding:8px 6px;border-bottom:1px solid var(--ss-line);vertical-align:top;overflow-wrap:anywhere}
     #sansi-comparison .ss-table th:first-child{width:74px}
-    #sansi-comparison .ss-table th:last-child{width:30%}
+    #sansi-comparison .ss-table th:last-child{width:38%}
     #sansi-comparison .ss-table tr[data-linked="true"]{background:color-mix(in srgb,var(--ss-selected) 10%,var(--ss-paper))}
-    #sansi-comparison .ss-table button{padding:0;text-decoration:underline;text-underline-offset:3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
-    #sansi-comparison .ss-footer{font-size:12px;color:var(--ss-muted);border-top:1px solid var(--ss-line);padding-top:10px;margin-top:16px}
+    #sansi-comparison .ss-table button{padding:0;text-decoration:underline;text-underline-offset:3px;font:12px/1.5 ui-monospace,monospace}
+    #sansi-comparison .ss-footer{font-size:12px;color:var(--ss-muted);border-top:1px solid var(--ss-line);padding-top:7px;overflow-wrap:anywhere}
     #sansi-comparison [hidden]{display:none!important}
-    @media(min-width:1440px){
-      #sansi-comparison{padding:20px 28px;font-size:16px}
-      #sansi-comparison h2{font-size:26px}
-      #sansi-comparison h3{font-size:18px}
-      #sansi-comparison .ss-small,#sansi-comparison .ss-controls,#sansi-comparison .ss-group-title,#sansi-comparison .ss-outcome-date,#sansi-comparison .ss-outcome-sub,#sansi-comparison .ss-inspector-label,#sansi-comparison .ss-facts,#sansi-comparison .ss-linked-count,#sansi-comparison .ss-source-line,#sansi-comparison .ss-footer,#sansi-comparison summary{font-size:14px}
-      #sansi-comparison .ss-mono,#sansi-comparison .ss-tile,#sansi-comparison .ss-table button{font-size:13px}
-      #sansi-comparison .ss-columns{grid-template-columns:minmax(0,1fr) 36px minmax(0,1fr);gap:18px}
-      #sansi-comparison .ss-grid{grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
-      #sansi-comparison .ss-tile{min-height:40px}
-      #sansi-comparison .ss-supplement .ss-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-      #sansi-comparison .ss-supplement .ss-tile,#sansi-comparison .ss-inline-record,#sansi-comparison .ss-table{font-size:14px}
-      #sansi-comparison .ss-outcome{padding:8px 12px}
-      #sansi-comparison .ss-inspector-grid{gap:48px}
-      #sansi-comparison .ss-original-event{font-size:18px}
-      #sansi-comparison .ss-table th:first-child{width:90px}
-    }
-    @media(max-width:680px){#sansi-comparison{padding:14px}#sansi-comparison .ss-columns{grid-template-columns:1fr;gap:16px}#sansi-comparison .ss-between{display:none}#sansi-comparison .ss-inspector-grid{grid-template-columns:1fr;gap:14px}#sansi-comparison .ss-table th:last-child{width:28%}}
-    @media(max-width:370px){#sansi-comparison .ss-grid{grid-template-columns:repeat(4,minmax(0,1fr))}#sansi-comparison .ss-retained{grid-template-columns:1fr}#sansi-comparison .ss-table th:first-child{width:65px}}
-    @media(pointer:coarse){#sansi-comparison .ss-tile,#sansi-comparison .ss-inline-record,#sansi-comparison summary{min-height:44px}#sansi-comparison summary{padding-block:8px}}
+    @media(min-width:1750px){#sansi-comparison{font-size:16px}#sansi-comparison .ss-tile{font-size:13px;min-height:42px}#sansi-comparison .ss-outcome{padding:8px 12px}#sansi-comparison .ss-original-event{font-size:18px}#sansi-comparison .ss-outcome-date,#sansi-comparison .ss-outcome-sub{font-size:14px}}
+    @media(min-width:1401px) and (max-height:1000px){#sansi-comparison .ss-tile{min-height:32px}#sansi-comparison .ss-outcome{padding:5px 8px;font-size:15px}#sansi-comparison .ss-outcome-date,#sansi-comparison .ss-outcome-sub{font-size:12px}#sansi-comparison .ss-retained{margin-top:6px}#sansi-comparison .ss-later{margin-top:8px;padding-top:8px}#sansi-comparison .ss-supplement{margin-top:12px;padding-top:8px}#sansi-comparison .ss-supplement .ss-tile{font-size:12px;padding:5px}#sansi-comparison .ss-linked-count{margin-top:8px}}
+    @media(max-width:1400px){#sansi-comparison{padding:12px 16px 8px;gap:8px}#sansi-comparison .ss-workspace{gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.06fr)}#sansi-comparison .ss-grid{grid-template-columns:repeat(5,minmax(0,1fr))}#sansi-comparison .ss-inspector{padding-left:14px}#sansi-comparison .ss-column{gap:8px;grid-template-rows:auto minmax(0,1fr) clamp(160px,26dvh,208px)}#sansi-comparison .ss-outcome{padding:7px 8px}#sansi-comparison .ss-retained{grid-template-columns:1fr}#sansi-comparison .ss-category-key{grid-template-columns:1fr 1fr;font-size:11px;gap:6px}}
+    @media(max-width:1000px){#sansi-comparison .ss-workspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1.3fr) minmax(0,1fr)}#sansi-comparison .ss-inspector{grid-column:1/-1;border-left:0;border-top:1px solid var(--ss-line);padding:10px 0 0;grid-template-rows:auto auto minmax(0,1fr);gap:6px}#sansi-comparison .ss-inspector>.ss-column-title{display:none}#sansi-comparison .ss-column{grid-template-rows:auto minmax(0,1fr) 140px}#sansi-comparison .ss-controls{gap:8px}#sansi-comparison .ss-account{font-size:12px;padding:5px 0}#sansi-comparison .ss-footer{font-size:11px}#sansi-comparison .ss-original-event{font-size:15px}}
+    @media(max-width:600px){#sansi-comparison{padding:8px;gap:6px}#sansi-comparison h2{font-size:17px}#sansi-comparison .ss-heading{gap:6px}#sansi-comparison .ss-controls{font-size:12px}#sansi-comparison .ss-controls input{max-width:115px}#sansi-comparison .ss-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#sansi-comparison .ss-supplement .ss-grid,#sansi-comparison .ss-category-key{grid-template-columns:1fr}#sansi-comparison .ss-workspace{gap:10px}#sansi-comparison .ss-column-title h3{font-size:15px}#sansi-comparison .ss-tabs button{font-size:12px;padding:3px 5px}#sansi-comparison .ss-record-nav{gap:3px;flex-wrap:wrap}#sansi-comparison .ss-current-header h3{font-size:14px}#sansi-comparison .ss-account .ss-add{display:none}}
   </style>
-  <header class="ss-heading"><h2>职官与机构 · 整理对照</h2><span class="ss-small">每格一条原记录 · 点击两侧联动</span></header>
-  <div class="ss-controls">
-    <label>研究对象 <select id="ss-case-select" aria-label="切换研究对象"></select></label>
-    <label class="ss-import">载入对象数据 <input id="ss-case-file" type="file" accept=".json,application/json" aria-label="载入其他机构或官职的对照JSON"></label>
-    <span id="ss-case-status" class="ss-small"></span>
-  </div>
-  <div id="ss-import-error" role="alert" hidden></div>
-  <div class="ss-account">
-    <span id="ss-account"></span><span id="ss-supplement-note" class="ss-add"></span>
-  </div>
-  <div class="ss-columns">
-    <section class="ss-column" aria-label="研究对象的全部原始时间点">
-      <div class="ss-column-title"><h3>原始记录</h3><span id="ss-focus-label" class="ss-small"></span></div>
-      <div id="ss-source-groups"></div>
-      <div id="ss-supplement-container" class="ss-supplement">
-        <div id="ss-supplement-label" class="ss-group-title"></div>
-        <div id="ss-supplement" class="ss-grid"></div>
+  <header>
+    <div class="ss-heading">
+      <h2>职官与机构 · 同屏对读</h2>
+      <div class="ss-controls">
+        <label>研究对象 <select id="ss-case-select" aria-label="切换研究对象"></select></label>
+        <label>载入对象数据 <input id="ss-case-file" type="file" accept=".json,application/json" aria-label="载入其他机构或官职的对照JSON"></label>
+        <span id="ss-case-status" class="ss-small"></span>
       </div>
-      <div id="ss-source-count" class="ss-linked-count" aria-live="polite"></div>
-    </section>
-    <div class="ss-between" aria-hidden="true">→</div>
-    <section class="ss-column" aria-label="整理结果及后续记录去向">
-      <div class="ss-column-title"><h3>整理结果</h3><span class="ss-small">按发生顺序 · 非比例时间轴</span></div>
-      <div id="ss-change-results" class="ss-outcomes"></div>
-      <div id="ss-config-results" class="ss-outcomes"></div>
-      <div id="ss-context-results" class="ss-retained"></div>
-      <div id="ss-later-container" class="ss-later">
-        <div id="ss-later-label" class="ss-group-title"></div>
-        <div id="ss-later-results" class="ss-retained"></div>
-      </div>
-    </section>
-  </div>
-  <section class="ss-inspector" aria-label="当前选择的原记录与整理判断">
-    <div class="ss-selection-title"><h3 id="ss-selection-title"></h3><span id="ss-selection-status" class="ss-small"></span></div>
-    <div class="ss-inspector-grid">
-      <div><div class="ss-inspector-label">来源记录</div><div id="ss-selected-source"></div></div>
-      <div><div class="ss-inspector-label">整理判断与画法</div><div id="ss-selected-result"></div></div>
     </div>
-    <div id="ss-selected-links"></div>
-    <details id="ss-evidence"><summary id="ss-evidence-summary">原文与判断依据</summary><div id="ss-evidence-body" class="ss-evidence-body"></div></details>
-    <details id="ss-related"><summary id="ss-related-summary">参与者与关系记录</summary><div id="ss-related-body" class="ss-evidence-body"></div></details>
-  </section>
-  <details id="ss-all-records"><summary id="ss-all-summary"></summary><div id="ss-all-table"></div></details>
-  <details id="ss-raw-relations"><summary id="ss-raw-relations-summary"></summary><div id="ss-raw-relations-body"></div></details>
+    <div id="ss-import-error" role="alert" hidden></div>
+  </header>
+  <div class="ss-account"><span id="ss-account"></span><span id="ss-supplement-note" class="ss-add"></span></div>
+  <main class="ss-workspace">
+    <section class="ss-column" aria-label="原始记录与当前原记录">
+      <div class="ss-column-title"><h3>原始记录</h3><div class="ss-tabs" role="tablist" aria-label="原记录查看方式"><button type="button" id="ss-index-tab" role="tab" data-source-view="index" aria-controls="ss-index-pane" aria-selected="true">记录索引</button><button type="button" id="ss-table-tab" role="tab" data-source-view="table" aria-controls="ss-all-records" aria-selected="false">逐项表</button></div></div>
+      <div class="ss-source-panes">
+        <div class="ss-scroll" id="ss-index-pane" role="tabpanel" aria-labelledby="ss-index-tab">
+          <div id="ss-focus-label" class="ss-small"></div><div id="ss-source-groups"></div>
+          <div id="ss-supplement-container" class="ss-supplement"><div id="ss-supplement-label" class="ss-group-title"></div><div id="ss-supplement" class="ss-grid"></div></div>
+          <div id="ss-source-count" class="ss-linked-count" aria-live="polite"></div>
+        </div>
+        <div class="ss-scroll" id="ss-all-records" role="tabpanel" aria-labelledby="ss-table-tab" hidden><div id="ss-all-summary" class="ss-panel-summary"></div><div id="ss-all-table"></div></div>
+      </div>
+      <section class="ss-current" aria-label="当前原记录，固定对读区域"><div class="ss-current-header"><h3>当前原记录</h3><div class="ss-record-nav"><button type="button" id="ss-previous-record" aria-label="上一条原记录">上一条</button><span id="ss-record-position" class="ss-small"></span><button type="button" id="ss-next-record" aria-label="下一条原记录">下一条</button></div></div><div id="ss-selected-source" class="ss-scroll"></div></section>
+    </section>
+    <section class="ss-column" aria-label="整理结果与当前判读">
+      <div class="ss-column-title"><h3>整理结果</h3><span class="ss-small">发生顺序 · 非比例时间轴</span></div>
+      <div class="ss-scroll" id="ss-results-pane"><div id="ss-change-results" class="ss-outcomes"></div><div id="ss-config-results" class="ss-outcomes"></div><div id="ss-context-results" class="ss-retained"></div><div id="ss-later-container" class="ss-later"><div id="ss-later-label" class="ss-group-title"></div><div id="ss-later-results" class="ss-retained"></div></div></div>
+      <section class="ss-current" aria-label="当前整理判断，固定对读区域"><div class="ss-current-header"><h3>当前判读</h3><span id="ss-selection-status" class="ss-small"></span></div><div id="ss-selected-result" class="ss-scroll"></div></section>
+    </section>
+    <aside class="ss-inspector" aria-label="对应原文与关系证据">
+      <div class="ss-column-title"><h3>原文与依据</h3><span class="ss-small">随选择联动</span></div>
+      <div class="ss-selection-title"><h3 id="ss-selection-title"></h3></div>
+      <div class="ss-tabs" role="tablist" aria-label="证据类型"><button type="button" id="ss-evidence-tab" role="tab" data-evidence-view="evidence" aria-controls="ss-evidence" aria-selected="true">原文证据</button><button type="button" id="ss-related-tab" role="tab" data-evidence-view="related" aria-controls="ss-related" aria-selected="false">参与关系</button><button type="button" id="ss-raw-tab" role="tab" data-evidence-view="raw" aria-controls="ss-raw-relations" aria-selected="false">全部原关系</button></div>
+      <div class="ss-evidence-panes">
+        <section class="ss-scroll" id="ss-evidence" role="tabpanel" aria-labelledby="ss-evidence-tab"><div id="ss-selected-links"></div><div id="ss-evidence-summary" class="ss-panel-summary"></div><div id="ss-evidence-body"></div></section>
+        <section class="ss-scroll" id="ss-related" role="tabpanel" aria-labelledby="ss-related-tab" hidden><div id="ss-related-summary" class="ss-panel-summary"></div><div id="ss-related-body"></div></section>
+        <section class="ss-scroll" id="ss-raw-relations" role="tabpanel" aria-labelledby="ss-raw-tab" hidden><div id="ss-raw-relations-summary" class="ss-panel-summary"></div><div id="ss-raw-relations-body"></div></section>
+      </div>
+    </aside>
+  </main>
   <footer id="ss-footer" class="ss-footer"></footer>
   <script type="application/json" id="ss-comparison-data">__COMPARISON_DATA__</script>
   <script>
@@ -156,6 +146,19 @@
       };
       const members = dest => [...results.get(dest).direct_ids,...results.get(dest).participant_ids];
       let selection;
+      let sourceView='index', evidenceView='evidence';
+      function setSourceView(view){
+        sourceView=view;
+        $('ss-index-pane').hidden=view!=='index';
+        $('ss-all-records').hidden=view!=='table';
+        root.querySelectorAll('[data-source-view]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.sourceView===view)));
+      }
+      function setEvidenceView(view){
+        const button=root.querySelector('[data-evidence-view="'+view+'"]');
+        evidenceView=button&&!button.hidden?view:'evidence';
+        for(const [key,id] of Object.entries({evidence:'ss-evidence',related:'ss-related',raw:'ss-raw-relations'}))$(id).hidden=key!==evidenceView;
+        root.querySelectorAll('[data-evidence-view]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.evidenceView===evidenceView)));
+      }
       const glyph = kind => {
         const paths = {
           divide_administration:'<path d="M3 13H12M12 13L22 5M12 13H23M12 13L22 21"/>',
@@ -196,7 +199,7 @@
           if(!groups.has(key))groups.set(key,{label:key==='mixed'?'跨类信息':targets[0].category==='later'?targets[0].title+'（候选）':labels[key]||'其他信息',records:[],dest:r.destinations[0]});
           groups.get(key).records.push(r);
         });
-        $('ss-source-groups').innerHTML=[...groups.values()].map(g=>'<div class="ss-group"><div class="ss-group-title"><span class="ss-swatch" style="background:'+tone(g.dest)+'" aria-hidden="true"></span>'+esc(g.label)+' · '+g.records.length+' 条</div><div class="ss-grid">'+g.records.map(r=>recordButton(r)).join('')+'</div></div>').join('');
+        $('ss-source-groups').innerHTML='<div class="ss-category-key">'+[...groups.values()].map(g=>'<div class="ss-group-title"><span class="ss-swatch" style="background:'+tone(g.dest)+'" aria-hidden="true"></span>'+esc(g.label)+' · '+g.records.length+' 条</div>').join('')+'</div><div class="ss-grid">'+focal.map(r=>recordButton(r)).join('')+'</div>';
         const supplement=data.records.filter(r=>r.origin==='supplement'&&data.results.some(result=>result.direct_ids.includes(r.id)));
         $('ss-supplement-container').hidden=!supplement.length;
         $('ss-supplement-label').textContent='补充直接记录 · 不计入该对象的 '+focal.length+' 条';
@@ -216,15 +219,18 @@
         $('ss-all-table').innerHTML=table(focal);
         $('ss-footer').textContent=data.footer;
         const rawRelations=data.raw_relationships||[];
-        $('ss-raw-relations').hidden=!rawRelations.length;
+        $('ss-raw-tab').hidden=!rawRelations.length;
         $('ss-raw-relations-summary').textContent='该对象关联的原始关系 · '+rawRelations.length+' 条（尚未逐条核定到整理结果）';
         $('ss-raw-relations-body').innerHTML=rawRelations.map(relationBlock).join('');
-        root.querySelectorAll('details').forEach(d=>d.open=false);
+        root.querySelectorAll('.ss-scroll').forEach(panel=>panel.scrollTop=0);
+        setSourceView(sourceView);
+        evidenceView='evidence';
         selection=data.initial_selection||{type:'record',id:focal[0]?.id};
         if(selection.id==null)selection={type:'result',id:data.results[0].id};
         update();
       }
       function update() {
+        const previouslyFocused=document.activeElement;
         const raw = selection.type==='record'?records.get(selection.id):null;
         const target = results.get(raw?(selection.destination||raw.destinations[0]):selection.id);
         const linked = new Set(members(target.id));
@@ -244,18 +250,24 @@
           const cfg=target.configuration;
           $('ss-selected-result').insertAdjacentHTML('beforeend','<div class="ss-config-values"><span>员额：'+esc(cfg.staff_quota??'未载')+'</span><span>品秩：'+esc(cfg.grade??'未载')+'</span><span>性质／职事：'+esc(cfg.office_nature??'未载')+'</span></div><div class="ss-small">'+esc(cfg.source)+'</div>');
         }
-        $('ss-selected-links').innerHTML=['later','pending'].includes(target.category)?'<details><summary>'+target.direct_ids.length+' 条记录的逐项去向</summary>'+table(target.direct_ids.map(id=>records.get(id)))+'</details>':'<div class="ss-small" style="margin-top:10px">直接记录</div><div class="ss-inline-records">'+target.direct_ids.map(inlineRecord).join('')+'</div>';
+        $('ss-selected-links').innerHTML=['later','pending'].includes(target.category)?'<div class="ss-panel-summary">本组保留 '+target.direct_ids.length+' 条记录；逐项去向可在左栏“逐项表”查看。</div>':'<div class="ss-small">直接记录</div><div class="ss-inline-records">'+target.direct_ids.map(inlineRecord).join('')+'</div>';
         if(raw&&raw.destinations.length>1)$('ss-selected-links').insertAdjacentHTML('afterbegin','<div class="ss-small">此记录同时支持多项结果</div><div class="ss-inline-records">'+raw.destinations.map(id=>'<button type="button" class="ss-inline-record" data-destination="'+esc(id)+'">'+esc(results.get(id).title)+'</button>').join('')+'</div>');
-        let quotes='';
+        const quotations=new Map();
+        const addQuote=(quotation,source)=>{
+          if(!quotation)return;
+          if(!quotations.has(quotation))quotations.set(quotation,[]);
+          if(!quotations.get(quotation).includes(source))quotations.get(quotation).push(source);
+        };
         if(raw){
-          quotes+=quoteBlock(raw.quotation,'TP'+raw.id+' 的原始引文');
-          quotes+=raw.citations.map(c=>'<div class="ss-source-line">C'+c.id+' · '+esc(c.citation)+'</div>'+(c.quotation&&c.quotation!==raw.quotation?quoteBlock(c.quotation,'该引用保存的引文'):'')).join('');
+          addQuote(raw.quotation,'TP'+raw.id+' 的原始引文');
+          raw.citations.forEach(c=>addQuote(c.quotation||raw.quotation,'C'+c.id+' · '+c.citation));
         }
-        quotes+=target.evidence.map(id=>{const q=evidence.get(id);return quoteBlock(q.quotation,q.id+' · 《'+q.entry_title+'》 #'+q.entry_id+' · p.'+q.page+' · '+q.field);}).join('');
+        target.evidence.forEach(id=>{const q=evidence.get(id);addQuote(q.quotation,q.id+' · 《'+q.entry_title+'》 #'+q.entry_id+' · p.'+q.page+' · '+q.field);});
+        const quotes=[...quotations].map(([quotation,sources])=>quoteBlock(quotation,sources.join('； '))).join('');
         $('ss-evidence-summary').textContent='原文与判断依据'+(target.status==='source_boundary_conflict'?' · 含来源差异':'');
         $('ss-evidence-body').innerHTML=quotes||'<div class="ss-small">选择左侧任一记录查看原始引文；此组尚未完成后续层次的逐事件整理。</div>';
         const rels=data.relationships.filter(r=>(target.source_relationship_ids||[]).includes(r.id));
-        $('ss-related').hidden=['later','pending'].includes(target.category);
+        $('ss-related-tab').hidden=!target.participant_ids.length&&!rels.length;
         $('ss-related-summary').textContent='参与者与关系记录 · '+target.participant_ids.length+' 条参与者时间点 / '+rels.length+' 条关系';
         let related='<div class="ss-inline-records">'+target.participant_ids.map(inlineRecord).join('')+'</div>';
         if(rels.length){
@@ -270,14 +282,31 @@
         });
         root.querySelectorAll('[data-result]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.result===target.id)));
         root.querySelectorAll('[data-table-record]').forEach(row=>row.dataset.linked=String(linked.has(Number(row.dataset.tableRecord))));
+        const focal=data.records.filter(r=>r.origin==='focal');
+        const index=raw?focal.findIndex(r=>r.id===raw.id):-1;
+        $('ss-previous-record').disabled=index<=0;
+        $('ss-next-record').disabled=index<0||index===focal.length-1;
+        $('ss-record-position').textContent=index<0?'关联对照':(index+1)+' / '+focal.length;
+        setEvidenceView(evidenceView);
+        for(const id of ['ss-selected-source','ss-selected-result','ss-evidence','ss-related'])$(id).scrollTop=0;
+        if(previouslyFocused?.dataset?.record&&!root.contains(previouslyFocused))root.querySelector('[data-record="'+previouslyFocused.dataset.record+'"]')?.focus({preventScroll:true});
       }
       root.addEventListener('click',event=>{
         const input=event.target.closest('button[data-record]');
         const output=event.target.closest('button[data-result]');
         const destination=event.target.closest('button[data-destination]');
+        const sourceTab=event.target.closest('button[data-source-view]');
+        const evidenceTab=event.target.closest('button[data-evidence-view]');
         if(input&&root.contains(input)){selection={type:'record',id:Number(input.dataset.record)};update();}
         else if(output&&root.contains(output)){selection={type:'result',id:output.dataset.result};update();}
         else if(destination&&selection.type==='record'){selection.destination=destination.dataset.destination;update();}
+        else if(sourceTab)setSourceView(sourceTab.dataset.sourceView);
+        else if(evidenceTab)setEvidenceView(evidenceTab.dataset.evidenceView);
+      });
+      for(const [id,delta] of [['ss-previous-record',-1],['ss-next-record',1]])$(id).addEventListener('click',()=>{
+        const focal=data.records.filter(r=>r.origin==='focal');
+        const index=selection.type==='record'?focal.findIndex(r=>r.id===selection.id):-1;
+        if(index>=0&&focal[index+delta]){selection={type:'record',id:focal[index+delta].id};update();}
       });
       function refreshOptions(){
         $('ss-case-select').innerHTML=[...cases.values()].map(c=>'<option value="'+esc(c.id)+'">'+esc(c.focus.title)+' · '+esc(c.focus.type)+' · '+esc(c.id)+'</option>').join('');

@@ -285,7 +285,7 @@ if __name__ == "__main__":
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     fragment = (HERE / "comparison.template.html").read_text().replace("__COMPARISON_DATA__", encoded)
     assert "__COMPARISON_DATA__" not in fragment
-    standalone = '<!doctype html>\n<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>职官与机构 · 记录整理对照</title><style>html,body{margin:0;padding:0;min-height:100%;background:#fbfaf7}body{min-height:100dvh}</style></head><body>\n' + fragment + '\n</body></html>\n'
+    standalone = '<!doctype html>\n<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>职官与机构 · 记录整理对照</title><style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#fbfaf7}</style></head><body>\n' + fragment + '\n</body></html>\n'
     (args.output_dir / "index.html").write_text(standalone)
     if args.inline_output:
         args.inline_output.parent.mkdir(parents=True, exist_ok=True)
