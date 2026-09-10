@@ -1,0 +1,1085 @@
+{
+  "schema_version": 1,
+  "status": "source_checked_case_with_open_issues",
+  "scope": "三司机构自身沿革；仅第一层",
+  "created_on": "2026-09-10",
+  "research_object": {
+    "id": "SS-LINEAGE",
+    "label": "三司统合建制沿革组",
+    "kind": "lineage_display_group",
+    "focus_entity_id": 406,
+    "related_name_entity_id": 410,
+    "not_a_new_database_entity": true,
+    "cross_stage_identity": "unresolved"
+  },
+  "line_semantics": "粗线表示有据的统合建制阶段；各段按建制沿革作连续解释，不能将整行视作始终存在的同一机构。",
+  "source_entities": [
+    {
+      "id": 406,
+      "title": "三司",
+      "type": "机构",
+      "quotation": "官署名。中央最高财政机构。中书、枢密院、三司分掌中央政、军、财三权。三足鼎立。"
+    },
+    {
+      "id": 407,
+      "title": "盐铁",
+      "type": "机构",
+      "quotation": "太平兴国八年三月七日，分三司为三部治事，即置盐铁使、度支使、户部使三使，并各置副使"
+    },
+    {
+      "id": 408,
+      "title": "度支",
+      "type": "机构",
+      "quotation": "太平兴国八年三月七日，分三司为三部治事，即置盐铁使、度支使、户部使三使，并各置副使"
+    },
+    {
+      "id": 409,
+      "title": "户部",
+      "type": "机构",
+      "quotation": "太平兴国八年三月七日，分三司为三部治事，即置盐铁使、度支使、户部使三使，并各置副使"
+    },
+    {
+      "id": 410,
+      "title": "总计司",
+      "type": "机构",
+      "quotation": "十月，三司改为总计度司。"
+    },
+    {
+      "id": 447,
+      "title": "三部",
+      "type": "机构",
+      "quotation": "盐铁、度支、户部三司合称。①宋初至太平兴国八年（960—983）三月，咸平六年六月至元丰五年五月（1003—1082），盐铁、度支、户部三部为三司的分部，均不置使。《分纪》卷13《推官、巡官》：“国朝初，承旧制，三司每都置判官一员。”《宋会要·食货》56之9《户部》：“旧例：盐铁六案，度支十四案分押，户部四案。乾德五年，度支判官侯陟言其不均，始令三部各分领八案。”②太平兴国八年至淳化四年十月（983—993），淳化五年十二月至咸平六年六月（994—1003），在此二十年间，三部分治，盐铁、度支、户部自立为主司。《长编》卷24，太平兴国八年三月癸亥：“分三司为三部各置使。”《宋史·陈恕传》：“至道二年（996），欲并三司……恕奏曰：‘若为三部各设主司，择才非难，办事亦易。……非有司敢得拟议（合并）。”《长编》卷55，咸平六年六月：“先是，三司各置使局，不相总统。丁亥，始并盐铁、度支、户部为一使。”"
+    },
+    {
+      "id": 1368,
+      "title": "尚书省户部",
+      "type": "机构",
+      "quotation": "官司名，尚书省六部之一。"
+    }
+  ],
+  "display_stages": [
+    {
+      "id": "SS-S1",
+      "label": "宋初统合阶段",
+      "kind": "display_stage",
+      "entity_refs": [
+        406
+      ],
+      "start": {
+        "kind": "open_attested_period",
+        "label": "宋初沿置，设置年份未详",
+        "event_id": "SS-EARLY",
+        "date": null
+      },
+      "end": {
+        "kind": "event",
+        "event_id": "SS-983-SPLIT"
+      },
+      "name_states": [
+        {
+          "name": "三司",
+          "evidence": [
+            "QEARLY",
+            "Q983"
+          ]
+        }
+      ],
+      "evidence": [
+        "QEARLY",
+        "Q983",
+        "QPARTSCONTINUE"
+      ]
+    },
+    {
+      "id": "SS-S2",
+      "label": "993—994统合阶段",
+      "kind": "display_stage",
+      "entity_refs": [
+        406,
+        410
+      ],
+      "start": {
+        "kind": "contested_boundary",
+        "event_id": "SS-993-REUNITE",
+        "conflict_id": "SS-U1"
+      },
+      "end": {
+        "kind": "event",
+        "event_id": "SS-994-SPLIT"
+      },
+      "name_states": [
+        {
+          "name": "三司",
+          "until_event": "SS-993-RENAME",
+          "evidence": [
+            "Q993MAY"
+          ]
+        },
+        {
+          "name": "总计司",
+          "from_event": "SS-993-RENAME",
+          "source_variant": "总计度司",
+          "evidence": [
+            "Q993OCT",
+            "QNAMEVAR"
+          ]
+        }
+      ],
+      "within_stage_identity": "rename_continuity_supported",
+      "evidence": [
+        "Q993MAY",
+        "Q993OCT",
+        "QNAMEVAR",
+        "Q994",
+        "Q993CONFLICT"
+      ]
+    },
+    {
+      "id": "SS-S3",
+      "label": "1003—1082统合阶段",
+      "kind": "display_stage",
+      "entity_refs": [
+        406
+      ],
+      "start": {
+        "kind": "event",
+        "event_id": "SS-1003-REUNITE"
+      },
+      "end": {
+        "kind": "event",
+        "event_id": "SS-1082-END"
+      },
+      "name_states": [
+        {
+          "name": "三司",
+          "evidence": [
+            "Q994",
+            "QPARTSCONTINUE",
+            "Q1082"
+          ]
+        }
+      ],
+      "evidence": [
+        "Q994",
+        "Q1003JUN",
+        "QPARTSCONTINUE",
+        "Q1082"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "SS-EARLY",
+      "kind": "state_attestation",
+      "label": "宋初沿置",
+      "time": {
+        "raw": "宋初",
+        "year": null,
+        "month": null,
+        "day": null,
+        "sexagenary_day": null,
+        "precision": "period",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "宋初存在承旧制的统合财政机构；不是设置日期。",
+      "evidence": [
+        "QEARLY",
+        "QPARTSCONTINUE"
+      ],
+      "source_timepoint_ids": [
+        788
+      ],
+      "effects": [
+        {
+          "target_stage": "SS-S1",
+          "operation": "attest_existing"
+        }
+      ]
+    },
+    {
+      "id": "SS-983-SPLIT",
+      "kind": "divide_administration",
+      "label": "分为三部各治",
+      "time": {
+        "raw": "太平兴国八年三月七日",
+        "year": 983,
+        "month": 3,
+        "day": 7,
+        "sexagenary_day": null,
+        "precision": "day",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "统合阶段结束，盐铁、度支、户部各置主司。",
+      "participants": [
+        {
+          "entity_id": 407,
+          "label": "盐铁"
+        },
+        {
+          "entity_id": 408,
+          "label": "度支"
+        },
+        {
+          "entity_id": 409,
+          "label": "户部（三部之一）"
+        }
+      ],
+      "evidence": [
+        "Q983",
+        "Q993CONFLICT"
+      ],
+      "source_relationship_ids": [
+        619,
+        622,
+        625
+      ],
+      "effects": [
+        {
+          "target_stage": "SS-S1",
+          "operation": "end_unified_stage"
+        },
+        {
+          "targets": [
+            407,
+            408,
+            409
+          ],
+          "operation": "become_separate_principal_bureaus",
+          "entity_existence_effect": "not_inferred"
+        }
+      ]
+    },
+    {
+      "id": "SS-993-REUNITE",
+      "kind": "reunify_administration",
+      "label": "三部又合为三司",
+      "time": {
+        "raw": "淳化四年五月二十一日",
+        "year": 993,
+        "month": 5,
+        "day": 21,
+        "sexagenary_day": null,
+        "precision": "day",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "三司条明载五月合并；三部条将分治期记至十月。",
+      "status": "source_boundary_conflict",
+      "participants": [
+        {
+          "entity_id": 407,
+          "label": "盐铁"
+        },
+        {
+          "entity_id": 408,
+          "label": "度支"
+        },
+        {
+          "entity_id": 409,
+          "label": "户部（三部之一）"
+        }
+      ],
+      "evidence": [
+        "Q993MAY",
+        "Q993CONFLICT"
+      ],
+      "source_timepoint_ids": [
+        790,
+        795,
+        799,
+        803
+      ],
+      "source_relationship_ids": [],
+      "effects": [
+        {
+          "target_stage": "SS-S2",
+          "operation": "begin_unified_stage",
+          "status": "contested_boundary"
+        },
+        {
+          "targets": [
+            407,
+            408,
+            409
+          ],
+          "operation": "end_separate_principal_status",
+          "entity_existence_effect": "not_inferred"
+        }
+      ]
+    },
+    {
+      "id": "SS-993-RENAME",
+      "kind": "rename_and_reorganize",
+      "label": "改名总计司",
+      "time": {
+        "raw": "淳化四年十月十六日",
+        "year": 993,
+        "month": 10,
+        "day": 16,
+        "sexagenary_day": null,
+        "precision": "day",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "名称改为总计司，并置左右计使；本次改名保持第二阶段身份连续。",
+      "evidence": [
+        "Q993OCT",
+        "QNAMEVAR"
+      ],
+      "source_timepoint_ids": [
+        791,
+        806,
+        825
+      ],
+      "source_relationship_ids": [
+        628
+      ],
+      "effects": [
+        {
+          "target_stage": "SS-S2",
+          "operation": "rename",
+          "from": "三司",
+          "to": "总计司",
+          "same_identity": true
+        },
+        {
+          "target_stage": "SS-S2",
+          "operation": "reorganize",
+          "detail": "置左、右计使分掌十道财赋"
+        }
+      ]
+    },
+    {
+      "id": "SS-994-SPLIT",
+      "kind": "divide_administration",
+      "label": "分总计司为三部",
+      "time": {
+        "raw": "淳化五年十二月二十四日",
+        "year": 994,
+        "month": 12,
+        "day": 24,
+        "sexagenary_day": null,
+        "precision": "day",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "总计司的统合阶段结束，三部重新分治。",
+      "participants": [
+        {
+          "entity_id": 407,
+          "label": "盐铁"
+        },
+        {
+          "entity_id": 408,
+          "label": "度支"
+        },
+        {
+          "entity_id": 409,
+          "label": "户部（三部之一）"
+        }
+      ],
+      "evidence": [
+        "Q993OCT",
+        "Q994",
+        "Q993CONFLICT"
+      ],
+      "source_timepoint_ids": [
+        807
+      ],
+      "source_relationship_ids": [
+        629,
+        630,
+        631
+      ],
+      "effects": [
+        {
+          "target_stage": "SS-S2",
+          "operation": "end_unified_stage"
+        },
+        {
+          "targets": [
+            407,
+            408,
+            409
+          ],
+          "operation": "become_separate_principal_bureaus",
+          "entity_existence_effect": "not_inferred"
+        }
+      ]
+    },
+    {
+      "id": "SS-1003-REUNITE",
+      "kind": "reunify_administration",
+      "label": "重合为一司",
+      "time": {
+        "raw": "咸平六年六月丁亥",
+        "year": 1003,
+        "month": 6,
+        "day": null,
+        "sexagenary_day": "丁亥",
+        "precision": "sexagenary_day",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "恢复统合主管；三部转为分部，不能画成三个机构全部消亡。",
+      "participants": [
+        {
+          "entity_id": 407,
+          "label": "盐铁"
+        },
+        {
+          "entity_id": 408,
+          "label": "度支"
+        },
+        {
+          "entity_id": 409,
+          "label": "户部（三部之一）"
+        }
+      ],
+      "evidence": [
+        "Q994",
+        "Q1003JUN",
+        "QPARTSCONTINUE"
+      ],
+      "source_timepoint_ids": [
+        792,
+        797,
+        801,
+        805
+      ],
+      "source_relationship_ids": [],
+      "effects": [
+        {
+          "target_stage": "SS-S3",
+          "operation": "begin_unified_stage"
+        },
+        {
+          "targets": [
+            407,
+            408,
+            409
+          ],
+          "operation": "continue_as_components",
+          "entity_existence_effect": "preserve"
+        }
+      ]
+    },
+    {
+      "id": "SS-1082-END",
+      "kind": "abolish_and_transfer_duties",
+      "label": "罢三司，职事归户部",
+      "time": {
+        "raw": "元丰五年五月",
+        "year": 1082,
+        "month": 5,
+        "day": null,
+        "sexagenary_day": null,
+        "precision": "month",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "assertion": "三司统合机构结束，职事转归既存的尚书省户部；不是三司改名为户部。",
+      "participants": [
+        {
+          "entity_id": 406,
+          "role": "abolished_focal_institution"
+        },
+        {
+          "entity_id": 1368,
+          "role": "recipient_of_duties",
+          "label": "尚书省户部"
+        }
+      ],
+      "evidence": [
+        "Q1082",
+        "QDUTY"
+      ],
+      "source_timepoint_ids": [
+        793
+      ],
+      "source_relationship_ids": [
+        2214
+      ],
+      "effects": [
+        {
+          "target_stage": "SS-S3",
+          "operation": "abolish"
+        },
+        {
+          "from_stage": "SS-S3",
+          "to_entity_id": 1368,
+          "operation": "transfer_duties",
+          "recipient_identity_effect": "not_new_institution"
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "Q906",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "唐天祐三年(906)三月，始有盐铁、度支、户部三司之名",
+      "source_timepoint_ids": [
+        787
+      ],
+      "source_relationship_ids": [],
+      "source_citation_ids": [
+        1812
+      ]
+    },
+    {
+      "id": "QEARLY",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "宋初沿五代、后唐之制。但三司有分有合。",
+      "source_timepoint_ids": [
+        788
+      ],
+      "source_relationship_ids": [],
+      "source_citation_ids": [
+        1813
+      ]
+    },
+    {
+      "id": "Q983",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "太平兴国八年三月七日，分三司为三部治事，即置盐铁使、度支使、户部使三使，并各置副使",
+      "source_timepoint_ids": [
+        789,
+        794,
+        798,
+        802
+      ],
+      "source_relationship_ids": [
+        619,
+        622,
+        625
+      ],
+      "source_citation_ids": [
+        1814,
+        1823,
+        1830,
+        1837
+      ]
+    },
+    {
+      "id": "Q993MAY",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "淳化四年五月二十一日，三部又合并为三司。",
+      "source_timepoint_ids": [
+        790,
+        795,
+        799,
+        803
+      ],
+      "source_relationship_ids": [],
+      "source_citation_ids": [
+        1815,
+        1820,
+        1827,
+        1834
+      ]
+    },
+    {
+      "id": "Q993OCT",
+      "entry_id": 982,
+      "entry_title": "总计司",
+      "page": "126",
+      "field": "text",
+      "quotation": "自淳化四年十月十六日，至淳化五年十二月二十四日，三司改名为总计司，其下置左、右计使，分掌全国十道财赋",
+      "source_timepoint_ids": [
+        825
+      ],
+      "source_relationship_ids": [],
+      "source_citation_ids": [
+        1888
+      ]
+    },
+    {
+      "id": "QNAMEVAR",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "十月，三司改为总计度司。",
+      "source_timepoint_ids": [
+        791,
+        806
+      ],
+      "source_relationship_ids": [
+        628
+      ],
+      "source_citation_ids": [
+        1816,
+        1842
+      ]
+    },
+    {
+      "id": "Q994",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "次年十二月二十四日，分总计司为三部，至咸平六年重合为一司",
+      "source_timepoint_ids": [
+        807,
+        792
+      ],
+      "source_relationship_ids": [
+        629,
+        630,
+        631
+      ],
+      "source_citation_ids": [
+        1817,
+        1841,
+        1843,
+        1844,
+        1845
+      ]
+    },
+    {
+      "id": "Q1003JUN",
+      "entry_id": 1004,
+      "entry_title": "三部",
+      "page": "128",
+      "field": "text",
+      "quotation": "《长编》卷55，咸平六年六月：“先是，三司各置使局，不相总统。丁亥，始并盐铁、度支、户部为一使。”",
+      "source_timepoint_ids": [],
+      "source_relationship_ids": [],
+      "source_citation_ids": []
+    },
+    {
+      "id": "QPARTSCONTINUE",
+      "entry_id": 1004,
+      "entry_title": "三部",
+      "page": "128",
+      "field": "text",
+      "quotation": "①宋初至太平兴国八年（960—983）三月，咸平六年六月至元丰五年五月（1003—1082），盐铁、度支、户部三部为三司的分部，均不置使。",
+      "source_timepoint_ids": [
+        805
+      ],
+      "source_relationship_ids": [],
+      "source_citation_ids": [
+        18399
+      ]
+    },
+    {
+      "id": "Q993CONFLICT",
+      "entry_id": 1004,
+      "entry_title": "三部",
+      "page": "128",
+      "field": "text",
+      "quotation": "②太平兴国八年至淳化四年十月（983—993），淳化五年十二月至咸平六年六月（994—1003），在此二十年间，三部分治，盐铁、度支、户部自立为主司。",
+      "source_timepoint_ids": [],
+      "source_relationship_ids": [],
+      "source_citation_ids": []
+    },
+    {
+      "id": "Q1082",
+      "entry_id": 978,
+      "entry_title": "三司",
+      "page": "125",
+      "field": "职源与沿革",
+      "quotation": "元丰五年五月行新官制，罢三司归户部",
+      "source_timepoint_ids": [
+        793
+      ],
+      "source_relationship_ids": [
+        2214
+      ],
+      "source_citation_ids": [
+        1818,
+        1847
+      ]
+    },
+    {
+      "id": "QDUTY",
+      "entry_id": 1757,
+      "entry_title": "尚书省户部",
+      "page": "224",
+      "field": "职掌",
+      "quotation": "②元丰新制，罢三司之职归户部左、右曹。",
+      "source_timepoint_ids": [
+        793
+      ],
+      "source_relationship_ids": [
+        2214
+      ],
+      "source_citation_ids": [
+        6627
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "id": "SS-U1",
+      "topic": "993合一边界",
+      "description": "三司条明载五月二十一日合并；三部条记分治至十月。保留两种来源表述，未裁成唯一边界。",
+      "claims": [
+        {
+          "evidence": "Q993MAY",
+          "kind": "explicit_reunification_date",
+          "time": {
+            "raw": "淳化四年五月二十一日",
+            "year": 993,
+            "month": 5,
+            "day": 21,
+            "sexagenary_day": null,
+            "precision": "day",
+            "calendar": "source_reign_and_lunar_date",
+            "gregorian_date": null
+          }
+        },
+        {
+          "evidence": "Q993CONFLICT",
+          "kind": "end_of_separate_administration_period",
+          "time": {
+            "raw": "淳化四年十月",
+            "year": 993,
+            "month": 10,
+            "day": null,
+            "sexagenary_day": null,
+            "precision": "month",
+            "calendar": "source_reign_and_lunar_date",
+            "gregorian_date": null
+          }
+        }
+      ],
+      "render": "五月合并为有据但有争议的主张；五月至十月不画无争议实线。不是取两日期中点。"
+    },
+    {
+      "id": "SS-U2",
+      "topic": "跨阶段身份",
+      "description": "三个阶段属于同一沿革组，不自动判为同一持续制度主体，也不创建三个新机构实体。跨分治时期的制度同一性仍待研究判定。"
+    },
+    {
+      "id": "SS-U3",
+      "topic": "名称原文差异",
+      "description": "三司条称总计度司，总计司条明确称改名总计司。本例主标签用总计司，保留原文异称，不另造一次改名。"
+    },
+    {
+      "id": "SS-U4",
+      "topic": "起点与前史",
+      "description": "宋初是时期存续证据；906仅是三司之名的前史记载。均不能升格成宋代三司机构的明确设置点。"
+    }
+  ],
+  "context_records": [
+    {
+      "id": "SS-NAME-906",
+      "kind": "name_attestation",
+      "time": {
+        "raw": "唐天祐三年三月",
+        "year": 906,
+        "month": 3,
+        "day": null,
+        "sexagenary_day": null,
+        "precision": "month",
+        "calendar": "source_reign_and_lunar_date",
+        "gregorian_date": null
+      },
+      "text": "始有盐铁、度支、户部三司之名；不作为宋代三司设置。",
+      "evidence": [
+        "Q906"
+      ]
+    }
+  ],
+  "aliases": {
+    "names": [
+      "计司",
+      "计府",
+      "计省",
+      "计廷",
+      "省司",
+      "大农"
+    ],
+    "evidence_entry_id": 978,
+    "field": "别名",
+    "time_boundaries": "除大农明确宋前期外，不强定各别名的名称阶段；不生成改名事件。",
+    "excluded_collective_name": {
+      "name": "省府",
+      "reason": "原文为三司与开封府的俗称，不当作三司单独改名。"
+    }
+  },
+  "coverage": {
+    "focal_entity_timepoint_count": 43,
+    "included_focal_timepoint_ids": [
+      787,
+      788,
+      789,
+      790,
+      791,
+      792,
+      793
+    ],
+    "excluded_focal_timepoint_count": 36,
+    "excluded_focal_timepoints": [
+      {
+        "timepoint_id": 1105,
+        "raw_time": "北宋开宝五年十二月",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1106,
+        "raw_time": "北宋太平兴国五年十月",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1107,
+        "raw_time": "北宋雍熙三年八月",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1108,
+        "raw_time": "北宋淳化三年七月一日",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1109,
+        "raw_time": "北宋淳化四年五月",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1110,
+        "raw_time": "北宋淳化五年十二月二十五日",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1111,
+        "raw_time": "北宋至道二年十月二十七日",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1112,
+        "raw_time": "北宋至道三年十一月五日",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1113,
+        "raw_time": "北宋咸平六年七月十六日",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1114,
+        "raw_time": "北宋熙宁七年",
+        "event": "所属勾院编制发生合分变化",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1163,
+        "raw_time": "北宋雍熙二年",
+        "event": "三部各置征欠司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1166,
+        "raw_time": "北宋乾兴元年",
+        "event": "征欠司改为蠲纳司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1167,
+        "raw_time": "北宋天圣三年六月二十六日",
+        "event": "蠲纳司改为理欠司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1175,
+        "raw_time": "北宋淳化二年",
+        "event": "合置三司都凭由司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1179,
+        "raw_time": "北宋至道二年闰七月",
+        "event": "合并都理欠司、都凭由司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1185,
+        "raw_time": "北宋咸平元年",
+        "event": "始置勾簿司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1194,
+        "raw_time": "北宋天禧三年正月",
+        "event": "置承受御宝凭由司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1196,
+        "raw_time": "北宋皇祐三年五月二十三日",
+        "event": "始置河渠司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1202,
+        "raw_time": "北宋开宝八年十一月十日",
+        "event": "始置推勘院",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1207,
+        "raw_time": "北宋熙宁二年九月",
+        "event": "复置推勘官",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1211,
+        "raw_time": "北宋庆历元年正月七日",
+        "event": "始置勾当公事官",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1214,
+        "raw_time": "北宋太平兴国五年正月二十八日",
+        "event": "粮料院一分为三",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1252,
+        "raw_time": "北宋熙宁五年十一月十一日",
+        "event": "始置帐司勾院磨勘提举司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1253,
+        "raw_time": "北宋元丰三年",
+        "event": "罢帐司勾院磨勘提举司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 1263,
+        "raw_time": "北宋景德三年冬",
+        "event": "创置金耀门书库",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 6453,
+        "raw_time": "宋前期",
+        "event": "左藏库曾隶三司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 6531,
+        "raw_time": "北宋（元丰改制前）",
+        "event": "元丰改制前领祗候库",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 6548,
+        "raw_time": "北宋建隆元年",
+        "event": "领布库",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 6579,
+        "raw_time": "北宋（先隶三司）",
+        "event": "早期统辖都商税院",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 6598,
+        "raw_time": "北宋熙宁六年十月二日",
+        "event": "统辖都提举市易司",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 6817,
+        "raw_time": "北宋（先后隶属）",
+        "event": "先后统辖在京粮料院",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 7831,
+        "raw_time": "北宋前期（先后隶属，具体年月未载）",
+        "event": "北宋前期分辖西染院",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 7911,
+        "raw_time": "北宋前期（南、北作坊先后隶属，具体年月未载）",
+        "event": "先后统辖南、北作坊",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 7977,
+        "raw_time": "北宋前期（作坊物料库先后隶属，具体年月未载）",
+        "event": "先后统辖作坊物料库",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 8055,
+        "raw_time": "北宋开宝九年",
+        "event": "统辖弓弩院",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      },
+      {
+        "timepoint_id": 15149,
+        "raw_time": "宋初至北宋太祖开宝六年",
+        "event": "大将归隶三司为衙职",
+        "reason": "下属机构、官职或隶属记录，不作为三司自身沿革事件；本轮不进入第二、三层。"
+      }
+    ],
+    "supplementary_name_timepoint_ids": [
+      806,
+      807,
+      825
+    ],
+    "source_entry_ids": [
+      978,
+      982,
+      985,
+      1004,
+      1005,
+      1006,
+      1007,
+      1757
+    ],
+    "scope_complete": "已逐项筛查E406的43个时间点，并以总计司、三部等条补充自身沿革；未进行三司下级和官职的全量整理。"
+  },
+  "render_contract": {
+    "default_width": 500,
+    "windows": [
+      "overview",
+      "993-994-detail"
+    ],
+    "annual_axis": "按年定位；宋初标签不改为明确设置年。",
+    "detail_axis": "按原纪年的月定位；月内日数与干支仅保留为文字，不冒充公历日期。",
+    "solid_line": "有来源支持的统合状态（阶段内按沿革解释连续）",
+    "dashed_line": "五月至十月统合状态有来源差异，不表示一般无记录或停置。",
+    "dense_events": "总览保留993—994全部类型摘要，精确glyph在同一图局部放大。",
+    "part_lifelines": "本图不绘三部机构生命线；各名仅为三司变化的具名参与者。"
+  },
+  "provenance": {
+    "database": "data/database/song_bureaucracy_entries_ch1t12.db",
+    "dictionary": "data/database/song_bureaucracy_dictionary_ch1t12.db",
+    "read_mode": "SQLite mode=ro",
+    "baseline_commit": "d018183",
+    "source_snapshot_sha256": "b510fa2a603c09092fea45e780481970599d33246fc444ca880e0d1a1f86b602",
+    "database_changes": false
+  }
+}
