@@ -50,15 +50,29 @@ def ring(x,y):
     return f'<circle cx="{x}" cy="{y}" r="7" fill="none" stroke="{LINE}" stroke-width="4"/>'
 
 
+def branch_event(x, y, left, right, spread, split=False):
+    """Same-time composition for the audited merge/split examples and legend."""
+    upper, lower = y-spread, y+spread
+    if split:
+        lines = path(f'M{left} {y}H{x}M{x} {upper}H{right}M{x} {lower}H{right}')
+        marks = end(x,y)+start(x,upper)+start(x,lower)
+        links = path(f'M{x} {upper+8}V{y-12}M{x} {y+12}V{lower-8}',2)
+    else:
+        lines = path(f'M{left} {upper}H{x}M{left} {lower}H{x}M{x} {y}H{right}')
+        marks = end(x,upper)+end(x,lower)+start(x,y)
+        links = path(f'M{x} {upper+12}V{y-8}M{x} {y+8}V{lower-12}',2)
+    return lines+marks+links
+
+
 def sketch(key):
     if key=='rename':
         return txt(26,90,'磨勘京朝官院')+txt(304,90,'审官院')+path('M26 118H217M233 118H433')+change(225,118)+txt(225,155,'改名 · 身份连续',17,LINE,'middle')
     if key=='merge':
-        return txt(26,76,'内剥马务')+txt(26,135,'外剥马务')+path('M26 90H225M26 150H225M225 120H433')+end(225,90)+end(225,150)+start(225,120)+path('M225 102V112M225 128V138',2)+txt(271,105,'皮剥所')+txt(272,149,'合为一局',16,MUTED)
+        return txt(26,76,'内剥马务')+txt(26,135,'外剥马务')+branch_event(225,120,26,433,30)+txt(271,105,'皮剥所')+txt(272,149,'合为一局',16,MUTED)
     if key=='absorb':
         return txt(26,77,'差遣院')+path('M26 95H225M26 150H217M233 150H433')+end(225,95)+change(225,150)+path('M225 107V142',2)+txt(26,134,'审官院')+txt(271,134,'审官院继续')+txt(263,97,'并入',17,LINE)
     if key=='split':
-        return txt(26,103,'外都水监丞司')+path('M26 120H225M225 87H433M225 153H433')+end(225,120)+start(225,87)+start(225,153)+path('M225 95V108M225 132V145',2)+txt(249,69,'外都水监丞南司',17)+txt(249,135,'外都水监丞北司',17)
+        return txt(26,103,'外都水监丞司')+branch_event(225,120,26,433,33,split=True)+txt(249,69,'外都水监丞南司',17)+txt(249,135,'外都水监丞北司',17)
     if key=='independent':
         return txt(26,76,'牛羊司')+path('M26 92H433M26 151H217M233 151H433')+txt(26,135,'宰杀务（原隶牛羊司）',17)+change(225,151)+txt(274,135,'独立为司',17)+txt(276,76,'继续存在',16,MUTED)
     if key=='restore':
@@ -101,11 +115,11 @@ def build():
          txt(28,39,'第一层机构沿革 · 三司之外的 12 种情形',29),
          txt(1952,36,'辞典原文已核对｜局部编码示意，横向不代表等距时长',17,MUTED,'end'),
          path('M28 57H1952',1,'#d9d0c3')]
-    legends=[('阶段开始',start(18,26)+path('M18 26H60')),('阶段结束',path('M0 26H42')+end(42,26)),('延续中变化',path('M0 26H22M38 26H60')+change(30,26)),('记载／后果待核',ring(30,26)),('合流',path('M0 10H12L30 26H60M0 42H12L30 26',2)),('分流',path('M0 26H30L48 10H60M30 26L48 42H60',2)),('职事转移',path('M0 26H60M50 18L60 26L50 34',2,BLUE))]
+    legends=[('阶段开始',start(18,26)+path('M18 26H60')),('阶段结束',path('M0 26H42')+end(42,26)),('延续中变化',path('M0 26H22M38 26H60')+change(30,26)),('记载／后果待核',ring(30,26)),('合流（合并示例）',branch_event(30,26,0,60,24)),('分流（分拆示例）',branch_event(30,26,0,60,24,split=True)),('职事转移',path('M0 26H60M50 18L60 26L50 34',2,BLUE))]
     for i,(label,body) in enumerate(legends):
         x=34+i*278
         svg.append(f'<g transform="translate({x} 69)">{body}'+txt(74,32,label,19)+'</g>')
-    svg.append(txt(28,139,'粗线＝有据的建制阶段；细连接＝共同事件参与，蓝色箭头＝职事去向。具体动词、机构名和待核内容均直接标在图上。',17,MUTED))
+    svg.append(txt(28,148,'粗线＝建制阶段；细竖线＝同一时刻的事件参与；蓝箭头＝职事去向。合流／分流由线与端点组合，开始、结束或延续须分别据史料判定。',17,MUTED))
     for i,c in enumerate(CASES):
         x=28+(i%4)*488;y=158+(i//4)*250
         color=PURPLE if '待' in c['status'] else BLUE if c['status']=='补充情形' else MUTED
