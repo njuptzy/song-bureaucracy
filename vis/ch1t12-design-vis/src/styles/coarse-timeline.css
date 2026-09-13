@@ -91,4 +91,6 @@
 
 .undated-record{height:32px;}.undated-quota{position:relative;width:26px;height:32px;flex:none;}.undated-quota .quota-bar{bottom:20.5px;left:50%;transform:translateX(-50%);}.undated-quota .quota-circle{top:16px;left:50%;transform:translate(-50%,-50%);}.undated-quota-number{position:absolute;top:19px;left:0;width:26px;text-align:center;font-size:11px;line-height:12px;}
 
-.top-axis .selected-year text{font-size:7px;fill:#563905;}.top-axis .selected-year line{stroke:#563905;stroke-width:1;}
+.top-axis .selected-year text{font-size:10px;fill:#563905;}.top-axis .selected-year line{stroke:#563905;stroke-width:1;}
+
+.top-axis .selected-year .selected-year-number{font-size:11px;}

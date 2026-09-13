@@ -14,7 +14,7 @@
 
         <section v-if="searchOpen" class="entity-picker"><input v-model="search" autofocus aria-label="检索机构或官职" placeholder="输入机构或官职名称" /><div class="entity-options"><button v-for="entity in matchingEntities" :key="entity.id" @click="chooseEntity(entity.id)">{{ entity.title }}<small>{{ entity.type }} · {{ entity.id }}</small></button><p v-if="!matchingEntities.length">没有匹配对象</p></div></section>
       </div>
-      <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 24`"><g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || Math.abs(x(year)-x(currentYear))>30" y="9" text-anchor="middle">{{ year }}</text><line y1="14" y2="20" /></g><line y1="17" y2="17" :x2="G.domainWidth" /><g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="12" y2="23" /><text :x="selectedYearTextX" y="9">{{ currentYear }}年</text><text :x="selectedYearTextX" y="27">{{ selectedEmperor }}</text><text :x="selectedYearTextX" y="35">{{ selectedRegnal }}</text></g></svg></div>
+      <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 24`"><g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || Math.abs(x(year)-x(currentYear))>30" y="9" text-anchor="middle">{{ year }}</text><line y1="14" y2="20" /></g><line y1="17" y2="17" :x2="G.domainWidth" /><g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="12" y2="23" /><text class="selected-year-number" :x="selectedYearTextX" y="9">{{ currentYear }}年</text><text :x="selectedYearTextX" y="27">{{ selectedEmperor }}</text><text :x="selectedYearTextX" y="38">{{ selectedRegnal }}</text></g></svg></div>
       <div class="scope-heading">{{ model.focus?.type }} · 单体及直接关联</div>
       <div class="lanes" :class="{'without-undated':!visibility.undated}">
 
@@ -103,7 +103,7 @@ const matchingEntities=computed(()=>props.data.entities.filter(e=>!search.value 
 const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.value})`}));
 const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props.data.meta?.emperorReigns));
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));
-const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-46:5);
+const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
 const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,(timelineWindow.value[1]-timelineWindow.value[0])>150?50:10));
 function x(year){return yearPosition(year,timelineWindow.value);}
 const baseLegends={
