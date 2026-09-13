@@ -38,13 +38,14 @@
                 </svg>
                 <button v-for="endpoint in row.endpoints" :key="endpoint.key" class="record-mark segment-endpoint" :style="{left:`${x(endpoint.end)}px`,top:`${row.baseline}px`}" :title="`${endpoint.end}年 · ${endpoint.basis}`" :aria-label="`${endpoint.end}年 · ${endpoint.basis}`" @click="selectRecord(row.records.find(r=>r.key===endpoint.recordKey))"><TimelineGlyph :name="endpoint.glyph" :size="23.808" /></button>
                 <template v-for="mark in row.marks" :key="mark.record.key">
+                  <div v-if="mark.record.key===selectedKey" class="record-selection-group" :style="selectionGroupStyle(mark,lane.id)" aria-hidden="true"></div>
                   <button v-if="mark.showAnchor && (mark.calloutX==null || (mark.record.raw.lifecycle_effect==='activate' && row.segments.some(s=>s.start===mark.record.date.start))) && !(lane.id==='evolution' && row.endpoints.some(e=>e.end===mark.record.date.start))" class="record-mark" :class="{ selected: mark.record.key===selectedKey, 'quota-mark': mark.record.quota!=null && mark.record.date.start>=timelineWindow[0], 'transfer-mark':recordGlyph(mark.record)==='transfer' }" :style="{ left:`${mark.x}px`, top:`${mark.y}px` }" :aria-label="recordTitle(mark.record)" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)">
                     <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle"></span></template>
                     <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':(lane.id==='evolution'?anchorGlyph(mark.record):lane.id==='duty'&&row.marks.length>1?'duty':recordGlyph(mark.record))" :size="23.808" />
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
                     <span v-if="lane.id==='staff' && mark.record.personnel" class="person-marker" :style="{bottom:`${mark.record.quota!=null?quotaHeight(mark.record.quota)+10.5:17}px`}"><TimelineGlyph :name="mark.record.personnel" :size="18" /></span>
                   </button>
-                  <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
+                  <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey}" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
                   <button class="record-label" :class="{ selected: mark.record.key===selectedKey, 'staff-label': lane.id==='staff', 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty' }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
                 </template>
               </div>
@@ -126,6 +127,21 @@ const legends=computed(()=>Object.fromEntries(model.value.lanes.map(lane=>{
   if(lane.id!=='evolution' && lane.records.some(r=>recordGlyph(r)==='record' && r.quota==null))items.push(['record','见存']);
   return [lane.id,items];
 })));
+function selectionGroupStyle(mark,lane){
+  const iconX=mark.calloutX ?? mark.x,iconY=mark.calloutX==null?mark.y:mark.calloutY;
+  const iconHalf=recordGlyph(mark.record)==='transfer'?18:12;
+  let top=iconY-12;
+  if(lane==='staff' && mark.calloutX==null){
+    const bar=mark.record.quota!=null?quotaHeight(mark.record.quota)+4.5:0;
+    top=Math.min(top,iconY-bar-(mark.record.personnel?24:0));
+    if(mark.record.personnel)top=Math.min(top,iconY-35);
+  }
+  const left=Math.min(iconX-iconHalf,mark.labelX)-4;
+  const right=Math.max(iconX+iconHalf,mark.labelX+mark.width)+4;
+  const bottom=Math.max(iconY+12,mark.labelY+(lane==='staff'?26:12))+4;
+  top=Math.min(top,mark.labelY)-4;
+  return {left:`${left}px`,top:`${top}px`,width:`${right-left}px`,height:`${bottom-top}px`};
+}
 function anchorGlyph(r){return r.lane==='duty'?'duty':r.raw.lifecycle_effect==='activate'?'start':r.raw.lifecycle_effect==='deactivate'?'end':'record';}
 function visibleDate(r){return dateInWindow(r.date,timelineWindow.value);}
 function labelFor(r,lane){
