@@ -13,6 +13,19 @@ export function intervalIndex(points) {
 function segment(start,end,record,evidenceKeys,basis) {
   return { key:`${record.key}:${start}:${end}`,start,end,recordKey:record.key,evidenceKeys:[...new Set(evidenceKeys)],basis,review:'pending' };
 }
+// A dated mention is not a beginning. Require the subordinate's structured
+// lifecycle/affiliation attribute at the relation's date, retaining its evidence.
+export function relationshipStartEvidence(record,byEntity) {
+  const start=record.date.start;
+  if(start==null || start!==record.date.end)return null;
+  const subordinate=byEntity.get(record.target?.id) || [];
+  const candidates=subordinate.filter(p=>dated(p)&&year(p)===start);
+  const linked=candidates.find(p=>p.id===record.targetPoint?.id);
+  const opening=candidates.find(p=>p.lifecycle_effect==='activate');
+  const transfer=linked?.event_type==='affiliation_change'?linked:null;
+  const evidence=opening || transfer;
+  return evidence?{key:`T${evidence.id}`,basis:opening?'下级机构或官职的设置、复置属性与关系纪年一致':'关系所连下级时间点明确标为隶属变化'}:null;
+}
 export function buildRowIntervals(row,lane,byEntity,relationStates=new Map()) {
   const intervals=[];
   // Own lifecycle is separate from affiliation/staffing and duty events.
@@ -40,20 +53,20 @@ export function buildRowIntervals(row,lane,byEntity,relationStates=new Map()) {
   const relations=row.records.filter(r=>r.kind==='relation' && ['上下级机构','编制隶属'].includes(r.raw.relation_type) && r.date.start!=null && r.date.start===r.date.end).sort((a,b)=>a.date.start-b.date.start || a.id-b.id);
   for(const r of relations) {
     const start=r.date.start;
+    const opening=relationshipStartEvidence(r,byEntity);
+    if(!opening)continue;
     const endpoints=[r.source?.id,r.target?.id];
     // Ambiguous lifecycle boundaries cannot be positioned and must not be crossed.
     if(endpoints.some(id=>(byEntity.get(id)||[]).some(p=>!dated(p) && ['activate','deactivate'].includes(p.lifecycle_effect)))) continue;
     // A relation recorded at an already inactive endpoint does not restart it.
     if(endpoints.some(id=>(byEntity.get(id)||[]).filter(p=>dated(p)&&year(p)<=start&&['activate','deactivate'].includes(p.lifecycle_effect)).at(-1)?.lifecycle_effect==='deactivate')) continue;
-    const stops=endpoints.flatMap(id=>(byEntity.get(id)||[]).filter(p=>dated(p)&&year(p)>start&&p.lifecycle_effect==='deactivate').map(p=>({end:year(p),key:`T${p.id}`,basis:'关系记载—任一端对象结束；延续为候选，待核'})));
+    const stops=endpoints.flatMap(id=>(byEntity.get(id)||[]).filter(p=>dated(p)&&year(p)>start&&p.lifecycle_effect==='deactivate').map(p=>({end:year(p),key:`T${p.id}`,basis:'任一端对象的生命周期结束属性' ,endKind:'end'})));
     const assignments=relationStates.get(`${r.raw.relation_type}:${r.target?.id}`) || [];
     // Competing same-year assignments have no reliable sequence.
     if(assignments.some(a=>a.start===start && a.parent!==r.source?.id)) continue;
-    for(const a of assignments.filter(a=>a.start>start && a.parent!==r.source?.id)) stops.push({end:a.start,key:a.key,basis:'关系记载—后续出现其他归属；是否转隶待核'});
-    const next=relations.find(other=>other.date.start>start);
-    if(next) stops.push({end:next.date.start,key:next.key,basis:'同一关系的相邻状态；中间延续为候选，待核'});
+    for(const a of assignments.filter(a=>a.start>start && a.parent!==r.source?.id && a.explicitChange)) stops.push({end:a.start,key:a.key,basis:'下级后续隶属变化时间点连接其他上级',endKind:'end'});
     const stop=stops.sort((a,b)=>a.end-b.end)[0];
-    if(stop) intervals.push(segment(start,stop.end,r,[r.key,stop.key],stop.basis));
+    if(stop) intervals.push({...segment(start,stop.end,r,[r.key,opening.key,stop.key],`${opening.basis} → ${stop.basis}；结构化属性待核`),startKind:'start',endKind:stop.endKind,startEvidenceKey:opening.key,endEvidenceKey:stop.key});
   }
   // Duplicate observations remain separate records, but need only one line.
   return intervals.filter((s,i,all)=>all.findIndex(t=>t.start===s.start&&t.end===s.end)===i);

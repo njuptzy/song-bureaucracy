@@ -1,4 +1,4 @@
-import { intervalIndex, buildRowIntervals } from './timeline_intervals.js';
+import { intervalIndex, buildRowIntervals, relationshipStartEvidence } from './timeline_intervals.js';
 /** 四泳道的候选映射。只读结构化字段；不解释 event 自由文本，不改变数据库事实。 */
 export const LANES = [
   { id: 'evolution', title: '机构演变' },
@@ -143,7 +143,12 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
     if (!a || !b || date.start==null || date.start!==date.end) continue;
     const key=`${relation.relation_type}:${b.entity_id}`;
     if (!relationStates.has(key)) relationStates.set(key,[]);
-    relationStates.get(key).push({start:date.start,parent:a.entity_id,key:`R${relation.id}`});
+    relationStates.get(key).push({start:date.start,parent:a.entity_id,key:`R${relation.id}`,explicitChange:b.event_type==='affiliation_change',evidenceKey:`T${b.id}`});
+  }
+  for (const r of records.filter(r=>r.kind==='relation' && ['affiliation','staff'].includes(r.lane))) {
+    const opening=relationshipStartEvidence(r,intervalPoints);
+    r.intervalStartEvidence=opening;
+    r.intervalReason=opening?opening.basis:'下级机构或官职的属性未能确认本条关系起点；保留见存，不生成存续段';
   }
   const lanes = LANES.map(lane => {
     const assigned = records.filter(r => r.lane === lane.id);

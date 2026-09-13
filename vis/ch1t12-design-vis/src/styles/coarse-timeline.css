@@ -104,3 +104,5 @@
 .record-label{z-index:2;}
 
 .timeline-stage .record-mark.selected:hover,.timeline-stage .record-label.selected:hover{background:transparent;border-color:transparent;}
+
+.quota-circle.quota-start{background:#563905;}
