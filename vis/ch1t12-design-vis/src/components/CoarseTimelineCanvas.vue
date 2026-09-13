@@ -138,7 +138,13 @@ function layoutRow(row,lane){
   fontReady.value;
   const marks=dated.map(record=>{
     const anchor=Math.max(timelineWindow.value[0],Math.min(timelineWindow.value[1],record.date.start));
-    const px=x(anchor),label=labelFor(record,lane),width=Math.min(350,Math.max(lane==='staff'?38:50,measureLabel(label)+10));
+    const px=x(anchor),label=labelFor(record,lane);
+    // Staffing labels contain two independently sized lines. Reserve space for
+    // the quota text as well as the year, including when the quota is unknown.
+    const labelWidth=lane==='staff' && record.kind==='relation'
+      ? Math.max(measureLabel(String(record.quota ?? record.quotaText ?? ''),11),measureLabel(label,8.5))
+      : measureLabel(label);
+    const width=Math.min(350,Math.max(lane==='staff'?38:50,labelWidth+10));
     const beside=['evolution','duty'].includes(lane);
     const besideX=px+(recordGlyph(record)==='transfer'?35:19);
     const labelX=beside?(besideX+width>G.plotWidth?Math.max(0,px-width-12):besideX):Math.min(G.plotWidth-width,Math.max(0,px-width/2));
@@ -195,7 +201,7 @@ async function copyRecord(){if(!selected.value)return;try{await navigator.clipbo
 watch(selectedKey,()=>{reviewController?.abort();reviewBusy.value=false;reviewResult.value=null;aiMessage.value='';});
 const fontReady=ref(false);
 let measureContext=null;
-function measureLabel(text){if(typeof document==='undefined')return text.length*10;if(!measureContext)measureContext=document.createElement('canvas').getContext('2d');measureContext.font='10px TimelineFZ';return measureContext.measureText(text).width;}
+function measureLabel(text,fontSize=10){if(typeof document==='undefined')return text.length*fontSize;if(!measureContext)measureContext=document.createElement('canvas').getContext('2d');measureContext.font=`${fontSize}px TimelineFZ`;return measureContext.measureText(text).width;}
 let observer;
 onMounted(()=>{document.fonts.load('10px TimelineFZ').then(()=>{fontReady.value=true;});observer=new ResizeObserver(()=>{scale.value=Math.min(host.value.clientWidth/1920,host.value.clientHeight/1080);});observer.observe(host.value);emit('detail-entity-change',focusId.value);emit('selection-change',selected.value?selectionForRecord(selected.value):null);emitState();});
 onBeforeUnmount(()=>{observer?.disconnect();reviewController?.abort();});
