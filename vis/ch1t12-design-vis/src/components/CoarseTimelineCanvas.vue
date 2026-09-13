@@ -26,7 +26,6 @@
             </div>
             <div v-if="visibility.undated" class="lane-undated-header"><span>时间未定</span><span>{{ lane.records.filter(r=>r.date.start==null).length }} 条记录</span></div>
           </header>
-          <svg class="lane-guides" :viewBox="`0 0 ${G.plotWidth} 172`" preserveAspectRatio="none"><line v-for="year in gridTicks" :key="year" class="year-guide" :x1="x(year)" :x2="x(year)" y2="172" /></svg>
           <div class="lane-scroll" :ref="el => laneScrolls[lane.id]=el">
             <div v-if="!lane.rows.length" class="lane-empty">{{ filters[lane.id] ? '没有时间未定的记录' : '暂无可按明确类型归入本层的记录' }}</div>
             <div v-for="row in lane.rows" :key="row.key" class="lane-row" :style="{height: `${row.height}px`,'--row-baseline':`${row.baseline}px`}" :class="{ 'row-selected': row.records.some(r=>r.key===selectedKey) }">
@@ -103,7 +102,6 @@ const selected=computed(()=>model.value.records.find(r=>r.key===selectedKey.valu
 const matchingEntities=computed(()=>props.data.entities.filter(e=>!search.value || e.title.includes(search.value.trim())).slice(0,150));
 const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.value})`}));
 const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,(timelineWindow.value[1]-timelineWindow.value[0])>150?50:10));
-const gridTicks=computed(()=>ticks.value.slice(1,-1));
 function x(year){return yearPosition(year,timelineWindow.value);}
 const baseLegends={
   evolution:[['existence','存续'],['start','存续开始'],['end','存续结束'],['change','变更'],['record','见存'],['merge','合入'],['split','分出'],['range','时间范围'],['doubt','时间存疑']],
