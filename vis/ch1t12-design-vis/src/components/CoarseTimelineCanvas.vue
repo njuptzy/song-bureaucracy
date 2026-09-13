@@ -112,7 +112,7 @@ const baseLegends={
   duty:[['duty','职责变更'],['transfer','职责转移']],
 };
 const maxQuota=computed(()=>Math.max(1,...model.value.records.map(r=>r.quota || 0)));
-function quotaHeight(n){return n*Math.min(8,32/maxQuota.value);}
+function quotaHeight(n){return n*Math.min(4,32/maxQuota.value);}
 const legends=computed(()=>Object.fromEntries(model.value.lanes.map(lane=>{
   const items=[...baseLegends[lane.id]];
   // A point-only record is not a known continuous tenure. Reuse the design's open circle.
