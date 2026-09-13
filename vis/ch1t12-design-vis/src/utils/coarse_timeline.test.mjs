@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCoarseTimeline, classifyPoint, classifyRelation, relationDate, personnelKind, quotaNumber, selectionForRecord } from './coarse_timeline.js';
+import { buildCoarseTimeline, classifyPoint, classifyRelation, relationDate, personnelKind, personnelDisplay, quotaNumber, selectionForRecord } from './coarse_timeline.js';
 const org = { id: 1, title: '机构甲', type: '机构' };
 const officer = { id: 2, title: '官职乙', type: '官职' };
 test('record 不用设置改名隶属等文字猜测，所有候选保留待核', () => {
@@ -43,4 +43,34 @@ test('逐条关系保留原ID，不从聚合边造数据；所有原记录有去
 test('宋前 record 保留待归类；草稿旧位置虚影不计入真实记录', () => {
   const m=buildCoarseTimeline({entities:[org],preSongTimepoints:{1:[{id:9,time_type:'pre_song',event_type:'record'}]},timepoints:{1:[{id:10,event_type:'establish'},{id:'before:10',event_type:'establish',_revision_status:'before'},{id:'deleted:11',_revision_status:'deleted'}]}},1);
   assert.equal(m.totals.source,2);assert.deepEqual(m.pending.map(r=>r.id),[9]);
+});
+
+test('缺失官职性质时只绑定本词条明确的定义，并保留原文依据', () => {
+  const data={dictionary:{官职乙:{summary:'职事官名。',page:'126'}}};
+  const result=personnelDisplay(data,officer,'官','');
+  assert.equal(result.personnel,'functional');
+  assert.equal(result.personnelEvidence.quotation,'职事官名。');
+  assert.equal(result.personnelEvidence.page,'126');
+  assert.equal(result.personnelEvidence.review,'pending');
+  assert.equal(personnelDisplay({dictionaryDefinitions:data.dictionary},officer,'官','').personnel,'functional');
+  assert.equal(personnelDisplay(data,officer,'吏','').personnel,'clerk');
+  assert.equal(personnelDisplay(data,{...officer,type:'机构'},'官','').personnel,null);
+  assert.equal(personnelDisplay(data,{...officer,title:'官职丙'},'官','').personnel,null);
+  for(const summary of ['兼官名。','原隶某差遣官名下。','官名。后改为差遣官。']) {
+    data.dictionary.官职乙.summary=summary;
+    assert.equal(personnelDisplay(data,officer,'官','').personnel,null);
+  }
+});
+test('关系图标使用官职端定义，切换焦点不丢失图标或改变分类', () => {
+  const data={entities:[org,officer],dictionary:{官职乙:{summary:'差遣官名。',page:'127'}},
+    timepoints:{1:[{id:10,event_type:'record'}],2:[{id:20,event_type:'record'}]},
+    timelineRelations:[{id:30,subject_id:10,object_id:20,relation_type:'编制隶属',staff_type:'官',staff_quota:1}]};
+  for(const focus of [1,2]) {
+    const model=buildCoarseTimeline(data,focus);
+    const relation=model.records.find(r=>r.key==='R30');
+    assert.equal(relation.personnel,'assignment');
+    assert.equal(relation.lane,'staff');
+    assert.equal(relation.raw.staff_type,'官');
+    assert.equal(model.pending[0].raw.event_type,'record');
+  }
 });

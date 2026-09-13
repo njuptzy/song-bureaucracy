@@ -71,7 +71,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20260913-raw-timeline-relations-v2"
+PAYLOAD_SCHEMA_VERSION = "20260913-timeline-personnel-definitions-v3"
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -478,6 +478,7 @@ def build_payload(*, include_details: bool = True) -> dict:
 
     # 辞典匹配：按 title 精确匹配当前辞典表，抽取摘要与 fields 中的职源/职掌
     dict_rows = {}
+    dictionary_definitions = {}
     catalogs_by_title = {}
     catalogs_by_page = {}
     catalogs_by_reference = {}
@@ -487,6 +488,9 @@ def build_payload(*, include_details: bool = True) -> dict:
     query = f'SELECT id, title, catalog, page, text, fields FROM "{DICT_TABLE}"'
     for r in dictionary.execute(query):
         title = r["title"]
+        dictionary_definitions.setdefault(title, {
+            "page": r["page"], "summary": (r["text"] or "").strip()[:120],
+        })
         page = str(r["page"] or "").strip()
         source_order = int(r["id"])
         full_catalog = r["catalog"] or ""
@@ -694,6 +698,7 @@ def build_payload(*, include_details: bool = True) -> dict:
         "collectiveInstanceEdges": collective_instance_edges,
         "citations": citations,
         "dictionary": dictionary_payload,
+        "dictionaryDefinitions": {t: v for t, v in dictionary_definitions.items() if t in entity_titles},
         "meta": {
             "entities": len(entities),
             "hierarchyEdges": len(hierarchy_edges),

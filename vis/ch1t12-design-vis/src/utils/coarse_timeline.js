@@ -53,6 +53,22 @@ export function personnelKind(staffType, officerType) {
   const names = { 差遣: 'assignment', 差遣官: 'assignment', 职事官: 'functional', 阶官: 'rank', 吏: 'clerk', 公吏: 'clerk' };
   return names[staffType] || names[officerType] || null;
 }
+export function personnelDisplay(data, entity, staffType, officerType) {
+  const structured = personnelKind(staffType, officerType);
+  if (structured) return { personnel: structured, personnelText: personnelKind(staffType,null) ? staffType : officerType,
+    personnelEvidence: { source: 'structured', staff_type: staffType || '', attr_officer_type: officerType || '' } };
+  const entry = entity?.type === '官职' ? data.dictionary?.[entity.title] || data.dictionaryDefinitions?.[entity.title] : null;
+  // Only an explicit dictionary definition at the beginning of this exact entry.
+  // Never infer a type from a title, event, duty, or a mention of another office.
+  const definition = String(entry?.summary || entry?.text || '').trim();
+  const match = definition.match(/^(差遣官|差遣|职事官|阶官|人吏|公吏|吏)名[。；;，,]/);
+  if (match) {
+    const name = match[1] === '人吏' ? '吏' : match[1];
+    return { personnel: personnelKind(name,null), personnelText: name,
+      personnelEvidence: { source: 'dictionary_definition', title: entity.title, page: entry.page || '', quotation: match[0], review: 'pending' } };
+  }
+  return { personnel: null, personnelText: staffType || officerType || '', personnelEvidence: null };
+}
 export function quotaNumber(value) {
   // 不把“二至三人”“各一人”等自由文本误当作精确人数。
   if (!/^\d+(?:\.\d+)?$/.test(String(value ?? '').trim())) return null;
@@ -88,7 +104,7 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
     return { key: `T${raw.id}`, id: raw.id, kind: 'timepoint', entityId: focus.id, raw,
       ...classification, date: pointDate(raw), review: 'pending', rowKey: `entity:${focus.id}`,
       rowLabel: focus.title, label: EVENT_LABELS[raw.event_type] || '待归类', description: raw.event || '',
-      personnel: focus.type === '官职' ? personnelKind(null, raw.attr_officer_type) : null,
+      ...(focus.type === '官职' ? personnelDisplay(data,focus,null,raw.attr_officer_type) : {personnel:null}),
     };
   });
   for (const raw of relations) {
@@ -109,8 +125,7 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
       rowKey: `entity:${counterpart?.id ?? raw.id}:${outward ? 'out' : 'in'}`,
       rowLabel: title, label, description: `${source?.title || '?'} → ${target?.title || '?'} · ${raw.relation_type}`,
       quota: quotaNumber(raw.staff_quota), quotaText: raw.staff_quota == null || raw.staff_quota === '' ? '员额未载' : `${raw.staff_quota}人`,
-      personnel: raw.relation_type === '编制隶属' ? personnelKind(raw.staff_type, b?.attr_officer_type) : null,
-      personnelText: raw.staff_type || b?.attr_officer_type || '',
+      ...(raw.relation_type === '编制隶属' ? personnelDisplay(data,target,raw.staff_type,b?.attr_officer_type) : {personnel:null,personnelText:''}),
     });
   }
   const pending = records.filter(r => !r.lane && !r.auxiliary);
