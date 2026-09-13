@@ -11,3 +11,11 @@ for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: crow
  const a=result[i],b=result[j];if(a.labelY===b.labelY)assert.ok(a.labelX+a.width<b.labelX||b.labelX+b.width<a.labelX);
  }
 });
+
+for(const lane of ['evolution','duty'])test(`${lane}: callouts stay at their year even in a dense cluster`,()=>{
+ const result=layoutTimelineAnnotations([{x:100,width:140},{x:105,width:130},{x:110,width:140},{x:400,width:80}],35,lane,900);
+ assert.ok(result.every(m=>m.calloutX===m.x));
+ for(let i=0;i<result.length;i++)for(let j=i+1;j<result.length;j++){
+ const a=result[i],b=result[j];assert.ok(Math.abs(a.calloutX-b.calloutX)>=24 || Math.abs(a.calloutY-b.calloutY)>=24);
+ }
+});
