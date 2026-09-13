@@ -52,7 +52,7 @@
 .lane-guides{position:absolute;left:124.457px;top:32px;width:987.543px;height:calc(100% - 32px);pointer-events:none;}
 .record-mark{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;display:grid;place-items:center;padding:0;z-index:2;border-radius:1px;}
 .record-mark.selected{outline:1px solid #a05343;outline-offset:2px;background:#f5f3ec80;}.record-mark.quota-mark{height:1px;min-height:0;width:12px;}
-.quota-bar{position:absolute;bottom:0;width:8px;background:#563905;min-height:0;}.quota-circle{width:9px;height:9px;position:absolute;top:0;transform:translateY(-50%);border:1.5px solid #563905;border-radius:50%;background:#f5f3ec;}
+.quota-bar{position:absolute;bottom:4.5px;width:8px;background:#563905;min-height:0;}.quota-circle{width:9px;height:9px;position:absolute;top:0;transform:translateY(-50%);border:1.5px solid #563905;border-radius:50%;background:#f5f3ec;}
 .person-marker{position:absolute;left:50%;transform:translateX(-50%);display:block;}.dispute-marker{position:absolute;right:-3px;top:-3px;}
 .record-label{position:absolute;font-size:9.92px!important;line-height:12px;text-align:center;white-space:nowrap;padding:0 1px;color:#351704!important;overflow:hidden;text-overflow:ellipsis;}
 .record-label.event-label{text-align:left;}.record-label.duty-label{color:#a0432e!important;}.record-label.staff-label strong{display:block;font-weight:400;font-size:11px;line-height:13px;}.record-label.staff-label small{display:block;font-size:8.5px;line-height:12px;}
@@ -90,4 +90,4 @@
 .record-mark.transfer-mark{width:35.031px;height:23.808px;transform:translate(-3.936px,-13.872px);}
 .lane[data-lane=evolution] .row-name button{position:sticky;display:block;top:18px;margin-top:18px;transform:none;}
 
-.undated-record{height:32px;}.undated-quota{position:relative;width:26px;height:32px;flex:none;}.undated-quota .quota-bar{bottom:16px;left:50%;transform:translateX(-50%);}.undated-quota .quota-circle{top:16px;left:50%;transform:translate(-50%,-50%);}.undated-quota-number{position:absolute;top:19px;left:0;width:26px;text-align:center;font-size:11px;line-height:12px;}
+.undated-record{height:32px;}.undated-quota{position:relative;width:26px;height:32px;flex:none;}.undated-quota .quota-bar{bottom:20.5px;left:50%;transform:translateX(-50%);}.undated-quota .quota-circle{top:16px;left:50%;transform:translate(-50%,-50%);}.undated-quota-number{position:absolute;top:19px;left:0;width:26px;text-align:center;font-size:11px;line-height:12px;}
