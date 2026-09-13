@@ -14,7 +14,7 @@
 
         <section v-if="searchOpen" class="entity-picker"><input v-model="search" autofocus aria-label="检索机构或官职" placeholder="输入机构或官职名称" /><div class="entity-options"><button v-for="entity in matchingEntities" :key="entity.id" @click="chooseEntity(entity.id)">{{ entity.title }}<small>{{ entity.type }} · {{ entity.id }}</small></button><p v-if="!matchingEntities.length">没有匹配对象</p></div></section>
       </div>
-      <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 24`"><g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text y="9" text-anchor="middle">{{ year }}</text><line y1="14" y2="20" /></g><line y1="17" y2="17" :x2="G.domainWidth" /></svg></div>
+      <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 24`"><g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || Math.abs(x(year)-x(currentYear))>30" y="9" text-anchor="middle">{{ year }}</text><line y1="14" y2="20" /></g><line y1="17" y2="17" :x2="G.domainWidth" /><g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="12" y2="23" /><text y="9" text-anchor="middle">{{ currentYear }}</text></g></svg></div>
       <div class="scope-heading">{{ model.focus?.type }} · 单体及直接关联</div>
       <div class="lanes" :class="{'without-undated':!visibility.undated}">
 
@@ -176,7 +176,7 @@ function emitState(mode='evolution',overrides={}){emit('state-change',{...props.
 function chooseEntity(id){focusId.value=id;selectedKey.value='';recordDetailsOpen.value=false;searchOpen.value=false;pendingOpen.value=false;for(const el of Object.values(laneScrolls))el?.scrollTo({top:0});emit('selection-change',null);emit('detail-entity-change',id);emitState();}
 function navigate(mode){const focus=model.value.focus;const keepYear=buildYearSnapshot(props.data,currentYear.value).entityIds.has(focusId.value);emitState(mode,{timelineSelectionActive:keepYear,selectedCategory:focus?.category || props.initialState?.selectedCategory || '中央机构',compositionFocusId:mode==='composition' && focus?.type==='机构'?focus.id:null});}
 function recordTitle(r){return `${r.key} · ${r.date.raw}\n${r.description}\n${r.reason}\n${r.date.basis}${r.personnelEvidence?.source==='dictionary_definition'?`\n官吏性质待核：${r.personnelEvidence.title}词条，第${r.personnelEvidence.page}页，“${r.personnelEvidence.quotation}”`:''}`;}
-function selectRecord(record){recordDetailsOpen.value=false;selectedKey.value=record.key;if(record.date.start!=null && record.date.start>=960 && record.date.start<=1279){currentYear.value=record.date.start;selectionActive.value=true;}pendingOpen.value=false;emit('selection-change',selectionForRecord(record));emitState();originalScroll.value?.scrollTo({top:0});}
+function selectRecord(record){recordDetailsOpen.value=false;selectedKey.value=record.key;if(record.date.start!=null && record.date.start>=960 && record.date.start<=1279){currentYear.value=record.date.start;selectionActive.value=true;}else{selectionActive.value=false;}pendingOpen.value=false;emit('selection-change',selectionForRecord(record));emitState();originalScroll.value?.scrollTo({top:0});}
 function showRow(row){if(row.records[0])selectRecord(row.records[0]);}
 function setYear(year){currentYear.value=Math.round(Math.max(960,Math.min(1279,Number(year)||960)));selectionActive.value=true;emitState();}
 function clearYear(){selectionActive.value=false;selectedKey.value='';emit('selection-change',null);emitState();}
