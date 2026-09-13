@@ -97,3 +97,5 @@
 
 .duration-segment{stroke:#88704f;stroke-width:4;stroke-linecap:butt;pointer-events:stroke;cursor:pointer;}
 .duration-segment:hover{stroke:#604b31;stroke-width:6;}
+
+.callout-anchor{fill:#563905;}.callout-anchor.duty-anchor{fill:#a0432e;}
