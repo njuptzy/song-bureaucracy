@@ -18,7 +18,7 @@
       <g v-if="selectionVisible" class="year-pointer" :transform="`translate(${hx(year)},0)`">
         <line class="selected-year" y1="0" y2="86"/>
         <image :href="asset('history-pointer')" x="-5" y="85.3" width="10" height="6"/>
-        <text :x="pointerTextX" y="94" class="selected-label">{{ year }}年</text><text :x="pointerTextX" y="101.7" class="selected-label">{{ emperor }}</text><text :x="pointerTextX" y="109.4" class="selected-label">{{ regnal }}</text>
+        <text :x="pointerTextX" y="94" class="selected-label">{{ year }}年</text><text :x="pointerTextX" y="104" class="selected-label">{{ emperor }}</text><text :x="pointerTextX" y="114" class="selected-label">{{ regnal }}</text>
       </g>
     </svg>
     <button class="cancel-year" :disabled="!selectionActive" @click="$emit('clear')">× 取消选择</button>
@@ -41,7 +41,7 @@ function asset(name){return assets[`../assets/latest-timeline/${name}.svg`];}
 const hx=year=>G.plotLeft-20+yearPosition(year,props.range);
 const clampX=year=>hx(Math.max(props.range[0],Math.min(props.range[1],year)));
 const selectionVisible=computed(()=>props.selectionActive&&props.year>=props.range[0]&&props.year<=props.range[1]);
-const pointerTextX=computed(()=>props.year>props.range[1]-15?-46:5);
+const pointerTextX=computed(()=>props.year>props.range[1]-15?-60:5);
 const ticks=computed(()=>buildTimelineYearTicks(...props.range,(props.range[1]-props.range[0])>150?10:5));
 const fineTicks=computed(()=>buildTimelineYearTicks(...props.range,(props.range[1]-props.range[0])>150?2:1));
 const events=computed(()=>layoutMajorEventLabels(normalizeMajorEvents(MAJOR_EVENTS,{yearMin:props.range[0],yearMax:props.range[1]}),clampX,{fontSize:7.925,collisionGap:5}).map(e=>({...e,labelX:Math.max(83+e.width/2,Math.min(1097-e.width/2,e.x))})));
@@ -65,7 +65,7 @@ function endDrag(){dragging=false;}
 .history-bands{width:100%;height:112px;overflow:visible;touch-action:none;cursor:crosshair;}
 .history-bands text{fill:#563905;stroke:none;font-family:'TimelineFZ',serif;font-weight:400;}
 .history-bands line,.history-bands path{stroke:#918069;stroke-width:.6;fill:none;}
-.history-bands .band-label{font-size:10.406px;}.event-label{font-size:7.925px;}.emperor-label{font-size:10.1px;}.era-label{font-size:7.297px;}.year-label{font-size:7.4px;}.selected-label{font-size:7px;}
+.history-bands .band-label{font-size:10.406px;}.event-label{font-size:7.925px;}.emperor-label{font-size:10.1px;}.era-label{font-size:7.297px;}.year-label{font-size:7.4px;}.selected-label{font-size:9px;}
 .history-bands .selected-year{stroke:#756156;stroke-width:.6;stroke-dasharray:2 2;}
 .cancel-year{position:absolute;top:84.35px;left:9.6px;width:59.835px;height:16.783px;border:.6px solid #918069!important;padding:0;font-size:7.32px!important;}
 .timeline-controls{position:absolute;left:1121px;top:955px;width:270px;height:83.383px;padding:0 8px;font-size:11px;}
