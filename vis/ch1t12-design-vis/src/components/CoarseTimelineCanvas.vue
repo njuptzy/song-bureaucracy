@@ -32,6 +32,7 @@
               <div class="row-name"><button @click="showRow(row)" :title="row.label">{{ row.label }}</button></div>
               <div class="dated-plot" :style="{height:`${row.height}px`}">
                 <svg class="row-lines" :viewBox="`0 0 ${G.plotWidth} ${row.height}`"><line class="row-guide" :x2="G.plotWidth" :y1="row.baseline" :y2="row.baseline" />
+                  <line v-for="segment in row.segments" :key="segment.key" class="duration-segment" :x1="x(Math.max(timelineWindow[0],segment.start))" :x2="x(Math.min(timelineWindow[1],segment.end))" :y1="row.intervalBaseline" :y2="row.intervalBaseline" @click="selectRecord(row.records.find(r=>r.key===segment.recordKey))"><title>{{ segment.start }}—{{ segment.end }}年 · {{ segment.basis }}</title></line>
                   <g v-for="mark in row.marks" :key="mark.record.key"><line v-if="mark.record.date.start !== mark.record.date.end" class="date-span" :x1="x(Math.max(timelineWindow[0],mark.record.date.start))" :x2="x(Math.min(timelineWindow[1],mark.record.date.end))" :y1="mark.y" :y2="mark.y" /><line v-if="mark.level" class="label-leader" :x1="mark.x" :x2="mark.x" :y1="row.baseline+10" :y2="mark.y-10" /></g>
                 </svg>
                 <template v-for="mark in row.marks" :key="mark.record.key">
@@ -116,6 +117,7 @@ const maxQuota=computed(()=>Math.max(1,...model.value.records.map(r=>r.quota || 
 function quotaHeight(n){return n*Math.min(4,32/maxQuota.value);}
 const legends=computed(()=>Object.fromEntries(model.value.lanes.map(lane=>{
   const items=[...baseLegends[lane.id]];
+  if(lane.rows.some(row=>row.intervals?.length)){const existing=items.find(item=>['existence','legend-affiliation'].includes(item[0]));if(existing){items[items.indexOf(existing)]=[existing[0],'存续待核'];}else items.push(['existence','存续待核']);}
   // A point-only record is not a known continuous tenure. Reuse the design's open circle.
   if(lane.id!=='evolution' && lane.records.some(r=>recordGlyph(r)==='record' && r.quota==null))items.push(['record','见存']);
   return [lane.id,items];
@@ -156,14 +158,16 @@ function layoutRow(row,lane){
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>234){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
   const personnel=[...dated,...(visibility.undated?undated:[])].some(r=>r.personnel);
-  const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):18;
+  const ownDuration=lane==='evolution' && !filters[lane] && (row.intervals || []).some(intervalVisible);
+  const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(ownDuration?34:18);
   const spacing=lane==='staff'?baseline+32:26;
   marks.forEach(mark=>{mark.y=baseline+mark.level*spacing;mark.labelY=mark.beside?mark.y-6:mark.y+6;});
   const height=Math.max(36,baseline+34+Math.max(0,levels.length-1)*spacing,undatedLines?baseline-10+undatedLines*37:0);
-  return {...row,marks,undated,baseline,height};
+  return {...row,marks,undated,baseline,height,intervalBaseline:ownDuration?10:baseline,segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
 }
+function intervalVisible(s){return s.end>timelineWindow.value[0] && s.start<timelineWindow.value[1];}
 const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.id]).map(lane=>{
-  let rows=lane.rows.filter(row=>row.records.some(r=>(visibility.undated && r.date.start==null) || (!filters[lane.id] && visibleDate(r))));
+  let rows=lane.rows.filter(row=>(!filters[lane.id] && (row.intervals || []).some(intervalVisible)) || row.records.some(r=>(visibility.undated && r.date.start==null) || (!filters[lane.id] && visibleDate(r))));
   if(!sorts[lane.id] || sorts[lane.id]==='default')rows=[...rows].sort((a,b)=>Number(a.records.every(r=>r.kind==='timepoint'))-Number(b.records.every(r=>r.kind==='timepoint')));
   if(sorts[lane.id]==='name')rows=[...rows].sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   else if(sorts[lane.id]==='time') rows=[...rows].sort((a,b)=>Math.min(...a.records.map(r=>r.date.start??Infinity))-Math.min(...b.records.map(r=>r.date.start??Infinity)));
@@ -189,7 +193,7 @@ function toggleLayer(key){if(key!=='undated' && visibility[key] && Object.entrie
 function restoreCanvasState(state){timelineWindow.value=normalizeWindow(state.timelineWindow);Object.assign(visibility,{evolution:true,affiliation:true,staff:true,duty:true,undated:true},state.timelineVisibility);selectionActive.value=state.timelineSelectionActive!==false;focusId.value=state.selectedId;currentYear.value=state.selectedRange?.[0]||960;selectedKey.value=state.selectedEvolutionItem?`${state.selectedEvolutionItem.kind==='timepoint'?'T':'R'}${state.selectedEvolutionItem.id}`:'';emit('state-change',state);emit('detail-entity-change',focusId.value);}
 defineExpose({restoreCanvasState});
 function closeOverlays(){searchOpen.value=false;filterMenu.value='';sortMenu.value='';pendingOpen.value=false;}
-function exportAudit(){const content={schema:'song-timeline-coarse/v1',entity:model.value.focus,counts:model.value.totals,records:model.value.records.map(r=>({source_table:r.kind==='timepoint'?'Timepoints':'Relationships',source_id:r.id,lane:r.lane,auxiliary:!!r.auxiliary,review_status:r.review,reason:r.reason,date:r.date,personnel:r.personnel,personnel_evidence:r.personnelEvidence,raw:r.raw,citations:props.data.citations?.[r.key] || []}))};const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`${model.value.focus.title}-泳道粗分类.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function exportAudit(){const content={schema:'song-timeline-coarse/v1',entity:model.value.focus,counts:model.value.totals,intervals:model.value.lanes.flatMap(l=>l.rows.flatMap(row=>row.intervals.map(s=>({...s,lane:l.id,row:row.key})))),records:model.value.records.map(r=>({source_table:r.kind==='timepoint'?'Timepoints':'Relationships',source_id:r.id,lane:r.lane,auxiliary:!!r.auxiliary,review_status:r.review,reason:r.reason,date:r.date,personnel:r.personnel,personnel_evidence:r.personnelEvidence,raw:r.raw,citations:props.data.citations?.[r.key] || []}))};const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`${model.value.focus.title}-泳道粗分类.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const aiQuestion=ref('');
 function explainSelected(){aiMessage.value=selected.value?`${selected.value.description}\n${selected.value.reason}\n${selected.value.date.basis}\n当前为待核记录。`:'请先在泳道中选择一条记录。';}
 function proposeEdit(){if(!props.editMode)emit('toggle-edit');}

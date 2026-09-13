@@ -94,3 +94,6 @@
 .top-axis .selected-year text{font-size:10px;fill:#563905;}.top-axis .selected-year line{stroke:#563905;stroke-width:1;}
 
 .top-axis .selected-year .selected-year-number{font-size:11px;}
+
+.duration-segment{stroke:#88704f;stroke-width:4;stroke-linecap:butt;pointer-events:stroke;cursor:pointer;}
+.duration-segment:hover{stroke:#604b31;stroke-width:6;}

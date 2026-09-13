@@ -1,3 +1,4 @@
+import { intervalIndex, buildRowIntervals } from './timeline_intervals.js';
 /** 四泳道的候选映射。只读结构化字段；不解释 event 自由文本，不改变数据库事实。 */
 export const LANES = [
   { id: 'evolution', title: '机构演变' },
@@ -133,6 +134,17 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
     record.disputed = (data.citations?.[record.key] || []).some(c => c.conflict_flag === 1 || c.conflict_flag === true);
   }
   const auxiliary = records.filter(r => r.auxiliary);
+  const intervalPoints = intervalIndex(points);
+  const relationStates = new Map();
+  for (const relation of relations) {
+    if (!['上下级机构','编制隶属'].includes(relation.relation_type)) continue;
+    const a=points.get(String(relation.subject_id)), b=points.get(String(relation.object_id));
+    const date=relationDate(a,b);
+    if (!a || !b || date.start==null || date.start!==date.end) continue;
+    const key=`${relation.relation_type}:${b.entity_id}`;
+    if (!relationStates.has(key)) relationStates.set(key,[]);
+    relationStates.get(key).push({start:date.start,parent:a.entity_id,key:`R${relation.id}`});
+  }
   const lanes = LANES.map(lane => {
     const assigned = records.filter(r => r.lane === lane.id);
     const rows = new Map();
@@ -141,7 +153,7 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
       if (!rows.has(key)) rows.set(key, { key, label: lane.id === 'evolution' ? focus.title : r.rowLabel, entityId: r.counterpartId || focus.id, records: [] });
       rows.get(key).records.push(r);
     }
-    return { ...lane, records: assigned, rows: [...rows.values()] };
+    return { ...lane, records: assigned, rows: [...rows.values()].map(row => ({ ...row, intervals: buildRowIntervals(row,lane.id,intervalPoints,relationStates) })) };
   });
   return { focus, records, pending, auxiliary, lanes,
     totals: { source: records.length, mapped: records.filter(r => r.lane).length, pending: pending.length, auxiliary: auxiliary.length } };
