@@ -16,9 +16,9 @@
       </div>
       <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 24`"><g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text y="9" text-anchor="middle">{{ year }}</text><line y1="14" y2="20" /></g><line y1="17" y2="17" :x2="G.domainWidth" /></svg></div>
       <div class="scope-heading">{{ model.focus?.type }} · 单体及直接关联</div>
-      <div class="lanes" :style="{'--lane-height':`${G.laneHeight/Math.max(1,renderedLanes.length)}px`}" :class="{'without-undated':!visibility.undated}">
+      <div class="lanes" :class="{'without-undated':!visibility.undated}">
 
-        <section v-for="(lane,laneIndex) in renderedLanes" :key="lane.id" class="lane" :data-lane="lane.id">
+        <section v-for="(lane,laneIndex) in renderedLanes" :key="lane.id" class="lane" :data-lane="lane.id" :style="{'--lane-height':`${laneHeights[laneIndex]}px`}">
           <header class="lane-header"><h2>{{ laneTitles[lane.id] }}</h2><div class="legend"><span v-for="item in legends[lane.id]" :key="item[1]" :class="{'legend-doubt':item[0]==='doubt'}"><span class="legend-symbol" :style="{width:`${legendWidths[item[0]]||23.808}px`}"><span v-if="item[0]==='quota'" class="quota-legend"><i></i><i></i></span><TimelineGlyph v-else :name="item[0]" :size="personGlyphs.includes(item[0])?18:23.808" /></span>{{ item[1] }}</span></div>
             <div v-if="lane.id!=='evolution'" class="lane-tools"><span class="lane-count">{{ lane.rows.length }} 行 · ↓</span><button :class="{ active: filters[lane.id] }" :aria-expanded="filterMenu===lane.id" @click="filterMenu=filterMenu===lane.id?'':lane.id;sortMenu=''">筛选 ▾</button><button :class="{ active: !!sorts[lane.id] }" :aria-expanded="sortMenu===lane.id" @click="sortMenu=sortMenu===lane.id?'':lane.id;filterMenu=''">排序 ▾</button>
               <div v-if="filterMenu===lane.id" class="filter-popover"><header>筛选范围<button aria-label="关闭筛选" @click="filterMenu=''">×</button></header><button :class="{chosen:!filters[lane.id]}" @click="filters[lane.id]=false;filterMenu=''">{{ !filters[lane.id]?'●':'○' }} 全部记录</button><button :class="{chosen:filters[lane.id]}" @click="filters[lane.id]=true;visibility.undated=true;filterMenu=''">{{ filters[lane.id]?'●':'○' }} 仅看时间未定</button></div>
@@ -72,6 +72,7 @@
 </template>
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
+import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
 import { TIMELINE_GEOMETRY as G, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
@@ -161,6 +162,7 @@ const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.
   else if(sorts[lane.id]==='time') rows=[...rows].sort((a,b)=>Math.min(...a.records.map(r=>r.date.start??Infinity))-Math.min(...b.records.map(r=>r.date.start??Infinity)));
   return {...lane,rows:rows.map(row=>layoutRow(row,lane.id))};
 }));
+const laneHeights=computed(()=>allocateLaneHeights(renderedLanes.value.map(lane=>lane.rows.reduce((sum,row)=>sum+row.height,0)),G.laneHeight));
 const citations=computed(()=>selected.value?props.data.citations?.[selected.value.key] || []:[]);
 const relationSourceEntries=computed(()=>selected.value?.kind==='relation' ? [...new Map((props.data.relationshipSources?.[selected.value.id] || []).flatMap(r=>r.entries || []).map(e=>[e.id,e])).values()] : []);
 const sourceTitle=computed(()=>model.value.focus?.title || '');
