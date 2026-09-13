@@ -1,0 +1,142 @@
+/** 四泳道的候选映射。只读结构化字段；不解释 event 自由文本，不改变数据库事实。 */
+export const LANES = [
+  { id: 'evolution', title: '机构演变' },
+  { id: 'affiliation', title: '隶属关系' },
+  { id: 'staff', title: '官吏编制' },
+  { id: 'duty', title: '职责变化' },
+];
+const lifecycle = new Set(['establish', 'restore', 'abolish', 'rename', 'reorganize', 'merge', 'split', 'incorporate']);
+export const EVENT_LABELS = {
+  establish: '设置', restore: '复置', abolish: '结束', rename: '改名', reorganize: '改制',
+  merge: '合入', incorporate: '并入', split: '分出', affiliation_change: '隶属变化',
+  staffing_change: '编制变化', duty_transfer: '职责转移', record: '待归类',
+};
+export function classifyPoint(point, entity) {
+  const type = point.event_type;
+  if (lifecycle.has(type) && ['机构', '官职'].includes(entity?.type)) {
+    return { lane: entity.type === '机构' ? 'evolution' : 'staff', reason: `event_type=${type}，对象为${entity.type}` };
+  }
+  const lane = { affiliation_change: 'affiliation', staffing_change: 'staff', duty_transfer: 'duty' }[type];
+  return lane ? { lane, reason: `event_type=${type}` } : {
+    lane: null, reason: !type || type === 'record' ? '类型不足；未使用事件文字推断' : `尚无映射的 event_type=${type}`,
+  };
+}
+export function classifyRelation(relation, source, target) {
+  const type = relation.relation_type;
+  if (type === '统称与实例') return { lane: null, auxiliary: true, reason: '统称分组，不作为变化事件' };
+  const lane = { 上下级机构: 'affiliation', 编制隶属: 'staff' }[type];
+  if (lane) return { lane, reason: `relation_type=${type}` };
+  if (type === '前后演变' && source?.type === target?.type && ['机构', '官职'].includes(source?.type)) {
+    return { lane: source.type === '机构' ? 'evolution' : 'staff', reason: `前后演变，两端均为${source.type}；子类型未定` };
+  }
+  return { lane: null, reason: type === '前后演变' ? '演变两端对象类型不同或缺失' : `尚无映射的 relation_type=${type || '空'}` };
+}
+function number(value) { return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value); }
+function isLivePoint(point) { return !['before', 'deleted'].includes(point._revision_status); }
+export function pointDate(point) {
+  const start = number(point?.year_start), end = number(point?.year_end) ?? start;
+  if (start == null || end < start || ['undated', 'unresolved'].includes(point?.time_type)) {
+    return { start: null, end: null, raw: point?.raw_time || point?.time || '时间未定', basis: '未解析出可定位年份' };
+  }
+  return { start, end, raw: point.raw_time || point.time || String(start), basis: '时间点原文纪年', timeType: point.time_type };
+}
+export function relationDate(sourcePoint, targetPoint) {
+  const a = pointDate(sourcePoint), b = pointDate(targetPoint);
+  if (a.start != null && b.start != null) {
+    if (a.start === b.start && a.end === b.end) return { ...a, basis: '两端纪年一致；仅表示记载时间，不自动表示关系存续' };
+    return { start: null, end: null, raw: `${a.raw} → ${b.raw}`, basis: '两端纪年不同，不能作为关系起止时间' };
+  }
+  if (a.start != null || b.start != null) return { ...(a.start != null ? a : b), basis: '仅一端可定位；候选日期待核，不自动表示关系存续' };
+  return { start: null, end: null, raw: a.raw === b.raw ? a.raw : `${a.raw} → ${b.raw}`, basis: '两端均无可定位年份' };
+}
+export function personnelKind(staffType, officerType) {
+  const names = { 差遣: 'assignment', 差遣官: 'assignment', 职事官: 'functional', 阶官: 'rank', 吏: 'clerk', 公吏: 'clerk' };
+  return names[staffType] || names[officerType] || null;
+}
+export function quotaNumber(value) {
+  // 不把“二至三人”“各一人”等自由文本误当作精确人数。
+  if (!/^\d+(?:\.\d+)?$/.test(String(value ?? '').trim())) return null;
+  const n = Number(value); return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+export function recordGlyph(record) {
+  if (record.kind === 'relation') return record.lane === 'evolution' ? 'change' : 'record';
+  return ({ establish: 'start', restore: 'start', abolish: 'end', rename: 'change', reorganize: 'change',
+    merge: 'merge', incorporate: 'merge', split: 'split', duty_transfer: 'transfer' })[record.raw.event_type] || 'record';
+}
+export function timelineIndex(data) {
+  const entities = new Map((data.entities || []).map(e => [String(e.id), e]));
+  const points = new Map();
+  for (const bucket of [data.preSongTimepoints, data.timepoints]) {
+    for (const [entityId, rows] of Object.entries(bucket || {})) {
+      for (const p of rows.filter(isLivePoint)) points.set(String(p.id), { ...p, entity_id: Number(entityId) });
+    }
+  }
+  return { entities, points, relations: data.timelineRelations || [] };
+}
+export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) {
+  const { entities, points, relations } = index;
+  const focus = entities.get(String(focusId));
+  if (!focus) return { focus: null, records: [], pending: [], auxiliary: [], lanes: LANES.map(l => ({ ...l, rows: [], records: [] })), totals: { source: 0, mapped: 0, pending: 0, auxiliary: 0 } };
+  // 宋前原记录也保留在审核清单中，不能因页面的宋代过滤而消失。
+  const records = [...(data.preSongTimepoints?.[focus.id] || []), ...(data.timepoints?.[focus.id] || [])].filter(isLivePoint).map(raw => {
+    const classification = classifyPoint(raw, focus);
+    if (raw.time_type === 'pre_song' && classification.lane) {
+      classification.lane = null;
+      classification.auxiliary = true;
+      classification.reason = '宋前记录，保留追溯但不进入宋代泳道';
+    }
+    return { key: `T${raw.id}`, id: raw.id, kind: 'timepoint', entityId: focus.id, raw,
+      ...classification, date: pointDate(raw), review: 'pending', rowKey: `entity:${focus.id}`,
+      rowLabel: focus.title, label: EVENT_LABELS[raw.event_type] || '待归类', description: raw.event || '',
+      personnel: focus.type === '官职' ? personnelKind(null, raw.attr_officer_type) : null,
+    };
+  });
+  for (const raw of relations) {
+    const a = points.get(String(raw.subject_id)), b = points.get(String(raw.object_id));
+    if (a?.entity_id !== focus.id && b?.entity_id !== focus.id) continue;
+    // 仅宋前的关系不进入宋代视图，但保留单端年代未明的关系。
+    if (a?.time_type === 'pre_song' && b?.time_type === 'pre_song') continue;
+    const source = entities.get(String(a?.entity_id)), target = entities.get(String(b?.entity_id));
+    const classification = classifyRelation(raw, source, target);
+    const outward = a?.entity_id === focus.id;
+    const counterpart = outward ? target : source;
+    const title = counterpart?.title || `对象未载（${outward ? raw.object_id : raw.subject_id}）`;
+    const label = raw.relation_type === '上下级机构' ? (outward ? '隶属' : '上级')
+      : raw.relation_type === '编制隶属' ? '编制' : raw.relation_type === '前后演变' ? '演变' : '统称';
+    records.push({ key: `R${raw.id}`, id: raw.id, kind: 'relation', raw, ...classification,
+      entityId: focus.id, counterpartId: counterpart?.id, source, target, sourcePoint: a, targetPoint: b,
+      date: relationDate(a, b), review: 'pending',
+      rowKey: `entity:${counterpart?.id ?? raw.id}:${outward ? 'out' : 'in'}`,
+      rowLabel: title, label, description: `${source?.title || '?'} → ${target?.title || '?'} · ${raw.relation_type}`,
+      quota: quotaNumber(raw.staff_quota), quotaText: raw.staff_quota == null || raw.staff_quota === '' ? '员额未载' : `${raw.staff_quota}人`,
+      personnel: raw.relation_type === '编制隶属' ? personnelKind(raw.staff_type, b?.attr_officer_type) : null,
+      personnelText: raw.staff_type || b?.attr_officer_type || '',
+    });
+  }
+  const pending = records.filter(r => !r.lane && !r.auxiliary);
+  for (const record of records) {
+    record.disputed = (data.citations?.[record.key] || []).some(c => c.conflict_flag === 1 || c.conflict_flag === true);
+  }
+  const auxiliary = records.filter(r => r.auxiliary);
+  const lanes = LANES.map(lane => {
+    const assigned = records.filter(r => r.lane === lane.id);
+    const rows = new Map();
+    for (const r of assigned) {
+      const key = lane.id === 'evolution' ? `entity:${focus.id}` : r.rowKey;
+      if (!rows.has(key)) rows.set(key, { key, label: lane.id === 'evolution' ? focus.title : r.rowLabel, entityId: r.counterpartId || focus.id, records: [] });
+      rows.get(key).records.push(r);
+    }
+    return { ...lane, records: assigned, rows: [...rows.values()] };
+  });
+  return { focus, records, pending, auxiliary, lanes,
+    totals: { source: records.length, mapped: records.filter(r => r.lane).length, pending: pending.length, auxiliary: auxiliary.length } };
+}
+export function selectionForRecord(record) {
+  return { kind: record.kind, id: record.id, entityId: record.entityId,
+    item: { ...record.raw, displayTitle: record.description, source_timepoint_id: record.raw.subject_id,
+      target_timepoint_id: record.raw.object_id, relationType: record.raw.relation_type,
+      editableTarget: { table: record.kind === 'timepoint' ? 'Timepoints' : 'Relationships', id: record.id,
+        editorType: record.kind === 'timepoint' ? (record.lane === 'staff' ? 'staff_timepoint' : record.lane === 'duty' ? 'duty_timepoint' : 'institution_timepoint')
+          : record.raw.relation_type === '编制隶属' ? 'staff_relation' : record.raw.relation_type === '上下级机构' ? 'affiliation_relation' : 'institution_relation',
+        values: { ...record.raw } }, evidenceKeys: [record.key] } };
+}

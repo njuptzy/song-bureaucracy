@@ -1,7 +1,22 @@
 <template>
   <main ref="applicationShellRef" class="application-shell">
+    <CoarseTimelineCanvas
+      v-if="data && isEvolutionView"
+      ref="canvasRef"
+      :data="data"
+      :initial-state="canvasState"
+      :edit-mode="editMode"
+      :drawer="revisionDrawer"
+      :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
+      @state-change="handleCanvasStateChange"
+      @selection-change="handleSelectionChange"
+      @detail-entity-change="handleDetailEntityChange"
+      @global-undo="undoCanvasNavigation"
+      @toggle-edit="toggleEditMode"
+      @toggle-drawer="toggleDrawer"
+    />
     <DesignTemplateCanvas
-      v-if="data"
+      v-else-if="data"
       ref="canvasRef"
       :data="data"
       :initial-state="canvasState"
@@ -28,6 +43,7 @@
       :connect-source="connectSource"
       :connect-target="connectTarget"
       :panel-style="revisionPanelStyle"
+      :hide-toolbar="true"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
       @clear-selection="selectedFact = null"
@@ -47,6 +63,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
+import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
 import RevisionWorkspace from "./components/RevisionWorkspace.vue";
 import { readCanvasState, writeCanvasState } from "./utils/canvas_state";
 import { filterSongData } from "./utils/song_scope";
@@ -57,7 +74,12 @@ const baseData = ref(null);
 const data = ref(null);
 const dataVersion = ref("");
 const loadError = ref("");
-const canvasState = ref(readCanvasState());
+const initialCanvasState = readCanvasState();
+const routeQuery = new URLSearchParams(window.location.search);
+const routeEntity = Number(routeQuery.get("entity"));
+const canvasState = ref(routeQuery.get("view") === "evolution"
+  ? { ...initialCanvasState, viewMode: "evolution", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
+  : initialCanvasState);
 const revisionState = ref(null);
 const revisionPreview = ref(null);
 const revisionDrawer = ref("");
@@ -86,7 +108,7 @@ const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 
 const DESIGN_VIEWBOX = { width: 1920, height: 1080 };
-const REVISION_PANEL_BOUNDS = { x: 82, y: 145, width: 393, height: 338 };
+const REVISION_PANEL_BOUNDS = { x: 1401, y: 524, width: 507, height: 320 };
 
 function updateRevisionPanelGeometry() {
   const shell = applicationShellRef.value;
@@ -100,8 +122,9 @@ function updateRevisionPanelGeometry() {
   revisionPanelStyle.value = {
     "--revision-panel-left": `${offsetX + REVISION_PANEL_BOUNDS.x * scale}px`,
     "--revision-panel-top": `${offsetY + REVISION_PANEL_BOUNDS.y * scale}px`,
-    "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width * scale}px`,
-    "--revision-panel-height": `${REVISION_PANEL_BOUNDS.height * scale}px`,
+    "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width}px`,
+    "--revision-panel-height": `${REVISION_PANEL_BOUNDS.height}px`,
+    "--revision-panel-scale": scale,
   };
 }
 
@@ -249,11 +272,18 @@ function mergeEntityDetails(target, details) {
       ? { quotation: relationQuotations[relation.id] }
       : {}),
   }));
+  const timelineRelations = (target.timelineRelations || []).map((relation) => ({
+    ...relation,
+    ...(Object.prototype.hasOwnProperty.call(relationQuotations, relation.id)
+      ? { quotation: relationQuotations[relation.id] }
+      : {}),
+  }));
   return {
     ...target,
     detailUpdateEntityId: Number(details.entityId),
     timepoints,
     changeRelations,
+    timelineRelations,
     citations: { ...(target.citations || {}), ...(details.citations || {}) },
     dictionary: { ...(target.dictionary || {}), ...(details.dictionary || {}) },
   };

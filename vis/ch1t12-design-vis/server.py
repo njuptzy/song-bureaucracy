@@ -58,7 +58,7 @@ DESIGN_TIMELINE_SVG = (
     REPO_ROOT
     / "vis/宋代职官体系可视化打包文件 /svg格式/宋代职官体系可视化界面字体转曲_画板 1 副本 4-01.svg"
 )
-DESIGN_FZQING_FONT = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /字体/FZQingKBYSJW-M.TTF"
+DESIGN_FZQING_FONT = HERE / "src/assets/FZQingKBYSJW-M.TTF"
 DESIGN_ADOBE_SONG_FONT = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /字体/AdobeSongStd-Light.otf"
 
 SUMMARY_LEN = 400
@@ -71,7 +71,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20260819-full-dictionary-sections-v1"
+PAYLOAD_SCHEMA_VERSION = "20260913-raw-timeline-relations-v2"
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -671,6 +671,11 @@ def build_payload(*, include_details: bool = True) -> dict:
             else:
                 central_group_unresolved_ids.append(entity["id"])
 
+    # 四泳道粗分类读取逐条关系，保留自关系和原始 ID；不从聚合边重建事实。
+    timeline_relations = [dict(row) for row in entries.execute(
+        "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
+        " FROM Relationships ORDER BY id"
+    )]
     entries.close()
     dictionary.close()
 
@@ -680,6 +685,7 @@ def build_payload(*, include_details: bool = True) -> dict:
     return {
         "entities": entities,
         "timepoints": timepoints,
+        "timelineRelations": timeline_relations,
         "hierarchyEdges": hierarchy_edges,
         "staffEdges": staff_edges,
         "evolutionEdges": evolution_edges,

@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildCoarseTimeline, classifyPoint, classifyRelation, relationDate, personnelKind, quotaNumber, selectionForRecord } from './coarse_timeline.js';
+const org = { id: 1, title: '机构甲', type: '机构' };
+const officer = { id: 2, title: '官职乙', type: '官职' };
+test('record 不用设置改名隶属等文字猜测，所有候选保留待核', () => {
+  assert.equal(classifyPoint({event_type:'record',event:'设置官职，罢废机构，归属户部'},org).lane,null);
+  assert.equal(classifyPoint({event_type:'restore'},org).lane,'evolution');
+  assert.equal(classifyPoint({event_type:'restore'},officer).lane,'staff');
+  assert.equal(classifyPoint({event_type:'duty_transfer'},org).lane,'duty');
+});
+test('关系按类型及两端对象分泳道；统称不是事件', () => {
+  assert.equal(classifyRelation({relation_type:'上下级机构'},org,org).lane,'affiliation');
+  assert.equal(classifyRelation({relation_type:'编制隶属'},org,officer).lane,'staff');
+  assert.equal(classifyRelation({relation_type:'前后演变'},org,officer).lane,null);
+  assert.equal(classifyRelation({relation_type:'统称与实例'},org,org).auxiliary,true);
+});
+test('两端不同年份不能拼成长隶属段；未知不强行定年', () => {
+  const a={year_start:1000,year_end:1000},b={year_start:1050,year_end:1050};
+  assert.equal(relationDate(a,b).start,null);
+  assert.equal(relationDate(a,a).start,1000);
+  assert.equal(relationDate({},{}).start,null);
+  assert.match(relationDate(a,{}).basis,/待核/);
+});
+test('员额缺失不等于零；官不能自动等同差遣；兼官没有官职种类图标', () => {
+  assert.equal(quotaNumber(null),null); assert.equal(quotaNumber('各一人'),null);
+  assert.equal(quotaNumber(0),0); assert.equal(quotaNumber('3'),3);
+  assert.equal(personnelKind('官',''),null); assert.equal(personnelKind('兼官',''),null);
+  assert.equal(personnelKind('吏',''), 'clerk'); assert.equal(personnelKind('官','职事官'),'functional');
+});
+test('逐条关系保留原ID，不从聚合边造数据；所有原记录有去处', () => {
+  const data={entities:[org,officer],timepoints:{1:[{id:10,event_type:'record'},{id:11,event_type:'establish'}],2:[{id:20,event_type:'record'}]},
+    timelineRelations:[{id:30,subject_id:10,object_id:20,relation_type:'编制隶属',staff_quota:2},{id:31,subject_id:11,object_id:20,relation_type:'编制隶属',staff_quota:3}]};
+  const m=buildCoarseTimeline(data,1);
+  assert.deepEqual(m.totals,{source:4,mapped:3,pending:1,auxiliary:0});
+  assert.equal(m.records.every(r=>r.review==='pending'),true);
+  assert.deepEqual(m.lanes[2].rows[0].records.map(r=>r.id),[30,31]);
+  const selection=selectionForRecord(m.records.find(r=>r.id===30));
+  assert.equal(selection.item.editableTarget.values.staff_quota,2);
+  assert.equal(selection.item.editableTarget.editorType,'staff_relation');
+});
+
+test('宋前 record 保留待归类；草稿旧位置虚影不计入真实记录', () => {
+  const m=buildCoarseTimeline({entities:[org],preSongTimepoints:{1:[{id:9,time_type:'pre_song',event_type:'record'}]},timepoints:{1:[{id:10,event_type:'establish'},{id:'before:10',event_type:'establish',_revision_status:'before'},{id:'deleted:11',_revision_status:'deleted'}]}},1);
+  assert.equal(m.totals.source,2);assert.deepEqual(m.pending.map(r=>r.id),[9]);
+});

@@ -152,3 +152,12 @@ test("删除虚影仍可显示但不再终止实体生命周期", () => {
   assert.equal(model.lanes[0].segments[0].endYear, 1030);
   assert.equal(model.lanes[0].segments[0].openEnd, true);
 });
+
+test("新四泳道的逐条关系同步草稿修改与删除，不修改原数据", () => {
+  const data={...base,timelineRelations:[{id:100,subject_id:10,object_id:20,relation_type:'上下级机构'},{id:101,subject_id:10,object_id:30,relation_type:'编制隶属',staff_quota:1}]};
+  const preview={patch:{relationships:{delete:[100],upsert:[{id:101,subject_id:10,object_id:30,relation_type:'编制隶属',staff_quota:3}]}}};
+  const result=applyRevisionPreview(data,preview);
+  assert.deepEqual(result.timelineRelations.map(r=>[r.id,r.staff_quota]),[[101,3]]);
+  assert.equal(data.timelineRelations.length,2);
+  assert.equal(data.timelineRelations[1].staff_quota,1);
+});

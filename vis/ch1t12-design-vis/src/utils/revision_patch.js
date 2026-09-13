@@ -299,9 +299,15 @@ export function applyRevisionPreview(data, preview) {
   const buckets = applyTimepointPatch(data, preview);
   const withTimepoints = { ...data, ...buckets };
   const points = timepointIndex(withTimepoints);
+  const relationPatch = preview.patch.relationships || { upsert: [], delete: [] };
+  const removedRelations = new Set((relationPatch.delete || []).map(idKey));
+  const rawRelations = new Map((data.timelineRelations || [])
+    .filter(row => !removedRelations.has(idKey(row.id))).map(row => [idKey(row.id), row]));
+  for (const row of relationPatch.upsert || []) rawRelations.set(idKey(row.id), { ...row });
   return {
     ...withTimepoints,
     ...applyRelationPatch(data, preview, points),
+    timelineRelations: [...rawRelations.values()],
     citations: applyCitationPatch(data, preview),
     revisionPreview: {
       differences: preview.differences || [],

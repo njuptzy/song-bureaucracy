@@ -938,6 +938,7 @@ function timepointActive(timepoint) {
 }
 
 function selectedRangeLabel() {
+  if (!timelineSelectionActive.value) return `宋代历史全貌（${YEAR_MIN}—${YEAR_MAX}年）`;
   const [start, end] = selectedRange.value;
   if (start === YEAR_MIN && end === YEAR_MAX) return `宋代历史全貌（${start}—${end}年）`;
   if (start === end) return `公元${start}年制度截面`;

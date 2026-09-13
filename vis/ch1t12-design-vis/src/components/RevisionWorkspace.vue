@@ -1,6 +1,6 @@
 <template>
-  <div class="revision-ui" :class="{ 'is-editing': editMode }" :style="panelStyle">
-    <nav class="revision-toolbar" aria-label="修订工具">
+  <div class="revision-ui" :class="{ 'is-editing': editMode, 'latest-layout': hideToolbar }" :style="panelStyle">
+    <nav v-if="!hideToolbar" class="revision-toolbar" aria-label="修订工具">
       <button
         class="toolbar-command edit-command"
         :class="{ active: editMode }"
@@ -145,6 +145,7 @@
           <div v-else-if="selection" class="drawer-empty">
             该改隶事件由上下级关系变化派生，请在对应关系记录中校订。
           </div>
+          <div v-else class="drawer-empty">选择泳道中的节点或“待归类”中的记录，查看并校订其类型、时间与依据。</div>
         </div>
       </fieldset>
     </section>
@@ -253,6 +254,7 @@ const props = defineProps({
   connectSource: { type: Object, default: null },
   connectTarget: { type: Object, default: null },
   panelStyle: { type: Object, default: () => ({}) },
+  hideToolbar: { type: Boolean, default: false },
 });
 const emit = defineEmits([
   "toggle-edit", "toggle-drawer", "clear-selection", "add-operation", "workspace-action",
@@ -344,6 +346,8 @@ const editorKicker = computed(() => {
   return {
     institution_timepoint: "机构时间点校订",
     staff_timepoint: "官职与职级校订",
+    duty_timepoint: "职责时间点校订",
+    affiliation_relation: "隶属关系校订",
     institution_relation: "机构演变关系校订",
     staff_relation: "编制隶属校订",
   }[editorType] || (isTimepointSelection.value ? "时间点校订" : "演变关系校订");
@@ -709,4 +713,8 @@ button { color: inherit; }
 @media (max-width: 1100px) {
   .revision-toolbar { right: 12px; }
 }
+.latest-layout { font-family: 'TimelineFZ', serif; --font-design: 'TimelineFZ', serif; }
+.latest-layout .selection-editor, .latest-layout .connection-editor, .latest-layout .revision-drawer { transform: scale(var(--revision-panel-scale, 1)); transform-origin: top left; }
+.latest-layout .editor-frame-title { font-size: 20px; font-weight: 400; }
+.latest-layout .editor-frame-title strong { font-weight: 400; }
 </style>
