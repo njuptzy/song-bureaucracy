@@ -47,7 +47,7 @@
 .lane-row:hover{background:#9180691f;}.row-name{position:relative;text-align:center;padding:0 10px 0 20px;}
 .row-name button{position:absolute;top:var(--row-baseline);left:20px;right:10px;transform:translateY(-50%);font-size:12.896px;line-height:18px;padding:0;max-width:100%;overflow-wrap:anywhere;}
 .dated-plot{position:relative;overflow:visible;}.row-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
-.row-guide{stroke:#918069;stroke-opacity:.3;stroke-width:.6;stroke-dasharray:3 3;}.year-guide{stroke:#918069;stroke-opacity:.18;stroke-dasharray:2 4;stroke-width:.5;}
+.row-guide{stroke:#918069;stroke-opacity:.65;stroke-width:.8;stroke-dasharray:3 3;}.year-guide{stroke:#918069;stroke-opacity:.45;stroke-dasharray:2 4;stroke-width:.7;}
 .date-span{stroke:#918069;stroke-width:2;stroke-opacity:.7;}.label-leader{stroke:#918069;stroke-width:.7;}
 .lane-guides{position:absolute;left:124.457px;top:32px;width:987.543px;height:calc(100% - 32px);pointer-events:none;}
 .record-mark{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;display:grid;place-items:center;padding:0;z-index:2;border-radius:1px;}
@@ -58,7 +58,7 @@
 .record-label.event-label{text-align:left;}.record-label.duty-label{color:#a0432e!important;}.record-label.staff-label strong{display:block;font-weight:400;font-size:11px;line-height:13px;}.record-label.staff-label small{display:block;font-size:8.5px;line-height:12px;}
 .record-label.selected{background:#a5a68d38;border-color:#91806966;}
 .undated-cell{padding:6px 10px;position:relative;display:flex;align-content:flex-start;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;}
-.undated-guide{position:absolute;left:10px;right:8px;border-top:.6px dashed #91806955;pointer-events:none;}
+.undated-guide{position:absolute;left:10px;right:8px;border-top:.8px dashed #918069a6;pointer-events:none;}
 .undated-record{display:flex;align-items:center;gap:4px;padding:2px!important;min-height:32px;max-width:100%;position:relative;z-index:1;font-size:11px!important;text-align:left;}
 .undated-record>span:last-child{display:flex;flex-direction:column;max-width:192px;line-height:15px;}.undated-record small{color:#756156;font-size:9px;line-height:12px;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.undated-record.selected{border-color:#a05343;background:#eceadebb;}
 .lane-empty{height:100%;display:grid;place-items:center;font-size:12px;color:#756156;}
