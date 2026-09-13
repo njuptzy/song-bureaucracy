@@ -1,3 +1,4 @@
+import {normalizeWindow} from './timeline_viewport.js';
 export const CANVAS_STATE_STORAGE_KEY = "song-bureaucracy:canvas-state:v1";
 
 const CANVAS_STATE_VERSION = 1;
@@ -54,6 +55,16 @@ export function sanitizeCanvasState(value) {
     }
   }
 
+  if (Array.isArray(value.timelineWindow) && value.timelineWindow.length===2 && value.timelineWindow.every(Number.isFinite)) {
+    state.timelineWindow=normalizeWindow(value.timelineWindow);
+  }
+  if (value.timelineVisibility && typeof value.timelineVisibility==='object') {
+    state.timelineVisibility={};
+    for(const key of ['evolution','affiliation','staff','duty','undated']) {
+      if(typeof value.timelineVisibility[key]==='boolean')state.timelineVisibility[key]=value.timelineVisibility[key];
+    }
+    if(['evolution','affiliation','staff','duty'].every(key=>state.timelineVisibility[key]===false))state.timelineVisibility.evolution=true;
+  }
   if (typeof value.timelineSelectionActive === "boolean") {
     state.timelineSelectionActive = value.timelineSelectionActive;
   }

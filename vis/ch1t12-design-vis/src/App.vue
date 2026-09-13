@@ -108,7 +108,7 @@ const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 
 const DESIGN_VIEWBOX = { width: 1920, height: 1080 };
-const REVISION_PANEL_BOUNDS = { x: 1401, y: 524, width: 507, height: 320 };
+const REVISION_PANEL_BOUNDS = { x: 1401, y: 521.485, width: 507, height: 300 };
 
 function updateRevisionPanelGeometry() {
   const shell = applicationShellRef.value;

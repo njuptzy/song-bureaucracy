@@ -40,10 +40,23 @@
       <button type="button" class="text-command" @click="$emit('cancel-connect')">取消连接</button>
     </div>
 
-    <section v-if="!drawer && editMode && !connectionMode" class="selection-editor" aria-label="演变校订区域">
+    <section v-if="hideToolbar && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" aria-label="演变校订区域">
+      <img class="correction-border" :src="correctionBorder" alt=""/>
+      <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
+      <div class="compact-context"><span>{{ selection ? `所选：${selectionTitle}` : '请在泳道或待归类列表中选择记录' }}</span><button v-if="selection" @click="advancedEditor=true">更多字段</button></div>
+      <template v-if="selection && isEditableSelection">
+        <div v-if="isTimepointSelection" class="compact-fields"><label><span>时间</span><input aria-label="校订时间" v-model="timeForm.time" @input="normalizeTime" /></label><label><span>类型</span><select aria-label="校订事件类型" v-model="timeForm.event_type"><option v-for="item in eventTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
+        <div v-else class="compact-fields"><label><span>来源</span><select aria-label="校订来源时间点" v-model="relationForm.subject_id"><option v-for="point in compatibleSourceTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option></select></label><label><span>目标</span><select aria-label="校订目标时间点" v-model="relationForm.object_id"><option v-for="point in compatibleTargetTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option></select></label></div>
+        <div class="compact-evidence"><template v-if="compactCitation"><div>原文依据　“{{ compactCitation.quotation || '未载引文' }}”</div><div>{{ compactCitation.citation }}</div></template><span v-else>本条尚无可关联引文，请在“更多字段”补充依据。</span></div>
+        <input class="compact-reason" aria-label="修改说明" v-model="reason" placeholder="修改说明：填写调整内容及依据…" />
+        <footer class="compact-footer"><span :class="{'has-error':localError}">{{ localError || '暂存至修改工作区' }}</span><button @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy" @click="submitSelection">保存草稿</button></footer>
+      </template>
+    </section>
+
+    <section v-if="(!hideToolbar || advancedEditor) && !drawer && editMode && !connectionMode" class="selection-editor" aria-label="演变校订区域">
       <fieldset class="editor-frame">
         <legend class="editor-heading editor-frame-title">
-          <strong>演变校订</strong>
+          <strong>演变校订</strong><button v-if="hideToolbar" class="text-command" @click="advancedEditor=false">收起</button>
         </legend>
         <div class="editor-frame-scroll">
           <template v-if="selection && isEditableSelection">
@@ -238,6 +251,7 @@
 </template>
 
 <script setup>
+import correctionBorder from "../assets/latest-timeline/correction-border.svg";
 import { computed, reactive, ref, watch } from "vue";
 import { revisionPost } from "../utils/revision_api";
 
@@ -315,6 +329,8 @@ const relationForm = reactive({
 const evidence = reactive({ citation: "", quotation: "", note: "" });
 let normalizeTimer = null;
 
+const advancedEditor=ref(false);
+const compactCitation=computed(()=>existingEvidence.value.find(c=>c.id===existingCitationId.value)||existingEvidence.value[0]);
 const draftCount = computed(() => props.state?.draft?.group_count || 0);
 const groups = computed(() => props.state?.draft?.groups || []);
 const activeGroupCount = computed(() => props.state?.draft?.group_count || 0);
@@ -400,7 +416,9 @@ const connectLabel = computed(() => {
   return `${title(props.connectSource)} → ${title(props.connectTarget)}`;
 });
 
-watch(() => props.selection, (selection) => {
+function resetSelection(selection) {
+  advancedEditor.value=false;
+  existingCitationId.value=null;
   action.value = "update";
   reason.value = "";
   localError.value = "";
@@ -428,7 +446,9 @@ watch(() => props.selection, (selection) => {
     evidenceMode.value = "existing";
     existingCitationId.value = existingEvidence.value[0].id;
   }
-}, { immediate: true, deep: false });
+}
+watch(() => props.selection, resetSelection, { immediate:true,deep:false });
+watch(existingEvidence, items=>{if(items.length && !existingCitationId.value && !evidence.quotation){existingCitationId.value=items[0].id;evidenceMode.value="existing";}});
 
 watch(action, (value) => {
   if (value === "insert") evidenceMode.value = "new";
@@ -717,4 +737,14 @@ button { color: inherit; }
 .latest-layout .selection-editor, .latest-layout .connection-editor, .latest-layout .revision-drawer { transform: scale(var(--revision-panel-scale, 1)); transform-origin: top left; }
 .latest-layout .editor-frame-title { font-size: 20px; font-weight: 400; }
 .latest-layout .editor-frame-title strong { font-weight: 400; }
+
+.latest-layout .compact-correction{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:#351704;font-size:13px;}
+.correction-border{position:absolute;left:0;top:31px;width:507px;height:269px;pointer-events:none;}
+.compact-heading{height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;}.compact-heading h2{font:400 18px 'TimelineFZ',serif;margin:0;}.compact-heading button{width:64px;height:28px;background:transparent;border:.7px solid #56390573;font:400 12px 'TimelineFZ',serif;cursor:pointer;color:#351704;}
+.compact-context{height:22px;flex:none;display:flex;align-items:center;gap:8px;color:#756156;}.compact-context>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;}.compact-context button{border:0;border-bottom:1px solid #918069;color:#756156;cursor:pointer;background:transparent;font:400 10px 'TimelineFZ',serif;padding:0;}
+.compact-fields{display:grid;grid-template-columns:270px 185px;gap:12px;height:34px;flex:none;}.compact-fields label{display:flex;align-items:center;gap:8px;border:1px solid #56390573;padding:0 10px;min-width:0;}.compact-fields label>span{flex:none;}.compact-fields input,.compact-fields select{border:0;background:transparent;min-width:0;width:100%;font:400 13px 'TimelineFZ',serif;color:#351704;outline:none;}
+.compact-evidence{height:48px;flex:none;overflow:auto;font-size:12px;line-height:24px;scrollbar-width:thin;}
+.compact-reason{height:38px;flex:none;min-width:0;width:467px;box-sizing:border-box;padding:0 10px;border:1px solid #56390573;background:transparent;font:400 12px 'TimelineFZ',serif;color:#351704;}
+.compact-footer{height:34px;flex:none;display:flex;gap:10px;align-items:center;}.compact-footer>span{width:251px;min-width:0;font-size:12px;color:#756156;}.compact-footer>span.has-error{color:#a0432e;font-size:10px;}.compact-footer button{width:98px;height:34px;flex:none;background:transparent;border:1px solid #56390573;font:400 13px 'TimelineFZ',serif;color:#351704;cursor:pointer;}.compact-footer .save-compact{background:#563905;color:#fffbf2;}.compact-correction button:hover{background:#91806930;}.compact-footer .save-compact:hover{background:#6f5125;}
+.latest-layout .drawer-empty{font-size:13px;font-weight:400;}.latest-layout .editor-frame-title strong{font-size:18px;}
 </style>
