@@ -33,15 +33,17 @@
               <div class="dated-plot" :style="{height:`${row.height}px`}">
                 <svg class="row-lines" :viewBox="`0 0 ${G.plotWidth} ${row.height}`"><line class="row-guide" :x2="G.plotWidth" :y1="row.baseline" :y2="row.baseline" />
                   <line v-for="segment in row.segments" :key="segment.key" class="duration-segment" :x1="x(Math.max(timelineWindow[0],segment.start))" :x2="x(Math.min(timelineWindow[1],segment.end))" :y1="row.intervalBaseline" :y2="row.intervalBaseline" @click="selectRecord(row.records.find(r=>r.key===segment.recordKey))"><title>{{ segment.start }}—{{ segment.end }}年 · {{ segment.basis }}</title></line>
-                  <g v-for="mark in row.marks" :key="mark.record.key"><line v-if="mark.record.date.start !== mark.record.date.end" class="date-span" :x1="x(Math.max(timelineWindow[0],mark.record.date.start))" :x2="x(Math.min(timelineWindow[1],mark.record.date.end))" :y1="mark.y" :y2="mark.y" /><line v-if="mark.level" class="label-leader" :x1="mark.x" :x2="mark.x" :y1="row.baseline+10" :y2="mark.y-10" /></g>
+                  <g v-for="mark in row.marks" :key="mark.record.key"><line v-if="mark.record.date.start !== mark.record.date.end" class="date-span" :x1="x(Math.max(timelineWindow[0],mark.record.date.start))" :x2="x(Math.min(timelineWindow[1],mark.record.date.end))" :y1="mark.y" :y2="mark.y" /><path v-if="mark.labelY>row.baseline+8" class="label-leader" fill="none" :d="`M ${mark.x} ${row.baseline+5} V ${mark.calloutY} H ${mark.calloutX==null?mark.x:mark.calloutX-10}`" /></g>
                 </svg>
+                <button v-for="endpoint in row.endpoints" :key="endpoint.key" class="record-mark segment-endpoint" :style="{left:`${x(endpoint.end)}px`,top:`${row.baseline}px`}" :title="`${endpoint.end}年 · ${endpoint.basis}`" :aria-label="`${endpoint.end}年 · ${endpoint.basis}`" @click="selectRecord(row.records.find(r=>r.key===endpoint.recordKey))"><TimelineGlyph :name="endpoint.glyph" :size="23.808" /></button>
                 <template v-for="mark in row.marks" :key="mark.record.key">
-                  <button class="record-mark" :class="{ selected: mark.record.key===selectedKey, 'quota-mark': mark.record.quota!=null && mark.record.date.start>=timelineWindow[0], 'transfer-mark':recordGlyph(mark.record)==='transfer' }" :style="{ left:`${mark.x}px`, top:`${mark.y}px` }" :aria-label="recordTitle(mark.record)" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)">
+                  <button v-if="mark.showAnchor && !(lane.id==='evolution' && row.endpoints.some(e=>e.end===mark.record.date.start))" class="record-mark" :class="{ selected: mark.record.key===selectedKey, 'quota-mark': mark.record.quota!=null && mark.record.date.start>=timelineWindow[0], 'transfer-mark':recordGlyph(mark.record)==='transfer' }" :style="{ left:`${mark.x}px`, top:`${mark.y}px` }" :aria-label="recordTitle(mark.record)" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)">
                     <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle"></span></template>
-                    <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':recordGlyph(mark.record)" :size="23.808" />
+                    <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':(lane.id==='evolution'?anchorGlyph(mark.record):lane.id==='duty'&&row.marks.length>1?'duty':recordGlyph(mark.record))" :size="23.808" />
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
                     <span v-if="lane.id==='staff' && mark.record.personnel" class="person-marker" :style="{bottom:`${mark.record.quota!=null?quotaHeight(mark.record.quota)+10.5:17}px`}"><TimelineGlyph :name="mark.record.personnel" :size="18" /></span>
                   </button>
+                  <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
                   <button class="record-label" :class="{ selected: mark.record.key===selectedKey, 'staff-label': lane.id==='staff', 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty' }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
                 </template>
               </div>
@@ -72,6 +74,7 @@
 </template>
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
+import { layoutTimelineAnnotations } from '../utils/timeline_annotations.js';
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
@@ -122,6 +125,7 @@ const legends=computed(()=>Object.fromEntries(model.value.lanes.map(lane=>{
   if(lane.id!=='evolution' && lane.records.some(r=>recordGlyph(r)==='record' && r.quota==null))items.push(['record','见存']);
   return [lane.id,items];
 })));
+function anchorGlyph(r){return r.lane==='duty'?'duty':r.raw.lifecycle_effect==='activate'?'start':r.raw.lifecycle_effect==='deactivate'?'end':'record';}
 function visibleDate(r){return dateInWindow(r.date,timelineWindow.value);}
 function labelFor(r,lane){
   const date=r.date.start===r.date.end?String(r.date.start):`${r.date.start}—${r.date.end}`;
@@ -139,7 +143,7 @@ function layoutRow(row,lane){
   const dated=filters[lane]?[]:row.records.filter(visibleDate).sort((a,b)=>a.date.start-b.date.start || a.id-b.id);
   const levels=[];
   fontReady.value;
-  const marks=dated.map(record=>{
+  let marks=dated.map(record=>{
     const anchor=Math.max(timelineWindow.value[0],Math.min(timelineWindow.value[1],record.date.start));
     const px=x(anchor),label=labelFor(record,lane);
     // Staffing labels contain two independently sized lines. Reserve space for
@@ -158,12 +162,10 @@ function layoutRow(row,lane){
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>234){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
   const personnel=[...dated,...(visibility.undated?undated:[])].some(r=>r.personnel);
-  const ownDuration=lane==='evolution' && !filters[lane] && (row.intervals || []).some(intervalVisible);
-  const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(ownDuration?34:18);
-  const spacing=lane==='staff'?baseline+32:26;
-  marks.forEach(mark=>{mark.y=baseline+mark.level*spacing;mark.labelY=mark.beside?mark.y-6:mark.y+6;});
-  const height=Math.max(36,baseline+34+Math.max(0,levels.length-1)*spacing,undatedLines?baseline-10+undatedLines*37:0);
-  return {...row,marks,undated,baseline,height,intervalBaseline:ownDuration?10:baseline,segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
+  const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(lane==='evolution'?35.52:18);
+  marks=layoutTimelineAnnotations(marks,baseline,lane,G.plotWidth);
+  const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline-10+undatedLines*37:0);
+  return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]?[]:(row.intervals || []).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})),segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
 }
 function intervalVisible(s){return s.end>timelineWindow.value[0] && s.start<timelineWindow.value[1];}
 const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.id]).map(lane=>{
