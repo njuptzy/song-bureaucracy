@@ -24,6 +24,9 @@
     <button class="cancel-year" :disabled="!selectionActive" @click="$emit('clear')">× 取消选择</button>
   </section>
 
+  <svg class="history-encoding" viewBox="1590 885 222.55 139" aria-label="编码信息：省、部、司、案及以下；差遣官、职事官、阶官；数据来源与作者信息">
+    <image :href="'/api/design/hierarchy.svg'" x="0" y="0" width="1920" height="1080" />
+  </svg>
 </template>
 <script setup>
 import {computed} from 'vue';
@@ -62,4 +65,5 @@ function endDrag(){dragging=false;}
 .history-bands .band-label{font-size:14.26px;}.event-label{font-size:10.86px;}.emperor-label{font-size:14.26px;}.era-label{font-size:10px;}.year-label{font-size:10.03px;}.selected-label{font-size:11px;}
 .history-bands .selected-year{stroke:#756156;stroke-width:.6;stroke-dasharray:2 2;}
 .cancel-year{position:absolute;top:121px;left:9.6px;width:68px;height:20px;border:.6px solid #918069!important;padding:0;font-size:10px!important;}
+.history-encoding{position:absolute;left:1590px;top:885px;width:222.55px;height:139px;overflow:hidden;}
 </style>
