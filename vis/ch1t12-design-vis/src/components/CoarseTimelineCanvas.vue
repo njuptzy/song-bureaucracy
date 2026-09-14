@@ -34,7 +34,7 @@
                 <svg class="row-lines" :viewBox="`0 0 ${G.plotWidth} ${row.height}`"><line class="row-guide" :x2="G.plotWidth" :y1="row.baseline" :y2="row.baseline" />
                   <line v-for="segment in row.segments" :key="segment.key" class="duration-segment" :x1="x(Math.max(timelineWindow[0],segment.start))" :x2="x(Math.min(timelineWindow[1],segment.end))" :y1="row.intervalBaseline" :y2="row.intervalBaseline" @click="selectRecord(row.records.find(r=>r.key===segment.recordKey))"><title>{{ segment.start }}—{{ segment.end }}年 · {{ segment.basis }}</title></line>
                   <circle v-for="mark in row.marks.filter(m=>m.calloutX!=null && m.showAnchor && !row.endpoints.some(e=>e.end===m.record.date.start) && !(m.record.raw.lifecycle_effect==='activate' && row.segments.some(s=>s.start===m.record.date.start)))" :key="`anchor-${mark.record.key}`" class="callout-anchor" :class="{'duty-anchor':lane.id==='duty'}" :cx="mark.x" :cy="row.baseline" r="1.5" />
-                  <g v-for="mark in row.marks" :key="mark.record.key"><line v-if="mark.record.date.start !== mark.record.date.end" class="date-span" :x1="x(Math.max(timelineWindow[0],mark.record.date.start))" :x2="x(Math.min(timelineWindow[1],mark.record.date.end))" :y1="mark.y" :y2="mark.y" /><path v-if="!mark.hideLabel && mark.labelY>row.baseline+8" class="label-leader" fill="none" :d="`M ${mark.x} ${row.baseline} V ${mark.calloutX==null?mark.calloutY:mark.calloutY-10}`" /></g>
+                  <g v-for="mark in row.marks" :key="mark.record.key"><line v-if="mark.record.date.start !== mark.record.date.end" class="date-span" :x1="x(Math.max(timelineWindow[0],mark.record.date.start))" :x2="x(Math.min(timelineWindow[1],mark.record.date.end))" :y1="mark.y" :y2="mark.y" /><path v-if="!mark.hideLabel && !mark.pinnedEnd && mark.labelY>row.baseline+8" class="label-leader" fill="none" :d="`M ${mark.x} ${row.baseline} V ${mark.calloutX==null?mark.calloutY:mark.calloutY-10}`" /></g>
                 </svg>
                 <button v-for="endpoint in row.endpoints" :key="endpoint.key" class="record-mark segment-endpoint" :style="{left:`${x(endpoint.end)}px`,top:`${row.baseline}px`}" :title="`${endpoint.end}年 · ${endpoint.basis}`" :aria-label="`${endpoint.end}年 · ${endpoint.basis}`" @click="selectRecord(row.records.find(r=>r.key===endpoint.recordKey))"><TimelineGlyph :name="endpoint.glyph" :size="23.808" /></button>
                 <template v-for="mark in row.marks" :key="mark.record.key">
@@ -188,9 +188,11 @@ function layoutRow(row,lane){
   const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(lane==='evolution'?35.52:18);
   marks=[...layoutTimelineAnnotations(marks.filter(mark=>!mark.hideLabel),baseline,lane,G.plotWidth),
     ...marks.filter(mark=>mark.hideLabel).map(mark=>({...mark,y:baseline,labelY:baseline,calloutY:baseline,calloutX:null,showAnchor:true}))].map(mark=>{
-    // A known beginning is a time-axis endpoint, not an annotation icon.
-    // Only its label participates in collision avoidance.
+    // Lifecycle endpoints stay at their actual year on the row baseline.
     const isStart=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
+    const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
+    if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
+      labelX:mark.x+19+mark.width<=G.plotWidth?mark.x+19:Math.max(0,mark.x-mark.width-19),labelY:baseline-6};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline-10+undatedLines*37:0);
