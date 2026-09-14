@@ -11,7 +11,7 @@ test('drag redistributes only adjacent panes and preserves total at both limits'
 test('saved sizes survive reload while corrupted values fall back safely',()=>{
  assert.equal(readLayout({getItem:()=>'{bad'}).sidebar,507);
  const saved=readLayout({getItem:()=>JSON.stringify({sidebar:999,undated:100,ai:300,lanes:{a:160,b:640}})});
- assert.equal(saved.sidebar,620);assert.equal(saved.undated,226.94);assert.equal(saved.ai,300);
+ assert.equal(saved.sidebar,620);assert.equal(saved.undated,218.49);assert.equal(saved.ai,300);
  assert.deepEqual(fitPaneWeights(['a','b'],saved.lanes,[],800),[160,640]);
 });
 test('pane visibility changes retain minimum space and exact available height',()=>{
@@ -71,5 +71,16 @@ test('expanded and collapsed content retain hierarchy artboard outer margins',()
   assert.ok(Math.abs(right-1802.55)<.001);
   assert.equal(g.historyBottom,1024);
   assert.ok(g.historyTop-g.laneTop-g.laneHeight>=5.99);
+ }
+});
+
+test('legend shares undated boundaries while bottom dates use the upper domain',()=>{
+ for(const undated of [218.49,254.641,320])for(const sidebarCollapsed of [false,true]){
+  const g=timelinePaneGeometry({sidebar:507,undated,sidebarCollapsed},TIMELINE_GEOMETRY);
+  const historyWidth=g.labelWidth+g.plotWidth-8.45;
+  const legendWidth=g.laneWidth-g.labelWidth-g.plotWidth;
+  assert.ok(Math.abs(g.laneLeft+historyWidth+8.45-g.dividerX)<1e-6);
+  assert.ok(Math.abs(g.dividerX+legendWidth-g.laneLeft-g.laneWidth)<1e-6);
+  assert.ok(g.plotLeft+g.domainWidth<g.laneLeft+historyWidth);
  }
 });

@@ -3,7 +3,7 @@
     <div ref="mount" class="history-bands" @pointerdown="pickYear" @pointermove="dragYear" @pointerup="endDrag" @pointercancel="endDrag" />
     <button v-if="selectionVisible" class="cancel-year" @click="$emit('clear')">× 取消选择</button>
   </section>
-  <HistoryEncoding :width="218.49" class="history-encoding" :style="{left:`${G.laneLeft+G.laneWidth-218.49}px`,width:'218.49px'}" />
+  <HistoryEncoding :width="G.laneWidth-G.labelWidth-G.plotWidth" class="history-encoding" :style="{left:`${G.dividerX}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth}px`}" />
 </template>
 <script setup>
 import {computed,ref,watch,onMounted} from 'vue';
@@ -18,8 +18,8 @@ const props=defineProps({meta:Object,year:Number,selectionActive:Boolean,range:A
 const emit=defineEmits(['year','clear']);
 const G=props.geometry;
 const mount=ref(null);
-const historyWidth=computed(()=>G.laneWidth-218.49-8.45);
-const historyDomainWidth=computed(()=>historyWidth.value-G.labelWidth-23.916);
+const historyWidth=computed(()=>G.labelWidth+G.plotWidth-8.45);
+const historyDomainWidth=computed(()=>G.domainWidth);
 const range=computed(()=>props.range || [props.meta?.yearMin??960,props.meta?.yearMax??1279]);
 const selectionVisible=computed(()=>props.selectionActive&&props.year>=range.value[0]&&props.year<=range.value[1]);
 const hx=year=>G.plotLeft+yearPosition(year,range.value,historyDomainWidth.value);

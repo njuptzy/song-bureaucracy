@@ -1,4 +1,4 @@
-export const ENCODING_MIN_WIDTH=226.94;
+export const ENCODING_MIN_WIDTH=218.49;
 export const LAYOUT_KEY='song-timeline-pane-layout-v1';
 export const DEFAULT_LAYOUT=Object.freeze({sidebar:507,undated:ENCODING_MIN_WIDTH,ai:216,correction:300,lanes:null,sidebarCollapsed:false});
 export const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
