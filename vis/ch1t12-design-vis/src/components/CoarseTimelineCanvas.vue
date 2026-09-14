@@ -27,14 +27,14 @@
         <section v-for="(lane,laneIndex) in renderedLanes" :key="lane.id" class="lane" :data-lane="lane.id" :style="{'--lane-height':`${laneHeights[laneIndex]}px`}">
           <header class="lane-header"><h2>{{ laneTitles[lane.id] }}</h2><div class="legend"><span v-for="item in legends[lane.id]" :key="item[1]" :class="{'legend-doubt':item[0]==='doubt'}"><span class="legend-symbol" :style="{width:`${legendWidths[item[0]]||23.808}px`}"><span v-if="item[0]==='quota'" class="quota-legend"><i></i><i></i></span><TimelineGlyph v-else :name="item[0]" :size="personGlyphs.includes(item[0])?18:23.808" /></span>{{ item[1] }}</span></div>
             <div v-if="lane.id!=='evolution'" class="lane-tools"><span class="lane-count">{{ lane.rows.length }} 行 · ↓</span><button :class="{ active: filters[lane.id] }" :aria-expanded="filterMenu===lane.id" @click="filterMenu=filterMenu===lane.id?'':lane.id;sortMenu=''">筛选 ▾</button><button :class="{ active: !!sorts[lane.id] }" :aria-expanded="sortMenu===lane.id" @click="sortMenu=sortMenu===lane.id?'':lane.id;filterMenu=''">排序 ▾</button>
-              <div v-if="filterMenu===lane.id" class="filter-popover"><header>筛选范围<button aria-label="关闭筛选" @click="filterMenu=''">×</button></header><button :class="{chosen:!filters[lane.id]}" @click="filters[lane.id]=false;filterMenu=''">{{ !filters[lane.id]?'●':'○' }} 全部记录</button><button :class="{chosen:filters[lane.id]}" @click="filters[lane.id]=true;visibility.undated=true;filterMenu=''">{{ filters[lane.id]?'●':'○' }} 仅看时间未定</button></div>
+              <div v-if="filterMenu===lane.id" class="filter-popover"><header>筛选范围<button aria-label="关闭筛选" @click="filterMenu=''">×</button></header><button :class="{chosen:!filters[lane.id]}" @click="filters[lane.id]='';filterMenu=''">{{ !filters[lane.id]?'●':'○' }} 全部记录</button><button :class="{chosen:filters[lane.id]==='undated'}" @click="filters[lane.id]='undated';visibility.undated=true;filterMenu=''">{{ filters[lane.id]==='undated'?'●':'○' }} 仅看时间未定</button><button :class="{chosen:filters[lane.id]==='existing'}" @click="filters[lane.id]='existing';filterMenu=''">{{ filters[lane.id]==='existing'?'●':'○' }} 选中年份存在 · {{ currentYear }} 年</button></div>
               <div v-if="sortMenu===lane.id" class="filter-popover sort-popover"><header>排序方式<button aria-label="关闭排序" @click="sortMenu=''">×</button></header><button v-for="option in sortOptions" :key="option[0]" :class="{chosen:(sorts[lane.id]||'default')===option[0]}" @click="sorts[lane.id]=option[0];sortMenu=''">{{ (sorts[lane.id]||'default')===option[0]?'●':'○' }} {{ option[1] }}</button></div>
             </div>
             <div v-if="visibility.undated" class="lane-undated-header"><span>时间未定</span><span>{{ lane.records.filter(r=>r.date.start==null).length }} 条记录</span></div>
           </header>
           <div class="lane-scroll" :ref="el => laneScrolls[lane.id]=el">
             <EvolutionAxisBand v-if="lane.id==='evolution' && lane.rows.length" :row="lane.rows[0]" :institution="model.focus?.type==='机构'" :width="G.plotWidth" :window="timelineWindow" :x="x" :selected-key="selectedKey" @select="selectRecord" @show-row="showRow" />
-            <div v-if="!lane.rows.length" class="lane-empty">{{ filters[lane.id] ? '没有时间未定的记录' : '暂无可按明确类型归入本层的记录' }}</div>
+            <div v-if="!lane.rows.length" class="lane-empty">{{ filters[lane.id]==='existing' ? `没有可确认在 ${currentYear} 年存在的实体` : filters[lane.id]==='undated' ? '没有时间未定的记录' : '暂无可按明确类型归入本层的记录' }}</div>
             <div v-for="row in lane.rows" :key="row.key" class="lane-row" :style="{height: `${row.height}px`,'--row-baseline':`${row.baseline}px`}" :class="{ 'row-selected': row.records.some(r=>r.key===selectedKey) }">
               <div class="row-name" :class="{'with-personnel':lane.id==='staff'||index.entities.get(String(row.entityId))?.type==='机构'}"><button @click="showRow(row)" :title="row.label"><InstitutionIdentityGlyph v-if="index.entities.get(String(row.entityId))?.type==='机构'"/><span v-if="lane.id==='staff'" class="row-personnel"><TimelineGlyph v-for="kind in [...new Set(row.records.map(r=>r.personnel).filter(Boolean))]" :key="kind" :name="kind" :size="18" /></span><span>{{ row.label }}</span></button></div>
               <div class="dated-plot" :style="{height:`${row.height}px`}">
@@ -192,7 +192,7 @@ function undatedWidth(record,lane){
 }
 function layoutRow(row,lane){
   const undated=row.records.filter(r=>r.date.start==null);
-  const dated=filters[lane]?[]:row.records.filter(visibleDate).sort((a,b)=>a.date.start-b.date.start || a.id-b.id);
+  const dated=filters[lane]==='undated'?[]:row.records.filter(visibleDate).sort((a,b)=>a.date.start-b.date.start || a.id-b.id);
   const levels=[];
   fontReady.value;
   let marks=dated.map(record=>{
@@ -234,11 +234,13 @@ function layoutRow(row,lane){
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
   marks=marks.map((mark,i)=>({...mark,leaderPath:leaderPaths[i]}));
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline+(lane==='evolution'?16:-10)+undatedLines*37:0);
-  return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]?[]:(row.intervals || []).filter(s=>!s.endRecordKey).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.endKind==='end'?(lane==='affiliation'?'legend-affiliation-end':'end'):s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})).filter((e,i,all)=>all.findIndex(other=>other.end===e.end&&other.glyph===e.glyph)===i && !(e.glyph==='record' && marks.some(m=>m.calloutX!=null && m.record.date.start===e.end))),segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
+  return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]==='undated'?[]:(row.intervals || []).filter(s=>!s.endRecordKey).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.endKind==='end'?(lane==='affiliation'?'legend-affiliation-end':'end'):s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})).filter((e,i,all)=>all.findIndex(other=>other.end===e.end&&other.glyph===e.glyph)===i && !(e.glyph==='record' && marks.some(m=>m.calloutX!=null && m.record.date.start===e.end))),segments:filters[lane]==='undated'?[]:(row.intervals || []).filter(intervalVisible)};
 }
 function intervalVisible(s){return s.end>timelineWindow.value[0] && s.start<timelineWindow.value[1];}
+const existingEntityIds=computed(()=>buildYearSnapshot(props.data,currentYear.value).entityIds);
 const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.id]).map(lane=>{
-  let rows=lane.rows.filter(row=>(!filters[lane.id] && (row.intervals || []).some(intervalVisible)) || row.records.some(r=>(visibility.undated && r.date.start==null) || (!filters[lane.id] && visibleDate(r))));
+  let rows=lane.rows.filter(row=>(filters[lane.id]!=='undated' && (row.intervals || []).some(intervalVisible)) || row.records.some(r=>(visibility.undated && r.date.start==null) || (filters[lane.id]!=='undated' && visibleDate(r))));
+  if(filters[lane.id]==='existing')rows=rows.filter(row=>existingEntityIds.value.has(Number(row.entityId)));
   if(!sorts[lane.id] || sorts[lane.id]==='default')rows=[...rows].sort((a,b)=>Number(a.records.every(r=>r.kind==='timepoint'))-Number(b.records.every(r=>r.kind==='timepoint')));
   if(sorts[lane.id]==='name')rows=[...rows].sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   else if(sorts[lane.id]==='time') rows=[...rows].sort((a,b)=>Math.min(...a.records.map(r=>r.date.start??Infinity))-Math.min(...b.records.map(r=>r.date.start??Infinity)));
