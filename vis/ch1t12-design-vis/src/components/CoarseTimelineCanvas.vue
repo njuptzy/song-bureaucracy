@@ -172,8 +172,8 @@ function visibleDate(r){return dateInWindow(r.date,timelineWindow.value);}
 function labelFor(r,lane){
   const date=r.date.start===r.date.end?String(r.date.start):`${r.date.start}—${r.date.end}`;
   if(lane==='staff' && r.kind==='relation')return `${date}年`;
-  if(lane==='affiliation')return `${date}年 · ${r.label}`;
-  return `${date} · ${r.kind==='timepoint' ? r.description || r.label : `${r.label} ${r.target?.title || ''}`}`;
+  if(lane==='affiliation')return `${date}年·${r.label}`;
+  return `${date}·${r.kind==='timepoint' ? r.description || r.label : `${r.label} ${r.target?.title || ''}`}`;
 }
 function undatedWidth(record,lane){
   const label=record.rowLabel || record.label;
