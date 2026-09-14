@@ -11,7 +11,7 @@ test('drag redistributes only adjacent panes and preserves total at both limits'
 test('saved sizes survive reload while corrupted values fall back safely',()=>{
  assert.equal(readLayout({getItem:()=>'{bad'}).sidebar,507);
  const saved=readLayout({getItem:()=>JSON.stringify({sidebar:999,undated:100,ai:300,lanes:{a:160,b:640}})});
- assert.equal(saved.sidebar,620);assert.equal(saved.undated,218.49);assert.equal(saved.ai,300);
+ assert.equal(saved.sidebar,620);assert.equal(saved.undated,226.94);assert.equal(saved.ai,300);
  assert.deepEqual(fitPaneWeights(['a','b'],saved.lanes,[],800),[160,640]);
 });
 test('pane visibility changes retain minimum space and exact available height',()=>{

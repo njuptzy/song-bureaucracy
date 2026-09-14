@@ -3,7 +3,7 @@
     <div ref="mount" class="history-bands" @pointerdown="pickYear" @pointermove="dragYear" @pointerup="endDrag" @pointercancel="endDrag" />
     <button v-if="selectionVisible" class="cancel-year" @click="$emit('clear')">× 取消选择</button>
   </section>
-  <HistoryEncoding :width="G.laneWidth-G.labelWidth-G.plotWidth" class="history-encoding" :style="{left:`${G.dividerX}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth}px`}" />
+  <HistoryEncoding :width="G.laneWidth-G.labelWidth-G.plotWidth-8.45" class="history-encoding" :style="{left:`${G.dividerX+8.45}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth-8.45}px`}" />
 </template>
 <script setup>
 import {computed,ref,watch,onMounted} from 'vue';
