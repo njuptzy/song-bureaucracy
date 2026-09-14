@@ -144,7 +144,7 @@ const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));
 const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
 const ticks=computed(()=>historyYearLabels(timelineWindow.value,G.domainWidth));
-const fineTicks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,(timelineWindow.value[1]-timelineWindow.value[0])>150?2:1));
+const fineTicks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,10));
 function x(year){return yearPosition(year,timelineWindow.value,G.domainWidth);}
 const baseLegends={
   evolution:[['existence','存续'],['start','存续开始'],['end','存续结束'],['change','变更'],['record','见存'],['merge','合入'],['split','分出'],['range','时间范围'],['doubt','时间存疑']],
