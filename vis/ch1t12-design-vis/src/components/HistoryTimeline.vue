@@ -10,6 +10,7 @@ import {computed,ref,watch,onMounted} from 'vue';
 import HistoryEncoding from './HistoryEncoding.vue';
 import originalHistory from '../assets/latest-timeline/hierarchy-history.svg?raw';
 import {bindHierarchyHistory} from '../utils/hierarchy_history.js';
+import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {HISTORY_GEOMETRY as H} from '../utils/history_geometry.js';
 import {TIMELINE_GEOMETRY as BASE_GEOMETRY,yearPosition} from '../utils/timeline_viewport.js';
 import {formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
@@ -23,8 +24,7 @@ const selectionVisible=computed(()=>props.selectionActive&&props.year>=range.val
 const hx=year=>G.plotLeft+yearPosition(year,range.value,G.domainWidth);
 const ns='http://www.w3.org/2000/svg';
 let selectionTemplates=null;
-// Render at the hierarchy's original coordinates first; resize without reflowing
-// labels, deleting dates or replacing the original long/short tick geometry.
+// Keep the original frame, but lay out data labels in the available width.
 function adaptOriginal(svg){
  const sourceX=year=>H.startX+(year-range.value[0])/(range.value[1]+1-range.value[0])*(H.endX-H.startX);
  const ratio=G.domainWidth/(sourceX(range.value[1])-H.startX);
@@ -36,8 +36,8 @@ function adaptOriginal(svg){
   if(e.tagName==='rect'&&e.hasAttribute('x')){const x=+e.getAttribute('x'),w=+e.getAttribute('width');e.setAttribute('x',sx(x));if(x>=191.96)e.setAttribute('width',sx(x+w)-sx(x));}
   if(e.tagName==='text'){
    const t=e.getAttribute('transform');
-   if(t){e.setAttribute('transform',t.replace(/translate\(([-.\d]+)[ ,]([-.\d]+)\)/,(_,x,y)=>`translate(${sx(+x)} ${y})${+x>=191.96?` scale(${ratio} 1)`:''}`));}
-   else if(e.hasAttribute('x')){const x=+e.getAttribute('x'),y=+e.getAttribute('y');if(x>=191.96){e.setAttribute('x','0');e.setAttribute('y','0');e.setAttribute('transform',`translate(${sx(x)} ${y}) scale(${ratio} 1)`);}}
+   if(t){e.setAttribute('transform',t.replace(/translate\(([-.\d]+)[ ,]([-.\d]+)\)/,(_,x,y)=>`translate(${sx(+x)} ${y})`));}
+   else if(e.hasAttribute('x')){const x=+e.getAttribute('x'),y=+e.getAttribute('y');if(x>=191.96){e.setAttribute('x','0');e.setAttribute('y','0');e.setAttribute('transform',`translate(${sx(x)} ${y})`);}}
   }
  }
 }
@@ -46,9 +46,17 @@ function render(){
  const svg=new DOMParser().parseFromString(originalHistory,'image/svg+xml').documentElement;
  svg.setAttribute('viewBox',`${H.left} ${H.top} ${historyWidth.value} 156`);
  svg.setAttribute('width','100%');svg.setAttribute('height','156');svg.style.overflow='visible';
- const sourceX=year=>H.startX+(year-range.value[0])/(range.value[1]+1-range.value[0])*(H.endX-H.startX);
- selectionTemplates=bindHierarchyHistory(svg,{meta:props.meta,yearScale:sourceX,YEAR_MIN:range.value[0],YEAR_MAX:range.value[1]});
  adaptOriginal(svg);
+ const plan=adaptiveHistoryTicks(range.value,G.domainWidth);
+ const tickTemplate=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
+ for(const e of svg.querySelectorAll('line'))if(+e.getAttribute('y2')===1023.75)e.remove();
+ if(tickTemplate)for(const year of plan.ticks){
+  const tick=tickTemplate.cloneNode(true);
+  tick.setAttribute('x1',hx(year));tick.setAttribute('x2',hx(year));
+  tick.setAttribute('y1',year%plan.majorStep===0?'1015.56':'1018');
+  tick.setAttribute('data-year-tick',year);svg.appendChild(tick);
+ }
+ selectionTemplates=bindHierarchyHistory(svg,{meta:props.meta,yearScale:hx,YEAR_MIN:range.value[0],YEAR_MAX:range.value[1],yearLabels:plan.labels,hideCrowdedLabels:true});
  mount.value.replaceChildren(document.importNode(svg,true));
  renderSelection();
 }

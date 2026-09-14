@@ -38,3 +38,13 @@ export function layoutAxisYearLabels({years, x, width, measure, scale=1, selecte
   }
   return {visible,selectedOffset:selected===null?0:selected.left-x(selectedYear)};
 }
+
+// Both axes consume this plan, keeping the same dates at the same density.
+export function adaptiveHistoryTicks(range,width){
+ const [start,end]=range,span=end-start;
+ if(!(span>0&&width>0))return {labels:[],ticks:[],majorStep:1};
+ const majorStep=[1,2,5,10,20,25,50,100,200,500,1000].find(n=>n*width/span>=52)||1000;
+ const minorStep=Math.max(1,majorStep/5);
+ const labels=buildTimelineYearTicks(start,end,majorStep).filter((y,i,a)=>i===0||i===a.length-1||((y-start)*width/span>=42&&(end-y)*width/span>=42));
+ return {labels,ticks:buildTimelineYearTicks(start,end,minorStep),majorStep};
+}

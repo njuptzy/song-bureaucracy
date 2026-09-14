@@ -18,3 +18,15 @@ test('clearing selection restores unobstructed labels',()=>{
  assert.deepEqual(layoutAxisYearLabels(args).visible,args.years);
  assert.ok(layoutAxisYearLabels({...args,selectedYear:1060}).visible.length<3);
 });
+
+import {adaptiveHistoryTicks} from './history_labels.js';
+test('axis density adapts to width with bounded label spacing and shared tick dates',()=>{
+ const wide=adaptiveHistoryTicks([960,1279],1400),narrow=adaptiveHistoryTicks([960,1279],600);
+ assert.ok(narrow.majorStep>wide.majorStep);
+ assert.ok(narrow.ticks.length<wide.ticks.length);
+ for(const width of [400,600,800,1400]){
+  const p=adaptiveHistoryTicks([960,1279],width);
+  for(let i=1;i<p.labels.length;i++)assert.ok((p.labels[i]-p.labels[i-1])*width/319>=42);
+  assert.ok(p.labels.every(year=>p.ticks.includes(year)));
+ }
+});

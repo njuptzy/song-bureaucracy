@@ -3,7 +3,7 @@ import {MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMaj
 import {normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels, buildTimelineYearTicks} from './timeline_data.js';
 function normalizeText(element) { return (element.textContent || '').replace(/\s+/g, '').trim(); }
 function position(element) { const m=/translate\(([-.\d]+)[ ,]([-.\d]+)/.exec(element.getAttribute('transform')||''); return m ? {x:+m[1],y:+m[2]} : null; }
-function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END}) {
+function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, hideCrowdedLabels=false}) {
   const labelBaseY = 928.02;
   const labelRowGap = 13;
   const staticTitleSet = new Set(STATIC_MAJOR_EVENT_TITLES);
@@ -73,6 +73,7 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
     const label = labelTemplate.cloneNode(true);
     label.style.removeProperty("display");
     const labelLayout = labelLayouts[eventIndex];
+    if (hideCrowdedLabels && labelLayout.row > 1) continue;
     label.setAttribute(
       "transform",
       `translate(${labelLayout.x} ${labelBaseY + labelLayout.row * labelRowGap})`,
@@ -96,7 +97,7 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
   svg.appendChild(eventLayer);
 }
 
-export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END = YEAR_MAX + 1, yearLabels}) {
+export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END = YEAR_MAX + 1, yearLabels, hideCrowdedLabels=false}) {
   const originalTriangle = [...svg.querySelectorAll("path")].find(
     (path) => (path.getAttribute("d") || "").startsWith("M837.34,1027.81")
   );
@@ -171,7 +172,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
   // 设计稿的 1109 年标记由三段竖线和上下端帽组成，需与静态三角一起隐藏。
   originalGuideLine?.parentElement?.parentElement?.style.setProperty("display", "none");
 
-  bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END});
+  bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, hideCrowdedLabels});
 
   if (eraRecords.length || emperorRecords.length) {
     const timelineDataLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -204,14 +205,14 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
       }
 
       for (const reign of emperorLabels) {
-        if (!reign.labelVisible) continue;
+        if (!reign.labelVisible || (hideCrowdedLabels && reign.slotWidth < Array.from(reign.name).length*14.26+6)) continue;
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", emperorClass);
         label.setAttribute("x", String(reign.labelX));
         label.setAttribute("y", "964.71");
         label.setAttribute("text-anchor", "middle");
         label.setAttribute("pointer-events", "none");
-        label.textContent = reign.labelText;
+        label.textContent = hideCrowdedLabels ? reign.name : reign.labelText;
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
         const personalName = reign.personalName ? `（${reign.personalName}）` : "";
         title.textContent = `${reign.name}${personalName}：${reign.start}—${reign.end}年`;
@@ -255,7 +256,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         separator.setAttribute("pointer-events", "none");
         timelineDataLayer.appendChild(separator);
 
-        if (!era.labelVisible) continue;
+        if (!era.labelVisible || (hideCrowdedLabels && era.slotWidth < Array.from(era.name).length*10+4)) continue;
 
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", eraClass);
@@ -263,7 +264,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         label.setAttribute("y", String(labelY));
         label.setAttribute("text-anchor", "middle");
         label.setAttribute("pointer-events", "none");
-        label.textContent = era.labelText;
+        label.textContent = hideCrowdedLabels ? era.name : era.labelText;
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
         title.textContent = `${era.name}：${era.start}—${era.end}年`;
         label.appendChild(title);
