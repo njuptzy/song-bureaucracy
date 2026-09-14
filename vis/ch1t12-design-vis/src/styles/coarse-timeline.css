@@ -175,3 +175,5 @@
 .timeline-header .view-controls>.undo-control{width:28px;}
 .timeline-header .revision-controls{width:270px;height:32px;grid-template-columns:100px 85px 85px;font-size:14px;}
 .timeline-header::after{top:72px;}
+
+.dynasty-arrows{position:absolute;left:578.65px;top:21.08px;width:22.4px;height:9px;fill:#351704;pointer-events:none;}
