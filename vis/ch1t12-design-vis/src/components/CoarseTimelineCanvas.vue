@@ -50,7 +50,7 @@
                     <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle" :class="{'quota-start':row.segments.some(s=>s.recordKey===mark.record.key && s.startKind==='start')}"></span></template>
                     <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':(lane.id==='evolution'?anchorGlyph(mark.record):lane.id==='duty'&&row.marks.length>1?'duty':row.segments.some(s=>s.recordKey===mark.record.key&&s.startKind==='start')?(lane.id==='affiliation'?'legend-affiliation-start':'start'):recordGlyph(mark.record))" :size="23.808" />
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
-                    
+
                   </button>
                   <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey}" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
                   <button v-if="!mark.hideLabel && !(lane.id==='evolution' && mark.pinnedEnd)" class="record-label" :class="{ selected: mark.record.key===selectedKey, 'staff-label': lane.id==='staff', 'observation-label':mark.compactObservation || mark.changeAnnotation, 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty' }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
@@ -219,7 +219,6 @@ function layoutRow(row,lane){
   let undatedLines=0,used=0;
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>panes.undated-20){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
-  const personnel=[...dated,...(visibility.undated?undated:[])].some(r=>r.personnel);
   const baseline=lane==='staff'?Math.max(22,barHeight+8):(lane==='evolution'?35.52:18);
   marks=[...layoutTimelineAnnotations(marks.filter(mark=>!mark.hideLabel),baseline,lane,G.plotWidth),
     ...marks.filter(mark=>mark.hideLabel).map(mark=>({...mark,y:baseline,labelY:baseline,calloutY:baseline,calloutX:null,showAnchor:true}))].map(mark=>{
