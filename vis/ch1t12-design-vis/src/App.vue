@@ -12,6 +12,7 @@
       @selection-change="handleSelectionChange"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
+      @layout-change="updateResizablePanel"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
     />
@@ -108,8 +109,9 @@ const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 
 const DESIGN_VIEWBOX = { width: 1920, height: 1080 };
-const REVISION_PANEL_BOUNDS = { x: 1401, y: 521.485, width: 507, height: 300 };
+let REVISION_PANEL_BOUNDS = { x: 1401, y: 521.485, width: 507, height: 300 };
 
+function updateResizablePanel(bounds){REVISION_PANEL_BOUNDS=bounds;updateRevisionPanelGeometry();}
 function updateRevisionPanelGeometry() {
   const shell = applicationShellRef.value;
   if (!shell) return;

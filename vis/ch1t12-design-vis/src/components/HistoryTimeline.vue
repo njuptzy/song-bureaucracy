@@ -1,11 +1,11 @@
 <template>
   <section class="historical-timeline" aria-label="历史时间轴">
-    <svg class="history-bands" viewBox="0 0 1098.876 112" @pointerdown="pickYear" @pointermove="dragYear" @pointerup="endDrag" @pointercancel="endDrag">
+    <svg class="history-bands" :viewBox="`0 0 ${historyWidth} 112`" @pointerdown="pickYear" @pointermove="dragYear" @pointerup="endDrag" @pointercancel="endDrag">
       <g v-for="(label,i) in ['重大事件','朝代','年份']" :key="label">
         <image :href="asset('history-bullet')" x="1.08" :y="[10.08,38.86,65.73][i]" width="6.48" height="6.48"/>
         <text x="10.45" :y="[17.65,46.43,73.3][i]" class="band-label">{{ label }}</text>
       </g>
-      <g v-for="y in [0.1,25.21,55.96,83.383]" :key="y"><line x1="0" x2="70.445" :y1="y" :y2="y"/><line x1="81.08" x2="1098.876" :y1="y" :y2="y"/></g>
+      <g v-for="y in [0.1,25.21,55.96,83.383]" :key="y"><line x1="0" x2="70.445" :y1="y" :y2="y"/><line x1="81.08" :x2="historyWidth" :y1="y" :y2="y"/></g>
       <g v-for="item in events" :key="item.event.id"><title>{{ majorEventTooltip(item.event) }}</title>
         <path v-if="item.event.kind==='range'" :d="`M${hx(Math.max(range[0],item.event.startYear))},${item.row?23:12} v-4 H${hx(Math.min(range[1],item.event.endYear))} v4`"/>
         <line v-else :x1="item.x" :x2="item.x" :y1="item.row?15:1" :y2="item.row?23:9"/>
@@ -33,18 +33,20 @@
 import {computed,ref,watch} from 'vue';
 import {MAJOR_EVENTS,normalizeMajorEvents,layoutMajorEventLabels,majorEventTooltip} from '../utils/major_events.js';
 import {buildTimelineYearTicks,layoutTimelineEmperorLabels,layoutTimelineEraLabels,formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
-import {yearPosition,normalizeWindow,TIMELINE_GEOMETRY as G} from '../utils/timeline_viewport.js';
-const props=defineProps({meta:Object,range:Array,year:Number,selectionActive:Boolean,visibility:Object});
+import {yearPosition,normalizeWindow,TIMELINE_GEOMETRY as BASE_GEOMETRY} from '../utils/timeline_viewport.js';
+const props=defineProps({meta:Object,range:Array,year:Number,selectionActive:Boolean,visibility:Object,geometry:{type:Object,default:()=>BASE_GEOMETRY}});
+const G=props.geometry;
+const historyWidth=computed(()=>G.plotWidth+111.333);
 const emit=defineEmits(['year','clear','window','pan','zoom','fit','toggle']);
 const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,query:'?url',import:'default'});
 function asset(name){return assets[`../assets/latest-timeline/${name}.svg`];}
-const hx=year=>G.plotLeft-20+yearPosition(year,props.range);
+const hx=year=>G.plotLeft-20+yearPosition(year,props.range,G.domainWidth);
 const clampX=year=>hx(Math.max(props.range[0],Math.min(props.range[1],year)));
 const selectionVisible=computed(()=>props.selectionActive&&props.year>=props.range[0]&&props.year<=props.range[1]);
 const pointerTextX=computed(()=>props.year>props.range[1]-15?-70:5);
 const ticks=computed(()=>buildTimelineYearTicks(...props.range,(props.range[1]-props.range[0])>150?10:5));
 const fineTicks=computed(()=>buildTimelineYearTicks(...props.range,(props.range[1]-props.range[0])>150?2:1));
-const events=computed(()=>layoutMajorEventLabels(normalizeMajorEvents(MAJOR_EVENTS,{yearMin:props.range[0],yearMax:props.range[1]}),clampX,{fontSize:7.925,collisionGap:5}).map(e=>({...e,labelX:Math.max(83+e.width/2,Math.min(1097-e.width/2,e.x))})));
+const events=computed(()=>layoutMajorEventLabels(normalizeMajorEvents(MAJOR_EVENTS,{yearMin:props.range[0],yearMax:props.range[1]}),clampX,{fontSize:7.925,collisionGap:5}).map(e=>({...e,labelX:Math.max(83+e.width/2,Math.min(historyWidth.value-2-e.width/2,e.x))})));
 const reigns=computed(()=>layoutTimelineEmperorLabels(props.meta?.emperorReigns,clampX,{fontSize:10.1,padding:1}).filter(r=>r.slotWidth>0));
 const eras=computed(()=>layoutTimelineEraLabels(props.meta?.eras,clampX,{fontSize:7.297,padding:.6,minYears:1}).filter(r=>r.slotWidth>0));
 const emperor=computed(()=>formatTimelineEmperor(props.year,props.meta?.emperorReigns));
@@ -55,24 +57,30 @@ function submitWindow(){if(Number.isFinite(draftStart.value)&&Number.isFinite(dr
 const controls=[{id:'time-prev',label:'向前平移',action:'pan',value:-1},{id:'time-next',label:'向后平移',action:'pan',value:1},{id:'time-plus',label:'放大时间轴',action:'zoom',value:.5},{id:'time-minus',label:'缩小时间轴',action:'zoom',value:2}];
 const layerLabels={evolution:'沿革',affiliation:'隶属',staff:'官职',duty:'职责',undated:'未定年'};
 let dragging=false;
-function updateYear(e){const r=e.currentTarget.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*1098.876;emit('year',Math.round(Math.max(props.range[0],Math.min(props.range[1],props.range[0]+(px-(G.plotLeft-20))/G.domainWidth*(props.range[1]-props.range[0])))));}
-function pickYear(e){if(e.clientX<e.currentTarget.getBoundingClientRect().left+81/1098.876*e.currentTarget.getBoundingClientRect().width)return;dragging=true;e.currentTarget.setPointerCapture(e.pointerId);updateYear(e);}
+function updateYear(e){const r=e.currentTarget.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*historyWidth.value;emit('year',Math.round(Math.max(props.range[0],Math.min(props.range[1],props.range[0]+(px-(G.plotLeft-20))/G.domainWidth*(props.range[1]-props.range[0])))));}
+function pickYear(e){if(e.clientX<e.currentTarget.getBoundingClientRect().left+81/historyWidth.value*e.currentTarget.getBoundingClientRect().width)return;dragging=true;e.currentTarget.setPointerCapture(e.pointerId);updateYear(e);}
 function dragYear(e){if(dragging)updateYear(e);}
 function endDrag(){dragging=false;}
 </script>
 <style scoped>
-.historical-timeline{position:absolute;left:20px;top:954px;width:1098.876px;height:112px;color:#563905;}
+.historical-timeline{position:absolute;left:20px;top:954px;width:calc(var(--plot-width,987.543px) + 111.333px);height:112px;color:#563905;}
 .history-bands{width:100%;height:112px;overflow:visible;touch-action:none;cursor:crosshair;}
 .history-bands text{fill:#563905;stroke:none;font-family:'TimelineFZ',serif;font-weight:400;}
 .history-bands line,.history-bands path{stroke:#918069;stroke-width:.6;fill:none;}
 .history-bands .band-label{font-size:10.406px;}.event-label{font-size:7.925px;}.emperor-label{font-size:10.1px;}.era-label{font-size:7.297px;}.year-label{font-size:7.4px;}.selected-label{font-size:10px;}
 .history-bands .selected-year{stroke:#756156;stroke-width:.6;stroke-dasharray:2 2;}
 .cancel-year{position:absolute;top:84.35px;left:9.6px;width:59.835px;height:16.783px;border:.6px solid #918069!important;padding:0;font-size:7.32px!important;}
-.timeline-controls{position:absolute;left:1121px;top:955px;width:270px;height:83.383px;padding:0 8px;font-size:11px;}
+.timeline-controls{position:absolute;left:calc(133.457px + var(--plot-width,987.543px));top:955px;width:calc(var(--undated-width,254.641px) + 14px);box-sizing:border-box;height:83.383px;padding:0 8px;font-size:11px;}
 .timeline-controls button,.timeline-controls input{background:transparent;border:.7px solid #563905a6!important;padding:0;text-align:center;height:22px;color:inherit;font:inherit;}
 .timeline-controls button:hover{background:#91806929!important;}.timeline-controls button:active{background:#91806950!important;}
 .range-controls{height:25.211px;display:grid;grid-template-columns:24px 52px 10px 52px 80px;gap:9px;align-items:center;}
 .range-controls input{width:52px;font-size:12px;-moz-appearance:textfield;}.range-controls input::-webkit-inner-spin-button{display:none;}
 .pan-controls{height:30.75px;display:flex;align-items:center;gap:6px;}.pan-controls button{width:36px;height:24px;display:grid;place-items:center;}.pan-controls img{width:20px;height:20px;}.pan-controls button:last-child{width:86px;}
 .layer-controls{height:27.422px;display:flex;gap:4px;align-items:center;}.layer-controls button{width:44px;opacity:.5;}.layer-controls button:last-child{width:62px;}.layer-controls button.on{opacity:1;border-color:#563905e6!important;}
+.range-controls{grid-template-columns:24px minmax(28px,1fr) 10px minmax(28px,1fr) 50px;gap:4px;}
+.range-controls input{width:100%;min-width:0;}
+.pan-controls{display:grid;grid-template-columns:repeat(4,minmax(20px,1fr)) minmax(45px,1.8fr);gap:4px;}
+.pan-controls button,.pan-controls button:last-child{width:100%;}
+.layer-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) 1.4fr;gap:3px;}
+.layer-controls button,.layer-controls button:last-child{width:100%;}
 </style>

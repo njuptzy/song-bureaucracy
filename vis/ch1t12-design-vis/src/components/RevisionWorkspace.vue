@@ -767,4 +767,10 @@ button { color: inherit; }
 .event-correction .compact-evidence{height:32px;line-height:16px;}
 .event-correction .compact-reason{height:30px;}
 .event-correction .compact-footer,.event-correction .compact-footer button{height:30px;}
+.latest-layout .correction-border{width:100%;height:calc(100% - 31px);}
+.latest-layout .compact-reason{width:100%;}
+.latest-layout .compact-fields{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);}
+.latest-layout .compact-footer>span{width:auto;flex:1;}
+.latest-layout .compact-footer button{width:90px;}
+.latest-layout .compact-correction{box-sizing:border-box;overflow:auto;}
 </style>

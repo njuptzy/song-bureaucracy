@@ -123,3 +123,29 @@
 .evolution-axis-band :deep(button){appearance:none;border:0;background:transparent;color:#563905;font-family:'TimelineFZ',serif;font-weight:400;cursor:pointer;padding:0;}
 .evolution-axis-band :deep(button:hover){background:#9180691f;}
 .evolution-axis-band :deep(.axis-selection){position:absolute;height:30px;border:1px solid #a05343;border-radius:2px;background:#91806912;pointer-events:none;box-sizing:border-box;}
+/* Resizable pane geometry, shared by the four lanes and both time axes. */
+.timeline-stage.is-resizing{user-select:none;}
+.timeline-stage.is-resizing .lane-row:hover{background:transparent;}
+.lanes{width:var(--lane-width,1366.641px);}
+.lane{box-sizing:border-box;}
+.top-axis{width:var(--plot-width,987.543px);}
+.scope-heading{left:calc(137.457px + var(--plot-width,987.543px) + 18px);}
+.lane-row{grid-template-columns:124.457px var(--plot-width,987.543px) minmax(0,1fr);}
+.lane::after,.lane-undated-header{left:var(--divider,1112px);}
+.lane-tools{right:calc(var(--undated-width,254.641px) + 4px);}
+.evolution-axis-band :deep(.axis-plot){width:var(--plot-width,987.543px);}
+.evidence-sidebar{left:var(--sidebar-left,1401px);width:var(--sidebar-width,507px);}
+.original-border,.ai-border{width:100%;}
+.ai-panel{height:var(--ai-height,216px);min-height:170px;box-sizing:border-box;}
+.ai-border{height:calc(100% - 35px);}
+.ai-input{flex:1;min-height:72px;height:auto;gap:6px;padding:8px 12px;}
+.ai-input textarea{flex:1;min-height:22px;height:auto;}
+.ai-tools{gap:10px;}
+.correction-slot{height:var(--correction-height,300px);}
+.legend{max-width:calc(var(--plot-width,987.543px) - 20px);overflow:hidden;}
+
+.ai-panel{padding-bottom:12px;gap:6px;}
+.ai-input{min-height:64px;}
+
+.resize-controls-layer{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center;pointer-events:none;z-index:30;}
+.resize-controls-layer :deep(.pane-resize){pointer-events:auto;}

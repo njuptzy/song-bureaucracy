@@ -1,6 +1,6 @@
 <template>
   <div ref="host" class="coarse-timeline" @keydown.esc="closeOverlays">
-    <div class="timeline-stage" :style="stageStyle">
+    <div class="timeline-stage" :class="{'is-resizing':resizing}" :style="stageStyle">
       <header class="timeline-header">
         <div class="project-title"><span class="project-logo"><img v-for="(name,i) in ['logo3','logo2','logo1','logo4']" :key="name" :src="asset(name)" :class="`part-${i}`" alt="" /></span><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span></div>
         <nav class="view-controls" aria-label="视图切换">
@@ -55,8 +55,15 @@
           </div>
         </section>
       </div>
+      <Teleport to=".application-shell"><div class="resize-controls-layer" :style="{transform:`translate(-50%, -50%) scale(${scale})`}">
+      <PaneResizeHandle v-for="(height,i) in laneHeights.slice(0,-1)" :key="`lane:${i}`" :scale="scale" :label="`调整${laneTitles[renderedLanes[i].id]}高度`" :value="height" :min="100" :max="height+laneHeights[i+1]-100" :style="{left:`${G.laneLeft}px`,top:`${G.laneTop+laneHeights.slice(0,i+1).reduce((a,b)=>a+b,0)-7}px`,width:`${G.laneWidth}px`}" @begin="beginResize(`lane:${i}`)" @resize="moveResize(`lane:${i}`,$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane(`lane:${i}`)" />
+      <PaneResizeHandle axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:'131px',height:'906px'}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
+      <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="180" :max="320" :style="{left:`${G.dividerX-7}px`,top:'131px',height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
+      <PaneResizeHandle :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${1037.383-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
+      <PaneResizeHandle v-if="correctionVisible" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${1037.383-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
+      </div></Teleport>
       <div v-if="selectionVisible" class="year-link" :style="{left:`${G.plotLeft+x(currentYear)}px`}"></div>
-      <HistoryTimeline :meta="data.meta" :range="timelineWindow" :year="currentYear" :selection-active="selectionActive" :visibility="visibility" @window="setWindow" @year="setYear" @clear="clearYear" @pan="setWindow(panWindow(timelineWindow,$event))" @zoom="setWindow(zoomWindow(timelineWindow,$event,selectionVisible?currentYear:undefined))" @fit="fitContent" @toggle="toggleLayer" />
+      <HistoryTimeline :geometry="G" :meta="data.meta" :range="timelineWindow" :year="currentYear" :selection-active="selectionActive" :visibility="visibility" @window="setWindow" @year="setYear" @clear="clearYear" @pan="setWindow(panWindow(timelineWindow,$event))" @zoom="setWindow(zoomWindow(timelineWindow,$event,selectionVisible?currentYear:undefined))" @fit="fitContent" @toggle="toggleLayer" />
       <aside class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
         <section class="original-panel"><img class="original-border" :src="asset('original-border')" alt=""/><h2 class="panel-title">原文 · {{ sourceTitle }}</h2><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span></p>
           <div v-if="pendingOpen" class="pending-list"><p class="panel-note">仅保留类型不足或无法映射的记录，不使用事件文字猜测。</p><button v-for="record in model.pending" :key="record.key" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}</span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ record.reason }}</small></button><p v-if="!model.pending.length" class="panel-note">当前对象没有待归类记录。</p></div>
@@ -80,15 +87,20 @@ import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue'
 import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timeline_annotations.js';
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
+import PaneResizeHandle from './PaneResizeHandle.vue';
+import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
-import { TIMELINE_GEOMETRY as G, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
+import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {buildTimelineYearTicks,formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
 import { buildYearSnapshot } from '../utils/snapshot.js';
 import { requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
 const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
-const emit=defineEmits(['state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer']);
+const emit=defineEmits(['state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
+const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStorage));
+const G=reactive({...BASE_GEOMETRY});
+const resizing=ref('');let resizeSnapshot=null;
 const initialSelection=props.initialState?.selectedEvolutionItem;
 const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_event_id?`V${initialSelection.timeline_event_id}`:initialSelection?`${initialSelection.kind==='timepoint'?'T':'R'}${initialSelection.id}`:''),search=ref(''),searchOpen=ref(false),pendingOpen=ref(false),filterMenu=ref(''),recordDetailsOpen=ref(false),originalScroll=ref(null);
 const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>e.type==='机构')?.id);
@@ -108,12 +120,22 @@ const index=computed(()=>timelineIndex(props.data));
 const model=computed(()=>buildCoarseTimeline(props.data,focusId.value,index.value));
 const selected=computed(()=>model.value.records.find(r=>r.key===selectedKey.value));
 const matchingEntities=computed(()=>props.data.entities.filter(e=>!search.value || e.title.includes(search.value.trim())).slice(0,150));
-const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.value})`}));
+const sidebarLeft=computed(()=>1908-panes.sidebar);
+const correctionVisible=computed(()=>props.editMode || !!props.drawer);
+const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.value})`,
+ '--lane-width':`${G.laneWidth}px`,'--plot-width':`${G.plotWidth}px`,'--divider':`${G.labelWidth+G.plotWidth}px`,
+ '--undated-width':`${panes.undated}px`,'--sidebar-left':`${sidebarLeft.value}px`,'--sidebar-width':`${panes.sidebar}px`,
+ '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
+watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value],()=>{
+ G.laneWidth=sidebarLeft.value-22-13;G.plotWidth=G.laneWidth-G.labelWidth-panes.undated;
+ G.domainWidth=G.plotWidth-23.916;G.dividerX=G.plotLeft+G.plotWidth;
+ emit('layout-change',{x:sidebarLeft.value,y:1037.383-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
+},{immediate:true});
 const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props.data.meta?.emperorReigns));
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));
 const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
 const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,(timelineWindow.value[1]-timelineWindow.value[0])>150?50:10));
-function x(year){return yearPosition(year,timelineWindow.value);}
+function x(year){return yearPosition(year,timelineWindow.value,G.domainWidth);}
 const baseLegends={
   evolution:[['existence','存续'],['start','存续开始'],['end','存续结束'],['change','变更'],['record','见存'],['merge','合入'],['split','分出'],['range','时间范围'],['doubt','时间存疑']],
   affiliation:[['legend-affiliation','隶属存续'],['legend-affiliation-start','隶属开始'],['legend-affiliation-end','隶属结束']],
@@ -156,7 +178,7 @@ function labelFor(r,lane){
 function undatedWidth(record,lane){
   const label=record.rowLabel || record.label;
   const sub=lane==='staff'?record.quotaText || record.personnelText || '':'时间未详';
-  return Math.min(234,36+Math.max(measureLabel(label)*1.1,measureLabel(sub)));
+  return Math.min(panes.undated-20,36+Math.max(measureLabel(label)*1.1,measureLabel(sub)));
 }
 function layoutRow(row,lane){
   const undated=row.records.filter(r=>r.date.start==null);
@@ -186,7 +208,7 @@ function layoutRow(row,lane){
     return {record,x:px,label,labelX,width,level,beside,compactObservation,changeAnnotation};
   });
   let undatedLines=0,used=0;
-  if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>234){undatedLines++;used=width;}else used+=width+5;}
+  if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>panes.undated-20){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
   const personnel=[...dated,...(visibility.undated?undated:[])].some(r=>r.personnel);
   const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(lane==='evolution'?35.52:18);
@@ -213,7 +235,25 @@ const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.
   else if(sorts[lane.id]==='time') rows=[...rows].sort((a,b)=>Math.min(...a.records.map(r=>r.date.start??Infinity))-Math.min(...b.records.map(r=>r.date.start??Infinity)));
   return {...lane,rows:rows.map(row=>layoutRow(row,lane.id))};
 }));
-const laneHeights=computed(()=>allocateLaneHeights(renderedLanes.value.map(lane=>lane.rows.reduce((sum,row)=>sum+row.height,0)),G.laneHeight));
+const autoLaneHeights=computed(()=>{
+ const ids=renderedLanes.value.map(l=>l.id);
+ const sizes=allocateLaneHeights(renderedLanes.value.map(lane=>lane.rows.reduce((sum,row)=>sum+row.height,0)),G.laneHeight);
+ return fitPaneWeights(ids,Object.fromEntries(ids.map((id,i)=>[id,sizes[i]])),sizes,G.laneHeight);
+});
+const laneHeights=computed(()=>fitPaneWeights(renderedLanes.value.map(l=>l.id),panes.lanes,autoLaneHeights.value,G.laneHeight));
+function beginResize(key){resizing.value=key;resizeSnapshot={...panes,lanes:panes.lanes?{...panes.lanes}:null,sizes:[...laneHeights.value]};}
+function moveResize(key,delta){
+ if(!resizeSnapshot)return;
+ if(key.startsWith('lane:')){const i=Number(key.split(':')[1]);const sizes=resizeAdjacent(resizeSnapshot.sizes,i,delta);panes.lanes={...panes.lanes,...Object.fromEntries(renderedLanes.value.map((l,j)=>[l.id,sizes[j]]))};}
+ else if(key==='sidebar')panes.sidebar=clamp(resizeSnapshot.sidebar-delta,420,620);
+ else if(key==='undated')panes.undated=clamp(resizeSnapshot.undated-delta,180,320);
+ else if(key==='ai')panes.ai=clamp(resizeSnapshot.ai-delta,170,Math.min(400,933.383-(correctionVisible.value?panes.correction:0)-160));
+ else if(key==='correction')panes.correction=clamp(resizeSnapshot.correction-delta,280,Math.min(450,933.383-panes.ai-160));
+}
+function savePanes(){try{localStorage.setItem(LAYOUT_KEY,JSON.stringify(panes));}catch{}resizing.value='';resizeSnapshot=null;}
+function cancelResize(){if(resizeSnapshot){const {sizes,...previous}=resizeSnapshot;Object.assign(panes,previous);}resizing.value='';resizeSnapshot=null;}
+function resetPane(key){if(key.startsWith('lane:'))panes.lanes=null;else panes[key]=DEFAULT_LAYOUT[key];savePanes();}
+
 const citations=computed(()=>selected.value?[...new Map([...(selected.value.evidenceKeys || [selected.value.key]),`V${selected.value.id}`].flatMap(key=>props.data.citations?.[key] || []).map(c=>[c.id,c])).values()]:[]);
 const relationSourceEntries=computed(()=>selected.value?.kind==='relation' ? [...new Map((props.data.relationshipSources?.[selected.value.sourceId ?? selected.value.id] || []).flatMap(r=>r.entries || []).map(e=>[e.id,e])).values()] : []);
 const sourceTitle=computed(()=>model.value.focus?.title || '');
