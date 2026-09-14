@@ -165,7 +165,8 @@
 .lanes{left:80.85px;top:168px;height:735.73px;}
 .evidence-sidebar{top:133px;height:891px;}
 .sidebar-toggle,.sidebar-toggle.collapsed{top:123px;}
-.year-link{top:156px;height:753.73px;}
+/* Above the sticky axis background (z=5), below popovers (z=10). */
+.year-link{top:156px;height:753.73px;z-index:7;pointer-events:none;}
 
 /* Same header time position and typography as the hierarchy artboard. */
 .header-year{position:absolute;inset:0;width:1721.7px;height:64px;pointer-events:none;overflow:visible;}
