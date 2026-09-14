@@ -26,20 +26,20 @@ import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import {evidenceReviewKey,evidenceReviewButtonLabel,EVIDENCE_VERDICT_META,evidenceReviewQuotationHighlights,requestCachedEvidenceReview,requestEvidenceReview} from '../utils/evidence_review.js';
 import {evidenceLineSegments} from '../utils/evidence_highlight.js';
 const props=defineProps({citation:{type:Object,required:true},timepointId:Number,timelineEvent:Object,eventText:String});
-const targetId=computed(()=>props.timelineEvent?.id || props.timepointId);
+const targetId=computed(()=>props.timelineEvent?.id);
 const expanded=ref('');
 const state=ref(null);
 const fieldLabels={description:'事件',entity_id:'事件主体',lane:'泳道',event_type:'事件类型',time_type:'时间类型',event_time:'时间值',source_entity_id:'来源实体',target_entity_id:'目标实体',relation_type:'关系类型',staff_type:'人员类型',staff_quota:'员额'};
 const fieldNames=computed(()=>{
- if(!props.timelineEvent)return ['event','event_type','time_type','lifecycle_effect'];
+ if(!props.timelineEvent)return [];
  const e=props.timelineEvent,fields=['description','entity_id','lane','event_type','time_type','event_time'];
  if(e.relation_type || e.source_entity_id || e.target_entity_id)fields.push('relation_type','source_entity_id','target_entity_id');
  if(e.lane==='staff'||e.staff_type!=null||e.staff_quota!=null)fields.push('staff_type','staff_quota');
  return fields;
 });
 const checks=computed(()=>fieldNames.value.map(key=>{
- const label=fieldLabels[key] || {event:'事件',lifecycle_effect:'存废影响'}[key] || key;
- const result=key==='event'||key==='description'?state.value:state.value?.checks?.[key];
+ const label=fieldLabels[key] || key;
+ const result=key==='description'?state.value:state.value?.checks?.[key];
  const meta=EVIDENCE_VERDICT_META[result?.verdict];
  const status=meta?({supported:'通过',not_supported:'证据不足',contradicted:'冲突',irrelevant:'无关'}[result.verdict]):state.value?.status==='loading'?'核验中':state.value?.status==='error'?'核验失败':'未核验';
  return {key,label,result,meta,status};
@@ -52,7 +52,7 @@ function fieldValue(key){
  return value==null?'未载':typeof value==='object'?`${value.title}（${value.id}）`:String(value);
 }
 function matches(result){
- if(Number(props.timelineEvent?result?.timeline_event_id:result?.timepoint_id)!==targetId.value || Number(result?.citation_row_id)!==Number(props.citation.id))return false;
+ if(Number(result?.timeline_event_id)!==targetId.value || Number(result?.citation_row_id)!==Number(props.citation.id))return false;
  if(props.timelineEvent){
   if(result.review_version!=='song-timeline-evidence-v1')return false;
   for(const [key,value] of Object.entries(result.reviewed_fields || {})){
@@ -65,12 +65,12 @@ function matches(result){
 watch(key,async()=>{
  controller?.abort();controller=new AbortController();const signal=controller.signal,captured=key.value;state.value=null;expanded.value='';
  if(!targetId.value)return;
- try{const result=await requestCachedEvidenceReview(targetId.value,props.citation.id,signal,!!props.timelineEvent);if(!signal.aborted&&captured===key.value&&matches(result))state.value={...result,status:'complete'};}catch{/* 缓存读取失败不自动调用模型。 */}
+ try{const result=await requestCachedEvidenceReview(targetId.value,props.citation.id,signal,true);if(!signal.aborted&&captured===key.value&&matches(result))state.value={...result,status:'complete'};}catch{/* 缓存读取失败不自动调用模型。 */}
 },{immediate:true});
 async function review(){
  if(!targetId.value||state.value?.status==='loading'||state.value?.verdict)return;
  controller?.abort();controller=new AbortController();const signal=controller.signal,captured=key.value;state.value={status:'loading'};
- try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,!!props.timelineEvent);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields'};}
+ try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields'};}
  catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code};}
 }
 onBeforeUnmount(()=>controller?.abort());
