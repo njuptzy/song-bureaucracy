@@ -23,10 +23,12 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
 
 /** Route leaders to visual edges, masking every intervening glyph and label. */
 export function annotationLeaderPaths(marks,baseline,lane){
+  const glyphEdge=m=>m.compactObservation?6.5:8;
   const boxes=[];
   for(const m of marks){
     const cx=m.calloutX??m.x,cy=m.calloutX==null?m.y:m.calloutY;
-    boxes.push({x1:cx-8,x2:cx+8,y1:cy-8,y2:cy+8});
+    const edge=glyphEdge(m);
+    boxes.push({x1:cx-edge,x2:cx+edge,y1:cy-edge,y2:cy+edge});
     if(!m.hideLabel)boxes.push({x1:m.labelX-2,x2:m.labelX+m.width+2,y1:m.labelY-2,y2:m.labelY+(lane==='staff'?26:12)+2});
   }
   function clipped(x1,y1,x2,y2){
@@ -41,7 +43,7 @@ export function annotationLeaderPaths(marks,baseline,lane){
   }
   return marks.map(m=>{
     if(m.hideLabel || m.labelY<=baseline+8)return '';
-    if(m.calloutX!=null)return clipped(m.x,baseline,m.calloutX,m.calloutY-8);
+    if(m.calloutX!=null)return clipped(m.x,baseline,m.calloutX,m.calloutY-glyphEdge(m));
     // Baseline endpoints connect from below the symbol around the label column.
     const nearby=marks.filter(other=>!other.hideLabel && other.labelY>baseline && other.labelX<=m.labelX+m.width && other.labelX+other.width>=m.labelX);
     const corridor=Math.max(1,Math.min(...nearby.map(other=>other.labelX))-6);
