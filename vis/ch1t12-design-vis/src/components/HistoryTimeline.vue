@@ -28,7 +28,9 @@ let selectionTemplates=null;
 function adaptOriginal(svg){
  const sourceX=year=>H.startX+(year-range.value[0])/(range.value[1]+1-range.value[0])*(H.endX-H.startX);
  const ratio=G.domainWidth/(sourceX(range.value[1])-H.startX);
- const sx=x=>x<191.96?x:x===1586.78?H.left+historyWidth.value:G.plotLeft+(x-H.startX)*ratio;
+ // The separator starts after the fixed 14.57px break following the title rule.
+ // It belongs to the frame, not the rescaled date domain.
+ const sx=x=>x<=191.96?x:x===1586.78?H.left+historyWidth.value:G.plotLeft+(x-H.startX)*ratio;
  for(const e of svg.querySelectorAll('line,rect,text')){
   for(const attr of ['x1','x2'])if(e.hasAttribute(attr))e.setAttribute(attr,sx(+e.getAttribute(attr)));
   if(e.tagName==='rect'&&e.hasAttribute('x')){const x=+e.getAttribute('x'),w=+e.getAttribute('width');e.setAttribute('x',sx(x));if(x>=191.96)e.setAttribute('width',sx(x+w)-sx(x));}
