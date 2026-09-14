@@ -19,3 +19,13 @@ for(const lane of ['evolution','duty'])test(`${lane}: callouts stay at their yea
  const a=result[i],b=result[j];assert.ok(Math.abs(a.calloutX-b.calloutX)>=24 || Math.abs(a.calloutY-b.calloutY)>=24);
  }
 });
+
+test('duplicate observations keep separate compact icon-label pairs',()=>{
+ const marks=[{x:100,width:80,compactObservation:true},{x:100,width:80,compactObservation:true},{x:160,width:80,compactObservation:true}];
+ const result=layoutTimelineAnnotations(marks,18,'affiliation',900);
+ assert.equal(result.length,3);
+ assert.deepEqual(result.map(m=>m.x),[100,100,160]);
+ assert.equal(result.filter(m=>m.showAnchor).length,2);
+ for(const mark of result){assert.equal(mark.calloutX,mark.x);assert.equal(mark.calloutY,mark.labelY+6);assert.equal(mark.labelX,mark.calloutX+19);}
+ assert.notEqual(result[0].calloutY,result[1].calloutY);
+});

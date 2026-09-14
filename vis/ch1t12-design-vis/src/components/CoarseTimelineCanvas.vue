@@ -179,7 +179,7 @@ function layoutRow(row,lane){
     const besideX=px+(recordGlyph(record)==='transfer'?35:19);
     const labelX=beside?(besideX+width>G.plotWidth?Math.max(0,px-width-12):besideX):Math.min(G.plotWidth-width,Math.max(0,px-width/2));
     let level=levels.findIndex(end=>Math.min(px-12,labelX)>end+6);if(level<0)level=levels.length;levels[level]=Math.max(px+12,labelX+width);
-    return {record,x:px,label,labelX,width,level,beside};
+    return {record,x:px,label,labelX,width,level,beside,compactObservation:recordGlyph(record)==='record' && record.quota==null && !record.personnel};
   });
   let undatedLines=0,used=0;
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>234){undatedLines++;used=width;}else used+=width+5;}

@@ -4,7 +4,7 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
   const seen=new Set();
   const result=[];
   for(const mark of marks){
-    const event=['evolution','duty'].includes(lane);
+    const event=['evolution','duty'].includes(lane) || mark.compactObservation;
     const width=mark.width;
     const labelX=event?(mark.x+19+width<=plotWidth?mark.x+19:Math.max(0,mark.x-width-19)):Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
     const left=event?Math.min(mark.x-12,labelX):labelX;
