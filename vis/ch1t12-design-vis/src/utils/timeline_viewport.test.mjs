@@ -39,3 +39,10 @@ test('viewport persistence is independent of the selected snapshot year',()=>{
   const allOff=sanitizeCanvasState({timelineVisibility:{evolution:false,affiliation:false,staff:false,duty:false}});
   assert.equal(allOff.timelineVisibility.evolution,true);
 });
+
+test('expanded history keeps its bottom aligned and remains below the lanes',()=>{
+ assert.equal(G.historyBottom,1037.383);
+ assert.ok(Math.abs(G.historyBottom-G.historyTop-119.383)<.001);
+ assert.ok(G.historyTop>G.laneTop+G.laneHeight);
+ assert.ok(G.historyTop+156<=1080);
+});
