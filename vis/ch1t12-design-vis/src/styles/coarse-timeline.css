@@ -108,3 +108,18 @@
 .quota-circle.quota-start{background:#563905;}
 
 .record-label.observation-label{text-align:left;padding-left:0;padding-right:0;}
+
+/* The first lane owns one pinned axis; its annotations scroll beneath this band. */
+.lane[data-lane="evolution"] .row-name{visibility:hidden;}
+.evolution-axis-band{position:sticky;top:0;z-index:5;box-sizing:border-box;background:#f5f3ec url('../assets/latest-timeline/paper.png');overflow:hidden;}
+.evolution-axis-band :deep(.axis-name){position:absolute;left:20px;width:94px;transform:translateY(-50%);font:inherit;font-size:12.896px;text-align:center;}
+.evolution-axis-band :deep(.axis-plot){position:absolute;left:124.457px;top:0;width:987.543px;height:100%;}
+.evolution-axis-band :deep(svg){position:absolute;inset:0;width:100%;height:100%;}
+.evolution-axis-band :deep(.row-guide){stroke:#918069;stroke-opacity:.65;stroke-width:.8;stroke-dasharray:3 3;}
+.evolution-axis-band :deep(.duration-segment){stroke:#563905;stroke-width:4;cursor:pointer;}
+.evolution-axis-band :deep(.callout-anchor){fill:#563905;}
+.evolution-axis-band :deep(.record-mark){position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;display:grid;place-items:center;padding:0;z-index:2;}
+.evolution-axis-band :deep(.record-label){position:absolute;font-size:9.92px;line-height:12px;text-align:left;white-space:nowrap;padding:0 1px;overflow:hidden;text-overflow:ellipsis;}
+.evolution-axis-band :deep(button){appearance:none;border:0;background:transparent;color:#563905;font-family:'TimelineFZ',serif;font-weight:400;cursor:pointer;padding:0;}
+.evolution-axis-band :deep(button:hover){background:#9180691f;}
+.evolution-axis-band :deep(.axis-selection){position:absolute;height:30px;border:1px solid #a05343;border-radius:2px;background:#91806912;pointer-events:none;box-sizing:border-box;}
