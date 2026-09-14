@@ -10,10 +10,9 @@ import {computed,ref,watch,onMounted} from 'vue';
 import HistoryEncoding from './HistoryEncoding.vue';
 import originalHistory from '../assets/latest-timeline/hierarchy-history.svg?raw';
 import {bindHierarchyHistory} from '../utils/hierarchy_history.js';
-import {historyYearLabels} from '../utils/history_labels.js';
 import {HISTORY_GEOMETRY as H} from '../utils/history_geometry.js';
 import {TIMELINE_GEOMETRY as BASE_GEOMETRY,yearPosition} from '../utils/timeline_viewport.js';
-import {buildTimelineYearTicks,formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
+import {formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
 const props=defineProps({meta:Object,year:Number,selectionActive:Boolean,range:Array,geometry:{type:Object,default:()=>BASE_GEOMETRY}});
 const emit=defineEmits(['year','clear']);
 const G=props.geometry;
@@ -24,18 +23,20 @@ const selectionVisible=computed(()=>props.selectionActive&&props.year>=range.val
 const hx=year=>G.plotLeft+yearPosition(year,range.value,G.domainWidth);
 const ns='http://www.w3.org/2000/svg';
 let selectionTemplates=null;
-// Adapt coordinates only. Text, symbols, strokes and row heights remain original SVG.
+// Render at the hierarchy's original coordinates first; resize without reflowing
+// labels, deleting dates or replacing the original long/short tick geometry.
 function adaptOriginal(svg){
- const sx=x=>x<191.96?x: x===1586.78?H.left+historyWidth.value:G.plotLeft+(x-H.startX)/(H.endX-H.startX)*G.domainWidth;
+ const sourceX=year=>H.startX+(year-range.value[0])/(range.value[1]+1-range.value[0])*(H.endX-H.startX);
+ const ratio=G.domainWidth/(sourceX(range.value[1])-H.startX);
+ const sx=x=>x<191.96?x:x===1586.78?H.left+historyWidth.value:G.plotLeft+(x-H.startX)*ratio;
  for(const e of svg.querySelectorAll('line,rect,text')){
   for(const attr of ['x1','x2'])if(e.hasAttribute(attr))e.setAttribute(attr,sx(+e.getAttribute(attr)));
   if(e.tagName==='rect'&&e.hasAttribute('x')){const x=+e.getAttribute('x'),w=+e.getAttribute('width');e.setAttribute('x',sx(x));if(x>=191.96)e.setAttribute('width',sx(x+w)-sx(x));}
-  const t=e.getAttribute('transform');if(t)e.setAttribute('transform',t.replace(/translate\(([-.\d]+)[ ,]([-.\d]+)/,(_,x,y)=>`translate(${sx(+x)} ${y}`));
- }
- const tick=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
- for(const e of svg.querySelectorAll('line'))if(+e.getAttribute('y1')>=1015&&+e.getAttribute('y1')<1024&&+e.getAttribute('y2')===1023.75)e.remove();
- if(tick)for(const year of buildTimelineYearTicks(...range.value,10)){
-  const e=tick.cloneNode(true);e.setAttribute('x1',hx(year));e.setAttribute('x2',hx(year));e.setAttribute('data-year-tick',year);svg.appendChild(e);
+  if(e.tagName==='text'){
+   const t=e.getAttribute('transform');
+   if(t){e.setAttribute('transform',t.replace(/translate\(([-.\d]+)[ ,]([-.\d]+)\)/,(_,x,y)=>`translate(${sx(+x)} ${y})${+x>=191.96?` scale(${ratio} 1)`:''}`));}
+   else if(e.hasAttribute('x')){const x=+e.getAttribute('x'),y=+e.getAttribute('y');if(x>=191.96){e.setAttribute('x','0');e.setAttribute('y','0');e.setAttribute('transform',`translate(${sx(x)} ${y}) scale(${ratio} 1)`);}}
+  }
  }
 }
 function render(){
@@ -43,8 +44,9 @@ function render(){
  const svg=new DOMParser().parseFromString(originalHistory,'image/svg+xml').documentElement;
  svg.setAttribute('viewBox',`${H.left} ${H.top} ${historyWidth.value} 156`);
  svg.setAttribute('width','100%');svg.setAttribute('height','156');svg.style.overflow='visible';
+ const sourceX=year=>H.startX+(year-range.value[0])/(range.value[1]+1-range.value[0])*(H.endX-H.startX);
+ selectionTemplates=bindHierarchyHistory(svg,{meta:props.meta,yearScale:sourceX,YEAR_MIN:range.value[0],YEAR_MAX:range.value[1]});
  adaptOriginal(svg);
- selectionTemplates=bindHierarchyHistory(svg,{meta:props.meta,yearScale:hx,YEAR_MIN:range.value[0],YEAR_MAX:range.value[1],yearLabels:historyYearLabels(range.value,G.domainWidth)});
  mount.value.replaceChildren(document.importNode(svg,true));
  renderSelection();
 }
@@ -59,7 +61,7 @@ function renderSelection(){
  const triangle=originalTriangle.cloneNode(true);triangle.style.removeProperty('display');triangle.setAttribute('transform',`translate(${x-837.69} 0)`);group.append(line,triangle);
  const labelX=x>G.plotLeft+G.domainWidth-70?x-70:x+7;
  const labels=[`${props.year}年`,formatTimelineEmperor(props.year,props.meta?.emperorReigns),formatTimelineRegnalYear(props.year,props.meta?.eras)];
- labels.forEach((text,i)=>{const label=originalYear.cloneNode(true);label.style.removeProperty('display');label.setAttribute('transform',`translate(${labelX} ${1035.22+i*11})`);if(i)label.style.fontSize=i===1?'9.5px':'9px';label.replaceChildren(document.createTextNode(text));group.appendChild(label);});
+ labels.forEach((text,i)=>{const label=originalYear.cloneNode(true);label.style.removeProperty('display');label.setAttribute('transform',`translate(${labelX} ${1035.22+i*11})`);if(i){label.style.fontSize=i===1?'9.5px':'9px';label.style.fillOpacity=i===1?'.92':'.82';}label.replaceChildren(document.createTextNode(text));group.appendChild(label);});
  svg.appendChild(group);
 }
 onMounted(render);

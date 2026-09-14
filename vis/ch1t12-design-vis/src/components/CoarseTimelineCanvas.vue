@@ -15,8 +15,8 @@
         <section v-if="searchOpen" class="entity-picker"><input v-model="search" autofocus aria-label="检索机构或官职" placeholder="输入机构或官职名称" /><div class="entity-options"><button v-for="entity in matchingEntities" :key="entity.id" @click="chooseEntity(entity.id)">{{ entity.title }}<small>{{ entity.type }} · {{ entity.id }}</small></button><p v-if="!matchingEntities.length">没有匹配对象</p></div></section>
       </div>
       <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 56`">
-        <g v-for="year in fineTicks" :key="`tick-${year}`" :transform="`translate(${x(year)},0)`"><line :y1="year%10===0?13.56:16" y2="22"/></g>
-        <g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || Math.abs(x(year)-x(currentYear))>30" y="10" text-anchor="middle">{{ year }}年</text></g>
+        <g v-for="year in fineTicks" :key="`tick-${year}`" :transform="`translate(${(year-timelineWindow[0])/(timelineWindow[1]-timelineWindow[0])*G.domainWidth},0)`"><line :y1="[1000,1200].includes(year)?13.81:16.25" y2="22"/></g>
+        <g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || year!==currentYear" :transform="`scale(${G.domainWidth / (1324.73 * (timelineWindow[1]-timelineWindow[0]) / (timelineWindow[1]+1-timelineWindow[0]))} 1)`" y="10" text-anchor="middle">{{ year }}年</text></g>
         <line y1="22" y2="22" :x2="G.domainWidth" />
         <g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="13" y2="28"/><text class="selected-year-number" :x="selectedYearTextX" y="10">{{ currentYear }}年</text><text :x="selectedYearTextX" y="38">{{ selectedEmperor }}</text><text :x="selectedYearTextX" y="51">{{ selectedRegnal }}</text></g>
       </svg></div>
@@ -98,7 +98,6 @@ import PaneResizeHandle from './PaneResizeHandle.vue';
 import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor,timelinePaneGeometry} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
-import {historyYearLabels} from '../utils/history_labels.js';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {buildTimelineYearTicks,formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
@@ -143,8 +142,8 @@ watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisib
 const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props.data.meta?.emperorReigns));
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));
 const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
-const ticks=computed(()=>historyYearLabels(timelineWindow.value,G.domainWidth));
-const fineTicks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,10));
+const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,10));
+const fineTicks=computed(()=>buildTimelineYearTicks(timelineWindow.value[0],timelineWindow.value[1]+1,10));
 function x(year){return yearPosition(year,timelineWindow.value,G.domainWidth);}
 const baseLegends={
   evolution:[['existence','存续'],['start','存续开始'],['end','存续结束'],['change','变更'],['record','见存'],['merge','合入'],['split','分出'],['range','时间范围'],['doubt','时间存疑']],
