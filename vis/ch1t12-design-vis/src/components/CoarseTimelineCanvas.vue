@@ -84,6 +84,7 @@
   </div>
 </template>
 <script setup>
+import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
 import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timeline_annotations.js';
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
@@ -125,7 +126,7 @@ const sidebarLeft=computed(()=>sidebarLeftFor(panes));
 function toggleSidebar(){panes.sidebarCollapsed=!panes.sidebarCollapsed;savePanes();}
 watch(()=>[props.editMode,props.drawer],([editing,drawer])=>{if((editing || drawer) && panes.sidebarCollapsed){panes.sidebarCollapsed=false;savePanes();}});
 const correctionVisible=computed(()=>props.editMode || !!props.drawer);
-const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.value})`,
+const stageStyle=computed(()=>({'--canvas-width':`${DESIGN_CANVAS.width}px`,'--canvas-height':`${DESIGN_CANVAS.height}px`,transform:`translate(-50%, -50%) scale(${scale.value})`,
  '--lane-width':`${G.laneWidth}px`,'--plot-width':`${G.plotWidth}px`,'--divider':`${G.labelWidth+G.plotWidth}px`,
  '--undated-width':`${panes.undated}px`,'--sidebar-left':`${sidebarLeft.value}px`,'--sidebar-width':`${panes.sidebar}px`,
  '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
@@ -290,7 +291,7 @@ const fontReady=ref(false);
 let measureContext=null;
 function measureLabel(text,fontSize=10){if(typeof document==='undefined')return text.length*fontSize;if(!measureContext)measureContext=document.createElement('canvas').getContext('2d');measureContext.font=`${fontSize}px TimelineFZ`;return measureContext.measureText(text).width;}
 let observer;
-onMounted(()=>{document.fonts.load('10px TimelineFZ').then(()=>{fontReady.value=true;});observer=new ResizeObserver(()=>{scale.value=Math.min(host.value.clientWidth/1920,host.value.clientHeight/1080);});observer.observe(host.value);emit('detail-entity-change',focusId.value);emit('selection-change',selected.value?selectionForRecord(selected.value):null);emitState();});
+onMounted(()=>{document.fonts.load('10px TimelineFZ').then(()=>{fontReady.value=true;});observer=new ResizeObserver(()=>{scale.value=fitDesignCanvas(host.value.clientWidth,host.value.clientHeight).scale;});observer.observe(host.value);emit('detail-entity-change',focusId.value);emit('selection-change',selected.value?selectionForRecord(selected.value):null);emitState();});
 onBeforeUnmount(()=>{observer?.disconnect();reviewController?.abort();});
 </script>
 <style scoped src="../styles/coarse-timeline.css"></style>

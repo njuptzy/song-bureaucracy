@@ -9,6 +9,7 @@
 </template>
 
 <script setup>
+import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import * as d3 from "d3";
 import {
@@ -7123,6 +7124,7 @@ async function renderTemplate() {
     svgMountRef.value.replaceChildren(svg);
     svg.removeAttribute("width");
     svg.removeAttribute("height");
+    svg.setAttribute("viewBox", DESIGN_VIEW_BOX);
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     svg.classList.add("live-design-svg");
     selectedEntity();

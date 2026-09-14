@@ -62,6 +62,7 @@
 </template>
 
 <script setup>
+import {fitDesignCanvas} from './utils/design_canvas.js';
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
 import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
@@ -108,7 +109,7 @@ const pendingDetailRequests = new Map();
 const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 
-const DESIGN_VIEWBOX = { width: 1920, height: 1080 };
+
 let REVISION_PANEL_BOUNDS = { x: 1401, y: 521.485, width: 507, height: 300 };
 
 function updateResizablePanel(bounds){REVISION_PANEL_BOUNDS=bounds;updateRevisionPanelGeometry();}
@@ -118,9 +119,7 @@ function updateRevisionPanelGeometry() {
   const width = shell.clientWidth;
   const height = shell.clientHeight;
   if (!width || !height) return;
-  const scale = Math.min(width / DESIGN_VIEWBOX.width, height / DESIGN_VIEWBOX.height);
-  const offsetX = (width - DESIGN_VIEWBOX.width * scale) / 2;
-  const offsetY = (height - DESIGN_VIEWBOX.height * scale) / 2;
+  const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
   revisionPanelStyle.value = {
     display: REVISION_PANEL_BOUNDS.collapsed ? "none" : undefined,
     "--revision-panel-left": `${offsetX + REVISION_PANEL_BOUNDS.x * scale}px`,
