@@ -11,8 +11,8 @@
         <line v-else :x1="item.x" :x2="item.x" y1="-0.14" y2="6.7"/>
         <text :x="item.labelX" :y="18.29+item.row*13" text-anchor="middle" class="event-label">{{ item.event.title }}</text>
       </g>
-      <g v-for="reign in reigns" :key="reign.name"><title>{{ reign.name }} · {{ reign.start }}—{{ reign.end }}</title><rect :x="reign.startX" y="41.76" :width="reign.slotWidth" height="18.31" fill="transparent"/><line :x1="reign.startX" :x2="reign.startX" y1="41.76" y2="60.07"/><text :x="reign.labelX" y="54.98" text-anchor="middle" class="emperor-label">{{ reign.labelVisible ? reign.labelText : '' }}</text></g>
-      <g v-for="era in eras" :key="`${era.name}-${era.start}`"><title>{{ era.name }} · {{ era.start }}—{{ era.end }}</title><rect :x="era.startX" y="63.82" :width="era.slotWidth" height="11.41" fill="transparent"/><line :x1="era.startX" :x2="era.startX" y1="63.82" y2="75.23"/><text :x="era.labelX" y="72.51" text-anchor="middle" class="era-label">{{ era.labelVisible ? era.labelText : '' }}</text></g>
+      <g v-for="reign in reigns" :key="reign.name"><title>{{ reign.name }} · {{ reign.start }}—{{ reign.end }}</title><rect :x="reign.startX" y="41.76" :width="reign.slotWidth" height="18.31" fill="transparent"/><line :x1="reign.startX" :x2="reign.startX" y1="41.76" y2="60.07"/><text :x="reign.labelX" y="54.98" text-anchor="middle" class="emperor-label">{{ reign.labelVisible && reign.labelText===reign.name ? reign.name : '' }}</text></g>
+      <g v-for="era in eras" :key="`${era.name}-${era.start}`"><title>{{ era.name }} · {{ era.start }}—{{ era.end }}</title><rect :x="era.startX" y="63.82" :width="era.slotWidth" height="11.41" fill="transparent"/><line :x1="era.startX" :x2="era.startX" y1="63.82" y2="75.23"/><text :x="era.labelX" y="72.51" text-anchor="middle" class="era-label">{{ era.labelVisible && era.labelText===era.name ? era.name : '' }}</text></g>
       <g v-for="year in fineTicks" :key="year"><line :x1="hx(year)" :x2="hx(year)" :y1="year%10===0?105.83:108.27" y2="114.27"/></g>
       <g v-for="year in ticks" :key="year"><text :x="hx(year)" y="98.34" :text-anchor="year===range[0]?'start':year===range[1]?'end':'middle'" class="year-label">{{ year }}年</text></g>
       <g v-if="selectionVisible" class="year-pointer" :transform="`translate(${hx(year)},0)`">
@@ -31,6 +31,7 @@
 </template>
 <script setup>
 import {computed,ref,watch} from 'vue';
+import {historyYearLabels} from '../utils/history_labels.js';
 import {MAJOR_EVENTS,normalizeMajorEvents,layoutMajorEventLabels,majorEventTooltip} from '../utils/major_events.js';
 import {buildTimelineYearTicks,layoutTimelineEmperorLabels,layoutTimelineEraLabels,formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
 import {yearPosition,normalizeWindow,TIMELINE_GEOMETRY as BASE_GEOMETRY} from '../utils/timeline_viewport.js';
@@ -44,7 +45,7 @@ const hx=year=>G.plotLeft-20+yearPosition(year,props.range,G.domainWidth);
 const clampX=year=>hx(Math.max(props.range[0],Math.min(props.range[1],year)));
 const selectionVisible=computed(()=>props.selectionActive&&props.year>=props.range[0]&&props.year<=props.range[1]);
 const pointerTextX=computed(()=>props.year>props.range[1]-15?-70:5);
-const ticks=computed(()=>buildTimelineYearTicks(...props.range,(props.range[1]-props.range[0])>150?10:5));
+const ticks=computed(()=>historyYearLabels(props.range,G.domainWidth));
 const fineTicks=computed(()=>buildTimelineYearTicks(...props.range,(props.range[1]-props.range[0])>150?2:1));
 const events=computed(()=>layoutMajorEventLabels(normalizeMajorEvents(MAJOR_EVENTS,{yearMin:props.range[0],yearMax:props.range[1]}),clampX,{fontSize:10.86,collisionGap:4}).map(e=>({...e,labelX:Math.max(111.11+e.width/2,Math.min(historyWidth.value-2-e.width/2,e.x))})));
 const reigns=computed(()=>layoutTimelineEmperorLabels(props.meta?.emperorReigns,clampX,{fontSize:14.26,padding:0}).filter(r=>r.slotWidth>0));
