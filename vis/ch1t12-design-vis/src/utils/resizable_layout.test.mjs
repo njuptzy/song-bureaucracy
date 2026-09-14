@@ -30,10 +30,10 @@ test('normalizing saved drag sizes does not move untouched panes',()=>{
 
 test('collapsing the whole sidebar releases its width and preserves saved pane sizes',()=>{
  const panes=readLayout({getItem:()=>JSON.stringify({sidebar:560,ai:230,sidebarCollapsed:true})});
- assert.equal(sidebarLeftFor(panes),1908);
+ assert.equal(sidebarLeftFor(panes),1802.55);
  assert.equal(panes.ai,230);
  panes.sidebarCollapsed=false;
- assert.equal(sidebarLeftFor(panes),1348);
+ assert.equal(sidebarLeftFor(panes),1242.55);
  assert.equal(panes.sidebar,560);
  assert.equal(readLayout(null).sidebarCollapsed,false);
 });
@@ -52,11 +52,23 @@ test('collapsed and expanded layouts keep every axis and undated column aligned'
    for(const range of [[960,1279],[1000,1050]])for(const year of [range[0],(range[0]+range[1])/2,range[1]]){
     const x=yearPosition(year,range,g.domainWidth);
     assert.ok(Math.abs(g.laneLeft+g.labelWidth+x-(g.plotLeft+x))<.001);
-    assert.equal(20+(g.plotLeft-20)+x,g.plotLeft+x);
+    assert.equal(80.85+(g.plotLeft-80.85)+x,g.plotLeft+x);
     assert.ok(Math.abs(x/g.domainWidth-(year-range[0])/(range[1]-range[0]))<.00001);
    }
-   if(collapsed)assert.ok(Math.abs(g.plotWidth-original.plotWidth-sidebar)<.001);
+   if(collapsed)assert.ok(Math.abs(g.plotWidth-original.plotWidth-sidebar-22)<.001);
    else assert.deepEqual(g,original);
   }
+ }
+});
+
+test('expanded and collapsed content retain hierarchy artboard outer margins',()=>{
+ for(const sidebarCollapsed of [false,true]){
+  const panes={sidebar:507,undated:254.641,sidebarCollapsed};
+  const g=timelinePaneGeometry(panes,TIMELINE_GEOMETRY);
+  assert.equal(g.laneLeft,80.85);
+  const right=sidebarCollapsed?g.laneLeft+g.laneWidth:sidebarLeftFor(panes)+panes.sidebar;
+  assert.ok(Math.abs(right-1802.55)<.001);
+  assert.equal(g.historyBottom,1024);
+  assert.ok(g.historyTop-g.laneTop-g.laneHeight>=5.99);
  }
 });

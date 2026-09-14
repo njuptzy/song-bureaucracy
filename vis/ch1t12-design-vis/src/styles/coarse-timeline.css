@@ -153,3 +153,14 @@
 .sidebar-toggle{position:absolute;top:90px;width:104px;height:26px;z-index:9;border:.7px solid #918069!important;border-radius:2px;font-size:12px!important;padding:2px 6px!important;background:#f5f3ec!important;}
 .sidebar-toggle:hover{background:#e9e3d6!important;border-color:#563905!important;}
 .sidebar-toggle.collapsed{top:90px;width:26px;height:26px;padding:4px!important;display:grid;place-items:center;}
+
+/* Match the hierarchy artboard's content envelope without scaling its type. */
+.timeline-header{left:80.85px;top:48px;width:1721.7px;}
+.timeline-header::after{left:0;right:0;}
+.focus-control{left:80.85px;top:130px;}
+.top-axis{left:205.307px;top:129px;}
+.scope-heading{left:calc(205.307px + var(--plot-width) + 18px);top:138px;}
+.lanes{left:80.85px;top:160px;height:743.73px;}
+.evidence-sidebar{top:133px;height:891px;}
+.sidebar-toggle,.sidebar-toggle.collapsed{top:123px;}
+.year-link{top:145.96px;height:763.77px;}

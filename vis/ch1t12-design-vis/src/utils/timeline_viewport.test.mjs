@@ -28,7 +28,7 @@ test('top axis, four lanes and history use one coordinate mapping',()=>{
   for(const range of [[960,1279],[1000,1100]])for(const year of [range[0],(range[0]+range[1])/2,range[1]]){
     const top=G.plotLeft+yearPosition(year,range);
     const lane=G.laneLeft+G.labelWidth+yearPosition(year,range);
-    const history=20+(G.plotLeft-20)+yearPosition(year,range);
+    const history=80.85+(G.plotLeft-80.85)+yearPosition(year,range);
     assert.ok(Math.abs(top-lane)<.001);assert.equal(top,history);
   }
 });
@@ -41,7 +41,7 @@ test('viewport persistence is independent of the selected snapshot year',()=>{
 });
 
 test('expanded history keeps its bottom aligned and remains below the lanes',()=>{
- assert.equal(G.historyBottom,1037.383);
+ assert.equal(G.historyBottom,1024);
  assert.ok(Math.abs(G.historyBottom-G.historyTop-114.27)<.001);
  assert.ok(G.historyTop>G.laneTop+G.laneHeight);
  assert.ok(G.historyTop+156<=1080);

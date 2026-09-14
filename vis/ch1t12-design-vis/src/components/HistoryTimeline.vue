@@ -37,11 +37,11 @@ import {buildTimelineYearTicks,layoutTimelineEmperorLabels,layoutTimelineEraLabe
 import {yearPosition,normalizeWindow,TIMELINE_GEOMETRY as BASE_GEOMETRY} from '../utils/timeline_viewport.js';
 const props=defineProps({meta:Object,range:Array,year:Number,selectionActive:Boolean,visibility:Object,geometry:{type:Object,default:()=>BASE_GEOMETRY}});
 const G=props.geometry;
-const historyWidth=computed(()=>G.plotWidth+111.333);
+const historyWidth=computed(()=>G.plotWidth+124.457);
 const emit=defineEmits(['year','clear','window','pan','zoom','fit','toggle']);
 const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,query:'?url',import:'default'});
 function asset(name){return assets[`../assets/latest-timeline/${name}.svg`];}
-const hx=year=>G.plotLeft-20+yearPosition(year,props.range,G.domainWidth);
+const hx=year=>G.plotLeft-80.85+yearPosition(year,props.range,G.domainWidth);
 const clampX=year=>hx(Math.max(props.range[0],Math.min(props.range[1],year)));
 const selectionVisible=computed(()=>props.selectionActive&&props.year>=props.range[0]&&props.year<=props.range[1]);
 const pointerTextX=computed(()=>props.year>props.range[1]-15?-70:5);
@@ -58,20 +58,20 @@ function submitWindow(){if(Number.isFinite(draftStart.value)&&Number.isFinite(dr
 const controls=[{id:'time-prev',label:'向前平移',action:'pan',value:-1},{id:'time-next',label:'向后平移',action:'pan',value:1},{id:'time-plus',label:'放大时间轴',action:'zoom',value:.5},{id:'time-minus',label:'缩小时间轴',action:'zoom',value:2}];
 const layerLabels={evolution:'沿革',affiliation:'隶属',staff:'官职',duty:'职责',undated:'未定年'};
 let dragging=false;
-function updateYear(e){const r=e.currentTarget.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*historyWidth.value;emit('year',Math.round(Math.max(props.range[0],Math.min(props.range[1],props.range[0]+(px-(G.plotLeft-20))/G.domainWidth*(props.range[1]-props.range[0])))));}
+function updateYear(e){const r=e.currentTarget.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*historyWidth.value;emit('year',Math.round(Math.max(props.range[0],Math.min(props.range[1],props.range[0]+(px-(G.plotLeft-80.85))/G.domainWidth*(props.range[1]-props.range[0])))));}
 function pickYear(e){if(e.clientX<e.currentTarget.getBoundingClientRect().left+81/historyWidth.value*e.currentTarget.getBoundingClientRect().width)return;dragging=true;e.currentTarget.setPointerCapture(e.pointerId);updateYear(e);}
 function dragYear(e){if(dragging)updateYear(e);}
 function endDrag(){dragging=false;}
 </script>
 <style scoped>
-.historical-timeline{position:absolute;left:20px;top:923.113px;width:calc(var(--plot-width,987.543px) + 111.333px);height:156px;color:#563905;}
+.historical-timeline{position:absolute;left:80.85px;top:909.73px;width:calc(var(--plot-width,987.543px) + 124.457px);height:156px;color:#563905;}
 .history-bands{width:100%;height:156px;overflow:visible;touch-action:none;cursor:crosshair;}
 .history-bands text{fill:#563905;stroke:none;font-family:'TimelineFZ',serif;font-weight:400;}
 .history-bands line,.history-bands path{stroke:#918069;stroke-width:.6;fill:none;}
 .history-bands .band-label{font-size:14.26px;}.event-label{font-size:10.86px;}.emperor-label{font-size:14.26px;}.era-label{font-size:10px;}.year-label{font-size:10.03px;}.selected-label{font-size:11px;}
 .history-bands .selected-year{stroke:#756156;stroke-width:.6;stroke-dasharray:2 2;}
 .cancel-year{position:absolute;top:121px;left:9.6px;width:68px;height:20px;border:.6px solid #918069!important;padding:0;font-size:10px!important;}
-.timeline-controls{position:absolute;left:calc(133.457px + var(--plot-width,987.543px));top:923.113px;width:calc(var(--undated-width,254.641px) + 14px);box-sizing:border-box;height:114.27px;padding:0 8px;font-size:11px;}
+.timeline-controls{position:absolute;left:calc(213.307px + var(--plot-width,987.543px));top:909.73px;width:calc(var(--undated-width,254.641px) - 8px);box-sizing:border-box;height:114.27px;padding:0 8px;font-size:11px;}
 .timeline-controls button,.timeline-controls input{background:transparent;border:.7px solid #563905a6!important;padding:0;text-align:center;height:28px;color:inherit;font:inherit;}
 .timeline-controls button:hover{background:#91806929!important;}.timeline-controls button:active{background:#91806950!important;}
 .range-controls{height:34.55px;display:grid;grid-template-columns:24px 52px 10px 52px 80px;gap:9px;align-items:center;}
