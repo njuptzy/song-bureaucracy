@@ -33,10 +33,10 @@
             <div v-if="visibility.undated" class="lane-undated-header"><span>时间未定</span><span>{{ lane.records.filter(r=>r.date.start==null).length }} 条记录</span></div>
           </header>
           <div class="lane-scroll" :ref="el => laneScrolls[lane.id]=el">
-            <EvolutionAxisBand v-if="lane.id==='evolution' && lane.rows.length" :row="lane.rows[0]" :width="G.plotWidth" :window="timelineWindow" :x="x" :selected-key="selectedKey" @select="selectRecord" @show-row="showRow" />
+            <EvolutionAxisBand v-if="lane.id==='evolution' && lane.rows.length" :row="lane.rows[0]" :institution="model.focus?.type==='机构'" :width="G.plotWidth" :window="timelineWindow" :x="x" :selected-key="selectedKey" @select="selectRecord" @show-row="showRow" />
             <div v-if="!lane.rows.length" class="lane-empty">{{ filters[lane.id] ? '没有时间未定的记录' : '暂无可按明确类型归入本层的记录' }}</div>
             <div v-for="row in lane.rows" :key="row.key" class="lane-row" :style="{height: `${row.height}px`,'--row-baseline':`${row.baseline}px`}" :class="{ 'row-selected': row.records.some(r=>r.key===selectedKey) }">
-              <div class="row-name" :class="{'with-personnel':lane.id==='staff'}"><button @click="showRow(row)" :title="row.label"><span v-if="lane.id==='staff'" class="row-personnel"><TimelineGlyph v-for="kind in [...new Set(row.records.map(r=>r.personnel).filter(Boolean))]" :key="kind" :name="kind" :size="18" /></span><span>{{ row.label }}</span></button></div>
+              <div class="row-name" :class="{'with-personnel':lane.id==='staff'||index.entities.get(String(row.entityId))?.type==='机构'}"><button @click="showRow(row)" :title="row.label"><InstitutionIdentityGlyph v-if="index.entities.get(String(row.entityId))?.type==='机构'"/><span v-if="lane.id==='staff'" class="row-personnel"><TimelineGlyph v-for="kind in [...new Set(row.records.map(r=>r.personnel).filter(Boolean))]" :key="kind" :name="kind" :size="18" /></span><span>{{ row.label }}</span></button></div>
               <div class="dated-plot" :style="{height:`${row.height}px`}">
                 <svg class="row-lines" :viewBox="`0 0 ${G.plotWidth} ${row.height}`"><line v-show="lane.id!=='evolution'" class="row-guide" :x2="G.plotWidth" :y1="row.baseline" :y2="row.baseline" />
                   <line v-for="segment in row.segments" :key="segment.key" v-show="lane.id!=='evolution'" class="duration-segment" :x1="x(Math.max(timelineWindow[0],segment.start))" :x2="x(Math.min(timelineWindow[1],segment.end))" :y1="row.intervalBaseline" :y2="row.intervalBaseline" @click="selectRecord(row.records.find(r=>r.key===segment.recordKey))"><title>{{ segment.start }}—{{ segment.end }}年 · {{ segment.basis }}</title></line>
@@ -95,6 +95,7 @@ import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue'
 import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timeline_annotations.js';
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
+import InstitutionIdentityGlyph from './InstitutionIdentityGlyph.vue';
 import PaneResizeHandle from './PaneResizeHandle.vue';
 import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor,timelinePaneGeometry} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';

@@ -1,6 +1,6 @@
 <template>
   <div class="evolution-axis-band" :style="{height:`${row.baseline+14}px`,marginBottom:`-${row.baseline+14}px`}" aria-label="固定存续主线">
-    <button class="axis-name" :style="{top:`${row.baseline}px`}" @click="$emit('show-row',row)">{{ row.label }}</button>
+    <button class="axis-name" :style="{top:`${row.baseline}px`}" @click="$emit('show-row',row)"><InstitutionIdentityGlyph v-if="institution"/><span>{{ row.label }}</span></button>
     <div class="axis-plot">
       <svg :viewBox="`0 0 ${width} ${row.baseline+14}`">
         <line class="row-guide" :x2="width" :y1="row.baseline" :y2="row.baseline" />
@@ -18,7 +18,12 @@
 </template>
 <script setup>
 import TimelineGlyph from './TimelineGlyph.vue';
+import InstitutionIdentityGlyph from './InstitutionIdentityGlyph.vue';
 import {recordGlyph} from '../utils/coarse_timeline.js';
-defineProps({row:Object,width:Number,window:Array,x:Function,selectedKey:String});
+defineProps({institution:Boolean,row:Object,width:Number,window:Array,x:Function,selectedKey:String});
 defineEmits(['select','show-row']);
 </script>
+
+<style scoped>
+.axis-name{display:flex;align-items:center;justify-content:center;gap:5px;}
+</style>
