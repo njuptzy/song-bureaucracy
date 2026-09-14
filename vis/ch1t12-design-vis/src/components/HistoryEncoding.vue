@@ -1,39 +1,29 @@
 <template>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="1595.23 885 218.49 139.33" preserveAspectRatio="none" role="img" aria-label="编码信息"><text transform="translate(1613.37 913.91)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 13.55px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">编码信息</tspan></text>
-  <g>
-    <path d="M1739.59,896.55l11.95,5.84c.3.15.64-.07.64-.4v-11.69c0-.33-.35-.55-.64-.4l-11.95,5.84c-.33.16-.33.64,0,.8Z" style="fill: #351704;;stroke-width: 0px;;opacity: .3;" />
-    <path d="M1739.59,896.55l11.95,5.84c.3.15.64-.07.64-.4v-11.69c0-.33-.35-.55-.64-.4l-11.95,5.84c-.33.16-.33.64,0,.8Z" style="stroke-miterlimit: 10;;fill: none;;stroke-width: .75px;;stroke: #756156;" />
+<svg xmlns="http://www.w3.org/2000/svg" :viewBox="`0 0 ${width} 139`" role="img" aria-label="编码信息">
+  <g fill="#756156" stroke="#756156" stroke-width=".7" :transform="`translate(${width-75} 4)`">
+    <path d="M0 7 12 1V13Z" fill-opacity=".3"/><path d="M24 1 36 7 24 13Z" fill-opacity=".6"/>
+    <rect x="43" y="0" width="14" height="14" fill-opacity=".3"/><path d="M46 7h8M50 3v8" fill="none"/>
+    <rect x="61" y="0" width="14" height="14" fill-opacity=".3"/><path d="M64 7h8" fill="none"/>
   </g>
-  <path d="M1774.92,895.75l-11.95-5.84c-.3-.15-.64.07-.64.4v11.69c0,.33.35.55.64.4l11.95-5.84c.33-.16.33-.64,0-.8Z" style="fill: #351704;;opacity: .6;;stroke-width: 0px;" />
-  <path d="M1774.92,895.75l-11.95-5.84c-.3-.15-.64.07-.64.4v11.69c0,.33.35.55.64.4l11.95-5.84c.33-.16.33-.64,0-.8Z" style="stroke-miterlimit: 10;;fill: none;;stroke-width: .75px;;stroke: #756156;" />
-  <polyline points="1606.5 909.51 1595.23 909.51 1595.23 1024.33 1813.72 1024.33 1813.72 909.51 1672.47 909.51" style="stroke-miterlimit: 10;;fill: none;;stroke: #563905;;stroke-width: 1px;" />
-  <text transform="translate(1600.81 1005.07)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 8.6px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">数据来源:</tspan></text>
-  <text transform="translate(1600.81 1017.87)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 8.6px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">作者信息：</tspan></text>
-  <text transform="translate(1700.94 1017.49)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 7px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">北京大学可视化与可视分析实验室</tspan></text>
-  <text transform="translate(1646.44 1017.49)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 7px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">北京大学历史系</tspan></text>
-  <text transform="translate(1643.97 1005.64)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 8.6px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">《宋代官制辞典》</tspan></text>
-  <text transform="translate(1714.83 1005.64)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 8.6px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">《宋史》</tspan></text>
-  <line x1="1607.67" y1="994.17" x2="1802.55" y2="994.17" style="stroke-miterlimit: 10;;fill: none;;stroke: #563905;;stroke-width: .49px;" />
-  <g>
-    <rect x="1799.32" y="889.63" width="13.99" height="13.99" style="fill: #351704;;stroke-width: 0px;;opacity: .3;" />
-    <rect x="1799.32" y="889.63" width="13.99" height="13.99" style="stroke-miterlimit: 10;;fill: none;;stroke-width: .75px;;stroke: #756156;" />
-    <line x1="1802.31" y1="896.63" x2="1810.31" y2="896.63" style="stroke-miterlimit: 10;;fill: none;;stroke: #351704;" />
+  <path :d="`M11 24.5H.5V138.5H${width-.5}V24.5H81`" fill="none" stroke="#756156" stroke-width=".8"/>
+  <text x="18" y="28.9" font-size="13.55">编码信息</text>
+  <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${12+(i%2)*(width-24)/2} ${37+Math.floor(i/2)*23})`">
+    <image v-if="item.name!=='quota'" :href="glyphAsset(item.name)" width="18" height="18"/>
+    <text v-if="item.letter" x="8.9" y="14.4" text-anchor="middle" fill="#f4eedc" font-size="5">{{item.letter}}</text>
+    <g v-if="item.name==='quota'" fill="#563905"><rect x="3" y="6" width="4" height="8"/><rect x="11" y="1" width="4" height="13"/><circle cx="5" cy="15" r="2" fill="#f4eedc" stroke="#563905"/><circle cx="13" cy="15" r="2" fill="#f4eedc" stroke="#563905"/></g>
+    <text x="24" y="12.5" font-size="10">{{item.label}}</text>
   </g>
-  <g>
-    <line x1="1788.94" y1="900.63" x2="1788.94" y2="892.63" style="stroke-miterlimit: 10;;fill: none;;stroke: #351704;" />
-    <rect x="1781.87" y="889.63" width="13.99" height="13.99" style="fill: #351704;;stroke-width: 0px;;opacity: .3;" />
-    <rect x="1781.87" y="889.63" width="13.99" height="13.99" style="stroke-miterlimit: 10;;fill: none;;stroke-width: .75px;;stroke: #756156;" />
-    <line x1="1785.06" y1="896.63" x2="1793.06" y2="896.63" style="stroke-miterlimit: 10;;fill: none;;stroke: #351704;" />
-  </g>
-  <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${1607+(i%2)*100} ${922+Math.floor(i/2)*23})`">
-  <image v-if="item.name!=='quota'" :href="glyphAsset(item.name)" x="0" y="0" width="18" height="18"/>
-  <text v-if="item.letter" x="8.9" y="14.4" text-anchor="middle" fill="#f4eedc" font-size="5" font-family="TimelineFZ,serif">{{item.letter}}</text>
-  <g v-if="item.name==='quota'" fill="#563905"><rect x="3" y="6" width="4" height="8"/><rect x="11" y="1" width="4" height="13"/><circle cx="5" cy="15" r="2" fill="#f4eedc" stroke="#563905"/><circle cx="13" cy="15" r="2" fill="#f4eedc" stroke="#563905"/></g>
-  <text x="24" y="12.5" fill="#563905" font-size="10" font-family="TimelineFZ,serif">{{item.label}}</text>
-</g></svg>
+  <line x1="12" :x2="width-12" y1="109" y2="109" stroke="#563905" stroke-width=".49"/>
+  <text x="6" y="120" :font-size="footerSize">数据来源：《宋代官制辞典》《宋史》</text>
+  <text x="6" y="132" :font-size="footerSize">作者信息：北京大学历史系 · 北京大学可视化与可视分析实验室</text>
+</svg>
 </template>
 <script setup>
+import {computed} from 'vue';
+const props=defineProps({width:{type:Number,default:218.49}});
+const footerSize=computed(()=>Math.min(7,(props.width-12)/34));
 const legendItems=[{name:'institution',label:'机构'},{name:'clerk',label:'吏'},{name:'assignment',label:'差遣官',letter:'差'},{name:'functional',label:'职事官',letter:'职'},{name:'rank',label:'阶官',letter:'阶'},{name:'quota',label:'员额'}];
 const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,query:'?url',import:'default'});
 const glyphAsset=name=>assets[`../assets/latest-timeline/${name}.svg`];
 </script>
+<style scoped>text{font-family:TimelineFZ,serif;fill:#563905;}text[fill]{fill:#f4eedc;}</style>
