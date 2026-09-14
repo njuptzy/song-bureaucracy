@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { relationshipSourceOriginal } from "./relationship_source.js";
+import { relationshipSourceOriginal, mergedRelationshipEntries } from "./relationship_source.js";
 
 test("关系来源显示 BuildRecords 匹配到的完整词条原文", () => {
   const result = relationshipSourceOriginal({
@@ -55,4 +55,14 @@ test("多份关系来源以独立词条段落展示", () => {
   assert.match(result.text, /来源词条1/);
   assert.match(result.text, /来源词条2/);
   assert.match(result.text, /下一条来源词条/);
+});
+
+test("来源与端点的同篇词条只显示一次并保留角色",()=>{
+ const result=mergedRelationshipEntries({relationshipSources:{11:[{entries:[{id:1,title:'三司',page:125,originalText:'完整原文'}]},{entries:[{id:1,title:'三司',page:125,originalText:'完整原文'}]}]}},['R11'],[{id:406,title:'三司',page:125,text:'另一种格式'},{id:410,title:'总计司',text:'另一词条'}]);
+ assert.equal(result.length,2);
+ assert.deepEqual(result[0].roles,['关系来源','端点']);
+ assert.equal(result[0].text,'完整原文');
+});
+test("同名但明确不同页的词条不混并",()=>{
+ assert.equal(mergedRelationshipEntries({},[],[{title:'同名',page:1,text:'甲'},{title:'同名',page:2,text:'乙'}]).length,2);
 });
