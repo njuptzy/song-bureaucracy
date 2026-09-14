@@ -64,7 +64,7 @@
       <Teleport to=".application-shell"><div class="resize-controls-layer" :style="{transform:`translate(-50%, -50%) scale(${scale})`}">
       <PaneResizeHandle v-for="(height,i) in laneHeights.slice(0,-1)" :key="`lane:${i}`" :scale="scale" :label="`调整${laneTitles[renderedLanes[i].id]}高度`" :value="height" :min="100" :max="height+laneHeights[i+1]-100" :style="{left:`${G.laneLeft}px`,top:`${G.laneTop+laneHeights.slice(0,i+1).reduce((a,b)=>a+b,0)-7}px`,width:`${G.laneWidth}px`}" @begin="beginResize(`lane:${i}`)" @resize="moveResize(`lane:${i}`,$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane(`lane:${i}`)" />
       <PaneResizeHandle v-if="!panes.sidebarCollapsed" axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:`${G.laneTop}px`,height:`${1024-G.laneTop}px`}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
-      <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="180" :max="320" :style="{left:`${G.dividerX-7}px`,top:`${G.laneTop}px`,height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
+      <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="ENCODING_MIN_WIDTH" :max="320" :style="{left:`${G.dividerX-7}px`,top:`${G.laneTop}px`,height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
       <PaneResizeHandle v-if="!panes.sidebarCollapsed" :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${1024-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
       <PaneResizeHandle v-if="correctionVisible && !panes.sidebarCollapsed" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${1024-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
       </div></Teleport>
@@ -97,7 +97,7 @@ import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
 import InstitutionIdentityGlyph from './InstitutionIdentityGlyph.vue';
 import PaneResizeHandle from './PaneResizeHandle.vue';
-import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor,timelinePaneGeometry} from '../utils/resizable_layout.js';
+import {ENCODING_MIN_WIDTH,DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor,timelinePaneGeometry} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
@@ -255,7 +255,7 @@ function moveResize(key,delta){
  if(!resizeSnapshot)return;
  if(key.startsWith('lane:')){const i=Number(key.split(':')[1]);const sizes=resizeAdjacent(resizeSnapshot.sizes,i,delta);panes.lanes={...panes.lanes,...Object.fromEntries(renderedLanes.value.map((l,j)=>[l.id,sizes[j]]))};}
  else if(key==='sidebar')panes.sidebar=clamp(resizeSnapshot.sidebar-delta,420,620);
- else if(key==='undated')panes.undated=clamp(resizeSnapshot.undated-delta,180,320);
+ else if(key==='undated')panes.undated=clamp(resizeSnapshot.undated-delta,ENCODING_MIN_WIDTH,320);
  else if(key==='ai')panes.ai=clamp(resizeSnapshot.ai-delta,170,Math.min(400,891-(correctionVisible.value?panes.correction:0)-160));
  else if(key==='correction')panes.correction=clamp(resizeSnapshot.correction-delta,280,Math.min(450,891-panes.ai-160));
 }

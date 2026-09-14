@@ -1,9 +1,10 @@
+export const ENCODING_MIN_WIDTH=218.49;
 export const LAYOUT_KEY='song-timeline-pane-layout-v1';
-export const DEFAULT_LAYOUT=Object.freeze({sidebar:507,undated:254.641,ai:216,correction:300,lanes:null,sidebarCollapsed:false});
+export const DEFAULT_LAYOUT=Object.freeze({sidebar:507,undated:ENCODING_MIN_WIDTH,ai:216,correction:300,lanes:null,sidebarCollapsed:false});
 export const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export function readLayout(storage){
   try{const raw=JSON.parse(storage?.getItem(LAYOUT_KEY)||'null')||{};return {
-    sidebar:clamp(Number(raw.sidebar)||507,420,620),undated:clamp(Number(raw.undated)||254.641,180,320),
+    sidebar:clamp(Number(raw.sidebar)||507,420,620),undated:clamp(Number(raw.undated)||ENCODING_MIN_WIDTH,ENCODING_MIN_WIDTH,320),
     ai:clamp(Number(raw.ai)||216,170,400),correction:clamp(Number(raw.correction)||300,280,450),
     sidebarCollapsed:raw.sidebarCollapsed===true,
     lanes:raw.lanes && Object.values(raw.lanes).every(v=>Number.isFinite(v)&&v>0)?raw.lanes:null};

@@ -1,11 +1,11 @@
 <template>
-<svg xmlns="http://www.w3.org/2000/svg" :viewBox="`0 0 ${width} 139`" role="img" aria-label="编码信息">
+<svg xmlns="http://www.w3.org/2000/svg" :viewBox="`0 0 ${width} 139.33`" role="img" aria-label="编码信息">
   <g fill="#756156" stroke="#756156" stroke-width=".7" :transform="`translate(${width-75} 4)`">
     <path d="M0 7 12 1V13Z" fill-opacity=".3"/><path d="M24 1 36 7 24 13Z" fill-opacity=".6"/>
     <rect x="43" y="0" width="14" height="14" fill-opacity=".3"/><path d="M46 7h8M50 3v8" fill="none"/>
     <rect x="61" y="0" width="14" height="14" fill-opacity=".3"/><path d="M64 7h8" fill="none"/>
   </g>
-  <path :d="`M11 24.5H.5V138.5H${width-.5}V24.5H81`" fill="none" stroke="#756156" stroke-width=".8"/>
+  <path :d="`M11 24.51H0V139.33H${width}V24.51H81`" fill="none" stroke="#756156" stroke-width=".8"/>
   <text x="18" y="28.9" font-size="13.55">编码信息</text>
   <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${12+(i%2)*(width-24)/2} ${37+Math.floor(i/2)*23})`">
     <image v-if="item.name!=='quota'" :href="glyphAsset(item.name)" width="18" height="18"/>
