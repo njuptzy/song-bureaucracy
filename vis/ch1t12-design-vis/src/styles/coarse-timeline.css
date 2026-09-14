@@ -163,7 +163,7 @@
 .top-axis text{font-size:10.03px;}
 .scope-heading{left:calc(205.307px + var(--plot-width) + 18px);top:138px;}
 .lanes{left:80.85px;top:168px;height:735.73px;}
-.evidence-sidebar{top:133px;height:770.73px;}
+.evidence-sidebar{top:133px;height:891px;}
 .sidebar-toggle,.sidebar-toggle.collapsed{top:123px;}
 .year-link{top:156px;height:753.73px;}
 

@@ -63,10 +63,10 @@
       </div>
       <Teleport to=".application-shell"><div class="resize-controls-layer" :style="{transform:`translate(-50%, -50%) scale(${scale})`}">
       <PaneResizeHandle v-for="(height,i) in laneHeights.slice(0,-1)" :key="`lane:${i}`" :scale="scale" :label="`调整${laneTitles[renderedLanes[i].id]}高度`" :value="height" :min="100" :max="height+laneHeights[i+1]-100" :style="{left:`${G.laneLeft}px`,top:`${G.laneTop+laneHeights.slice(0,i+1).reduce((a,b)=>a+b,0)-7}px`,width:`${G.laneWidth}px`}" @begin="beginResize(`lane:${i}`)" @resize="moveResize(`lane:${i}`,$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane(`lane:${i}`)" />
-      <PaneResizeHandle v-if="!panes.sidebarCollapsed" axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:`${G.laneTop}px`,height:`${G.laneHeight}px`}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
+      <PaneResizeHandle v-if="!panes.sidebarCollapsed" axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:`${G.laneTop}px`,height:`${1024-G.laneTop}px`}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
       <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="180" :max="320" :style="{left:`${G.dividerX-7}px`,top:`${G.laneTop}px`,height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
-      <PaneResizeHandle v-if="!panes.sidebarCollapsed" :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${903.73-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
-      <PaneResizeHandle v-if="correctionVisible && !panes.sidebarCollapsed" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${903.73-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
+      <PaneResizeHandle v-if="!panes.sidebarCollapsed" :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${1024-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
+      <PaneResizeHandle v-if="correctionVisible && !panes.sidebarCollapsed" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${1024-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
       </div></Teleport>
       <div v-if="selectionVisible" class="year-link" :style="{left:`${G.plotLeft+x(currentYear)}px`}"></div>
       <HistoryTimeline :geometry="G" :range="timelineWindow" :meta="data.meta" :year="currentYear" :selection-active="selectionActive" @year="setYear" @clear="clearYear" />
@@ -140,7 +140,7 @@ const stageStyle=computed(()=>({'--canvas-width':`${DESIGN_CANVAS.width}px`,'--c
  '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
 watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value,panes.sidebarCollapsed],()=>{
  Object.assign(G,timelinePaneGeometry(panes,BASE_GEOMETRY));
- emit('layout-change',{collapsed:panes.sidebarCollapsed,x:sidebarLeft.value,y:903.73-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
+ emit('layout-change',{collapsed:panes.sidebarCollapsed,x:sidebarLeft.value,y:1024-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
 },{immediate:true});
 const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,10));
 const axisLabelScale=computed(()=>G.domainWidth/(1324.73*(timelineWindow.value[1]-timelineWindow.value[0])/(timelineWindow.value[1]+1-timelineWindow.value[0])));
@@ -261,8 +261,8 @@ function moveResize(key,delta){
  if(key.startsWith('lane:')){const i=Number(key.split(':')[1]);const sizes=resizeAdjacent(resizeSnapshot.sizes,i,delta);panes.lanes={...panes.lanes,...Object.fromEntries(renderedLanes.value.map((l,j)=>[l.id,sizes[j]]))};}
  else if(key==='sidebar')panes.sidebar=clamp(resizeSnapshot.sidebar-delta,420,620);
  else if(key==='undated')panes.undated=clamp(resizeSnapshot.undated-delta,180,320);
- else if(key==='ai')panes.ai=clamp(resizeSnapshot.ai-delta,170,Math.min(400,770.73-(correctionVisible.value?panes.correction:0)-160));
- else if(key==='correction')panes.correction=clamp(resizeSnapshot.correction-delta,280,Math.min(450,770.73-panes.ai-160));
+ else if(key==='ai')panes.ai=clamp(resizeSnapshot.ai-delta,170,Math.min(400,891-(correctionVisible.value?panes.correction:0)-160));
+ else if(key==='correction')panes.correction=clamp(resizeSnapshot.correction-delta,280,Math.min(450,891-panes.ai-160));
 }
 function savePanes(){try{localStorage.setItem(LAYOUT_KEY,JSON.stringify(panes));}catch{}resizing.value='';resizeSnapshot=null;}
 function cancelResize(){if(resizeSnapshot){const {sizes,...previous}=resizeSnapshot;Object.assign(panes,previous);}resizing.value='';resizeSnapshot=null;}
