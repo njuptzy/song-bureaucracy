@@ -150,7 +150,7 @@
 .resize-controls-layer{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center;pointer-events:none;z-index:30;}
 .resize-controls-layer :deep(.pane-resize){pointer-events:auto;}
 
-.sidebar-toggle{position:absolute;top:90px;width:104px;height:26px;z-index:9;border:.7px solid #918069!important;border-radius:2px;font-size:12px!important;padding:2px 6px!important;background:#f5f3ec!important;}
+.sidebar-toggle{position:absolute;top:90px;width:26px;height:26px;z-index:9;display:grid;place-items:center;color:#563905;border:.7px solid #91806988!important;border-radius:2px;padding:3px!important;background:#f5f3ec!important;transition:background-color .15s,border-color .15s;}
 .sidebar-toggle:hover{background:#e9e3d6!important;border-color:#563905!important;}
 .sidebar-toggle.collapsed{top:90px;width:26px;height:26px;padding:4px!important;display:grid;place-items:center;}
 
