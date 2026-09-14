@@ -36,7 +36,7 @@
             <EvolutionAxisBand v-if="lane.id==='evolution' && lane.rows.length" :row="lane.rows[0]" :width="G.plotWidth" :window="timelineWindow" :x="x" :selected-key="selectedKey" @select="selectRecord" @show-row="showRow" />
             <div v-if="!lane.rows.length" class="lane-empty">{{ filters[lane.id] ? '没有时间未定的记录' : '暂无可按明确类型归入本层的记录' }}</div>
             <div v-for="row in lane.rows" :key="row.key" class="lane-row" :style="{height: `${row.height}px`,'--row-baseline':`${row.baseline}px`}" :class="{ 'row-selected': row.records.some(r=>r.key===selectedKey) }">
-              <div class="row-name"><button @click="showRow(row)" :title="row.label">{{ row.label }}</button></div>
+              <div class="row-name" :class="{'with-personnel':lane.id==='staff'}"><button @click="showRow(row)" :title="row.label"><span v-if="lane.id==='staff'" class="row-personnel"><TimelineGlyph v-for="kind in [...new Set(row.records.map(r=>r.personnel).filter(Boolean))]" :key="kind" :name="kind" :size="18" /></span><span>{{ row.label }}</span></button></div>
               <div class="dated-plot" :style="{height:`${row.height}px`}">
                 <svg class="row-lines" :viewBox="`0 0 ${G.plotWidth} ${row.height}`"><line v-show="lane.id!=='evolution'" class="row-guide" :x2="G.plotWidth" :y1="row.baseline" :y2="row.baseline" />
                   <line v-for="segment in row.segments" :key="segment.key" v-show="lane.id!=='evolution'" class="duration-segment" :x1="x(Math.max(timelineWindow[0],segment.start))" :x2="x(Math.min(timelineWindow[1],segment.end))" :y1="row.intervalBaseline" :y2="row.intervalBaseline" @click="selectRecord(row.records.find(r=>r.key===segment.recordKey))"><title>{{ segment.start }}—{{ segment.end }}年 · {{ segment.basis }}</title></line>
@@ -50,13 +50,13 @@
                     <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle" :class="{'quota-start':row.segments.some(s=>s.recordKey===mark.record.key && s.startKind==='start')}"></span></template>
                     <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':(lane.id==='evolution'?anchorGlyph(mark.record):lane.id==='duty'&&row.marks.length>1?'duty':row.segments.some(s=>s.recordKey===mark.record.key&&s.startKind==='start')?(lane.id==='affiliation'?'legend-affiliation-start':'start'):recordGlyph(mark.record))" :size="23.808" />
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
-                    <span v-if="lane.id==='staff' && mark.record.personnel" class="person-marker" :style="{bottom:`${mark.record.quota!=null?quotaHeight(mark.record.quota)+10.5:17}px`}"><TimelineGlyph :name="mark.record.personnel" :size="18" /></span>
+                    
                   </button>
                   <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey}" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
                   <button v-if="!mark.hideLabel && !(lane.id==='evolution' && mark.pinnedEnd)" class="record-label" :class="{ selected: mark.record.key===selectedKey, 'staff-label': lane.id==='staff', 'observation-label':mark.compactObservation || mark.changeAnnotation, 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty' }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
                 </template>
               </div>
-              <div v-if="visibility.undated" class="undated-cell" :style="{paddingTop:`${Math.max(0,row.baseline+(lane.id==='evolution'?16:-16))}px`}"><span class="undated-guide" :style="{top:`${row.baseline}px`}"></span><button v-for="record in row.undated" :key="record.key" class="undated-record" :style="{width:`${undatedWidth(record,lane.id)}px`}" :class="{selected:record.key===selectedKey}" :title="recordTitle(record)" @click="selectRecord(record)"><span v-if="lane.id==='staff' && record.quota!=null" class="undated-quota"><span class="quota-bar" :style="{height:`${quotaHeight(record.quota)}px`}"></span><span class="quota-circle"></span><span v-if="record.personnel" class="person-marker" :style="{bottom:`${24.5+quotaHeight(record.quota)}px`}"><TimelineGlyph :name="record.personnel" :size="18"/></span><span class="undated-quota-number">{{ record.quota }}</span></span><TimelineGlyph v-else :name="record.personnel || recordGlyph(record)" :size="22" /><span>{{ row.label }}<small v-if="lane.id==='staff' && record.quota==null">{{ record.quotaText || record.personnelText }}</small><small v-else>时间未详</small></span></button></div>
+              <div v-if="visibility.undated" class="undated-cell" :style="{paddingTop:`${Math.max(0,row.baseline+(lane.id==='evolution'?16:-16))}px`}"><span class="undated-guide" :style="{top:`${row.baseline}px`}"></span><button v-for="record in row.undated" :key="record.key" class="undated-record" :style="{width:`${undatedWidth(record,lane.id)}px`}" :class="{selected:record.key===selectedKey}" :title="recordTitle(record)" @click="selectRecord(record)"><span v-if="lane.id==='staff' && record.quota!=null" class="undated-quota"><span class="quota-bar" :style="{height:`${quotaHeight(record.quota)}px`}"></span><span class="quota-circle"></span><span class="undated-quota-number">{{ record.quota }}</span></span><TimelineGlyph v-else :name="recordGlyph(record)" :size="22" /><span>{{ row.label }}<small v-if="lane.id==='staff' && record.quota==null">{{ record.quotaText || record.personnelText }}</small><small v-else>时间未详</small></span></button></div>
             </div>
           </div>
         </section>
@@ -168,8 +168,7 @@ function selectionGroupStyle(mark,lane){
   let top=iconY-12;
   if(lane==='staff' && mark.calloutX==null){
     const bar=mark.record.quota!=null?quotaHeight(mark.record.quota)+4.5:0;
-    top=Math.min(top,iconY-bar-(mark.record.personnel?24:0));
-    if(mark.record.personnel)top=Math.min(top,iconY-35);
+    top=Math.min(top,iconY-bar);
   }
   const left=Math.min(iconX-iconHalf,mark.labelX)-4;
   const right=Math.max(iconX+iconHalf,mark.labelX+mark.width)+4;
@@ -221,7 +220,7 @@ function layoutRow(row,lane){
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>panes.undated-20){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
   const personnel=[...dated,...(visibility.undated?undated:[])].some(r=>r.personnel);
-  const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(lane==='evolution'?35.52:18);
+  const baseline=lane==='staff'?Math.max(22,barHeight+8):(lane==='evolution'?35.52:18);
   marks=[...layoutTimelineAnnotations(marks.filter(mark=>!mark.hideLabel),baseline,lane,G.plotWidth),
     ...marks.filter(mark=>mark.hideLabel).map(mark=>({...mark,y:baseline,labelY:baseline,calloutY:baseline,calloutX:null,showAnchor:true}))].map(mark=>{
     // Lifecycle endpoints stay at their actual year on the row baseline.

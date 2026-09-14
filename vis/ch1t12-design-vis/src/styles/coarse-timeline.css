@@ -177,3 +177,7 @@
 .timeline-header::after{top:72px;}
 
 .dynasty-arrows{position:absolute;left:578.65px;top:21.08px;width:22.4px;height:9px;fill:#351704;pointer-events:none;}
+
+.row-name.with-personnel button{display:flex;align-items:center;justify-content:center;gap:5px;left:8px;right:8px;}
+.row-personnel{display:flex;align-items:center;gap:2px;flex-shrink:0;}
+.row-personnel:empty{display:none;}
