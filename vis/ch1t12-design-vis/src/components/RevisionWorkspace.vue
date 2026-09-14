@@ -40,12 +40,12 @@
       <button type="button" class="text-command" @click="$emit('cancel-connect')">取消连接</button>
     </div>
 
-    <section v-if="hideToolbar && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" aria-label="演变校订区域">
+    <section v-if="hideToolbar && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
       <img class="correction-border" :src="correctionBorder" alt=""/>
       <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
       <div class="compact-context"><span>{{ selection ? `所选：${selectionTitle}` : '请在泳道或待归类列表中选择记录' }}</span><button v-if="selection" @click="advancedEditor=true">更多字段</button></div>
       <template v-if="selection && isEditableSelection">
-        <div v-if="isTimepointSelection" class="compact-fields"><label><span>时间</span><input aria-label="校订时间" v-model="timeForm.time" @input="normalizeTime" /></label><label><span>类型</span><select aria-label="校订事件类型" v-model="timeForm.event_type"><option v-for="item in eventTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
+        <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" /><div v-else-if="isTimepointSelection" class="compact-fields"><label><span>时间</span><input aria-label="校订时间" v-model="timeForm.time" @input="normalizeTime" /></label><label><span>类型</span><select aria-label="校订事件类型" v-model="timeForm.event_type"><option v-for="item in eventTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
         <div v-else class="compact-fields"><label><span>来源</span><select aria-label="校订来源时间点" v-model="relationForm.subject_id"><option v-for="point in compatibleSourceTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option></select></label><label><span>目标</span><select aria-label="校订目标时间点" v-model="relationForm.object_id"><option v-for="point in compatibleTargetTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option></select></label></div>
         <div class="compact-evidence"><template v-if="compactCitation"><div>原文依据　“{{ compactCitation.quotation || '未载引文' }}”</div><div>{{ compactCitation.citation }}</div></template><span v-else>本条尚无可关联引文，请在“更多字段”补充依据。</span></div>
         <input class="compact-reason" aria-label="修改说明" v-model="reason" placeholder="修改说明：填写调整内容及依据…" />
@@ -68,7 +68,7 @@
               <button type="button" class="icon-command" title="清空当前选择" @click="$emit('clear-selection')">×</button>
             </header>
 
-            <template v-if="isTimepointSelection">
+            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" advanced /><template v-else-if="isTimepointSelection">
               <div class="editor-tabs" role="tablist">
                 <button v-for="item in timepointActions" :key="item.value" type="button"
                   :class="{ active: action === item.value }" @click="action = item.value">{{ item.label }}</button>
@@ -251,6 +251,7 @@
 </template>
 
 <script setup>
+import TimelineEventFields from "./TimelineEventFields.vue";
 import correctionBorder from "../assets/latest-timeline/correction-border.svg";
 import { computed, reactive, ref, watch } from "vue";
 import { revisionPost } from "../utils/revision_api";
@@ -311,6 +312,7 @@ const commitSummary = ref("");
 const connectReason = ref("");
 const connectQuotation = ref("");
 const connectEvidence = reactive({ citation: "", quotation: "" });
+const eventForm=reactive({lane:null,event_type:'unclassified',time_type:'unknown',event_time:null,entity_id:null,source_entity_id:null,target_entity_id:null,relation_type:null,staff_type:null,staff_quota:null,review_status:'pending'});
 const timeForm = reactive({
   time: "",
   event: "",
@@ -340,6 +342,7 @@ const isEditableSelection = computed(() => (
 ));
 const targetTable = computed(() => editableTarget.value?.table
   || (props.selection?.kind === "timepoint" ? "Timepoints" : "Relationships"));
+const isTimelineSelection=computed(()=>targetTable.value === "TimelineEvents");
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");
 const originalSelectionId = computed(() => (
@@ -360,6 +363,7 @@ const selectionTitle = computed(() => {
 const editorKicker = computed(() => {
   const editorType = editableTarget.value?.editorType;
   return {
+    timeline_event: "事件字段校订",
     institution_timepoint: "机构时间点校订",
     staff_timepoint: "官职与职级校订",
     duty_timepoint: "职责时间点校订",
@@ -368,8 +372,8 @@ const editorKicker = computed(() => {
     staff_relation: "编制隶属校订",
   }[editorType] || (isTimepointSelection.value ? "时间点校订" : "演变关系校订");
 });
-const evidenceKey = computed(() => `${isTimepointSelection.value ? "T" : "R"}${originalSelectionId.value}`);
-const existingEvidence = computed(() => (props.data?.citations?.[evidenceKey.value] || []).filter((item) => item.id != null));
+const evidenceKey = computed(() => `${isTimelineSelection.value ? "V" : isTimepointSelection.value ? "T" : "R"}${originalSelectionId.value}`);
+const existingEvidence = computed(() => [...new Map([evidenceKey.value,...(isTimelineSelection.value?props.selection?.item?.evidenceKeys || []:[])].flatMap(key=>props.data?.citations?.[key] || []).filter(item=>item.id!=null).map(item=>[item.id,item])).values()]);
 const allEditableTimepoints = computed(() => {
   const points = [];
   const entityMap = new Map((props.data?.entities || []).map((entity) => [entity.id, entity]));
@@ -425,7 +429,9 @@ function resetSelection(selection) {
   evidenceMode.value = "new";
   const item = selection?.item || {};
   const values = item.editableTarget?.values || item;
-  if ((item.editableTarget?.table || (selection?.kind === "timepoint" ? "Timepoints" : "Relationships")) === "Timepoints") {
+  if(item.editableTarget?.table==='TimelineEvents') {
+    for(const key of Object.keys(eventForm))eventForm[key]=values[key] ?? null;
+  } else if ((item.editableTarget?.table || (selection?.kind === "timepoint" ? "Timepoints" : "Relationships")) === "Timepoints") {
     Object.assign(timeForm, {
       time: values.rawTime || values.raw_time || values.time || item.eventTime || "",
       event: values.event || item.displayTitle || "",
@@ -480,7 +486,13 @@ function submitSelection() {
   }
   const id = originalSelectionId.value;
   let operation;
-  if (isTimepointSelection.value) {
+  if (isTimelineSelection.value) {
+    const values={...eventForm,staff_quota:eventForm.staff_quota===''?null:eventForm.staff_quota,event_time:eventForm.time_type==='unknown'?null:eventForm.event_time};
+    const original=editableTarget.value?.values || {};
+    const after=Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==original[key] && !(key==='event_time' && value!=null && original[key]!=null && String(value)===String(original[key]))));
+    if(!Object.keys(after).length){localError.value='字段尚未修改';return;}
+    operation={action:'update',target_table:'TimelineEvents',target_id:id,after};
+  } else if (isTimepointSelection.value) {
     if (action.value === "insert") {
       const selected = props.selection.item || {};
       const prevId = selected.prevId ?? selected.prev_id ?? null;
@@ -512,7 +524,7 @@ function submitSelection() {
   }
   operation.evidence = evidencePayload();
   emit("add-operation", {
-    label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
+    label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimelineSelection.value ? "事件字段" : isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
     reason: reason.value,
     operations: [operation],
   });
@@ -556,6 +568,7 @@ function automaticCount(group) {
 }
 
 const fieldNames = {
+  lane:"泳道",time_type:"时间类型",event_time:"事件时间",review_status:"核验状态",field_overrides:"校订覆盖",entity_id:"主体实体",source_entity_id:"来源实体",target_entity_id:"目标实体",relation_type:"关系类型",
   time: "纪年", event: "事件", event_type: "事件类型", lifecycle_effect: "存废影响",
   attr_category: "属性分类",
   attr_officer_type: "官员类型", attr_grade: "品级", quotation: "逐字引文",
@@ -747,4 +760,11 @@ button { color: inherit; }
 .compact-reason{height:38px;flex:none;min-width:0;width:467px;box-sizing:border-box;padding:0 10px;border:1px solid #56390573;background:transparent;font:400 12px 'TimelineFZ',serif;color:#351704;}
 .compact-footer{height:34px;flex:none;display:flex;gap:10px;align-items:center;}.compact-footer>span{width:251px;min-width:0;font-size:12px;color:#756156;}.compact-footer>span.has-error{color:#a0432e;font-size:10px;}.compact-footer button{width:98px;height:34px;flex:none;background:transparent;border:1px solid #56390573;font:400 13px 'TimelineFZ',serif;color:#351704;cursor:pointer;}.compact-footer .save-compact{background:#563905;color:#fffbf2;}.compact-correction button:hover{background:#91806930;}.compact-footer .save-compact:hover{background:#6f5125;}
 .latest-layout .drawer-empty{font-size:13px;font-weight:400;}.latest-layout .editor-frame-title strong{font-size:18px;}
+.latest-layout .event-correction{gap:6px;}
+.event-correction :deep(.timeline-event-fields){min-height:64px;max-height:none;overflow:visible;flex:none;}
+.event-correction :deep(.timeline-event-fields label){flex-direction:row;align-items:center;gap:6px;}
+.event-correction :deep(.timeline-event-fields label>span){flex:none;}
+.event-correction .compact-evidence{height:32px;line-height:16px;}
+.event-correction .compact-reason{height:30px;}
+.event-correction .compact-footer,.event-correction .compact-footer button{height:30px;}
 </style>

@@ -269,7 +269,7 @@ function applyRelationPatch(data, preview, points) {
 }
 
 function citationKey(row) {
-  return `${row.target_table === "Timepoints" ? "T" : "R"}${row.target_id}`;
+  return `${row.target_table === "TimelineEvents" ? "V" : row.target_table === "Timepoints" ? "T" : "R"}${row.target_id}`;
 }
 
 function applyCitationPatch(data, preview) {
@@ -304,8 +304,13 @@ export function applyRevisionPreview(data, preview) {
   const rawRelations = new Map((data.timelineRelations || [])
     .filter(row => !removedRelations.has(idKey(row.id))).map(row => [idKey(row.id), row]));
   for (const row of relationPatch.upsert || []) rawRelations.set(idKey(row.id), { ...row });
+  const eventPatch = preview.patch.timeline_events;
+  const eventRows = new Map((data.timelineEvents || []).map(row=>[idKey(row.id),row]));
+  for(const id of eventPatch?.delete || [])eventRows.delete(idKey(id));
+  for(const row of eventPatch?.upsert || [])eventRows.set(idKey(row.id), {...row});
   return {
     ...withTimepoints,
+    ...(Array.isArray(data.timelineEvents) || eventPatch?.upsert?.length ? {timelineEvents:[...eventRows.values()]} : {}),
     ...applyRelationPatch(data, preview, points),
     timelineRelations: [...rawRelations.values()],
     citations: applyCitationPatch(data, preview),

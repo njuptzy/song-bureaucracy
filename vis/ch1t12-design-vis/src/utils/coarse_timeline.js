@@ -1,3 +1,4 @@
+import { buildEventTimeline } from './event_timeline.js';
 import { intervalIndex, buildRowIntervals, relationshipStartEvidence } from './timeline_intervals.js';
 /** 四泳道的候选映射。只读结构化字段；不解释 event 自由文本，不改变数据库事实。 */
 export const LANES = [
@@ -76,6 +77,7 @@ export function quotaNumber(value) {
   const n = Number(value); return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 export function recordGlyph(record) {
+  if (record.contract) return ({establish:'start',restore:'start',abolish:'end',rename:'change',reorganize:'change',merge:'merge',incorporate:'merge',split:'split',affiliation_start:'start',affiliation_end:'end',affiliation_change:'change',duty_change:'duty',duty_transfer:'transfer',observed:'record'})[record.contract.event_type] || 'change';
   if (record.kind === 'relation') return record.lane === 'evolution' ? 'change' : 'record';
   return ({ establish: 'start', restore: 'start', abolish: 'end', rename: 'change', reorganize: 'change',
     merge: 'merge', incorporate: 'merge', split: 'split', duty_transfer: 'transfer' })[record.raw.event_type] || 'record';
@@ -88,9 +90,12 @@ export function timelineIndex(data) {
       for (const p of rows.filter(isLivePoint)) points.set(String(p.id), { ...p, entity_id: Number(entityId) });
     }
   }
-  return { entities, points, relations: data.timelineRelations || [] };
+  const eventsByEntity=new Map();
+  for(const event of data.timelineEvents || [])for(const id of new Set([event.entity_id,event.source_entity_id,event.target_entity_id].filter(id=>id!=null))){if(!eventsByEntity.has(String(id)))eventsByEntity.set(String(id),[]);eventsByEntity.get(String(id)).push(event);}
+  return { entities, points, relations: data.timelineRelations || [], relationsById:new Map((data.timelineRelations || []).map(r=>[String(r.id),r])), eventsByEntity };
 }
 export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) {
+  if (Array.isArray(data.timelineEvents)) return buildEventTimeline(data,focusId,index);
   const { entities, points, relations } = index;
   const focus = entities.get(String(focusId));
   if (!focus) return { focus: null, records: [], pending: [], auxiliary: [], lanes: LANES.map(l => ({ ...l, rows: [], records: [] })), totals: { source: 0, mapped: 0, pending: 0, auxiliary: 0 } };
@@ -164,6 +169,7 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
     totals: { source: records.length, mapped: records.filter(r => r.lane).length, pending: pending.length, auxiliary: auxiliary.length } };
 }
 export function selectionForRecord(record) {
+  if(record.contract)return {kind:record.kind,id:record.sourceId,entityId:record.entityId,item:{...record.raw,timeline_event_id:record.id,displayTitle:record.description,evidenceKeys:record.evidenceKeys,editableTarget:{table:'TimelineEvents',id:record.id,editorType:'timeline_event',values:{...record.contract}}}};
   return { kind: record.kind, id: record.id, entityId: record.entityId,
     item: { ...record.raw, displayTitle: record.description, source_timepoint_id: record.raw.subject_id,
       target_timepoint_id: record.raw.object_id, relationType: record.raw.relation_type,

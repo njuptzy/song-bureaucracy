@@ -41,6 +41,7 @@ from institution_categories import (  # noqa: E402
     resolve_source_catalogs,
     resolve_source_order,
 )
+from timeline_contract import decode_event
 from revision_store import RevisionError, RevisionStore  # noqa: E402
 from evidence_review import (  # noqa: E402
     EvidenceReviewError,
@@ -71,7 +72,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20260913-timeline-personnel-definitions-v3"
+PAYLOAD_SCHEMA_VERSION = "20260914-timeline-events-v1"
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -465,7 +466,7 @@ def build_payload(*, include_details: bool = True) -> dict:
             "SELECT id, target_table, target_id, citation, quotation, note, conflict_flag"
             " FROM Citations ORDER BY target_table, target_id, id"
         ):
-            key = ("T" if r["target_table"] == "Timepoints" else "R") + str(r["target_id"])
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(r["target_table"],"E")) + str(r["target_id"])
             citations.setdefault(key, []).append(
                 {
                     "id": r["id"],
@@ -680,6 +681,7 @@ def build_payload(*, include_details: bool = True) -> dict:
         "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
         " FROM Relationships ORDER BY id"
     )]
+    timeline_events = [decode_event(row) for row in entries.execute("SELECT * FROM TimelineEvents WHERE active=1 ORDER BY id")] if entries.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone() else None
     entries.close()
     dictionary.close()
 
@@ -690,6 +692,7 @@ def build_payload(*, include_details: bool = True) -> dict:
         "entities": entities,
         "timepoints": timepoints,
         "timelineRelations": timeline_relations,
+        **({"timelineEvents": timeline_events} if timeline_events is not None else {}),
         "hierarchyEdges": hierarchy_edges,
         "staffEdges": staff_edges,
         "evolutionEdges": evolution_edges,
@@ -779,8 +782,14 @@ def build_entity_details(entity_id: int) -> dict:
         citations = {}
         targets = [("Timepoints", target_id) for target_id in timepoint_ids]
         targets.extend(("Relationships", target_id) for target_id in relation_ids)
-        for target_table, target_id in targets:
-            key = ("T" if target_table == "Timepoints" else "R") + str(target_id)
+        if entries.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone():
+            event_rows = entries.execute("SELECT id,event_evidence_ids FROM TimelineEvents WHERE entity_id=? OR source_entity_id=? OR target_entity_id=?", (entity_id,entity_id,entity_id)).fetchall()
+            targets.extend(('TimelineEvents',r['id']) for r in event_rows)
+            evidence_ids = {i for r in event_rows for i in json.loads(r['event_evidence_ids'])}
+            if evidence_ids:
+                targets.extend((r['target_table'],r['target_id']) for r in entries.execute('SELECT DISTINCT target_table,target_id FROM Citations WHERE id IN ('+','.join('?' for _ in evidence_ids)+')',list(evidence_ids)))
+        for target_table, target_id in set(targets):
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(target_table,"E")) + str(target_id)
             rows = entries.execute(
                 """
                 SELECT id, citation, quotation, note, conflict_flag

@@ -88,7 +88,7 @@ import { requestEvidenceReview, evidenceReviewSections } from '../utils/evidence
 const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
 const emit=defineEmits(['state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer']);
 const initialSelection=props.initialState?.selectedEvolutionItem;
-const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?`${initialSelection.kind==='timepoint'?'T':'R'}${initialSelection.id}`:''),search=ref(''),searchOpen=ref(false),pendingOpen=ref(false),filterMenu=ref(''),recordDetailsOpen=ref(false),originalScroll=ref(null);
+const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_event_id?`V${initialSelection.timeline_event_id}`:initialSelection?`${initialSelection.kind==='timepoint'?'T':'R'}${initialSelection.id}`:''),search=ref(''),searchOpen=ref(false),pendingOpen=ref(false),filterMenu=ref(''),recordDetailsOpen=ref(false),originalScroll=ref(null);
 const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>e.type==='机构')?.id);
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};
@@ -122,7 +122,7 @@ const maxQuota=computed(()=>Math.max(1,...model.value.records.map(r=>r.quota || 
 function quotaHeight(n){return n*Math.min(4,32/maxQuota.value);}
 const legends=computed(()=>Object.fromEntries(model.value.lanes.map(lane=>{
   const items=[...baseLegends[lane.id]];
-  if(lane.rows.some(row=>row.intervals?.length)){const existing=items.find(item=>['existence','legend-affiliation'].includes(item[0]));if(existing){items[items.indexOf(existing)]=[existing[0],'存续待核'];}else items.push(['existence','存续待核']);}
+  if(lane.rows.some(row=>row.intervals?.length)){const intervalLabel=lane.rows.flatMap(row=>row.intervals || []).every(s=>s.review==='confirmed')?'存续':'存续待核';const existing=items.find(item=>['existence','legend-affiliation'].includes(item[0]));if(existing){items[items.indexOf(existing)]=[existing[0],intervalLabel];}else items.push(['existence',intervalLabel]);}
   // A point-only record is not a known continuous tenure. Reuse the design's open circle.
   if(lane.id!=='evolution' && lane.records.some(r=>recordGlyph(r)==='record' && r.quota==null))items.push(['record','见存']);
   return [lane.id,items];
@@ -142,7 +142,7 @@ function selectionGroupStyle(mark,lane){
   top=Math.min(top,mark.labelY)-4;
   return {left:`${left}px`,top:`${top}px`,width:`${right-left}px`,height:`${bottom-top}px`};
 }
-function anchorGlyph(r){return r.lane==='duty'?'duty':r.raw.lifecycle_effect==='activate'?'start':r.raw.lifecycle_effect==='deactivate'?'end':'record';}
+function anchorGlyph(r){if(r.contract)return recordGlyph(r);return r.lane==='duty'?'duty':r.raw.lifecycle_effect==='activate'?'start':r.raw.lifecycle_effect==='deactivate'?'end':'record';}
 function visibleDate(r){return dateInWindow(r.date,timelineWindow.value);}
 function labelFor(r,lane){
   const date=r.date.start===r.date.end?String(r.date.start):`${r.date.start}—${r.date.end}`;
@@ -182,7 +182,7 @@ function layoutRow(row,lane){
   const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(lane==='evolution'?35.52:18);
   marks=layoutTimelineAnnotations(marks,baseline,lane,G.plotWidth);
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline-10+undatedLines*37:0);
-  return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]?[]:(row.intervals || []).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.endKind==='end'?(lane==='affiliation'?'legend-affiliation-end':'end'):s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})).filter((e,i,all)=>all.findIndex(other=>other.end===e.end&&other.glyph===e.glyph)===i && !(e.glyph==='record' && marks.some(m=>m.calloutX!=null && m.record.date.start===e.end))),segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
+  return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]?[]:(row.intervals || []).filter(s=>!s.endRecordKey).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.endKind==='end'?(lane==='affiliation'?'legend-affiliation-end':'end'):s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})).filter((e,i,all)=>all.findIndex(other=>other.end===e.end&&other.glyph===e.glyph)===i && !(e.glyph==='record' && marks.some(m=>m.calloutX!=null && m.record.date.start===e.end))),segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
 }
 function intervalVisible(s){return s.end>timelineWindow.value[0] && s.start<timelineWindow.value[1];}
 const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.id]).map(lane=>{
@@ -193,12 +193,12 @@ const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.
   return {...lane,rows:rows.map(row=>layoutRow(row,lane.id))};
 }));
 const laneHeights=computed(()=>allocateLaneHeights(renderedLanes.value.map(lane=>lane.rows.reduce((sum,row)=>sum+row.height,0)),G.laneHeight));
-const citations=computed(()=>selected.value?props.data.citations?.[selected.value.key] || []:[]);
-const relationSourceEntries=computed(()=>selected.value?.kind==='relation' ? [...new Map((props.data.relationshipSources?.[selected.value.id] || []).flatMap(r=>r.entries || []).map(e=>[e.id,e])).values()] : []);
+const citations=computed(()=>selected.value?[...new Map([...(selected.value.evidenceKeys || [selected.value.key]),`V${selected.value.id}`].flatMap(key=>props.data.citations?.[key] || []).map(c=>[c.id,c])).values()]:[]);
+const relationSourceEntries=computed(()=>selected.value?.kind==='relation' ? [...new Map((props.data.relationshipSources?.[selected.value.sourceId ?? selected.value.id] || []).flatMap(r=>r.entries || []).map(e=>[e.id,e])).values()] : []);
 const sourceTitle=computed(()=>model.value.focus?.title || '');
 const source=computed(()=>props.data.dictionary?.[sourceTitle.value] || {});
 const originalText=computed(()=>[source.value.text || source.value.summary,...[['origin','职源与沿革'],['duty','职掌'],['composition','编制'],['children','下属机构'],['aliases','别称']].map(([k,title])=>source.value[k]?`${title}：${source.value[k]}`:'')].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join('\n\n'));
-function emitState(mode='evolution',overrides={}){emit('state-change',{...props.initialState,viewMode:mode,selectedId:focusId.value,evolutionEntityIds:[focusId.value],selectedRange:[currentYear.value,currentYear.value],timelineWindow:[...timelineWindow.value],timelineVisibility:{...visibility},timelineSelectionActive:selectionActive.value,selectedEvolutionItem:selected.value?{kind:selected.value.kind,id:selected.value.id}:null,...overrides});}
+function emitState(mode='evolution',overrides={}){emit('state-change',{...props.initialState,viewMode:mode,selectedId:focusId.value,evolutionEntityIds:[focusId.value],selectedRange:[currentYear.value,currentYear.value],timelineWindow:[...timelineWindow.value],timelineVisibility:{...visibility},timelineSelectionActive:selectionActive.value,selectedEvolutionItem:selected.value?{kind:selected.value.kind,id:selected.value.sourceId ?? selected.value.id,timeline_event_id:selected.value.contract?selected.value.id:null}:null,...overrides});}
 function chooseEntity(id){focusId.value=id;selectedKey.value='';recordDetailsOpen.value=false;searchOpen.value=false;pendingOpen.value=false;for(const el of Object.values(laneScrolls))el?.scrollTo({top:0});emit('selection-change',null);emit('detail-entity-change',id);emitState();}
 function navigate(mode){const focus=model.value.focus;const keepYear=buildYearSnapshot(props.data,currentYear.value).entityIds.has(focusId.value);emitState(mode,{timelineSelectionActive:keepYear,selectedCategory:focus?.category || props.initialState?.selectedCategory || '中央机构',compositionFocusId:mode==='composition' && focus?.type==='机构'?focus.id:null});}
 function recordTitle(r){return `${r.key} · ${r.date.raw}\n${r.description}\n${r.reason}\n${r.date.basis}${r.personnelEvidence?.source==='dictionary_definition'?`\n官吏性质待核：${r.personnelEvidence.title}词条，第${r.personnelEvidence.page}页，“${r.personnelEvidence.quotation}”`:''}`;}
@@ -209,10 +209,10 @@ function clearYear(){selectionActive.value=false;selectedKey.value='';emit('sele
 function setWindow(range){timelineWindow.value=normalizeWindow(range);emitState();}
 function fitContent(){setWindow(fitWindow(model.value.records.filter(r=>r.lane && visibility[r.lane]).map(r=>r.date)));}
 function toggleLayer(key){if(key!=='undated' && visibility[key] && Object.entries(visibility).filter(([k,v])=>k!=='undated' && v).length===1)return;visibility[key]=!visibility[key];emitState();}
-function restoreCanvasState(state){timelineWindow.value=normalizeWindow(state.timelineWindow);Object.assign(visibility,{evolution:true,affiliation:true,staff:true,duty:true,undated:true},state.timelineVisibility);selectionActive.value=state.timelineSelectionActive!==false;focusId.value=state.selectedId;currentYear.value=state.selectedRange?.[0]||960;selectedKey.value=state.selectedEvolutionItem?`${state.selectedEvolutionItem.kind==='timepoint'?'T':'R'}${state.selectedEvolutionItem.id}`:'';emit('state-change',state);emit('detail-entity-change',focusId.value);}
+function restoreCanvasState(state){timelineWindow.value=normalizeWindow(state.timelineWindow);Object.assign(visibility,{evolution:true,affiliation:true,staff:true,duty:true,undated:true},state.timelineVisibility);selectionActive.value=state.timelineSelectionActive!==false;focusId.value=state.selectedId;currentYear.value=state.selectedRange?.[0]||960;selectedKey.value=state.selectedEvolutionItem?.timeline_event_id?`V${state.selectedEvolutionItem.timeline_event_id}`:state.selectedEvolutionItem?`${state.selectedEvolutionItem.kind==='timepoint'?'T':'R'}${state.selectedEvolutionItem.id}`:'';emit('state-change',state);emit('detail-entity-change',focusId.value);}
 defineExpose({restoreCanvasState});
 function closeOverlays(){searchOpen.value=false;filterMenu.value='';sortMenu.value='';pendingOpen.value=false;}
-function exportAudit(){const content={schema:'song-timeline-coarse/v1',entity:model.value.focus,counts:model.value.totals,intervals:model.value.lanes.flatMap(l=>l.rows.flatMap(row=>row.intervals.map(s=>({...s,lane:l.id,row:row.key})))),records:model.value.records.map(r=>({source_table:r.kind==='timepoint'?'Timepoints':'Relationships',source_id:r.id,lane:r.lane,auxiliary:!!r.auxiliary,review_status:r.review,reason:r.reason,date:r.date,personnel:r.personnel,personnel_evidence:r.personnelEvidence,interval_start_evidence:r.intervalStartEvidence,interval_reason:r.intervalReason,raw:r.raw,citations:props.data.citations?.[r.key] || []}))};const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`${model.value.focus.title}-泳道粗分类.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function exportAudit(){const content={schema:'song-timeline-events/v1',entity:model.value.focus,counts:model.value.totals,intervals:model.value.lanes.flatMap(l=>l.rows.flatMap(row=>row.intervals.map(s=>({...s,lane:l.id,row:row.key})))),records:model.value.records.map(r=>({event:r.contract || null,source_table:r.kind==='timepoint'?'Timepoints':'Relationships',source_id:r.sourceId ?? r.id,lane:r.lane,auxiliary:!!r.auxiliary,review_status:r.review,reason:r.reason,date:r.date,personnel:r.personnel,personnel_evidence:r.personnelEvidence,interval_start_evidence:r.intervalStartEvidence,interval_reason:r.intervalReason,raw:r.raw,citations:props.data.citations?.[r.key] || []}))};const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`${model.value.focus.title}-泳道粗分类.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const aiQuestion=ref('');
 function explainSelected(){aiMessage.value=selected.value?`${selected.value.description}\n${selected.value.reason}\n${selected.value.date.basis}\n当前为待核记录。`:'请先在泳道中选择一条记录。';}
 function proposeEdit(){if(!props.editMode)emit('toggle-edit');}
@@ -220,8 +220,8 @@ function sendQuestion(){aiMessage.value='自由问答尚未接入。当前可使
 const aiMessage=ref(''),reviewBusy=ref(false),reviewResult=ref(null);let reviewController=null;
 const canReview=computed(()=>selected.value?.kind==='timepoint' && citations.value.some(c=>c.id && c.quotation));
 const reviewSections=computed(()=>evidenceReviewSections(reviewResult.value));
-async function reviewEvidence(){if(!canReview.value||reviewBusy.value)return;const record=selected.value,citation=citations.value.find(c=>c.id && c.quotation);reviewController?.abort();const controller=new AbortController();reviewController=controller;reviewBusy.value=true;reviewResult.value=null;try{const result=await requestEvidenceReview(record.id,citation.id,controller.signal);if(selectedKey.value===record.key)reviewResult.value=result;}catch(e){if(e.name!=='AbortError')aiMessage.value=e.message;}finally{if(reviewController===controller)reviewBusy.value=false;}}
-async function copyRecord(){if(!selected.value)return;try{await navigator.clipboard.writeText(JSON.stringify({key:selected.value.key,lane:selected.value.lane,reason:selected.value.reason,raw:selected.value.raw,citations:citations.value},null,2));aiMessage.value='已复制本条记录、粗分类依据和引用。';}catch{aiMessage.value='剪贴板不可用，可使用上方“导出分类表”。';}}
+async function reviewEvidence(){if(!canReview.value||reviewBusy.value)return;const record=selected.value,citation=citations.value.find(c=>c.id && c.quotation);reviewController?.abort();const controller=new AbortController();reviewController=controller;reviewBusy.value=true;reviewResult.value=null;try{const result=await requestEvidenceReview(record.sourceId ?? record.id,citation.id,controller.signal);if(selectedKey.value===record.key)reviewResult.value=result;}catch(e){if(e.name!=='AbortError')aiMessage.value=e.message;}finally{if(reviewController===controller)reviewBusy.value=false;}}
+async function copyRecord(){if(!selected.value)return;try{await navigator.clipboard.writeText(JSON.stringify({key:selected.value.key,lane:selected.value.lane,reason:selected.value.reason,event:selected.value.contract || null,raw:selected.value.raw,citations:citations.value},null,2));aiMessage.value='已复制本条记录、粗分类依据和引用。';}catch{aiMessage.value='剪贴板不可用，可使用上方“导出分类表”。';}}
 watch(selectedKey,()=>{reviewController?.abort();reviewBusy.value=false;reviewResult.value=null;aiMessage.value='';});
 const fontReady=ref(false);
 let measureContext=null;

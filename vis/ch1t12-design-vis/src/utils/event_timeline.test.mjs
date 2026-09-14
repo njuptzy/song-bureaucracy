@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {eventDate,pairEventIntervals,buildEventTimeline} from './event_timeline.js';
+import {buildCoarseTimeline,timelineIndex,recordGlyph,selectionForRecord} from './coarse_timeline.js';
+import {applyRevisionPreview} from './revision_patch.js';
+const event=(id,type,time,extra={})=>({id,entity_id:1,source_entity_id:1,target_entity_id:2,relation_type:'上下级机构',lane:'affiliation',event_type:type,time_type:'exact',event_time:time,source_record_ids:[],event_evidence_ids:[],review_status:'pending',...extra});
+const record=e=>({id:e.id,key:`V${e.id}`,contract:e,date:eventDate(e),evidenceKeys:[],review:e.review_status});
+const pair=events=>pairEventIntervals(events.map(record));
+test('event time types cannot turn unknown or ranges into exact starts',()=>{
+ assert.equal(eventDate({time_type:'unknown',event_time:1000}).start,null);
+ assert.deepEqual([eventDate({time_type:'range',event_time:'1000—1005'}).start,eventDate({time_type:'range',event_time:'1000—1005'}).end],[1000,1005]);
+ assert.equal(eventDate({time_type:'range',event_time:'1005—1000'}).start,null);
+});
+test('independent relationship endpoints pair and retain event IDs',()=>{
+ const [s]=pair([event(1,'affiliation_start',1000),event(2,'observed',1020),event(3,'affiliation_end',1050)]);
+ assert.deepEqual([s.start,s.end,s.start_event_id,s.end_event_id],[1000,1050,1,3]);
+});
+test('no pairing across parents, relation types, uncertain or conflicting boundaries',()=>{
+ const opening=event(1,'affiliation_start',1000);
+ for(const end of [event(2,'affiliation_end',1050,{source_entity_id:3}),event(2,'affiliation_end',1050,{relation_type:'编制隶属'}),event(2,'affiliation_end',null,{time_type:'unknown'}),event(2,'affiliation_end','1040—1050',{time_type:'range'}),event(2,'affiliation_end',1000)]) assert.equal(pair([opening,end]).length,0);
+ assert.equal(pair([opening,event(2,'affiliation_start',1010),event(3,'affiliation_end',1050)]).length,0);
+ assert.equal(pair([event(1,'observed',1000),event(3,'affiliation_end',1050)]).length,0);
+ assert.equal(pair([event(1,'affiliation_change',1000),event(3,'affiliation_end',1050)]).length,0);
+});
+test('restoration starts a separate segment; rename does not truncate',()=>{
+ const own=(id,type,y)=>event(id,type,y,{relation_type:null,source_entity_id:null,target_entity_id:null,lane:'evolution'});
+ assert.deepEqual(pair([own(1,'establish',1000),own(2,'rename',1010),own(3,'abolish',1020),own(4,'restore',1030),own(5,'abolish',1050)]).map(s=>[s.start,s.end]),[[1000,1020],[1030,1050]]);
+});
+const data={entities:[{id:1,title:'甲',type:'机构'},{id:2,title:'乙',type:'机构'},{id:3,title:'丙',type:'官职'}],timelineEvents:[event(1,'affiliation_start',1000),event(2,'affiliation_end',1050),event(3,'unclassified',null,{lane:null,time_type:'unknown'})]};
+test('canonical fields are authoritative over source metadata, with editable targets',()=>{
+ const model=buildCoarseTimeline(data,1);
+ assert.equal(model.pending.length,1);assert.equal(model.lanes[1].rows[0].intervals.length,1);
+ assert.equal(recordGlyph(model.records[0]),'start');assert.equal(recordGlyph(model.records[1]),'end');
+ assert.equal(selectionForRecord(model.records[0]).item.editableTarget.table,'TimelineEvents');
+ assert.equal(buildEventTimeline(data,2,timelineIndex(data)).lanes[1].rows[0].intervals.length,1);
+});
+test('revision preview changes lane, date, glyph and intervals immediately',()=>{
+ const updated=applyRevisionPreview(data,{patch:{timeline_events:{upsert:[{...data.timelineEvents[1],event_time:1060}],delete:[]}}});
+ assert.equal(buildCoarseTimeline(updated,1).lanes[1].rows[0].intervals[0].end,1060);
+ const changed=applyRevisionPreview(data,{patch:{timeline_events:{upsert:[{...data.timelineEvents[1],event_type:'observed',lane:'staff',staff_quota:2,staff_type:'clerk'}],delete:[]}}});
+ const model=buildCoarseTimeline(changed,1);
+ assert.equal(model.lanes[1].rows[0].intervals.length,0);
+ assert.equal(model.lanes[2].records[0].personnel,'clerk');assert.equal(model.lanes[2].records[0].quota,2);
+});
+test('duplicate relationship openings with shared timepoint evidence pair once',()=>{
+ const a=record(event(1,'affiliation_start',1051)),b=record(event(2,'affiliation_start',1051)),end=record(event(3,'affiliation_end',1058));
+ a.evidenceKeys=['R1','T10'];b.evidenceKeys=['R2','T10'];
+ const result=pairEventIntervals([a,b,end]);
+ assert.equal(result.length,1);assert.deepEqual(result[0].evidenceKeys,['R1','T10','R2']);
+});

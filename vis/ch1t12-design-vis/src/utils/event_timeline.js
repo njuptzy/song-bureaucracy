@@ -1,0 +1,85 @@
+/** Canonical events drive all four lanes. No source-text or lifecycle guessing. */
+export const CONTRACT_EVENT_LABELS = {establish:'设置',restore:'复置',abolish:'结束',rename:'改名',reorganize:'改制',merge:'合入',incorporate:'并入',split:'分出',affiliation_start:'隶属开始',affiliation_end:'隶属结束',affiliation_change:'隶属变化',staffing_change:'员额变化',duty_change:'职责变化',duty_transfer:'职责转移',observed:'见存',unclassified:'待归类'};
+export const CONTRACT_LANES = [{id:'evolution',title:'机构演变'},{id:'affiliation',title:'隶属关系'},{id:'staff',title:'官吏编制'},{id:'duty',title:'职责变化'}];
+const array = v => typeof v === 'string' ? JSON.parse(v) : v || [];
+export function eventDate(event) {
+  const value=String(event.event_time ?? '');
+  if(event.time_type==='exact' && /^-?\d{1,4}$/.test(value))return {start:Number(value),end:Number(value),raw:event.raw_time || value,timeType:'exact',basis:'事件时间字段'};
+  const match=value.match(/^(-?\d{1,4})—(-?\d{1,4})$/);
+  if(event.time_type==='range' && match && Number(match[1])<Number(match[2]))return {start:Number(match[1]),end:Number(match[2]),raw:event.raw_time || value,timeType:'range',basis:'事件发生时间范围'};
+  return {start:null,end:null,raw:event.raw_time || '时间未定',timeType:'unknown',basis:'事件时间未定或字段不匹配'};
+}
+export function boundaryRole(event) {
+  const type=event.event_type;
+  if(event.relation_type)return type==='affiliation_start'?'start':type==='affiliation_end'?'end':null;
+  return ['establish','restore'].includes(type)?'start':type==='abolish'?'end':null;
+}
+export function eventScope(event) {
+  return event.relation_type ? `${event.lane}:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}` : `${event.lane}:entity:${event.entity_id}`;
+}
+export function pairEventIntervals(records) {
+  const scopes=new Map(), intervals=[];
+  for(const r of records) {
+    if(!boundaryRole(r.contract))continue;
+    const key=eventScope(r.contract);
+    if(!scopes.has(key))scopes.set(key,[]);
+    scopes.get(key).push(r);
+  }
+  for(const rows of scopes.values()) {
+    // An unlocated boundary cannot safely be placed before or after a segment.
+    if(rows.some(r=>r.contract.time_type!=='exact'||r.date.start==null)){for(const r of rows)r.intervalReason='存在未定或时间段形式的起止事件，无法确定配对';continue;}
+    const unique=[];
+    for(const r of rows){
+      const same=unique.find(other=>other.date.start===r.date.start && boundaryRole(other.contract)===boundaryRole(r.contract) && r.contract.relation_type && other.evidenceKeys.some(key=>key.startsWith('T') && r.evidenceKeys.includes(key)));
+      if(same){same.evidenceKeys=[...new Set([...same.evidenceKeys,...r.evidenceKeys])];continue;}
+      unique.push({...r,evidenceKeys:[...r.evidenceKeys]});
+    }
+    const ordered=[...unique].sort((a,b)=>a.date.start-b.date.start||a.id-b.id);
+    let opening=null,ambiguous=false;
+    for(let i=0;i<ordered.length;i++) {
+      const r=ordered[i], role=boundaryRole(r.contract);
+      if(ordered.some(other=>other!==r&&other.date.start===r.date.start)) {opening=null;ambiguous=true;continue;}
+      if(role==='start') {
+        if(opening) {opening.intervalReason=r.intervalReason='同一对象连续出现开始事件，配对待核';opening=null;ambiguous=true;} else if(!ambiguous)opening=r;
+      } else {
+        if(opening && !ambiguous && r.date.start>opening.date.start)intervals.push({key:`${opening.key}:${r.key}`,start:opening.date.start,end:r.date.start,recordKey:opening.key,endRecordKey:r.key,start_event_id:opening.id,end_event_id:r.id,startKind:'start',endKind:'end',evidenceKeys:[...new Set([...opening.evidenceKeys,...r.evidenceKeys])],basis:'同一对象或关系的独立开始、结束事件配对',review:opening.review==='confirmed'&&r.review==='confirmed'?'confirmed':'pending'});
+        opening=null;ambiguous=false;
+      }
+    }
+  }
+  return intervals;
+}
+export function buildEventTimeline(data, focusId, index) {
+  const focus=index.entities.get(String(focusId));
+  if(!focus)return {focus:null,records:[],pending:[],auxiliary:[],lanes:CONTRACT_LANES.map(l=>({...l,rows:[],records:[]})),totals:{source:0,mapped:0,pending:0,auxiliary:0}};
+  const records=[];
+  const relations=index.relationsById || new Map(index.relations.map(r=>[String(r.id),r]));
+  for(const event of index.eventsByEntity?.get(String(focusId)) || data.timelineEvents || []) {
+    if(event.active===0 || ![event.entity_id,event.source_entity_id,event.target_entity_id].includes(focus.id))continue;
+    const sources=array(event.source_record_ids), relationRef=sources.find(s=>s.table==='Relationships'),pointRef=sources.find(s=>s.table==='Timepoints');
+    const isRelation=!!event.relation_type;
+    const source=index.entities.get(String(event.source_entity_id)),target=index.entities.get(String(event.target_entity_id));
+    const counterpart=isRelation?(source?.id===focus.id?target:source):index.entities.get(String(event.entity_id));
+    const sourceRaw=relationRef?relations.get(String(relationRef.id)):index.points.get(String(pointRef?.id));
+    const date=eventDate(event), evidenceKeys=sources.map(s=>`${s.table==='Timepoints'?'T':'R'}${s.id}`);
+    const auxiliary=event.relation_type==='统称与实例'||(date.end!=null&&date.end<960);
+    const entity=index.entities.get(String(event.entity_id));
+    const rowKey=isRelation?`relation:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}`:`entity:${event.entity_id}`;
+    records.push({key:`V${event.id}`,id:event.id,kind:isRelation?'relation':'timepoint',contract:event,entityId:focus.id,
+      counterpartId:counterpart?.id,source,target,sourcePoint:index.points.get(String(sourceRaw?.subject_id)),targetPoint:index.points.get(String(sourceRaw?.object_id)),
+      sourceId:relationRef?.id || pointRef?.id,evidenceKeys,raw:{...sourceRaw,event_type:event.event_type,lifecycle_effect:boundaryRole(event)==='start'?'activate':boundaryRole(event)==='end'?'deactivate':'preserve',relation_type:event.relation_type},
+      lane:auxiliary?null:event.lane,auxiliary,reason:event.mapping_reason || '使用已保存事件字段',date,review:event.review_status,rowKey,rowLabel:counterpart?.title || entity?.title || '对象未载',
+      label:CONTRACT_EVENT_LABELS[event.event_type] || '待归类',description:event.description || '',
+      quota:event.staff_quota,quotaText:event.staff_quota==null?'员额未载':`${event.staff_quota}人`,
+      personnel:event.staff_type==='unknown'?null:event.staff_type,personnelText:{assignment:'差遣官',functional:'职事官',rank:'阶官',clerk:'吏',unknown:'性质未明'}[event.staff_type] || '',
+      disputed:evidenceKeys.some(key=>(data.citations?.[key]||[]).some(c=>!!c.conflict_flag)),
+    });
+  }
+  const pending=records.filter(r=>!r.lane&&!r.auxiliary),auxiliary=records.filter(r=>r.auxiliary);
+  const lanes=CONTRACT_LANES.map(l=>{
+    const assigned=records.filter(r=>r.lane===l.id),rows=new Map();
+    for(const r of assigned){const key=l.id==='evolution'?`entity:${focus.id}`:r.rowKey;if(!rows.has(key))rows.set(key,{key,label:l.id==='evolution'?focus.title:r.rowLabel,entityId:r.counterpartId||focus.id,records:[]});rows.get(key).records.push(r);}
+    return {...l,records:assigned,rows:[...rows.values()].map(row=>({...row,intervals:pairEventIntervals(row.records)}))};
+  });
+  return {focus,records,pending,auxiliary,lanes,totals:{source:records.length,mapped:records.filter(r=>r.lane).length,pending:pending.length,auxiliary:auxiliary.length}};
+}
