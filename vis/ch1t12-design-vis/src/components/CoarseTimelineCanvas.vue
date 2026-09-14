@@ -46,7 +46,7 @@
                     <span v-if="lane.id==='staff' && mark.record.personnel" class="person-marker" :style="{bottom:`${mark.record.quota!=null?quotaHeight(mark.record.quota)+10.5:17}px`}"><TimelineGlyph :name="mark.record.personnel" :size="18" /></span>
                   </button>
                   <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey}" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
-                  <button v-if="!mark.hideLabel" class="record-label" :class="{ selected: mark.record.key===selectedKey, 'staff-label': lane.id==='staff', 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty' }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
+                  <button v-if="!mark.hideLabel" class="record-label" :class="{ selected: mark.record.key===selectedKey, 'staff-label': lane.id==='staff', 'observation-label':mark.compactObservation, 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty' }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
                 </template>
               </div>
               <div v-if="visibility.undated" class="undated-cell" :style="{paddingTop:`${Math.max(0,row.baseline-16)}px`}"><span class="undated-guide" :style="{top:`${row.baseline}px`}"></span><button v-for="record in row.undated" :key="record.key" class="undated-record" :style="{width:`${undatedWidth(record,lane.id)}px`}" :class="{selected:record.key===selectedKey}" :title="recordTitle(record)" @click="selectRecord(record)"><span v-if="lane.id==='staff' && record.quota!=null" class="undated-quota"><span class="quota-bar" :style="{height:`${quotaHeight(record.quota)}px`}"></span><span class="quota-circle"></span><span v-if="record.personnel" class="person-marker" :style="{bottom:`${24.5+quotaHeight(record.quota)}px`}"><TimelineGlyph :name="record.personnel" :size="18"/></span><span class="undated-quota-number">{{ record.quota }}</span></span><TimelineGlyph v-else :name="record.personnel || recordGlyph(record)" :size="22" /><span>{{ row.label }}<small v-if="lane.id==='staff' && record.quota==null">{{ record.quotaText || record.personnelText }}</small><small v-else>时间未详</small></span></button></div>
@@ -174,12 +174,13 @@ function layoutRow(row,lane){
     const labelWidth=lane==='staff' && record.kind==='relation'
       ? Math.max(measureLabel(String(record.quota ?? record.quotaText ?? ''),11),measureLabel(label,8.5))
       : measureLabel(label);
-    const width=Math.min(350,Math.max(lane==='staff'?38:50,labelWidth+10));
+    const compactObservation=recordGlyph(record)==='record' && record.quota==null && !record.personnel;
+    const width=compactObservation?Math.min(350,labelWidth+2):Math.min(350,Math.max(lane==='staff'?38:50,labelWidth+10));
     const beside=['evolution','duty'].includes(lane);
     const besideX=px+(recordGlyph(record)==='transfer'?35:19);
     const labelX=beside?(besideX+width>G.plotWidth?Math.max(0,px-width-12):besideX):Math.min(G.plotWidth-width,Math.max(0,px-width/2));
     let level=levels.findIndex(end=>Math.min(px-12,labelX)>end+6);if(level<0)level=levels.length;levels[level]=Math.max(px+12,labelX+width);
-    return {record,x:px,label,labelX,width,level,beside,compactObservation:recordGlyph(record)==='record' && record.quota==null && !record.personnel};
+    return {record,x:px,label,labelX,width,level,beside,compactObservation};
   });
   let undatedLines=0,used=0;
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>234){undatedLines++;used=width;}else used+=width+5;}

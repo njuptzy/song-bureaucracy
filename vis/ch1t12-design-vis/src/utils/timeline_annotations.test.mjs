@@ -26,6 +26,6 @@ test('duplicate observations keep separate compact icon-label pairs',()=>{
  assert.equal(result.length,3);
  assert.deepEqual(result.map(m=>m.x),[100,100,160]);
  assert.equal(result.filter(m=>m.showAnchor).length,2);
- for(const mark of result){assert.equal(mark.calloutX,mark.x);assert.equal(mark.calloutY,mark.labelY+6);assert.equal(mark.labelX,mark.calloutX+19);}
+ for(const mark of result){assert.equal(mark.calloutX,mark.x);assert.equal(mark.calloutY,mark.labelY+6);assert.equal(mark.labelX,mark.calloutX+10);}
  assert.notEqual(result[0].calloutY,result[1].calloutY);
 });
