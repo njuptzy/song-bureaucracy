@@ -42,3 +42,20 @@ test('baseline labels use only vertical leaders, with gaps through earlier text'
  assert.deepEqual(paths,['M 100 25 V 35','M 102 25 V 35 M 102 63 V 67']);
  assert.ok(paths.every(p=>!/[HQC]/.test(p)));
 });
+
+test('dense staffing change labels do not intersect other vertical leaders',()=>{
+ const marks=[100,110,120,130,140,145].map(x=>({x,width:200,changeAnnotation:true}));
+ const laid=layoutTimelineAnnotations(marks,18,'staff',900);
+ assert.equal(laid.length,marks.length);
+ assert.deepEqual(laid.map(m=>m.x).sort((a,b)=>a-b),marks.map(m=>m.x));
+ for(const m of laid){
+   assert.equal(m.calloutX,m.x);
+   for(const other of laid){
+     if(other===m)continue;
+     const crosses=other.labelY<m.calloutY-7 && other.labelY+12>18 && m.x>=other.labelX && m.x<=other.labelX+other.width;
+     assert.equal(crosses,false);
+   }
+ }
+ const paths=annotationLeaderPaths(laid,18,'staff');
+ assert.ok(paths.every(p=>(p.match(/M /g)||[]).length===1));
+});

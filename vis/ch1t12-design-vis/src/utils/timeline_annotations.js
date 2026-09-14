@@ -4,17 +4,23 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
   const levels=[];
   const seen=new Set();
   const result=[];
-  for(const mark of marks){
-    const event=['evolution','duty'].includes(lane) || mark.compactObservation;
+  // Later dates above earlier dates keep long right-hand labels out of the
+  // vertical leaders of the remaining changes. Records and time coordinates stay intact.
+  const ordered=marks.every(mark=>mark.changeAnnotation)?[...marks].sort((a,b)=>b.x-a.x):marks;
+  for(const mark of ordered){
+    const event=['evolution','duty'].includes(lane) || mark.compactObservation || mark.changeAnnotation;
     const width=mark.width;
-    const gap=mark.compactObservation?10:19;
+    const gap=mark.compactObservation?10:mark.changeAnnotation?12:19;
     const half=mark.compactObservation?6:12;
     const labelX=event?(mark.x+gap+width<=plotWidth?mark.x+gap:Math.max(0,mark.x-width-gap)):Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
     const left=event?Math.min(mark.x-half,labelX):labelX;
-    let level=levels.findIndex(end=>left>end+(mark.compactObservation?4:8));
+    const right=event?Math.max(mark.x+half,labelX+width):labelX+width;
+    const padding=mark.compactObservation?4:8;
+    let level=levels.findIndex(spans=>spans.every(([a,b])=>left>b+padding || right<a-padding));
     if(level<0)level=levels.length;
-    levels[level]=event?Math.max(mark.x+half,labelX+width):labelX+width;
-    const labelY=baseline+(compactRow?10:18)+level*(lane==='staff'?32:compactRow?18:26);
+    if(!levels[level])levels[level]=[];
+    levels[level].push([left,right]);
+    const labelY=baseline+(compactRow?10:18)+level*(lane==='staff'&&!mark.changeAnnotation?32:compactRow?18:26);
     result.push({...mark,y:baseline,labelX:lane==='duty' && marks.length===1?Math.min(plotWidth-width,mark.x+35):labelX,labelY:lane==='duty' && marks.length===1?baseline-6:labelY,level,showAnchor:!seen.has(mark.x),calloutX:event && !(lane==='duty'&&marks.length===1)?mark.x:null,calloutY:labelY+6});
     seen.add(mark.x);
   }
@@ -29,7 +35,7 @@ export function annotationLeaderPaths(marks,baseline,lane){
     const cx=m.calloutX??m.x,cy=m.calloutX==null?m.y:m.calloutY;
     const edge=glyphEdge(m);
     boxes.push({x1:cx-edge,x2:cx+edge,y1:cy-edge,y2:cy+edge});
-    if(!m.hideLabel)boxes.push({x1:m.labelX-1,x2:m.labelX+m.width+1,y1:m.labelY-1,y2:m.labelY+(lane==='staff'?26:12)+1});
+    if(!m.hideLabel)boxes.push({x1:m.labelX-1,x2:m.labelX+m.width+1,y1:m.labelY-1,y2:m.labelY+(lane==='staff'&&!m.changeAnnotation?26:12)+1});
   }
   function clipped(x1,y1,x2,y2){
     const vertical=x1===x2,a=vertical?y1:x1,b=vertical?y2:x2;
