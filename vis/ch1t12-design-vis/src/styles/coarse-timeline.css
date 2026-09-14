@@ -170,6 +170,8 @@
 /* Same header time position and typography as the hierarchy artboard. */
 .header-year{position:absolute;inset:0;width:1721.7px;height:64px;pointer-events:none;overflow:visible;}
 .header-year text{font-family:'TimelineFZ',serif;font-size:32px;fill:#563905;}
-.timeline-header .view-controls{position:absolute;right:0;top:54px;height:24px;gap:10px;}
-.timeline-header .revision-controls{height:24px;}
-.timeline-header::after{top:80px;}
+.timeline-header .view-controls{position:absolute;right:0;top:13px;height:34px;gap:8px;font-size:16px;}
+.timeline-header .view-controls>button{width:90px;height:30px;line-height:28px;}
+.timeline-header .view-controls>.undo-control{width:28px;}
+.timeline-header .revision-controls{width:270px;height:32px;grid-template-columns:100px 85px 85px;font-size:14px;}
+.timeline-header::after{top:72px;}
