@@ -143,13 +143,20 @@ export async function requestCachedEvidenceReview(timepointId, citationRowId, si
 
 // 沿用原详情页的出处、引文、校勘说明联合去重规则。
 export function uniqueEvidenceCitations(citations = []) {
-  const seen = new Set();
-  return citations.filter(item => {
+  const positions = new Map();
+  const rows = [];
+  for (const item of citations) {
     const identity = [item.citation, item.quotation, item.note].filter(Boolean).join(":") || item.id;
-    if (seen.has(identity)) return false;
-    seen.add(identity);
-    return true;
-  });
+    if (!positions.has(identity)) {
+      positions.set(identity, rows.length);
+      rows.push(item);
+    } else {
+      const position = positions.get(identity);
+      // 相同引文优先保留真实时间点引用，以保持核验接口的目标与引用配对。
+      if (!rows[position].reviewTimepointId && item.reviewTimepointId) rows[position] = item;
+    }
+  }
+  return rows;
 }
 export function evidenceReviewButtonLabel(state) {
   if (state?.status === "loading") return "核验中…";

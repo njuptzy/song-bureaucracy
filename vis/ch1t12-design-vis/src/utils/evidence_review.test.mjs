@@ -146,3 +146,14 @@ test("共享核验按钮沿用旧版状态文案", () => {
   assert.equal(evidenceReviewButtonLabel({status:"error"}),"重试");
   assert.equal(evidenceReviewButtonLabel({verdict:"supported"}),"已核验");
 });
+
+test("关系引文先出现时去重仍保留时间点核验配对", () => {
+  const rows = uniqueEvidenceCitations([
+    {id:1842,citation:"三司",quotation:"十月改名",reviewTimepointId:null},
+    {id:1816,citation:"三司",quotation:"十月改名",reviewTimepointId:791},
+    {id:1840,citation:"三司",quotation:"十月改名",reviewTimepointId:806},
+  ]);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].id,1816);
+  assert.equal(rows[0].reviewTimepointId,791);
+});
