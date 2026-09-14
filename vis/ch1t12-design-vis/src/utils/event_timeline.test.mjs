@@ -18,7 +18,7 @@ test('independent relationship endpoints pair and retain event IDs',()=>{
 test('no pairing across parents, relation types, uncertain or conflicting boundaries',()=>{
  const opening=event(1,'affiliation_start',1000);
  for(const end of [event(2,'affiliation_end',1050,{source_entity_id:3}),event(2,'affiliation_end',1050,{relation_type:'编制隶属'}),event(2,'affiliation_end',null,{time_type:'unknown'}),event(2,'affiliation_end','1040—1050',{time_type:'range'}),event(2,'affiliation_end',1000)]) assert.equal(pair([opening,end]).length,0);
- assert.equal(pair([opening,event(2,'affiliation_start',1010),event(3,'affiliation_end',1050)]).length,0);
+ assert.deepEqual(pair([opening,event(2,'affiliation_start',1010),event(3,'affiliation_end',1050)]).map(s=>[s.start,s.end]),[[1010,1050]]);
  assert.equal(pair([event(1,'observed',1000),event(3,'affiliation_end',1050)]).length,0);
  assert.equal(pair([event(1,'affiliation_change',1000),event(3,'affiliation_end',1050)]).length,0);
 });

@@ -116,7 +116,7 @@ def migrate(connection):
     for point in points.values():
         if point.get('event_type') not in LIFECYCLE or not point.get('quotation'): continue
         matches = dated_evidence[(point.get('event_type'),times[point['id']],point['quotation'].strip())]
-        lower = [p for p in matches if p['entity_id'] in children[point['entity_id']]]
+        lower = [p for p in matches if p['entity_id'] in children[point['entity_id']] and (point.get('event_type') in {'establish','restore','abolish'} or p.get('lifecycle_effect') == point.get('lifecycle_effect'))]
         if lower: contextual[point['id']] = lower
 
     generated = []
@@ -135,6 +135,17 @@ def migrate(connection):
         # Entity-level affiliation_change has no identified relationship: leave pending.
         add(f'T{i}',p['entity_id'],lane,typ,times[i],[('Timepoints',i)],p.get('event') or '',p.get('time') or '',
             ('同时间同类型同引文同时挂在下级实体，事件作用对象待核；不作为上级自身存废' if i in contextual else '沿用已有结构化类型，待核；不根据事件文字补分类'),personnel=staff_type(p.get('attr_officer_type')) if office else None)
+    # A compound fact may transfer duties AND end the institution. Preserve
+    # both effects as independent, editable events using the existing attribute.
+    # record remains unclassified; rename never ends the same object.
+    for i,p in points.items():
+        if i in contextual or p.get('event_type') not in {'merge','split','incorporate','reorganize','duty_transfer','duty_change'}: continue
+        effect = p.get('lifecycle_effect')
+        if effect not in {'activate','deactivate'}: continue
+        add(f'E:T{i}:{effect}',p['entity_id'],'staff' if entities[p['entity_id']]['type']=='官职' else 'evolution',
+            'establish' if effect=='activate' else 'abolish',times[i],[('Timepoints',i)],
+            p.get('event') or '',p.get('time') or '',
+            '复合事件的已有生命周期属性：'+effect+'；独立保存起止作用，待核')
     for r in relations:
         a,b = points.get(r['subject_id']),points.get(r['object_id'])
         if not a or not b: continue
@@ -164,25 +175,28 @@ def migrate(connection):
     # This is a separate relationship effect with its own evidence, never a
     # fabricated date or a persisted interval. Unknown lifecycle boundaries block it.
     by_entity = defaultdict(list)
-    for point in points.values(): by_entity[point['entity_id']].append(point)
+    for event in generated:
+        if not event['relation_type'] and event['lane'] and event['event_type'] in {'establish','restore','abolish'}:
+            by_entity[event['entity_id']].append(event)
     endings = {}
     for opening in list(generated):
         if opening['event_type'] != 'affiliation_start' or opening['time_type'] != 'exact': continue
-        endpoint_points = [p for eid in (opening['source_entity_id'],opening['target_entity_id']) for p in by_entity[eid] if p['id'] not in contextual]
-        if any(p.get('event_type') in {'establish','restore','abolish'} and times[p['id']][0]!='exact' for p in endpoint_points): continue
-        stops = [p for p in endpoint_points if p.get('event_type')=='abolish' and times[p['id']][0]=='exact' and int(times[p['id']][1])>int(opening['event_time'])]
+        endpoint_points = [p for eid in (opening['source_entity_id'],opening['target_entity_id']) for p in by_entity[eid]]
+        if any(p['time_type']!='exact' for p in endpoint_points): continue
+        stops = [p for p in endpoint_points if p['event_type']=='abolish' and p['time_type']=='exact' and int(p['event_time'])>int(opening['event_time'])]
         if not stops: continue
-        stop = min(stops,key=lambda p:int(times[p['id']][1]))
-        key = f"X:{opening['relation_type']}:{opening['source_entity_id']}:{opening['target_entity_id']}:T{stop['id']}:end"
-        sources = [(r['table'],r['id']) for r in opening['source_record_ids']] + [('Timepoints',stop['id'])]
+        stop = min(stops,key=lambda p:int(p['event_time']))
+        stop_id = stop['source_record_ids'][0]['id']
+        key = f"X:{opening['relation_type']}:{opening['source_entity_id']}:{opening['target_entity_id']}:T{stop_id}:end"
+        sources = [(r['table'],r['id']) for r in opening['source_record_ids']] + [('Timepoints',stop_id)]
         if key in endings:
             existing=endings[key]
             all_sources={(r['table'],r['id']) for r in existing['source_record_ids']} | set(sources)
             existing['source_record_ids']=[{'table':t,'id':i} for t,i in sorted(all_sources)]
             existing['event_evidence_ids']=sorted({c for ref in all_sources for c in evidence[ref]})
             continue
-        add(key,opening['entity_id'],opening['lane'],'affiliation_end',times[stop['id']],sources,
-            stop.get('event') or '',stop.get('time') or '',
+        add(key,opening['entity_id'],opening['lane'],'affiliation_end',(stop['time_type'],stop['event_time']),sources,
+            stop['description'],stop['raw_time'],
             '将关系一端明确结束事件关联到本条隶属；结束依据来自该实体时间点，待核',
             opening['source_entity_id'],opening['target_entity_id'],opening['relation_type'],opening['staff_type'])
         endings[key]=generated[-1]

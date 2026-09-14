@@ -66,6 +66,25 @@ class TimelineContractTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT lane FROM TimelineEvents WHERE source_key='T20'").fetchone()[0],'evolution')
             self.assertEqual(c.execute("SELECT event_type FROM TimelineEvents WHERE source_key='R100'").fetchone()[0],'affiliation_start')
 
+    def test_compound_effects_preserve_distinct_participants(self):
+        with sqlite3.connect(self.path) as c:
+            if 'lifecycle_effect' not in [r[1] for r in c.execute('pragma table_info(Timepoints)')]:
+                c.execute('ALTER TABLE Timepoints ADD COLUMN lifecycle_effect TEXT')
+            c.execute("UPDATE Relationships SET relation_type='上下级机构' WHERE id=100")
+            c.execute("UPDATE Timepoints SET time='咸平六年',event_type='merge',quotation='同一次合并',lifecycle_effect='preserve' WHERE id IN (10,20)")
+            c.execute("UPDATE Timepoints SET lifecycle_effect='activate' WHERE id=10")
+            c.execute("INSERT INTO Timepoints(id,entity_id,time,event,event_type,lifecycle_effect) VALUES(91,1,'元丰五年','结束并移交职责','duty_transfer','deactivate')")
+            migrate(c)
+            self.assertEqual(c.execute("SELECT lane FROM TimelineEvents WHERE source_key='T10'").fetchone()[0],'evolution')
+            self.assertEqual(c.execute("SELECT event_type,event_time FROM TimelineEvents WHERE source_key='E:T10:activate'").fetchone()[:],('establish','1003'))
+            self.assertEqual(c.execute("SELECT event_type FROM TimelineEvents WHERE source_key='E:T91:deactivate'").fetchone()[0],'abolish')
+            self.assertEqual(c.execute("SELECT lane FROM TimelineEvents WHERE source_key='T91'").fetchone()[0],'duty')
+            self.assertEqual(c.execute("SELECT count(*) FROM TimelineEvents WHERE source_key='E:T20:activate'").fetchone()[0],0)
+            # Direct child establishment remains contextual even when old effects differ.
+            c.execute("UPDATE Timepoints SET event_type='establish' WHERE id IN (10,20)")
+            migrate(c)
+            self.assertIsNone(c.execute("SELECT lane FROM TimelineEvents WHERE source_key='T10'").fetchone()[0])
+
     def test_existing_source_evidence_is_accepted_for_event_edit(self):
         with sqlite3.connect(self.path) as c:
             event_id=c.execute("SELECT id FROM TimelineEvents WHERE source_key='T10'").fetchone()[0]

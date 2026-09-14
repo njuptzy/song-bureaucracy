@@ -40,7 +40,7 @@ export function pairEventIntervals(records) {
       const r=ordered[i], role=boundaryRole(r.contract);
       if(ordered.some(other=>other!==r&&other.date.start===r.date.start)) {opening=null;ambiguous=true;continue;}
       if(role==='start') {
-        if(opening) {opening.intervalReason=r.intervalReason='同一对象连续出现开始事件，配对待核';opening=null;ambiguous=true;} else if(!ambiguous)opening=r;
+        if(opening) {opening.intervalReason='后续再次开始，先前存续终点不足；不跨越该边界';opening=r;ambiguous=false;} else if(!ambiguous)opening=r;
       } else {
         if(opening && !ambiguous && r.date.start>opening.date.start)intervals.push({key:`${opening.key}:${r.key}`,start:opening.date.start,end:r.date.start,recordKey:opening.key,endRecordKey:r.key,start_event_id:opening.id,end_event_id:r.id,startKind:'start',endKind:'end',evidenceKeys:[...new Set([...opening.evidenceKeys,...r.evidenceKeys])],basis:'同一对象或关系的独立开始、结束事件配对',review:opening.review==='confirmed'&&r.review==='confirmed'?'confirmed':'pending'});
         opening=null;ambiguous=false;
