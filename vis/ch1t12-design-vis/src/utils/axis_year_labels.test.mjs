@@ -30,3 +30,13 @@ test('axis density adapts to width with bounded label spacing and shared tick da
   assert.ok(p.labels.every(year=>p.ticks.includes(year)));
  }
 });
+
+test('Song overview uses round decades instead of 25-year labels',()=>{
+ for(const width of [750,790,900]){
+  const p=adaptiveHistoryTicks([960,1279],width);
+  assert.equal(p.majorStep,20);
+  assert.deepEqual(p.labels.slice(0,4),[960,980,1000,1020]);
+  assert.ok(p.labels.filter(y=>y!==1279).every(y=>y%20===0));
+  assert.ok(p.ticks.filter(y=>y!==1279).every(y=>y%5===0));
+ }
+});
