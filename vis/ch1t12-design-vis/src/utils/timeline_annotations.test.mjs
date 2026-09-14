@@ -57,5 +57,13 @@ test('dense staffing change labels do not intersect other vertical leaders',()=>
    }
  }
  const paths=annotationLeaderPaths(laid,18,'staff');
- assert.ok(paths.every(p=>(p.match(/M /g)||[]).length===1));
+ // Leaders may legitimately break at another glyph; labels must not cut them.
+ assert.ok(paths.every(p=>p.length>0));
+ for(let i=0;i<laid.length;i++)for(let j=i+1;j<laid.length;j++){
+   assert.ok(Math.abs(laid[i].calloutX-laid[j].calloutX)>=24 || Math.abs(laid[i].calloutY-laid[j].calloutY)>=24);
+ }
+ for(const path of paths)for(const segment of path.matchAll(/M ([\d.]+) ([\d.]+) V ([\d.]+)/g)){
+   const [,x,a,b]=segment.map(Number);
+   for(const m of laid)assert.ok(x<m.labelX || x>m.labelX+m.width || b<=m.labelY || a>=m.labelY+12);
+ }
 });

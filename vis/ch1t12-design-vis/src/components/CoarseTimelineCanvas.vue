@@ -139,7 +139,7 @@ function selectionGroupStyle(mark,lane){
   }
   const left=Math.min(iconX-iconHalf,mark.labelX)-4;
   const right=Math.max(iconX+iconHalf,mark.labelX+mark.width)+4;
-  const bottom=Math.max(iconY+12,mark.labelY+(lane==='staff'?26:12))+4;
+  const bottom=Math.max(iconY+12,mark.labelY+(lane==='staff'&&!mark.changeAnnotation?26:12))+4;
   top=Math.min(top,mark.labelY)-4;
   return {left:`${left}px`,top:`${top}px`,width:`${right-left}px`,height:`${bottom-top}px`};
 }
