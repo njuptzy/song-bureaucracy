@@ -1,7 +1,6 @@
 <template>
-  <div class="pane-resize" :class="[axis,{dragging}]" role="separator" tabindex="0" :aria-label="label" :aria-orientation="axis==='x'?'vertical':'horizontal'" :aria-valuenow="Math.round(value)" :aria-valuemin="min" :aria-valuemax="max" :title="`${label}：拖动调整，方向键微调，双击恢复`" @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="cancel" @lostpointercapture="cancel" @keydown="key" @dblclick="$emit('reset')">
+  <div class="pane-resize" :class="[axis,{dragging}]" role="separator" tabindex="0" :aria-label="label" :aria-orientation="axis==='x'?'vertical':'horizontal'" :aria-valuenow="Math.round(value)" :aria-valuemin="min" :aria-valuemax="max" @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="cancel" @lostpointercapture="cancel" @keydown="key" @dblclick="$emit('reset')">
     <span class="resize-rail"></span><svg class="resize-grip" viewBox="0 0 24 8" aria-hidden="true"><path d="M5 2H19M5 6H19"/></svg>
-    <span class="resize-hint">{{ label }} · {{ Math.round(value) }}<small>双击恢复</small></span>
   </div>
 </template>
 <script setup>
@@ -27,8 +26,5 @@ onBeforeUnmount(cancel);
 .resize-grip path{stroke:#756156;stroke-width:1;fill:none;}.x .resize-grip{transform:rotate(90deg);flex-shrink:0;}
 .pane-resize:hover .resize-grip,.pane-resize:focus-visible .resize-grip,.dragging .resize-grip{opacity:1;background:#e8dfcd;border-color:#563905;}
 .pane-resize:hover .resize-rail,.pane-resize:focus-visible .resize-rail,.dragging .resize-rail{opacity:1;}
-.resize-hint{display:none;position:absolute;bottom:18px;white-space:nowrap;padding:5px 9px;background:#f5f3ec;border:1px solid #918069;border-radius:2px;color:#563905;font:12px 'TimelineFZ',serif;box-shadow:0 3px 8px #35170418;pointer-events:none;}
-.x .resize-hint{bottom:auto;left:20px;}.resize-hint small{margin-left:9px;font-size:10px;color:#756156;}
-.dragging .resize-hint,.pane-resize:focus-visible .resize-hint{display:block;}
 @media(prefers-reduced-motion:reduce){.resize-rail,.resize-grip{transition:none;}}
 </style>
