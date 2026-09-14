@@ -3,7 +3,7 @@
     <div ref="mount" class="history-bands" @pointerdown="pickYear" @pointermove="dragYear" @pointerup="endDrag" @pointercancel="endDrag" />
     <button v-if="selectionVisible" class="cancel-year" @click="$emit('clear')">× 取消选择</button>
   </section>
-  <HistoryEncoding :width="218.49" class="history-encoding" :style="{left:`${G.dividerX+8.45}px`,width:'218.49px'}" />
+  <HistoryEncoding :width="218.49" class="history-encoding" :style="{left:`${G.laneLeft+G.laneWidth-218.49}px`,width:'218.49px'}" />
 </template>
 <script setup>
 import {computed,ref,watch,onMounted} from 'vue';
@@ -18,16 +18,17 @@ const props=defineProps({meta:Object,year:Number,selectionActive:Boolean,range:A
 const emit=defineEmits(['year','clear']);
 const G=props.geometry;
 const mount=ref(null);
-const historyWidth=computed(()=>G.labelWidth+G.plotWidth);
+const historyWidth=computed(()=>G.laneWidth-218.49-8.45);
+const historyDomainWidth=computed(()=>historyWidth.value-G.labelWidth-23.916);
 const range=computed(()=>props.range || [props.meta?.yearMin??960,props.meta?.yearMax??1279]);
 const selectionVisible=computed(()=>props.selectionActive&&props.year>=range.value[0]&&props.year<=range.value[1]);
-const hx=year=>G.plotLeft+yearPosition(year,range.value,G.domainWidth);
+const hx=year=>G.plotLeft+yearPosition(year,range.value,historyDomainWidth.value);
 const ns='http://www.w3.org/2000/svg';
 let selectionTemplates=null;
 // Keep the original frame, but lay out data labels in the available width.
 function adaptOriginal(svg){
  const sourceX=year=>H.startX+(year-range.value[0])/(range.value[1]+1-range.value[0])*(H.endX-H.startX);
- const ratio=G.domainWidth/(sourceX(range.value[1])-H.startX);
+ const ratio=historyDomainWidth.value/(sourceX(range.value[1])-H.startX);
  // The separator starts after the fixed 14.57px break following the title rule.
  // It belongs to the frame, not the rescaled date domain.
  const sx=x=>x<=191.96?x:x===1586.78?H.left+historyWidth.value:G.plotLeft+(x-H.startX)*ratio;
@@ -47,7 +48,7 @@ function render(){
  svg.setAttribute('viewBox',`${H.left} ${H.top} ${historyWidth.value} 156`);
  svg.setAttribute('width','100%');svg.setAttribute('height','156');svg.style.overflow='visible';
  adaptOriginal(svg);
- const plan=adaptiveHistoryTicks(range.value,G.domainWidth);
+ const plan=adaptiveHistoryTicks(range.value,historyDomainWidth.value);
  const tickTemplate=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
  for(const e of svg.querySelectorAll('line'))if(+e.getAttribute('y2')===1023.75)e.remove();
  if(tickTemplate)for(const year of plan.ticks){
@@ -69,16 +70,16 @@ function renderSelection(){
  const line=document.createElementNS(ns,'line');
  for(const [k,v] of Object.entries({x1:x,x2:x,y1:909.73,y2:1024,stroke:'#351704','stroke-width':.81,'stroke-dasharray':'2.1 2.1'}))line.setAttribute(k,v);
  const triangle=originalTriangle.cloneNode(true);triangle.style.removeProperty('display');triangle.setAttribute('transform',`translate(${x-837.69} 0)`);group.append(line,triangle);
- const labelX=x>G.plotLeft+G.domainWidth-70?x-70:x+7;
+ const labelX=x>G.plotLeft+historyDomainWidth.value-70?x-70:x+7;
  const labels=[`${props.year}年`,formatTimelineEmperor(props.year,props.meta?.emperorReigns),formatTimelineRegnalYear(props.year,props.meta?.eras)];
  labels.forEach((text,i)=>{const label=originalYear.cloneNode(true);label.style.removeProperty('display');label.setAttribute('transform',`translate(${labelX} ${1035.22+i*11})`);if(i){label.style.fontSize=i===1?'9.5px':'9px';label.style.fillOpacity=i===1?'.92':'.82';}label.replaceChildren(document.createTextNode(text));group.appendChild(label);});
  svg.appendChild(group);
 }
 onMounted(render);
-watch(()=>[historyWidth.value,G.domainWidth,range.value[0],range.value[1],props.meta],render,{flush:'post'});
+watch(()=>[historyWidth.value,historyDomainWidth.value,range.value[0],range.value[1],props.meta],render,{flush:'post'});
 watch(()=>[props.year,props.selectionActive],renderSelection,{flush:'post'});
 let dragging=false;
-function updateYear(e){const r=mount.value.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*historyWidth.value;emit('year',Math.round(Math.max(range.value[0],Math.min(range.value[1],range.value[0]+(px-(G.plotLeft-H.left))/G.domainWidth*(range.value[1]-range.value[0])))));}
+function updateYear(e){const r=mount.value.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*historyWidth.value;emit('year',Math.round(Math.max(range.value[0],Math.min(range.value[1],range.value[0]+(px-(G.plotLeft-H.left))/historyDomainWidth.value*(range.value[1]-range.value[0])))));}
 function pickYear(e){const r=mount.value.getBoundingClientRect();if((e.clientX-r.left)/r.width*historyWidth.value<G.plotLeft-H.left)return;dragging=true;e.currentTarget.setPointerCapture(e.pointerId);updateYear(e);}
 function dragYear(e){if(dragging)updateYear(e);}
 function endDrag(){dragging=false;}
