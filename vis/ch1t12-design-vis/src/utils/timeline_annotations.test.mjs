@@ -34,8 +34,9 @@ test('duplicate observations keep separate compact icon-label pairs',()=>{
 test('stacked leaders stop at glyph edges and skip earlier circle interiors',()=>{
  const marks=layoutTimelineAnnotations([{x:100,width:70,compactObservation:true},{x:100,width:70,compactObservation:true}],18,'affiliation',900);
  const paths=annotationLeaderPaths(marks,18,'affiliation');
- assert.equal(paths[0],'M 100 18 V 27.8');
- assert.equal(paths[1],'M 100 18 V 27.8 M 100 40.2 V 45.8');
+ assert.equal(marks[0].calloutY,18);
+ assert.equal(paths[0],'');
+ assert.equal(paths[1],'M 100 24.2 V 29.8');
 });
 test('baseline labels use only vertical leaders, with gaps through earlier text',()=>{
  const marks=[{x:100,y:18,labelX:80,labelY:36,width:60,calloutX:null},{x:102,y:18,labelX:80,labelY:68,width:60,calloutX:null,pinnedEnd:true}];
@@ -82,3 +83,14 @@ test('dense staffing change labels do not intersect other vertical leaders',()=>
    }
  }
  });
+
+test('nonoverlapping observation circles sit directly on the axis; only collisions drop',()=>{
+ const marks=layoutTimelineAnnotations([100,100,160,350].map(x=>({x,width:80,compactObservation:true})),18,'affiliation',900);
+ for(const m of marks.filter(m=>m.level===0)){
+   assert.equal(m.calloutY,18);
+   assert.equal(m.labelY,12);
+ }
+ assert.ok(marks.filter(m=>m.x===100).every(m=>m.calloutY>18));
+ const paths=annotationLeaderPaths(marks,18,'affiliation');
+ assert.ok(marks.every((m,i)=>m.level!==0 || paths[i]===''));
+});
