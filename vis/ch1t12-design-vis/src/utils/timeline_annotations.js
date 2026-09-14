@@ -6,7 +6,7 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
   const result=[];
   // Later dates above earlier dates keep long right-hand labels out of the
   // vertical leaders of the remaining changes. Records and time coordinates stay intact.
-  const ordered=marks.every(mark=>mark.changeAnnotation)?[...marks].sort((a,b)=>b.x-a.x):marks;
+  const ordered=marks.every(mark=>mark.changeAnnotation || mark.compactObservation)?[...marks].sort((a,b)=>b.x-a.x):marks;
   for(const mark of ordered){
     const event=['evolution','duty'].includes(lane) || mark.compactObservation || mark.changeAnnotation;
     const width=mark.width;

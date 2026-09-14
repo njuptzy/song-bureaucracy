@@ -24,10 +24,11 @@ test('duplicate observations keep separate compact icon-label pairs',()=>{
  const marks=[{x:100,width:80,compactObservation:true},{x:100,width:80,compactObservation:true},{x:160,width:80,compactObservation:true}];
  const result=layoutTimelineAnnotations(marks,18,'affiliation',900);
  assert.equal(result.length,3);
- assert.deepEqual(result.map(m=>m.x),[100,100,160]);
+ assert.deepEqual(result.map(m=>m.x),[160,100,100]);
+ assert.equal(result[0].level,0);
  assert.equal(result.filter(m=>m.showAnchor).length,2);
  for(const mark of result){assert.equal(mark.calloutX,mark.x);assert.equal(mark.calloutY,mark.labelY+6);assert.equal(mark.labelX,mark.calloutX+10);}
- assert.notEqual(result[0].calloutY,result[1].calloutY);
+ assert.notEqual(result[1].calloutY,result[2].calloutY);
 });
 
 test('stacked leaders stop at glyph edges and skip earlier circle interiors',()=>{
@@ -67,3 +68,17 @@ test('dense staffing change labels do not intersect other vertical leaders',()=>
    for(const m of laid)assert.ok(x<m.labelX || x>m.labelX+m.width || b<=m.labelY || a>=m.labelY+12);
  }
 });
+
+ test('observations reuse the top row when their full icon and label fit',()=>{
+ const result=layoutTimelineAnnotations([100,100,160,350].map(x=>({x,width:80,compactObservation:true})),18,'affiliation',900);
+ assert.equal(result.find(m=>m.x===350).level,0);
+ assert.equal(result.find(m=>m.x===160).level,0);
+ assert.deepEqual(result.filter(m=>m.x===100).map(m=>m.level),[1,2]);
+ for(const m of result){
+   assert.equal(m.calloutX,m.x);
+   for(const other of result){
+     if(other===m)continue;
+     assert.ok(!(other.labelY<m.calloutY-6 && m.x>=other.labelX && m.x<=other.labelX+other.width));
+   }
+ }
+ });
