@@ -1,6 +1,6 @@
 @font-face{font-family:'TimelineFZ';src:url('/api/design/fzqing.ttf') format('truetype');font-display:swap;}
-.coarse-timeline{position:absolute;inset:0;overflow:hidden;color:#563905;font-family:'TimelineFZ',serif;font-weight:400;--font-design:'TimelineFZ',serif;}
-.timeline-stage{width:var(--canvas-width,1920px);height:var(--canvas-height,1080px);position:absolute;left:50%;top:50%;transform-origin:center;background:#f5f3ec url('../assets/latest-timeline/paper.png') center/100% 100%;}
+.coarse-timeline{position:absolute;inset:0;overflow:hidden;background:#f5f3ec url('../assets/latest-timeline/paper.png') center/cover;color:#563905;font-family:'TimelineFZ',serif;font-weight:400;--font-design:'TimelineFZ',serif;}
+.timeline-stage{width:var(--canvas-width,1920px);height:var(--canvas-height,1080px);position:absolute;left:50%;top:50%;transform-origin:center;background:transparent;}
 .timeline-stage button,.timeline-stage input,.timeline-stage textarea{font:inherit;color:inherit;}
 .timeline-stage button{cursor:pointer;background:transparent;border:1px solid transparent;transition:background .12s,border-color .12s;}
 .timeline-stage button:hover{background:rgba(145,128,105,.15);border-color:rgba(86,57,5,.35);}
