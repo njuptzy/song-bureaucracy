@@ -9,6 +9,7 @@
 </template>
 
 <script setup>
+import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import * as d3 from "d3";
@@ -367,8 +368,8 @@ const TIMELINE_SCALE_END = YEAR_MAX + 1;
 // 1280 年 x=1546.36。210.2/1535.6 是原稿年份文字的左起点，
 // 不是刻度坐标；若误用文字起点，960 年的所有运行标记都会整体偏左。
 // 时间轴上的所有运行数据（年号、事件、范围选择）必须共用这条坐标映射。
-const TIMELINE_X_MIN = 221.63;
-const TIMELINE_X_MAX = 1546.36;
+const TIMELINE_X_MIN = HISTORY_GEOMETRY.startX;
+const TIMELINE_X_MAX = HISTORY_GEOMETRY.endX;
 const yearScale = d3.scaleLinear()
   .domain([YEAR_MIN, TIMELINE_SCALE_END])
   .range([TIMELINE_X_MIN, TIMELINE_X_MAX])

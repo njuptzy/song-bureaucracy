@@ -52,7 +52,6 @@ test('collapsed and expanded layouts keep every axis and undated column aligned'
    for(const range of [[960,1279],[1000,1050]])for(const year of [range[0],(range[0]+range[1])/2,range[1]]){
     const x=yearPosition(year,range,g.domainWidth);
     assert.ok(Math.abs(g.laneLeft+g.labelWidth+x-(g.plotLeft+x))<.001);
-    assert.equal(80.85+(g.plotLeft-80.85)+x,g.plotLeft+x);
     assert.ok(Math.abs(x/g.domainWidth-(year-range[0])/(range[1]-range[0]))<.00001);
    }
    if(collapsed)assert.ok(Math.abs(g.plotWidth-original.plotWidth-sidebar-22)<.001);

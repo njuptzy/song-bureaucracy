@@ -24,12 +24,11 @@ test('offscreen points are excluded rather than clamped to false endpoint events
   assert.ok(yearPosition(980,[1000,1100])<0);
   assert.ok(yearPosition(1120,[1000,1100])>G.domainWidth);
 });
-test('top axis, four lanes and history use one coordinate mapping',()=>{
+test('top axis and four lanes use one coordinate mapping',()=>{
   for(const range of [[960,1279],[1000,1100]])for(const year of [range[0],(range[0]+range[1])/2,range[1]]){
     const top=G.plotLeft+yearPosition(year,range);
     const lane=G.laneLeft+G.labelWidth+yearPosition(year,range);
-    const history=80.85+(G.plotLeft-80.85)+yearPosition(year,range);
-    assert.ok(Math.abs(top-lane)<.001);assert.equal(top,history);
+    assert.ok(Math.abs(top-lane)<.001);
   }
 });
 test('viewport persistence is independent of the selected snapshot year',()=>{
