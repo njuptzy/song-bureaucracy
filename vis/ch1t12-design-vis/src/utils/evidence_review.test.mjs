@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  uniqueEvidenceCitations,
+  evidenceReviewButtonLabel,
   evidenceReviewDictionaryHighlights,
   evidenceReviewKey,
   evidenceReviewQuotationHighlights,
@@ -127,4 +129,20 @@ test("persistent review lookup restores a result without invoking model generati
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("旧版联合去重保留不同出处和不同校勘说明", () => {
+  const rows = [
+    {id:1,citation:"三司",quotation:"十月改名",note:""},
+    {id:2,citation:"三司",quotation:"十月改名",note:""},
+    {id:3,citation:"另一条",quotation:"十月改名",note:""},
+    {id:4,citation:"三司",quotation:"十月改名",note:"存疑"},
+  ];
+  assert.deepEqual(uniqueEvidenceCitations(rows).map(row=>row.id),[1,3,4]);
+});
+test("共享核验按钮沿用旧版状态文案", () => {
+  assert.equal(evidenceReviewButtonLabel(null),"引文核验");
+  assert.equal(evidenceReviewButtonLabel({status:"loading"}),"核验中…");
+  assert.equal(evidenceReviewButtonLabel({status:"error"}),"重试");
+  assert.equal(evidenceReviewButtonLabel({verdict:"supported"}),"已核验");
 });

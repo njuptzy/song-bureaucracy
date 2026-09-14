@@ -140,3 +140,20 @@ export async function requestCachedEvidenceReview(timepointId, citationRowId, si
   if (!response.ok) return null;
   return payload;
 }
+
+// 沿用原详情页的出处、引文、校勘说明联合去重规则。
+export function uniqueEvidenceCitations(citations = []) {
+  const seen = new Set();
+  return citations.filter(item => {
+    const identity = [item.citation, item.quotation, item.note].filter(Boolean).join(":") || item.id;
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+}
+export function evidenceReviewButtonLabel(state) {
+  if (state?.status === "loading") return "核验中…";
+  if (state?.status === "error") return "重试";
+  if (state?.verdict) return "已核验";
+  return "引文核验";
+}

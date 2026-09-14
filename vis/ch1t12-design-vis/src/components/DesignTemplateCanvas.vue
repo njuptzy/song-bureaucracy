@@ -102,6 +102,8 @@ import {
 } from "../utils/evidence_highlight";
 import { relationOriginalSections } from "../utils/relation_detail_sections";
 import {
+  uniqueEvidenceCitations,
+  evidenceReviewButtonLabel,
   evidenceReviewDictionaryHighlights,
   evidenceReviewKey,
   evidenceReviewQuotationHighlights,
@@ -4427,15 +4429,7 @@ const EVOLUTION_TIME_TYPE_LABELS = {
 };
 
 function evidenceLinesForKeys(keys, fallbackQuotation = "") {
-  const seen = new Set();
-  const citations = (keys || []).flatMap((key) => props.data.citations?.[key] || [])
-    .filter((item) => {
-      const identity = [item.citation, item.quotation, item.note].filter(Boolean).join(":")
-        || item.id;
-      if (seen.has(identity)) return false;
-      seen.add(identity);
-      return true;
-    });
+  const citations = uniqueEvidenceCitations((keys || []).flatMap(key => props.data.citations?.[key] || []));
   const uniqueValues = (field) => [...new Set(
     citations.map((item) => item[field]).filter(Boolean),
   )];
@@ -4455,13 +4449,6 @@ function evidenceLinesForKeys(keys, fallbackQuotation = "") {
 
 function evidenceLines(key, fallbackQuotation = "") {
   return evidenceLinesForKeys([key], fallbackQuotation);
-}
-
-function evidenceReviewButtonLabel(state) {
-  if (state?.status === "loading") return "核验中…";
-  if (state?.status === "error") return "重试";
-  if (state?.verdict) return "已核验";
-  return "引文核验";
 }
 
 async function runEvidenceReview(timepointId, citationRowId, key, expectedQuotation) {
