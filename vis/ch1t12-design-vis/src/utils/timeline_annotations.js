@@ -23,13 +23,13 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
 
 /** Route leaders to visual edges, masking every intervening glyph and label. */
 export function annotationLeaderPaths(marks,baseline,lane){
-  const glyphEdge=m=>m.compactObservation?6.5:8;
+  const glyphEdge=m=>m.compactObservation?6.2:7;
   const boxes=[];
   for(const m of marks){
     const cx=m.calloutX??m.x,cy=m.calloutX==null?m.y:m.calloutY;
     const edge=glyphEdge(m);
     boxes.push({x1:cx-edge,x2:cx+edge,y1:cy-edge,y2:cy+edge});
-    if(!m.hideLabel)boxes.push({x1:m.labelX-2,x2:m.labelX+m.width+2,y1:m.labelY-2,y2:m.labelY+(lane==='staff'?26:12)+2});
+    if(!m.hideLabel)boxes.push({x1:m.labelX-1,x2:m.labelX+m.width+1,y1:m.labelY-1,y2:m.labelY+(lane==='staff'?26:12)+1});
   }
   function clipped(x1,y1,x2,y2){
     const vertical=x1===x2,a=vertical?y1:x1,b=vertical?y2:x2;
@@ -45,6 +45,6 @@ export function annotationLeaderPaths(marks,baseline,lane){
     if(m.hideLabel || m.labelY<=baseline+8)return '';
     if(m.calloutX!=null)return clipped(m.x,baseline,m.calloutX,m.calloutY-glyphEdge(m));
     // Keep every leader on its time coordinate; leave gaps at intervening labels.
-    return clipped(m.x,baseline,m.x,m.labelY-2);
+    return clipped(m.x,baseline,m.x,m.labelY-1);
   });
 }
