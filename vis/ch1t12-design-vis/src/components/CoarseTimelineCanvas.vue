@@ -57,14 +57,15 @@
       </div>
       <Teleport to=".application-shell"><div class="resize-controls-layer" :style="{transform:`translate(-50%, -50%) scale(${scale})`}">
       <PaneResizeHandle v-for="(height,i) in laneHeights.slice(0,-1)" :key="`lane:${i}`" :scale="scale" :label="`调整${laneTitles[renderedLanes[i].id]}高度`" :value="height" :min="100" :max="height+laneHeights[i+1]-100" :style="{left:`${G.laneLeft}px`,top:`${G.laneTop+laneHeights.slice(0,i+1).reduce((a,b)=>a+b,0)-7}px`,width:`${G.laneWidth}px`}" @begin="beginResize(`lane:${i}`)" @resize="moveResize(`lane:${i}`,$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane(`lane:${i}`)" />
-      <PaneResizeHandle axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:'131px',height:'906px'}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
+      <PaneResizeHandle v-if="!panes.sidebarCollapsed" axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:'131px',height:'906px'}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
       <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="180" :max="320" :style="{left:`${G.dividerX-7}px`,top:'131px',height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
-      <PaneResizeHandle :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${1037.383-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
-      <PaneResizeHandle v-if="correctionVisible" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${1037.383-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
+      <PaneResizeHandle v-if="!panes.sidebarCollapsed" :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${1037.383-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
+      <PaneResizeHandle v-if="correctionVisible && !panes.sidebarCollapsed" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${1037.383-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
       </div></Teleport>
       <div v-if="selectionVisible" class="year-link" :style="{left:`${G.plotLeft+x(currentYear)}px`}"></div>
       <HistoryTimeline :geometry="G" :meta="data.meta" :range="timelineWindow" :year="currentYear" :selection-active="selectionActive" :visibility="visibility" @window="setWindow" @year="setYear" @clear="clearYear" @pan="setWindow(panWindow(timelineWindow,$event))" @zoom="setWindow(zoomWindow(timelineWindow,$event,selectionVisible?currentYear:undefined))" @fit="fitContent" @toggle="toggleLayer" />
-      <aside class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
+      <button class="sidebar-toggle" :class="{collapsed:panes.sidebarCollapsed}" :style="{left:`${sidebarLeft+(panes.sidebarCollapsed?0:panes.sidebar-104)}px`}" :aria-expanded="!panes.sidebarCollapsed" aria-controls="timeline-evidence-sidebar" @click="toggleSidebar">{{ panes.sidebarCollapsed?'‹ 原文与 AI':'› 收起右栏' }}</button>
+      <aside id="timeline-evidence-sidebar" v-show="!panes.sidebarCollapsed" class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
         <section class="original-panel"><img class="original-border" :src="asset('original-border')" alt=""/><h2 class="panel-title">原文 · {{ sourceTitle }}</h2><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span></p>
           <div v-if="pendingOpen" class="pending-list"><p class="panel-note">仅保留类型不足或无法映射的记录，不使用事件文字猜测。</p><button v-for="record in model.pending" :key="record.key" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}</span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ record.reason }}</small></button><p v-if="!model.pending.length" class="panel-note">当前对象没有待归类记录。</p></div>
           <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><span>{{ selected.key }} · {{ selected.date.raw }}</span><b>待核</b><h3>{{ selected.description }}</h3><p>{{ selected.reason }}</p><p>{{ selected.date.basis }}</p><p v-if="selected.intervalReason">{{ selected.intervalReason }}</p></header><section class="quotations"><h4>本条依据</h4><p v-if="!citations.length && !selected.raw.quotation">当前记录尚无已加载的逐字引文。</p><blockquote v-if="selected.raw.quotation && !citations.length">{{ selected.raw.quotation }}</blockquote><article v-for="citation in citations" :key="citation.id"><blockquote>{{ citation.quotation || '未载引文' }}</blockquote><small>{{ citation.citation }}</small></article></section></template>
@@ -88,7 +89,7 @@ import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timel
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
 import PaneResizeHandle from './PaneResizeHandle.vue';
-import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp} from '../utils/resizable_layout.js';
+import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
@@ -120,16 +121,18 @@ const index=computed(()=>timelineIndex(props.data));
 const model=computed(()=>buildCoarseTimeline(props.data,focusId.value,index.value));
 const selected=computed(()=>model.value.records.find(r=>r.key===selectedKey.value));
 const matchingEntities=computed(()=>props.data.entities.filter(e=>!search.value || e.title.includes(search.value.trim())).slice(0,150));
-const sidebarLeft=computed(()=>1908-panes.sidebar);
+const sidebarLeft=computed(()=>sidebarLeftFor(panes));
+function toggleSidebar(){panes.sidebarCollapsed=!panes.sidebarCollapsed;savePanes();}
+watch(()=>[props.editMode,props.drawer],([editing,drawer])=>{if((editing || drawer) && panes.sidebarCollapsed){panes.sidebarCollapsed=false;savePanes();}});
 const correctionVisible=computed(()=>props.editMode || !!props.drawer);
 const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.value})`,
  '--lane-width':`${G.laneWidth}px`,'--plot-width':`${G.plotWidth}px`,'--divider':`${G.labelWidth+G.plotWidth}px`,
  '--undated-width':`${panes.undated}px`,'--sidebar-left':`${sidebarLeft.value}px`,'--sidebar-width':`${panes.sidebar}px`,
  '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
-watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value],()=>{
+watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value,panes.sidebarCollapsed],()=>{
  G.laneWidth=sidebarLeft.value-22-13;G.plotWidth=G.laneWidth-G.labelWidth-panes.undated;
  G.domainWidth=G.plotWidth-23.916;G.dividerX=G.plotLeft+G.plotWidth;
- emit('layout-change',{x:sidebarLeft.value,y:1037.383-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
+ emit('layout-change',{collapsed:panes.sidebarCollapsed,x:sidebarLeft.value,y:1037.383-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
 },{immediate:true});
 const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props.data.meta?.emperorReigns));
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));

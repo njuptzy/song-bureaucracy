@@ -1,10 +1,11 @@
 export const LAYOUT_KEY='song-timeline-pane-layout-v1';
-export const DEFAULT_LAYOUT=Object.freeze({sidebar:507,undated:254.641,ai:216,correction:300,lanes:null});
+export const DEFAULT_LAYOUT=Object.freeze({sidebar:507,undated:254.641,ai:216,correction:300,lanes:null,sidebarCollapsed:false});
 export const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export function readLayout(storage){
   try{const raw=JSON.parse(storage?.getItem(LAYOUT_KEY)||'null')||{};return {
     sidebar:clamp(Number(raw.sidebar)||507,420,620),undated:clamp(Number(raw.undated)||254.641,180,320),
     ai:clamp(Number(raw.ai)||216,170,400),correction:clamp(Number(raw.correction)||300,280,450),
+    sidebarCollapsed:raw.sidebarCollapsed===true,
     lanes:raw.lanes && Object.values(raw.lanes).every(v=>Number.isFinite(v)&&v>0)?raw.lanes:null};
   }catch{return {...DEFAULT_LAYOUT};}
 }
@@ -19,3 +20,5 @@ export function fitPaneWeights(ids,weights,fallback,total,min=100){
   const values=ids.map(id=>Math.max(0,weights[id]-floor)),sum=values.reduce((a,b)=>a+b,0);
   return values.map(v=>floor+extra*(sum?v/sum:1/ids.length));
 }
+
+export function sidebarLeftFor(panes){return 1908-(panes.sidebarCollapsed?32:panes.sidebar);}

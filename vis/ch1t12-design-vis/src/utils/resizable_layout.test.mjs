@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readLayout,resizeAdjacent,fitPaneWeights} from './resizable_layout.js';
+import {readLayout,resizeAdjacent,fitPaneWeights,sidebarLeftFor} from './resizable_layout.js';
 test('drag redistributes only adjacent panes and preserves total at both limits',()=>{
  for(const delta of [-1000,-40,60,1000]){
   const result=resizeAdjacent([200,200,200,200],1,delta);
@@ -26,4 +26,14 @@ test('normalizing saved drag sizes does not move untouched panes',()=>{
  assert.deepEqual(fitted,next);
  const initial=fitPaneWeights(ids,{a:72,b:72,c:72,d:601},[],817);
  assert.ok(initial.every(n=>n>=100));assert.equal(initial.reduce((a,b)=>a+b),817);
+});
+
+test('collapsing the whole sidebar releases its width and preserves saved pane sizes',()=>{
+ const panes=readLayout({getItem:()=>JSON.stringify({sidebar:560,ai:230,sidebarCollapsed:true})});
+ assert.equal(sidebarLeftFor(panes),1876);
+ assert.equal(panes.ai,230);
+ panes.sidebarCollapsed=false;
+ assert.equal(sidebarLeftFor(panes),1348);
+ assert.equal(panes.sidebar,560);
+ assert.equal(readLayout(null).sidebarCollapsed,false);
 });

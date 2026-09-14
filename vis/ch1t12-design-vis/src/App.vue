@@ -122,6 +122,7 @@ function updateRevisionPanelGeometry() {
   const offsetX = (width - DESIGN_VIEWBOX.width * scale) / 2;
   const offsetY = (height - DESIGN_VIEWBOX.height * scale) / 2;
   revisionPanelStyle.value = {
+    display: REVISION_PANEL_BOUNDS.collapsed ? "none" : undefined,
     "--revision-panel-left": `${offsetX + REVISION_PANEL_BOUNDS.x * scale}px`,
     "--revision-panel-top": `${offsetY + REVISION_PANEL_BOUNDS.y * scale}px`,
     "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width}px`,
