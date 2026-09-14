@@ -25,7 +25,7 @@
     <button class="cancel-year" :disabled="!selectionActive" @click="$emit('clear')">× 取消选择</button>
   </section>
 
-  <HistoryEncoding class="history-encoding" :style="{left:`${G.dividerX+8}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth-8}px`}" />
+  <HistoryEncoding class="history-encoding" :style="{left:`${G.dividerX}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth}px`}" />
 </template>
 <script setup>
 import {computed} from 'vue';

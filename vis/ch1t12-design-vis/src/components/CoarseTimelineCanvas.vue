@@ -14,7 +14,12 @@
 
         <section v-if="searchOpen" class="entity-picker"><input v-model="search" autofocus aria-label="检索机构或官职" placeholder="输入机构或官职名称" /><div class="entity-options"><button v-for="entity in matchingEntities" :key="entity.id" @click="chooseEntity(entity.id)">{{ entity.title }}<small>{{ entity.type }} · {{ entity.id }}</small></button><p v-if="!matchingEntities.length">没有匹配对象</p></div></section>
       </div>
-      <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 24`"><g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || Math.abs(x(year)-x(currentYear))>30" y="9" text-anchor="middle">{{ year }}</text><line y1="14" y2="20" /></g><line y1="17" y2="17" :x2="G.domainWidth" /><g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="12" y2="23" /><text class="selected-year-number" :x="selectedYearTextX" y="9">{{ currentYear }}年</text><text :x="selectedYearTextX" y="27">{{ selectedEmperor }}</text><text :x="selectedYearTextX" y="38">{{ selectedRegnal }}</text></g></svg></div>
+      <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 56`">
+        <g v-for="year in fineTicks" :key="`tick-${year}`" :transform="`translate(${x(year)},0)`"><line :y1="year%10===0?13.56:16" y2="22"/></g>
+        <g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || Math.abs(x(year)-x(currentYear))>30" y="10" text-anchor="middle">{{ year }}年</text></g>
+        <line y1="22" y2="22" :x2="G.domainWidth" />
+        <g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="13" y2="28"/><text class="selected-year-number" :x="selectedYearTextX" y="10">{{ currentYear }}年</text><text :x="selectedYearTextX" y="38">{{ selectedEmperor }}</text><text :x="selectedYearTextX" y="51">{{ selectedRegnal }}</text></g>
+      </svg></div>
       <div class="scope-heading">{{ model.focus?.type }} · 单体及直接关联</div>
       <div class="lanes" :class="{'without-undated':!visibility.undated}">
 
@@ -57,8 +62,8 @@
       </div>
       <Teleport to=".application-shell"><div class="resize-controls-layer" :style="{transform:`translate(-50%, -50%) scale(${scale})`}">
       <PaneResizeHandle v-for="(height,i) in laneHeights.slice(0,-1)" :key="`lane:${i}`" :scale="scale" :label="`调整${laneTitles[renderedLanes[i].id]}高度`" :value="height" :min="100" :max="height+laneHeights[i+1]-100" :style="{left:`${G.laneLeft}px`,top:`${G.laneTop+laneHeights.slice(0,i+1).reduce((a,b)=>a+b,0)-7}px`,width:`${G.laneWidth}px`}" @begin="beginResize(`lane:${i}`)" @resize="moveResize(`lane:${i}`,$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane(`lane:${i}`)" />
-      <PaneResizeHandle v-if="!panes.sidebarCollapsed" axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:'160px',height:'743.73px'}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
-      <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="180" :max="320" :style="{left:`${G.dividerX-7}px`,top:'160px',height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
+      <PaneResizeHandle v-if="!panes.sidebarCollapsed" axis="x" :scale="scale" label="调整原文栏宽度" :value="panes.sidebar" :min="420" :max="620" :style="{left:`${sidebarLeft-18}px`,top:'196px',height:'707.73px'}" @begin="beginResize('sidebar')" @resize="moveResize('sidebar',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('sidebar')" />
+      <PaneResizeHandle v-if="visibility.undated" axis="x" :scale="scale" label="调整时间未定栏宽度" :value="panes.undated" :min="180" :max="320" :style="{left:`${G.dividerX-7}px`,top:'196px',height:`${G.laneHeight}px`}" @begin="beginResize('undated')" @resize="moveResize('undated',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('undated')" />
       <PaneResizeHandle v-if="!panes.sidebarCollapsed" :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${903.73-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
       <PaneResizeHandle v-if="correctionVisible && !panes.sidebarCollapsed" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${903.73-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
       </div></Teleport>
@@ -139,6 +144,7 @@ const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));
 const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
 const ticks=computed(()=>historyYearLabels(timelineWindow.value,G.domainWidth));
+const fineTicks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,(timelineWindow.value[1]-timelineWindow.value[0])>150?2:1));
 function x(year){return yearPosition(year,timelineWindow.value,G.domainWidth);}
 const baseLegends={
   evolution:[['existence','存续'],['start','存续开始'],['end','存续结束'],['change','变更'],['record','见存'],['merge','合入'],['split','分出'],['range','时间范围'],['doubt','时间存疑']],

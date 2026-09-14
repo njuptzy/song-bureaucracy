@@ -1,5 +1,5 @@
 <template>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="1590 885 230 144" role="img" aria-label="编码信息"><text transform="translate(1613.37 913.91)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 13.55px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">编码信息</tspan></text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1595.23 885 218.49 139.33" preserveAspectRatio="none" role="img" aria-label="编码信息"><text transform="translate(1613.37 913.91)" style="font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;;fill: #563905;;font-size: 13.55px;;font-family:TimelineFZ,serif;"><tspan x="0" y="0" style=";font-family:TimelineFZ,serif;">编码信息</tspan></text>
   <g>
     <path d="M1739.59,896.55l11.95,5.84c.3.15.64-.07.64-.4v-11.69c0-.33-.35-.55-.64-.4l-11.95,5.84c-.33.16-.33.64,0,.8Z" style="fill: #351704;;stroke-width: 0px;;opacity: .3;" />
     <path d="M1739.59,896.55l11.95,5.84c.3.15.64-.07.64-.4v-11.69c0-.33-.35-.55-.64-.4l-11.95,5.84c-.33.16-.33.64,0,.8Z" style="stroke-miterlimit: 10;;fill: none;;stroke-width: .75px;;stroke: #756156;" />
