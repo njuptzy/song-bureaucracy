@@ -89,7 +89,7 @@ import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timel
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
 import PaneResizeHandle from './PaneResizeHandle.vue';
-import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor} from '../utils/resizable_layout.js';
+import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor,timelinePaneGeometry} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
@@ -130,8 +130,7 @@ const stageStyle=computed(()=>({transform:`translate(-50%, -50%) scale(${scale.v
  '--undated-width':`${panes.undated}px`,'--sidebar-left':`${sidebarLeft.value}px`,'--sidebar-width':`${panes.sidebar}px`,
  '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
 watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value,panes.sidebarCollapsed],()=>{
- G.laneWidth=sidebarLeft.value-22-13;G.plotWidth=G.laneWidth-G.labelWidth-panes.undated;
- G.domainWidth=G.plotWidth-23.916;G.dividerX=G.plotLeft+G.plotWidth;
+ Object.assign(G,timelinePaneGeometry(panes,BASE_GEOMETRY));
  emit('layout-change',{collapsed:panes.sidebarCollapsed,x:sidebarLeft.value,y:1037.383-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
 },{immediate:true});
 const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props.data.meta?.emperorReigns));

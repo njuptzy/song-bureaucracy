@@ -22,3 +22,9 @@ export function fitPaneWeights(ids,weights,fallback,total,min=100){
 }
 
 export function sidebarLeftFor(panes){return 1908-(panes.sidebarCollapsed?0:panes.sidebar);}
+
+export function timelinePaneGeometry(panes, base){
+ const laneWidth=sidebarLeftFor(panes)-22-base.laneLeft;
+ const plotWidth=laneWidth-base.labelWidth-panes.undated;
+ return {...base,laneWidth,plotWidth,domainWidth:plotWidth-23.916,dividerX:base.plotLeft+plotWidth};
+}

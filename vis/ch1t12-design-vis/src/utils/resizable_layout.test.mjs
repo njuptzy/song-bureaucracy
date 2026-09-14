@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readLayout,resizeAdjacent,fitPaneWeights,sidebarLeftFor} from './resizable_layout.js';
+import {readLayout,resizeAdjacent,fitPaneWeights,sidebarLeftFor,timelinePaneGeometry} from './resizable_layout.js';
 test('drag redistributes only adjacent panes and preserves total at both limits',()=>{
  for(const delta of [-1000,-40,60,1000]){
   const result=resizeAdjacent([200,200,200,200],1,delta);
@@ -36,4 +36,27 @@ test('collapsing the whole sidebar releases its width and preserves saved pane s
  assert.equal(sidebarLeftFor(panes),1348);
  assert.equal(panes.sidebar,560);
  assert.equal(readLayout(null).sidebarCollapsed,false);
+});
+
+import {TIMELINE_GEOMETRY,yearPosition} from './timeline_viewport.js';
+test('collapsed and expanded layouts keep every axis and undated column aligned',()=>{
+ for(const sidebar of [420,507,620])for(const undated of [180,254.641,320]){
+  const panes={sidebar,undated,sidebarCollapsed:false};
+  const original=timelinePaneGeometry(panes,TIMELINE_GEOMETRY);
+  for(const collapsed of [true,false]){
+   panes.sidebarCollapsed=collapsed;
+   const g=timelinePaneGeometry(panes,TIMELINE_GEOMETRY);
+   assert.equal(g.laneTop,original.laneTop);assert.equal(g.laneHeight,original.laneHeight);
+   assert.equal(g.historyTop,original.historyTop);assert.equal(g.historyBottom,original.historyBottom);
+   assert.ok(Math.abs(g.laneLeft+g.labelWidth+g.plotWidth-g.dividerX)<.001);
+   for(const range of [[960,1279],[1000,1050]])for(const year of [range[0],(range[0]+range[1])/2,range[1]]){
+    const x=yearPosition(year,range,g.domainWidth);
+    assert.ok(Math.abs(g.laneLeft+g.labelWidth+x-(g.plotLeft+x))<.001);
+    assert.equal(20+(g.plotLeft-20)+x,g.plotLeft+x);
+    assert.ok(Math.abs(x/g.domainWidth-(year-range[0])/(range[1]-range[0]))<.00001);
+   }
+   if(collapsed)assert.ok(Math.abs(g.plotWidth-original.plotWidth-sidebar)<.001);
+   else assert.deepEqual(g,original);
+  }
+ }
 });
