@@ -158,11 +158,11 @@
 .timeline-header{left:80.85px;top:48px;width:1721.7px;}
 .timeline-header::after{left:0;right:0;}
 .focus-control{left:80.85px;top:130px;}
-.top-axis{left:205.307px;top:134px;height:56px;}
-.top-axis svg{height:56px;}
+.top-axis{left:205.307px;top:134px;height:28px;}
+.top-axis svg{height:28px;}
 .top-axis text{font-size:10.03px;}
 .scope-heading{left:calc(205.307px + var(--plot-width) + 18px);top:138px;}
-.lanes{left:80.85px;top:196px;height:707.73px;}
+.lanes{left:80.85px;top:168px;height:735.73px;}
 .evidence-sidebar{top:133px;height:770.73px;}
 .sidebar-toggle,.sidebar-toggle.collapsed{top:123px;}
 .year-link{top:156px;height:753.73px;}
