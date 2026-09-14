@@ -166,3 +166,10 @@
 .evidence-sidebar{top:133px;height:770.73px;}
 .sidebar-toggle,.sidebar-toggle.collapsed{top:123px;}
 .year-link{top:156px;height:753.73px;}
+
+/* Same header time position and typography as the hierarchy artboard. */
+.header-year{position:absolute;inset:0;width:1721.7px;height:64px;pointer-events:none;overflow:visible;}
+.header-year text{font-family:'TimelineFZ',serif;font-size:32px;fill:#563905;}
+.timeline-header .view-controls{position:absolute;right:0;top:54px;height:24px;gap:10px;}
+.timeline-header .revision-controls{height:24px;}
+.timeline-header::after{top:80px;}

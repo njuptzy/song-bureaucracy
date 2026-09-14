@@ -3,6 +3,7 @@
     <div class="timeline-stage" :class="{'is-resizing':resizing}" :style="stageStyle">
       <header class="timeline-header">
         <div class="project-title"><span class="project-logo"><img v-for="(name,i) in ['logo3','logo2','logo1','logo4']" :key="name" :src="asset(name)" :class="`part-${i}`" alt="" /></span><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span></div>
+        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="879.15" y="30" text-anchor="middle" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
         <nav class="view-controls" aria-label="视图切换">
           <button class="active">演变视图</button><button @click="navigate('hierarchy')">返回层级</button><button @click="navigate('composition')">编制视图</button>
           <button class="undo-control" :disabled="!globalUndoAvailable" aria-label="撤回" @click="$emit('global-undo')">↶</button><span class="control-divider"></span>
@@ -100,7 +101,7 @@ import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {layoutAxisYearLabels} from '../utils/history_labels.js';
-import {buildTimelineYearTicks} from '../utils/timeline_data.js';
+import {buildTimelineYearTicks,formatTimelineSelectionHeader} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
 import { buildYearSnapshot } from '../utils/snapshot.js';
 import { requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
@@ -118,6 +119,7 @@ const timelineWindow=ref(normalizeWindow(props.initialState?.timelineWindow));
 const selectionActive=ref(props.initialState?.timelineSelectionActive!==false);
 const visibility=reactive({evolution:true,affiliation:true,staff:true,duty:true,undated:true,...props.initialState?.timelineVisibility});
 const selectionVisible=computed(()=>selectionActive.value && currentYear.value>=timelineWindow.value[0] && currentYear.value<=timelineWindow.value[1]);
+const headerYearLabel=computed(()=>formatTimelineSelectionHeader({selectionActive:selectionActive.value,range:[currentYear.value,currentYear.value],rangeLabel:'宋代历史全貌（960—1279年）',eras:props.data.meta?.eras,reigns:props.data.meta?.emperorReigns}));
 const sortOptions=[['default','默认顺序'],['name','名称顺序'],['time','时间先后']];
 const laneTitles={evolution:'① 机构自身沿革',affiliation:'② 下属机构 · 隶属',staff:'③ 官职与编制',duty:'④ 职责与分工'};
 const personGlyphs=['assignment','functional','rank','clerk'];
