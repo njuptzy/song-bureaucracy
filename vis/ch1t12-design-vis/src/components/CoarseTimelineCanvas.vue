@@ -180,7 +180,12 @@ function layoutRow(row,lane){
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
   const personnel=[...dated,...(visibility.undated?undated:[])].some(r=>r.personnel);
   const baseline=lane==='staff'?Math.max(22,barHeight+(personnel?25:8)):(lane==='evolution'?35.52:18);
-  marks=layoutTimelineAnnotations(marks,baseline,lane,G.plotWidth);
+  marks=layoutTimelineAnnotations(marks,baseline,lane,G.plotWidth).map(mark=>{
+    // A known beginning is a time-axis endpoint, not an annotation icon.
+    // Only its label participates in collision avoidance.
+    const isStart=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
+    return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
+  });
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline-10+undatedLines*37:0);
   return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]?[]:(row.intervals || []).filter(s=>!s.endRecordKey).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.endKind==='end'?(lane==='affiliation'?'legend-affiliation-end':'end'):s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})).filter((e,i,all)=>all.findIndex(other=>other.end===e.end&&other.glyph===e.glyph)===i && !(e.glyph==='record' && marks.some(m=>m.calloutX!=null && m.record.date.start===e.end))),segments:filters[lane]?[]:(row.intervals || []).filter(intervalVisible)};
 }
