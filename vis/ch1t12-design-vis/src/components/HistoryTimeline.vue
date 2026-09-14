@@ -5,7 +5,7 @@
         <image :href="asset('history-bullet')" x="1.48" :y="[13.8,53.24,90.06][i]" width="8.89" height="8.89"/>
         <text x="14.32" :y="[24.18,63.62,100.44][i]" class="band-label">{{ label }}</text>
       </g>
-      <g v-for="y in [0,34.55,76.69,114.27]" :key="y"><line x1="0" x2="96.54" :y1="y" :y2="y"/><line x1="111.11" :x2="historyWidth" :y1="y" :y2="y"/></g>
+      <g v-for="y in [0,34.55,76.69]" :key="y"><line x1="0" x2="96.54" :y1="y" :y2="y"/><line x1="111.11" :x2="historyWidth" :y1="y" :y2="y"/></g>
       <g v-for="item in events" :key="item.event.id"><title>{{ majorEventTooltip(item.event) }}</title>
         <rect v-if="item.event.kind==='range'" :x="hx(Math.max(range[0],item.event.startYear))" y="0.1" :width="Math.max(0,hx(Math.min(range[1]+1,item.event.endYear+1))-hx(Math.max(range[0],item.event.startYear)))" height="2.95" fill="#563905"/>
         <line v-else :x1="item.x" :x2="item.x" y1="-0.14" y2="6.7"/>
@@ -13,8 +13,9 @@
       </g>
       <g v-for="reign in reigns" :key="reign.name"><title>{{ reign.name }} · {{ reign.start }}—{{ reign.end }}</title><rect :x="reign.startX" y="41.76" :width="reign.slotWidth" height="18.31" fill="transparent"/><line :x1="reign.startX" :x2="reign.startX" y1="41.76" y2="60.07"/><text :x="reign.labelX" y="54.98" text-anchor="middle" class="emperor-label">{{ reign.labelVisible ? reign.labelText : '' }}</text></g>
       <g v-for="era in eras" :key="`${era.name}-${era.start}`"><title>{{ era.name }} · {{ era.start }}—{{ era.end }}</title><rect :x="era.startX" y="63.82" :width="era.slotWidth" height="11.41" fill="transparent"/><line :x1="era.startX" :x2="era.startX" y1="63.82" y2="75.23"/><text :x="era.labelX" y="72.51" text-anchor="middle" class="era-label">{{ era.labelVisible ? era.labelText : '' }}</text></g>
+      <line :x1="hx(range[0])" :x2="hx(range[1])" y1="114.27" y2="114.27"/>
       <g v-for="year in fineTicks" :key="year"><line :x1="hx(year)" :x2="hx(year)" :y1="year%10===0?105.83:108.27" y2="114.27"/></g>
-      <g v-for="year in ticks" :key="year"><text :x="hx(year)" y="98.34" :text-anchor="year===range[0]?'start':year===range[1]?'end':'middle'" class="year-label">{{ year }}年</text></g>
+      <g v-for="year in ticks" :key="year"><text :x="hx(year)" y="98.34" text-anchor="middle" class="year-label">{{ year }}年</text></g>
       <g v-if="selectionVisible" class="year-pointer" :transform="`translate(${hx(year)},0)`">
         <line class="selected-year" y1="0" y2="114.27"/>
         <image :href="asset('history-pointer')" x="-5" y="118.08" width="10" height="6"/>
@@ -24,12 +25,11 @@
     <button class="cancel-year" :disabled="!selectionActive" @click="$emit('clear')">× 取消选择</button>
   </section>
 
-  <svg class="history-encoding" :style="{left:`${G.dividerX+8}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth-8}px`}" viewBox="1590 885 222.55 139" aria-label="编码信息：省、部、司、案及以下；差遣官、职事官、阶官；数据来源与作者信息">
-    <image :href="'/api/design/hierarchy.svg'" x="0" y="0" width="1920" height="1080" />
-  </svg>
+  <HistoryEncoding class="history-encoding" :style="{left:`${G.dividerX+8}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth-8}px`}" />
 </template>
 <script setup>
 import {computed} from 'vue';
+import HistoryEncoding from './HistoryEncoding.vue';
 import {HISTORY_GEOMETRY as H} from '../utils/history_geometry.js';
 import {TIMELINE_GEOMETRY as BASE_GEOMETRY,yearPosition} from '../utils/timeline_viewport.js';
 import {historyYearLabels} from '../utils/history_labels.js';

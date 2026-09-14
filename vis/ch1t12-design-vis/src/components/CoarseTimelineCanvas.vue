@@ -93,6 +93,7 @@ import PaneResizeHandle from './PaneResizeHandle.vue';
 import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp,sidebarLeftFor,timelinePaneGeometry} from '../utils/resizable_layout.js';
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
+import {historyYearLabels} from '../utils/history_labels.js';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {buildTimelineYearTicks,formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
@@ -137,7 +138,7 @@ watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisib
 const selectedEmperor=computed(()=>formatTimelineEmperor(currentYear.value,props.data.meta?.emperorReigns));
 const selectedRegnal=computed(()=>formatTimelineRegnalYear(currentYear.value,props.data.meta?.eras));
 const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
-const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,(timelineWindow.value[1]-timelineWindow.value[0])>150?50:10));
+const ticks=computed(()=>historyYearLabels(timelineWindow.value,G.domainWidth));
 function x(year){return yearPosition(year,timelineWindow.value,G.domainWidth);}
 const baseLegends={
   evolution:[['existence','存续'],['start','存续开始'],['end','存续结束'],['change','变更'],['record','见存'],['merge','合入'],['split','分出'],['range','时间范围'],['doubt','时间存疑']],
