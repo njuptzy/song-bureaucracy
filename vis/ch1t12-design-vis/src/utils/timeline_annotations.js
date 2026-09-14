@@ -1,6 +1,6 @@
 /** 时间锚点不参加文字避让：四泳道共用基线，只有注释向下排布。 */
 export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
-  const compactRow=marks.length>0 && marks.every(mark=>mark.compactObservation) && lane!=='staff';
+  const compactRow=marks.length>0 && marks.every(mark=>mark.compactObservation);
   const baselineObservation=compactRow && lane!=='evolution';
   const levels=[];
   const seen=new Set();

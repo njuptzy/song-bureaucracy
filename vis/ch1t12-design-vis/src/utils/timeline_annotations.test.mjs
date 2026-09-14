@@ -94,3 +94,12 @@ test('nonoverlapping observation circles sit directly on the axis; only collisio
  const paths=annotationLeaderPaths(marks,18,'affiliation');
  assert.ok(marks.every((m,i)=>m.level!==0 || paths[i]===''));
 });
+
+test('staff quota-unknown observation sits on the axis with two-line labels beside it',()=>{
+ const marks=layoutTimelineAnnotations([{x:100,width:65,compactObservation:true},{x:100,width:65,compactObservation:true}],22,'staff',900);
+ assert.equal(marks[0].calloutY,22);
+ assert.equal(marks[0].labelY,16);
+ assert.equal(marks[0].labelX,110);
+ assert.equal(marks[1].calloutY,54);
+ assert.equal(annotationLeaderPaths(marks,22,'staff')[0],'');
+});
