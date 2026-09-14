@@ -61,7 +61,7 @@
 .undated-record{display:flex;align-items:center;gap:4px;padding:2px!important;min-height:32px;max-width:100%;position:relative;z-index:1;font-size:11px!important;text-align:left;}
 .undated-record>span:last-child{display:flex;flex-direction:column;max-width:192px;line-height:15px;}.undated-record small{color:#756156;font-size:9px;line-height:12px;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.undated-record.selected{border-color:#a05343;background:#eceadebb;}
 .lane-empty{height:100%;display:grid;place-items:center;font-size:12px;color:#756156;}
-.year-link{position:absolute;top:106.96px;height:847.04px;width:0;border-left:.6px dashed #756156;opacity:.7;pointer-events:none;z-index:3;}
+.year-link{position:absolute;top:106.96px;height:847.04px;width:1px;border:0;opacity:1;overflow:visible;pointer-events:none;z-index:3;}
 .without-undated .lane::after{display:none;}
 .quota-legend{display:inline-flex;width:20px;height:24px;gap:4px;align-items:flex-end;padding-bottom:7.5px;}.quota-legend i{flex:none;width:8px;height:5px;background:#563905;}.quota-legend i:last-child{height:15px;}
 .evidence-sidebar{position:absolute;left:1401px;top:104px;width:507px;height:933.383px;display:flex;flex-direction:column;}
