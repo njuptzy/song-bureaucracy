@@ -30,7 +30,7 @@ test('normalizing saved drag sizes does not move untouched panes',()=>{
 
 test('collapsing the whole sidebar releases its width and preserves saved pane sizes',()=>{
  const panes=readLayout({getItem:()=>JSON.stringify({sidebar:560,ai:230,sidebarCollapsed:true})});
- assert.equal(sidebarLeftFor(panes),1876);
+ assert.equal(sidebarLeftFor(panes),1908);
  assert.equal(panes.ai,230);
  panes.sidebarCollapsed=false;
  assert.equal(sidebarLeftFor(panes),1348);

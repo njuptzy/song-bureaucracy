@@ -152,4 +152,4 @@
 
 .sidebar-toggle{position:absolute;top:90px;width:104px;height:26px;z-index:9;border:.7px solid #918069!important;border-radius:2px;font-size:12px!important;padding:2px 6px!important;background:#f5f3ec!important;}
 .sidebar-toggle:hover{background:#e9e3d6!important;border-color:#563905!important;}
-.sidebar-toggle.collapsed{top:104px;width:32px;height:933.383px;writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;padding:14px 4px!important;display:flex;align-items:center;justify-content:flex-start;}
+.sidebar-toggle.collapsed{top:90px;width:26px;height:26px;padding:4px!important;display:grid;place-items:center;}

@@ -21,4 +21,4 @@ export function fitPaneWeights(ids,weights,fallback,total,min=100){
   return values.map(v=>floor+extra*(sum?v/sum:1/ids.length));
 }
 
-export function sidebarLeftFor(panes){return 1908-(panes.sidebarCollapsed?32:panes.sidebar);}
+export function sidebarLeftFor(panes){return 1908-(panes.sidebarCollapsed?0:panes.sidebar);}
