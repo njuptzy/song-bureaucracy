@@ -36,9 +36,9 @@ test('stacked leaders stop at glyph edges and skip earlier circle interiors',()=
  assert.equal(paths[0],'M 100 18 V 27.5');
  assert.equal(paths[1],'M 100 18 V 27.5 M 100 40.5 V 45.5');
 });
-test('both baseline endpoint labels receive connectors outside the text column',()=>{
+test('baseline labels use only vertical leaders, with gaps through earlier text',()=>{
  const marks=[{x:100,y:18,labelX:80,labelY:36,width:60,calloutX:null},{x:102,y:18,labelX:80,labelY:68,width:60,calloutX:null,pinnedEnd:true}];
  const paths=annotationLeaderPaths(marks,18,'staff');
- assert.ok(paths.every(p=>p.includes('H 100')||p.includes('H 102')));
- assert.ok(paths[1].includes('M 74 28 V 74'));
+ assert.deepEqual(paths,['M 100 26 V 34','M 102 26 V 34 M 102 64 V 66']);
+ assert.ok(paths.every(p=>!/[HQC]/.test(p)));
 });

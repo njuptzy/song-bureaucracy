@@ -44,10 +44,7 @@ export function annotationLeaderPaths(marks,baseline,lane){
   return marks.map(m=>{
     if(m.hideLabel || m.labelY<=baseline+8)return '';
     if(m.calloutX!=null)return clipped(m.x,baseline,m.calloutX,m.calloutY-glyphEdge(m));
-    // Baseline endpoints connect from below the symbol around the label column.
-    const nearby=marks.filter(other=>!other.hideLabel && other.labelY>baseline && other.labelX<=m.labelX+m.width && other.labelX+other.width>=m.labelX);
-    const corridor=Math.max(1,Math.min(...nearby.map(other=>other.labelX))-6);
-    const bend=baseline+10, target=m.labelY+6;
-    return [clipped(m.x,baseline,m.x,bend),clipped(m.x,bend,corridor,bend),clipped(corridor,bend,corridor,target),clipped(corridor,target,m.labelX-3,target)].join(' ');
+    // Keep every leader on its time coordinate; leave gaps at intervening labels.
+    return clipped(m.x,baseline,m.x,m.labelY-2);
   });
 }
