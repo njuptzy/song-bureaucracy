@@ -103,3 +103,11 @@ test('staff quota-unknown observation sits on the axis with two-line labels besi
  assert.equal(marks[1].calloutY,54);
  assert.equal(annotationLeaderPaths(marks,22,'staff')[0],'');
 });
+
+test('nearby staff endpoints use a small label adjustment before a lower row',()=>{
+ const result=layoutTimelineAnnotations([{x:100,width:44},{x:140,width:54}],22,'staff',900);
+ assert.equal(result[0].labelY,result[1].labelY);
+ assert.ok(result[1].labelX>result[0].labelX+result[0].width);
+ assert.ok(result[1].labelX<=140);
+ assert.ok(result.every(m=>m.y===22));
+});

@@ -13,11 +13,24 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
     const width=mark.width;
     const gap=mark.compactObservation?10:mark.changeAnnotation?12:19;
     const half=mark.compactObservation?6:12;
-    const labelX=event?(mark.x+gap+width<=plotWidth?mark.x+gap:Math.max(0,mark.x-width-gap)):Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
-    const left=event?Math.min(mark.x-half,labelX):labelX;
-    const right=event?Math.max(mark.x+half,labelX+width):labelX+width;
+    let labelX=event?(mark.x+gap+width<=plotWidth?mark.x+gap:Math.max(0,mark.x-width-gap)):Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
+    let left=event?Math.min(mark.x-half,labelX):labelX;
+    let right=event?Math.max(mark.x+half,labelX+width):labelX+width;
     const padding=mark.compactObservation?4:8;
     let level=levels.findIndex(spans=>spans.every(([a,b])=>left>b+padding || right<a-padding));
+    // Staff labels can move a few pixels beside their fixed time anchor before
+    // consuming another full text row. Keep the year inside the label bounds.
+    if(lane==='staff' && !event){
+      for(let i=0;i<(level<0?levels.length:level);i++){
+        let candidate=left;
+        for(const [a,b] of [...levels[i]].sort((a,b)=>a[0]-b[0])){
+          if(candidate<=b+padding && candidate+width>=a-padding)candidate=b+padding+1;
+        }
+        if(candidate-left<=24 && candidate<=mark.x && candidate+width<=plotWidth){
+          labelX=candidate;left=candidate;right=candidate+width;level=i;break;
+        }
+      }
+    }
     if(level<0)level=levels.length;
     if(!levels[level])levels[level]=[];
     levels[level].push([left,right]);
