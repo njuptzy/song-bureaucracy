@@ -688,7 +688,7 @@ class TimelineEvidenceReviewService(EvidenceReviewService):
             if not event or not citation:
                 raise EvidenceReviewError("未找到事件或引文", code="not_found", status=404)
             sources = json.loads(event["source_record_ids"])
-            linked = citation_id in json.loads(event["event_evidence_ids"]) or (citation["target_table"] == "TimelineEvents" and citation["target_id"] == target_id) or any(r["table"] == citation["target_table"] and r["id"] == citation["target_id"] for r in sources)
+            linked = citation_id in json.loads(event["event_evidence_ids"]) or (citation["target_table"] == "TimelineEvents" and citation["target_id"] == target_id)
             if not linked:
                 raise EvidenceReviewError("该引文未关联当前事件", code="not_found", status=404)
             def entity(value):

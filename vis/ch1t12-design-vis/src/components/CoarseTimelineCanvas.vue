@@ -269,7 +269,13 @@ function cancelResize(){if(resizeSnapshot){const {sizes,...previous}=resizeSnaps
 function resetPane(key){if(key.startsWith('lane:'))panes.lanes=null;else panes[key]=DEFAULT_LAYOUT[key];savePanes();}
 
 const citationRows=computed(()=>selected.value?[...new Set([...(selected.value.evidenceKeys || [selected.value.key]),...(selected.value.contract?[selected.value.key]:[])])].flatMap(key=>(props.data.citations?.[key] || []).map(c=>({...c,reviewTimepointId:/^T\d+$/.test(key)?Number(key.slice(1)):null}))):[]);
-const citations=computed(()=>uniqueEvidenceCitations(citationRows.value));
+const citations=computed(()=>{
+ const event=selected.value?.contract;
+ if(!event)return uniqueEvidenceCitations(citationRows.value);
+ const ids=new Set((event.event_evidence_ids || []).map(Number));
+ const direct=props.data.citations?.[selected.value.key] || [];
+ return uniqueEvidenceCitations([...citationRows.value.filter(c=>ids.has(Number(c.id))),...direct]);
+});
 const relationEvidenceKeys=computed(()=>selected.value ? [...new Set([...(selected.value.evidenceKeys || []),...(selected.value.kind==='relation'?[`R${selected.value.sourceId ?? selected.value.id}`]:[])])].filter(key=>/^R\d+$/.test(key)) : []);
 const relationOriginal=computed(()=>relationshipSourceOriginal(props.data,relationEvidenceKeys.value));
 const relationEndpoints=computed(()=>{

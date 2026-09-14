@@ -86,6 +86,15 @@ def validate_event(row, entity_ids=None):
             if row.get(key) is not None and str(row[key]) not in entity_ids: errors.append(f'{key} 指向不存在实体')
     return errors
 
+def direct_evidence_sources(source_key, sources):
+    """来源记录负责追溯；只有直接关系/事件及推导终止的证据负责核验。"""
+    if re.fullmatch(r'R\d+', source_key):
+        return [('Relationships', int(source_key[1:]))]
+    if source_key.startswith('X:'):
+        match = re.search(r':T(\d+):end$', source_key)
+        return [ref for ref in sources if ref[0] == 'Relationships'] + ([('Timepoints', int(match[1]))] if match else [])
+    return sources
+
 def migrate(connection):
     """Idempotent synchronization; field-level expert overrides always win."""
     if not connection.in_transaction: connection.execute("BEGIN")
@@ -125,7 +134,7 @@ def migrate(connection):
             relation_type=relation, lane=lane, event_type=typ, time_type=time[0], event_time=time[1],
             staff_type=personnel, staff_quota=amount, review_status='pending',
             source_record_ids=[{'table':t,'id':i} for t,i in sources],
-            event_evidence_ids=sorted({c for s in sources for c in evidence[s]}), field_overrides={},
+            event_evidence_ids=sorted({c for s in direct_evidence_sources(key, sources) for c in evidence[s]}), field_overrides={},
             description=description, raw_time=raw, mapping_reason=reason, active=1))
     for i,p in points.items():
         typ = p.get('event_type') if p.get('event_type') in EVENT_TYPES else 'unclassified'
@@ -193,7 +202,7 @@ def migrate(connection):
             existing=endings[key]
             all_sources={(r['table'],r['id']) for r in existing['source_record_ids']} | set(sources)
             existing['source_record_ids']=[{'table':t,'id':i} for t,i in sorted(all_sources)]
-            existing['event_evidence_ids']=sorted({c for ref in all_sources for c in evidence[ref]})
+            existing['event_evidence_ids']=sorted({c for ref in direct_evidence_sources(key, all_sources) for c in evidence[ref]})
             continue
         add(key,opening['entity_id'],opening['lane'],'affiliation_end',(stop['time_type'],stop['event_time']),sources,
             stop['description'],stop['raw_time'],

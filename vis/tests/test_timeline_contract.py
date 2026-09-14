@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from vis.backend.timeline_contract import migrate, event_time, validate_event
+from vis.backend.timeline_contract import migrate, event_time, validate_event, direct_evidence_sources
 from vis.tests.test_revision_store import make_database, normalize_time, REVISION
 
 class TimelineContractTests(unittest.TestCase):
@@ -14,6 +14,21 @@ class TimelineContractTests(unittest.TestCase):
         make_database(self.path)
         with sqlite3.connect(self.path) as c:
             migrate(c)
+
+    def test_relation_evidence_does_not_include_endpoint_background(self):
+        refs=[('Relationships',633),('Timepoints',788),('Timepoints',809)]
+        self.assertEqual(direct_evidence_sources('R633',refs),[('Relationships',633)])
+        refs.append(('Timepoints',999))
+        self.assertEqual(direct_evidence_sources('X:上下级机构:406:410:T999:end',refs),[('Relationships',633),('Timepoints',999)])
+
+    def test_evidence_repair_is_idempotent_and_preserves_traceability(self):
+        from vis.backend.repair_timeline_evidence_scope import repair
+        with sqlite3.connect(self.path) as c:
+            c.row_factory=sqlite3.Row
+            before=[tuple(row) for row in c.execute('SELECT id,source_record_ids,field_overrides,event_type,event_time FROM TimelineEvents ORDER BY id')]
+            repair(c)
+            self.assertEqual(repair(c),[])
+            self.assertEqual(before,[tuple(row) for row in c.execute('SELECT id,source_record_ids,field_overrides,event_type,event_time FROM TimelineEvents ORDER BY id')])
 
     def test_time_and_validation(self):
         self.assertEqual(event_time('宋初'),('unknown',None))
