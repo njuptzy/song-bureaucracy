@@ -9,6 +9,7 @@ from evidence_review import (
     DEEPSEEK_OFFICIAL_URL,
     EvidenceReviewError,
     EvidenceReviewService,
+    TimelineEvidenceReviewService,
     load_evidence,
     validate_model_result,
 )
@@ -53,6 +54,56 @@ class EvidenceReviewTest(unittest.TestCase):
         self.cache_path.unlink(missing_ok=True)
         Path(f"{self.cache_path}-wal").unlink(missing_ok=True)
         Path(f"{self.cache_path}-shm").unlink(missing_ok=True)
+
+    def timeline_service(self):
+        from timeline_contract import SCHEMA
+        import json
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("ALTER TABLE Entities ADD COLUMN type TEXT DEFAULT '机构'")
+            conn.executescript(SCHEMA)
+            conn.execute("INSERT INTO TimelineEvents(id,source_key,entity_id,lane,event_type,time_type,event_time,review_status,source_record_ids,event_evidence_ids,description) VALUES(7,'T2',1,'evolution','rename','range','1127—1128','pending',?,?,'更名')", (json.dumps([{'table':'Timepoints','id':2}]),'[3]'))
+        return TimelineEvidenceReviewService(self.path, dictionary_db_path=self.dictionary_path, cache_db_path=self.cache_path)
+
+    def test_timeline_reads_new_fields_not_legacy_timepoint(self):
+        service=self.timeline_service()
+        evidence=service._load(7,3)
+        self.assertEqual(evidence.event,'更名')
+        self.assertEqual(evidence.fields['event_type'],'rename')
+        self.assertEqual(evidence.fields['time_type'],'range')
+        self.assertEqual(evidence.fields['event_time'],'1127—1128')
+        self.assertNotIn('lifecycle_effect',evidence.fields)
+        with self.assertRaises(EvidenceReviewError): service._load(7,4)
+        before=evidence.fingerprint()
+        with sqlite3.connect(self.path) as conn: conn.execute("UPDATE TimelineEvents SET event_time='1127—1129' WHERE id=7")
+        self.assertNotEqual(before,service._load(7,3).fingerprint())
+
+    def test_timeline_staff_fields_and_cache_are_bound_to_current_event(self):
+        service=self.timeline_service()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE TimelineEvents SET lane='staff',staff_type='clerk',staff_quota=3,source_entity_id=1,target_entity_id=1,relation_type='编制隶属' WHERE id=7")
+        evidence=service._load(7,3)
+        self.assertEqual(evidence.fields['staff_type'],'clerk')
+        self.assertEqual(evidence.fields['staff_quota'],3)
+        self.assertIn('source_entity_id',evidence.fields)
+        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
+        result={**assessment,'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
+        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=result):
+            reviewed=service.review(7,3)
+            self.assertEqual(reviewed['timeline_event_id'],7)
+            self.assertNotIn('timepoint_id',reviewed)
+            self.assertEqual(reviewed['reviewed_fields']['staff_quota'],3)
+            self.assertTrue(service.cached_review(7,3)['cached'])
+            with sqlite3.connect(self.path) as conn:conn.execute("UPDATE TimelineEvents SET staff_quota=4 WHERE id=7")
+            self.assertIsNone(service.cached_review(7,3))
+
+    def test_timeline_validator_requires_actual_new_fields(self):
+        evidence=self.timeline_service()._load(7,3)
+        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'明确','suggestion':'无需修改'}
+        result={**assessment,'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
+        validated=validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))
+        self.assertIn('event_time',validated['checks'])
+        result['checks']['lifecycle_effect']=assessment
+        with self.assertRaises(EvidenceReviewError):validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))
 
     def test_loads_only_citation_owned_by_timepoint(self):
         evidence = load_evidence(

@@ -46,6 +46,7 @@ from revision_store import RevisionError, RevisionStore  # noqa: E402
 from evidence_review import (  # noqa: E402
     EvidenceReviewError,
     EvidenceReviewService,
+    TimelineEvidenceReviewService,
 )
 ENTRIES_DB = REPO_ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
 EVIDENCE_REVIEWS_DB = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
@@ -92,6 +93,16 @@ def get_evidence_review_service() -> EvidenceReviewService:
             cache_db_path=EVIDENCE_REVIEWS_DB,
         )
     return _evidence_review_service
+
+
+_timeline_evidence_review_service = None
+
+def get_timeline_evidence_review_service():
+    global _timeline_evidence_review_service
+    if _timeline_evidence_review_service is None:
+        _timeline_evidence_review_service = TimelineEvidenceReviewService(ENTRIES_DB,
+            dictionary_db_path=DICT_DB, dictionary_table=DICT_TABLE, cache_db_path=EVIDENCE_REVIEWS_DB)
+    return _timeline_evidence_review_service
 
 
 def allow_evidence_request(client_ip: str, cookie: str) -> bool:
@@ -1749,8 +1760,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send(200, b'{"ok":true}', "application/json")
             return
-        if path == "/api/evidence-review":
-            timepoint_text = query.get("timepoint_id", [""])[0]
+        if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
+            timeline_review = path == "/api/timeline-evidence-review"
+            target_field = "timeline_event_id" if timeline_review else "timepoint_id"
+            review_service = get_timeline_evidence_review_service if timeline_review else get_evidence_review_service
+            timepoint_text = query.get(target_field, [""])[0]
             citation_text = query.get("citation_row_id", [""])[0]
             if not re.fullmatch(r"[1-9]\d*", timepoint_text) or not re.fullmatch(r"[1-9]\d*", citation_text):
                 self._send_json(400, {
@@ -1760,7 +1774,7 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 return
             try:
-                cached = get_evidence_review_service().cached_review(
+                cached = review_service().cached_review(
                     int(timepoint_text), int(citation_text)
                 )
             except EvidenceReviewError as exc:
@@ -1797,7 +1811,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path == "/api/evidence-review":
+        if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
+            timeline_review = path == "/api/timeline-evidence-review"
+            target_field = "timeline_event_id" if timeline_review else "timepoint_id"
+            review_service = get_timeline_evidence_review_service if timeline_review else get_evidence_review_service
             fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
             origin = self.headers.get("Origin", "")
             host = self.headers.get("Host", "")
@@ -1843,14 +1860,14 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
-            if not isinstance(payload, dict) or set(payload) != {"timepoint_id", "citation_row_id"}:
+            if not isinstance(payload, dict) or set(payload) != {target_field, "citation_row_id"}:
                 self._send_json(400, {
                     "error": "引文核验请求字段不合法",
                     "code": "invalid_request",
                     "retryable": False,
                 })
                 return
-            timepoint_id = payload.get("timepoint_id")
+            timepoint_id = payload.get(target_field)
             citation_row_id = payload.get("citation_row_id")
             if (
                 isinstance(timepoint_id, bool) or not isinstance(timepoint_id, int)
@@ -1863,7 +1880,7 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
-            self._evidence_call(lambda: get_evidence_review_service().review(
+            self._evidence_call(lambda: review_service().review(
                 timepoint_id, citation_row_id
             ))
             return

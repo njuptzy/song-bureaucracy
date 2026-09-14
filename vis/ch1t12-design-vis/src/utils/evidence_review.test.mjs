@@ -9,6 +9,7 @@ import {
   evidenceReviewQuotationHighlights,
   evidenceReviewSections,
   requestCachedEvidenceReview,
+  requestEvidenceReview,
 } from "./evidence_review.js";
 
 test("review key separates citation rows on one timepoint", () => {
@@ -156,4 +157,17 @@ test("关系引文先出现时去重仍保留时间点核验配对", () => {
   assert.equal(rows.length,1);
   assert.equal(rows[0].id,1816);
   assert.equal(rows[0].reviewTimepointId,791);
+});
+
+test("新事件核验请求使用独立接口和事件ID", async () => {
+ const original=globalThis.fetch,calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push([url,options]);return {ok:true,status:200,json:async()=>({timeline_event_id:16397,citation_row_id:1842})};};
+ try {
+  await requestEvidenceReview(16397,1842,undefined,true);
+  await requestCachedEvidenceReview(16397,1842,undefined,true);
+  assert.equal(calls[0][0],'/api/timeline-evidence-review');
+  assert.deepEqual(JSON.parse(calls[0][1].body),{timeline_event_id:16397,citation_row_id:1842});
+  assert.match(calls[1][0],/timeline_event_id=16397/);
+  assert.doesNotMatch(calls[1][0],/timepoint_id/);
+ } finally {globalThis.fetch=original;}
 });

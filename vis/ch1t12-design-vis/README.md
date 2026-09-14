@@ -103,3 +103,11 @@ src/utils/coarse_timeline.js
 四泳道之间的分界线、原文栏左侧分界线、时间未定栏左侧分界线，以及原文／校订／AI 的横向分界线均支持拖动。只重新分配相邻区域的空间，日期坐标、历史时间轴与固定存续主线共同更新。泳道保留最小可读高度；未手动设置时仍按内容自动分配。
 
 手柄悬停高亮；方向键每次调整 8 个设计像素，Shift＋方向键调整 24；Esc 取消当前拖动；双击或 Enter 恢复该类默认尺寸（泳道恢复自动分配）。尺寸保存在本机浏览器 `song-timeline-pane-layout-v1`，切换实体或刷新仍保留，不写入历史数据。校订窗口仅在进入修改或打开修改工作区时出现，对应手柄也随之显示。
+
+### 演变页新字段引文核验
+
+演变页使用 `/api/timeline-evidence-review`，GET/POST 参数为 `timeline_event_id` 和 `citation_row_id`。服务从正式库的 `TimelineEvents` 读取事件描述及字段，验证引文与事件的追溯关联；不接收浏览器自行提供的事实值。
+
+核验项目为事件描述、`entity_id`、`lane`、`event_type`、`time_type`、`event_time`；关系事件增加 `relation_type`、`source_entity_id`、`target_entity_id`；编制事件增加 `staff_type`、`staff_quota`。`review_status` 不由模型自动确认。新提示词使用 exact/range/unknown，range 为事件发生时间范围；不使用旧 lifecycle_effect。核验框按适用字段展示，点击展开依据、理由和建议。
+
+新事件、字段值、引用内容均参与缓存指纹，与旧时间点核验结果隔离。未提交的校订值与服务返回字段不一致时，不展示该结果为当前值的通过状态。原层级页的时间点接口保持独立。

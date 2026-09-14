@@ -94,14 +94,14 @@ export function evidenceReviewSections(result) {
   return sections;
 }
 
-export async function requestEvidenceReview(timepointId, citationRowId, signal) {
-  const response = await fetch("/api/evidence-review", {
+export async function requestEvidenceReview(timepointId, citationRowId, signal, timeline = false) {
+  const response = await fetch(timeline ? "/api/timeline-evidence-review" : "/api/evidence-review", {
     method: "POST",
     cache: "no-store",
     signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      timepoint_id: Number(timepointId),
+      [timeline ? "timeline_event_id" : "timepoint_id"]: Number(timepointId),
       citation_row_id: Number(citationRowId),
     }),
   });
@@ -120,12 +120,12 @@ export async function requestEvidenceReview(timepointId, citationRowId, signal) 
   return payload;
 }
 
-export async function requestCachedEvidenceReview(timepointId, citationRowId, signal) {
+export async function requestCachedEvidenceReview(timepointId, citationRowId, signal, timeline = false) {
   const query = new URLSearchParams({
-    timepoint_id: String(Number(timepointId)),
+    [timeline ? "timeline_event_id" : "timepoint_id"]: String(Number(timepointId)),
     citation_row_id: String(Number(citationRowId)),
   });
-  const response = await fetch(`/api/evidence-review?${query}`, {
+  const response = await fetch(`${timeline ? "/api/timeline-evidence-review" : "/api/evidence-review"}?${query}`, {
     method: "GET",
     cache: "no-store",
     signal,
