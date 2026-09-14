@@ -189,12 +189,20 @@ function undoCanvasNavigation() {
 function handleSelectionChange(selection) {
   selectedFact.value = selection;
   if (selection?.entityId != null) void loadEntityDetails(selection.entityId);
-  const relationIds = selection?.kind === "relation"
-    ? [selection.id]
-    : (selection?.item?.evidenceKeys || [])
-      .map((key) => /^R(\d+)$/.exec(String(key))?.[1])
-      .filter(Boolean);
-  relationIds.forEach((relationId) => void loadRelationDetails(relationId));
+  const relationIds = [...new Set([
+    ...(selection?.kind === "relation" ? [selection.id] : []),
+    ...(selection?.item?.evidenceKeys || []).map((key) => /^R(\d+)$/.exec(String(key))?.[1]),
+  ].filter(Boolean))];
+  relationIds.forEach((relationId) => {
+    void loadRelationDetails(relationId);
+    const relation = (baseData.value?.timelineRelations || []).find(row => String(row.id) === String(relationId));
+    const pointIds = new Set([relation?.subject_id, relation?.object_id].filter(id => id != null).map(String));
+    for (const bucket of [baseData.value?.timepoints, baseData.value?.preSongTimepoints]) {
+      for (const [entityId, points] of Object.entries(bucket || {})) {
+        if (points.some(point => pointIds.has(String(point.id)))) void loadEntityDetails(entityId);
+      }
+    }
+  });
   if (editMode.value && selection && !connectionMode.value) {
     revisionDrawer.value = "";
   }

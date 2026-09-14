@@ -74,9 +74,9 @@
       <aside id="timeline-evidence-sidebar" v-show="!panes.sidebarCollapsed" class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
         <section class="original-panel"><img class="original-border" :src="asset('original-border')" alt=""/><h2 class="panel-title">原文 · {{ sourceTitle }}</h2><div class="source-toolbar"><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span></p><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav></div>
           <div v-if="pendingOpen" class="pending-list"><p class="panel-note">仅保留类型不足或无法映射的记录，不使用事件文字猜测。</p><button v-for="record in model.pending" :key="record.key" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}</span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ record.reason }}</small></button><p v-if="!model.pending.length" class="panel-note">当前对象没有待归类记录。</p></div>
-          <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><span>{{ selected.key }} · {{ selected.date.raw }}</span><b>待核</b><h3>{{ selected.description }}</h3><p>{{ selected.reason }}</p><p>{{ selected.date.basis }}</p><p v-if="selected.intervalReason">{{ selected.intervalReason }}</p></header><section class="quotations"><h4>本条依据</h4><p v-if="!citations.length && !selected.raw.quotation">当前记录尚无已加载的逐字引文。</p><blockquote v-if="selected.raw.quotation && !citations.length">{{ selected.raw.quotation }}</blockquote><article v-for="citation in citations" :key="citation.id"><blockquote>{{ citation.quotation || '未载引文' }}</blockquote><small>{{ citation.citation }}</small></article></section></template>
-            <section v-for="entry in recordDetailsOpen?relationSourceEntries:[]" :key="entry.id" class="relation-original"><h3 class="source-title">{{ entry.title }}</h3><p class="source-meta">关系来源词条 · 第 {{ entry.page }} 页</p><div class="source-text">{{ entry.originalText }}</div></section>
-            <h3 v-if="selected && recordDetailsOpen" class="source-title">{{ sourceTitle }}原文</h3><div class="source-text">{{ originalText || '正在读取辞典原文…' }}</div>
+          <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><template v-if="relationEvidenceKeys.length"><section class="relation-original"><h3 class="source-title">关系来源词条原文</h3><div class="source-text">{{ relationOriginal.text }}</div></section><section v-for="entry in relationEndpoints" :key="entry.id" class="relation-original"><h3 class="source-title">{{ entry.title }} · 端点词条</h3><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template><header class="record-context"><span>{{ selected.key }} · {{ selected.date.raw }}</span><b>待核</b><h3>{{ selected.description }}</h3><p>{{ selected.reason }}</p><p>{{ selected.date.basis }}</p><p v-if="selected.intervalReason">{{ selected.intervalReason }}</p></header><section class="quotations"><h4>本条依据</h4><p v-if="!citations.length && !selected.raw.quotation">当前记录尚无已加载的逐字引文。</p><blockquote v-if="selected.raw.quotation && !citations.length">{{ selected.raw.quotation }}</blockquote><article v-for="citation in citations" :key="citation.id"><blockquote>{{ citation.quotation || '未载引文' }}</blockquote><small>{{ citation.citation }}</small></article></section></template>
+
+            <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text">{{ originalText || '正在读取辞典原文…' }}</div>
           </div>
           <footer class="source-footer">向下滚动阅读全文</footer>
         </section>
@@ -104,6 +104,8 @@ import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panW
 import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {buildTimelineYearTicks,formatTimelineSelectionHeader} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
+import { relationshipSourceOriginal } from '../utils/relationship_source.js';
+import { dictionaryEntryText } from '../utils/dictionary_entry';
 import { buildYearSnapshot } from '../utils/snapshot.js';
 import { requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
 const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
@@ -266,7 +268,19 @@ function cancelResize(){if(resizeSnapshot){const {sizes,...previous}=resizeSnaps
 function resetPane(key){if(key.startsWith('lane:'))panes.lanes=null;else panes[key]=DEFAULT_LAYOUT[key];savePanes();}
 
 const citations=computed(()=>selected.value?[...new Map([...(selected.value.evidenceKeys || [selected.value.key]),`V${selected.value.id}`].flatMap(key=>props.data.citations?.[key] || []).map(c=>[c.id,c])).values()]:[]);
-const relationSourceEntries=computed(()=>selected.value?.kind==='relation' ? [...new Map((props.data.relationshipSources?.[selected.value.sourceId ?? selected.value.id] || []).flatMap(r=>r.entries || []).map(e=>[e.id,e])).values()] : []);
+const relationEvidenceKeys=computed(()=>selected.value ? [...new Set([...(selected.value.evidenceKeys || []),...(selected.value.kind==='relation'?[`R${selected.value.sourceId ?? selected.value.id}`]:[])])].filter(key=>/^R\d+$/.test(key)) : []);
+const relationOriginal=computed(()=>relationshipSourceOriginal(props.data,relationEvidenceKeys.value));
+const relationEndpoints=computed(()=>{
+ const ids=new Set();
+ for(const key of relationEvidenceKeys.value){
+  const relation=index.value.relationsById.get(key.slice(1));
+  for(const pointId of [relation?.subject_id,relation?.object_id]){const point=index.value.points.get(String(pointId));if(point)ids.add(point.entity_id);}
+ }
+ for(const entity of [selected.value?.source,selected.value?.target])if(entity)ids.add(entity.id);
+ if(selected.value?.counterpartId)ids.add(selected.value.counterpartId);
+ if(relationEvidenceKeys.value.length)ids.add(focusId.value);
+ return [...ids].map(id=>index.value.entities.get(String(id))).filter(Boolean).map(entity=>({id:entity.id,title:entity.title,text:dictionaryEntryText(props.data.dictionary?.[entity.title] || {})}));
+});
 const sourceTitle=computed(()=>model.value.focus?.title || '');
 const source=computed(()=>props.data.dictionary?.[sourceTitle.value] || {});
 const originalText=computed(()=>[source.value.text || source.value.summary,...[['origin','职源与沿革'],['duty','职掌'],['composition','编制'],['children','下属机构'],['aliases','别称']].map(([k,title])=>source.value[k]?`${title}：${source.value[k]}`:'')].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join('\n\n'));
@@ -274,7 +288,7 @@ function emitState(mode='evolution',overrides={}){emit('state-change',{...props.
 function chooseEntity(id){focusId.value=id;selectedKey.value='';recordDetailsOpen.value=false;searchOpen.value=false;pendingOpen.value=false;for(const el of Object.values(laneScrolls))el?.scrollTo({top:0});emit('selection-change',null);emit('detail-entity-change',id);emitState();}
 function navigate(mode){const focus=model.value.focus;const keepYear=buildYearSnapshot(props.data,currentYear.value).entityIds.has(focusId.value);emitState(mode,{timelineSelectionActive:keepYear,selectedCategory:focus?.category || props.initialState?.selectedCategory || '中央机构',compositionFocusId:mode==='composition' && focus?.type==='机构'?focus.id:null});}
 function recordTitle(r){return `${r.key} · ${r.date.raw}\n${r.description}\n${r.reason}\n${r.date.basis}${r.personnelEvidence?.source==='dictionary_definition'?`\n官吏性质待核：${r.personnelEvidence.title}词条，第${r.personnelEvidence.page}页，“${r.personnelEvidence.quotation}”`:''}`;}
-function selectRecord(record){if(!record)return;if(selectedKey.value===record.key){recordDetailsOpen.value=false;clearYear();return;}recordDetailsOpen.value=false;selectedKey.value=record.key;if(record.date.start!=null && record.date.start>=960 && record.date.start<=1279){currentYear.value=record.date.start;selectionActive.value=true;}else{selectionActive.value=false;}pendingOpen.value=false;emit('selection-change',selectionForRecord(record));emitState();originalScroll.value?.scrollTo({top:0});}
+function selectRecord(record){if(!record)return;if(selectedKey.value===record.key){recordDetailsOpen.value=false;clearYear();return;}recordDetailsOpen.value=record.kind==='relation' || (record.evidenceKeys || []).some(key=>/^R\d+$/.test(key));selectedKey.value=record.key;if(record.date.start!=null && record.date.start>=960 && record.date.start<=1279){currentYear.value=record.date.start;selectionActive.value=true;}else{selectionActive.value=false;}pendingOpen.value=false;emit('selection-change',selectionForRecord(record));emitState();originalScroll.value?.scrollTo({top:0});}
 function showRow(row){if(row.records[0])selectRecord(row.records[0]);}
 function setYear(year){currentYear.value=Math.round(Math.max(960,Math.min(1279,Number(year)||960)));selectionActive.value=true;emitState();}
 function clearYear(){selectionActive.value=false;selectedKey.value='';emit('selection-change',null);emitState();}
