@@ -20,3 +20,32 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
   }
   return result;
 }
+
+/** Route leaders to visual edges, masking every intervening glyph and label. */
+export function annotationLeaderPaths(marks,baseline,lane){
+  const boxes=[];
+  for(const m of marks){
+    const cx=m.calloutX??m.x,cy=m.calloutX==null?m.y:m.calloutY;
+    boxes.push({x1:cx-8,x2:cx+8,y1:cy-8,y2:cy+8});
+    if(!m.hideLabel)boxes.push({x1:m.labelX-2,x2:m.labelX+m.width+2,y1:m.labelY-2,y2:m.labelY+(lane==='staff'?26:12)+2});
+  }
+  function clipped(x1,y1,x2,y2){
+    const vertical=x1===x2,a=vertical?y1:x1,b=vertical?y2:x2;
+    let spans=[[Math.min(a,b),Math.max(a,b)]];
+    for(const box of boxes){
+      if(vertical?(x1<box.x1||x1>box.x2):(y1<box.y1||y1>box.y2))continue;
+      const lo=vertical?box.y1:box.x1,hi=vertical?box.y2:box.x2;
+      spans=spans.flatMap(([s,e])=>hi<=s||lo>=e?[[s,e]]:[[s,Math.min(e,lo)],[Math.max(s,hi),e]].filter(([u,v])=>v>u));
+    }
+    return spans.filter(([s,e])=>e-s>.5).map(([s,e])=>vertical?`M ${x1} ${s} V ${e}`:`M ${s} ${y1} H ${e}`).join(' ');
+  }
+  return marks.map(m=>{
+    if(m.hideLabel || m.labelY<=baseline+8)return '';
+    if(m.calloutX!=null)return clipped(m.x,baseline,m.calloutX,m.calloutY-8);
+    // Baseline endpoints connect from below the symbol around the label column.
+    const nearby=marks.filter(other=>!other.hideLabel && other.labelY>baseline && other.labelX<=m.labelX+m.width && other.labelX+other.width>=m.labelX);
+    const corridor=Math.max(1,Math.min(...nearby.map(other=>other.labelX))-6);
+    const bend=baseline+10, target=m.labelY+6;
+    return [clipped(m.x,baseline,m.x,bend),clipped(m.x,bend,corridor,bend),clipped(corridor,bend,corridor,target),clipped(corridor,target,m.labelX-3,target)].join(' ');
+  });
+}

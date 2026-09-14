@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layoutTimelineAnnotations} from './timeline_annotations.js';
+import {layoutTimelineAnnotations,annotationLeaderPaths} from './timeline_annotations.js';
 for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: crowded labels never displace time anchors or quota baselines`,()=>{
  const marks=[{x:100,width:140},{x:100,width:130},{x:110,width:140},{x:400,width:80}];
  const result=layoutTimelineAnnotations(marks,35,lane,900);
@@ -28,4 +28,17 @@ test('duplicate observations keep separate compact icon-label pairs',()=>{
  assert.equal(result.filter(m=>m.showAnchor).length,2);
  for(const mark of result){assert.equal(mark.calloutX,mark.x);assert.equal(mark.calloutY,mark.labelY+6);assert.equal(mark.labelX,mark.calloutX+10);}
  assert.notEqual(result[0].calloutY,result[1].calloutY);
+});
+
+test('stacked leaders stop at glyph edges and skip earlier circle interiors',()=>{
+ const marks=layoutTimelineAnnotations([{x:100,width:70,compactObservation:true},{x:100,width:70,compactObservation:true}],18,'affiliation',900);
+ const paths=annotationLeaderPaths(marks,18,'affiliation');
+ assert.equal(paths[0],'M 100 18 V 26');
+ assert.equal(paths[1],'M 100 18 V 26 M 100 42 V 44');
+});
+test('both baseline endpoint labels receive connectors outside the text column',()=>{
+ const marks=[{x:100,y:18,labelX:80,labelY:36,width:60,calloutX:null},{x:102,y:18,labelX:80,labelY:68,width:60,calloutX:null,pinnedEnd:true}];
+ const paths=annotationLeaderPaths(marks,18,'staff');
+ assert.ok(paths.every(p=>p.includes('H 100')||p.includes('H 102')));
+ assert.ok(paths[1].includes('M 74 28 V 74'));
 });
