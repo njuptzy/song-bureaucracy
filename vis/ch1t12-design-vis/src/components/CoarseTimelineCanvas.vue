@@ -16,7 +16,7 @@
       </div>
       <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 28`">
         <g v-for="year in fineTicks" :key="`tick-${year}`" :transform="`translate(${(year-timelineWindow[0])/(timelineWindow[1]-timelineWindow[0])*G.domainWidth},0)`"><line :y1="[1000,1200].includes(year)?13.81:16.25" y2="22"/></g>
-        <g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="!selectionVisible || year!==currentYear" :transform="`scale(${G.domainWidth / (1324.73 * (timelineWindow[1]-timelineWindow[0]) / (timelineWindow[1]+1-timelineWindow[0]))} 1)`" y="10" text-anchor="middle">{{ year }}年</text></g>
+        <g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text v-if="axisYearLayout.visible.includes(year)" :transform="`scale(${axisLabelScale} 1)`" y="10" text-anchor="middle">{{ year }}年</text></g>
         <line y1="22" y2="22" :x2="G.domainWidth" />
         <g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="13" y2="28"/><text class="selected-year-number" :x="selectedYearTextX" y="10">{{ currentYear }}年</text></g>
       </svg></div>
@@ -99,6 +99,7 @@ import {DEFAULT_LAYOUT,LAYOUT_KEY,readLayout,resizeAdjacent,fitPaneWeights,clamp
 import EvolutionAxisBand from './EvolutionAxisBand.vue';
 import HistoryTimeline from './HistoryTimeline.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
+import {layoutAxisYearLabels} from '../utils/history_labels.js';
 import {buildTimelineYearTicks} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
 import { buildYearSnapshot } from '../utils/snapshot.js';
@@ -139,8 +140,13 @@ watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisib
  Object.assign(G,timelinePaneGeometry(panes,BASE_GEOMETRY));
  emit('layout-change',{collapsed:panes.sidebarCollapsed,x:sidebarLeft.value,y:903.73-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
 },{immediate:true});
-const selectedYearTextX=computed(()=>currentYear.value>timelineWindow.value[1]-15?-70:5);
+const selectedYearTextX=computed(()=>axisYearLayout.value.selectedOffset);
 const ticks=computed(()=>buildTimelineYearTicks(...timelineWindow.value,10));
+const axisLabelScale=computed(()=>G.domainWidth/(1324.73*(timelineWindow.value[1]-timelineWindow.value[0])/(timelineWindow.value[1]+1-timelineWindow.value[0])));
+const axisYearLayout=computed(()=>{
+ fontReady.value;
+ return layoutAxisYearLabels({years:ticks.value,x,width:G.domainWidth,measure:measureLabel,scale:axisLabelScale.value,selectedYear:selectionVisible.value?currentYear.value:null});
+});
 const fineTicks=computed(()=>buildTimelineYearTicks(timelineWindow.value[0],timelineWindow.value[1]+1,10));
 function x(year){return yearPosition(year,timelineWindow.value,G.domainWidth);}
 const baseLegends={

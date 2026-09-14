@@ -21,3 +21,20 @@ export function historyYearLabels(range, width, fontSize=10.03, gap=8) {
   if(endLeft>=right+gap)result.push(end);
   return result;
 }
+
+// Selected label has priority; only labels move/hide, never their date ticks.
+export function layoutAxisYearLabels({years, x, width, measure, scale=1, selectedYear=null, gap=4}) {
+  const selectedWidth=selectedYear===null?0:measure(`${selectedYear}年`,10);
+  const selectedLeft=selectedYear===null?null:Math.max(0,Math.min(width-selectedWidth,x(selectedYear)+5));
+  const selected=selectedLeft===null?null:{left:selectedLeft,right:selectedLeft+selectedWidth};
+  const visible=[];
+  let previousRight=-Infinity;
+  for(const year of years){
+    const half=measure(`${year}年`,10.03)*scale/2;
+    const left=x(year)-half,right=x(year)+half;
+    if(selected&&(year===selectedYear || (left<selected.right+gap && right>selected.left-gap)))continue;
+    if(left<previousRight+gap)continue;
+    visible.push(year);previousRight=right;
+  }
+  return {visible,selectedOffset:selected===null?0:selected.left-x(selectedYear)};
+}
