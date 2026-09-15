@@ -84,3 +84,8 @@ test('legend shares undated boundaries while bottom dates use the upper domain',
   assert.ok(g.plotLeft+g.domainWidth<g.laneLeft+historyWidth);
  }
 });
+
+test('evolution year origin matches the original hierarchy origin',()=>{
+ assert.equal(TIMELINE_GEOMETRY.plotLeft,221.63);
+ assert.equal(TIMELINE_GEOMETRY.laneLeft+TIMELINE_GEOMETRY.labelWidth,221.63);
+});

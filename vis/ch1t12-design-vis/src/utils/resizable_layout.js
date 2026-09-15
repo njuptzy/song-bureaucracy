@@ -1,3 +1,4 @@
+import {HISTORY_DOMAIN_RIGHT_INSET,HISTORY_LEGEND_GAP} from './history_geometry.js';
 export const ENCODING_MIN_WIDTH=218.49;
 export const LAYOUT_KEY='song-timeline-pane-layout-v1';
 export const DEFAULT_LAYOUT=Object.freeze({sidebar:507,undated:ENCODING_MIN_WIDTH,ai:216,correction:300,lanes:null,sidebarCollapsed:false});
@@ -27,5 +28,5 @@ export function sidebarLeftFor(panes){return 1802.55-(panes.sidebarCollapsed?0:p
 export function timelinePaneGeometry(panes, base){
  const laneWidth=sidebarLeftFor(panes)-(panes.sidebarCollapsed?0:22)-base.laneLeft;
  const plotWidth=laneWidth-base.labelWidth-panes.undated;
- return {...base,laneWidth,plotWidth,domainWidth:plotWidth-23.916,dividerX:base.plotLeft+plotWidth};
+ return {...base,laneWidth,plotWidth,domainWidth:plotWidth-HISTORY_LEGEND_GAP-HISTORY_DOMAIN_RIGHT_INSET,dividerX:base.plotLeft+plotWidth};
 }

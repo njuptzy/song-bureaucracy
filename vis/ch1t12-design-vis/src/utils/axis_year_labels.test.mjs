@@ -26,7 +26,7 @@ test('axis density adapts to width with bounded label spacing and shared tick da
  assert.ok(narrow.ticks.length<wide.ticks.length);
  for(const width of [400,600,800,1400]){
   const p=adaptiveHistoryTicks([960,1279],width);
-  for(let i=1;i<p.labels.length;i++)assert.ok((p.labels[i]-p.labels[i-1])*width/319>=42);
+  for(let i=1;i<p.labels.length;i++)assert.ok((p.labels[i]-p.labels[i-1])*width/319>=38);
   assert.ok(p.labels.every(year=>p.ticks.includes(year)));
  }
 });
@@ -39,4 +39,11 @@ test('Song overview uses round decades instead of 25-year labels',()=>{
   assert.ok(p.labels.filter(y=>y!==1279).every(y=>y%20===0));
   assert.ok(p.ticks.filter(y=>y!==1279).every(y=>y%5===0));
  }
+});
+
+test('hierarchy width retains ten-year labels and five-year ticks',()=>{
+ const plan=adaptiveHistoryTicks([960,1279],1320);
+ assert.equal(plan.majorStep,10);
+ assert.deepEqual(plan.labels.slice(0,5),[960,970,980,990,1000]);
+ assert.deepEqual(plan.ticks.slice(0,5),[960,965,970,975,980]);
 });

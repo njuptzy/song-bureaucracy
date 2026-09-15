@@ -10,7 +10,6 @@ import {computed,ref,watch,onMounted} from 'vue';
 import HistoryEncoding from './HistoryEncoding.vue';
 import originalHistory from '../assets/latest-timeline/hierarchy-history.svg?raw';
 import {bindHierarchyHistory} from '../utils/hierarchy_history.js';
-import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {HISTORY_GEOMETRY as H} from '../utils/history_geometry.js';
 import {TIMELINE_GEOMETRY as BASE_GEOMETRY,yearPosition} from '../utils/timeline_viewport.js';
 import {formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
@@ -48,16 +47,7 @@ function render(){
  svg.setAttribute('viewBox',`${H.left} ${H.top} ${historyWidth.value} 156`);
  svg.setAttribute('width','100%');svg.setAttribute('height','156');svg.style.overflow='visible';
  adaptOriginal(svg);
- const plan=adaptiveHistoryTicks(range.value,historyDomainWidth.value);
- const tickTemplate=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
- for(const e of svg.querySelectorAll('line'))if(+e.getAttribute('y2')===1023.75)e.remove();
- if(tickTemplate)for(const year of plan.ticks){
-  const tick=tickTemplate.cloneNode(true);
-  tick.setAttribute('x1',hx(year));tick.setAttribute('x2',hx(year));
-  tick.setAttribute('y1',year%plan.majorStep===0?'1015.56':'1018');
-  tick.setAttribute('data-year-tick',year);svg.appendChild(tick);
- }
- selectionTemplates=bindHierarchyHistory(svg,{meta:props.meta,yearScale:hx,YEAR_MIN:range.value[0],YEAR_MAX:range.value[1],yearLabels:plan.labels,hideCrowdedLabels:true});
+ selectionTemplates=bindHierarchyHistory(svg,{meta:props.meta,yearScale:hx,YEAR_MIN:range.value[0],YEAR_MAX:range.value[1]});
  mount.value.replaceChildren(document.importNode(svg,true));
  renderSelection();
 }

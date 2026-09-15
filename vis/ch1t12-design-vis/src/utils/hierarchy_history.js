@@ -1,4 +1,5 @@
 // Shared original hierarchy SVG binding. Keep the two views on the same renderer.
+import {adaptiveHistoryTicks} from './history_labels.js';
 import {MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMajorEventLabels, majorEventTooltip} from './major_events.js';
 import {normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels, buildTimelineYearTicks} from './timeline_data.js';
 function normalizeText(element) { return (element.textContent || '').replace(/\s+/g, '').trim(); }
@@ -98,6 +99,17 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
 }
 
 export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END = YEAR_MAX + 1, yearLabels, hideCrowdedLabels=false}) {
+  const tickPlan=adaptiveHistoryTicks([YEAR_MIN,YEAR_MAX],yearScale(YEAR_MAX)-yearScale(YEAR_MIN));
+  const tickTemplate=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
+  for(const line of svg.querySelectorAll('line')){
+    if(+line.getAttribute('y2')===1023.75 && +line.getAttribute('x1')===+line.getAttribute('x2'))line.remove();
+  }
+  if(tickTemplate)for(const year of tickPlan.ticks){
+    const line=tickTemplate.cloneNode(true),x=yearScale(year);
+    line.setAttribute('x1',x);line.setAttribute('x2',x);
+    line.setAttribute('y1',year%tickPlan.majorStep===0?'1015.56':'1018');
+    line.setAttribute('data-year-tick',year);svg.appendChild(line);
+  }
   const originalTriangle = [...svg.querySelectorAll("path")].find(
     (path) => (path.getAttribute("d") || "").startsWith("M837.34,1027.81")
   );
@@ -222,7 +234,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
     }
 
     if (eraRecords.length) {
-      for (const year of yearLabels ?? buildTimelineYearTicks(YEAR_MIN, YEAR_MAX, 10)) {
+      for (const year of yearLabels ?? tickPlan.labels) {
         const x = yearScale(year);
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", yearTickClass);
