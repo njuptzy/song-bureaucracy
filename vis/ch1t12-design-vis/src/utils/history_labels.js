@@ -48,3 +48,8 @@ export function adaptiveHistoryTicks(range,width){
  const labels=buildTimelineYearTicks(start,end,majorStep).filter((y,i,a)=>i===0||i===a.length-1||((y-start)*width/span>=38&&(end-y)*width/span>=38));
  return {labels,ticks:buildTimelineYearTicks(start,end,minorStep),majorStep};
 }
+
+// Keep complete names within their own date interval, without ellipsis clutter.
+export function historyNameFits(name, slotWidth, fontSize, padding=4) {
+ return Number.isFinite(slotWidth) && slotWidth >= Array.from(name || '').length*fontSize+padding;
+}
