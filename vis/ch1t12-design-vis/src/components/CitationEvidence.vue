@@ -11,7 +11,7 @@
       <div v-if="activeCheck" class="check-detail">
         <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
         <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }}</p>
-        <p>{{ activeCheck.meta?.label || activeCheck.status }}</p>
+        <p>{{ activeCheck.result?.verdict==='supported' ? (activeCheck.result.evidence_scope==='context' ? '结合上下文支持' : '直接引文支持') : activeCheck.meta?.label || activeCheck.status }}</p>
         <blockquote v-for="(quote,i) in activeCheck.result?.concise_quotations || []" :key="i">{{ quote }}</blockquote>
         <p v-if="activeCheck.result?.reason">{{ activeCheck.result.reason }}</p>
         <p v-if="activeCheck.result?.suggestion && activeCheck.result.suggestion!=='无需修改'">修改建议：{{ activeCheck.result.suggestion }}</p>
@@ -54,7 +54,7 @@ function fieldValue(key){
 function matches(result){
  if(Number(result?.timeline_event_id)!==targetId.value || Number(result?.citation_row_id)!==Number(props.citation.id))return false;
  if(props.timelineEvent){
-  if(result.review_version!=='song-timeline-evidence-v1')return false;
+  if(result.review_version!=='song-timeline-evidence-v2')return false;
   for(const [key,value] of Object.entries(result.reviewed_fields || {})){
    const actual=value && typeof value==='object'?value.id:value;
    if(String(actual ?? '')!==String(props.timelineEvent[key] ?? ''))return false;

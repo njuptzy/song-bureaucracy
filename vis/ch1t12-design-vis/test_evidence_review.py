@@ -268,3 +268,22 @@ class EvidenceReviewTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ContextEvidenceTest(unittest.TestCase):
+    def test_context_is_allowed_only_for_new_event_checks(self):
+        def assessment(span):
+            return dict(verdict="supported", concise_quotations=[span], reason="结合上下文支持", suggestion="无需修改")
+        value = {**assessment("十月改名"), "dictionary_quotations": [],
+                 "checks": {"event_time": assessment("淳化四年十月改名")}}
+        result = validate_model_result(value, "十月改名", "淳化四年十月改名", ["event_time"])
+        self.assertEqual(result["evidence_scope"], "direct")
+        self.assertEqual(result["checks"]["event_time"]["evidence_scope"], "context")
+        value["checks"]["event_time"] = assessment("淳化五年十月改名")
+        with self.assertRaises(EvidenceReviewError):
+            validate_model_result(value, "十月改名", "淳化四年十月改名", ["event_time"])
+
+    def test_legacy_review_still_requires_direct_quotation(self):
+        from evidence_review import _validate_assessment
+        value = dict(verdict="supported", concise_quotations=["淳化四年"], reason="依据", suggestion="无需修改")
+        with self.assertRaises(EvidenceReviewError):
+            _validate_assessment(value, "十月改名", label="事件")
