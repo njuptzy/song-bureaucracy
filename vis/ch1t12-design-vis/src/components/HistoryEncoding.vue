@@ -5,8 +5,8 @@
     <rect x="43" y="0" width="14" height="14" fill-opacity=".3"/><path d="M46 7h8M50 3v8" fill="none"/>
     <rect x="61" y="0" width="14" height="14" fill-opacity=".3"/><path d="M64 7h8" fill="none"/>
   </g>
-  <path :d="`M11.27 24.51H0V139.33H${width}V24.51H77.24`" fill="none" stroke="#563905" stroke-width="1"/>
-  <text x="18.14" y="28.91" font-size="13.55">编码信息</text>
+  <path :d="`M11.27 24.51H0V139.33H${width}V24.51H${titleRight}`" fill="none" stroke="#563905" stroke-width="1"/>
+  <text ref="titleNode" x="18.14" y="28.91" font-size="13.55">编码信息</text>
   <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${12+(i%2)*(width-24)/2} ${37+Math.floor(i/2)*23})`">
     <image v-if="item.name!=='quota'" :href="glyphAsset(item.name)" width="18" height="18"/>
     <text v-if="item.letter" x="8.9" y="14.4" text-anchor="middle" fill="#f4eedc" font-size="5">{{item.letter}}</text>
@@ -27,6 +27,16 @@
 </svg>
 </template>
 <script setup>
+import {ref,onMounted,onBeforeUnmount} from 'vue';
+const titleNode=ref(null),titleRight=ref(90);
+let disposed=false;
+function fitTitleGap(){
+ if(disposed || !titleNode.value)return;
+ const box=titleNode.value.getBBox();
+ titleRight.value=Math.max(77.24,box.x+box.width+8);
+}
+onMounted(()=>{fitTitleGap();document.fonts?.ready.then(fitTitleGap);document.fonts?.addEventListener('loadingdone',fitTitleGap);});
+onBeforeUnmount(()=>{disposed=true;document.fonts?.removeEventListener('loadingdone',fitTitleGap);});
 defineProps({width:{type:Number,default:218.49}});
 const legendItems=[{name:'institution',label:'机构'},{name:'clerk',label:'吏'},{name:'assignment',label:'差遣官',letter:'差'},{name:'functional',label:'职事官',letter:'职'},{name:'rank',label:'阶官',letter:'阶'},{name:'quota',label:'员额'}];
 const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,query:'?url',import:'default'});
