@@ -23,7 +23,10 @@ function position(){
  const lanes=canvas?.querySelector('.lanes')?.getBoundingClientRect();
  const left=Math.max(8,lanes?.left ?? 16),top=Math.max(8,side?.top ?? 60);
  const right=side?.left ?? window.innerWidth*.7;
- placement.value={left:`${left}px`,top:`${top}px`,width:`${Math.max(120,right-left-12)}px`,height:`${Math.max(160,Math.min(side?.bottom ?? window.innerHeight-16,window.innerHeight-8)-top)}px`};
+ // A portrait reader has its own size; the sidebar only limits available width.
+ const height=Math.min(960,window.innerHeight-top-24);
+ const width=Math.min(720,Math.max(120,right-left-12),Math.max(280,(height-112)*.683+68));
+ placement.value={left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${Math.min(height,(width-68)/.683+112)}px`};
  if(dialog.value?.open)frame=requestAnimationFrame(position);
 }
 function onClose(){selected.value=null;cancelAnimationFrame(frame);}
