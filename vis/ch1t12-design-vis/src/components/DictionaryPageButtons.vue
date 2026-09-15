@@ -23,11 +23,12 @@ function position(){
  const lanes=canvas?.querySelector('.lanes')?.getBoundingClientRect();
  const left=Math.max(8,lanes?.left ?? 16),top=Math.max(8,side?.top ?? 60);
  const right=side?.left ?? window.innerWidth*.7;
- // A portrait reader has its own size; the sidebar only limits available width.
- const height=Math.min(960,window.innerHeight-top-24);
+ // Keep the independent portrait size within the shared content bottom.
+ const stage=canvas?.getBoundingClientRect();
+ const bottom=Math.min(side?.bottom ?? Infinity,stage?.bottom ?? Infinity,window.innerHeight-24);
+ const height=Math.max(0,Math.min(960,bottom-top));
  const width=Math.min(720,Math.max(120,right-left-12),Math.max(280,(height-64)*.683+26));
  const readerLeft=Math.max(left,right-width-12);
- const stage=canvas?.getBoundingClientRect();
  // Match the parent canvas cover scale and origin, rather than stretching a new texture.
  const paperScale=stage?Math.max(stage.width/1920,stage.height/1080):1;
  const paperWidth=1920*paperScale,paperHeight=1080*paperScale;
