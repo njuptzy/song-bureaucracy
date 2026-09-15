@@ -196,3 +196,5 @@
 .revision-controls{background-image:none;border:.62px solid #563905;}
 
 .ai-input{border:1.15px solid #563905;background:transparent;border-radius:0;}
+
+.endpoint-page-links{display:flex;flex-wrap:wrap;gap:6px 12px;margin:8px 0}.endpoint-page-links>div{display:flex;align-items:center;font-size:13px;color:#563905}
