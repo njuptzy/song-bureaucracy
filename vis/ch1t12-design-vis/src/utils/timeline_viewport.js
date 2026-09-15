@@ -1,6 +1,6 @@
 // Shared coordinates, measured from song-project 23:2 (1920 × 1080).
 export const TIMELINE_GEOMETRY = Object.freeze({
-  laneLeft:80.85, laneTop:168, laneWidth:1192.7, laneHeight:735.73,
+  laneLeft:80.85, laneTop:168, laneWidth:1192.7, laneHeight:727.73,
   labelWidth:140.78, plotWidth:797.279, domainWidth:744.269,
   plotLeft:221.63, dividerX:1018.909, historyTop:909.73, historyBottom:1024,
 });
