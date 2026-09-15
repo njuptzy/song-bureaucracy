@@ -74,7 +74,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20260914-timeline-events-v1"
+PAYLOAD_SCHEMA_VERSION = "20260915-dictionary-pages-v2"
 
 _cache = {}
 _cache_lock = threading.Lock()
