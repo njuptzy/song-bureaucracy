@@ -5,9 +5,9 @@
     <rect x="43" y="0" width="14" height="14" fill-opacity=".3"/><path d="M46 7h8M50 3v8" fill="none"/>
     <rect x="61" y="0" width="14" height="14" fill-opacity=".3"/><path d="M64 7h8" fill="none"/>
   </g>
-  <path :d="`M11.27 24.51H0V139.33H${width}V24.51H${titleRight}`" fill="none" stroke="#563905" stroke-width="1"/>
-  <text ref="titleNode" x="18.14" y="28.91" font-size="13.55">编码信息</text>
-  <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${12+(i%2)*(width-24)/2} ${37+Math.floor(i/2)*23})`">
+  <path :d="`M11.27 32.51H0V139.33H${width}V32.51H${titleRight}`" fill="none" stroke="#563905" stroke-width="1"/>
+  <text ref="titleNode" x="18.14" y="36.91" font-size="13.55">编码信息</text>
+  <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${12+(i%2)*(width-24)/2} ${45+Math.floor(i/2)*20})`">
     <image v-if="item.name!=='quota'" :href="glyphAsset(item.name)" width="18" height="18"/>
     <text v-if="item.letter" x="8.9" y="14.4" text-anchor="middle" fill="#f4eedc" font-size="5">{{item.letter}}</text>
     <g v-if="item.name==='quota'" fill="#563905"><rect x="3" y="6" width="4" height="8"/><rect x="11" y="1" width="4" height="13"/><circle cx="5" cy="15" r="2" fill="#f4eedc" stroke="#563905"/><circle cx="13" cy="15" r="2" fill="#f4eedc" stroke="#563905"/></g>
