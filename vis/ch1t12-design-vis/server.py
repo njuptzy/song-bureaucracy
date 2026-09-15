@@ -21,6 +21,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from dictionary_pages import entry_pages, page_image
 from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
@@ -254,6 +255,7 @@ def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) ->
     section_limit = None if full_sections else SECTION_LEN
     return {
         "page": row["page"],
+        "imagePages": entry_pages(row["title"], row["page"]),
         "catalog": full_catalog.split("/")[-1],
         "summary": text[:SUMMARY_LEN],
         "text": text,
@@ -1620,6 +1622,18 @@ class Handler(BaseHTTPRequestHandler):
         request_url = urlparse(self.path)
         path = request_url.path
         query = parse_qs(request_url.query)
+        scan_match = re.fullmatch(r"/api/dictionary-page/(\d+)\.png", path)
+        if scan_match:
+            try:
+                body = page_image(int(scan_match[1]), REPO_ROOT)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (FileNotFoundError, OSError, RuntimeError) as exc:
+                self._send_json(404, {"error": str(exc)})
+            return
         if path == "/api/revisions/state":
             self._revision_call(lambda: get_revision_store().state())
             return

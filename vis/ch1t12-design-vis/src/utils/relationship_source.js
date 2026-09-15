@@ -74,7 +74,8 @@ export function mergedRelationshipEntries(data, evidenceKeys, endpoints = []) {
       if (!existing.roles.includes(role)) existing.roles.push(role);
       if (!existing.text) existing.text = text;
       if (!existing.page) existing.page = page;
-    } else entries.push({title,page,text,roles:[role]});
+      existing.imagePages = [...new Set([...existing.imagePages,...(entry.imagePages || [])])];
+    } else entries.push({title,page,text,imagePages:entry.imagePages || [],roles:[role]});
   }
   for (const key of evidenceKeys || []) {
     const id = relationIdFromKey(key);

@@ -111,3 +111,9 @@ src/utils/coarse_timeline.js
 核验项目为事件描述、`entity_id`、`lane`、`event_type`、`time_type`、`event_time`；关系事件增加 `relation_type`、`source_entity_id`、`target_entity_id`；编制事件增加 `staff_type`、`staff_quota`。`review_status` 不由模型自动确认。新提示词使用 exact/range/unknown，range 为事件发生时间范围；不使用旧 lifecycle_effect。核验框按适用字段展示，点击展开依据、理由和建议。
 
 新事件、字段值、引用内容均参与缓存指纹，与旧时间点核验结果隔离。未提交的校订值与服务返回字段不一致时，不展示该结果为当前值的通过状态。原层级页的时间点接口保持独立。
+
+### 词条原书页图
+
+端点词条标题旁的图片按钮读取 `dictionary_pages.json`，页码由 MinerU 的印刷页码与 PDF 页序映射，跨页范围由词条长原文片段匹配生成，不按“下一词条页码”猜测。OCR 与数据库文字差异过大时可能漏掉续页，需要复核并重新生成清单。原始 PDF 不入库，默认从当前仓库或 Git 主仓库的 `data/original` 读取，也可设置 `SONG_DICTIONARY_PDF_DIR`。页图使用本机 `pdftoppm` 渲染并缓存于临时目录。
+
+生成命令：`python3 scripts/build_page_manifest.py <包含original与ocr-results的data目录> <辞典数据库> dictionary_pages.json`。
