@@ -5,7 +5,7 @@
     <rect x="43" y="0" width="14" height="14" fill-opacity=".3"/><path d="M46 7h8M50 3v8" fill="none"/>
     <rect x="61" y="0" width="14" height="14" fill-opacity=".3"/><path d="M64 7h8" fill="none"/>
   </g>
-  <path :d="`M11.27 24.51H0V139.33H${width}V24.51H77.24`" fill="none" stroke="#756156" stroke-width="1"/>
+  <path :d="`M11.27 24.51H0V139.33H${width}V24.51H77.24`" fill="none" stroke="#563905" stroke-width="1"/>
   <text x="18.14" y="28.91" font-size="13.55">编码信息</text>
   <g v-for="(item,i) in legendItems" :key="item.name" :transform="`translate(${12+(i%2)*(width-24)/2} ${37+Math.floor(i/2)*23})`">
     <image v-if="item.name!=='quota'" :href="glyphAsset(item.name)" width="18" height="18"/>

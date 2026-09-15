@@ -41,7 +41,7 @@
     </div>
 
     <section v-if="hideToolbar && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
-      <img class="correction-border" :src="correctionBorder" alt=""/>
+      <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
       <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
       <div class="compact-context"><span>{{ selection ? `所选：${selectionTitle}` : '请在泳道或待归类列表中选择记录' }}</span><button v-if="selection" @click="advancedEditor=true">更多字段</button></div>
       <template v-if="selection && isEditableSelection">
@@ -252,7 +252,7 @@
 
 <script setup>
 import TimelineEventFields from "./TimelineEventFields.vue";
-import correctionBorder from "../assets/latest-timeline/correction-border.svg";
+import HierarchyPanelFrame from "./HierarchyPanelFrame.vue";
 import { computed, reactive, ref, watch } from "vue";
 import { revisionPost } from "../utils/revision_api";
 
@@ -773,4 +773,6 @@ button { color: inherit; }
 .latest-layout .compact-footer>span{width:auto;flex:1;}
 .latest-layout .compact-footer button{width:90px;}
 .latest-layout .compact-correction{box-sizing:border-box;overflow:auto;}
+
+.latest-layout .editor-frame{border:1.15px solid #563905;border-radius:0;background:transparent;}
 </style>

@@ -184,3 +184,15 @@
 .row-name.with-personnel button{display:flex;align-items:center;justify-content:center;gap:5px;left:8px;right:8px;}
 .row-personnel{display:flex;align-items:center;gap:2px;flex-shrink:0;}
 .row-personnel:empty{display:none;}
+
+/* Panel rules copied from hierarchy SVG .cls-28: #563905, 1.15px, no fill. */
+.lanes{outline:1.15px solid #563905;}
+.lane{border-top-color:#563905;border-top-width:.75px;}
+.lane:not(:first-child)::before{border-top-color:#563905;border-top-width:.75px;}
+.lane::after{border-left-color:#563905;border-left-width:.75px;}
+.original-border,.ai-border{right:auto;bottom:auto;}
+.entity-picker,.filter-popover,.ai-result{border:1.15px solid #563905;border-radius:0;box-shadow:none;}
+.lane-tools>button,.evidence-tabs button{border:.75px solid #563905;border-radius:0;}
+.revision-controls{background-image:none;border:.62px solid #563905;}
+
+.ai-input{border:1.15px solid #563905;background:transparent;border-radius:0;}

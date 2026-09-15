@@ -80,7 +80,7 @@ onBeforeUnmount(()=>controller?.abort());
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 button{font:inherit;color:#563905;background:transparent;border:1px solid #918069;padding:1px 8px;cursor:pointer;}button:disabled{cursor:default;opacity:.7;}
 blockquote{margin:6px 0;padding:6px 10px;border-left:2px solid #918069;}p{margin:4px 0;white-space:pre-wrap;}b{font-weight:400;}mark{background:#d9d7a9;color:inherit;}.green{color:#466347;}.amber{color:#886023;}.red,.critical{color:#943e34;}
-.review-box{margin:8px 0;border:1px solid #91806988;border-radius:3px;overflow:hidden;}
+.review-box{margin:8px 0;border:1.15px solid #563905;border-radius:0;overflow:hidden;}
 .review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
 .check-cell{display:flex;align-items:center;gap:6px;min-height:34px;text-align:left;border:0;border-radius:0;padding:5px 8px;line-height:1.4;}
 .check-cell:nth-child(odd){border-right:1px solid #91806955;}.check-cell{border-bottom:1px solid #91806955;}
