@@ -218,7 +218,11 @@ class RevisionStoreTest(unittest.TestCase):
                 }],
             }],
         })
-        result = self.store.commit("校正甲司设置纪年")
+        result = self.store.commit("校正甲司设置纪年", origin="manual")
+        history = self.store.list_commits()["commits"]
+        self.assertEqual(history[0]["origin"], "manual")
+        self.assertEqual(history[0]["origin_source"], "修订界面")
+        self.assertEqual(history[-1]["origin"], "baseline")
         self.assertEqual(result["commit"]["parent_hash"], self.store.state()["baseline"])
         self.assertGreaterEqual(result["commit"]["operation_count"], 3)
         with sqlite3.connect(self.database) as connection:

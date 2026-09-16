@@ -1911,7 +1911,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/revisions/draft/undo": lambda: get_revision_store().undo(),
             "/api/revisions/draft/redo": lambda: get_revision_store().redo(),
             "/api/revisions/draft/discard": lambda: get_revision_store().discard(),
-            "/api/revisions/commit": lambda: get_revision_store().commit(body().get("summary", "")),
+            "/api/revisions/commit": lambda: get_revision_store().commit(body().get("summary", ""), origin="manual"),
             "/api/revisions/restore-preview": lambda: get_revision_store().restore_preview(
                 body().get("target_hash", "")
             ),

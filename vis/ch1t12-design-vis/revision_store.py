@@ -1230,7 +1230,9 @@ class RevisionStore:
             if mismatch or orphan:
                 raise RevisionError("标准化时间与时间点不一致", code="NORMALIZED_TIME_MISMATCH")
 
-    def commit(self, summary: str, *, reverts_hash: str | None = None, operations: list[dict] | None = None) -> dict:
+    def commit(self, summary: str, *, reverts_hash: str | None = None, operations: list[dict] | None = None, origin: str = "unknown") -> dict:
+        if origin not in {"manual", "system", "unknown"}:
+            raise RevisionError("无效的提交来源", code="INVALID_ORIGIN")
         summary = str(summary or "").strip()
         if not summary:
             raise RevisionError("提交说明不能为空", code="SUMMARY_REQUIRED")
@@ -1282,6 +1284,7 @@ class RevisionStore:
                         len(realized), result_fingerprint,
                     ),
                 )
+                self._set_meta(connection, f"commit_origin:{commit_hash}", origin)
                 for order, operation in enumerate(realized, start=1):
                     connection.execute(
                         """
@@ -1357,7 +1360,20 @@ class RevisionStore:
                 """,
                 (max(1, min(int(limit), 200)),),
             )
-            return {"commits": [dict(row) for row in rows], "head": self._meta(connection, "head")}
+            commits = []
+            for row in rows:
+                item = dict(row)
+                if item["is_baseline"]:
+                    origin, label, source = "baseline", "初始基线", "系统初始化或字段迁移"
+                elif item["hash"] == "f369d743b0a8f2ac93d19533121210b93e225500c1f2c75b4c9509a9337757d7":
+                    # Verified historical repair registered by Codex on 2026-09-14.
+                    origin, label, source = "system", "系统修复", "Codex · 关系证据范围修复"
+                else:
+                    origin = self._meta(connection, f"commit_origin:{item['hash']}") or "unknown"
+                    label, source = {"manual": ("人工提交", "修订界面"), "system": ("系统修复", "维护程序"), "unknown": ("来源未记录", "历史记录未保存操作来源")}[origin]
+                item.update(origin=origin, origin_label=label, origin_source=source)
+                commits.append(item)
+            return {"commits": commits, "head": self._meta(connection, "head")}
 
     def delete_commit(self, commit_hash: str) -> dict:
         """Undo and permanently remove the current HEAD commit."""
@@ -1551,4 +1567,5 @@ class RevisionStore:
             summary or f"恢复至版本 {target_hash[:12]}",
             reverts_hash=target_hash,
             operations=operations,
+            origin="manual",
         )

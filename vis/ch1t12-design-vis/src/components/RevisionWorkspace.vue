@@ -247,11 +247,11 @@
         </div>
       </template>
       <template v-else>
-        <div v-if="!commits.length" class="drawer-empty">尚无提交历史。</div>
+        <p class="history-explanation">包含系统基线、维护修复与人工提交；保存草稿不会产生提交。</p><div v-if="!commits.length" class="drawer-empty">尚无提交历史。</div>
         <ol v-else class="history-list">
           <li v-for="commit in commits" :key="commit.hash" :class="{ head: commit.hash === state?.head }">
-            <div class="history-line"><strong>{{ commit.summary }}</strong><code>{{ commit.hash.slice(0, 8) }}</code></div>
-            <p>{{ formatDate(commit.created_at) }} · {{ commit.operation_count }} 项操作</p>
+            <div class="history-origin"><span :data-origin="commit.origin">{{ commit.origin_label || '来源未记录' }}</span><span v-if="commit.hash === state?.head">当前版本</span></div><div class="history-line"><strong>{{ commit.summary }}</strong><code>{{ commit.hash.slice(0, 8) }}</code></div>
+            <p>{{ commit.origin_source || '操作来源未记录' }}</p><p>{{ formatDate(commit.created_at) }} · {{ commit.operation_count }} 项操作</p>
             <div class="history-actions">
               <button v-if="!commit.is_baseline && commit.hash !== state?.head" type="button" class="text-command" @click="$emit('restore', commit.hash)">恢复至此版本</button>
               <button v-else-if="commit.is_baseline && commit.hash !== state?.head" type="button" class="text-command" @click="$emit('restore', commit.hash)">恢复至初始基线</button>
@@ -797,4 +797,5 @@ button { color: inherit; }
 .latest-layout .event-revision{box-sizing:border-box;padding:16px 20px 12px;display:flex;flex-direction:column;gap:8px;color:#351704;font-size:13px}
 .revision-form-scroll{flex:1;min-height:0;overflow:auto;padding-right:5px;scrollbar-width:thin}.revision-event-description{margin:2px 0 10px;line-height:1.6}.revision-evidence-fields{display:grid;gap:7px;margin-top:12px;padding-top:8px;border-top:1px solid #91806966}.revision-evidence-fields input:not([type=radio]),.revision-evidence-fields textarea,.revision-evidence-fields select{box-sizing:border-box;width:100%;min-width:0;background:transparent;border:1px solid #91806988;color:#351704;font:inherit;padding:5px}.revision-evidence-fields blockquote{margin:0;padding:4px 8px;border-left:2px solid #918069;color:#756156;line-height:1.6}.event-revision .compact-footer{padding-top:8px;border-top:1px solid #91806966;height:auto}.event-revision .compact-footer>span{font-size:11px;line-height:1.4}
 .latest-layout .compact-heading{height:48px;align-items:flex-start}.latest-layout .compact-heading h2{line-height:30px}.latest-layout .compact-heading .correction-close{position:absolute;right:14px;top:38px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:3px;border:1px solid transparent;background:transparent}.correction-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round}.latest-layout .compact-heading .correction-close:hover{border-color:#91806980;background:#91806918}.correction-close:focus-visible{outline:1px solid #563905;outline-offset:2px}
+.history-explanation{margin:8px 0;font-size:12px;line-height:1.6;color:#756156}.history-origin{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:11px;color:#756156}.history-origin>span:first-child{border:1px solid #91806988;padding:2px 6px}.history-origin [data-origin=manual]{color:#466347;border-color:#46634780}
 </style>
