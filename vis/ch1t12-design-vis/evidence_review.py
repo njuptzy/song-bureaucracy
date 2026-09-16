@@ -355,8 +355,12 @@ def validate_model_result(value: object, quotation: str, dictionary_original: st
     for span in dictionary_spans:
         resolved = _resolve_verbatim_span(span, dictionary_original)
         if resolved is None:
-            raise EvidenceReviewError("模型返回的词条原文片段无法定位", code="invalid_model_output", status=502, retryable=True)
-        resolved_dictionary_spans.append(resolved)
+            # Optional full-entry highlighting is not evidence for a verdict.
+            # Never display an unlocated quote, but validate field evidence below
+            # independently instead of discarding every field's result.
+            continue
+        if resolved not in resolved_dictionary_spans:
+            resolved_dictionary_spans.append(resolved)
     result["dictionary_quotations"] = resolved_dictionary_spans
     checks = value["checks"]
     context = dictionary_original if check_fields is not None else ""

@@ -290,6 +290,20 @@ class ContextEvidenceTest(unittest.TestCase):
             _validate_assessment(value, "十月改名", label="事件")
 
 class FieldsOnlyReviewTest(unittest.TestCase):
+    def test_unlocated_optional_highlight_does_not_invalidate_field_evidence(self):
+        original = "天圣九年(1031)十一月八日，即与崇文内院合并仍为崇文院。"
+        check = dict(verdict="supported", concise_quotations=["与崇文内院合并仍为崇文院"],
+                     reason="原文明确记载合并", suggestion="无需修改")
+        value = {"dictionary_quotations": ["天圣九年合并为崇文院", "与崇文内院合并仍为崇文院"],
+                 "checks": {"event_type": check}}
+        result = validate_model_result(value, original, original, ["event_type"])
+        self.assertEqual(result["verdict"], "supported")
+        self.assertEqual(result["dictionary_quotations"], ["与崇文内院合并仍为崇文院"])
+        # Actual verdict evidence must still be traceable, even if highlighting is optional.
+        check["concise_quotations"] = ["天圣九年合并为崇文院"]
+        with self.assertRaises(EvidenceReviewError):
+            validate_model_result(value, original, original, ["event_type"])
+
     def test_summary_comes_from_fields(self):
         def check(verdict):
             return dict(verdict=verdict, concise_quotations=["三司子司有勾院"], reason="依据", suggestion="待补证")
