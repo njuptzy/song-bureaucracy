@@ -2,6 +2,7 @@
   <article class="citation-evidence">
     <header>原文引文：<button v-if="targetId" :disabled="state?.status==='loading'||!!state?.verdict" @click="review">{{ evidenceReviewButtonLabel(state) }}</button></header>
     <blockquote><template v-for="(part,i) in quotationParts" :key="i"><mark v-if="part.highlighted">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></blockquote>
+    <p v-if="state?.status==='error'" class="review-error" role="alert">{{ state.message || '引文核验暂时无法完成，请重试。' }}<span> 本次未形成核验结论，可点击上方“重试”。</span></p>
     <section v-if="targetId || state" class="review-box" aria-label="引文核验项目">
       <div class="review-grid">
         <button v-for="item in checks" :key="item.key" class="check-cell" :class="[item.meta?.marker,{selected:expanded===item.key}]" :aria-expanded="expanded===item.key" :aria-label="`${item.label}：${item.status}，查看详情`" @click="expanded=expanded===item.key?'':item.key">
@@ -72,8 +73,8 @@ watch(key,async()=>{
 async function review(){
  if(!targetId.value||state.value?.status==='loading'||state.value?.verdict)return;
  controller?.abort();controller=new AbortController();const signal=controller.signal,captured=key.value;state.value={status:'loading'};
- try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields'};}
- catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code};}
+ try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields',message:'字段已更新，本次结果不适用于当前记录。'};}
+ catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code,message:error.message || '引文核验暂时无法完成。'};}
 }
 onBeforeUnmount(()=>controller?.abort());
 </script>
@@ -89,4 +90,5 @@ blockquote{margin:6px 0;padding:6px 10px;border-left:2px solid #918069;}p{margin
 .check-cell:hover,.check-cell.selected{background:#91806918;}.check-cell:focus-visible{outline:1px solid #563905;outline-offset:-2px;}
 .check-symbol{font:18px Georgia,serif;width:16px;text-align:center;flex:none;}.check-cell small{margin-left:auto;font-size:10px;color:#756156;white-space:nowrap;}
 .check-detail{border-top:1px solid #91806955;padding:8px 10px;background:#91806909;}.check-detail header button{border:0;padding:0 4px;}.check-detail p{font-size:12px;}
+.review-error{color:#943e34;line-height:1.6}.review-error span{display:block;color:#756156}
 </style>

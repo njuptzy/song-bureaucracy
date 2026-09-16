@@ -111,3 +111,9 @@ test('nearby staff endpoints use a small label adjustment before a lower row',()
  assert.ok(result[1].labelX<=140);
  assert.ok(result.every(m=>m.y===22));
 });
+
+for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: range annotation stays below its extent and endpoint caps`,()=>{
+ const [mark]=layoutTimelineAnnotations([{x:100,width:100,compactObservation:true,record:{date:{start:1068,end:1077}}}],18,lane,900);
+ assert.ok(mark.labelY>mark.y+4);
+ assert.equal(mark.x,100);
+});

@@ -1,6 +1,7 @@
 /** 时间锚点不参加文字避让：四泳道共用基线，只有注释向下排布。 */
 export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
-  const compactRow=marks.length>0 && marks.every(mark=>mark.compactObservation);
+  const hasRange=marks.some(mark=>mark.record?.date?.start!=null && mark.record.date.end!==mark.record.date.start);
+  const compactRow=!hasRange && marks.length>0 && marks.every(mark=>mark.compactObservation);
   const baselineObservation=compactRow && lane!=='evolution';
   const levels=[];
   const seen=new Set();
@@ -35,7 +36,7 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
     if(!levels[level])levels[level]=[];
     levels[level].push([left,right]);
     const labelY=baseline+(baselineObservation?-6:compactRow?10:18)+level*(lane==='staff'&&!mark.changeAnnotation?32:compactRow?18:26);
-    result.push({...mark,y:baseline,labelX:lane==='duty' && marks.length===1?Math.min(plotWidth-width,mark.x+35):labelX,labelY:lane==='duty' && marks.length===1?baseline-6:labelY,level,showAnchor:!seen.has(mark.x),calloutX:event && !(lane==='duty'&&marks.length===1)?mark.x:null,calloutY:labelY+6});
+    result.push({...mark,y:baseline,labelX:lane==='duty' && marks.length===1 && !hasRange?Math.min(plotWidth-width,mark.x+35):labelX,labelY:lane==='duty' && marks.length===1 && !hasRange?baseline-6:labelY,level,showAnchor:!seen.has(mark.x),calloutX:event && !(lane==='duty'&&marks.length===1&&!hasRange)?mark.x:null,calloutY:labelY+6});
     seen.add(mark.x);
   }
   return result;

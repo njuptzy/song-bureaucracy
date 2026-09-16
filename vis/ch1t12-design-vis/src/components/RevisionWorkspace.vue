@@ -242,7 +242,7 @@
           </li>
         </ol>
         <div v-if="groups.length" class="commit-section">
-          <label class="field field-wide"><span>提交说明</span><textarea v-model="commitSummary" rows="2" placeholder="概括这一组完整历史判断"></textarea></label>
+          <details class="commit-note"><summary>提交说明{{ commitSummary ? '（已填写）' : '（选填）' }}</summary><label class="field field-wide"><textarea aria-label="提交说明" v-model="commitSummary" rows="2" placeholder="概括这一组完整历史判断"></textarea></label></details>
           <button type="button" class="primary-command" :disabled="busy || !activeGroupCount" @click="$emit('commit', commitSummary)">提交全部草稿</button>
         </div>
       </template>
@@ -267,7 +267,7 @@
 </template>
 
 <script setup>
-import {timelineFieldValue} from '../utils/event_timeline.js';
+import {timelineFieldValue,normalizeEventTimeInput} from '../utils/event_timeline.js';
 import TimelineEventFields from "./TimelineEventFields.vue";
 import HierarchyPanelFrame from "./HierarchyPanelFrame.vue";
 import { computed, reactive, ref, watch, nextTick } from "vue";
@@ -534,7 +534,7 @@ function submitSelection() {
   const id = originalSelectionId.value;
   let operation;
   if (isTimelineSelection.value) {
-    const values={...eventForm,staff_quota:eventForm.staff_quota===''?null:eventForm.staff_quota,event_time:eventForm.time_type==='unknown'?null:eventForm.event_time};
+    const values={...eventForm,staff_quota:eventForm.staff_quota===''?null:eventForm.staff_quota,event_time:normalizeEventTimeInput(eventForm.event_time,eventForm.time_type)};
     const original=editableTarget.value?.values || {};
     const after=Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==original[key] && !(key==='event_time' && value!=null && original[key]!=null && String(value)===String(original[key]))));
     if(!Object.keys(after).length){localError.value='字段尚未修改';return;}
@@ -827,4 +827,5 @@ button { color: inherit; }
 .latest-layout .compact-heading{height:48px;align-items:flex-start}.latest-layout .compact-heading h2{line-height:30px}.latest-layout .compact-heading .correction-close{position:absolute;right:14px;top:38px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:3px;border:1px solid transparent;background:transparent}.correction-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round}.latest-layout .compact-heading .correction-close:hover{border-color:#91806980;background:#91806918}.correction-close:focus-visible{outline:1px solid #563905;outline-offset:2px}
 .history-explanation{margin:8px 0;font-size:12px;line-height:1.6;color:#756156}.history-origin{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:11px;color:#756156}.history-origin>span:first-child{border:1px solid #91806988;padding:2px 6px}.history-origin [data-origin=manual]{color:#466347;border-color:#46634780}
 .evidence-choices{border:0;margin:0;padding:0;display:grid;gap:8px}.evidence-choices legend{padding:0 0 6px}.evidence-choices label{display:flex;align-items:flex-start;gap:7px;cursor:pointer}.evidence-choices input{accent-color:#563905}.evidence-choices small{display:block;line-height:1.5;color:#756156;margin-top:3px}.revision-event-description summary{cursor:pointer;color:#756156}.revision-event-description p{margin:4px 0;font-size:12px}
+.latest-layout .revision-drawer .workspace-controls{padding:5px 0;flex-shrink:0}.latest-layout .revision-drawer .drawer-heading{padding-bottom:5px}.latest-layout .revision-drawer .commit-section{flex-shrink:0;padding-top:5px}.commit-note{margin-bottom:5px}.commit-note summary{cursor:pointer;font-size:12px}.latest-layout .draft-list{min-height:95px}.latest-layout .revision-drawer{overflow:auto}.latest-layout .field-differences,.latest-layout .group-evidence{font-size:12px}.latest-layout .group-differences summary{font-size:12px}
 </style>

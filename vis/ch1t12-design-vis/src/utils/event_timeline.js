@@ -99,3 +99,12 @@ export function timelineFieldValue(field,value){
 export function timelineReviewText(text){
  return String(text||'').replace(/\b(assignment|functional|rank|clerk|unknown|observed|affiliation_start|affiliation_end)\b/g,word=>({unknown:'未知',...CONTRACT_EVENT_LABELS,...CONTRACT_VALUE_LABELS.staff_type})[word]||word);
 }
+
+// Normalize common keyboard separators at the form boundary; storage uses one canonical form.
+export function normalizeEventTimeInput(value,type){
+ if(type==='unknown')return null;
+ const text=String(value??'').trim();
+ if(type!=='range')return text;
+ const match=text.match(/^(\d{1,4})\s*(?:[-—–~～至到])\s*(\d{1,4})$/);
+ return match?`${match[1]}—${match[2]}`:text;
+}

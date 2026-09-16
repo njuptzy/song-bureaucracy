@@ -13,14 +13,14 @@ import {bindHierarchyHistory} from '../utils/hierarchy_history.js';
 import {HISTORY_GEOMETRY as H} from '../utils/history_geometry.js';
 import {TIMELINE_GEOMETRY as BASE_GEOMETRY,yearPosition} from '../utils/timeline_viewport.js';
 import {formatTimelineEmperor,formatTimelineRegnalYear} from '../utils/timeline_data.js';
-const props=defineProps({meta:Object,year:Number,selectionActive:Boolean,range:Array,geometry:{type:Object,default:()=>BASE_GEOMETRY}});
+const props=defineProps({meta:Object,year:Number,selectionActive:Boolean,selectedRange:Array,range:Array,geometry:{type:Object,default:()=>BASE_GEOMETRY}});
 const emit=defineEmits(['year','clear']);
 const G=props.geometry;
 const mount=ref(null);
 const historyWidth=computed(()=>G.labelWidth+G.plotWidth-8.45);
 const historyDomainWidth=computed(()=>G.domainWidth);
 const range=computed(()=>props.range || [props.meta?.yearMin??960,props.meta?.yearMax??1279]);
-const selectionVisible=computed(()=>props.selectionActive&&props.year>=range.value[0]&&props.year<=range.value[1]);
+const selectionVisible=computed(()=>props.selectionActive&&(props.selectedRange?props.selectedRange[1]>=range.value[0]&&props.selectedRange[0]<=range.value[1]:props.year>=range.value[0]&&props.year<=range.value[1]));
 const hx=year=>G.plotLeft+yearPosition(year,range.value,historyDomainWidth.value);
 const ns='http://www.w3.org/2000/svg';
 let selectionTemplates=null;
@@ -56,6 +56,16 @@ function renderSelection(){
  svg.querySelector('.history-selection')?.remove();
  if(!selectionVisible.value)return;
  const {originalTriangle,originalYear}=selectionTemplates,x=hx(props.year);
+ if(props.selectedRange){
+  const [start,end]=props.selectedRange,lo=hx(start),hi=hx(end);
+  const group=document.createElementNS(ns,'g');group.setAttribute('class','history-selection');group.setAttribute('pointer-events','none');
+  const band=document.createElementNS(ns,'rect');
+  for(const [key,value] of Object.entries({x:lo,y:909.73,width:hi-lo,height:114.27,fill:'#918069','fill-opacity':'.12'}))band.setAttribute(key,value);
+  group.append(band);
+  for(const edge of [lo,hi]){const line=document.createElementNS(ns,'line');for(const [key,value] of Object.entries({x1:edge,x2:edge,y1:909.73,y2:1024,stroke:'#351704','stroke-width':.81,'stroke-dasharray':'2.1 2.1'}))line.setAttribute(key,value);group.append(line);}
+  const label=originalYear.cloneNode(true);label.style.removeProperty('display');label.setAttribute('transform',`translate(${Math.max(G.plotLeft+55,Math.min(G.plotLeft+historyDomainWidth.value-55,(lo+hi)/2))} 1038)`);label.setAttribute('text-anchor','middle');label.textContent=`${start}—${end}年`;group.append(label);svg.append(group);return;
+ }
+
  const group=document.createElementNS(ns,'g');group.setAttribute('class','history-selection');group.setAttribute('pointer-events','none');
  const line=document.createElementNS(ns,'line');
  for(const [k,v] of Object.entries({x1:x,x2:x,y1:909.73,y2:1024,stroke:'#351704','stroke-width':.81,'stroke-dasharray':'2.1 2.1'}))line.setAttribute(k,v);
@@ -67,7 +77,7 @@ function renderSelection(){
 }
 onMounted(render);
 watch(()=>[historyWidth.value,historyDomainWidth.value,range.value[0],range.value[1],props.meta],render,{flush:'post'});
-watch(()=>[props.year,props.selectionActive],renderSelection,{flush:'post'});
+watch(()=>[props.year,props.selectionActive,props.selectedRange],renderSelection,{flush:'post'});
 let dragging=false;
 function updateYear(e){const r=mount.value.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*historyWidth.value;emit('year',Math.round(Math.max(range.value[0],Math.min(range.value[1],range.value[0]+(px-(G.plotLeft-H.left))/historyDomainWidth.value*(range.value[1]-range.value[0])))));}
 function pickYear(e){const r=mount.value.getBoundingClientRect();if((e.clientX-r.left)/r.width*historyWidth.value<G.plotLeft-H.left)return;dragging=true;e.currentTarget.setPointerCapture(e.pointerId);updateYear(e);}
