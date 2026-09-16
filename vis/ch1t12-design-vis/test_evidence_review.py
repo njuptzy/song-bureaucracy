@@ -86,8 +86,8 @@ class EvidenceReviewTest(unittest.TestCase):
         self.assertEqual(evidence.fields['staff_quota'],3)
         self.assertIn('source_entity_id',evidence.fields)
         assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
-        result={**assessment,'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
-        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=result):
+        result={'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
+        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))):
             reviewed=service.review(7,3)
             self.assertEqual(reviewed['timeline_event_id'],7)
             self.assertNotIn('timepoint_id',reviewed)
@@ -99,7 +99,7 @@ class EvidenceReviewTest(unittest.TestCase):
     def test_timeline_validator_requires_actual_new_fields(self):
         evidence=self.timeline_service()._load(7,3)
         assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'明确','suggestion':'无需修改'}
-        result={**assessment,'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
+        result={'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
         validated=validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))
         self.assertIn('event_time',validated['checks'])
         result['checks']['lifecycle_effect']=assessment
@@ -273,10 +273,11 @@ class ContextEvidenceTest(unittest.TestCase):
     def test_context_is_allowed_only_for_new_event_checks(self):
         def assessment(span):
             return dict(verdict="supported", concise_quotations=[span], reason="结合上下文支持", suggestion="无需修改")
-        value = {**assessment("十月改名"), "dictionary_quotations": [],
+        value = {"dictionary_quotations": [],
                  "checks": {"event_time": assessment("淳化四年十月改名")}}
         result = validate_model_result(value, "十月改名", "淳化四年十月改名", ["event_time"])
-        self.assertEqual(result["evidence_scope"], "direct")
+        self.assertEqual(result["verdict"], "supported")
+        self.assertEqual(result["concise_quotations"], [])
         self.assertEqual(result["checks"]["event_time"]["evidence_scope"], "context")
         value["checks"]["event_time"] = assessment("淳化五年十月改名")
         with self.assertRaises(EvidenceReviewError):
@@ -287,3 +288,15 @@ class ContextEvidenceTest(unittest.TestCase):
         value = dict(verdict="supported", concise_quotations=["淳化四年"], reason="依据", suggestion="无需修改")
         with self.assertRaises(EvidenceReviewError):
             _validate_assessment(value, "十月改名", label="事件")
+
+class FieldsOnlyReviewTest(unittest.TestCase):
+    def test_summary_comes_from_fields(self):
+        def check(verdict):
+            return dict(verdict=verdict, concise_quotations=["三司子司有勾院"], reason="依据", suggestion="待补证")
+        value = {"dictionary_quotations": [], "checks": {"relation_type": check("supported"), "event_time": check("not_supported")}}
+        result = validate_model_result(value, "三司子司有勾院", "", ["relation_type", "event_time"])
+        self.assertEqual(result["verdict"], "not_supported")
+        self.assertEqual(result["checks"]["relation_type"]["verdict"], "supported")
+        value["verdict"] = "supported"
+        with self.assertRaises(EvidenceReviewError):
+            validate_model_result(value, "三司子司有勾院", "", ["relation_type", "event_time"])

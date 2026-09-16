@@ -29,17 +29,17 @@ const props=defineProps({citation:{type:Object,required:true},timepointId:Number
 const targetId=computed(()=>props.timelineEvent?.id);
 const expanded=ref('');
 const state=ref(null);
-const fieldLabels={description:'事件',entity_id:'事件主体',lane:'泳道',event_type:'事件类型',time_type:'时间类型',event_time:'时间值',source_entity_id:'来源实体',target_entity_id:'目标实体',relation_type:'关系类型',staff_type:'人员类型',staff_quota:'员额'};
+const fieldLabels={entity_id:'事件主体',lane:'泳道',event_type:'事件类型',time_type:'时间类型',event_time:'时间值',source_entity_id:'来源实体',target_entity_id:'目标实体',relation_type:'关系类型',staff_type:'人员类型',staff_quota:'员额'};
 const fieldNames=computed(()=>{
  if(!props.timelineEvent)return [];
- const e=props.timelineEvent,fields=['description','entity_id','lane','event_type','time_type','event_time'];
+ const e=props.timelineEvent,fields=['entity_id','lane','event_type','time_type','event_time'];
  if(e.relation_type || e.source_entity_id || e.target_entity_id)fields.push('relation_type','source_entity_id','target_entity_id');
  if(e.lane==='staff'||e.staff_type!=null||e.staff_quota!=null)fields.push('staff_type','staff_quota');
  return fields;
 });
 const checks=computed(()=>fieldNames.value.map(key=>{
  const label=fieldLabels[key] || key;
- const result=key==='description'?state.value:state.value?.checks?.[key];
+ const result=state.value?.checks?.[key];
  const meta=EVIDENCE_VERDICT_META[result?.verdict];
  const status=meta?({supported:'通过',not_supported:'证据不足',contradicted:'冲突',irrelevant:'无关'}[result.verdict]):state.value?.status==='loading'?'核验中':state.value?.status==='error'?'核验失败':'未核验';
  return {key,label,result,meta,status};
@@ -48,13 +48,13 @@ const activeCheck=computed(()=>checks.value.find(item=>item.key===expanded.value
 const key=computed(()=>evidenceReviewKey(targetId.value,props.citation.id,`${JSON.stringify(props.timelineEvent || {})}\u0000${props.eventText || ''}\u0000${props.citation.citation || ''}\u0000${props.citation.quotation || ''}`));
 const quotationParts=computed(()=>evidenceLineSegments(props.citation.quotation,evidenceReviewQuotationHighlights(state.value,props.citation.quotation)));
 function fieldValue(key){
- const value=key==='description'?props.timelineEvent?.description:state.value?.reviewed_fields?.[key] ?? props.timelineEvent?.[key];
+ const value=state.value?.reviewed_fields?.[key] ?? props.timelineEvent?.[key];
  return value==null?'未载':typeof value==='object'?`${value.title}（${value.id}）`:String(value);
 }
 function matches(result){
  if(Number(result?.timeline_event_id)!==targetId.value || Number(result?.citation_row_id)!==Number(props.citation.id))return false;
  if(props.timelineEvent){
-  if(result.review_version!=='song-timeline-evidence-v2')return false;
+  if(result.review_version!=='song-timeline-evidence-v3')return false;
   for(const [key,value] of Object.entries(result.reviewed_fields || {})){
    const actual=value && typeof value==='object'?value.id:value;
    if(String(actual ?? '')!==String(props.timelineEvent[key] ?? ''))return false;
