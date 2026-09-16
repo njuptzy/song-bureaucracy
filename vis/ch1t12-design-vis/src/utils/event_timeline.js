@@ -83,3 +83,19 @@ export function buildEventTimeline(data, focusId, index) {
   });
   return {focus,records,pending,auxiliary,lanes,totals:{source:records.length,mapped:records.filter(r=>r.lane).length,pending:pending.length,auxiliary:auxiliary.length}};
 }
+
+export const CONTRACT_VALUE_LABELS={
+ event_type:CONTRACT_EVENT_LABELS,
+ lane:Object.fromEntries(CONTRACT_LANES.map(l=>[l.id,l.title])),
+ time_type:{exact:'明确年份',range:'时间段',unknown:'未定'},
+ staff_type:{assignment:'差遣官',functional:'职事官',rank:'阶官',clerk:'吏',unknown:'性质未明'},
+ review_status:{pending:'待核',confirmed:'已核'},
+};
+export function timelineFieldValue(field,value){
+ if(value==null||value==='')return '未载';
+ if(typeof value==='object')return value.title ? `${value.title}（${value.id}）`:JSON.stringify(value);
+ return CONTRACT_VALUE_LABELS[field]?.[value] || String(value);
+}
+export function timelineReviewText(text){
+ return String(text||'').replace(/\b(assignment|functional|rank|clerk|unknown|observed|affiliation_start|affiliation_end)\b/g,word=>({unknown:'未知',...CONTRACT_EVENT_LABELS,...CONTRACT_VALUE_LABELS.staff_type})[word]||word);
+}

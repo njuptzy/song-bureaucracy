@@ -667,7 +667,7 @@ class EvidenceReviewService:
         if hasattr(evidence, "fields"):
             response.pop("timepoint_id", None)
             response.update(timeline_event_id=timepoint_id, reviewed_fields=evidence.fields,
-                review_version="song-timeline-evidence-v3")
+                review_version="song-timeline-evidence-v4")
         self._store_persistent_result(cache_key, response)
         with self._lock:
             self._remember_unlocked(cache_key, response)
@@ -685,7 +685,7 @@ relation_type 为上下级机构、编制隶属、前后演变、统称与实例
 staff_type 只有 assignment（差遣官）、functional（职事官）、rank（阶官）、clerk（吏）、unknown 或 null；兼任不是人员种类，不能据官名臆测。staff_quota 为非负整数或 null，未载不等于零。
 review_status、记录 ID、追溯字段不是事实核验项目；不要输出 lifecycle_effect、attr_grade、lower_year 等旧字段；不要自动修改数据库或确认专家状态。
 不输出顶层 verdict、reason、suggestion 或 concise_quotations；整体结论由程序依据字段核验结果汇总。各字段独立判断：“子司有”可以支持上下级关系，但具体名称映射需另行核实。证据不足建议待补证，不得因此建议清空其他已有依据的字段。checks 必须为以字段名为键的 JSON 对象，绝对不能是数组，格式严格参照 checks_object_shape。checks 必须且仅含 check_fields 中每一项。每项包含 verdict、concise_quotations、reason、suggestion。verdict 只能 supported、not_supported、contradicted、irrelevant。证据不足用 not_supported，完全无关才用 irrelevant。只有支持时显示通过；不能把未核验字段视为通过。
-非 irrelevant 判断必须有 1 至 3 个 quotation 或 dictionary_original 中逐字连续片段，irrelevant 必须为空数组。优先使用 quotation，只有需要补证时才使用相关词条片段。reason 必须说明是直接引文支持、结合哪个词条的上下文支持，还是证据不足。reason 和 suggestion 各不超过240字，准确指出当前值问题和建议值；正确写无需修改。空值应判断其作为未知/不适用是否合理，不能凭空补值。
+非 irrelevant 判断必须有 1 至 3 个 quotation 或 dictionary_original 中逐字连续片段，irrelevant 必须为空数组。优先使用 quotation，只有需要补证时才使用相关词条片段。reason 必须说明是直接引文支持、结合哪个词条的上下文支持，还是证据不足。reason 和 suggestion 各不超过240字，准确指出当前值问题和建议值；正确写无需修改。空值必须核对史料是否确实未载，不能因为 null 或 unknown 在数据格式中合法就判通过。同一对象、同一事实的原文或可承接上下文明载值，而当前字段为空/unknown，属于漏填：判 contradicted，给出明确建议值及逐字依据。例如“知院官二人”支持对应官职员额2，不能说“null作为未知值可接受”。只有无法落实对象或时间适用性时才判 not_supported，并说明具体不确定性。明确“差遣官名”而 staff_type=unknown，应判 contradicted 并建议 assignment，不得一边说证据不足一边说与证据不符。不同字段独立判断，不因一项漏填否定其他有据字段。
 顶层必须且仅含 checks、dictionary_quotations；dictionary_quotations 为0至3个 dictionary_original 中逐字片段。只返回JSON，不含额外字段。"""
 
 @dataclass(frozen=True)
@@ -693,7 +693,7 @@ class TimelineEvidence(Evidence):
     fields: dict
 
     def fingerprint(self):
-        payload = {"version": "song-timeline-evidence-v3", "base": super().fingerprint(),
+        payload = {"version": "song-timeline-evidence-v4", "base": super().fingerprint(),
                    "timeline_event_id": self.timepoint_id, "fields": self.fields}
         return "sha256:" + hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 

@@ -44,16 +44,16 @@
       <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
       <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
       <div class="revision-form-scroll">
-        <p class="revision-event-description">{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p>
-        <TimelineEventFields :model="eventForm" :entities="data?.entities || []" advanced />
+        <details class="revision-event-description"><summary>事件说明</summary><p>{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p></details>
+        <TimelineEventFields ref="eventFieldsRef" :model="eventForm" :entities="data?.entities || []" advanced />
         <section class="revision-evidence-fields">
           <div class="evidence-mode"><label v-if="existingEvidence.length"><input type="radio" v-model="evidenceMode" value="existing" />已有依据</label><label><input type="radio" v-model="evidenceMode" value="new" />补充依据</label></div>
-          <template v-if="evidenceMode==='existing'"><select aria-label="选择修订依据" v-model="existingCitationId"><option v-for="item in existingEvidence" :key="item.id" :value="item.id">{{ item.citation }} · {{ item.quotation }}</option></select><blockquote>{{ compactCitation?.quotation }}</blockquote></template>
+          <fieldset v-if="evidenceMode==='existing'" class="evidence-choices"><legend>选择修订依据（可多选）</legend><label v-for="item in existingEvidence" :key="item.id"><input type="checkbox" v-model="existingCitationIds" :value="item.id" :aria-label="item.citation"/><span>{{ item.citation }}<small>{{ item.quotation }}</small></span></label></fieldset>
           <template v-else><input v-model="evidence.citation" aria-label="证据出处" placeholder="出处" /><textarea v-model="evidence.quotation" aria-label="逐字引文" rows="2" placeholder="逐字引文"/><input v-model="evidence.note" aria-label="证据说明" placeholder="证据说明（选填）" /></template>
           <label>修改理由<textarea v-model="reason" aria-label="修改理由" rows="2" placeholder="说明调整内容及依据"/></label>
         </section>
       </div>
-      <footer class="compact-footer"><span role="status" :class="{'has-error':localError}">{{ localError || '保存后在修改工作区预览，提交后写入正式数据' }}</span><button :disabled="busy" @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy || state?.edit_locked" @click="submitSelection">{{busy?'保存中…':'保存草稿'}}</button></footer>
+      <footer class="compact-footer"><span role="status" :class="{'has-error':localError}">{{ localError || '输入已暂存，切换记录不会丢失；保存草稿后可预览' }}</span><button :disabled="busy" @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy || state?.edit_locked" @click="submitSelection">{{busy?'保存中…':'保存草稿'}}</button></footer>
     </section>
 
     <section v-if="hideToolbar && !isTimelineSelection && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
@@ -228,7 +228,7 @@
                 <dl v-if="fieldChanges(operation).length" class="field-differences">
                   <template v-for="change in fieldChanges(operation)" :key="change.field">
                     <dt>{{ fieldLabel(change.field) }}</dt>
-                    <dd><del>{{ valueText(change.before) }}</del><span>→</span><ins>{{ valueText(change.after) }}</ins></dd>
+                    <dd><del>{{ valueText(change.before,change.field) }}</del><span>→</span><ins>{{ valueText(change.after,change.field) }}</ins></dd>
                   </template>
                 </dl>
               </div>
@@ -267,9 +267,11 @@
 </template>
 
 <script setup>
+import {timelineFieldValue} from '../utils/event_timeline.js';
 import TimelineEventFields from "./TimelineEventFields.vue";
 import HierarchyPanelFrame from "./HierarchyPanelFrame.vue";
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch, nextTick } from "vue";
+import {rememberRevisionForm,recalledRevisionForm,forgetRevisionForm} from '../utils/revision_form_cache.js';
 import { revisionPost } from "../utils/revision_api";
 
 const props = defineProps({
@@ -286,6 +288,7 @@ const props = defineProps({
   connectTarget: { type: Object, default: null },
   panelStyle: { type: Object, default: () => ({}) },
   hideToolbar: { type: Boolean, default: false },
+  focusField: {type:Object,default:null},
 });
 const emit = defineEmits([
   "toggle-edit", "toggle-drawer", "clear-selection", "add-operation", "workspace-action",
@@ -322,6 +325,8 @@ const insertPosition = ref("after");
 const reason = ref("");
 const evidenceMode = ref("new");
 const existingCitationId = ref(null);
+const existingCitationIds=ref([]);
+const eventFieldsRef=ref(null);
 const normalizedTime = ref(null);
 const localError = ref("");
 const commitSummary = ref("");
@@ -436,7 +441,19 @@ const connectLabel = computed(() => {
   return `${title(props.connectSource)} → ${title(props.connectTarget)}`;
 });
 
-function resetSelection(selection) {
+let restoringForm=false,activeFormId=null,activeFormBaseline='';
+const inMemoryForms=new Map();
+function formStorage(){try{return window.sessionStorage;}catch{return null;}}
+function formSnapshot(){return {eventForm:{...eventForm},reason:reason.value,evidenceMode:evidenceMode.value,existingCitationIds:[...existingCitationIds.value],evidence:{...evidence}};}
+function rememberForm(){
+ if(restoringForm||!activeFormId)return;
+ const form=formSnapshot();inMemoryForms.set(activeFormId,{baseline:activeFormBaseline,form});
+ rememberRevisionForm(formStorage(),activeFormId,activeFormBaseline,form);
+}
+function resetSelection(selection,restore=false) {
+ restoringForm=true;
+ activeFormId=null;
+ existingCitationIds.value=[];
   advancedEditor.value=false;
   existingCitationId.value=null;
   Object.assign(evidence,{citation:"",quotation:"",note:""});
@@ -468,10 +485,21 @@ function resetSelection(selection) {
   if (existingEvidence.value.length) {
     evidenceMode.value = "existing";
     existingCitationId.value = existingEvidence.value[0].id;
+    existingCitationIds.value=[existingEvidence.value[0].id];
   }
+  if(item.editableTarget?.table==='TimelineEvents'){
+    activeFormId=String(item.editableTarget.id);activeFormBaseline=JSON.stringify(values);
+    const memory=inMemoryForms.get(activeFormId);
+    const saved=restore?(memory?.baseline===activeFormBaseline?memory.form:recalledRevisionForm(formStorage(),activeFormId,activeFormBaseline)):null;
+    if(saved){Object.assign(eventForm,saved.eventForm);reason.value=saved.reason;evidenceMode.value=saved.evidenceMode;existingCitationIds.value=saved.existingCitationIds;Object.assign(evidence,saved.evidence);}
+    else {inMemoryForms.delete(activeFormId);forgetRevisionForm(formStorage(),activeFormId);}
+  }
+  restoringForm=false;
 }
-watch(() => props.selection, resetSelection, { immediate:true,deep:false });
-watch(existingEvidence, items=>{if(items.length && !existingCitationId.value && !evidence.quotation){existingCitationId.value=items[0].id;evidenceMode.value="existing";}});
+watch(() => props.selection, (selection)=>{rememberForm();resetSelection(selection,true);}, { immediate:true,deep:false });
+watch([eventForm,reason,evidenceMode,existingCitationIds,evidence],rememberForm,{deep:true,flush:'sync'});
+watch(()=>props.focusField,async request=>{if(!request)return;await nextTick();eventFieldsRef.value?.focusField(request.field);},{flush:'post'});
+watch(existingEvidence, items=>{if(items.length && !existingCitationId.value && !evidence.quotation){existingCitationId.value=items[0].id;if(!existingCitationIds.value.length)existingCitationIds.value=[items[0].id];evidenceMode.value="existing";}});
 
 watch(action, (value) => {
   if (value === "insert") evidenceMode.value = "new";
@@ -490,7 +518,7 @@ function normalizeTime() {
 
 function evidencePayload() {
   if (evidenceMode.value === "existing") {
-    return [{ mode: "existing", citation_id: existingCitationId.value }];
+    return (isTimelineSelection.value?existingCitationIds.value:[existingCitationId.value]).map(id=>({mode:"existing",citation_id:id}));
   }
   return [{ mode: "new", ...evidence }];
 }
@@ -501,7 +529,7 @@ function submitSelection() {
     localError.value = "请填写修改理由";
     return;
   }
-  if(evidenceMode.value==='existing' && !existingCitationId.value){localError.value='请选择修订依据';return;}
+  if(evidenceMode.value==='existing' && !(isTimelineSelection.value?existingCitationIds.value.length:existingCitationId.value)){localError.value='请选择修订依据';return;}
   if(evidenceMode.value==='new' && (!evidence.citation.trim() || !evidence.quotation.trim())){localError.value='请填写出处和逐字引文';return;}
   const id = originalSelectionId.value;
   let operation;
@@ -598,7 +626,7 @@ const fieldNames = {
 
 function operationLabel(operation) {
   const actionName = { insert: "新增", update: "修改", delete: "删除" }[operation.action] || operation.action;
-  const tableName = { Timepoints: "时间点", Relationships: "演变关系", Citations: "引用", NormalizedTimes: "标准化时间" }[operation.target_table] || operation.target_table;
+  const tableName = { TimelineEvents: "事件", Timepoints: "时间点", Relationships: "演变关系", Citations: "引用", NormalizedTimes: "标准化时间" }[operation.target_table] || operation.target_table;
   return `${actionName}${tableName} #${operation.target_id}`;
 }
 
@@ -609,15 +637,15 @@ function fieldLabel(field) {
 function fieldChanges(operation) {
   const before = operation.before || {};
   const after = operation.after || {};
-  const ignored = new Set(["id", "timepoint_id", "entity_id", "target_id", "target_table"]);
+  const ignored = new Set(["id", "timepoint_id", "target_id", "target_table", "field_overrides"]);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((field) => !ignored.has(field) && JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null))
     .map((field) => ({ field, before: before[field], after: after[field] }));
 }
 
-function valueText(value) {
-  if (value === null || value === undefined || value === "") return "空";
-  return String(value);
+function valueText(value,field) {
+ if(['entity_id','source_entity_id','target_entity_id'].includes(field) && value!=null){const entity=props.data?.entities?.find(e=>String(e.id)===String(value));if(entity)return `${entity.title}（${value}）`;}
+ return timelineFieldValue(field,value);
 }
 
 function formatDate(value) {
@@ -795,7 +823,8 @@ button { color: inherit; }
 
 .latest-layout .editor-frame{border:1.15px solid #563905;border-radius:0;background:transparent;}
 .latest-layout .event-revision{box-sizing:border-box;padding:16px 20px 12px;display:flex;flex-direction:column;gap:8px;color:#351704;font-size:13px}
-.revision-form-scroll{flex:1;min-height:0;overflow:auto;padding-right:5px;scrollbar-width:thin}.revision-event-description{margin:2px 0 10px;line-height:1.6}.revision-evidence-fields{display:grid;gap:7px;margin-top:12px;padding-top:8px;border-top:1px solid #91806966}.revision-evidence-fields input:not([type=radio]),.revision-evidence-fields textarea,.revision-evidence-fields select{box-sizing:border-box;width:100%;min-width:0;background:transparent;border:1px solid #91806988;color:#351704;font:inherit;padding:5px}.revision-evidence-fields blockquote{margin:0;padding:4px 8px;border-left:2px solid #918069;color:#756156;line-height:1.6}.event-revision .compact-footer{padding-top:8px;border-top:1px solid #91806966;height:auto}.event-revision .compact-footer>span{font-size:11px;line-height:1.4}
+.revision-form-scroll{flex:1;min-height:0;overflow:auto;padding-right:5px;scrollbar-width:thin}.revision-event-description{margin:2px 0 10px;line-height:1.6}.revision-evidence-fields{display:grid;gap:7px;margin-top:12px;padding-top:8px;border-top:1px solid #91806966}.revision-evidence-fields input:not([type=radio]):not([type=checkbox]),.revision-evidence-fields textarea,.revision-evidence-fields select{box-sizing:border-box;width:100%;min-width:0;background:transparent;border:1px solid #91806988;color:#351704;font:inherit;padding:5px}.revision-evidence-fields blockquote{margin:0;padding:4px 8px;border-left:2px solid #918069;color:#756156;line-height:1.6}.event-revision .compact-footer{padding-top:8px;border-top:1px solid #91806966;height:auto}.event-revision .compact-footer>span{font-size:11px;line-height:1.4}
 .latest-layout .compact-heading{height:48px;align-items:flex-start}.latest-layout .compact-heading h2{line-height:30px}.latest-layout .compact-heading .correction-close{position:absolute;right:14px;top:38px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:3px;border:1px solid transparent;background:transparent}.correction-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round}.latest-layout .compact-heading .correction-close:hover{border-color:#91806980;background:#91806918}.correction-close:focus-visible{outline:1px solid #563905;outline-offset:2px}
 .history-explanation{margin:8px 0;font-size:12px;line-height:1.6;color:#756156}.history-origin{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:11px;color:#756156}.history-origin>span:first-child{border:1px solid #91806988;padding:2px 6px}.history-origin [data-origin=manual]{color:#466347;border-color:#46634780}
+.evidence-choices{border:0;margin:0;padding:0;display:grid;gap:8px}.evidence-choices legend{padding:0 0 6px}.evidence-choices label{display:flex;align-items:flex-start;gap:7px;cursor:pointer}.evidence-choices input{accent-color:#563905}.evidence-choices small{display:block;line-height:1.5;color:#756156;margin-top:3px}.revision-event-description summary{cursor:pointer;color:#756156}.revision-event-description p{margin:4px 0;font-size:12px}
 </style>

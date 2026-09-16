@@ -115,7 +115,7 @@
 .lane[data-lane="evolution"] .row-name{visibility:hidden;}
 .evolution-axis-band{position:sticky;top:0;z-index:5;box-sizing:border-box;background:#f5f3ec url('../assets/latest-timeline/paper.png');overflow:hidden;}
 .evolution-axis-band :deep(.axis-name){position:absolute;left:20px;width:94px;transform:translateY(-50%);font:inherit;font-size:12.896px;text-align:center;}
-.evolution-axis-band :deep(.axis-plot){position:absolute;left:124.457px;top:0;width:987.543px;height:100%;}
+.evolution-axis-band :deep(.axis-plot){position:absolute;left:var(--label-width,140.78px);top:0;width:987.543px;height:100%;}
 .evolution-axis-band :deep(svg){position:absolute;inset:0;width:100%;height:100%;}
 .evolution-axis-band :deep(.row-guide){stroke:#918069;stroke-opacity:.65;stroke-width:.8;stroke-dasharray:3 3;}
 .evolution-axis-band :deep(.duration-segment){stroke:#563905;stroke-width:4;cursor:pointer;}
@@ -132,7 +132,7 @@
 .lane{box-sizing:border-box;}
 .top-axis{width:var(--plot-width,987.543px);}
 .scope-heading{left:calc(137.457px + var(--plot-width,987.543px) + 18px);}
-.lane-row{grid-template-columns:124.457px var(--plot-width,987.543px) minmax(0,1fr);}
+.lane-row{grid-template-columns:var(--label-width,140.78px) var(--plot-width,987.543px) minmax(0,1fr);}
 .lane::after,.lane-undated-header{left:var(--divider,1112px);}
 .lane-tools{right:calc(var(--undated-width,254.641px) + 4px);}
 .evolution-axis-band :deep(.axis-plot){width:var(--plot-width,987.543px);}
@@ -160,10 +160,10 @@
 .timeline-header{left:80.85px;top:48px;width:1721.7px;}
 .timeline-header::after{left:0;right:0;}
 .focus-control{left:80.85px;top:130px;}
-.top-axis{left:205.307px;top:134px;height:28px;}
+.top-axis{left:var(--plot-left,221.63px);top:134px;height:28px;}
 .top-axis svg{height:28px;}
 .top-axis text{font-size:10.03px;}
-.scope-heading{left:calc(205.307px + var(--plot-width) + 18px);top:138px;}
+.scope-heading{left:calc(var(--plot-left,221.63px) + var(--plot-width) + 18px);top:138px;}
 .lanes{left:80.85px;top:168px;height:727.73px;}
 .evidence-sidebar{top:133px;height:891px;}
 .sidebar-toggle,.sidebar-toggle.collapsed{top:123px;}
@@ -206,3 +206,6 @@
 .lanes.has-record-selection :deep(.record-label.selected),.lanes.has-record-selection :deep(.undated-record.selected){color:#351704;text-shadow:0 0 .3px currentColor;}
 .lanes.has-record-selection :deep(.callout-anchor){opacity:.3;}
 @media(prefers-reduced-motion:reduce){.lanes :deep(.record-mark),.lanes :deep(.record-label),.lanes :deep(.undated-record),.lanes :deep(.duration-segment),.lanes :deep(.record-leader-group){transition:none;}}
+
+.relation-direction{display:block;font-size:10px;color:#756156;line-height:1.2}
+.record-context details{margin:5px 0}.record-context summary{cursor:pointer;font-size:14px}.record-context details p{font-size:13px;line-height:1.6}

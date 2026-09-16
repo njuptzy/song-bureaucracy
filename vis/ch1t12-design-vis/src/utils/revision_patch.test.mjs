@@ -161,3 +161,14 @@ test("新四泳道的逐条关系同步草稿修改与删除，不修改原数�
   assert.equal(data.timelineRelations.length,2);
   assert.equal(data.timelineRelations[1].staff_quota,1);
 });
+
+test('timeline preview decodes SQLite JSON fields without mutating the source payload', async () => {
+  const {normalizeTimelineEvent}=await import('./revision_patch.js');
+  const row={id:15956,event_evidence_ids:'[10,11]',source_record_ids:'[{"table":"Relationships","id":4}]',field_overrides:'{"staff_quota":2}',staff_quota:2};
+  const result=applyRevisionPreview({timelineEvents:[]},{patch:{timeline_events:{upsert:[row]}}});
+  assert.deepEqual(result.timelineEvents[0].event_evidence_ids,[10,11]);
+  assert.deepEqual(result.timelineEvents[0].source_record_ids,[{table:'Relationships',id:4}]);
+  assert.deepEqual(result.timelineEvents[0].field_overrides,{staff_quota:2});
+  assert.equal(typeof row.event_evidence_ids,'string');
+  assert.deepEqual(normalizeTimelineEvent({event_evidence_ids:'bad'}).event_evidence_ids,[]);
+});

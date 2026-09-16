@@ -13,6 +13,7 @@
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
       @layout-change="updateResizablePanel"
+      @edit-field="editTimelineField"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
     />
@@ -45,6 +46,7 @@
       :connect-target="connectTarget"
       :panel-style="revisionPanelStyle"
       :hide-toolbar="true"
+      :focus-field="revisionFocus"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
       @clear-selection="selectedFact = null"
@@ -85,6 +87,8 @@ const canvasState = ref(routeQuery.get("view") === "evolution"
 const revisionState = ref(null);
 const revisionPreview = ref(null);
 const revisionDrawer = ref("");
+const revisionFocus=ref(null);
+function editTimelineField(field){editMode.value=true;revisionDrawer.value='';revisionFocus.value={field,nonce:Date.now()};}
 const revisionError = ref("");
 const revisionBusy = ref(false);
 const editMode = ref(false);

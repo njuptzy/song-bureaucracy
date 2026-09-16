@@ -10,11 +10,11 @@
       </div>
       <div v-if="activeCheck" class="check-detail">
         <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
-        <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }}</p>
+        <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }} <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
         <p>{{ activeCheck.result?.verdict==='supported' ? (activeCheck.result.evidence_scope==='context' ? '结合上下文支持' : '直接引文支持') : activeCheck.meta?.label || activeCheck.status }}</p>
         <blockquote v-for="(quote,i) in activeCheck.result?.concise_quotations || []" :key="i">{{ quote }}</blockquote>
-        <p v-if="activeCheck.result?.reason">{{ activeCheck.result.reason }}</p>
-        <p v-if="activeCheck.result?.suggestion && activeCheck.result.suggestion!=='无需修改'">修改建议：{{ activeCheck.result.suggestion }}</p>
+        <p v-if="activeCheck.result?.reason">{{ timelineReviewText(activeCheck.result.reason) }}</p>
+        <p v-if="activeCheck.result?.suggestion && activeCheck.result.suggestion!=='无需修改'">修改建议：{{ timelineReviewText(activeCheck.result.suggestion) }}</p>
       </div>
     </section>
     <p>出处：{{ citation.citation || '当前记录没有单列出处。' }}</p>
@@ -22,10 +22,12 @@
   </article>
 </template>
 <script setup>
+import {timelineFieldValue,timelineReviewText} from '../utils/event_timeline.js';
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import {evidenceReviewKey,evidenceReviewButtonLabel,EVIDENCE_VERDICT_META,evidenceReviewQuotationHighlights,requestCachedEvidenceReview,requestEvidenceReview} from '../utils/evidence_review.js';
 import {evidenceLineSegments} from '../utils/evidence_highlight.js';
 const props=defineProps({citation:{type:Object,required:true},timepointId:Number,timelineEvent:Object,eventText:String});
+defineEmits(['edit-field']);
 const targetId=computed(()=>props.timelineEvent?.id);
 const expanded=ref('');
 const state=ref(null);
@@ -49,12 +51,12 @@ const key=computed(()=>evidenceReviewKey(targetId.value,props.citation.id,`${JSO
 const quotationParts=computed(()=>evidenceLineSegments(props.citation.quotation,evidenceReviewQuotationHighlights(state.value,props.citation.quotation)));
 function fieldValue(key){
  const value=state.value?.reviewed_fields?.[key] ?? props.timelineEvent?.[key];
- return value==null?'未载':typeof value==='object'?`${value.title}（${value.id}）`:String(value);
+ return timelineFieldValue(key,value);
 }
 function matches(result){
  if(Number(result?.timeline_event_id)!==targetId.value || Number(result?.citation_row_id)!==Number(props.citation.id))return false;
  if(props.timelineEvent){
-  if(result.review_version!=='song-timeline-evidence-v3')return false;
+  if(result.review_version!=='song-timeline-evidence-v4')return false;
   for(const [key,value] of Object.entries(result.reviewed_fields || {})){
    const actual=value && typeof value==='object'?value.id:value;
    if(String(actual ?? '')!==String(props.timelineEvent[key] ?? ''))return false;

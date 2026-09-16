@@ -36,7 +36,7 @@
             <EvolutionAxisBand v-if="lane.id==='evolution' && lane.rows.length" :row="lane.rows[0]" :institution="model.focus?.type==='机构'" :width="G.plotWidth" :window="timelineWindow" :x="x" :selected-key="selectedKey" @select="selectRecord" @show-row="showRow" />
             <div v-if="!lane.rows.length" class="lane-empty">{{ filters[lane.id]==='existing' ? `没有可确认在 ${currentYear} 年存在的实体` : filters[lane.id]==='undated' ? '没有时间未定的记录' : '暂无可按明确类型归入本层的记录' }}</div>
             <div v-for="row in lane.rows" :key="row.key" class="lane-row" :style="{height: `${row.height}px`,'--row-baseline':`${row.baseline}px`}" :class="{ 'row-selected': row.records.some(r=>r.key===selectedKey) }">
-              <div class="row-name" :class="{'with-personnel':lane.id==='staff'||index.entities.get(String(row.entityId))?.type==='机构'}"><button @click="showRow(row)" :title="row.label"><InstitutionIdentityGlyph v-if="index.entities.get(String(row.entityId))?.type==='机构'"/><span v-if="lane.id==='staff'" class="row-personnel"><TimelineGlyph v-for="kind in [...new Set(row.records.map(r=>r.personnel).filter(Boolean))]" :key="kind" :name="kind" :size="18" /></span><span>{{ row.label }}</span></button></div>
+              <div class="row-name" :class="{'with-personnel':lane.id==='staff'||index.entities.get(String(row.entityId))?.type==='机构'}"><button @click="showRow(row)" :title="row.label"><InstitutionIdentityGlyph v-if="index.entities.get(String(row.entityId))?.type==='机构'"/><span v-if="lane.id==='staff'" class="row-personnel"><TimelineGlyph v-for="kind in [...new Set(row.records.map(r=>r.personnel).filter(Boolean))]" :key="kind" :name="kind" :size="18" /></span><span>{{ row.label }}<small v-if="lane.id==='affiliation'" class="relation-direction">{{ row.records[0]?.source?.id===model.focus?.id ? '下属' : '上级' }}</small></span></button></div>
               <div class="dated-plot" :style="{height:`${row.height}px`}">
                 <svg class="row-lines" :viewBox="`0 0 ${G.plotWidth} ${row.height}`"><line v-show="lane.id!=='evolution'" class="row-guide" :x2="G.plotWidth" :y1="row.baseline" :y2="row.baseline" />
                   <line v-for="segment in row.segments" :key="segment.key" v-show="lane.id!=='evolution'" class="duration-segment" :class="{selected:segment.recordKey===selectedKey || segment.endRecordKey===selectedKey}" :x1="x(Math.max(timelineWindow[0],segment.start))" :x2="x(Math.min(timelineWindow[1],segment.end))" :y1="row.intervalBaseline" :y2="row.intervalBaseline" @click="selectRecord(row.records.find(r=>r.key===segment.recordKey))"><title>{{ segment.start }}—{{ segment.end }}年 · {{ segment.basis }}</title></line>
@@ -46,7 +46,7 @@
                 <button v-for="endpoint in row.endpoints" :key="endpoint.key" v-show="lane.id!=='evolution'" class="record-mark segment-endpoint" :class="{selected:endpoint.recordKey===selectedKey}" :style="{left:`${x(endpoint.end)}px`,top:`${row.baseline}px`}" :title="`${endpoint.end}年 · ${endpoint.basis}`" :aria-label="`${endpoint.end}年 · ${endpoint.basis}`" @click="selectRecord(row.records.find(r=>r.key===endpoint.recordKey))"><TimelineGlyph :name="endpoint.glyph" :size="23.808" /></button>
                 <template v-for="mark in row.marks" :key="mark.record.key">
                   <button v-if="lane.id!=='evolution' && mark.showAnchor && (mark.calloutX==null || (mark.record.raw.lifecycle_effect==='activate' && row.segments.some(s=>s.start===mark.record.date.start))) && !(lane.id==='evolution' && row.endpoints.some(e=>e.end===mark.record.date.start))" class="record-mark" :class="{ selected: mark.record.key===selectedKey, 'quota-mark': mark.record.quota!=null && mark.record.date.start>=timelineWindow[0], 'transfer-mark':recordGlyph(mark.record)==='transfer' }" :style="{ left:`${mark.x}px`, top:`${mark.y}px` }" :aria-label="recordTitle(mark.record)" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)">
-                    <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle" :class="{'quota-start':row.segments.some(s=>s.recordKey===mark.record.key && s.startKind==='start')}"></span></template>
+                    <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle" :class="{'quota-start':mark.record.raw.lifecycle_effect==='activate'||row.segments.some(s=>s.recordKey===mark.record.key && s.startKind==='start')}"></span></template>
                     <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':(lane.id==='evolution'?anchorGlyph(mark.record):lane.id==='duty'&&row.marks.length>1?'duty':row.segments.some(s=>s.recordKey===mark.record.key&&s.startKind==='start')?(lane.id==='affiliation'?'legend-affiliation-start':'start'):recordGlyph(mark.record))" :size="23.808" />
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
 
@@ -73,7 +73,7 @@
       <aside id="timeline-evidence-sidebar" v-show="!panes.sidebarCollapsed" class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
         <section class="original-panel"><HierarchyPanelFrame class="original-border" :notch-end="20+sourceTitle.length*20+12"/><h2 class="panel-title">{{ sourceTitle }}</h2><div class="source-toolbar"><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span><DictionaryPageButtons :pages="source.imagePages || []" :entry-title="sourceTitle" /></p><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav></div>
           <div v-if="pendingOpen" class="pending-list"><p class="panel-note">仅保留类型不足或无法映射的记录，不使用事件文字猜测。</p><button v-for="record in model.pending" :key="record.key" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}</span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ record.reason }}</small></button><p v-if="!model.pending.length" class="panel-note">当前对象没有待归类记录。</p></div>
-          <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>时间：{{ selected.date.raw }}<span>（转换后：<template v-if="selected.date.start != null">{{ selected.date.start }}<template v-if="selected.date.end !== selected.date.start">—{{ selected.date.end }}</template>年</template><template v-else>时间未定</template>）</span></p><h3>事件：{{ selected.description }}</h3><p>事件类型：{{ selected.label }}</p><div class="endpoint-page-links" v-if="relationshipEntries.length"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template></template>
+          <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>时间：{{ selected.date.raw }}<span>（转换后：<template v-if="selected.date.start != null">{{ selected.date.start }}<template v-if="selected.date.end !== selected.date.start">—{{ selected.date.end }}</template>年</template><template v-else>时间未定</template>）</span></p><details :key="selected.key" class="event-description"><summary>事件说明</summary><p>{{ selected.description }}</p></details><p>事件类型：{{ selected.label }}</p><div class="endpoint-page-links" v-if="relationshipEntries.length"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" @edit-field="$emit('edit-field',$event)" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template></template>
 
             <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text">{{ originalText || '正在读取辞典原文…' }}</div>
           </div>
@@ -89,6 +89,7 @@
   </div>
 </template>
 <script setup>
+import {normalizeTimelineEvent} from '../utils/revision_patch.js';
 import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
 import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timeline_annotations.js';
@@ -111,7 +112,7 @@ import { buildYearSnapshot } from '../utils/snapshot.js';
 import CitationEvidence from './CitationEvidence.vue';
 import { uniqueEvidenceCitations, requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
 const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
-const emit=defineEmits(['state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
+const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
 const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStorage));
 const G=reactive({...BASE_GEOMETRY});
 const resizing=ref('');let resizeSnapshot=null;
@@ -126,7 +127,7 @@ const visibility=reactive({evolution:true,affiliation:true,staff:true,duty:true,
 const selectionVisible=computed(()=>selectionActive.value && currentYear.value>=timelineWindow.value[0] && currentYear.value<=timelineWindow.value[1]);
 const headerYearLabel=computed(()=>formatTimelineSelectionHeader({selectionActive:selectionActive.value,range:[currentYear.value,currentYear.value],rangeLabel:'宋代历史全貌（960—1279年）',eras:props.data.meta?.eras,reigns:props.data.meta?.emperorReigns}));
 const sortOptions=[['default','默认顺序'],['name','名称顺序'],['time','时间先后']];
-const laneTitles={evolution:'① 机构自身沿革',affiliation:'② 下属机构 · 隶属',staff:'③ 官职与编制',duty:'④ 职责与分工'};
+const laneTitles={evolution:'① 机构自身沿革',affiliation:'② 机构隶属',staff:'③ 官职与编制',duty:'④ 职责与分工'};
 const personGlyphs=['assignment','functional','rank','clerk'];
 const legendWidths={start:11.904,end:3.968,change:14.71,record:11.904,merge:22.374,split:22.374,range:21.824,doubt:11.904,quota:15.872,assignment:18,functional:18,rank:18,clerk:18,'legend-affiliation':25.792,'legend-affiliation-start':9.92,'legend-affiliation-end':3.968,duty:7.936,transfer:35.314};
 const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,query:'?url',import:'default'});
@@ -140,7 +141,7 @@ function toggleSidebar(){panes.sidebarCollapsed=!panes.sidebarCollapsed;savePane
 watch(()=>[props.editMode,props.drawer],([editing,drawer])=>{if((editing || drawer) && panes.sidebarCollapsed){panes.sidebarCollapsed=false;savePanes();}});
 const correctionVisible=computed(()=>props.editMode || !!props.drawer);
 const stageStyle=computed(()=>({'--canvas-width':`${DESIGN_CANVAS.width}px`,'--canvas-height':`${DESIGN_CANVAS.height}px`,transform:`translate(-50%, -50%) scale(${scale.value})`,
- '--lane-width':`${G.laneWidth}px`,'--plot-width':`${G.plotWidth}px`,'--divider':`${G.labelWidth+G.plotWidth}px`,
+ '--plot-left':`${G.plotLeft}px`,'--label-width':`${G.labelWidth}px`,'--lane-width':`${G.laneWidth}px`,'--plot-width':`${G.plotWidth}px`,'--divider':`${G.labelWidth+G.plotWidth}px`,
  '--undated-width':`${panes.undated}px`,'--sidebar-left':`${sidebarLeft.value}px`,'--sidebar-width':`${panes.sidebar}px`,
  '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
 watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value,panes.sidebarCollapsed],()=>{
@@ -273,7 +274,7 @@ const citationRows=computed(()=>selected.value?[...new Set([...(selected.value.e
 const citations=computed(()=>{
  const event=selected.value?.contract;
  if(!event)return uniqueEvidenceCitations(citationRows.value);
- const ids=new Set((event.event_evidence_ids || []).map(Number));
+ const ids=new Set(normalizeTimelineEvent(event).event_evidence_ids.map(Number));
  const direct=props.data.citations?.[selected.value.key] || [];
  return uniqueEvidenceCitations([...citationRows.value.filter(c=>ids.has(Number(c.id))),...direct]);
 });
@@ -323,7 +324,7 @@ const fontReady=ref(false);
 let measureContext=null;
 function measureLabel(text,fontSize=10){if(typeof document==='undefined')return text.length*fontSize;if(!measureContext)measureContext=document.createElement('canvas').getContext('2d');measureContext.font=`${fontSize}px TimelineFZ`;return measureContext.measureText(text).width;}
 let observer;
-onMounted(()=>{document.fonts.load('10px TimelineFZ').then(()=>{fontReady.value=true;});observer=new ResizeObserver(()=>{scale.value=fitDesignCanvas(host.value.clientWidth,host.value.clientHeight).scale;});observer.observe(host.value);emit('detail-entity-change',focusId.value);emit('selection-change',selected.value?selectionForRecord(selected.value):null);emitState();});
+onMounted(()=>{document.fonts.load('10px TimelineFZ').then(()=>{fontReady.value=true;});observer=new ResizeObserver(()=>{if(!host.value)return;scale.value=fitDesignCanvas(host.value.clientWidth,host.value.clientHeight).scale;});observer.observe(host.value);emit('detail-entity-change',focusId.value);emit('selection-change',selected.value?selectionForRecord(selected.value):null);emitState();});
 onBeforeUnmount(()=>{observer?.disconnect();reviewController?.abort();});
 </script>
 <style scoped src="../styles/coarse-timeline.css"></style>
