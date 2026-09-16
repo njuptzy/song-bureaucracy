@@ -172,3 +172,11 @@ test('timeline preview decodes SQLite JSON fields without mutating the source pa
   assert.equal(typeof row.event_evidence_ids,'string');
   assert.deepEqual(normalizeTimelineEvent({event_evidence_ids:'bad'}).event_evidence_ids,[]);
 });
+
+test('commit summary defaults to active reasons and excludes undone groups',async()=>{
+ const {revisionCommitSummary}=await import('./revision_patch.js');
+ const draft={cursor:1,groups:[{position:1,reason:'据教坊词条修正隶属开始'},{position:2,reason:'已撤销的修改'}]};
+ assert.equal(revisionCommitSummary('',draft),'据教坊词条修正隶属开始');
+ assert.equal(revisionCommitSummary(' 人工填写 ',draft),'人工填写');
+ assert.equal(revisionCommitSummary('',{...draft,cursor:0}),'');
+});

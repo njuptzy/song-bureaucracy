@@ -242,8 +242,8 @@
           </li>
         </ol>
         <div v-if="groups.length" class="commit-section">
-          <details class="commit-note"><summary>提交说明{{ commitSummary ? '（已填写）' : '（选填）' }}</summary><label class="field field-wide"><textarea aria-label="提交说明" v-model="commitSummary" rows="2" placeholder="概括这一组完整历史判断"></textarea></label></details>
-          <button type="button" class="primary-command" :disabled="busy || !activeGroupCount" @click="$emit('commit', commitSummary)">提交全部草稿</button>
+          <details class="commit-note"><summary>提交说明{{ commitSummary ? '（已填写）' : '（默认使用修改理由）' }}</summary><label class="field field-wide"><textarea aria-label="提交说明" v-model="commitSummary" rows="2" :placeholder="revisionCommitSummary('',state?.draft) || '概括这一组完整历史判断'"></textarea></label></details>
+          <button type="button" class="primary-command" :disabled="busy || !activeGroupCount" @click="$emit('commit', revisionCommitSummary(commitSummary,state?.draft))">提交全部草稿</button>
         </div>
       </template>
       <template v-else>
@@ -272,6 +272,7 @@ import TimelineEventFields from "./TimelineEventFields.vue";
 import HierarchyPanelFrame from "./HierarchyPanelFrame.vue";
 import { computed, reactive, ref, watch, nextTick } from "vue";
 import {rememberRevisionForm,recalledRevisionForm,forgetRevisionForm} from '../utils/revision_form_cache.js';
+import {revisionCommitSummary} from '../utils/revision_patch.js';
 import { revisionPost } from "../utils/revision_api";
 
 const props = defineProps({

@@ -335,3 +335,11 @@ export function normalizeTimelineEvent(row) {
  result.field_overrides=overrides && typeof overrides==='object' && !Array.isArray(overrides)?overrides:{};
  return result;
 }
+
+/** Use the reviewed reasons verbatim when no separate commit description is entered. */
+export function revisionCommitSummary(summary, draft) {
+ const explicit=String(summary??'').trim();
+ if(explicit)return explicit;
+ return (draft?.groups || []).filter(group=>group.position<=draft.cursor)
+  .map(group=>String(group.reason || group.label || '').trim()).filter(Boolean).join('；');
+}

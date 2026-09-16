@@ -56,3 +56,11 @@ test('range form accepts common keyboard separators without accepting reversed b
  assert.equal(normalizeEventTimeInput('1068','exact'),'1068');
  assert.equal(normalizeEventTimeInput('1068','unknown'),null);
 });
+
+test('manual event corrections do not retain a contradictory auto-mapping explanation',()=>{
+ const data={entities:[{id:1,title:'太常寺',type:'机构'},{id:2,title:'教坊',type:'机构'}],timelineEvents:[event(1,'affiliation_start',1082,{field_overrides:{event_type:'affiliation_start'},mapping_reason:'隶属变化未明确开始或结束，不自动配对'})]};
+ const r=buildCoarseTimeline(data,1,timelineIndex(data)).records[0];
+ assert.match(r.reason,/人工修订/);
+ assert.match(r.reason,/隶属开始/);
+ assert.doesNotMatch(r.reason,/不自动配对/);
+});
