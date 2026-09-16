@@ -198,3 +198,11 @@
 .ai-input{border:1.15px solid #563905;background:transparent;border-radius:0;}
 
 .endpoint-page-links{display:flex;flex-wrap:wrap;gap:6px 12px;margin:8px 0}.endpoint-page-links>div{display:flex;align-items:center;font-size:13px;color:#563905}
+
+/* Focus on the complete event (glyph, label and leader), without a selection box. */
+.lanes .record-mark,.lanes .record-label,.lanes .undated-record,.lanes .duration-segment,.lanes .record-leader-group{transition:opacity .15s,filter .15s;}
+.lanes.has-record-selection .record-mark:not(.selected),.lanes.has-record-selection .record-label:not(.selected),.lanes.has-record-selection .undated-record:not(.selected),.lanes.has-record-selection .duration-segment:not(.selected),.lanes.has-record-selection .record-leader-group:not(.selected){opacity:.22;filter:blur(.3px);}
+.lanes.has-record-selection .record-mark.selected,.lanes.has-record-selection .record-label.selected,.lanes.has-record-selection .undated-record.selected{opacity:1;filter:contrast(1.2);background:transparent;border-color:transparent;outline:none;}
+.lanes.has-record-selection .record-label.selected,.lanes.has-record-selection .undated-record.selected{color:#351704;text-shadow:0 0 .3px currentColor;}
+.lanes.has-record-selection .callout-anchor{opacity:.3;}
+@media(prefers-reduced-motion:reduce){.lanes .record-mark,.lanes .record-label,.lanes .undated-record,.lanes .duration-segment,.lanes .record-leader-group{transition:none;}}
