@@ -40,7 +40,23 @@
       <button type="button" class="text-command" @click="$emit('cancel-connect')">取消连接</button>
     </div>
 
-    <section v-if="hideToolbar && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
+    <section v-if="hideToolbar && isTimelineSelection && !drawer && editMode && !connectionMode" class="selection-editor event-revision" aria-label="演变校订区域">
+      <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
+      <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
+      <div class="revision-form-scroll">
+        <p class="revision-event-description">{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p>
+        <TimelineEventFields :model="eventForm" :entities="data?.entities || []" advanced />
+        <section class="revision-evidence-fields">
+          <div class="evidence-mode"><label v-if="existingEvidence.length"><input type="radio" v-model="evidenceMode" value="existing" />已有依据</label><label><input type="radio" v-model="evidenceMode" value="new" />补充依据</label></div>
+          <template v-if="evidenceMode==='existing'"><select aria-label="选择修订依据" v-model="existingCitationId"><option v-for="item in existingEvidence" :key="item.id" :value="item.id">{{ item.citation }} · {{ item.quotation }}</option></select><blockquote>{{ compactCitation?.quotation }}</blockquote></template>
+          <template v-else><input v-model="evidence.citation" aria-label="证据出处" placeholder="出处" /><textarea v-model="evidence.quotation" aria-label="逐字引文" rows="2" placeholder="逐字引文"/><input v-model="evidence.note" aria-label="证据说明" placeholder="证据说明（选填）" /></template>
+          <label>修改理由<textarea v-model="reason" aria-label="修改理由" rows="2" placeholder="说明调整内容及依据"/></label>
+        </section>
+      </div>
+      <footer class="compact-footer"><span role="status" :class="{'has-error':localError}">{{ localError || '保存后在修改工作区预览，提交后写入正式数据' }}</span><button :disabled="busy" @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy || state?.edit_locked" @click="submitSelection">{{busy?'保存中…':'保存草稿'}}</button></footer>
+    </section>
+
+    <section v-if="hideToolbar && !isTimelineSelection && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
       <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
       <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
       <div class="compact-context"><span>{{ selection ? `所选：${selectionTitle}` : '请在泳道或待归类列表中选择记录' }}</span><button v-if="selection" @click="advancedEditor=true">更多字段</button></div>
@@ -53,7 +69,7 @@
       </template>
     </section>
 
-    <section v-if="(!hideToolbar || advancedEditor) && !drawer && editMode && !connectionMode" class="selection-editor" aria-label="演变校订区域">
+    <section v-if="(!hideToolbar || advancedEditor) && !(hideToolbar && isTimelineSelection) && !drawer && editMode && !connectionMode" class="selection-editor" aria-label="演变校订区域">
       <fieldset class="editor-frame">
         <legend class="editor-heading editor-frame-title">
           <strong>演变校订</strong><button v-if="hideToolbar" class="text-command" @click="advancedEditor=false">收起</button>
@@ -68,7 +84,7 @@
               <button type="button" class="icon-command" title="清空当前选择" @click="$emit('clear-selection')">×</button>
             </header>
 
-            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" advanced /><template v-else-if="isTimepointSelection">
+            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" advanced /><template v-else-if="isTimepointSelection">
               <div class="editor-tabs" role="tablist">
                 <button v-for="item in timepointActions" :key="item.value" type="button"
                   :class="{ active: action === item.value }" @click="action = item.value">{{ item.label }}</button>
@@ -373,7 +389,7 @@ const editorKicker = computed(() => {
   }[editorType] || (isTimepointSelection.value ? "时间点校订" : "演变关系校订");
 });
 const evidenceKey = computed(() => `${isTimelineSelection.value ? "V" : isTimepointSelection.value ? "T" : "R"}${originalSelectionId.value}`);
-const existingEvidence = computed(() => [...new Map([evidenceKey.value,...(isTimelineSelection.value?props.selection?.item?.evidenceKeys || []:[])].flatMap(key=>props.data?.citations?.[key] || []).filter(item=>item.id!=null).map(item=>[item.id,item])).values()]);
+const existingEvidence = computed(() => [...new Map([evidenceKey.value,...(isTimelineSelection.value?props.selection?.item?.evidenceKeys || []:[])].flatMap(key=>props.data?.citations?.[key] || []).filter(item=>item.id!=null && (!isTimelineSelection.value || (editableTarget.value?.values?.event_evidence_ids || []).includes(item.id) || props.data?.citations?.[evidenceKey.value]?.some(c=>c.id===item.id))).map(item=>[item.id,item])).values()]);
 const allEditableTimepoints = computed(() => {
   const points = [];
   const entityMap = new Map((props.data?.entities || []).map((entity) => [entity.id, entity]));
@@ -423,6 +439,7 @@ const connectLabel = computed(() => {
 function resetSelection(selection) {
   advancedEditor.value=false;
   existingCitationId.value=null;
+  Object.assign(evidence,{citation:"",quotation:"",note:""});
   action.value = "update";
   reason.value = "";
   localError.value = "";
@@ -484,6 +501,8 @@ function submitSelection() {
     localError.value = "请填写修改理由";
     return;
   }
+  if(evidenceMode.value==='existing' && !existingCitationId.value){localError.value='请选择修订依据';return;}
+  if(evidenceMode.value==='new' && (!evidence.citation.trim() || !evidence.quotation.trim())){localError.value='请填写出处和逐字引文';return;}
   const id = originalSelectionId.value;
   let operation;
   if (isTimelineSelection.value) {
@@ -775,4 +794,6 @@ button { color: inherit; }
 .latest-layout .compact-correction{box-sizing:border-box;overflow:auto;}
 
 .latest-layout .editor-frame{border:1.15px solid #563905;border-radius:0;background:transparent;}
+.latest-layout .event-revision{box-sizing:border-box;padding:16px 20px 12px;display:flex;flex-direction:column;gap:8px;color:#351704;font-size:13px}
+.revision-form-scroll{flex:1;min-height:0;overflow:auto;padding-right:5px;scrollbar-width:thin}.revision-event-description{margin:2px 0 10px;line-height:1.6}.revision-evidence-fields{display:grid;gap:7px;margin-top:12px;padding-top:8px;border-top:1px solid #91806966}.revision-evidence-fields input:not([type=radio]),.revision-evidence-fields textarea,.revision-evidence-fields select{box-sizing:border-box;width:100%;min-width:0;background:transparent;border:1px solid #91806988;color:#351704;font:inherit;padding:5px}.revision-evidence-fields blockquote{margin:0;padding:4px 8px;border-left:2px solid #918069;color:#756156;line-height:1.6}.event-revision .compact-footer{padding-top:8px;border-top:1px solid #91806966;height:auto}.event-revision .compact-footer>span{font-size:11px;line-height:1.4}
 </style>

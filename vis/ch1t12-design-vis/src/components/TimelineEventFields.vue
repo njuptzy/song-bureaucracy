@@ -6,15 +6,16 @@
     <label><span>事件时间</span><input v-model="model.event_time" :disabled="model.time_type==='unknown'" :placeholder="model.time_type==='range'?'1000—1005':'1003'" /></label>
     <template v-if="advanced && model.lane==='staff'"><label><span>人员类型</span><select v-model="model.staff_type"><option :value="null">不适用</option><option value="unknown">性质未明</option><option value="assignment">差遣官</option><option value="functional">职事官</option><option value="rank">阶官</option><option value="clerk">吏</option></select></label><label><span>员额</span><input type="number" min="0" step="1" v-model.number="model.staff_quota" placeholder="未载" /></label></template>
     <label v-if="advanced"><span>核验状态</span><select v-model="model.review_status"><option value="pending">待核</option><option value="confirmed">已核</option></select></label>
-    <template v-if="advanced"><label><span>主体实体 ID</span><input type="number" min="1" v-model.number="model.entity_id" /></label><label><span>关系类型</span><select v-model="model.relation_type"><option :value="null">非关系事件</option><option>上下级机构</option><option>编制隶属</option><option>前后演变</option><option>统称与实例</option></select></label><template v-if="model.relation_type"><label><span>来源实体 ID</span><input type="number" min="1" v-model.number="model.source_entity_id" /></label><label><span>目标实体 ID</span><input type="number" min="1" v-model.number="model.target_entity_id" /></label></template></template>
+    <template v-if="advanced"><label><span>主体实体</span><RevisionEntityPicker :entities="entities" v-model="model.entity_id" label="主体实体" /></label><label><span>关系类型</span><select v-model="model.relation_type" @change="!model.relation_type && (model.source_entity_id=null,model.target_entity_id=null)"><option :value="null">非关系事件</option><option>上下级机构</option><option>编制隶属</option><option>前后演变</option><option>统称与实例</option></select></label><template v-if="model.relation_type"><label><span>来源实体</span><RevisionEntityPicker :entities="entities" v-model="model.source_entity_id" label="来源实体" /></label><label><span>目标实体</span><RevisionEntityPicker :entities="entities" v-model="model.target_entity_id" label="目标实体" /></label></template></template>
   </div>
 </template>
 <script setup>
+import RevisionEntityPicker from "./RevisionEntityPicker.vue";
 import { CONTRACT_LANES, CONTRACT_EVENT_LABELS } from '../utils/event_timeline.js';
-defineProps({model:{type:Object,required:true},advanced:Boolean});
+defineProps({model:{type:Object,required:true},advanced:Boolean,entities:{type:Array,default:()=>[]}});
 </script>
 <style scoped>
-.timeline-event-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;height:auto;min-height:72px;max-height:240px;overflow:auto;flex:0 1 auto;}
+.timeline-event-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;height:auto;min-height:72px;max-height:none;overflow:visible;flex:none;}
 .timeline-event-fields label{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;}
-.timeline-event-fields input,.timeline-event-fields select{width:100%;min-width:0;box-sizing:border-box;background:rgba(255,255,255,.12);border:1px solid #94816c;color:#493b2e;border-radius:4px;padding:5px;font:inherit;}
+.timeline-event-fields input,.timeline-event-fields select{width:100%;min-width:0;box-sizing:border-box;background:transparent;border:1px solid #94816c;color:#493b2e;border-radius:0;padding:5px;font:inherit;}
 </style>
