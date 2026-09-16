@@ -42,7 +42,7 @@
 
     <section v-if="hideToolbar && isTimelineSelection && !drawer && editMode && !connectionMode" class="selection-editor event-revision" aria-label="演变校订区域">
       <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
-      <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
+      <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
       <div class="revision-form-scroll">
         <p class="revision-event-description">{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p>
         <TimelineEventFields :model="eventForm" :entities="data?.entities || []" advanced />
@@ -58,7 +58,7 @@
 
     <section v-if="hideToolbar && !isTimelineSelection && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
       <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
-      <header class="compact-heading"><h2>演变校订</h2><button @click="$emit('toggle-edit')">关闭</button></header>
+      <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
       <div class="compact-context"><span>{{ selection ? `所选：${selectionTitle}` : '请在泳道或待归类列表中选择记录' }}</span><button v-if="selection" @click="advancedEditor=true">更多字段</button></div>
       <template v-if="selection && isEditableSelection">
         <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" /><div v-else-if="isTimepointSelection" class="compact-fields"><label><span>时间</span><input aria-label="校订时间" v-model="timeForm.time" @input="normalizeTime" /></label><label><span>类型</span><select aria-label="校订事件类型" v-model="timeForm.event_type"><option v-for="item in eventTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
@@ -796,4 +796,5 @@ button { color: inherit; }
 .latest-layout .editor-frame{border:1.15px solid #563905;border-radius:0;background:transparent;}
 .latest-layout .event-revision{box-sizing:border-box;padding:16px 20px 12px;display:flex;flex-direction:column;gap:8px;color:#351704;font-size:13px}
 .revision-form-scroll{flex:1;min-height:0;overflow:auto;padding-right:5px;scrollbar-width:thin}.revision-event-description{margin:2px 0 10px;line-height:1.6}.revision-evidence-fields{display:grid;gap:7px;margin-top:12px;padding-top:8px;border-top:1px solid #91806966}.revision-evidence-fields input:not([type=radio]),.revision-evidence-fields textarea,.revision-evidence-fields select{box-sizing:border-box;width:100%;min-width:0;background:transparent;border:1px solid #91806988;color:#351704;font:inherit;padding:5px}.revision-evidence-fields blockquote{margin:0;padding:4px 8px;border-left:2px solid #918069;color:#756156;line-height:1.6}.event-revision .compact-footer{padding-top:8px;border-top:1px solid #91806966;height:auto}.event-revision .compact-footer>span{font-size:11px;line-height:1.4}
+.latest-layout .compact-heading{height:48px;align-items:flex-start}.latest-layout .compact-heading h2{line-height:30px}.latest-layout .compact-heading .correction-close{position:absolute;right:14px;top:38px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:3px;border:1px solid transparent;background:transparent}.correction-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round}.latest-layout .compact-heading .correction-close:hover{border-color:#91806980;background:#91806918}.correction-close:focus-visible{outline:1px solid #563905;outline-offset:2px}
 </style>
