@@ -18,7 +18,9 @@
       <div class="top-axis"><svg :viewBox="`0 0 ${G.plotWidth} 28`">
         <g v-for="year in fineTicks" :key="`tick-${year}`" :transform="`translate(${(year-timelineWindow[0])/(timelineWindow[1]-timelineWindow[0])*G.domainWidth},0)`"><line :y1="year%axisTicks.majorStep===0?13.81:16.25" y2="22"/></g>
         <g v-for="year in ticks" :key="year" :transform="`translate(${x(year)},0)`"><text  y="10" text-anchor="middle">{{ year }}年</text></g>
-        <line y1="22" y2="22" :x2="G.domainWidth" />
+        <!-- Match the original bottom axis rules, including the extensions beyond the first/last ticks. -->
+        <line class="axis-title-rule" y1="22" y2="22" :x1="G.laneLeft-G.plotLeft" :x2="177.39-G.plotLeft" />
+        <line class="axis-domain-rule" y1="22" y2="22" :x1="191.96-G.plotLeft" :x2="G.plotWidth-8.45" />
         <g v-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="13" y2="28"/></g>
       </svg></div>
       <div class="scope-heading">{{ model.focus?.type }} · 单体及直接关联</div>
