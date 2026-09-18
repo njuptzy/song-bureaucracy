@@ -105,6 +105,8 @@ export function normalizeEventTimeInput(value,type){
  if(type==='unknown')return null;
  const text=String(value??'').trim();
  if(type!=='range')return text;
- const match=text.match(/^(\d{1,4})\s*(?:[-—–~～至到])\s*(\d{1,4})$/);
+ // 宋前年份可为负数（库内 time_type='range' 允许 -?\d{1,4}），起止两端都要接受前导负号，
+ // 否则用普通连字符输入的宋前时间段会被后端以“时间段须为起年—止年”拒绝。
+ const match=text.match(/^(-?\d{1,4})\s*(?:[-—–~～至到])\s*(-?\d{1,4})$/);
  return match?`${match[1]}—${match[2]}`:text;
 }

@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   COMPOSITE_SCOPE_LAYOUT,
+  evolutionEndpointClearance,
+  evolutionEventIconSize,
   evolutionLaneIdentityLayout,
   evolutionLaneIdentityTemplate,
   eventStemGeometry,
@@ -115,33 +117,69 @@ function cubicPoint(path, t) {
   };
 }
 
-test("关系箭头停在时间点图形外缘而不是中心", () => {
-  const path = relationPath(endpoint(100, 100), endpoint(200, 100, "abolish"));
-  const numbers = path.match(/-?\d+(?:\.\d+)?/g).map(Number);
+test("端点让位距离等于 renderEventMark 实际绘制图形的外沿半径", () => {
+  // 普通记载是半径 evolutionEventIconSize("record")、描边 1 的圆。
+  assert.equal(
+    evolutionEndpointClearance(endpoint(100, 100), endpoint(200, 100)),
+    evolutionEventIconSize("record") + 0.5,
+  );
+  // 建置／罢置是顶点在中心正上／正下的实心三角形。迎面接近时让位到顶点，
+  // 恰好是图标尺寸加半个描边；固定内缩值会在斜向关系上停得太早或太晚。
+  for (const iconType of ["establish", "abolish"]) {
+    const triangle = endpoint(100, 100, iconType);
+    const ahead = iconType === "establish" ? endpoint(100, 0) : endpoint(100, 200);
+    assert.equal(
+      evolutionEndpointClearance(triangle, ahead),
+      evolutionEventIconSize(iconType) + 0.5,
+    );
+  }
+});
 
-  assert.equal(numbers[0], 103.1);
-  assert.equal(numbers.at(-2), 194.2);
-  assert.equal(numbers.at(-1), 100);
-  assert.equal(numbers.at(-3), 100);
+test("关系箭头停在时间点图形外缘而不是中心", () => {
+  const source = endpoint(100, 100);
+  const target = endpoint(200, 100, "abolish");
+  const numbers = relationPath(source, target).match(/-?\d+(?:\.\d+)?/g).map(Number);
+
+  const startClearance = evolutionEndpointClearance(source, target);
+  const endClearance = evolutionEndpointClearance(target, source, true);
+  assert.ok(startClearance > 0 && endClearance > 0);
+  assert.ok(
+    Math.abs(Math.hypot(numbers[0] - source.x, numbers[1] - source.y) - startClearance) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(Math.hypot(numbers.at(-2) - target.x, numbers.at(-1) - target.y) - endClearance) < 1e-9,
+  );
+  // 水平关系只沿 x 方向内缩，两端保持在同一条水平线上。
+  assert.equal(numbers[1], source.y);
+  assert.equal(numbers.at(-1), target.y);
 });
 
 test("跨轨关系箭头沿目标图标中心线进入而不是指向轨道线", () => {
-  const path = relationPath(endpoint(100, 160), endpoint(100, 80, "abolish"));
-  const numbers = path.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const source = endpoint(100, 160);
+  const target = endpoint(100, 80, "abolish");
+  const numbers = relationPath(source, target).match(/-?\d+(?:\.\d+)?/g).map(Number);
 
-  assert.equal(numbers[1], 156.9);
-  assert.equal(numbers.at(-2), 100);
-  assert.equal(numbers.at(-1), 85.8);
-  assert.equal(numbers.at(-3), 103.4);
+  // 两端竖直对齐：起点、末控制点和终点共用 x = 100，末段切线因此竖直，
+  // 箭头指向目标图标本身，而不是指向旁边的轨道线。
+  assert.equal(numbers[0], 100);
   assert.equal(numbers.at(-4), 100);
+  assert.equal(numbers.at(-2), 100);
+  assert.ok(
+    Math.abs(numbers[1] - (source.y - evolutionEndpointClearance(source, target))) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(numbers.at(-1) - (target.y + evolutionEndpointClearance(target, source, true))) < 1e-9,
+  );
 });
 
 test("普通圆点端精确接到空心圆外沿，不重叠也不留断口", () => {
-  const path = relationPath(endpoint(100, 100), endpoint(160, 150));
-  const numbers = path.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const numbers = relationPath(endpoint(100, 100), endpoint(160, 150))
+    .match(/-?\d+(?:\.\d+)?/g)
+    .map(Number);
 
-  assert.ok(Math.abs(Math.hypot(numbers[0] - 100, numbers[1] - 100) - 3.1) < 1e-9);
-  assert.ok(Math.abs(Math.hypot(numbers.at(-2) - 160, numbers.at(-1) - 150) - 3.1) < 1e-9);
+  const clearance = evolutionEventIconSize("record") + 0.5;
+  assert.ok(Math.abs(Math.hypot(numbers[0] - 100, numbers[1] - 100) - clearance) < 1e-9);
+  assert.ok(Math.abs(Math.hypot(numbers.at(-2) - 160, numbers.at(-1) - 150) - clearance) < 1e-9);
 });
 
 test("同年错层事件的回指线独立于事件图标计算，供底层先行绘制", () => {
@@ -193,7 +231,10 @@ test("太常寺至宗正寺的目标曲线加深弯曲并绕开上方圆点", ()
     timepointId: 4774,
     iconType: "establish",
   };
-  const obstacle = { x: 1183.3467836990594, y: 772 };
+  // 上方错层圆点至少离轴线 20 设计像素：applyRowLayout 只在
+  // upperGap >= 20 时才启用上层行（upperGap = min(32, 可用高度)）。
+  // 这里取最紧的合法值，验证该情况下曲线仍能绕开圆点。
+  const obstacle = { x: 1183.3467836990594, y: 784 - 20 };
   const baseline = relationPath(source, target);
   const routed = relationPath(source, target, relationRouteOptions(relation, source, target));
   const minimumDistance = Math.min(...Array.from({ length: 401 }, (_, index) => {

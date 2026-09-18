@@ -21,7 +21,6 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from dictionary_pages import entry_pages, page_image
 from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
@@ -29,6 +28,10 @@ REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "vis/backend"))
 
+# dictionary_pages lives beside this file, so it must be imported after HERE is
+# added to sys.path. Importing it earlier broke `unittest discover -s vis/tests`
+# from the repository root, which loads this module via importlib by path.
+from dictionary_pages import entry_pages, page_image  # noqa: E402
 from normalize_times import (  # noqa: E402
     ERA_YEARS,
     REFERENCE_SOURCES,

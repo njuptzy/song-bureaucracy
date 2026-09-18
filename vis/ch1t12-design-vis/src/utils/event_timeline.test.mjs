@@ -52,6 +52,8 @@ test('duplicate relationship openings with shared timepoint evidence pair once',
 test('range form accepts common keyboard separators without accepting reversed bounds',async()=>{
  const {normalizeEventTimeInput}=await import('./event_timeline.js');
  for(const input of ['1068-1077','1068 – 1077','1068～1077','1068至1077','1068—1077'])assert.equal(normalizeEventTimeInput(input,'range'),'1068—1077');
+ // 宋前年份为负数，起止两端的前导负号不能被当成普通连字符吃掉。
+ for(const input of ['-100--50','-100~-50','-100～-50','-100至-50','-100—-50'])assert.equal(normalizeEventTimeInput(input,'range'),'-100—-50');
  assert.equal(normalizeEventTimeInput('1077-1068','range'),'1077—1068'); // backend still rejects reversed years
  assert.equal(normalizeEventTimeInput('1068','exact'),'1068');
  assert.equal(normalizeEventTimeInput('1068','unknown'),null);
