@@ -50,7 +50,7 @@
           <div class="evidence-mode"><label v-if="existingEvidence.length"><input type="radio" v-model="evidenceMode" value="existing" />已有依据</label><label><input type="radio" v-model="evidenceMode" value="new" />补充依据</label></div>
           <fieldset v-if="evidenceMode==='existing'" class="evidence-choices"><legend>选择修订依据（可多选）</legend><label v-for="item in existingEvidence" :key="item.id"><input type="checkbox" v-model="existingCitationIds" :value="item.id" :aria-label="item.citation"/><span>{{ item.citation }}<small>{{ item.quotation }}</small></span></label></fieldset>
           <template v-else><input v-model="evidence.citation" aria-label="证据出处" placeholder="出处" /><textarea v-model="evidence.quotation" aria-label="逐字引文" rows="2" placeholder="逐字引文"/><input v-model="evidence.note" aria-label="证据说明" placeholder="证据说明（选填）" /></template>
-          <label>修改理由<textarea v-model="reason" aria-label="修改理由" rows="2" placeholder="说明调整内容及依据"/></label>
+          <label>修改理由（选填）<textarea v-model="reason" aria-label="修改理由" rows="2" placeholder="可留空；留空时历史按操作类型回退"/></label>
         </section>
       </div>
       <footer class="compact-footer"><span role="status" :class="{'has-error':localError}">{{ localError || '输入已暂存，切换记录不会丢失；保存草稿后可预览' }}</span><button :disabled="busy" @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy || state?.edit_locked" @click="submitSelection">{{busy?'保存中…':'保存草稿'}}</button></footer>
@@ -152,7 +152,7 @@
             </template>
 
             <div class="evidence-section">
-              <label class="field field-wide"><span>修改理由</span><textarea v-model="reason" rows="2" placeholder="说明为什么要作出这项历史判断"></textarea></label>
+              <label class="field field-wide"><span>修改理由（选填）</span><textarea v-model="reason" rows="2" placeholder="可留空"></textarea></label>
               <div v-if="existingEvidence.length && action !== 'insert'" class="evidence-mode">
                 <label><input v-model="evidenceMode" type="radio" value="existing" /> 关联已有证据</label>
                 <label><input v-model="evidenceMode" type="radio" value="new" /> 新增证据</label>
@@ -186,7 +186,7 @@
           <template v-if="connectSource && connectTarget">
             <header class="editor-context-heading"><strong>{{ connectLabel }}</strong></header>
             <label class="field field-wide"><span>关系说明</span><input v-model="connectQuotation" type="text" /></label>
-            <label class="field field-wide"><span>修改理由</span><textarea v-model="connectReason" rows="2"></textarea></label>
+            <label class="field field-wide"><span>修改理由（选填）</span><textarea v-model="connectReason" rows="2" placeholder="可留空"></textarea></label>
             <label class="field field-wide"><span>出处</span><input v-model="connectEvidence.citation" type="text" /></label>
             <label class="field field-wide"><span>逐字引文</span><textarea v-model="connectEvidence.quotation" rows="2"></textarea></label>
             <footer class="editor-footer">
@@ -242,7 +242,7 @@
           </li>
         </ol>
         <div v-if="groups.length" class="commit-section">
-          <details class="commit-note"><summary>提交说明{{ commitSummary ? '（已填写）' : '（默认使用修改理由）' }}</summary><label class="field field-wide"><textarea aria-label="提交说明" v-model="commitSummary" rows="2" :placeholder="revisionCommitSummary('',state?.draft) || '概括这一组完整历史判断'"></textarea></label></details>
+          <details class="commit-note"><summary>提交说明{{ commitSummary ? '（已填写）' : '（默认汇总草稿理由或操作类型）' }}</summary><label class="field field-wide"><textarea aria-label="提交说明" v-model="commitSummary" rows="2" :placeholder="revisionCommitSummary('',state?.draft) || '概括这一组完整历史判断'"></textarea></label></details>
           <button type="button" class="primary-command" :disabled="busy || !activeGroupCount" @click="$emit('commit', revisionCommitSummary(commitSummary,state?.draft))">提交全部草稿</button>
         </div>
       </template>
@@ -526,10 +526,6 @@ function evidencePayload() {
 
 function submitSelection() {
   localError.value = "";
-  if (!reason.value.trim()) {
-    localError.value = "请填写修改理由";
-    return;
-  }
   if(evidenceMode.value==='existing' && !(isTimelineSelection.value?existingCitationIds.value.length:existingCitationId.value)){localError.value='请选择修订依据';return;}
   if(evidenceMode.value==='new' && (!evidence.citation.trim() || !evidence.quotation.trim())){localError.value='请填写出处和逐字引文';return;}
   const id = originalSelectionId.value;
@@ -583,10 +579,6 @@ function swapRelation() {
 }
 
 function submitConnection() {
-  if (!connectReason.value.trim()) {
-    localError.value = "请填写修改理由";
-    return;
-  }
   emit("add-connection", {
     label: "新增前后演变关系",
     reason: connectReason.value,

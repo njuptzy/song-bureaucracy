@@ -710,9 +710,8 @@ class RevisionStore:
         return result
 
     def add_group(self, payload: dict) -> dict:
+        # 修改理由选填：留空时历史按操作组标签回退，提交说明也按标签汇总。
         reason = str(payload.get("reason") or "").strip()
-        if not reason:
-            raise RevisionError("修改理由不能为空", code="REASON_REQUIRED")
         requests = payload.get("operations")
         if not isinstance(requests, list) or not requests:
             raise RevisionError("操作组不能为空", code="OPERATIONS_REQUIRED")
