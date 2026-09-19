@@ -129,7 +129,7 @@ const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStor
 const G=reactive({...BASE_GEOMETRY});
 const resizing=ref('');let resizeSnapshot=null;
 const initialSelection=props.initialState?.selectedEvolutionItem;
-const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_event_id?`V${initialSelection.timeline_event_id}`:initialSelection?`${initialSelection.kind==='timepoint'?'T':'R'}${initialSelection.id}`:''),search=ref(''),searchOpen=ref(false),pendingOpen=ref(false),filterMenu=ref(''),recordDetailsOpen=ref(false),originalScroll=ref(null);
+const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_event_id?`V${initialSelection.timeline_event_id}`:initialSelection?`${initialSelection.kind==='timepoint'?'T':'R'}${initialSelection.id}`:''),search=ref(''),searchOpen=ref(false),pendingOpen=ref(props.initialState?.pendingOpen===true),filterMenu=ref(''),recordDetailsOpen=ref(props.initialState?.recordDetailsOpen===true),originalScroll=ref(null);
 const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>e.type==='机构')?.id);
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};

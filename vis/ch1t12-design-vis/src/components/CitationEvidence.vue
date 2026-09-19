@@ -12,7 +12,8 @@
       <div v-if="activeCheck" class="check-detail">
         <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
         <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }} <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
-        <p>{{ activeCheck.result?.verdict==='supported' ? (activeCheck.result.evidence_scope==='context' ? '结合上下文支持' : '直接引文支持') : activeCheck.meta?.label || activeCheck.status }}</p>
+        <p v-if="activeCheck.failure">{{ activeCheck.failure }}</p>
+        <p v-else>{{ activeCheck.result?.verdict==='supported' ? (activeCheck.result.evidence_scope==='context' ? '结合上下文支持' : '直接引文支持') : activeCheck.meta?.label || activeCheck.status }}</p>
         <blockquote v-for="(quote,i) in activeCheck.result?.concise_quotations || []" :key="i">{{ quote }}</blockquote>
         <p v-if="activeCheck.result?.reason">{{ timelineReviewText(activeCheck.result.reason) }}</p>
         <p v-if="activeCheck.result?.suggestion && activeCheck.result.suggestion!=='无需修改'">修改建议：{{ timelineReviewText(activeCheck.result.suggestion) }}</p>
@@ -44,8 +45,9 @@ const checks=computed(()=>fieldNames.value.map(key=>{
  const label=fieldLabels[key] || key;
  const result=state.value?.checks?.[key];
  const meta=EVIDENCE_VERDICT_META[result?.verdict];
- const status=meta?({supported:'通过',not_supported:'证据不足',contradicted:'冲突',irrelevant:'无关'}[result.verdict]):state.value?.status==='loading'?'核验中':state.value?.status==='error'?'核验失败':'未核验';
- return {key,label,result,meta,status};
+ const failure=state.value?.field_errors?.[key]||'';
+ const status=meta?({supported:'通过',not_supported:'证据不足',contradicted:'冲突',irrelevant:'无关'}[result.verdict]):failure?'核验失败':state.value?.status==='loading'?'核验中':state.value?.status==='error'?'核验失败':'未核验';
+ return {key,label,result,meta,status,failure};
 }));
 const activeCheck=computed(()=>checks.value.find(item=>item.key===expanded.value));let controller=null;
 const key=computed(()=>evidenceReviewKey(targetId.value,props.citation.id,`${JSON.stringify(props.timelineEvent || {})}\u0000${props.eventText || ''}\u0000${props.citation.citation || ''}\u0000${props.citation.quotation || ''}`));

@@ -404,10 +404,26 @@ def validate_model_result(value: object, quotation: str, dictionary_original: st
     if not isinstance(checks, dict) or set(checks) != set(check_fields):
         got = sorted(checks) if isinstance(checks, dict) else type(checks).__name__
         raise EvidenceReviewError(f"模型返回的 checks 字段集合不符：{got}", code="invalid_model_output", status=502, retryable=True)
-    result["checks"] = {
-        key: _validate_assessment(checks[key], quotation, label=key, context=context)
-        for key in check_fields
-    }
+    # 逐字段独立校验：单个字段不合规（例如 not_supported 没给逐字片段）不能连坐
+    # 其余字段——否则一次 502 会让整张核验表全部显示“核验失败”。
+    validated_checks = {}
+    field_failures = {}
+    for key in check_fields:
+        try:
+            validated_checks[key] = _validate_assessment(
+                checks[key], quotation, label=key, context=context
+            )
+        except EvidenceReviewError as exc:
+            field_failures[key] = str(exc)
+    if not validated_checks:
+        detail = "；".join(f"{key}: {message}" for key, message in list(field_failures.items())[:3])
+        raise EvidenceReviewError(
+            f"全部 {len(field_failures)} 个字段核验结果不合法：{detail}",
+            code="invalid_model_output", status=502, retryable=True,
+        )
+    result["checks"] = validated_checks
+    if field_failures:
+        result["field_errors"] = field_failures
     if fields_only:
         # No independent description verdict: summary is derived from validated fields.
         verdicts = [item["verdict"] for item in result["checks"].values()]
