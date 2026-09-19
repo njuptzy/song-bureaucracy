@@ -280,7 +280,14 @@ function labelFor(r,lane){
   const inherited=r.inheritedFrom?`·承自${r.inheritedFrom.title}`:'';
   if(lane==='staff' && r.kind==='relation')return `${date}年${inherited}`;
   if(lane==='affiliation')return `${date}年·${r.label}${inherited}`;
-  return `${date}·${r.kind==='timepoint' ? r.description || r.label : `${r.label} ${r.target?.title || ''}`}${inherited}`;
+  if(r.kind==='relation'){
+    // 演变关系两端各显示一次，标签要写清方向：本端是来源写“并入 X”，本端是目标写“由 X 并入”。
+    const selfId=r.inheritedFrom?.id ?? focusId.value;
+    const other=r.source?.id===selfId?r.target:r.source;
+    const text=other?.title?(r.source?.id===selfId?`${r.label} ${other.title}`:`由 ${other.title} ${r.label}`):r.label;
+    return `${date}·${text}${inherited}`;
+  }
+  return `${date}·${r.description || r.label}${inherited}`;
 }
 function undatedWidth(record,lane){
   const label=record.rowLabel || record.label;
