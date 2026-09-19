@@ -15,8 +15,10 @@ for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: crow
 for(const lane of ['evolution','duty'])test(`${lane}: callouts stay at their year even in a dense cluster`,()=>{
  const result=layoutTimelineAnnotations([{x:100,width:140},{x:105,width:130},{x:110,width:140},{x:400,width:80}],35,lane,900);
  assert.ok(result.every(m=>m.calloutX===m.x));
+ // 演变主线的行内小图标是 16px、行距 18px；其余泳道图标 24px、行距 26px。
+ const glyphSize=lane==='evolution'?16:24;
  for(let i=0;i<result.length;i++)for(let j=i+1;j<result.length;j++){
- const a=result[i],b=result[j];assert.ok(Math.abs(a.calloutX-b.calloutX)>=24 || Math.abs(a.calloutY-b.calloutY)>=24);
+ const a=result[i],b=result[j];assert.ok(Math.abs(a.calloutX-b.calloutX)>=glyphSize || Math.abs(a.calloutY-b.calloutY)>=glyphSize);
  }
 });
 

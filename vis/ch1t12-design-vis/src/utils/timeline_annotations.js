@@ -39,7 +39,10 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
     if(level<0)level=levels.length;
     if(!levels[level])levels[level]=[];
     levels[level].push([left,right]);
-    const labelY=baseline+(baselineObservation?-6:compactRow?10:18)+level*(lane==='staff'&&!mark.changeAnnotation?32:compactRow?18:26);
+    // 机构演变主线的事件标签经常在同一两年挤成一组，行距收紧，避免拉出很长的竖直队列。
+    const baseOffset=baselineObservation?-6:compactRow?10:lane==='evolution'?14:18;
+    const levelStep=lane==='staff'&&!mark.changeAnnotation?32:compactRow?18:lane==='evolution'?18:26;
+    const labelY=baseline+baseOffset+level*levelStep;
     result.push({...mark,width:labelWidth,y:baseline,labelX:lane==='duty' && marks.length===1 && !hasRange?Math.min(plotWidth-width,mark.x+35):labelX,labelY:lane==='duty' && marks.length===1 && !hasRange?baseline-6:labelY,level,showAnchor:!seen.has(mark.x),calloutX:event && !(lane==='duty'&&marks.length===1&&!hasRange)?mark.x:null,calloutY:labelY+6});
     seen.add(mark.x);
   }
