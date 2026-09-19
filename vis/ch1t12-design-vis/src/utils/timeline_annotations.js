@@ -101,7 +101,7 @@ export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clea
     return { ...mark, pinnedLabelY: baseline - clearance - (clash ? rowHeight : 0) };
   });
   const pinned = placed.filter((mark) => mark.calloutX == null);
-  const isStatus = (mark) => /^E:T\d+:/.test(String(mark.record?.contract?.source_key || ""));
+  const isStatus = (mark) => Boolean(mark.record?.statusRecord) || /^E:T\d+:/.test(String(mark.record?.contract?.source_key || ""));
   const byAnchor = new Map();
   const hidden = new Set();
   for (const mark of pinned) {

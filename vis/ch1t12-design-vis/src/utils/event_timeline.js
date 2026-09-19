@@ -51,6 +51,8 @@ export function recordBoundaryRole(record) {
   return boundaryRole(record.contract);
 }
 export function eventScope(event) {
+  // 由机构状态字段直接生成的标记没有合同事件，scope 取它所属的实体线。
+  if(!event) return 'unknown';
   return event.relation_type ? `${event.lane}:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}` : `${event.lane}:entity:${event.entity_id}`;
 }
 export function pairEventIntervals(records) {
@@ -64,7 +66,7 @@ export function pairEventIntervals(records) {
   }
   for(const rows of scopes.values()) {
     // An unlocated boundary cannot safely be placed before or after a segment.
-    if(rows.some(r=>r.contract.time_type!=='exact'||r.date.start==null)){for(const r of rows)r.intervalReason='存在未定或时间段形式的起止事件，无法确定配对';continue;}
+    if(rows.some(r=>((r.contract?.time_type ?? r.date.timeType)!=='exact')||r.date.start==null)){for(const r of rows)r.intervalReason='存在未定或时间段形式的起止事件，无法确定配对';continue;}
     const unique=[];
     for(const r of rows){
       // 同一来源时间点的「事件」与「机构状态」记录是同一个起止，合并成一条。
@@ -105,6 +107,24 @@ export function sortRecordsByTime(records) {
     return String(a?.key ?? '').localeCompare(String(b?.key ?? ''),'zh-CN',{numeric:true});
   });
 }
+/** 时间点自身的机构状态 → 存续起止标记（不依赖合同是否派生出 E: 状态记录）。 */
+function statusMarkerRecord(point, focus, inherited) {
+  const start=point.year_start??point.year_end??null;
+  const end=point.year_end??start;
+  return {
+    key:`T${point.id}`, id:point.id, kind:'timepoint', contract:null, statusRecord:true, entityId:focus.id,
+    sourceId:point.id, evidenceKeys:[`T${point.id}`],
+    raw:{...point,relation_type:null}, lane:'evolution', auxiliary:false, editedFields:[], edited:false,
+    scopeKey:`evolution:entity:${focus.id}`,
+    reason:'机构状态字段直接生成的存续起止标记（不依赖合同派生记录），点击可校订该时间点',
+    date:{start,end,raw:point.time||'',timeType:point.time_type||'unknown',basis:`机构状态字段（时间点 T${point.id}）`},
+    review:'pending', rowKey:`entity:${point.entity_id}`, rowLabel:focus.title, hideLabel:true,
+    label:CONTRACT_EVENT_LABELS[point.event_type]||'状态', description:point.event||'',
+    quota:null, quotaText:'员额未载', personnel:null, personnelText:'', disputed:false,
+    ...(inherited?{inheritedFrom:inherited,ownerEntityId:inherited.id}:{}),
+  };
+}
+
 /**
  * 改名型「前后演变」是同一条制度线的换名（如三司→总计司），后继实体继承前驱的记录。
  * 只沿改名边前进：分拆、合并型的演变是一个对象变成多个，不算延续，交给关系视图和跳转。
@@ -157,11 +177,14 @@ export function buildEventTimeline(data, focusId, index) {
     const rowKey=isRelation?`relation:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}`:`entity:${event.entity_id}`;
     // 机构状态独立于事件类型：优先取状态派生记录本身，其次取来源时间点的 lifecycle_effect。
     const statusEvent=/^E:T\d+:(activate|deactivate)$/.test(String(event.source_key||''));
+    const pointStatus=['activate','preserve','deactivate','ignore'].includes(sourceRaw?.lifecycle_effect)?sourceRaw.lifecycle_effect:null;
+    // 机构状态以来源时间点的当前值为准：草稿里改了状态时，早先派生的状态记录
+    //（event_type=abolish/establish）不能再用旧值把端点压回去。
     const status=isRelation
       ? (relationBoundaryRole(event)==='start'?'activate':relationBoundaryRole(event)==='end'?'deactivate':'preserve')
-      : statusEvent
+      : pointStatus ?? (statusEvent
         ? (event.event_type==='abolish'?'deactivate':'activate')
-        : (['activate','preserve','deactivate','ignore'].includes(sourceRaw?.lifecycle_effect)?sourceRaw.lifecycle_effect:'preserve');
+        : 'preserve');
     records.push({key:`V${event.id}`,id:event.id,kind:isRelation?'relation':'timepoint',contract:event,entityId:focus.id,
       counterpartId:counterpart?.id,source,target,sourcePoint:index.points.get(String(sourceRaw?.subject_id)),targetPoint:index.points.get(String(sourceRaw?.object_id)),
       sourceId:relationRef?.id || pointRef?.id,evidenceKeys,raw:{...sourceRaw,event_type:event.event_type,lifecycle_effect:status,relation_type:event.relation_type},
@@ -176,13 +199,30 @@ export function buildEventTimeline(data, focusId, index) {
     });
   };
   for(const event of index.eventsByEntity?.get(String(focusId)) || allEvents)collect(event,focus.id,null);
-  for(const step of renameSuccessionChain(allEvents,focusId)) {
+  const chain=renameSuccessionChain(allEvents,focusId);
+  for(const step of chain) {
     const owner=index.entities.get(String(step.id));
     if(!owner)continue;
     for(const event of index.eventsByEntity?.get(String(step.id)) || allEvents) {
       // 换名本身那几条记录不重复继承：它就是把这条件线接过来的那一步，前驱线上已由演变关系事件显示。
       if(event.event_type==='rename' && (step.year==null || eventDate(event).start==null || eventDate(event).start<=step.year))continue;
       collect(event,owner.id,{id:owner.id,title:owner.title,key:step.key,year:step.year,description:step.description});
+    }
+  }
+  // 机构状态=启用/罢废的时间点必须在演变主线上有端点（实心圆点/实心竖线）。
+  // 合同已派生状态记录的跳过；其余用时间点自身的状态补标记，改完状态立刻能看到。
+  const statusOwners=[{id:focus.id,inherited:null},...chain.map(step=>({id:step.id,inherited:{
+    id:step.id,title:index.entities.get(String(step.id))?.title||`#${step.id}`,key:step.key,year:step.year,description:step.description}}))];
+  for(const owner of statusOwners){
+    for(const point of index.points.values()){
+      if(Number(point.entity_id)!==Number(owner.id))continue;
+      if(point.lifecycle_effect!=='activate'&&point.lifecycle_effect!=='deactivate')continue;
+      // 端点必须落在确定年份上：时间段/年代未定的状态不补端点。
+      if(point.year_start==null||point.year_end==null||point.year_start!==point.year_end)continue;
+      const key=`T${point.id}`;
+      if(records.some(row=>row.evidenceKeys.includes(key)&&(row.statusRecord||/^E:T\d+:/.test(String(row.contract?.source_key||'')))))continue;
+      if(records.some(row=>row.key===key))continue;
+      records.push(statusMarkerRecord(point,focus,owner.inherited));
     }
   }
   const pending=sortRecordsByTime(records.filter(r=>!r.lane&&!r.auxiliary)),auxiliary=records.filter(r=>r.auxiliary);

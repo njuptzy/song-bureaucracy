@@ -340,7 +340,7 @@ function layoutRow(row,lane){
   // 同时每条记录自己的事件图标仍旧贴着自己的文字（行内标签旁，或轴带文字左侧）。
   if(lane==='evolution')marks=marks.map(mark=>{
     const status=mark.record.raw?.lifecycle_effect;
-    const isStatusRecord=/^E:T\d+:/.test(String(mark.record.contract?.source_key||''));
+    const isStatusRecord=Boolean(mark.record.statusRecord)||/^E:T\d+:/.test(String(mark.record.contract?.source_key||''));
     if(status!=='activate' && status!=='deactivate'){
       return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
     }
