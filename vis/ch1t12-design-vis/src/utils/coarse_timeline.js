@@ -77,6 +77,11 @@ export function quotaNumber(value) {
   const n = Number(value); return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 export function recordGlyph(record) {
+  if (record.statusRecord) {
+    if (record.raw?.lifecycle_effect === 'activate') return 'start';
+    if (record.raw?.lifecycle_effect === 'deactivate') return 'end';
+    return 'record';
+  }
   if (record.contract) return ({establish:'start',restore:'start',abolish:'end',rename:'change',reorganize:'change',merge:'merge',incorporate:'merge',split:'split',affiliation_start:'start',affiliation_end:'end',affiliation_change:'change',duty_change:'duty',duty_transfer:'transfer',observed:'record'})[record.contract.event_type] || 'change';
   if (record.kind === 'relation') return record.lane === 'evolution' ? 'change' : 'record';
   return ({ establish: 'start', restore: 'start', abolish: 'end', rename: 'change', reorganize: 'change',

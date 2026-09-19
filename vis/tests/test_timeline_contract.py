@@ -109,6 +109,43 @@ class TimelineContractTests(unittest.TestCase):
         store.commit('核验事件')
         self.assertFalse(store.state()['edit_locked'])
 
+    def test_removing_earlier_event_draft_rebases_later_group_and_commits(self):
+        with sqlite3.connect(self.path) as c:
+            c.row_factory=sqlite3.Row
+            event=dict(c.execute("SELECT * FROM TimelineEvents WHERE source_key='T10'").fetchone())
+        store=REVISION.RevisionStore(self.path,normalize_time)
+        first=store.add_group({'label':'先改分类','reason':'测试连续草稿','operations':[{
+            'action':'update','target_table':'TimelineEvents','target_id':event['id'],
+            'after':{'lane':'evolution','event_type':'establish','time_type':'exact','event_time':'960'},
+            'evidence':[{'mode':'existing','citation_id':1000}],
+        }]})
+        store.add_group({'label':'再做核验','reason':'只修改核验状态','operations':[{
+            'action':'update','target_table':'TimelineEvents','target_id':event['id'],
+            'after':{'review_status':'confirmed'},
+            'evidence':[{'mode':'existing','citation_id':1000}],
+        }]})
+
+        store.remove_group(first['group_id'])
+        preview=store.preview()
+        changed=next(row for row in preview['patch']['timeline_events']['upsert'] if row['id']==event['id'])
+        self.assertEqual(changed['lane'],event['lane'])
+        self.assertEqual(changed['event_type'],event['event_type'])
+        self.assertEqual(changed['time_type'],event['time_type'])
+        self.assertEqual(changed['event_time'],event['event_time'])
+        self.assertEqual(changed['review_status'],'confirmed')
+        self.assertEqual(json.loads(changed['field_overrides']),{'review_status':'confirmed'})
+
+        result=store.commit('只提交剩余核验修改')
+        operation=next(row for row in result['commit']['operations'] if row['target_table']=='TimelineEvents')
+        self.assertEqual(operation['before']['event_type'],event['event_type'])
+        self.assertEqual(operation['after']['event_type'],event['event_type'])
+        with sqlite3.connect(self.path) as c:
+            c.row_factory=sqlite3.Row
+            saved=dict(c.execute('SELECT * FROM TimelineEvents WHERE id=?',(event['id'],)).fetchone())
+        self.assertEqual(saved['event_type'],event['event_type'])
+        self.assertEqual(saved['review_status'],'confirmed')
+        self.assertEqual(json.loads(saved['field_overrides']),{'review_status':'confirmed'})
+
     def test_edit_preview_commit_and_undo_with_evidence(self):
         with sqlite3.connect(self.path) as c:
             c.row_factory=sqlite3.Row

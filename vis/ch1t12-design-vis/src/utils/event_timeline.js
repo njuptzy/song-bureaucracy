@@ -185,7 +185,7 @@ export function buildEventTimeline(data, focusId, index) {
       : pointStatus ?? (statusEvent
         ? (event.event_type==='abolish'?'deactivate':'activate')
         : 'preserve');
-    records.push({key:`V${event.id}`,id:event.id,kind:isRelation?'relation':'timepoint',contract:event,entityId:focus.id,
+    records.push({key:`V${event.id}`,id:event.id,kind:isRelation?'relation':'timepoint',contract:event,statusRecord:statusEvent,entityId:focus.id,
       counterpartId:counterpart?.id,source,target,sourcePoint:index.points.get(String(sourceRaw?.subject_id)),targetPoint:index.points.get(String(sourceRaw?.object_id)),
       sourceId:relationRef?.id || pointRef?.id,evidenceKeys,raw:{...sourceRaw,event_type:event.event_type,lifecycle_effect:status,relation_type:event.relation_type},
       lane:auxiliary?null:event.lane,auxiliary,editedFields,edited:editedFields.length>0,reason:Object.keys(typeof event.field_overrides==='string'?JSON.parse(event.field_overrides || '{}'):event.field_overrides || {}).length ? `使用人工修订后的事件字段；当前类型：${CONTRACT_EVENT_LABELS[event.event_type] || '待归类'}` : event.mapping_reason || '使用已保存事件字段',date,review:event.review_status,rowKey,rowLabel:counterpart?.title || entity?.title || '对象未载',

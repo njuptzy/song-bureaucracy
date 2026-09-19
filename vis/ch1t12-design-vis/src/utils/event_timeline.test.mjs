@@ -47,6 +47,18 @@ test('同一来源时间点的事件与机构状态记录只算一个起止',()=
  assert.equal(model.records.find(r=>r.key==='V2').raw.lifecycle_effect,'deactivate');
  assert.equal(model.records.find(r=>r.key==='V3').raw.lifecycle_effect,'deactivate');
 });
+test('草稿修改来源时间点状态后，旧派生状态记录立即改用新端点图标',()=>{
+ const point={id:1,entity_id:1,time:'1000年',raw_time:'1000年',time_type:'exact',year_start:1000,year_end:1000,event:'原为结束',event_type:'record',lifecycle_effect:'activate'};
+ const data={entities:[{id:1,title:'甲司',type:'机构'}],timepoints:{1:[point]},timelineEvents:[
+  {id:9,entity_id:1,source_entity_id:null,target_entity_id:null,relation_type:null,lane:'evolution',event_type:'abolish',time_type:'exact',event_time:'1000',source_key:'E:T1:deactivate',source_record_ids:[{table:'Timepoints',id:1}],event_evidence_ids:[],review_status:'pending'},
+ ]};
+ const model=buildCoarseTimeline(data,1,timelineIndex(data));
+ const status=model.records.find(row=>row.key==='V9');
+ assert.equal(status.statusRecord,true);
+ assert.equal(status.raw.lifecycle_effect,'activate');
+ assert.equal(recordGlyph(status),'start');
+});
+
 const data={entities:[{id:1,title:'甲',type:'机构'},{id:2,title:'乙',type:'机构'},{id:3,title:'丙',type:'官职'}],timelineEvents:[event(1,'affiliation_start',1000),event(2,'affiliation_end',1050),event(3,'unclassified',null,{lane:null,time_type:'unknown'})]};
 test('canonical fields are authoritative over source metadata, with editable targets',()=>{
  const model=buildCoarseTimeline(data,1);

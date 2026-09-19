@@ -386,9 +386,62 @@ class RevisionStore:
             key = token(operation["target_id"])
             if operation["action"] == "delete":
                 table_state.pop(key, None)
+            elif operation["action"] == "update":
+                current = table_state.get(key)
+                if current is not None:
+                    table_state[key] = self._rebase_update(current, operation)
             else:
                 table_state[key] = dict(operation["after"])
         return state
+
+    @staticmethod
+    def _json_object(value) -> dict:
+        if isinstance(value, dict):
+            return dict(value)
+        if isinstance(value, str):
+            try:
+                decoded = json.loads(value or "{}")
+                return dict(decoded) if isinstance(decoded, dict) else {}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return {}
+        return {}
+
+    def _rebase_update(self, current: dict, operation: dict) -> dict:
+        """Apply only this operation's changed fields to the current row.
+
+        Draft rows retain complete before/after snapshots for history. A later
+        draft therefore contains values introduced by earlier groups. If one of
+        those earlier groups is removed, the remaining operation must not bring
+        its values back or compare its stale whole-row snapshot at commit time.
+        """
+        before = operation.get("before") or {}
+        after = operation.get("after") or {}
+        result = dict(current)
+        key_name = ROW_KEYS[operation["target_table"]]
+        missing = object()
+        for field in set(before) | set(after):
+            if field == key_name:
+                continue
+            if field == "field_overrides" and operation["target_table"] == "TimelineEvents":
+                before_overrides = self._json_object(before.get(field))
+                after_overrides = self._json_object(after.get(field))
+                current_overrides = self._json_object(result.get(field))
+                for override_key in set(before_overrides) | set(after_overrides):
+                    if before_overrides.get(override_key, missing) == after_overrides.get(override_key, missing):
+                        continue
+                    if override_key in after_overrides:
+                        current_overrides[override_key] = after_overrides[override_key]
+                    else:
+                        current_overrides.pop(override_key, None)
+                result[field] = canonical_json(current_overrides)
+                continue
+            if before.get(field, missing) == after.get(field, missing):
+                continue
+            if field in after:
+                result[field] = after[field]
+            else:
+                result.pop(field, None)
+        return result
 
     def _ensure_editable(self, table: str, action: str, after: dict | None) -> None:
         if table not in EDITABLE_FIELDS:
@@ -1092,24 +1145,23 @@ class RevisionStore:
             table = operation["target_table"]
             key_name = ROW_KEYS[table]
             target_id = operation["target_id"]
-            before = self._resolve_row(operation["before"], temp_ids)
+            recorded_before = self._resolve_row(operation["before"], temp_ids)
             if operation["action"] == "insert" and is_temp(target_id) and target_id not in temp_ids:
                 unresolved_after = dict(operation["after"] or {})
                 unresolved_after.pop(key_name, None)
                 after = self._resolve_row(unresolved_after, temp_ids)
             else:
                 after = self._resolve_row(operation["after"], temp_ids)
+            current = None
             if operation["action"] in {"update", "delete"}:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
                 current_row = connection.execute(
                     f'SELECT * FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 ).fetchone()
                 current = dict(current_row) if current_row else None
-                if current != before:
+                if current is None:
                     raise RevisionError(
-                        f"{table} {resolved_id} 已变化，提交被拒绝",
-                        code="STALE_BEFORE_VALUE",
-                        status=409,
+                        f"{table} {resolved_id} 不存在", code="ROW_NOT_FOUND", status=404
                     )
             if operation["action"] == "insert":
                 insert_row = dict(after or {})
@@ -1134,22 +1186,28 @@ class RevisionStore:
                 resolved_id = actual_id
             elif operation["action"] == "update":
                 resolved_id = self._resolve_temp(target_id, temp_ids)
-                columns = [column for column in self._columns(connection, table, "data") if column != key_name]
-                connection.execute(
-                    f'UPDATE data."{table}" SET '
-                    + ",".join(f'"{column}"=?' for column in columns)
-                    + f' WHERE "{key_name}"=?',
-                    [after.get(column) for column in columns] + [resolved_id],
-                )
+                after = self._resolve_row(self._rebase_update(current, operation), temp_ids)
+                columns = [
+                    column for column in self._columns(connection, table, "data")
+                    if column != key_name and current.get(column) != after.get(column)
+                ]
+                if columns:
+                    connection.execute(
+                        f'UPDATE data."{table}" SET '
+                        + ",".join(f'"{column}"=?' for column in columns)
+                        + f' WHERE "{key_name}"=?',
+                        [after.get(column) for column in columns] + [resolved_id],
+                    )
             else:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
                 connection.execute(
                     f'DELETE FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 )
+                after = None
             realized.append({
                 **operation,
                 "target_id": token(resolved_id),
-                "before": before,
+                "before": current if operation["action"] in {"update", "delete"} else recorded_before,
                 "after": after,
             })
         return realized
@@ -1252,6 +1310,13 @@ class RevisionStore:
             try:
                 connection.execute("PRAGMA data.journal_mode = DELETE")
                 connection.execute("BEGIN IMMEDIATE")
+                locked_fingerprint = self._content_fingerprint(connection, "data")
+                if locked_fingerprint != expected_base:
+                    raise RevisionError(
+                        "正式数据库已变化，提交被拒绝",
+                        code="BASE_VERSION_CONFLICT",
+                        status=409,
+                    )
                 realized = self._apply_operations(connection, draft_operations)
                 self._database_checks(connection, realized)
                 parent = self._meta(connection, "head")
