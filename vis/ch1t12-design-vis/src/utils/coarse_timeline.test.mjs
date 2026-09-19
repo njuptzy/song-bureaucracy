@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCoarseTimeline, classifyPoint, classifyRelation, relationDate, personnelKind, personnelDisplay, quotaNumber, searchRecords, selectionForRecord } from './coarse_timeline.js';
+import { buildCoarseTimeline, classifyPoint, classifyRelation, findRecordByQuery, relationDate, personnelKind, personnelDisplay, quotaNumber, searchRecords, selectionForRecord } from './coarse_timeline.js';
 const org = { id: 1, title: '机构甲', type: '机构' };
 const officer = { id: 2, title: '官职乙', type: '官职' };
 test('record 不用设置改名隶属等文字猜测，所有候选保留待核', () => {
@@ -105,4 +105,21 @@ test('搜索可同时命中当前对象的待归类记录与泳道关系记录',
   assert.deepEqual(searchRecords(model.records, '领布库').map(r => r.key), ['T10']);
   assert.deepEqual(searchRecords(model.records, '编制隶属').map(r => r.key), ['R30']);
   assert.deepEqual(searchRecords(model.records, '没有这个词').map(r => r.key), []);
+});
+
+test('按编号或关键词定位记录', () => {
+  const records = [
+    { key: 'V787', description: '由总计司再分置', label: '分出', rowLabel: '盐铁' },
+    { key: 'V797', description: '由三司改名', label: '改名', rowLabel: '总计司' },
+    { key: 'R628', description: '三司 → 总计司 · 前后演变', label: '演变', rowLabel: '总计司' },
+  ];
+  assert.equal(findRecordByQuery(records, 'v797').key, 'V797');
+  assert.equal(findRecordByQuery(records, ' V797 ').key, 'V797');
+  assert.equal(findRecordByQuery(records, 'T806'), null);
+  assert.equal(findRecordByQuery(records, 'R628').key, 'R628');
+  assert.equal(findRecordByQuery(records, '改名').key, 'V797');
+  assert.equal(findRecordByQuery(records, '由三司改名').key, 'V797');
+  assert.equal(findRecordByQuery(records, '总计司').key, 'V787');
+  assert.equal(findRecordByQuery(records, '不存在'), null);
+  assert.equal(findRecordByQuery(records, '  '), null);
 });

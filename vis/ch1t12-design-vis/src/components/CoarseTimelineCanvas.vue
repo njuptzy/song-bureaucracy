@@ -6,6 +6,7 @@
         <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="879.15" y="30" text-anchor="middle" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
         <nav class="view-controls" aria-label="视图切换">
           <button class="active">演变视图</button><button @click="navigate('hierarchy')">返回层级</button><button @click="navigate('composition')">编制视图</button>
+          <input class="record-locator" v-model="locatorQuery" aria-label="按编号或关键词定位记录" placeholder="定位记录 V797" @keydown.enter.prevent="locateRecord" />
           <button class="undo-control" :disabled="!globalUndoAvailable" aria-label="撤回" @click="$emit('global-undo')">↶</button><span class="control-divider"></span>
           <div class="revision-controls"><button :class="{ active: editMode }" @click="$emit('toggle-edit')"><span class="revision-seal">校</span>{{ editMode ? '退出修改' : '进入修改' }}</button><button @click="$emit('toggle-drawer','workspace')">修改工作区</button><button @click="$emit('toggle-drawer','history')">提交历史</button></div>
         </nav>
@@ -117,7 +118,7 @@ import HierarchyPanelFrame from './HierarchyPanelFrame.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {buildTimelineYearTicks,formatTimelineSelectionHeader} from '../utils/timeline_data.js';
-import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord, searchRecords } from '../utils/coarse_timeline.js';
+import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord, searchRecords, findRecordByQuery } from '../utils/coarse_timeline.js';
 import { relationshipSourceOriginal, mergedRelationshipEntries } from '../utils/relationship_source.js';
 import { dictionaryEntryText, citationEntryTitle } from '../utils/dictionary_entry';
 import { buildYearSnapshot } from '../utils/snapshot.js';
@@ -136,7 +137,7 @@ const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_eve
 const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>e.type==='机构')?.id);
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};
-const recordQuery=ref('');
+const recordQuery=ref(''),locatorQuery=ref('');
 // 同一记录的多条引文共用一张核验矩阵：各条引文的状态在这里汇总。
 const citationStates=reactive({});
 // 以「事件 id : 引文 id」为键：同一条引文挂在不同事件上时结论不能串用。
@@ -423,6 +424,15 @@ function navigate(mode){const focus=model.value.focus;const keepYear=buildYearSn
 function currentEventTime(r){return r.date.start==null?'时间未定':`${r.date.start}${r.date.end!==r.date.start?'—'+r.date.end:''}年`;}
 function recordTitle(r){return `${r.key} · ${currentEventTime(r)}\n${r.description}\n${r.reason}\n${r.date.basis}${r.personnelEvidence?.source==='dictionary_definition'?`\n官吏性质待核：${r.personnelEvidence.title}词条，第${r.personnelEvidence.page}页，“${r.personnelEvidence.quotation}”`:''}`;}
 function selectRecord(record){if(!record)return;if(selectedKey.value===record.key){recordDetailsOpen.value=false;clearYear();return;}recordDetailsOpen.value=true;selectedKey.value=record.key;if(record.date.start!=null && record.date.start>=960 && record.date.start<=1279){currentYear.value=Math.round((record.date.start+record.date.end)/2);selectionActive.value=true;}else{selectionActive.value=false;}pendingOpen.value=false;emit('selection-change',selectionForRecord(record));emitState();originalScroll.value?.scrollTo({top:0});}
+function locateRecord(){
+ const query=locatorQuery.value.trim();
+ if(!query)return;
+ const hit=findRecordByQuery(model.value.records,query);
+ locatorQuery.value='';
+ if(!hit){aiMessage.value=`没有找到“${query}”对应的记录（可用编号 V/T/R 或事件关键词）`;return;}
+ aiMessage.value='';
+ selectRecord(hit);
+}
 function showRow(row){if(row.records[0])selectRecord(row.records[0]);}
 function setYear(year){selectedKey.value='';emit('selection-change',null);currentYear.value=Math.round(Math.max(960,Math.min(1279,Number(year)||960)));selectionActive.value=true;emitState();}
 function clearYear(){selectionActive.value=false;selectedKey.value='';emit('selection-change',null);emitState();}

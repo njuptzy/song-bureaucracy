@@ -99,6 +99,20 @@ export function searchRecords(records, query) {
   if (!keyword) return [];
   return (records || []).filter(record => recordSearchText(record).includes(keyword));
 }
+/** 按键（V797 / T806 / R628）或文字关键词定位当前对象的记录。 */
+export function findRecordByQuery(records, query) {
+  const raw = String(query ?? '').trim();
+  if (!raw) return null;
+  const list = records || [];
+  const key = raw.toUpperCase();
+  const exact = list.find(record => String(record.key || '').toUpperCase() === key);
+  if (exact) return exact;
+  const byKey = list.find(record => String(record.key || '').toUpperCase().includes(key));
+  if (byKey) return byKey;
+  const lower = raw.toLowerCase();
+  return list.find(record => `${record.description || ''} ${record.label || ''} ${record.rowLabel || ''}`.toLowerCase().includes(lower)) || null;
+}
+
 export function timelineIndex(data) {
   const entities = new Map((data.entities || []).map(e => [String(e.id), e]));
   const points = new Map();
