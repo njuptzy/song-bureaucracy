@@ -146,7 +146,7 @@ const visibility=reactive({evolution:true,affiliation:true,staff:true,duty:true,
 const selectedTimeRange=computed(()=>{const d=selected.value?.date;return selectionActive.value && d?.start!=null && d.end>d.start?[Math.max(timelineWindow.value[0],d.start),Math.min(timelineWindow.value[1],d.end)]:null;});
 const selectionVisible=computed(()=>selectionActive.value && (selectedTimeRange.value?selectedTimeRange.value[1]>=selectedTimeRange.value[0]:currentYear.value>=timelineWindow.value[0] && currentYear.value<=timelineWindow.value[1]));
 const headerYearLabel=computed(()=>selectedTimeRange.value?`${selectedTimeRange.value[0]}—${selectedTimeRange.value[1]}年`:formatTimelineSelectionHeader({selectionActive:selectionActive.value,range:selectedTimeRange.value || [currentYear.value,currentYear.value],rangeLabel:'宋代历史全貌（960—1279年）',eras:props.data.meta?.eras,reigns:props.data.meta?.emperorReigns}));
-const sortOptions=[['default','默认顺序'],['name','名称顺序'],['time','时间先后']];
+const sortOptions=[['default','默认（命中优先）'],['name','名称顺序'],['time','时间先后']];
 const laneTitles={evolution:'① 机构自身沿革',affiliation:'② 机构隶属',staff:'③ 官职与编制',duty:'④ 职责与分工'};
 const personGlyphs=['assignment','functional','rank','clerk'];
 const legendWidths={start:11.904,end:3.968,change:14.71,record:11.904,merge:22.374,split:22.374,range:21.824,doubt:11.904,quota:15.872,assignment:18,functional:18,rank:18,clerk:18,'legend-affiliation':25.792,'legend-affiliation-start':9.92,'legend-affiliation-end':3.968,duty:7.936,transfer:35.314};
@@ -293,7 +293,16 @@ const existingEntityIds=computed(()=>buildYearSnapshot(props.data,currentYear.va
 const renderedLanes=computed(()=>model.value.lanes.filter(lane=>visibility[lane.id]).map(lane=>{
   let rows=lane.rows.filter(row=>(filters[lane.id]!=='undated' && (row.intervals || []).some(intervalVisible)) || row.records.some(r=>(visibility.undated && r.date.start==null) || (filters[lane.id]!=='undated' && visibleDate(r))));
   if(filters[lane.id]==='existing')rows=rows.filter(row=>existingEntityIds.value.has(Number(row.entityId)));
-  if(!sorts[lane.id] || sorts[lane.id]==='default')rows=[...rows].sort((a,b)=>Number(a.records.every(r=>r.kind==='timepoint'))-Number(b.records.every(r=>r.kind==='timepoint')));
+  if(!sorts[lane.id] || sorts[lane.id]==='default'){
+   // 默认把命中的行排在上面：行内存在被选中时间点/段（没有选中时即当前年份）覆盖的记录。
+   const covered=coveredRecordKeys.value;
+   const hit=row=>covered ? row.records.some(record=>covered.has(record.key)) : false;
+   rows=[...rows].sort((a,b)=>{
+    const hitA=hit(a),hitB=hit(b);
+    if(hitA!==hitB)return hitA?-1:1;
+    return Number(a.records.every(r=>r.kind==='timepoint'))-Number(b.records.every(r=>r.kind==='timepoint'));
+   });
+  }
   if(sorts[lane.id]==='name')rows=[...rows].sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'));
   else if(sorts[lane.id]==='time') rows=[...rows].sort((a,b)=>Math.min(...a.records.map(r=>r.date.start??Infinity))-Math.min(...b.records.map(r=>r.date.start??Infinity)));
   return {...lane,rows:rows.map(row=>layoutRow(row,lane.id))};
