@@ -206,6 +206,12 @@
 .lanes.has-record-selection :deep(.record-label.selected),.lanes.has-record-selection :deep(.undated-record.selected){color:#351704;text-shadow:0 0 .3px currentColor;}
 .lanes.has-record-selection :deep(.callout-anchor){opacity:.3;}
 @media(prefers-reduced-motion:reduce){.lanes :deep(.record-mark),.lanes :deep(.record-label),.lanes :deep(.undated-record),.lanes :deep(.duration-segment),.lanes :deep(.record-leader-group){transition:none;}}
+/* 选中时间点/时间段覆盖到的记录：不淡出，并给出可见高亮；其余记录仍在聚焦时淡出。 */
+.lanes.has-record-selection :deep(.record-mark.covered){opacity:1;filter:none;outline:1px solid #91806988;outline-offset:1px;border-radius:2px;}
+.lanes.has-record-selection :deep(.record-label.covered){opacity:1;filter:none;color:#351704;background:#9180691f;}
+.lanes.has-record-selection :deep(.undated-record.covered){opacity:1;filter:none;border-color:#91806977;background:#91806914;}
+.lanes.has-record-selection :deep(.duration-segment.covered){opacity:1;filter:none;}
+.lanes.has-record-selection :deep(.record-leader-group.covered){opacity:1;filter:none;}
 
 .relation-direction{display:block;font-size:10px;color:#756156;line-height:1.2}
 .record-context details{margin:5px 0}.record-context summary{cursor:pointer;font-size:14px}.record-context details p{font-size:13px;line-height:1.6}
