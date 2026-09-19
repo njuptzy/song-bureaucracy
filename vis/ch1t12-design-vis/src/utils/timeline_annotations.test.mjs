@@ -154,3 +154,11 @@ test('不同时间锚点的状态记录保留图标',()=>{
   const marks=layoutLifecycleEndLabels([endMark('V1',100,90,{year:983}),endMark('V2',300,90,{sourceKey:'E:T9:deactivate',keys:['T9'],year:994})],35.52);
   assert.equal(marks[1].hideGlyph,undefined);
 });
+
+test('同一时间锚点上的重复记录只保留一个图标',()=>{
+  const a=endMark('V1',100,60,{keys:['T1']});
+  const b={...endMark('V2',100,60,{sourceKey:'E:T2:deactivate',keys:['T2']}),pinnedEnd:true};
+  const marks=layoutLifecycleEndLabels([a,b],35.52);
+  assert.equal(marks.filter(m=>m.hideGlyph).length,1);
+  assert.equal(marks.find(m=>m.hideGlyph).record.key,'V2');
+});

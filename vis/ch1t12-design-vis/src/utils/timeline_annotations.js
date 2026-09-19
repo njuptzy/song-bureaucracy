@@ -75,12 +75,12 @@ export function annotationLeaderPaths(marks,baseline,lane){
 }
 
 /**
- * 存续终点（机构状态=罢废）标签在固定轴带里的排布，以及状态记录图标的合并。
+ * 存续终点（机构状态=罢废）标签在固定轴带里的排布，以及同一个时间锚点上图标的合并。
  *
  * 1. 终点标签一律排在基线（轴带虚线）上方 `clearance` 像素处，绝不与虚线相交；
  *    同一行两个标签横向冲突时，后一个再向上让一行。
- * 2. 同一天且共享来源时间点的「事件」与「机构状态」记录落在同一个时间锚点上，
- *    只保留事件那一个图标（状态记录只负责存续语义，不再叠画）。
+ * 2. 同一个时间锚点只保留一个图标：优先保留事件记录，其次保留排在前面的记录。
+ *    「事件 + 机构状态」因此不会叠成两个图标，其他重复记载也不会叠画。
  */
 export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clearance = 20, gap = 6 } = {}) {
   const spans = [];
@@ -94,16 +94,20 @@ export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clea
   });
   const pinned = placed.filter((mark) => mark.calloutX == null);
   const isStatus = (mark) => /^E:T\d+:/.test(String(mark.record?.contract?.source_key || ""));
-  const redundant = new Set();
+  const byAnchor = new Map();
+  const hidden = new Set();
   for (const mark of pinned) {
-    if (!isStatus(mark)) continue;
-    const twin = pinned.find((other) => other !== mark
-      && !isStatus(other)
-      && other.record?.date?.start === mark.record?.date?.start
-      && (other.evidenceKeys || []).some((key) => (mark.evidenceKeys || []).includes(key)));
-    if (twin) redundant.add(mark.record?.key);
+    const anchor = `${mark.record?.date?.start ?? "undated"}@${Math.round((mark.x ?? 0) * 10) / 10}`;
+    const kept = byAnchor.get(anchor);
+    if (!kept) { byAnchor.set(anchor, mark); continue; }
+    if (isStatus(kept) && !isStatus(mark)) {
+      byAnchor.set(anchor, mark);
+      hidden.add(kept.record?.key);
+    } else {
+      hidden.add(mark.record?.key);
+    }
   }
-  return redundant.size
-    ? placed.map((mark) => (redundant.has(mark.record?.key) ? { ...mark, hideGlyph: true } : mark))
+  return hidden.size
+    ? placed.map((mark) => (hidden.has(mark.record?.key) ? { ...mark, hideGlyph: true } : mark))
     : placed;
 }
