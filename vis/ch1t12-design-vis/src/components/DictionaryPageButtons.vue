@@ -21,20 +21,20 @@ function position(){
  const canvas=trigger.value?.closest('.coarse-timeline');
  const side=canvas?.querySelector('.evidence-sidebar')?.getBoundingClientRect();
  const lanes=canvas?.querySelector('.lanes')?.getBoundingClientRect();
- const left=Math.max(8,lanes?.left ?? 16),top=Math.max(8,side?.top ?? 60);
- const right=side?.left ?? window.innerWidth*.7;
- // Keep the independent portrait size within the shared content bottom.
  const stage=canvas?.getBoundingClientRect();
- const bottom=Math.min(side?.bottom ?? Infinity,stage?.bottom ?? Infinity,window.innerHeight-24);
- const height=Math.max(0,Math.min(960,bottom-top));
- const width=Math.min(720,Math.max(120,right-left-12),Math.max(280,(height-44)*.683+26));
- const readerLeft=Math.max(left,right-width-12);
+ const visibleSide=side && side.width>0 ? side : null;
+ const left=Math.max(8,lanes?.left ?? 16),top=Math.max(8,visibleSide?.top ?? 60);
+ const right=visibleSide ? visibleSide.left : Math.max(left+360,(stage?.right ?? window.innerWidth)-12);
+ // 原书页横放：占满“泳道区 → 右栏”这一段横向空间，页宽铺满后纵向滚动，不再缩成竖长条。
+ const bottom=Math.min(visibleSide?.bottom ?? Infinity,stage?.bottom ?? Infinity,window.innerHeight-24);
+ const height=Math.max(240,bottom-top);
+ const width=Math.min(1400,Math.max(360,right-left-12));
  // Match the parent canvas cover scale and origin, rather than stretching a new texture.
  const paperScale=stage?Math.max(stage.width/1920,stage.height/1080):1;
  const paperWidth=1920*paperScale,paperHeight=1080*paperScale;
- placement.value={left:`${readerLeft}px`,top:`${top}px`,width:`${width}px`,height:`${Math.min(height,(width-26)/.683+44)}px`,
+ placement.value={left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,
   backgroundSize:`${paperWidth}px ${paperHeight}px`,
-  backgroundPosition:`${(stage?.left ?? 0)+((stage?.width ?? paperWidth)-paperWidth)/2-readerLeft}px ${(stage?.top ?? 0)+((stage?.height ?? paperHeight)-paperHeight)/2-top}px`};
+  backgroundPosition:`${(stage?.left ?? 0)+((stage?.width ?? paperWidth)-paperWidth)/2-left}px ${(stage?.top ?? 0)+((stage?.height ?? paperHeight)-paperHeight)/2-top}px`};
  if(dialog.value?.open)frame=requestAnimationFrame(position);
 }
 function onClose(){selected.value=null;cancelAnimationFrame(frame);}
