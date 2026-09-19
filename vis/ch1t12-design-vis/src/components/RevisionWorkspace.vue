@@ -383,7 +383,7 @@ const lifecycleSource=computed(()=>{
  const points=refs.map(item=>{
   const row=timepointById.value.get(item.id);
   const title=entityTitles.get(String(row?.entity_id));
-  return {id:item.id,label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}`};
+  return {id:item.id,label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}（当前 ${row?.lifecycle_effect||'preserve'}）`,effect:row?.lifecycle_effect||'preserve'};
  });
  if(!id)return {id:null,supported:points.length>0,row:null,points,multi:points.length>1,note:count
    ?`本事件由 ${count} 个时间点派生（${points.map(point=>`T${point.id}`).join('、')}）：机构状态写在时间点上，选好“写入到”哪一个时间点再改`
@@ -394,6 +394,14 @@ const lifecycleSource=computed(()=>{
 const lifecycleTarget=ref(null);
 watch(lifecycleSource,source=>{
  lifecycleTarget.value=source?.multi?(source.points?.[0]?.id??null):null;
+},{immediate:true});
+// 切换“写入到”的时间点后，把下拉同步成那个时间点的当前状态，
+// 否则显示的是事件自己的状态，改完还会被判定成“字段尚未修改”。
+watch([lifecycleSource,lifecycleTarget],([source,target])=>{
+ if(!source?.supported)return;
+ const id=source.multi?target:source.id;
+ const row=id!=null?timepointById.value.get(id):null;
+ if(row)eventForm.lifecycle_effect=row.lifecycle_effect||'preserve';
 },{immediate:true});
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");
@@ -575,7 +583,14 @@ function submitSelection() {
     if(lifecycle?.supported && lifecycleTargetId!=null && eventForm.lifecycle_effect && eventForm.lifecycle_effect!==(lifecycleRow?.lifecycle_effect||null)){
       extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycleTargetId,after:{lifecycle_effect:eventForm.lifecycle_effect}});
     }
-    if(!Object.keys(after).length && !extraOperations.length){localError.value='字段尚未修改';return;}
+    if(!Object.keys(after).length && !extraOperations.length){
+      const source=lifecycleSource.value;
+      const id=source?.multi?lifecycleTarget.value:source?.id;
+      const row=id!=null?timepointById.value.get(id):null;
+      const target=source?.points?.find(point=>point.id===id);
+      localError.value=row?`字段尚未修改：「${target?.label||`T${id}`}」当前的机构状态就是 ${row.lifecycle_effect||'preserve'}，改成别的值再点“加入草稿”`:'字段尚未修改';
+      return;
+    }
     operation=Object.keys(after).length?{action:'update',target_table:'TimelineEvents',target_id:id,after}:null;
   } else if (isTimepointSelection.value) {
     if (action.value === "insert") {
