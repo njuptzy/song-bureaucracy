@@ -581,7 +581,12 @@ function submitSelection() {
     const lifecycleTargetId=lifecycle?.multi?lifecycleTarget.value:lifecycle?.id;
     const lifecycleRow=lifecycleTargetId!=null?timepointById.value.get(lifecycleTargetId)||null:null;
     if(lifecycle?.supported && lifecycleTargetId!=null && eventForm.lifecycle_effect && eventForm.lifecycle_effect!==(lifecycleRow?.lifecycle_effect||null)){
-      extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycleTargetId,after:{lifecycle_effect:eventForm.lifecycle_effect}});
+      // 依据必须属于被改的那条事实：写到某个时间点时优先用该时间点自己的引用，
+      // 否则后端会以“已有证据不属于当前事实”拒绝（它没有引用时才回落到你填的新增证据）。
+      const own=(props.data?.citations?.[`T${lifecycleTargetId}`]||[]).filter(item=>item?.id!=null).slice(0,1)
+        .map(item=>({mode:'existing',citation_id:item.id}));
+      extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycleTargetId,
+        after:{lifecycle_effect:eventForm.lifecycle_effect},...(own.length?{evidence:own}:{})});
     }
     if(!Object.keys(after).length && !extraOperations.length){
       const source=lifecycleSource.value;
@@ -624,7 +629,7 @@ function submitSelection() {
   }
   const operations=[];
   if(operation){operation.evidence=evidencePayload();operations.push(operation);}
-  for(const extra of extraOperations){extra.evidence=evidencePayload();operations.push(extra);}
+  for(const extra of extraOperations){if(!extra.evidence?.length)extra.evidence=evidencePayload();operations.push(extra);}
   if(!operations.length){localError.value='字段尚未修改';return;}
   emit("add-operation", {
     label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimelineSelection.value ? "事件字段" : isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
