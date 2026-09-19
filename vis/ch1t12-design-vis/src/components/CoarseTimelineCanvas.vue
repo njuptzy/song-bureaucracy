@@ -331,8 +331,9 @@ function layoutRow(row,lane){
     if(status!=='activate' && status!=='deactivate'){
       return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
     }
-    // 有机构状态：线上画状态图形（圆点/竖线），事件图标另贴在文字旁（文字被隐藏的记录不再贴）。
-    const eventGlyph=mark.hideLabel?{}:status==='deactivate'
+    // 有机构状态：线上画状态图形（圆点/竖线）。只有「事件记录」才另外在文字旁贴自己的事件图标；
+    // 状态记录（E:T…）的图形已经在线上，别再贴一个同样的图标（否则 1082 罢废会出现两条竖线）。
+    const eventGlyph=(mark.hideLabel||isStatusRecord)?{}:status==='deactivate'
       ?{bandGlyphX:mark.x+30}
       :{rowGlyphX:mark.x,rowGlyphY:(mark.labelY??baseline)+6};
     if(status==='deactivate'){
