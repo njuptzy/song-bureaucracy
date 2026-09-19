@@ -96,6 +96,33 @@ class EvidenceReviewTest(unittest.TestCase):
             with sqlite3.connect(self.path) as conn:conn.execute("UPDATE TimelineEvents SET staff_quota=4 WHERE id=7")
             self.assertIsNone(service.cached_review(7,3))
 
+    def test_timeline_includes_cited_entry_from_citation_text(self):
+        with sqlite3.connect(self.dictionary_path) as dictionary:
+            dictionary.execute("INSERT INTO chapter1t12 VALUES('布库','监当局名。先后隶三司、太府寺。','')")
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                "UPDATE Citations SET citation=?, quotation=? WHERE id=3",
+                ('《宋代官制辞典》第369页“布库”条', '监当局名。先后隶三司、太府寺。'),
+            )
+        evidence = self.timeline_service()._load(7, 3)
+        self.assertIn("【秘书省词条·事件主体】", evidence.dictionary_original)
+        self.assertIn("【布库词条·引文出处】", evidence.dictionary_original)
+        self.assertLess(
+            evidence.dictionary_original.index("【秘书省词条·事件主体】"),
+            evidence.dictionary_original.index("【布库词条·引文出处】"),
+        )
+
+    def test_timeline_falls_back_to_quotation_lookup_for_cited_entry(self):
+        with sqlite3.connect(self.dictionary_path) as dictionary:
+            dictionary.execute("INSERT INTO chapter1t12 VALUES('布库','监当局名。先后隶三司、太府寺。','')")
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                "UPDATE Citations SET citation=?, quotation=? WHERE id=3",
+                ('某书卷三', '监当局名。先后隶三司、太府寺。'),
+            )
+        evidence = self.timeline_service()._load(7, 3)
+        self.assertIn("【布库词条·引文出处】", evidence.dictionary_original)
+
     def test_timeline_validator_requires_actual_new_fields(self):
         evidence=self.timeline_service()._load(7,3)
         assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'明确','suggestion':'无需修改'}

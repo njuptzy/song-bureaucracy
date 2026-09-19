@@ -57,7 +57,7 @@ function fieldValue(key){
 function matches(result){
  if(Number(result?.timeline_event_id)!==targetId.value || Number(result?.citation_row_id)!==Number(props.citation.id))return false;
  if(props.timelineEvent){
-  if(result.review_version!=='song-timeline-evidence-v4')return false;
+  if(result.review_version!=='song-timeline-evidence-v5')return false;
   for(const [key,value] of Object.entries(result.reviewed_fields || {})){
    const actual=value && typeof value==='object'?value.id:value;
    if(String(actual ?? '')!==String(props.timelineEvent[key] ?? ''))return false;
