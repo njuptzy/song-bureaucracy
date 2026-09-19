@@ -125,3 +125,32 @@ test('事件标签一律紧贴圆点右侧，空间不足时按剩余宽度裁�
  assert.equal(wide.width,200);                        // 空间充足：保持原宽
  assert.equal(narrow.width,Math.max(40,900-858));     // 右侧只剩 42px：裁剪到 42
 });
+
+// 存续终点标签必须排在轴带虚线上方，且同日同源的状态记录不再叠画图标。
+import { layoutLifecycleEndLabels } from './timeline_annotations.js';
+const endMark=(key,x,width,extra={})=>({record:{key,contract:{source_key:extra.sourceKey||`T${key.slice(1)}`},date:{start:extra.year??1000}},x,labelX:extra.labelX??x+14,width,pinnedEnd:true,calloutX:null,evidenceKeys:extra.keys||[`T${key.slice(1)}`]});
+test('存续终点标签排在虚线上方并留出空隙',()=>{
+  const baseline=35.52;
+  const [mark]=layoutLifecycleEndLabels([endMark('V1',100,90)],baseline);
+  assert.ok(mark.pinnedLabelY+12<=baseline,'标签底边应在虚线之上');
+  assert.ok(baseline-(mark.pinnedLabelY+12)>=4,'至少要留出可见空隙');
+});
+test('同一行两个终点标签横向冲突时向上让一行',()=>{
+  const baseline=35.52;
+  const marks=layoutLifecycleEndLabels([endMark('V1',100,90),endMark('V2',120,90)],baseline);
+  assert.equal(marks[0].pinnedLabelY,baseline-20);
+  assert.equal(marks[1].pinnedLabelY,baseline-34);
+});
+test('同日同源的机构状态记录不再叠画图标，事件图标保留',()=>{
+  const baseline=35.52;
+  const native={...endMark('V798',100,90,{keys:['T807']}),x:100};
+  const status=endMark('V73231',100,90,{sourceKey:'E:T807:deactivate',keys:['T807']});
+  native.record.date.start=status.record.date.start=994;
+  const marks=layoutLifecycleEndLabels([native,status],baseline);
+  assert.equal(marks[0].hideGlyph,undefined);
+  assert.equal(marks[1].hideGlyph,true);
+});
+test('不同时间锚点的状态记录保留图标',()=>{
+  const marks=layoutLifecycleEndLabels([endMark('V1',100,90,{year:983}),endMark('V2',300,90,{sourceKey:'E:T9:deactivate',keys:['T9'],year:994})],35.52);
+  assert.equal(marks[1].hideGlyph,undefined);
+});

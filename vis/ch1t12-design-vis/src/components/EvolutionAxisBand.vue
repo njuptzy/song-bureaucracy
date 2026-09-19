@@ -7,7 +7,7 @@
         <line v-for="s in row.segments" :key="s.key" class="duration-segment" :class="{selected:s.recordKey===selectedKey || s.endRecordKey===selectedKey}" :x1="x(Math.max(window[0],s.start))" :x2="x(Math.min(window[1],s.end))" :y1="row.baseline" :y2="row.baseline" @click="$emit('select',row.records.find(r=>r.key===s.recordKey))"><title>{{ s.start }}—{{ s.end }}年 · {{ s.basis }}</title></line>
         <circle v-for="m in row.marks.filter(m=>m.calloutX!=null && m.showAnchor)" :key="m.record.key" class="callout-anchor" :cx="m.x" :cy="row.baseline" r="1.5" />
       </svg>
-      <template v-for="m in row.marks.filter(m=>m.showAnchor && m.calloutX==null)" :key="m.record.key">
+      <template v-for="m in row.marks.filter(m=>m.showAnchor && m.calloutX==null && !m.hideGlyph)" :key="m.record.key">
         <button class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.x}px`,top:`${row.baseline}px`}" :title="m.label" @click="$emit('select',m.record)"><TimelineGlyph :name="recordGlyph(m.record)" :size="23.808" /></button>
         <button v-if="m.pinnedEnd && !m.hideLabel" class="record-label event-label" :class="{selected:m.record.key===selectedKey, inherited:!!m.record.inheritedFrom}" :style="{left:`${m.labelX}px`,top:`${m.pinnedLabelY ?? row.baseline+2}px`,width:`${m.width}px`}" @click="$emit('select',m.record)">{{ m.label }}</button>
       </template>

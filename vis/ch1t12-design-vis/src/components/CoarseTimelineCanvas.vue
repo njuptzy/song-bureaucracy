@@ -105,7 +105,7 @@
 import {normalizeTimelineEvent} from '../utils/revision_patch.js';
 import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
-import { layoutTimelineAnnotations, annotationLeaderPaths } from '../utils/timeline_annotations.js';
+import { layoutTimelineAnnotations, annotationLeaderPaths, layoutLifecycleEndLabels } from '../utils/timeline_annotations.js';
 import { allocateLaneHeights } from '../utils/timeline_layout.js';
 import TimelineGlyph from './TimelineGlyph.vue';
 import InstitutionIdentityGlyph from './InstitutionIdentityGlyph.vue';
@@ -312,19 +312,11 @@ function layoutRow(row,lane){
     const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
     if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
       labelX:lane==='staff'?mark.labelX:mark.x+14,
-      labelY:lane==='staff'?mark.labelY:baseline+2};
+      labelY:lane==='staff'?mark.labelY:baseline-20};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
-  // 存续终点标签画在轴带上：贴着基线下方排，虚线不会穿过文字；
-  // 同一行两个终点挨得太近时，后一个抬到基线上方一行，避免互相重叠。
-  const endLabelSpans=[];
-  marks=marks.map(mark=>{
-    if(!mark.pinnedEnd)return mark;
-    const left=mark.labelX,right=mark.labelX+mark.width;
-    const clash=endLabelSpans.some(([a,b])=>!(left>b+6||right<a-6));
-    endLabelSpans.push([left,right]);
-    return {...mark,pinnedLabelY:clash?baseline-20:baseline+2};
-  });
+  // 存续终点标签排在轴带虚线上方，并按同日同源记录合并重复的状态图标（见 utils/timeline_annotations.js）。
+  marks=layoutLifecycleEndLabels(marks,baseline);
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
   marks=marks.map((mark,i)=>({...mark,leaderPath:leaderPaths[i]}));
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline+(lane==='evolution'?16:-10)+undatedLines*37:0);

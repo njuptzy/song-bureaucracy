@@ -73,3 +73,37 @@ export function annotationLeaderPaths(marks,baseline,lane){
     return clipped(m.x,baseline,m.x,m.labelY-1);
   });
 }
+
+/**
+ * 存续终点（机构状态=罢废）标签在固定轴带里的排布，以及状态记录图标的合并。
+ *
+ * 1. 终点标签一律排在基线（轴带虚线）上方 `clearance` 像素处，绝不与虚线相交；
+ *    同一行两个标签横向冲突时，后一个再向上让一行。
+ * 2. 同一天且共享来源时间点的「事件」与「机构状态」记录落在同一个时间锚点上，
+ *    只保留事件那一个图标（状态记录只负责存续语义，不再叠画）。
+ */
+export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clearance = 20, gap = 6 } = {}) {
+  const spans = [];
+  const placed = marks.map((mark) => {
+    if (!mark.pinnedEnd) return mark;
+    const left = mark.labelX ?? mark.x;
+    const right = left + (mark.width || 0);
+    const clash = spans.some(([a, b]) => !(left > b + gap || right < a - gap));
+    spans.push([left, right]);
+    return { ...mark, pinnedLabelY: baseline - clearance - (clash ? rowHeight : 0) };
+  });
+  const pinned = placed.filter((mark) => mark.calloutX == null);
+  const isStatus = (mark) => /^E:T\d+:/.test(String(mark.record?.contract?.source_key || ""));
+  const redundant = new Set();
+  for (const mark of pinned) {
+    if (!isStatus(mark)) continue;
+    const twin = pinned.find((other) => other !== mark
+      && !isStatus(other)
+      && other.record?.date?.start === mark.record?.date?.start
+      && (other.evidenceKeys || []).some((key) => (mark.evidenceKeys || []).includes(key)));
+    if (twin) redundant.add(mark.record?.key);
+  }
+  return redundant.size
+    ? placed.map((mark) => (redundant.has(mark.record?.key) ? { ...mark, hideGlyph: true } : mark))
+    : placed;
+}
