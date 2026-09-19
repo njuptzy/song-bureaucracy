@@ -47,7 +47,7 @@
                 </svg>
                 <button v-for="endpoint in row.endpoints" :key="endpoint.key" v-show="lane.id!=='evolution'" class="record-mark segment-endpoint" :class="{selected:endpoint.recordKey===selectedKey,covered:isCovered(endpoint.recordKey),edited:endpoint.record?.edited}" :style="{left:`${x(endpoint.end)}px`,top:`${row.baseline}px`}" :title="`${endpoint.end}年 · ${endpoint.basis}`" :aria-label="`${endpoint.end}年 · ${endpoint.basis}`" @click="selectRecord(row.records.find(r=>r.key===endpoint.recordKey))"><TimelineGlyph :name="endpoint.glyph" :size="23.808" /></button>
                 <template v-for="mark in row.marks" :key="mark.record.key">
-                  <button v-if="lane.id!=='evolution' && mark.showAnchor && !mark.hideGlyph && (mark.calloutX==null || (mark.record.raw.lifecycle_effect==='activate' && row.segments.some(s=>s.start===mark.record.date.start))) && !(lane.id==='evolution' && row.endpoints.some(e=>e.end===mark.record.date.start))" class="record-mark" :class="{ selected: mark.record.key===selectedKey, covered: isCovered(mark.record.key), edited: mark.record.edited, 'quota-mark': mark.record.quota!=null && mark.record.date.start>=timelineWindow[0], 'transfer-mark':recordGlyph(mark.record)==='transfer' }" :style="{ left:`${mark.x}px`, top:`${mark.y}px` }" :aria-label="recordTitle(mark.record)" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)">
+                  <button v-if="lane.id!=='evolution' && mark.showAnchor && (mark.calloutX==null || (mark.record.raw.lifecycle_effect==='activate' && row.segments.some(s=>s.start===mark.record.date.start))) && !(lane.id==='evolution' && row.endpoints.some(e=>e.end===mark.record.date.start))" class="record-mark" :class="{ selected: mark.record.key===selectedKey, covered: isCovered(mark.record.key), edited: mark.record.edited, 'quota-mark': mark.record.quota!=null && mark.record.date.start>=timelineWindow[0], 'transfer-mark':recordGlyph(mark.record)==='transfer' }" :style="{ left:`${mark.x}px`, top:`${mark.y}px` }" :aria-label="recordTitle(mark.record)" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)">
                     <template v-if="lane.id==='staff' && mark.record.quota!=null && mark.record.date.start>=timelineWindow[0]"><span class="quota-bar" :style="{height:`${quotaHeight(mark.record.quota)}px`}"></span><span class="quota-circle" :class="{'quota-start':mark.record.raw.lifecycle_effect==='activate'||row.segments.some(s=>s.recordKey===mark.record.key && s.startKind==='start')}"></span></template>
                     <TimelineGlyph v-else :name="mark.record.date.start<timelineWindow[0]?'range':(lane.id==='evolution'?anchorGlyph(mark.record):lane.id==='duty'&&row.marks.length>1?'duty':row.segments.some(s=>s.recordKey===mark.record.key&&s.startKind==='start')?(lane.id==='affiliation'?'legend-affiliation-start':'start'):recordGlyph(mark.record))" :size="23.808" />
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
@@ -312,30 +312,19 @@ function layoutRow(row,lane){
     const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
     if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
       labelX:lane==='staff'?mark.labelX:mark.x+14,
-      labelY:lane==='staff'?mark.labelY:baseline-20};
+      labelY:lane==='staff'?mark.labelY:baseline+2};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
-  // 存续终点标签画在轴带里：排在虚线上方留出空隙，虚线不会碰到文字；
-  // 同一行两个终点挨得太近时，后一个再往上让一行，避免标签之间重叠。
+  // 存续终点标签画在轴带上：贴着基线下方排，虚线不会穿过文字；
+  // 同一行两个终点挨得太近时，后一个抬到基线上方一行，避免互相重叠。
   const endLabelSpans=[];
   marks=marks.map(mark=>{
     if(!mark.pinnedEnd)return mark;
     const left=mark.labelX,right=mark.labelX+mark.width;
     const clash=endLabelSpans.some(([a,b])=>!(left>b+6||right<a-6));
     endLabelSpans.push([left,right]);
-    return {...mark,pinnedLabelY:clash?baseline-34:baseline-20};
+    return {...mark,pinnedLabelY:clash?baseline-20:baseline+2};
   });
-  // 同一天、同一来源时间点的「事件」与「机构状态」落在同一个时间锚点上，
-  // 只保留事件那一个图标，状态记录不再叠在它上面（起止语义已由存续线本身表达）。
-  const pinnedMarks=marks.filter(mark=>mark.calloutX==null);
-  const isStatusRecord=mark=>/^E:T\d+:/.test(String(mark.record.contract?.source_key||''));
-  const redundantGlyph=new Set();
-  for(const mark of pinnedMarks){
-    if(!isStatusRecord(mark))continue;
-    const twin=pinnedMarks.find(other=>other!==mark && !isStatusRecord(other) && other.record.date.start===mark.record.date.start && other.evidenceKeys.some(key=>mark.evidenceKeys.includes(key)));
-    if(twin)redundantGlyph.add(mark.record.key);
-  }
-  if(redundantGlyph.size)marks=marks.map(mark=>redundantGlyph.has(mark.record.key)?{...mark,hideGlyph:true}:mark);
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
   marks=marks.map((mark,i)=>({...mark,leaderPath:leaderPaths[i]}));
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline+(lane==='evolution'?16:-10)+undatedLines*37:0);
