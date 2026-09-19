@@ -8,7 +8,11 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
   const result=[];
   // Later dates above earlier dates keep long right-hand labels out of the
   // vertical leaders of the remaining changes. Records and time coordinates stay intact.
-  const ordered=marks.every(mark=>mark.changeAnnotation || mark.compactObservation)?[...marks].sort((a,b)=>b.x-a.x):marks;
+  // 演变主线按时间从左到右分配行：同一年的多条记录才能挨在一起，
+  // 不会出现“先排的晚年份占了上面的行、同年的记录被挤到下面”造成的大空隙。
+  const ordered=lane==='evolution'
+    ? [...marks].sort((a,b)=>a.x-b.x)
+    : marks.every(mark=>mark.changeAnnotation || mark.compactObservation)?[...marks].sort((a,b)=>b.x-a.x):marks;
   for(const mark of ordered){
     const event=['evolution','duty'].includes(lane) || mark.compactObservation || mark.changeAnnotation;
     const width=mark.width;
