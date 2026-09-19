@@ -1928,6 +1928,17 @@ class Handler(BaseHTTPRequestHandler):
         safe = Path(*[p for p in path.split("/") if p not in ("", "..")])
         target = (DIST_DIR / safe).resolve()
         if not str(target).startswith(str(DIST_DIR.resolve())) or not target.is_file():
+            # 缺失的构建资源必须直接 404：不能回退成 index.html。否则浏览器会把
+            # HTML 当作脚本执行（还按 assets 规则缓存一年），页面会一直白屏，
+            # 而且刷新也救不回来。
+            if path.startswith("/assets/"):
+                self._send(
+                    404,
+                    "构建资源不存在，请刷新页面；若仍失败请重新构建 dist/".encode(),
+                    "text/plain; charset=utf-8",
+                    cache_control="no-store",
+                )
+                return
             # SPA 回退
             target = DIST_DIR / "index.html"
             if not target.is_file():
@@ -1937,6 +1948,9 @@ class Handler(BaseHTTPRequestHandler):
         cache_control = "no-cache"
         if path.startswith("/assets/"):
             cache_control = "public, max-age=31536000, immutable"
+        elif target.name == "index.html":
+            # 入口 HTML 每次回源：否则刷新可能拿到引用旧资源的旧入口。
+            cache_control = "no-store"
         elif target.name == "favicon.svg":
             cache_control = "public, max-age=86400"
         self._send(200, target.read_bytes(), ctype, cache_control=cache_control)
