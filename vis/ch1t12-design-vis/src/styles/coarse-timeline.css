@@ -209,3 +209,14 @@
 
 .relation-direction{display:block;font-size:10px;color:#756156;line-height:1.2}
 .record-context details{margin:5px 0}.record-context summary{cursor:pointer;font-size:14px}.record-context details p{font-size:13px;line-height:1.6}
+
+/* 待归类面板的检索行：沿用右栏纸面色、细描边与同一套墨色，不引入新的视觉语汇。 */
+.record-browser{display:flex;flex-direction:column;min-height:0;flex:1;}
+.record-search{display:flex;align-items:center;gap:7px;flex:none;height:32px;margin:2px 0 6px;padding:0 9px;border:.7px solid #91806966;background:#faf7f0b8;}
+.record-search:focus-within{border-color:#756156;background:#faf7f0;}
+.record-search svg{flex:none;width:13px;height:13px;color:#918069;}
+.record-search input{flex:1;min-width:0;height:30px;border:0;outline:0;background:transparent;font-size:13px;}
+.record-search input:focus-visible{outline:0;}
+.record-search input::placeholder{color:#756156;font-size:12px;}
+.record-search-clear{flex:none;width:20px;height:20px;padding:0;border:0;font-size:15px;line-height:18px;color:#756156;}
+.pending-list>button em{font-style:normal;margin-left:6px;padding:0 4px;border:.6px solid #91806955;color:#756156;}

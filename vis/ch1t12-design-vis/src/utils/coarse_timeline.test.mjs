@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCoarseTimeline, classifyPoint, classifyRelation, relationDate, personnelKind, personnelDisplay, quotaNumber, selectionForRecord } from './coarse_timeline.js';
+import { buildCoarseTimeline, classifyPoint, classifyRelation, relationDate, personnelKind, personnelDisplay, quotaNumber, searchRecords, selectionForRecord } from './coarse_timeline.js';
 const org = { id: 1, title: '机构甲', type: '机构' };
 const officer = { id: 2, title: '官职乙', type: '官职' };
 test('record 不用设置改名隶属等文字猜测，所有候选保留待核', () => {
@@ -83,4 +83,26 @@ test('待归类清单按时间从小到大，未定年排在最后', () => {
   ] } };
   const model = buildCoarseTimeline(data, 1);
   assert.deepEqual(model.pending.map(r => r.id), [13, 11, 12]);
+});
+
+test('记录检索覆盖事件文字、关系类型、时间与编号', () => {
+  const records = [
+    { key: 'T6548', id: 6548, kind: 'timepoint', lane: null, description: '领布库', label: '待归类', reason: '类型不足', rowLabel: '三司', date: { raw: '北宋建隆元年', start: 960, end: 960 }, raw: { event_type: 'record' } },
+    { key: 'R5583', id: 5583, kind: 'relation', lane: 'affiliation', description: '三司 → 布库 · 上下级机构', label: '隶属', reason: 'relation_type=上下级机构', rowLabel: '布库', date: { raw: '北宋建隆元年', start: 960, end: 960 }, raw: { relation_type: '上下级机构' } },
+  ];
+  assert.deepEqual(searchRecords(records, '布库').map(r => r.key), ['T6548', 'R5583']);
+  assert.deepEqual(searchRecords(records, '上下级').map(r => r.key), ['R5583']);
+  assert.deepEqual(searchRecords(records, '960').map(r => r.key), ['T6548', 'R5583']);
+  assert.deepEqual(searchRecords(records, '6548').map(r => r.key), ['T6548']);
+  assert.deepEqual(searchRecords(records, '   '), []);
+});
+test('搜索可同时命中当前对象的待归类记录与泳道关系记录', () => {
+  const data = { entities: [org, officer], timepoints: {
+    1: [{ id: 10, event_type: 'record', event: '领布库', year_start: 960, year_end: 960, time_type: 'exact' }],
+    2: [{ id: 20, event_type: 'record', year_start: 960, year_end: 960, time_type: 'exact' }],
+  }, timelineRelations: [{ id: 30, subject_id: 10, object_id: 20, relation_type: '编制隶属', staff_quota: 2 }] };
+  const model = buildCoarseTimeline(data, 1);
+  assert.deepEqual(searchRecords(model.records, '领布库').map(r => r.key), ['T10']);
+  assert.deepEqual(searchRecords(model.records, '编制隶属').map(r => r.key), ['R30']);
+  assert.deepEqual(searchRecords(model.records, '没有这个词').map(r => r.key), []);
 });

@@ -82,6 +82,23 @@ export function recordGlyph(record) {
   return ({ establish: 'start', restore: 'start', abolish: 'end', rename: 'change', reorganize: 'change',
     merge: 'merge', incorporate: 'merge', split: 'split', duty_transfer: 'transfer' })[record.raw.event_type] || 'record';
 }
+/** 单条记录的可检索文本：事件文字、关系类型、时间、编号与对象名，不含任何推断。 */
+export function recordSearchText(record) {
+  const date = record?.date || {}, contract = record?.contract || {}, raw = record?.raw || {};
+  return [
+    record?.key, record?.description, record?.label, record?.reason, record?.rowLabel,
+    date.raw, date.start, date.end,
+    raw.event_type, raw.relation_type, contract.event_type, contract.relation_type,
+    record?.quotaText, record?.personnelText,
+    record?.source?.title, record?.target?.title,
+  ].filter(value => value != null && value !== '').join(' ').toLowerCase();
+}
+/** 在当前对象的记录里做关键字检索；空关键字返回空数组，由调用方决定回落到待归类清单。 */
+export function searchRecords(records, query) {
+  const keyword = String(query ?? '').trim().toLowerCase();
+  if (!keyword) return [];
+  return (records || []).filter(record => recordSearchText(record).includes(keyword));
+}
 export function timelineIndex(data) {
   const entities = new Map((data.entities || []).map(e => [String(e.id), e]));
   const points = new Map();

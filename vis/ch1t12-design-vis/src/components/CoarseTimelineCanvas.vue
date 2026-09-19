@@ -75,7 +75,15 @@
       <button class="sidebar-toggle" :class="{collapsed:panes.sidebarCollapsed}" :style="{left:`${sidebarLeft+(panes.sidebarCollapsed?-26:panes.sidebar-26)}px`}" :aria-expanded="!panes.sidebarCollapsed" :aria-label="panes.sidebarCollapsed?'展开原文与 AI':'收起右栏'" :title="panes.sidebarCollapsed?'展开原文与 AI':'收起右栏'" aria-controls="timeline-evidence-sidebar" @click="toggleSidebar"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="1" stroke="currentColor"/><path d="M13 4v12" stroke="currentColor" opacity=".55"/><path :d="panes.sidebarCollapsed?'M9.5 7 6.5 10 9.5 13':'M6.5 7 9.5 10 6.5 13'" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <aside id="timeline-evidence-sidebar" v-show="!panes.sidebarCollapsed" class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
         <section class="original-panel"><HierarchyPanelFrame class="original-border" :notch-end="20+sourceTitle.length*20+12"/><h2 class="panel-title">{{ sourceTitle }}</h2><div class="source-toolbar"><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span><DictionaryPageButtons :pages="source.imagePages || []" :entry-title="sourceTitle" /></p><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav></div>
-          <div v-if="pendingOpen" class="pending-list"><p class="panel-note">仅保留类型不足或无法映射的记录，不使用事件文字猜测。</p><button v-for="record in model.pending" :key="record.key" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}</span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ record.reason }}</small></button><p v-if="!model.pending.length" class="panel-note">当前对象没有待归类记录。</p></div>
+          <div v-if="pendingOpen" class="record-browser">
+            <form class="record-search" role="search" @submit.prevent>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4 14 14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              <input v-model="recordQuery" type="text" aria-label="搜索当前对象的记录" placeholder="搜索事件、关系、时间或编号…" />
+              <button v-if="recordQuery" type="button" class="record-search-clear" aria-label="清空搜索" title="清空搜索" @click="clearRecordQuery">×</button>
+            </form>
+            <p class="panel-note">{{ recordSearching ? `在当前对象 ${model.records.length} 条记录中匹配 ${recordResults.length} 条` : '仅保留类型不足或无法映射的记录，不使用事件文字猜测。' }}</p>
+            <div class="pending-list"><button v-for="record in recordResults" :key="record.key" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}<em v-if="recordSearching">{{ recordLaneTitle(record) }}</em></span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ recordSearching ? (record.reason || recordLaneTitle(record)) : record.reason }}</small></button><p v-if="!recordResults.length" class="panel-note">{{ recordSearching ? '没有匹配的记录，换个关键字试试。' : '当前对象没有待归类记录。' }}</p></div>
+          </div>
           <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>事件时间：{{ currentEventTime(selected) }}</p><details class="source-time"><summary>来源记录时间</summary><p>{{ selected.date.raw || '未载' }}</p></details><details :key="selected.key" class="event-description"><summary>事件说明</summary><p>{{ selected.description }}</p></details><p>事件类型：{{ selected.label }}</p><div class="endpoint-page-links" v-if="relationshipEntries.length"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" @edit-field="$emit('edit-field',$event)" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template></template>
 
             <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text">{{ originalText || '正在读取辞典原文…' }}</div>
@@ -108,7 +116,7 @@ import HierarchyPanelFrame from './HierarchyPanelFrame.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {buildTimelineYearTicks,formatTimelineSelectionHeader} from '../utils/timeline_data.js';
-import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord } from '../utils/coarse_timeline.js';
+import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord, searchRecords } from '../utils/coarse_timeline.js';
 import { relationshipSourceOriginal, mergedRelationshipEntries } from '../utils/relationship_source.js';
 import { dictionaryEntryText } from '../utils/dictionary_entry';
 import { buildYearSnapshot } from '../utils/snapshot.js';
@@ -124,6 +132,7 @@ const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_eve
 const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>e.type==='机构')?.id);
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};
+const recordQuery=ref('');
 const timelineWindow=ref(normalizeWindow(props.initialState?.timelineWindow));
 const selectionActive=ref(props.initialState?.timelineSelectionActive!==false);
 const visibility=reactive({evolution:true,affiliation:true,staff:true,duty:true,undated:true,...props.initialState?.timelineVisibility});
@@ -139,6 +148,10 @@ function asset(name){return assets[`../assets/latest-timeline/${name}.svg`];}
 const index=computed(()=>timelineIndex(props.data));
 const model=computed(()=>buildCoarseTimeline(props.data,focusId.value,index.value));
 const selected=computed(()=>model.value.records.find(r=>r.key===selectedKey.value));
+const recordSearching=computed(()=>recordQuery.value.trim().length>0);
+const recordResults=computed(()=>recordSearching.value?searchRecords(model.value.records,recordQuery.value):model.value.pending);
+function recordLaneTitle(record){return record.auxiliary?'追溯记录':(record.lane?laneTitles[record.lane] || record.lane:'待归类');}
+function clearRecordQuery(){recordQuery.value='';}
 const matchingEntities=computed(()=>props.data.entities.filter(e=>!search.value || e.title.includes(search.value.trim())).slice(0,150));
 const sidebarLeft=computed(()=>sidebarLeftFor(panes));
 function toggleSidebar(){panes.sidebarCollapsed=!panes.sidebarCollapsed;savePanes();}
