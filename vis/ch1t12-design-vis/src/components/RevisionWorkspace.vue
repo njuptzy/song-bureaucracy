@@ -565,8 +565,6 @@ function evidencePayload() {
 
 function submitSelection() {
   localError.value = "";
-  if(evidenceMode.value==='existing' && !(isTimelineSelection.value?existingCitationIds.value.length:existingCitationId.value)){localError.value='请选择修订依据';return;}
-  if(evidenceMode.value==='new' && (!evidence.citation.trim() || !evidence.quotation.trim())){localError.value='请填写出处和逐字引文';return;}
   const id = originalSelectionId.value;
   let operation;
   const extraOperations=[];
@@ -631,6 +629,12 @@ function submitSelection() {
   if(operation){operation.evidence=evidencePayload();operations.push(operation);}
   for(const extra of extraOperations){if(!extra.evidence?.length)extra.evidence=evidencePayload();operations.push(extra);}
   if(!operations.length){localError.value='字段尚未修改';return;}
+  // 每条操作检查自己的依据：改机构状态时会自动带上该时间点自己的引用，
+  // 这时就不该再逼用户去填“出处+引文”（否则点“加入草稿”会被客户端拦下、什么都不提交）。
+  const badEvidence=operations.some(op=>(op.evidence||[]).some(item=>item.mode==='new'
+    ?(!item.citation||!String(item.citation).trim()||!item.quotation||!String(item.quotation).trim())
+    :!item.citation_id));
+  if(badEvidence){localError.value=evidenceMode.value==='existing'?'请选择修订依据':'请填写出处和逐字引文';return;}
   emit("add-operation", {
     label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimelineSelection.value ? "事件字段" : isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
     reason: reason.value,
