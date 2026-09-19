@@ -67,12 +67,14 @@ watch(key,async()=>{
  try{const result=await requestCachedEvidenceReview(targetId.value,props.citation.id,signal,true,props.timelineEvent||null);if(!signal.aborted&&captured===key.value&&matches(result))state.value={...result,status:'complete'};}catch{/* 缓存读取失败不自动调用模型。 */}
 },{immediate:true});
 async function review(){
- if(!targetId.value||state.value?.status==='loading'||state.value?.verdict)return;
+ // 有完整结论时不再重复调用模型；partial（字段被改过）时仍需重核改动字段。
+ if(!targetId.value||state.value?.status==='loading'||(state.value?.verdict&&!state.value?.partial))return;
  controller?.abort();controller=new AbortController();const signal=controller.signal,captured=key.value;state.value={status:'loading'};
  try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true,props.timelineEvent||null);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields',message:'字段已更新，本次结果不适用于当前记录。'};}
  catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code,message:error.message || '引文核验暂时无法完成。'};}
 }
 watch(state,value=>{emit('state-change',{citationId:props.citation.id,state:value});},{deep:true,immediate:true});
+defineExpose({review});
 onBeforeUnmount(()=>controller?.abort());
 </script>
 <style scoped>

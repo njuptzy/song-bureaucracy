@@ -1,6 +1,6 @@
 <template>
   <section class="review-box" aria-label="整条记录的核验汇总">
-    <div class="review-summary-head"><b>引文核验汇总</b><span>{{ reviewed }} / {{ total }} 条引文已核验</span></div>
+    <div class="review-summary-head"><b>引文核验汇总</b><button v-if="pending>0" type="button" class="review-all" :disabled="busy" @click="$emit('review-all')">{{ busy ? '核验中…' : `核验全部引文（${pending} 条）` }}</button><span>{{ reviewed }} / {{ total }} 条引文已核验</span></div>
     <div class="review-grid">
       <button v-for="item in checks" :key="item.key" class="check-cell" :class="[item.marker,{selected:expanded===item.key}]" :aria-expanded="expanded===item.key" :aria-label="`${item.label}：${item.status}，查看详情`" @click="expanded=expanded===item.key?'':item.key">
         <span class="check-symbol" aria-hidden="true">{{ item.symbol }}</span><span>{{ item.label }}</span><small>{{ item.status }}</small>
@@ -29,8 +29,10 @@ const props = defineProps({
   fieldNames: { type: Array, default: () => [] },
   entries: { type: Array, default: () => [] },
   timelineEvent: { type: Object, default: null },
+  pending: { type: Number, default: 0 },
+  busy: { type: Boolean, default: false },
 });
-defineEmits(['edit-field']);
+defineEmits(['edit-field', 'review-all']);
 const expanded = ref('');
 const merged = computed(() => mergeCitationChecks(props.fieldNames, props.entries));
 const checks = computed(() => props.fieldNames.map((key) => merged.value.fields[key]).filter(Boolean));
