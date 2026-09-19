@@ -321,7 +321,7 @@ async function loadEntityDetails(entityId) {
   const request = (async () => {
     try {
       const url = `/api/details/entity/${numericId}?v=${encodeURIComponent(requestVersion)}`;
-      const details = await fetchJson(url, "force-cache");
+      const details = await fetchJson(url, "no-store");
       if (!baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeEntityDetails(baseData.value, details);
       loadedDetailEntityIds.add(numericId);
@@ -344,7 +344,7 @@ async function loadRelationDetails(relationId) {
   const request = (async () => {
     try {
       const url = `/api/details/relation/${numericId}?v=${encodeURIComponent(requestVersion)}`;
-      const details = await fetchJson(url, "force-cache");
+      const details = await fetchJson(url, "no-store");
       if (!baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeRelationDetails(baseData.value, details);
       loadedDetailRelationIds.add(numericId);
@@ -375,7 +375,9 @@ async function refreshData(force = false) {
       return;
     }
     const dataUrl = `/data/song-bureaucracy-core.json?v=${encodeURIComponent(version)}`;
-    baseData.value = filterSongData(await fetchJson(dataUrl, "force-cache"));
+    // 首屏数据是唯一数据源，服务端本身也是 no-store：这里绝不能走 force-cache，
+    // 否则浏览器里一旦存在同一 URL 的坏缓存（例如旧响应被写成 HTML），页面会永远加载失败。
+    baseData.value = filterSongData(await fetchJson(dataUrl, "no-store"));
     dataVersion.value = version;
     loadedDetailEntityIds.clear();
     pendingDetailRequests.clear();
