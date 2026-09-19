@@ -318,14 +318,21 @@ function layoutRow(row,lane){
   // 机构演变主线上的图标只表示机构状态：状态记录（E:T…，启用/罢废）画在线上；
   // 事件记录（分出/合入/改名/设置…）不再往线段上叠图标，而是在自己的文字标签旁
   // 画一个小图标并连一条引线，这样每条记录都有图标可认，又不会互相压在一起。
+  // 机构演变主线上只画「机构状态」的图形：启用=实心圆点、罢废=实心竖线，与事件类型无关。
+  // 事件类型（分出/合入/改名/设置…）不再往线上放图标，改为贴着自己的文字标签画小图标 + 引线。
   if(lane==='evolution')marks=marks.map(mark=>{
-    if(/^E:T\d+:/.test(String(mark.record.contract?.source_key||'')))return mark;
-    // 事件记录：线上一律不叠图标，改为「自己的图标 + 自己的文字」。
-    // 存续终点的事件文字排在轴带上方，图标放在文字左边（整体右移，避免压住线上的状态图标）；
-    // 其余事件在行内标签旁画小图标并连引线。
-    if(mark.pinnedEnd)return {...mark,hideGlyph:true,calloutX:null,
-      labelX:mark.x+48,bandGlyphX:mark.x+30};
-    return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
+    const status=mark.record.raw?.lifecycle_effect;
+    const isStatusRecord=/^E:T\d+:/.test(String(mark.record.contract?.source_key||''));
+    if(status!=='activate' && status!=='deactivate'){
+      return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
+    }
+    if(status==='deactivate'){
+      // 罢废：线上画实心竖线；事件自己的图标与文字排在轴带上方（有派生状态记录时由它承担线上图形）。
+      return {...mark,glyphOverride:'end',calloutX:null,pinnedEnd:true,
+        labelX:mark.x+48,...(isStatusRecord?{}:{bandGlyphX:mark.x+30})};
+    }
+    // 启用：线上画实心圆点，事件文字留在行内并连引线。
+    return {...mark,glyphOverride:'start',calloutX:null,showAnchor:true};
   });
   // 存续终点标签排在轴带虚线上方，并按同日同源记录合并重复的状态图标（见 utils/timeline_annotations.js）。
   marks=layoutLifecycleEndLabels(marks,baseline);

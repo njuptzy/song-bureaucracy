@@ -8,7 +8,7 @@
         <circle v-for="m in row.marks.filter(m=>m.calloutX!=null && m.showAnchor)" :key="m.record.key" class="callout-anchor" :cx="m.x" :cy="row.baseline" r="1.5" />
       </svg>
       <template v-for="m in row.marks.filter(m=>m.showAnchor && m.calloutX==null && !m.hideGlyph)" :key="m.record.key">
-        <button class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.x}px`,top:`${row.baseline}px`}" :title="m.label" @click="$emit('select',m.record)"><TimelineGlyph :name="recordGlyph(m.record)" :size="23.808" /></button>
+        <button class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.x}px`,top:`${row.baseline}px`}" :title="m.label" @click="$emit('select',m.record)"><TimelineGlyph :name="m.glyphOverride || recordGlyph(m.record)" :size="23.808" /></button>
         <button v-if="m.bandGlyphX!=null" class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.bandGlyphX}px`,top:`${(m.pinnedLabelY??row.baseline-20)+6}px`}" :title="m.label" @click="$emit('select',m.record)"><TimelineGlyph :name="recordGlyph(m.record)" :size="16" /></button>
         <button v-if="m.pinnedEnd && !m.hideLabel" class="record-label event-label" :class="{selected:m.record.key===selectedKey, inherited:!!m.record.inheritedFrom}" :style="{left:`${m.pinnedLabelX ?? m.labelX}px`,top:`${m.pinnedLabelY ?? row.baseline+2}px`,width:`${m.width}px`}" @click="$emit('select',m.record)">{{ m.label }}</button>
       </template>
