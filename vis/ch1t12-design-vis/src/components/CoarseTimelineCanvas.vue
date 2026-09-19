@@ -53,7 +53,7 @@
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
 
                   </button>
-                  <button v-if="mark.calloutX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey,covered:isCovered(mark.record.key)}" :style="{left:`${mark.calloutX}px`,top:`${mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
+                  <button v-if="mark.calloutX!=null || mark.rowGlyphX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey,covered:isCovered(mark.record.key)}" :style="{left:`${mark.rowGlyphX ?? mark.calloutX}px`,top:`${mark.rowGlyphY ?? mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="23.808" /></button>
                   <button v-if="!mark.hideLabel && !(lane.id==='evolution' && mark.pinnedEnd)" class="record-label" :class="{ selected: mark.record.key===selectedKey, covered: isCovered(mark.record.key), edited: mark.record.edited, 'staff-label': lane.id==='staff', 'observation-label':mark.compactObservation || mark.changeAnnotation, 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty', inherited: !!mark.record.inheritedFrom }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
                 </template>
               </div>
@@ -318,21 +318,22 @@ function layoutRow(row,lane){
   // 机构演变主线上的图标只表示机构状态：状态记录（E:T…，启用/罢废）画在线上；
   // 事件记录（分出/合入/改名/设置…）不再往线段上叠图标，而是在自己的文字标签旁
   // 画一个小图标并连一条引线，这样每条记录都有图标可认，又不会互相压在一起。
-  // 机构演变主线上只画「机构状态」的图形：启用=实心圆点、罢废=实心竖线，与事件类型无关。
-  // 事件类型（分出/合入/改名/设置…）不再往线上放图标，改为贴着自己的文字标签画小图标 + 引线。
+  // 机构演变主线上只画「机构状态」的图形：启用=实心圆点、罢废=实心竖线，与事件类型无关；
+  // 同时每条记录自己的事件图标仍旧贴着自己的文字（行内标签旁，或轴带文字左侧）。
   if(lane==='evolution')marks=marks.map(mark=>{
     const status=mark.record.raw?.lifecycle_effect;
     const isStatusRecord=/^E:T\d+:/.test(String(mark.record.contract?.source_key||''));
     if(status!=='activate' && status!=='deactivate'){
       return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
     }
+    // 有机构状态：线上画状态图形（圆点/竖线），事件图标另贴在文字旁（文字被隐藏的记录不再贴）。
+    const eventGlyph=mark.hideLabel?{}:status==='deactivate'
+      ?{bandGlyphX:mark.x+30}
+      :{rowGlyphX:mark.x,rowGlyphY:(mark.labelY??baseline)+6};
     if(status==='deactivate'){
-      // 罢废：线上画实心竖线；事件自己的图标与文字排在轴带上方（有派生状态记录时由它承担线上图形）。
-      return {...mark,glyphOverride:'end',calloutX:null,pinnedEnd:true,
-        labelX:mark.x+48,...(isStatusRecord?{}:{bandGlyphX:mark.x+30})};
+      return {...mark,glyphOverride:'end',calloutX:null,pinnedEnd:true,labelX:mark.x+48,...eventGlyph};
     }
-    // 启用：线上画实心圆点，事件文字留在行内并连引线。
-    return {...mark,glyphOverride:'start',calloutX:null,showAnchor:true};
+    return {...mark,glyphOverride:'start',calloutX:null,showAnchor:true,...eventGlyph};
   });
   // 存续终点标签排在轴带虚线上方，并按同日同源记录合并重复的状态图标（见 utils/timeline_annotations.js）。
   marks=layoutLifecycleEndLabels(marks,baseline);
