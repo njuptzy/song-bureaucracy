@@ -305,15 +305,20 @@ function layoutRow(row,lane){
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>panes.undated-20){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
   const baseline=lane==='staff'?Math.max(22,barHeight+8):(lane==='evolution'?35.52:18);
-  marks=[...layoutTimelineAnnotations(marks.filter(mark=>!mark.hideLabel),baseline,lane,G.plotWidth),
-    ...marks.filter(mark=>mark.hideLabel).map(mark=>({...mark,y:baseline,labelY:baseline,calloutY:baseline,calloutX:null,showAnchor:true}))].map(mark=>{
-    // Lifecycle endpoints stay at their actual year on the row baseline.
-    const isStart=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
-    const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
-    if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
+  // 存续终点的文字画在轴带上方（由轴带组件渲染），它不参与行内行号分配，
+  // 否则每一行都会白白占掉一个行位，同年那组标签之间就会空出空隙。
+  const isEndMark=mark=>mark.record.date.start!=null && mark.record.date.start===mark.record.date.end
+    && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
+  const isStartMark=mark=>mark.record.date.start!=null && mark.record.date.start===mark.record.date.end
+    && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
+  const bandTextMarks=lane==='evolution'?marks.filter(mark=>!mark.hideLabel && isEndMark(mark)):[];
+  const rowSource=lane==='evolution'?marks.filter(mark=>mark.hideLabel || !isEndMark(mark)):marks;
+  marks=[...layoutTimelineAnnotations(rowSource.filter(mark=>!mark.hideLabel),baseline,lane,G.plotWidth),
+    ...rowSource.filter(mark=>mark.hideLabel).map(mark=>({...mark,y:baseline,labelY:baseline,calloutY:baseline,calloutX:null,showAnchor:true})),
+    ...bandTextMarks.map(mark=>({...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
       labelX:lane==='staff'?mark.labelX:mark.x+14,
-      labelY:lane==='staff'?mark.labelY:baseline-20};
-    return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
+      labelY:lane==='staff'?mark.labelY:baseline-20,calloutY:baseline-14}))].map(mark=>{
+    return isStartMark(mark)?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
   // 机构演变主线上的图标只表示机构状态：状态记录（E:T…，启用/罢废）画在线上；
   // 事件记录（分出/合入/改名/设置…）不再往线段上叠图标，而是在自己的文字标签旁
