@@ -315,9 +315,16 @@ function layoutRow(row,lane){
       labelY:lane==='staff'?mark.labelY:baseline-20};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
-  // 机构演变主线上的图标只表示机构状态：只有状态记录（E:T…，启用/罢废）画图标，
-  // 事件类型（分出/合入/改名/设置…）不再往线段上叠图标，事件文字仍由标签承载。
-  if(lane==='evolution')marks=marks.map(mark=>/^E:T\d+:/.test(String(mark.record.contract?.source_key||''))?mark:{...mark,hideGlyph:true});
+  // 机构演变主线上的图标只表示机构状态：状态记录（E:T…，启用/罢废）画在线上；
+  // 事件记录（分出/合入/改名/设置…）不再往线段上叠图标，而是在自己的文字标签旁
+  // 画一个小图标并连一条引线，这样每条记录都有图标可认，又不会互相压在一起。
+  if(lane==='evolution')marks=marks.map(mark=>{
+    if(/^E:T\d+:/.test(String(mark.record.contract?.source_key||'')))return mark;
+    // 存续终点的事件文字已经排在轴带上，这里不再补小图标；
+    // 其余事件在自己的行内标签旁画小图标并连引线，保证每条记录都有图标可认。
+    if(mark.pinnedEnd)return {...mark,hideGlyph:true,calloutX:null};
+    return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
+  });
   // 存续终点标签排在轴带虚线上方，并按同日同源记录合并重复的状态图标（见 utils/timeline_annotations.js）。
   marks=layoutLifecycleEndLabels(marks,baseline);
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
