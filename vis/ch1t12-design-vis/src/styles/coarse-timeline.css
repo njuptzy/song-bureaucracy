@@ -78,7 +78,7 @@
 .source-footer{font-size:11px;line-height:18.7px;color:#756156;margin-top:8px;min-height:32px;}
 .record-context{border-bottom:1px dashed #91806988;padding-bottom:8px;}.record-context>span{font-size:11px;}.record-context>b{float:right;font-size:11px;font-weight:400;background:#a5a68d40;padding:1px 6px;}.record-context h3{font-size:15px;font-weight:400;line-height:1.6;margin:9px 0;}.record-context p{font-size:11px;line-height:1.5;color:#756156;margin:4px 0;}
 .quotations h4{font-size:13px;font-weight:400;margin:12px 0 7px;}.quotations blockquote{margin:0 0 6px;padding:6px 10px;border-left:2px solid #918069;font-size:13px;line-height:1.8;}.quotations small,.quotations>p{font-size:11px;color:#756156;}.quotations article{margin-bottom:10px;}.relation-original{padding-bottom:12px;border-bottom:1px dashed #918069;}
-.panel-note{font-size:12px;line-height:1.7;color:#756156;}.pending-list>button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;width:100%;gap:6px;padding:10px 7px;border-bottom:1px solid #91806955;}.pending-list>button span{font-size:11px;color:#756156;}.pending-list strong{font-size:14px;font-weight:400;line-height:1.5;}.pending-list small{font-size:11px;color:#756156;}
+.panel-note{font-size:12px;line-height:1.7;color:#756156;}.pending-row{display:flex;align-items:flex-start;gap:4px;border-bottom:1px solid #91806955;}.pending-record{display:flex;flex-direction:column;align-items:flex-start;text-align:left;flex:1;min-width:0;gap:6px;padding:10px 4px 10px 7px;border:0;}.pending-record span{font-size:11px;color:#756156;}.pending-list strong{font-size:14px;font-weight:400;line-height:1.5;}.pending-list small{font-size:11px;color:#756156;}.pending-row.dismissed .pending-record{opacity:.45;}.pending-dismiss{flex:none;margin:9px 2px 0 0;padding:2px 6px;border:.6px solid #91806955;font-size:10px;color:#756156;white-space:nowrap;}.pending-archive{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#918069;}.pending-archive>button{padding:1px 5px;border:.6px solid #91806966;font-size:10px;}
 .ai-panel{height:216px;flex:none;position:relative;padding:18px 20px;display:flex;flex-direction:column;gap:8px;}
 .ai-border{position:absolute;left:0;top:35px;width:507px;height:181px;pointer-events:none;}
 .ai-tools{display:flex;gap:16px;align-items:center;min-height:22.1px;font-size:13px;}.ai-tools button{padding:0;border:0;line-height:22.1px;}.ai-tools span{color:#918069;}
@@ -219,7 +219,7 @@
 .record-search input:focus-visible{outline:0;}
 .record-search input::placeholder{color:#756156;font-size:12px;}
 .record-search-clear{flex:none;width:20px;height:20px;padding:0;border:0;font-size:15px;line-height:18px;color:#756156;}
-.pending-list>button em{font-style:normal;margin-left:6px;padding:0 4px;border:.6px solid #91806955;color:#756156;}
+.pending-record em{font-style:normal;margin-left:6px;padding:0 4px;border:.6px solid #91806955;color:#756156;}
 
 /* 引文出处词条：接在主体词条原文之后，用虚线分隔并标出词条名与页码。 */
 .evidence-title{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:10px;border-top:1px dashed #91806988;}
