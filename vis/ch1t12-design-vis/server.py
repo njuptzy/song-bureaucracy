@@ -151,6 +151,49 @@ def _connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def soft_deleted_relationship_ids(entries: sqlite3.Connection) -> set[int]:
+    """审查工具（visualization/）写在本库的关系软删除状态。
+
+    visualization/relationship_edits.py 在同一个结果库里追加 RelationshipDeletions
+    日志，最新一条 action 决定关系是否失效；表不存在时返回空集合，历史分编库照常读取。
+    """
+    if not entries.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='RelationshipDeletions'"
+    ).fetchone():
+        return set()
+    rows = entries.execute(
+        """
+        SELECT d.relationship_id
+        FROM RelationshipDeletions d
+        WHERE d.id = (
+          SELECT MAX(x.id) FROM RelationshipDeletions x
+          WHERE x.relationship_id = d.relationship_id
+        ) AND d.action = 'delete'
+        """
+    ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
+def _event_relationship_refs(event: dict) -> set[int]:
+    refs = event.get("source_record_ids") or []
+    if isinstance(refs, str):
+        try:
+            refs = json.loads(refs)
+        except (TypeError, ValueError):
+            return set()
+    if not isinstance(refs, list):
+        return set()
+    result = set()
+    for ref in refs:
+        if not isinstance(ref, dict) or ref.get("table") != "Relationships":
+            continue
+        try:
+            result.add(int(ref.get("id")))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
 def _dict_section(fields: dict, keys, *, limit: int | None = SECTION_LEN) -> str:
     for k in keys:
         v = fields.get(k)
@@ -311,6 +354,9 @@ def build_payload(*, include_details: bool = True) -> dict:
     entries = _connect(ENTRIES_DB)
     dictionary = _connect(DICT_DB)
 
+    # 审查工具软删除的关系不再进入任何视图；它派生的事件已由删除操作置 active=0。
+    deleted_relationship_ids = soft_deleted_relationship_ids(entries)
+
     entities = [
         {"id": r["id"], "title": r["title"], "type": r["type"]}
         for r in entries.execute("SELECT id, title, type FROM Entities ORDER BY id")
@@ -355,7 +401,7 @@ def build_payload(*, include_details: bool = True) -> dict:
             """,
             (relation_type,),
         )
-        return list(rows)
+        return [r for r in rows if r["rid"] not in deleted_relationship_ids]
 
     def periods_for(row):
         periods = []
@@ -475,6 +521,10 @@ def build_payload(*, include_details: bool = True) -> dict:
     change_relations = _build_change_relations(
         entries, normalized_by_id, include_quotation=include_details
     )
+    if deleted_relationship_ids:
+        change_relations = [
+            item for item in change_relations if item.get("id") not in deleted_relationship_ids
+        ]
 
     citations = {}
     if include_details:
@@ -693,11 +743,22 @@ def build_payload(*, include_details: bool = True) -> dict:
                 central_group_unresolved_ids.append(entity["id"])
 
     # 四泳道粗分类读取逐条关系，保留自关系和原始 ID；不从聚合边重建事实。
-    timeline_relations = [dict(row) for row in entries.execute(
-        "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
-        " FROM Relationships ORDER BY id"
-    )]
+    timeline_relations = [
+        dict(row)
+        for row in entries.execute(
+            "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
+            " FROM Relationships ORDER BY id"
+        )
+        if row["id"] not in deleted_relationship_ids
+    ]
     timeline_events = [decode_event(row) for row in entries.execute("SELECT * FROM TimelineEvents WHERE active=1 ORDER BY id")] if entries.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone() else None
+    if timeline_events is not None and deleted_relationship_ids:
+        # 兜底：即使有人重跑迁移把事件 active 重新置 1，也不让它回到视图。
+        timeline_events = [
+            event
+            for event in timeline_events
+            if not (_event_relationship_refs(event) & deleted_relationship_ids)
+        ]
     entries.close()
     dictionary.close()
 
@@ -771,6 +832,7 @@ def build_entity_details(entity_id: int) -> dict:
     entries = _connect(ENTRIES_DB)
     dictionary = _connect(DICT_DB)
     try:
+        deleted_relationship_ids = soft_deleted_relationship_ids(entries)
         entity = entries.execute(
             "SELECT id, title FROM Entities WHERE id = ?", (entity_id,)
         ).fetchone()
@@ -793,6 +855,10 @@ def build_entity_details(entity_id: int) -> dict:
             """,
             (entity_id, entity_id),
         ))
+        if deleted_relationship_ids:
+            relation_rows = [
+                row for row in relation_rows if row["id"] not in deleted_relationship_ids
+            ]
         relation_ids = [row["id"] for row in relation_rows]
 
         citations = {}
@@ -965,6 +1031,8 @@ def build_relation_details(relation_id: int) -> dict:
         ).fetchone()
         if exists is None:
             raise ValueError(f"关系不存在: {relation_id}")
+        if relation_id in soft_deleted_relationship_ids(entries):
+            raise ValueError(f"关系已在审查工具中删除: {relation_id}")
         return {
             "relationId": relation_id,
             "relationshipSources": {
@@ -1532,7 +1600,17 @@ def get_relation_details_payload(relation_id: int) -> bytes:
 
 
 def get_version() -> bytes:
-    return json.dumps({"version": _database_fingerprint()}, ensure_ascii=False).encode("utf-8")
+    details = {"version": _database_fingerprint()}
+    # 便于确认审查工具的关系软删除是否写进了本服务正在读取的这个库。
+    try:
+        entries = _connect(ENTRIES_DB)
+        try:
+            details["softDeletedRelationships"] = len(soft_deleted_relationship_ids(entries))
+        finally:
+            entries.close()
+    except (sqlite3.Error, SystemExit):
+        details["softDeletedRelationships"] = None
+    return json.dumps(details, ensure_ascii=False).encode("utf-8")
 
 
 def get_revision_store() -> RevisionStore:
