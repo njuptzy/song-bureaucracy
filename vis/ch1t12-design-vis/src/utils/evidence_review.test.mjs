@@ -171,3 +171,11 @@ test("新事件核验请求使用独立接口和事件ID", async () => {
   assert.doesNotMatch(calls[1][0],/timepoint_id/);
  } finally {globalThis.fetch=original;}
 });
+
+test("字段改动后沿用旧结论时按钮提示重核改动字段", async () => {
+  const { evidenceReviewButtonLabel } = await import("./evidence_review.js");
+  assert.equal(evidenceReviewButtonLabel({ verdict: "supported" }), "已核验");
+  assert.equal(evidenceReviewButtonLabel({ verdict: "supported", partial: true }), "核验改动字段");
+  assert.equal(evidenceReviewButtonLabel({ status: "loading" }), "核验中…");
+  assert.equal(evidenceReviewButtonLabel(null), "引文核验");
+});

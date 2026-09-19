@@ -362,6 +362,20 @@ def _validate_assessment(value: object, quotation: str, *, label: str, context: 
     }
 
 
+def summarize_field_checks(checks: dict) -> dict:
+    """按各字段结论汇总整体结论；字段级复用后需要重新汇总。"""
+    verdicts = [item["verdict"] for item in (checks or {}).values()]
+    verdict = ("supported" if verdicts and all(v == "supported" for v in verdicts) else
+               "contradicted" if "contradicted" in verdicts else
+               "irrelevant" if verdicts and all(v == "irrelevant" for v in verdicts) else "not_supported")
+    return {
+        "verdict": verdict,
+        "concise_quotations": [],
+        "reason": "全部字段通过核验" if verdict == "supported" else "部分字段需要核对，请查看各字段结果",
+        "suggestion": "无需修改" if verdict == "supported" else "按字段核验结果逐项处理",
+    }
+
+
 def validate_model_result(value: object, quotation: str, dictionary_original: str = "", check_fields=None) -> dict:
     fields_only = check_fields is not None
     expected = {
@@ -426,12 +440,7 @@ def validate_model_result(value: object, quotation: str, dictionary_original: st
         result["field_errors"] = field_failures
     if fields_only:
         # No independent description verdict: summary is derived from validated fields.
-        verdicts = [item["verdict"] for item in result["checks"].values()]
-        verdict = ("supported" if all(v == "supported" for v in verdicts) else
-                   "contradicted" if "contradicted" in verdicts else
-                   "irrelevant" if all(v == "irrelevant" for v in verdicts) else "not_supported")
-        result.update(verdict=verdict, concise_quotations=[],
-                      reason="全部字段通过核验" if verdict == "supported" else "部分字段需要核对，请查看各字段结果", suggestion="无需修改" if verdict == "supported" else "按字段核验结果逐项处理")
+        result.update(summarize_field_checks(result["checks"]))
     return result
 
 
@@ -544,11 +553,79 @@ class EvidenceReviewService:
                 self._cache.move_to_end(cache_key)
                 return dict(cached[1], cached=True)
         persisted = self._persistent_result(cache_key)
+        if not persisted and hasattr(evidence, "fields"):
+            # 字段被改过：沿用未改动字段的结论，只把改动过的字段标成待重核。
+            reuse = self._reusable_checks(evidence)
+            if reuse:
+                reused_checks, pending_fields = reuse
+                partial = {
+                    "checks": reused_checks,
+                    "dictionary_quotations": [],
+                    "field_errors": {key: "字段已更新，需重新核验" for key in pending_fields},
+                    "marker": "amber",
+                    "timeline_event_id": timepoint_id,
+                    "citation_row_id": citation_row_id,
+                    "evidence_fingerprint": evidence.fingerprint(),
+                    "review_version": "song-timeline-evidence-v5",
+                    "reviewed_fields": evidence.fields,
+                    "reused_fields": sorted(reused_checks),
+                    "partial": True,
+                }
+                partial.update(summarize_field_checks(reused_checks))
+                return dict(partial, cached=True)
         if not persisted:
             return None
         with self._lock:
             self._remember_unlocked(cache_key, persisted)
         return dict(persisted, cached=True)
+
+    def _recent_results(self, limit: int = 200) -> list[dict]:
+        """按时间倒序读出最近的核验结果，用于字段级复用。"""
+        try:
+            conn = sqlite3.connect(self.cache_db_path, timeout=5)
+            try:
+                rows = conn.execute(
+                    "SELECT result_json FROM EvidenceReviews WHERE model = ? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (self._model_name(), limit),
+                ).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return []
+        results = []
+        for (payload,) in rows:
+            try:
+                parsed = json.loads(payload)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parsed, dict):
+                results.append(parsed)
+        return results
+
+    def _reusable_checks(self, evidence) -> tuple[dict, list[str]] | None:
+        """同一条记录、同一份引文证据下，字段值没变的结论可以直接沿用。"""
+        base = evidence.base_fingerprint()
+        for previous in self._recent_results():
+            if previous.get("review_version") != "song-timeline-evidence-v5":
+                continue
+            if previous.get("base_fingerprint") != base:
+                continue
+            if previous.get("timeline_event_id") != evidence.timepoint_id:
+                continue
+            if previous.get("citation_row_id") != evidence.citation_row_id:
+                continue
+            previous_checks = previous.get("checks") or {}
+            previous_fields = previous.get("reviewed_fields") or {}
+            reused, pending = {}, []
+            for key, value in evidence.fields.items():
+                if key in previous_checks and previous_fields.get(key) == value:
+                    reused[key] = previous_checks[key]
+                else:
+                    pending.append(key)
+            # 只有“部分字段变了”才复用；整体证据变了就不复用。
+            return (reused, pending) if reused and pending else None
+        return None
 
     @staticmethod
     def _key_from_env_file() -> str:
@@ -585,7 +662,8 @@ class EvidenceReviewService:
             raise EvidenceReviewError("引文核验服务暂不可用", code="service_unavailable", status=503, retryable=True)
         return key, base_url, model
 
-    def _call_model(self, evidence: Evidence, key: str, base_url: str, model: str) -> dict:
+    def _call_model(self, evidence: Evidence, key: str, base_url: str, model: str, check_fields=None) -> dict:
+        wanted_fields = list(check_fields) if check_fields else (list(evidence.fields) if hasattr(evidence, "fields") else None)
         messages = [
             {"role": "system", "content": TIMELINE_SYSTEM_PROMPT if hasattr(evidence, "fields") else SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps({
@@ -595,11 +673,11 @@ class EvidenceReviewService:
                     **({} if hasattr(evidence, "fields") else {"lifecycle_effect": evidence.lifecycle_effect}),
                     "citation": evidence.citation, "quotation": evidence.quotation,
                     "dictionary_original": evidence.dictionary_original,
-                    **({"fields": evidence.fields, "check_fields": list(evidence.fields), "checks_object_shape": {field: {"verdict": "supported|not_supported|contradicted|irrelevant", "concise_quotations": [], "reason": "", "suggestion": ""} for field in evidence.fields}} if hasattr(evidence, "fields") else {}),
+                    **({"fields": evidence.fields, "check_fields": wanted_fields, "checks_object_shape": {field: {"verdict": "supported|not_supported|contradicted|irrelevant", "concise_quotations": [], "reason": "", "suggestion": ""} for field in wanted_fields}} if hasattr(evidence, "fields") else {}),
             }, ensure_ascii=False)},
         ]
         opener = build_opener(_NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
-        check_fields = list(evidence.fields) if hasattr(evidence, "fields") else None
+        check_fields = wanted_fields
         # 字段越多输出越长：固定 4096 在 10 字段的关系事件上会被截断，导致整次核验 502。
         max_tokens = min(8192, max(1536, 900 + 520 * len(check_fields))) if check_fields else 1536
         last_error = None
@@ -647,7 +725,7 @@ class EvidenceReviewService:
                 try:
                     return validate_model_result(
                         result, evidence.quotation, evidence.dictionary_original,
-                        list(evidence.fields) if hasattr(evidence, "fields") else None
+                        check_fields
                     )
                 except EvidenceReviewError as exc:
                     last_error = exc
@@ -707,8 +785,10 @@ class EvidenceReviewService:
                 self._flights.pop(cache_key, None)
                 flight.set()
             raise EvidenceReviewError("引文核验服务正忙，请稍后重试", code="busy", status=429, retryable=True)
+        reuse = self._reusable_checks(evidence) if hasattr(evidence, "fields") else None
+        reused_checks, pending_fields = reuse if reuse else ({}, None)
         try:
-            result = self._call_model(evidence, key, base_url, model)
+            result = self._call_model(evidence, key, base_url, model, check_fields=pending_fields)
         except Exception:
             with self._lock:
                 self._flights.pop(cache_key, None)
@@ -716,6 +796,9 @@ class EvidenceReviewService:
             raise
         finally:
             self._llm_slots.release()
+        if reused_checks:
+            merged = {**reused_checks, **(result.get("checks") or {})}
+            result = {**result, "checks": merged, **summarize_field_checks(merged)}
         response = {
             **result,
             "marker": {
@@ -733,6 +816,8 @@ class EvidenceReviewService:
         if hasattr(evidence, "fields"):
             response.pop("timepoint_id", None)
             response.update(timeline_event_id=timepoint_id, reviewed_fields=evidence.fields,
+                base_fingerprint=evidence.base_fingerprint(),
+                reused_fields=sorted(reused_checks),
                 review_version="song-timeline-evidence-v5")
         self._store_persistent_result(cache_key, response)
         with self._lock:
@@ -757,6 +842,10 @@ review_status、记录 ID、追溯字段不是事实核验项目；不要输出 
 @dataclass(frozen=True)
 class TimelineEvidence(Evidence):
     fields: dict
+
+    def base_fingerprint(self):
+        """不含字段值的证据指纹：字段没变时它不变，可据此复用字段级结论。"""
+        return super().fingerprint()
 
     def fingerprint(self):
         payload = {"version": "song-timeline-evidence-v5", "base": super().fingerprint(),

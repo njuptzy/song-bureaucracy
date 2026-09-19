@@ -94,7 +94,34 @@ class EvidenceReviewTest(unittest.TestCase):
             self.assertEqual(reviewed['reviewed_fields']['staff_quota'],3)
             self.assertTrue(service.cached_review(7,3)['cached'])
             with sqlite3.connect(self.path) as conn:conn.execute("UPDATE TimelineEvents SET staff_quota=4 WHERE id=7")
-            self.assertIsNone(service.cached_review(7,3))
+            # 字段被改过：不再整套作废，而是沿用未改动字段的结论、只把改动字段标为待重核。
+            partial=service.cached_review(7,3)
+            self.assertTrue(partial and partial.get('partial'))
+            self.assertEqual(partial['field_errors'],{'staff_quota':'字段已更新，需重新核验'})
+            self.assertIn('staff_type',partial['reused_fields'])
+            self.assertNotIn('staff_quota',partial['checks'])
+
+    def test_timeline_reuses_unchanged_field_checks_after_edit(self):
+        service=self.timeline_service()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE TimelineEvents SET lane='staff',staff_type='clerk',staff_quota=3 WHERE id=7")
+        evidence=service._load(7,3)
+        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
+        first={'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
+        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=validate_model_result(first,evidence.quotation,check_fields=list(evidence.fields))):
+            service.review(7,3)
+        with sqlite3.connect(self.path) as conn:conn.execute("UPDATE TimelineEvents SET staff_quota=4 WHERE id=7")
+        edited=service._load(7,3)
+        second={'dictionary_quotations':[],'checks':{'staff_quota':assessment}}
+        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=validate_model_result(second,edited.quotation,check_fields=['staff_quota'])) as call:
+            reviewed=service.review(7,3)
+            self.assertEqual(call.call_args.kwargs.get('check_fields'),['staff_quota'])
+        # 未改动字段沿用旧结论，改动的字段用新结论，整体结论重算。
+        self.assertEqual(sorted(reviewed['checks']),sorted(edited.fields))
+        self.assertIn('staff_type',reviewed['reused_fields'])
+        self.assertEqual(reviewed['checks']['staff_type']['verdict'],'supported')
+        self.assertEqual(reviewed['checks']['staff_quota']['verdict'],'supported')
+        self.assertEqual(reviewed['verdict'],'supported')
 
     def test_timeline_includes_cited_entry_from_citation_text(self):
         with sqlite3.connect(self.dictionary_path) as dictionary:

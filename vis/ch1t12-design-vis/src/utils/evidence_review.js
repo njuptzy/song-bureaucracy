@@ -161,6 +161,8 @@ export function uniqueEvidenceCitations(citations = []) {
 export function evidenceReviewButtonLabel(state) {
   if (state?.status === "loading") return "核验中…";
   if (state?.status === "error") return "重试";
+  // 字段被改过后只沿用未改动字段的结论，改动字段仍需重核，按钮不能显示成“已核验”。
+  if (state?.partial) return "核验改动字段";
   if (state?.verdict) return "已核验";
   return "引文核验";
 }
