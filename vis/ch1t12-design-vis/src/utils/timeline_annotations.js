@@ -79,8 +79,8 @@ export function annotationLeaderPaths(marks,baseline,lane){
  *
  * 1. 终点标签一律排在基线（轴带虚线）上方 `clearance` 像素处，绝不与虚线相交；
  *    同一行两个标签横向冲突时，后一个再向上让一行。
- * 2. 同一个时间锚点只保留一个图标：优先保留事件记录，其次保留排在前面的记录。
- *    「事件 + 机构状态」因此不会叠成两个图标，其他重复记载也不会叠画。
+ * 2. 同一个时间锚点只保留一个图标，且保留的那一个表示**机构状态**（启用=起始、罢废=结束），
+ *    不表示事件类型：存续线上的圆点/竖线只跟机构状态相关。事件文字仍旧显示在标签里。
  */
 export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clearance = 20, gap = 6 } = {}) {
   const spans = [];
@@ -100,7 +100,8 @@ export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clea
     const anchor = `${mark.record?.date?.start ?? "undated"}@${Math.round((mark.x ?? 0) * 10) / 10}`;
     const kept = byAnchor.get(anchor);
     if (!kept) { byAnchor.set(anchor, mark); continue; }
-    if (isStatus(kept) && !isStatus(mark)) {
+    // 机构状态记录优先：它是存续线的端点；事件图标让位，只保留文字标签。
+    if (!isStatus(kept) && isStatus(mark)) {
       byAnchor.set(anchor, mark);
       hidden.add(kept.record?.key);
     } else {

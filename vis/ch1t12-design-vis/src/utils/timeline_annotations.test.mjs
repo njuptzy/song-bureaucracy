@@ -141,24 +141,24 @@ test('同一行两个终点标签横向冲突时向上让一行',()=>{
   assert.equal(marks[0].pinnedLabelY,baseline-20);
   assert.equal(marks[1].pinnedLabelY,baseline-34);
 });
-test('同日同源的机构状态记录不再叠画图标，事件图标保留',()=>{
+test('同一锚点只留一个图标，且保留的是机构状态图标',()=>{
   const baseline=35.52;
   const native={...endMark('V798',100,90,{keys:['T807']}),x:100};
   const status=endMark('V73231',100,90,{sourceKey:'E:T807:deactivate',keys:['T807']});
   native.record.date.start=status.record.date.start=994;
   const marks=layoutLifecycleEndLabels([native,status],baseline);
-  assert.equal(marks[0].hideGlyph,undefined);
-  assert.equal(marks[1].hideGlyph,true);
+  assert.equal(marks[0].hideGlyph,true,'事件图标让位');
+  assert.equal(marks[1].hideGlyph,undefined,'机构状态图标保留');
 });
 test('不同时间锚点的状态记录保留图标',()=>{
   const marks=layoutLifecycleEndLabels([endMark('V1',100,90,{year:983}),endMark('V2',300,90,{sourceKey:'E:T9:deactivate',keys:['T9'],year:994})],35.52);
   assert.equal(marks[1].hideGlyph,undefined);
 });
 
-test('同一时间锚点上的重复记录只保留一个图标',()=>{
+test('同一时间锚点上的两条普通记录只保留一个图标',()=>{
   const a=endMark('V1',100,60,{keys:['T1']});
-  const b={...endMark('V2',100,60,{sourceKey:'E:T2:deactivate',keys:['T2']}),pinnedEnd:true};
+  const b=endMark('V2',100,60,{keys:['T2']});
   const marks=layoutLifecycleEndLabels([a,b],35.52);
   assert.equal(marks.filter(m=>m.hideGlyph).length,1);
-  assert.equal(marks.find(m=>m.hideGlyph).record.key,'V2');
+  assert.equal(marks.find(m=>m.hideGlyph).record.key,'V2','保留排在前面的那条');
 });
