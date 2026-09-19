@@ -224,5 +224,4 @@
 /* 引文出处词条：接在主体词条原文之后，用虚线分隔并标出词条名与页码。 */
 .evidence-title{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:10px;border-top:1px dashed #91806988;}
 .evidence-title small{font-size:10px;color:#756156;font-weight:400;white-space:nowrap;}
-.endpoint-page-links.cited-page-links{margin-top:2px;}
 .endpoint-page-links small{margin-left:6px;padding:0 4px;border:.6px solid #91806955;font-size:10px;color:#756156;font-weight:400;}
