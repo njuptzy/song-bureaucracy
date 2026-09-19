@@ -546,6 +546,8 @@ function submitSelection() {
   const extraOperations=[];
   if (isTimelineSelection.value) {
     const values={...eventForm,staff_quota:eventForm.staff_quota===''?null:eventForm.staff_quota,event_time:normalizeEventTimeInput(eventForm.event_time,eventForm.time_type)};
+    // 存废影响不是合同事件字段（TimelineEvents 白名单里没有），只能写回来源时间点。
+    delete values.lifecycle_effect;
     const original=editableTarget.value?.values || {};
     const after=Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==original[key] && !(key==='event_time' && value!=null && original[key]!=null && String(value)===String(original[key]))));
     // 存废影响写在来源时间点上（合同事件本身没有这个字段）。
