@@ -243,7 +243,7 @@ class EvidenceReviewTest(unittest.TestCase):
             with self.assertRaises(EvidenceReviewError):
                 validate_model_result(value, "至南宋建炎元年五月，于秘书省复建史馆。")
 
-    def test_non_supported_and_contradicted_require_related_excerpt(self):
+    def test_contradicted_requires_excerpt_but_not_supported_may_omit_it(self):
         for verdict in ("not_supported", "contradicted"):
             result = validate_model_result({
                 "verdict": verdict,
@@ -258,15 +258,22 @@ class EvidenceReviewTest(unittest.TestCase):
                 },
             }, "原文只记秘书省，未记复建史馆。")
             self.assertEqual(result["concise_quotations"], ["只记秘书省"])
-            with self.assertRaises(EvidenceReviewError):
-                validate_model_result({
-                    "verdict": verdict,
-                    "concise_quotations": [],
-                    "dictionary_quotations": [],
-                    "reason": "缺少判断片段。", "suggestion": "复核。", "checks": {},
-                }, "原文只记秘书省，未记复建史馆。")
+            insufficient = {"verdict": "not_supported", "concise_quotations": [], "reason": "依据不足。", "suggestion": "人工复核。"}
+            empty = {
+                "verdict": verdict,
+                "concise_quotations": [],
+                "dictionary_quotations": [],
+                "reason": "缺少判断片段。", "suggestion": "复核。",
+                "checks": {"event_type": dict(insufficient), "time_type": dict(insufficient), "lifecycle_effect": dict(insufficient)},
+            }
+            if verdict == "contradicted":
+                with self.assertRaises(EvidenceReviewError):
+                    validate_model_result(empty, "原文只记秘书省，未记复建史馆。")
+            else:
+                # 证据不足可以没有可引文字，不必硬凑片段。
+                self.assertEqual(validate_model_result(empty, "原文只记秘书省，未记复建史馆。")["concise_quotations"], [])
 
-    def test_irrelevant_is_the_only_verdict_without_excerpt(self):
+    def test_irrelevant_and_not_supported_may_omit_excerpt(self):
         result = validate_model_result({
             "verdict": "irrelevant", "concise_quotations": [], "dictionary_quotations": [], "reason": "原文与目标事件无关。", "suggestion": "人工复核。", "checks": {
                 "event_type": {"verdict": "irrelevant", "concise_quotations": [], "reason": "无事件内容。", "suggestion": "人工复核。"},

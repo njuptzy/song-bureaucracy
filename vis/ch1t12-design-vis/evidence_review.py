@@ -97,7 +97,7 @@ event 是待审核命题；event_type 是事件语义分类；time_type 是时�
 dictionary_original 是当前实体的完整辞典词条原文，仅用于在界面中定位与 quotation 或 event 语义对应的原文段落，不得用来补足或改变基于 quotation 得出的核验结论。
 event_type 允许值为 establish、restore、abolish、rename、reorganize、merge、split、incorporate、duty_transfer、affiliation_change、staffing_change、record。time_type 允许值为 exact（明确时间点）、range（明确起止的连续区间）、bounded（边界模糊或开放的时间范围）、undated（没有年代）、unresolved（有纪年文字但尚未解析）、pre_song（宋前）。lifecycle_effect 允许值为 activate（当前实体新设、恢复或重新生效）、preserve（证明当前实体仍存续且不改变存废）、deactivate（当前实体自身终止）、ignore（拟议未行或不应改变存废）。必须围绕当前 entity 判断存废主体，不能把下属对象的设置或撤销误判成当前实体的存废。
 verdict 只能是：supported（仅凭 quotation 可无歧义推出事件核心事实）、not_supported（quotation 与命题相关，但只能部分支持、表述含糊、缺少核心要素或存在时间错位）、contradicted（quotation 对同一实体、关系及相关时间作出直接不相容陈述）、irrelevant（quotation 完全没有可用于判断该命题的相关内容）。不得用外部知识、其他引文或 citation 元数据补足证据。只有确实找不到任何相关内容时才能使用 irrelevant，不能把证据不足误判为 irrelevant。
-supported、not_supported、contradicted 均须返回 1 至 3 个最短、与判断直接相关的原文片段；即使某项判断错误或证据不足，只要 quotation 中存在任何相关文字，也必须划出；只有完全无关时才返回 []。片段必须逐字复制 quotation 中的连续子串，按原文顺序排列，不得改写、纠错、补字或插入省略号。supported 片段标出支持依据，not_supported 片段标出相关但不足之处，contradicted 片段标出直接冲突依据。
+supported、contradicted 均须返回 1 至 3 个最短、与判断直接相关的原文片段；not_supported 只要 quotation 中存在任何相关文字也必须划出，确实没有可引文字时返回 []；irrelevant 必须返回 []。片段必须逐字复制 quotation 中的连续子串，按原文顺序排列，不得改写、纠错、补字或插入省略号。supported 片段标出支持依据，not_supported 片段标出相关但不足之处，contradicted 片段标出直接冲突依据。
 dictionary_quotations 单独返回 0 至 3 个 dictionary_original 中与 quotation 或 event 语义对应的最短连续片段。这里按含义对应，不要求与 quotation 使用完全相同的措辞；但返回值必须逐字复制 dictionary_original 中真实存在的连续子串，不得改写。词条原文没有对应内容时返回 []。
 reason 只简洁说明文本与命题的支持、缺失或冲突关系。suggestion 必须给出对该项结构化判断的修改建议；判断正确时写“无需修改”或同义短语，判断不正确时明确建议采用的字段值或说明需人工复核。
 顶层 verdict、concise_quotations、dictionary_quotations、reason、suggestion 只审核 event 命题并定位对应词条原文；checks.event_type、checks.time_type、checks.lifecycle_effect 分别审核三个结构化字段，每个检查对象都必须包含 verdict、concise_quotations、reason、suggestion 四个字段。只返回符合此结构的一个 JSON 对象，不输出 Markdown、前言或额外字段。"""
@@ -328,8 +328,12 @@ def _validate_assessment(value: object, quotation: str, *, label: str, context: 
         raise EvidenceReviewError(f"{label}：suggestion 缺失或超过 240 字", code="invalid_model_output", status=502, retryable=True)
     if not isinstance(spans, list) or any(not isinstance(span, str) for span in spans):
         raise EvidenceReviewError(f"{label}：concise_quotations 必须是字符串数组", code="invalid_model_output", status=502, retryable=True)
-    if verdict != "irrelevant" and not 1 <= len(spans) <= 3:
+    # not_supported（证据不足）常常确实没有可引的相关文字，允许返回空数组；
+    # supported / contradicted 必须给出逐字依据。
+    if verdict in {"supported", "contradicted"} and not 1 <= len(spans) <= 3:
         raise EvidenceReviewError(f"{label}：verdict={verdict} 需要 1–3 条逐字片段", code="invalid_model_output", status=502, retryable=True)
+    if len(spans) > 3:
+        raise EvidenceReviewError(f"{label}：逐字片段最多 3 条", code="invalid_model_output", status=502, retryable=True)
     if verdict == "irrelevant" and spans != []:
         raise EvidenceReviewError(f"{label}：irrelevant 必须返回空数组", code="invalid_model_output", status=502, retryable=True)
     if len(set(spans)) != len(spans) or sum(map(len, spans)) > 600:
@@ -739,7 +743,7 @@ class EvidenceReviewService:
                         "checks 必须是字段名到核验对象的映射，不得是数组。"
                         "若上次输出因过长被截断，请压缩每项 reason 与 suggestion（各不超过120字），并保证 JSON 完整闭合。"
                         "两者都不得改写、补字或插入省略号。dictionary_quotations 按语义定位，"
-                        "没有对应内容时可使用空数组。"
+                        "没有对应内容时可使用空数组；not_supported 确实没有可引文字时也允许为空数组。"
                     )},
                 ])
         raise last_error or EvidenceReviewError(
@@ -836,7 +840,7 @@ relation_type 为上下级机构、编制隶属、前后演变、统称与实例
 staff_type 只有 assignment（差遣官）、functional（职事官）、rank（阶官）、clerk（吏）、unknown 或 null；兼任不是人员种类，不能据官名臆测。staff_quota 为非负整数或 null，未载不等于零。
 review_status、记录 ID、追溯字段不是事实核验项目；不要输出 lifecycle_effect、attr_grade、lower_year 等旧字段；不要自动修改数据库或确认专家状态。
 不输出顶层 verdict、reason、suggestion 或 concise_quotations；整体结论由程序依据字段核验结果汇总。各字段独立判断：“子司有”可以支持上下级关系，但具体名称映射需另行核实。证据不足建议待补证，不得因此建议清空其他已有依据的字段。checks 必须为以字段名为键的 JSON 对象，绝对不能是数组，格式严格参照 checks_object_shape。checks 必须且仅含 check_fields 中每一项。每项包含 verdict、concise_quotations、reason、suggestion。verdict 只能 supported、not_supported、contradicted、irrelevant。证据不足用 not_supported，完全无关才用 irrelevant。只有支持时显示通过；不能把未核验字段视为通过。
-非 irrelevant 判断必须有 1 至 3 个 quotation 或 dictionary_original 中逐字连续片段，irrelevant 必须为空数组。优先使用 quotation，只有需要补证时才使用相关词条片段。reason 必须说明是直接引文支持、结合哪个词条的上下文支持，还是证据不足。reason 和 suggestion 各不超过240字，准确指出当前值问题和建议值；正确写无需修改。空值必须核对史料是否确实未载，不能因为 null 或 unknown 在数据格式中合法就判通过。同一对象、同一事实的原文或可承接上下文明载值，而当前字段为空/unknown，属于漏填：判 contradicted，给出明确建议值及逐字依据。例如“知院官二人”支持对应官职员额2，不能说“null作为未知值可接受”。只有无法落实对象或时间适用性时才判 not_supported，并说明具体不确定性。明确“差遣官名”而 staff_type=unknown，应判 contradicted 并建议 assignment，不得一边说证据不足一边说与证据不符。不同字段独立判断，不因一项漏填否定其他有据字段。
+supported 与 contradicted 必须有 1 至 3 个 quotation 或 dictionary_original 中逐字连续片段；not_supported 有相关文字时也要划出，确实没有可引文字时返回空数组即可（不要硬凑）；irrelevant 必须为空数组。优先使用 quotation，只有需要补证时才使用相关词条片段。reason 必须说明是直接引文支持、结合哪个词条的上下文支持，还是证据不足。reason 和 suggestion 各不超过240字，准确指出当前值问题和建议值；正确写无需修改。空值必须核对史料是否确实未载，不能因为 null 或 unknown 在数据格式中合法就判通过。同一对象、同一事实的原文或可承接上下文明载值，而当前字段为空/unknown，属于漏填：判 contradicted，给出明确建议值及逐字依据。例如“知院官二人”支持对应官职员额2，不能说“null作为未知值可接受”。只有无法落实对象或时间适用性时才判 not_supported，并说明具体不确定性。明确“差遣官名”而 staff_type=unknown，应判 contradicted 并建议 assignment，不得一边说证据不足一边说与证据不符。不同字段独立判断，不因一项漏填否定其他有据字段。
 顶层必须且仅含 checks、dictionary_quotations；dictionary_quotations 为0至3个 dictionary_original 中逐字片段。只返回JSON，不含额外字段。"""
 
 @dataclass(frozen=True)
