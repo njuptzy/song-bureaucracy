@@ -581,13 +581,16 @@ class EvidenceReviewService:
             }, ensure_ascii=False)},
         ]
         opener = build_opener(_NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
+        check_fields = list(evidence.fields) if hasattr(evidence, "fields") else None
+        # 字段越多输出越长：固定 4096 在 10 字段的关系事件上会被截断，导致整次核验 502。
+        max_tokens = min(8192, max(1536, 900 + 520 * len(check_fields))) if check_fields else 1536
         last_error = None
         for attempt in range(2):
             payload = {
                 "model": model,
                 "messages": messages,
                 "temperature": 0,
-                "max_tokens": 4096 if hasattr(evidence, "fields") else 1536,
+                "max_tokens": max_tokens,
                 # DeepSeek 官方 Chat Completions 支持 JSON Object；字段集合与逐字
                 # 子串约束仍由本服务在返回前严格验证。
                 "response_format": {"type": "json_object"},
@@ -611,10 +614,15 @@ class EvidenceReviewService:
                 result = json.loads(content)
             except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
                 last_error = EvidenceReviewError(
-                    "模型没有返回有效核验结果",
+                    "模型返回的 JSON 无法解析（输出可能被截断）",
                     code="invalid_model_output",
                     status=502,
                     retryable=True,
+                )
+                print(
+                    f"[evidence] 模型输出无法解析：字段 {len(check_fields) if check_fields else 0} 个，"
+                    f"响应 {len(raw)} 字节，max_tokens={max_tokens}",
+                    file=sys.stderr,
                 )
                 content = content if isinstance(content, str) else "{}"
             else:
@@ -633,6 +641,7 @@ class EvidenceReviewService:
                         ("concise_quotations 可从 quotation 或 dictionary_original 逐字复制连续子串，" if hasattr(evidence, "fields") else "concise_quotations 必须从 quotation 逐字复制连续子串，") +
                         "所有 dictionary_quotations 项必须从 dictionary_original 逐字复制连续子串；"
                         "checks 必须是字段名到核验对象的映射，不得是数组。"
+                        "若上次输出因过长被截断，请压缩每项 reason 与 suggestion（各不超过120字），并保证 JSON 完整闭合。"
                         "两者都不得改写、补字或插入省略号。dictionary_quotations 按语义定位，"
                         "没有对应内容时可使用空数组。"
                     )},
