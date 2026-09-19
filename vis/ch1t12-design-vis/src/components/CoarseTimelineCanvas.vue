@@ -311,9 +311,19 @@ function layoutRow(row,lane){
     const isStart=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
     const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
     if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
-      labelX:lane==='staff'?mark.labelX:mark.x+8,
-      labelY:lane==='staff'?mark.labelY:baseline-6};
+      labelX:lane==='staff'?mark.labelX:mark.x+14,
+      labelY:lane==='staff'?mark.labelY:baseline+2};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
+  });
+  // 存续终点标签画在轴带上：贴着基线下方排，虚线不会穿过文字；
+  // 同一行两个终点挨得太近时，后一个抬到基线上方一行，避免互相重叠。
+  const endLabelSpans=[];
+  marks=marks.map(mark=>{
+    if(!mark.pinnedEnd)return mark;
+    const left=mark.labelX,right=mark.labelX+mark.width;
+    const clash=endLabelSpans.some(([a,b])=>!(left>b+6||right<a-6));
+    endLabelSpans.push([left,right]);
+    return {...mark,pinnedLabelY:clash?baseline-20:baseline+2};
   });
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
   marks=marks.map((mark,i)=>({...mark,leaderPath:leaderPaths[i]}));
