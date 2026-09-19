@@ -8,6 +8,7 @@ const state = {
   currentEntityModalId: null,
   currentEntityModalData: null,
   visibleRelationTypes: new Set(["上下级机构", "编制隶属", "前后演变", "统称与实例"]),
+  reviewedTimepointIds: new Set(),
   reviewedRelationshipIds: new Set(),
   filterText: "",
   onlyIssues: false,
@@ -284,6 +285,31 @@ function relationText(rel) {
     ${extra.length ? `<span class="rel-extra">（${extra.join("，")}）</span>` : ""}`;
 }
 
+function reviewedTimepointsStorageKey() {
+  return `song-bureaucracy:reviewed-timepoints:${state.meta?.entry_db || "default"}`;
+}
+
+function loadReviewedTimepoints() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(reviewedTimepointsStorageKey()) || "[]");
+    state.reviewedTimepointIds = new Set(Array.isArray(ids) ? ids.map(String) : []);
+  } catch {
+    state.reviewedTimepointIds = new Set();
+  }
+}
+
+function saveReviewedTimepoints() {
+  const value = JSON.stringify(
+    [...state.reviewedTimepointIds].sort((a, b) => Number(a) - Number(b))
+  );
+  try {
+    localStorage.setItem(reviewedTimepointsStorageKey(), value);
+  } catch {
+    // 内嵌模式下部分浏览器会限制第三方 localStorage。
+    // 此时仍保留当前页面内的确认状态，不让存储异常阻断复选框交互。
+  }
+}
+
 function reviewedRelationshipsStorageKey() {
   return `song-bureaucracy:reviewed-relationships:${state.meta?.entry_db || "default"}`;
 }
@@ -307,6 +333,18 @@ function saveReviewedRelationships() {
     // 内嵌模式下部分浏览器会限制第三方 localStorage。
     // 此时仍保留当前页面内的确认状态，不让存储异常阻断复选框交互。
   }
+}
+
+function uniqueModalTimepoints() {
+  const seen = new Set();
+  const timepoints = [];
+  for (const tp of state.currentEntityModalData?.timepoints || []) {
+    const key = tp.id == null ? `missing:${timepoints.length}` : `id:${tp.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    timepoints.push(tp);
+  }
+  return timepoints;
 }
 
 function uniqueModalRelationships() {
@@ -334,6 +372,7 @@ function modalRelationTypes() {
 function renderModalToolbar() {
   const toolbar = $("modalToolbar");
   if (!toolbar) return;
+  const timepoints = uniqueModalTimepoints();
   const relationships = uniqueModalRelationships();
   const types = modalRelationTypes();
   const counts = new Map();
@@ -341,7 +380,10 @@ function renderModalToolbar() {
     const type = rel.relation_type || "关系";
     counts.set(type, (counts.get(type) || 0) + 1);
   });
-  const reviewed = relationships.filter(
+  const reviewedTimepoints = timepoints.filter(
+    (tp) => tp.id != null && state.reviewedTimepointIds.has(String(tp.id))
+  ).length;
+  const reviewedRelationships = relationships.filter(
     (rel) => rel.id != null && state.reviewedRelationshipIds.has(String(rel.id))
   ).length;
 
@@ -360,7 +402,11 @@ function renderModalToolbar() {
         )
         .join("")}
     </div>
-    <div class="review-progress">已确认 <b>${reviewed}</b> / ${relationships.length}</div>`;
+    <div class="review-progress">
+      <span>时间点已确认 <b>${reviewedTimepoints}</b> / ${timepoints.length}</span>
+      <span class="review-progress-sep">·</span>
+      <span>关系已确认 <b>${reviewedRelationships}</b> / ${relationships.length}</span>
+    </div>`;
 
   toolbar.querySelectorAll("input[data-relation-type]").forEach((input) => {
     input.addEventListener("change", () => {
@@ -368,6 +414,24 @@ function renderModalToolbar() {
       if (input.checked) state.visibleRelationTypes.add(type);
       else state.visibleRelationTypes.delete(type);
       renderModalTimeline();
+    });
+  });
+}
+
+function bindTimepointReviewEvents() {
+  $("modalTimeline").querySelectorAll("input[data-review-tp-id]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const tpId = input.dataset.reviewTpId;
+      if (input.checked) state.reviewedTimepointIds.add(tpId);
+      else state.reviewedTimepointIds.delete(tpId);
+      saveReviewedTimepoints();
+      $("modalTimeline").querySelectorAll(".timepoint[data-tp-id]").forEach((row) => {
+        if (row.dataset.tpId !== tpId) return;
+        row.classList.toggle("timepoint-reviewed", input.checked);
+        const checkbox = row.querySelector("input[data-review-tp-id]");
+        if (checkbox) checkbox.checked = input.checked;
+      });
+      renderModalToolbar();
     });
   });
 }
@@ -401,11 +465,13 @@ function renderModalTimeline() {
       .map((tp) =>
         renderTimepoint(tp, null, {
           relationFilter: state.visibleRelationTypes,
+          reviewableTimepoint: true,
           reviewableRelations: true,
         })
       )
       .join("");
   bindCitationEvents($("modalTimeline"), $("modalEntries"));
+  bindTimepointReviewEvents();
   bindRelationshipReviewEvents();
   renderModalToolbar();
 }
@@ -419,8 +485,12 @@ function renderTimepoint(tp, currentEntryId, options = {}) {
   const relationships = (tp.relationships || []).filter(
     (rel) => !options.relationFilter || options.relationFilter.has(rel.relation_type || "关系")
   );
+  const reviewedTimepoint =
+    options.reviewableTimepoint && tp.id != null && state.reviewedTimepointIds.has(String(tp.id));
   return `
-    <div class="timepoint ${tp.is_placeholder ? "tp-placeholder" : ""} ${noCite ? "tp-warn" : ""}">
+    <div class="timepoint ${tp.is_placeholder ? "tp-placeholder" : ""} ${noCite ? "tp-warn" : ""} ${
+      reviewedTimepoint ? "timepoint-reviewed" : ""
+    }" ${options.reviewableTimepoint && tp.id != null ? `data-tp-id="${escapeHtml(tp.id)}"` : ""}>
       <div class="tp-head">
         <span class="tp-time">${escapeHtml(tp.time || "—")}${
           tp.normalized_year_label
@@ -431,6 +501,13 @@ function renderTimepoint(tp, currentEntryId, options = {}) {
         <span class="tp-id">#${tp.id}</span>
         ${tp.is_placeholder ? `<span class="tag tag-red">占位残留</span>` : ""}
         ${noCite ? `<span class="tag tag-orange">无引用</span>` : ""}
+        ${
+          options.reviewableTimepoint && tp.id != null
+            ? `<label class="timepoint-review" title="勾选表示这个时间点已经人工核对确认"><input type="checkbox" data-review-tp-id="${escapeHtml(
+                tp.id
+              )}" ${reviewedTimepoint ? "checked" : ""}> 已确认</label>`
+            : ""
+        }
       </div>
       ${attrs.length ? `<div class="tp-attrs">${attrs.join(" ｜ ")}</div>` : ""}
       ${renderBuildRecords(tp.build_records)}
@@ -617,6 +694,7 @@ async function init() {
     fetchJson("/api/entries"),
     fetchJson("/api/entities"),
   ]);
+  loadReviewedTimepoints();
   loadReviewedRelationships();
   renderMeta();
   renderEntryList();

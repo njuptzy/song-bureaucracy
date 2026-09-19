@@ -310,6 +310,32 @@ mark.hl.active { background: var(--hl-active); outline: 2px solid var(--accent);
 .tp-event { font-weight: 600; }
 .tp-id { color: var(--ink-soft); font-size: 11px; font-family: var(--mono); }
 .tp-attrs { font-size: 13px; color: var(--ink-soft); margin: 2px 0; }
+.timepoint-review {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid #b9c9bc;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.timepoint-review input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.timepoint-reviewed .timepoint-review {
+  border-color: #7fa087;
+  background: #e5f1e7;
+  color: #45644d;
+}
 
 .tag {
   font-size: 11px;
@@ -492,9 +518,14 @@ mark.hl.active { background: var(--hl-active); outline: 2px solid var(--accent);
 }
 .review-progress {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
   color: var(--ink-soft);
 }
 .review-progress b { color: #4f7b5a; }
+.review-progress-sep { color: #b2aa9c; }
 .modal-body {
   flex: 1;
   min-height: 0;
