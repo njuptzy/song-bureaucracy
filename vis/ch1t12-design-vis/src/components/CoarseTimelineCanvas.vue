@@ -367,7 +367,7 @@ const citations=computed(()=>{
  return uniqueEvidenceCitations([...citationRows.value.filter(c=>ids.has(Number(c.id))),...direct]);
 });
 const reviewFields=computed(()=>reviewFieldNames(selected.value?.contract || null));
-// 存废影响写在来源时间点上（合同事件没有这个字段），在时间线详情里直接可改。
+// 机构状态写在来源时间点上（合同事件没有这个字段），在时间线详情里直接可改；存续起止只看它。
 const lifecyclePoint=computed(()=>{
  const {id,count}=backingTimepointId(selected.value?.contract?.source_record_ids);
  if(!id)return {id:null,count,value:null};

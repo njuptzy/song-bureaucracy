@@ -33,6 +33,6 @@ button:disabled{cursor:default;opacity:.7;}
 .field-edited{margin-left:6px;padding:0 4px;border:.6px solid #2f6070aa;font-size:10px;color:#2f6070;}
 .citation-id{color:#756156;font-size:11px;}
 
-/* 存废影响：写在来源时间点上，单独一行便于在时间线详情里直接改 */
+/* 机构状态：写在来源时间点上，单独一行便于在时间线详情里直接改 */
 .lifecycle-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-top:1px solid #91806955;font-size:12px;color:#563905;}
 .lifecycle-row small{margin-left:6px;font-size:10px;color:#756156;}

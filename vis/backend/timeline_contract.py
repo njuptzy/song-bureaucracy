@@ -144,17 +144,16 @@ def migrate(connection):
         # Entity-level affiliation_change has no identified relationship: leave pending.
         add(f'T{i}',p['entity_id'],lane,typ,times[i],[('Timepoints',i)],p.get('event') or '',p.get('time') or '',
             ('同时间同类型同引文同时挂在下级实体，事件作用对象待核；不作为上级自身存废' if i in contextual else '沿用已有结构化类型，待核；不根据事件文字补分类'),personnel=staff_type(p.get('attr_officer_type')) if office else None)
-    # A compound fact may transfer duties AND end the institution. Preserve
-    # both effects as independent, editable events using the existing attribute.
-    # record remains unclassified; rename never ends the same object.
+    # 机构状态是独立字段：任何事件类型只要显式设为启用/罢废，都单独存一条状态记录，
+    # 存续线的起止只看它，不看事件类型（分拆、一般记载、改名同样能带来起止）。
     for i,p in points.items():
-        if i in contextual or p.get('event_type') not in {'merge','split','incorporate','reorganize','duty_transfer','duty_change'}: continue
+        if i in contextual: continue
         effect = p.get('lifecycle_effect')
         if effect not in {'activate','deactivate'}: continue
         add(f'E:T{i}:{effect}',p['entity_id'],'staff' if entities[p['entity_id']]['type']=='官职' else 'evolution',
             'establish' if effect=='activate' else 'abolish',times[i],[('Timepoints',i)],
             p.get('event') or '',p.get('time') or '',
-            '复合事件的已有生命周期属性：'+effect+'；独立保存起止作用，待核')
+            '机构状态的独立记录：'+effect+'；与事件类型分开保存，存续起止只由它决定')
     for r in relations:
         a,b = points.get(r['subject_id']),points.get(r['object_id'])
         if not a or not b: continue

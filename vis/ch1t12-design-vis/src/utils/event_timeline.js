@@ -18,7 +18,7 @@ export function timelineEditedFields(event) {
   return overrides && typeof overrides === "object" && !Array.isArray(overrides) ? Object.keys(overrides) : [];
 }
 
-/** 事件背后的来源时间点：只有一个时可以直接把存废影响写回它。 */
+/** 事件背后的来源时间点：只有一个时可以直接把机构状态写回它。 */
 export function backingTimepointId(sourceRecordIds) {
   const ids = (sourceRecordIds || [])
     .filter((item) => item?.table === "Timepoints" && item.id != null)
@@ -26,10 +26,29 @@ export function backingTimepointId(sourceRecordIds) {
   return { id: ids.length === 1 ? ids[0] : null, count: ids.length };
 }
 
+/**
+ * 存续起止只由机构状态字段决定，事件类型只说明发生了什么：
+ * activate（启用）= 开始，deactivate（罢废）= 结束，preserve/ignore 不产生边界。
+ * 因此「始置但机构状态=普通记载」不再是开始，「一般记载但机构状态=罢废」也是结束。
+ */
+export function statusRole(effect) {
+  return effect==='activate'?'start':effect==='deactivate'?'end':null;
+}
+/** 关系事件自身的起止属于关系语义（隶属开始/结束），不写成机构状态。 */
+export function relationBoundaryRole(event) {
+  if(!event?.relation_type)return null;
+  return event.event_type==='affiliation_start'?'start':event.event_type==='affiliation_end'?'end':null;
+}
 export function boundaryRole(event) {
-  const type=event.event_type;
-  if(event.relation_type)return type==='affiliation_start'?'start':type==='affiliation_end'?'end':null;
-  return ['establish','restore'].includes(type)?'start':type==='abolish'?'end':null;
+  if(event?.relation_type)return relationBoundaryRole(event);
+  return statusRole(event?.lifecycle_effect);
+}
+/** 记录级存续角色：记录携带的机构状态优先，关系记录退回关系自身的起止语义。 */
+export function recordBoundaryRole(record) {
+  if(!record)return null;
+  const status=record.raw?.lifecycle_effect;
+  if(status!=null)return statusRole(status) ?? relationBoundaryRole(record.contract);
+  return boundaryRole(record.contract);
 }
 export function eventScope(event) {
   return event.relation_type ? `${event.lane}:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}` : `${event.lane}:entity:${event.entity_id}`;
@@ -37,8 +56,9 @@ export function eventScope(event) {
 export function pairEventIntervals(records) {
   const scopes=new Map(), intervals=[];
   for(const r of records) {
-    if(!boundaryRole(r.contract))continue;
-    const key=eventScope(r.contract);
+    if(!recordBoundaryRole(r))continue;
+    // 改名继承来的记录算在当前对象的这条线上，起止才对得起来（scopeKey 由模型给出）。
+    const key=r.scopeKey || eventScope(r.contract);
     if(!scopes.has(key))scopes.set(key,[]);
     scopes.get(key).push(r);
   }
@@ -47,20 +67,26 @@ export function pairEventIntervals(records) {
     if(rows.some(r=>r.contract.time_type!=='exact'||r.date.start==null)){for(const r of rows)r.intervalReason='存在未定或时间段形式的起止事件，无法确定配对';continue;}
     const unique=[];
     for(const r of rows){
-      const same=unique.find(other=>other.date.start===r.date.start && boundaryRole(other.contract)===boundaryRole(r.contract) && r.contract.relation_type && other.evidenceKeys.some(key=>key.startsWith('T') && r.evidenceKeys.includes(key)));
+      // 同一来源时间点的「事件」与「机构状态」记录是同一个起止，合并成一条。
+      const same=unique.find(other=>other.date.start===r.date.start && recordBoundaryRole(other)===recordBoundaryRole(r) && other.evidenceKeys.some(key=>key.startsWith('T') && r.evidenceKeys.includes(key)));
       if(same){same.evidenceKeys=[...new Set([...same.evidenceKeys,...r.evidenceKeys])];continue;}
       unique.push({...r,evidenceKeys:[...r.evidenceKeys]});
     }
-    const ordered=[...unique].sort((a,b)=>a.date.start-b.date.start||a.id-b.id);
-    let opening=null,ambiguous=false;
+    const ordered=[...unique].sort((a,b)=>a.date.start-b.date.start
+      // 同日一结束一开始（改名交接、复置）按先结束后开始处理，段与段首尾相接。
+      || (recordBoundaryRole(a)==='end'?0:1)-(recordBoundaryRole(b)==='end'?0:1)
+      || a.id-b.id);
+    let opening=null;
     for(let i=0;i<ordered.length;i++) {
-      const r=ordered[i], role=boundaryRole(r.contract);
-      if(ordered.some(other=>other!==r&&other.date.start===r.date.start)) {opening=null;ambiguous=true;continue;}
+      const r=ordered[i], role=recordBoundaryRole(r);
+      // 同日同类边界（重复记载、多条子司事件）取最后一条为准；同日「结束→开始」
+      // 由排序保证先结束后开始，等于交接点，两段首尾相接。
       if(role==='start') {
-        if(opening) {opening.intervalReason='后续再次开始，先前存续终点不足；不跨越该边界';opening=r;ambiguous=false;} else if(!ambiguous)opening=r;
+        if(opening) opening.intervalReason='后续再次开始，先前存续终点不足；不跨越该边界';
+        opening=r;
       } else {
-        if(opening && !ambiguous && r.date.start>opening.date.start)intervals.push({key:`${opening.key}:${r.key}`,start:opening.date.start,end:r.date.start,recordKey:opening.key,endRecordKey:r.key,start_event_id:opening.id,end_event_id:r.id,startKind:'start',endKind:'end',evidenceKeys:[...new Set([...opening.evidenceKeys,...r.evidenceKeys])],basis:'同一对象或关系的独立开始、结束事件配对',review:opening.review==='confirmed'&&r.review==='confirmed'?'confirmed':'pending'});
-        opening=null;ambiguous=false;
+        if(opening && r.date.start>opening.date.start)intervals.push({key:`${opening.key}:${r.key}`,start:opening.date.start,end:r.date.start,recordKey:opening.key,endRecordKey:r.key,start_event_id:opening.id,end_event_id:r.id,startKind:'start',endKind:'end',evidenceKeys:[...new Set([...opening.evidenceKeys,...r.evidenceKeys])],basis:'同一对象或关系的独立开始、结束事件配对',review:opening.review==='confirmed'&&r.review==='confirmed'?'confirmed':'pending'});
+        opening=null;
       }
     }
   }
@@ -129,14 +155,23 @@ export function buildEventTimeline(data, focusId, index) {
     const auxiliary=event.relation_type==='统称与实例'||(date.end!=null&&date.end<960);
     const entity=index.entities.get(String(event.entity_id));
     const rowKey=isRelation?`relation:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}`:`entity:${event.entity_id}`;
+    // 机构状态独立于事件类型：优先取状态派生记录本身，其次取来源时间点的 lifecycle_effect。
+    const statusEvent=/^E:T\d+:(activate|deactivate)$/.test(String(event.source_key||''));
+    const status=isRelation
+      ? (relationBoundaryRole(event)==='start'?'activate':relationBoundaryRole(event)==='end'?'deactivate':'preserve')
+      : statusEvent
+        ? (event.event_type==='abolish'?'deactivate':'activate')
+        : (['activate','preserve','deactivate','ignore'].includes(sourceRaw?.lifecycle_effect)?sourceRaw.lifecycle_effect:'preserve');
     records.push({key:`V${event.id}`,id:event.id,kind:isRelation?'relation':'timepoint',contract:event,entityId:focus.id,
       counterpartId:counterpart?.id,source,target,sourcePoint:index.points.get(String(sourceRaw?.subject_id)),targetPoint:index.points.get(String(sourceRaw?.object_id)),
-      sourceId:relationRef?.id || pointRef?.id,evidenceKeys,raw:{...sourceRaw,event_type:event.event_type,lifecycle_effect:boundaryRole(event)==='start'?'activate':boundaryRole(event)==='end'?'deactivate':'preserve',relation_type:event.relation_type},
+      sourceId:relationRef?.id || pointRef?.id,evidenceKeys,raw:{...sourceRaw,event_type:event.event_type,lifecycle_effect:status,relation_type:event.relation_type},
       lane:auxiliary?null:event.lane,auxiliary,editedFields,edited:editedFields.length>0,reason:Object.keys(typeof event.field_overrides==='string'?JSON.parse(event.field_overrides || '{}'):event.field_overrides || {}).length ? `使用人工修订后的事件字段；当前类型：${CONTRACT_EVENT_LABELS[event.event_type] || '待归类'}` : event.mapping_reason || '使用已保存事件字段',date,review:event.review_status,rowKey,rowLabel:counterpart?.title || entity?.title || '对象未载',
       label:CONTRACT_EVENT_LABELS[event.event_type] || '待归类',description:event.description || '',
       quota:event.staff_quota,quotaText:event.staff_quota==null?'员额未载':`${event.staff_quota}人`,
       personnel:event.staff_type==='unknown'?null:event.staff_type,personnelText:{assignment:'差遣官',functional:'职事官',rank:'阶官',clerk:'吏',unknown:'性质未明'}[event.staff_type] || '',
       disputed:evidenceKeys.some(key=>(data.citations?.[key]||[]).some(c=>!!c.conflict_flag)),
+      // 继承来的演变记录属于当前对象这条线，起止要跨改名点配对；其余泳道仍按真实对象归属。
+      ...(inherited&&!isRelation&&event.lane==='evolution'?{scopeKey:`evolution:entity:${focus.id}`}:{}),
       ...(inherited?{inheritedFrom:inherited,ownerEntityId:inherited.id}:{}),
     });
   };

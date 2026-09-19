@@ -64,7 +64,7 @@ export function evidenceReviewSections(result) {
   const checkLabels = {
     event_type: "事件类型",
     time_type: "时间类型",
-    lifecycle_effect: "存废影响",
+    lifecycle_effect: "机构状态",
   };
   for (const [key, check] of Object.entries(result.checks || {})) {
     const checkMeta = EVIDENCE_VERDICT_META[check?.verdict];

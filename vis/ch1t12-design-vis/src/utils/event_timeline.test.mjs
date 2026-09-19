@@ -4,7 +4,7 @@ import {eventDate,pairEventIntervals,buildEventTimeline,renameSuccessionChain} f
 import {buildCoarseTimeline,timelineIndex,recordGlyph,selectionForRecord} from './coarse_timeline.js';
 import {applyRevisionPreview} from './revision_patch.js';
 const event=(id,type,time,extra={})=>({id,entity_id:1,source_entity_id:1,target_entity_id:2,relation_type:'上下级机构',lane:'affiliation',event_type:type,time_type:'exact',event_time:time,source_record_ids:[],event_evidence_ids:[],review_status:'pending',...extra});
-const record=e=>({id:e.id,key:`V${e.id}`,contract:e,date:eventDate(e),evidenceKeys:[],review:e.review_status});
+const record=e=>({id:e.id,key:`V${e.id}`,contract:e,date:eventDate(e),evidenceKeys:[],review:e.review_status,raw:{lifecycle_effect:e.lifecycle_effect}});
 const pair=events=>pairEventIntervals(events.map(record));
 test('event time types cannot turn unknown or ranges into exact starts',()=>{
  assert.equal(eventDate({time_type:'unknown',event_time:1000}).start,null);
@@ -22,9 +22,30 @@ test('no pairing across parents, relation types, uncertain or conflicting bounda
  assert.equal(pair([event(1,'observed',1000),event(3,'affiliation_end',1050)]).length,0);
  assert.equal(pair([event(1,'affiliation_change',1000),event(3,'affiliation_end',1050)]).length,0);
 });
-test('restoration starts a separate segment; rename does not truncate',()=>{
- const own=(id,type,y)=>event(id,type,y,{relation_type:null,source_entity_id:null,target_entity_id:null,lane:'evolution'});
- assert.deepEqual(pair([own(1,'establish',1000),own(2,'rename',1010),own(3,'abolish',1020),own(4,'restore',1030),own(5,'abolish',1050)]).map(s=>[s.start,s.end]),[[1000,1020],[1030,1050]]);
+test('存续起止只由机构状态决定，事件类型不再自行起止',()=>{
+ const own=(id,type,y,effect)=>event(id,type,y,{relation_type:null,source_entity_id:null,target_entity_id:null,lane:'evolution',lifecycle_effect:effect});
+ // 恢复另起一段
+ assert.deepEqual(pair([own(1,'establish',1000,'activate'),own(2,'rename',1010,'preserve'),own(3,'abolish',1020,'deactivate'),own(4,'restore',1030,'activate'),own(5,'abolish',1050,'deactivate')]).map(s=>[s.start,s.end]),[[1000,1020],[1030,1050]]);
+ // 始置但机构状态=普通记载：不是开始
+ assert.deepEqual(pair([own(6,'establish',1000,'preserve')]),[]);
+ // 一般记载但机构状态=罢废：照样是结束
+ assert.deepEqual(pair([own(7,'record',1000,'activate'),own(8,'record',1020,'deactivate')]).map(s=>[s.start,s.end]),[[1000,1020]]);
+ // 改名+延续不截断；改名+罢废＝旧名对象结束（主体在后继对象名下继续）
+ assert.deepEqual(pair([own(9,'record',990,'activate'),own(10,'rename',1000,'preserve'),own(11,'record',1010,'deactivate')]).map(s=>[s.start,s.end]),[[990,1010]]);
+ assert.deepEqual(pair([own(12,'record',990,'activate'),own(13,'rename',1000,'deactivate')]).map(s=>[s.start,s.end]),[[990,1000]]);
+});
+test('同一来源时间点的事件与机构状态记录只算一个起止',()=>{
+ // 契约会给「分拆+罢废」这类时间点额外派生 E:T1:deactivate 状态记录，两者同源同角色。
+ const data={entities:[{id:1,title:'甲司',type:'机构'}],timepoints:{1:[{id:1,entity_id:1,time:'1000年',event:'罢甲司',event_type:'split',lifecycle_effect:'deactivate'},{id:2,entity_id:1,time:'990年',event:'置甲司',event_type:'establish',lifecycle_effect:'activate'}]},timelineEvents:[
+  {id:1,entity_id:1,source_entity_id:null,target_entity_id:null,relation_type:null,lane:'evolution',event_type:'establish',time_type:'exact',event_time:'990',source_key:'T2',source_record_ids:[{table:'Timepoints',id:2}],event_evidence_ids:[],review_status:'pending'},
+  {id:2,entity_id:1,source_entity_id:null,target_entity_id:null,relation_type:null,lane:'evolution',event_type:'split',time_type:'exact',event_time:'1000',source_key:'T1',source_record_ids:[{table:'Timepoints',id:1}],event_evidence_ids:[],review_status:'pending'},
+  {id:3,entity_id:1,source_entity_id:null,target_entity_id:null,relation_type:null,lane:'evolution',event_type:'abolish',time_type:'exact',event_time:'1000',source_key:'E:T1:deactivate',source_record_ids:[{table:'Timepoints',id:1}],event_evidence_ids:[],review_status:'pending'},
+ ]};
+ const model=buildCoarseTimeline(data,1,timelineIndex(data));
+ assert.equal(model.lanes[0].rows[0].intervals.length,1);
+ assert.deepEqual([model.lanes[0].rows[0].intervals[0].start,model.lanes[0].rows[0].intervals[0].end],[990,1000]);
+ assert.equal(model.records.find(r=>r.key==='V2').raw.lifecycle_effect,'deactivate');
+ assert.equal(model.records.find(r=>r.key==='V3').raw.lifecycle_effect,'deactivate');
 });
 const data={entities:[{id:1,title:'甲',type:'机构'},{id:2,title:'乙',type:'机构'},{id:3,title:'丙',type:'官职'}],timelineEvents:[event(1,'affiliation_start',1000),event(2,'affiliation_end',1050),event(3,'unclassified',null,{lane:null,time_type:'unknown'})]};
 test('canonical fields are authoritative over source metadata, with editable targets',()=>{

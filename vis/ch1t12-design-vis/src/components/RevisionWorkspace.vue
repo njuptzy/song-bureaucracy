@@ -109,7 +109,7 @@
                   </select>
                 </label>
                 <label class="field">
-                  <span>存废影响</span>
+                  <span>机构状态</span>
                   <select v-model="timeForm.lifecycle_effect">
                     <option v-for="item in lifecycleEffectOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
                   </select>
@@ -315,11 +315,12 @@ const eventTypeOptions = [
   { value: "staffing_change", label: "编制变化" },
   { value: "record", label: "一般记载" },
 ];
+// 机构状态独立于事件类型：只有这里的启用/罢废决定存续线的起止。
 const lifecycleEffectOptions = [
-  { value: "activate", label: "启用" },
-  { value: "preserve", label: "普通记载" },
-  { value: "deactivate", label: "罢废" },
-  { value: "ignore", label: "拟议未行" },
+  { value: "activate", label: "启用（存续开始）" },
+  { value: "preserve", label: "普通记载（延续）" },
+  { value: "deactivate", label: "罢废（存续结束）" },
+  { value: "ignore", label: "拟议未行（不计入）" },
 ];
 const action = ref("update");
 const insertPosition = ref("after");
@@ -374,7 +375,7 @@ const timepointById=computed(()=>{
 const lifecycleSource=computed(()=>{
  if(!isTimelineSelection.value)return null;
  const {id,count}=backingTimepointId(editableTarget.value?.values?.source_record_ids);
- if(!id)return {id:null,supported:false,row:null,note:count?`本事件由 ${count} 个时间点派生，请到对应时间点校订存废影响`:'本事件没有可写回的时间点'};
+ if(!id)return {id:null,supported:false,row:null,note:count?`本事件由 ${count} 个时间点派生，请到对应时间点校订机构状态`:'本事件没有可写回的时间点'};
  return {id,supported:true,row:timepointById.value.get(id)||null,note:''};
 });
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
@@ -633,7 +634,7 @@ function automaticCount(group) {
 
 const fieldNames = {
   lane:"泳道",time_type:"时间类型",event_time:"事件时间",review_status:"核验状态",field_overrides:"校订覆盖",entity_id:"主体实体",source_entity_id:"来源实体",target_entity_id:"目标实体",relation_type:"关系类型",
-  time: "纪年", event: "事件", event_type: "事件类型", lifecycle_effect: "存废影响",
+  time: "纪年", event: "事件", event_type: "事件类型", lifecycle_effect: "机构状态",
   attr_category: "属性分类",
   attr_officer_type: "官员类型", attr_grade: "品级", quotation: "逐字引文",
   staff_quota: "员额", staff_type: "人员类型",
