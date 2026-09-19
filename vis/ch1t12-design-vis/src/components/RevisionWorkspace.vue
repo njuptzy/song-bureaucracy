@@ -368,7 +368,9 @@ const targetTable = computed(() => editableTarget.value?.table
 const isTimelineSelection=computed(()=>targetTable.value === "TimelineEvents");
 const timepointById=computed(()=>{
  const map=new Map();
- for(const rows of Object.values(props.data?.timepoints||{}))for(const row of rows||[])if(row?.id!=null)map.set(row.id,row);
+ // 客户端时间点按实体分桶存放，行里没有 entity_id，这里从桶键补上，
+ // 否则“写入 T1090”这种选择器只能显示编号，看不出是哪个机构。
+ for(const [entityId,rows] of Object.entries(props.data?.timepoints||{}))for(const row of rows||[])if(row?.id!=null)map.set(row.id,{...row,entity_id:row.entity_id??Number(entityId)});
  return map;
 });
 // 事件字段里的“存废影响”写在来源时间点上：只有一个来源时才能直接写回。
