@@ -73,7 +73,7 @@ async function review(){
  try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true,props.timelineEvent||null);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields',message:'字段已更新，本次结果不适用于当前记录。'};}
  catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code,message:error.message || '引文核验暂时无法完成。'};}
 }
-watch(state,value=>{emit('state-change',{citationId:props.citation.id,state:value});},{deep:true,immediate:true});
+watch(state,value=>{emit('state-change',{citationId:props.citation.id,timelineEventId:targetId.value??null,state:value});},{deep:true,immediate:true});
 defineExpose({review});
 onBeforeUnmount(()=>controller?.abort());
 </script>
