@@ -94,16 +94,20 @@ export function evidenceReviewSections(result) {
   return sections;
 }
 
-export async function requestEvidenceReview(timepointId, citationRowId, signal, timeline = false) {
+export async function requestEvidenceReview(timepointId, citationRowId, signal, timeline = false, fields = null) {
+  // 带上界面上的当前字段值（含未提交修订），服务端只允许它覆盖被核验字段，
+  // 引文与词条原文仍从库里重读。
+  const body = {
+    [timeline ? "timeline_event_id" : "timepoint_id"]: Number(timepointId),
+    citation_row_id: Number(citationRowId),
+    ...(timeline && fields && typeof fields === "object" ? { fields } : {}),
+  };
   const response = await fetch(timeline ? "/api/timeline-evidence-review" : "/api/evidence-review", {
     method: "POST",
     cache: "no-store",
     signal,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      [timeline ? "timeline_event_id" : "timepoint_id"]: Number(timepointId),
-      citation_row_id: Number(citationRowId),
-    }),
+    body: JSON.stringify(body),
   });
   let payload = {};
   try {
@@ -120,11 +124,15 @@ export async function requestEvidenceReview(timepointId, citationRowId, signal, 
   return payload;
 }
 
-export async function requestCachedEvidenceReview(timepointId, citationRowId, signal, timeline = false) {
+export async function requestCachedEvidenceReview(timepointId, citationRowId, signal, timeline = false, fields = null) {
   const query = new URLSearchParams({
     [timeline ? "timeline_event_id" : "timepoint_id"]: String(Number(timepointId)),
     citation_row_id: String(Number(citationRowId)),
   });
+  // 带上界面当前字段值，否则未提交修订时读回的是正式库字段的旧结论，会被判成“不适用于当前记录”。
+  if (timeline && fields && typeof fields === "object") {
+    query.set("fields", JSON.stringify(fields));
+  }
   const response = await fetch(`${timeline ? "/api/timeline-evidence-review" : "/api/evidence-review"}?${query}`, {
     method: "GET",
     cache: "no-store",

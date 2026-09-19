@@ -1,6 +1,6 @@
 <template>
   <article class="citation-evidence">
-    <header>原文引文：<button v-if="targetId" :disabled="state?.status==='loading'||!!state?.verdict" @click="review">{{ evidenceReviewButtonLabel(state) }}</button></header>
+    <header>原文引文：<button v-if="targetId" :disabled="state?.status==='loading'||(!!state?.verdict&&!state?.partial)" @click="review">{{ evidenceReviewButtonLabel(state) }}</button></header>
     <blockquote><template v-for="(part,i) in quotationParts" :key="i"><mark v-if="part.highlighted">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></blockquote>
     <p v-if="state?.status==='error'" class="review-error" role="alert">{{ state.message || '引文核验暂时无法完成，请重试。' }}<span> 本次未形成核验结论，可点击上方“重试”。</span></p>
     <section v-if="targetId || state" class="review-box" aria-label="引文核验项目">
@@ -70,12 +70,12 @@ function matches(result){
 watch(key,async()=>{
  controller?.abort();controller=new AbortController();const signal=controller.signal,captured=key.value;state.value=null;expanded.value='';
  if(!targetId.value)return;
- try{const result=await requestCachedEvidenceReview(targetId.value,props.citation.id,signal,true);if(!signal.aborted&&captured===key.value&&matches(result))state.value={...result,status:'complete'};}catch{/* 缓存读取失败不自动调用模型。 */}
+ try{const result=await requestCachedEvidenceReview(targetId.value,props.citation.id,signal,true,props.timelineEvent||null);if(!signal.aborted&&captured===key.value&&matches(result))state.value={...result,status:'complete'};}catch{/* 缓存读取失败不自动调用模型。 */}
 },{immediate:true});
 async function review(){
  if(!targetId.value||state.value?.status==='loading'||state.value?.verdict)return;
  controller?.abort();controller=new AbortController();const signal=controller.signal,captured=key.value;state.value={status:'loading'};
- try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields',message:'字段已更新，本次结果不适用于当前记录。'};}
+ try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true,props.timelineEvent||null);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields',message:'字段已更新，本次结果不适用于当前记录。'};}
  catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code,message:error.message || '引文核验暂时无法完成。'};}
 }
 onBeforeUnmount(()=>controller?.abort());

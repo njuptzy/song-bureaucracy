@@ -540,12 +540,12 @@ class EvidenceReviewService:
         while len(self._cache) > self.cache_size:
             self._cache.popitem(last=False)
 
-    def _load(self, target_id, citation_id):
+    def _load(self, target_id, citation_id, overrides=None):
         return load_evidence(self.db_path, target_id, citation_id,
             dictionary_db_path=self.dictionary_db_path, dictionary_table=self.dictionary_table)
 
-    def cached_review(self, timepoint_id: int, citation_row_id: int) -> dict | None:
-        evidence = self._load(timepoint_id, citation_row_id)
+    def cached_review(self, timepoint_id: int, citation_row_id: int, overrides=None) -> dict | None:
+        evidence = self._load(timepoint_id, citation_row_id, overrides)
         cache_key = (evidence.fingerprint(), REVIEW_VERSION, self._model_name())
         with self._lock:
             cached = self._cache.get(cache_key)
@@ -749,8 +749,8 @@ class EvidenceReviewService:
             retryable=True,
         )
 
-    def review(self, timepoint_id: int, citation_row_id: int) -> dict:
-        evidence = self._load(timepoint_id, citation_row_id)
+    def review(self, timepoint_id: int, citation_row_id: int, overrides=None) -> dict:
+        evidence = self._load(timepoint_id, citation_row_id, overrides)
         key, base_url, model = self._config()
         fingerprint = evidence.fingerprint()
         cache_key = (fingerprint, REVIEW_VERSION, model)
@@ -844,8 +844,21 @@ class TimelineEvidence(Evidence):
     fields: dict
 
     def base_fingerprint(self):
-        """不含字段值的证据指纹：字段没变时它不变，可据此复用字段级结论。"""
-        return super().fingerprint()
+        """真正的证据指纹：只有引文/词条/对象/事件文字变了才变，字段值改动不影响。"""
+        canonical = json.dumps(
+            {
+                "entity": self.entity,
+                "time": self.time,
+                "event": self.event,
+                "citation_row_id": self.citation_row_id,
+                "citation": self.citation,
+                "quotation": self.quotation,
+                "dictionary_original": self.dictionary_original,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return f"sha256:{hashlib.sha256(canonical).hexdigest()}"
 
     def fingerprint(self):
         payload = {"version": "song-timeline-evidence-v5", "base": super().fingerprint(),
@@ -853,7 +866,17 @@ class TimelineEvidence(Evidence):
         return "sha256:" + hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 class TimelineEvidenceReviewService(EvidenceReviewService):
-    def _load(self, target_id, citation_id):
+    # 允许用界面上的当前值（含未提交修订）覆盖这几个被核验字段；引文、词条、对象名称仍从库里读。
+    OVERRIDABLE_FIELDS = (
+        "entity_id", "lane", "event_type", "time_type", "event_time",
+        "relation_type", "source_entity_id", "target_entity_id", "staff_type", "staff_quota",
+    )
+
+    def _load(self, target_id, citation_id, overrides=None):
+        overrides = {
+            key: value for key, value in (overrides or {}).items()
+            if key in self.OVERRIDABLE_FIELDS
+        }
         with closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             event = conn.execute("SELECT * FROM TimelineEvents WHERE id=? AND active=1", (target_id,)).fetchone()
@@ -867,12 +890,14 @@ class TimelineEvidenceReviewService(EvidenceReviewService):
             def entity(value):
                 row = conn.execute("SELECT id,title,type FROM Entities WHERE id=?", (value,)).fetchone()
                 return dict(row) if row else None
-            fields = {key:event[key] for key in ("entity_id","lane","event_type","time_type","event_time")}
-            fields["entity_id"] = entity(event["entity_id"])
-            if event["relation_type"] or event["source_entity_id"] or event["target_entity_id"]:
-                fields.update(relation_type=event["relation_type"], source_entity_id=entity(event["source_entity_id"]), target_entity_id=entity(event["target_entity_id"]))
-            if event["lane"] == "staff" or event["staff_type"] is not None or event["staff_quota"] is not None:
-                fields.update(staff_type=event["staff_type"],staff_quota=event["staff_quota"])
+            def current(key):
+                return overrides[key] if key in overrides else event[key]
+            fields = {key: current(key) for key in ("lane","event_type","time_type","event_time")}
+            fields["entity_id"] = entity(current("entity_id"))
+            if current("relation_type") or current("source_entity_id") or current("target_entity_id"):
+                fields.update(relation_type=current("relation_type"), source_entity_id=entity(current("source_entity_id")), target_entity_id=entity(current("target_entity_id")))
+            if current("lane") == "staff" or current("staff_type") is not None or current("staff_quota") is not None:
+                fields.update(staff_type=current("staff_type"),staff_quota=current("staff_quota"))
             quotation=citation["quotation"] or ""
             if not quotation or len(quotation)>MAX_QUOTATION_CHARS:
                 raise EvidenceReviewError("引文为空或超过核验长度上限",code="evidence_too_large",status=422)

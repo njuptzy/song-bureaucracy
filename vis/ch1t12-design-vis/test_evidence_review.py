@@ -150,6 +150,31 @@ class EvidenceReviewTest(unittest.TestCase):
         evidence = self.timeline_service()._load(7, 3)
         self.assertIn("【布库词条·引文出处】", evidence.dictionary_original)
 
+    def test_timeline_reviews_current_field_values_from_client(self):
+        service=self.timeline_service()
+        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
+        captured={}
+        def fake(evidence, key, base_url, model, check_fields=None):
+            captured['fields']=evidence.fields
+            fields=list(check_fields or evidence.fields)
+            return validate_model_result({'dictionary_quotations':[],'checks':{field:assessment for field in fields}},evidence.quotation,check_fields=fields)
+        overrides={'event_type':'abolish','staff_type':'clerk','entity_id':1}
+        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',side_effect=fake):
+            reviewed=service.review(7,3,overrides)
+        # 界面当前值参与核验，引文与对象名称仍来自库。
+        self.assertEqual(captured['fields']['event_type'],'abolish')
+        self.assertEqual(captured['fields']['staff_type'],'clerk')
+        self.assertEqual(captured['fields']['entity_id']['title'],'秘书省')
+        self.assertEqual(reviewed['reviewed_fields']['event_type'],'abolish')
+        self.assertIn('staff_quota',reviewed['checks'])
+
+    def test_base_fingerprint_ignores_check_field_edits(self):
+        service=self.timeline_service()
+        before=service._load(7,3)
+        after=service._load(7,3,{'event_type':'abolish','time_type':'range','event_time':'1127—1129'})
+        self.assertEqual(before.base_fingerprint(),after.base_fingerprint())
+        self.assertNotEqual(before.fingerprint(),after.fingerprint())
+
     def test_timeline_validator_requires_actual_new_fields(self):
         evidence=self.timeline_service()._load(7,3)
         assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'明确','suggestion':'无需修改'}

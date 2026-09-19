@@ -1897,9 +1897,17 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
+            overrides = None
+            if timeline_review and query.get("fields", [""])[0]:
+                try:
+                    parsed_fields = json.loads(query.get("fields", [""])[0])
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    parsed_fields = None
+                if isinstance(parsed_fields, dict):
+                    overrides = parsed_fields
             try:
                 cached = review_service().cached_review(
-                    int(timepoint_text), int(citation_text)
+                    int(timepoint_text), int(citation_text), overrides
                 )
             except EvidenceReviewError as exc:
                 self._send_json(exc.status, exc.payload())
@@ -1968,8 +1976,8 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = 0
-            if length <= 0 or length > 1024:
-                self._send_json(413 if length > 1024 else 400, {
+            if length <= 0 or length > 8192:
+                self._send_json(413 if length > 8192 else 400, {
                     "error": "引文核验请求体不合法",
                     "code": "invalid_request",
                     "retryable": False,
@@ -1984,9 +1992,22 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
-            if not isinstance(payload, dict) or set(payload) != {target_field, "citation_row_id"}:
+            required_keys = {target_field, "citation_row_id"}
+            allowed_keys = required_keys | ({"fields"} if timeline_review else set())
+            if (not isinstance(payload, dict) or not required_keys.issubset(payload)
+                    or not set(payload).issubset(allowed_keys)):
                 self._send_json(400, {
                     "error": "引文核验请求字段不合法",
+                    "code": "invalid_request",
+                    "retryable": False,
+                })
+                return
+            # fields 是界面上的当前值（可能含未提交修订）：只允许覆盖被核验字段，
+            # 引文、词条原文与对象名称仍由服务端从库里读。
+            overrides = payload.get("fields") if timeline_review else None
+            if overrides is not None and not isinstance(overrides, dict):
+                self._send_json(400, {
+                    "error": "字段当前值格式不合法",
                     "code": "invalid_request",
                     "retryable": False,
                 })
@@ -2005,7 +2026,7 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 return
             self._evidence_call(lambda: review_service().review(
-                timepoint_id, citation_row_id
+                timepoint_id, citation_row_id, overrides
             ))
             return
         payload_cache = None
