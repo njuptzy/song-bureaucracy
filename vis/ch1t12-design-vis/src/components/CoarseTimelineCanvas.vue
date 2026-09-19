@@ -315,6 +315,9 @@ function layoutRow(row,lane){
       labelY:lane==='staff'?mark.labelY:baseline-20};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
+  // 机构演变主线上的图标只表示机构状态：只有状态记录（E:T…，启用/罢废）画图标，
+  // 事件类型（分出/合入/改名/设置…）不再往线段上叠图标，事件文字仍由标签承载。
+  if(lane==='evolution')marks=marks.map(mark=>/^E:T\d+:/.test(String(mark.record.contract?.source_key||''))?mark:{...mark,hideGlyph:true});
   // 存续终点标签排在轴带虚线上方，并按同日同源记录合并重复的状态图标（见 utils/timeline_annotations.js）。
   marks=layoutLifecycleEndLabels(marks,baseline);
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
