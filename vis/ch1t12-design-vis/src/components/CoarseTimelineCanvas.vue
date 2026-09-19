@@ -84,7 +84,8 @@
             <p class="panel-note">{{ recordSearching ? `在当前对象 ${model.records.length} 条记录中匹配 ${recordResults.length} 条` : '仅保留类型不足或无法映射的记录，不使用事件文字猜测。' }}<template v-if="dismissedCount && !recordSearching"><span class="pending-archive">已移出 {{ dismissedCount }} 条（只改本机显示）<button type="button" @click="restoreDismissedPending">全部移回</button></span></template></p>
             <div class="pending-list"><div v-for="record in recordResults" :key="record.key" class="pending-row" :class="{dismissed:isDismissedPending(record)}"><button type="button" class="pending-record" @click="selectRecord(record)"><span>{{ record.key }} · {{ record.date.raw }}<em v-if="recordSearching">{{ recordLaneTitle(record) }}</em></span><strong>{{ record.description || '未填写事件' }}</strong><small>{{ recordSearching ? (record.reason || recordLaneTitle(record)) : record.reason }}</small></button><button type="button" class="pending-dismiss" :title="isDismissedPending(record) ? '移回待归类清单' : '从待归类清单移出（只改本机显示，不动数据库）'" @click="toggleDismissPending(record)">{{ isDismissedPending(record) ? '移回' : '移出' }}</button></div><p v-if="!recordResults.length" class="panel-note">{{ recordSearching ? '没有匹配的记录，换个关键字试试。' : '当前对象没有待归类记录。' }}</p></div>
           </div>
-          <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>事件时间：{{ currentEventTime(selected) }}</p><details class="source-time"><summary>来源记录时间</summary><p>{{ selected.date.raw || '未载' }}</p></details><details :key="selected.key" class="event-description"><summary>事件说明</summary><p>{{ selected.description }}</p></details><p>事件类型：{{ selected.label }}</p><p class="record-id">记录编号：{{ selected.key }}<template v-if="selected.contract"> · TimelineEvents #{{ selected.contract.id }}<template v-if="selected.contract.source_key">（{{ selected.contract.source_key }}）</template></template><template v-if="sourceRecordLabels.length"> · 来源记录 {{ sourceRecordLabels.join('、') }}</template></p><p v-if="selected.edited" class="revision-tag">人工修订{{ selected.editedFields && selected.editedFields.length ? `：${selected.editedFields.join('、')}` : '' }}</p><div class="endpoint-page-links" v-if="relationshipEntries.some(e=>e.imagePages?.length) || evidenceEntries.some(e=>e.imagePages.length)"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div><div v-for="entry in evidenceEntries.filter(e=>e.imagePages.length)" :key="`cited:${entry.title}`"><span>{{ entry.title }}<small>引文出处</small></span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><MergedEvidenceMatrix v-if="reviewFields.length && citationEntries.length" :field-names="reviewFields" :entries="citationEntries" :timeline-event="selected.contract" :pending="citationPending" :busy="reviewAllBusy" :lifecycle="selected.contract ? lifecyclePoint : null" @review-all="reviewAllCitations" @edit-field="$emit('edit-field',$event)" /><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" :ref="el=>{if(el)citationRefs[citation.id]=el;}" :show-checks="false" @edit-field="$emit('edit-field',$event)" @state-change="citationStates[`${$event.timelineEventId}:${$event.citationId}`]=$event.state" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template></template>
+          <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>事件时间：{{ currentEventTime(selected) }}</p><details class="source-time"><summary>来源记录时间</summary><p>{{ selected.date.raw || '未载' }}</p></details><details :key="selected.key" class="event-description"><summary>事件说明</summary><p>{{ selected.description }}</p></details><p>事件类型：{{ selected.label }}</p><p class="record-id">记录编号：{{ selected.key }}<template v-if="selected.contract"> · TimelineEvents #{{ selected.contract.id }}<template v-if="selected.contract.source_key">（{{ selected.contract.source_key }}）</template></template><template v-if="sourceRecordLabels.length"> · 来源记录 {{ sourceRecordLabels.join('、') }}</template></p><p v-if="focusHistory.length || jumpTargets.length" class="focus-jump"><button v-if="focusHistory.length" type="button" class="jump-back" @click="backToPreviousFocus">← 返回 {{ focusHistory[focusHistory.length-1].title }}</button><button v-for="target in jumpTargets" :key="target.id" type="button" @click="jumpToEntity(target.id)">前往 {{ target.title }} 视图 →</button></p>
+<p v-if="selected.edited" class="revision-tag">人工修订{{ selected.editedFields && selected.editedFields.length ? `：${selected.editedFields.join('、')}` : '' }}</p><div class="endpoint-page-links" v-if="relationshipEntries.some(e=>e.imagePages?.length) || evidenceEntries.some(e=>e.imagePages.length)"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div><div v-for="entry in evidenceEntries.filter(e=>e.imagePages.length)" :key="`cited:${entry.title}`"><span>{{ entry.title }}<small>引文出处</small></span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><MergedEvidenceMatrix v-if="reviewFields.length && citationEntries.length" :field-names="reviewFields" :entries="citationEntries" :timeline-event="selected.contract" :pending="citationPending" :busy="reviewAllBusy" :lifecycle="selected.contract ? lifecyclePoint : null" @review-all="reviewAllCitations" @edit-field="$emit('edit-field',$event)" /><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" :ref="el=>{if(el)citationRefs[citation.id]=el;}" :show-checks="false" @edit-field="$emit('edit-field',$event)" @state-change="citationStates[`${$event.timelineEventId}:${$event.citationId}`]=$event.state" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template></template>
 
             <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text">{{ originalText || (entryLoading ? `正在读取「${entryLoading}」词条…` : '正在读取辞典原文…') }}</div>
             <template v-for="entry in evidenceEntries" :key="entry.title"><h3 class="source-title evidence-title">{{ entry.title }}原文<small>引文出处<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></small><DictionaryPageButtons v-if="entry.imagePages.length" :pages="entry.imagePages" :entry-title="entry.title" /></h3><div class="source-text">{{ entry.text || (entry.missing ? '辞典中没有这一条词条的原文。' : '正在读取词条原文…') }}</div></template>
@@ -137,6 +138,8 @@ const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};
 const recordQuery=ref(''),locatorQuery=ref(''),pendingLocateKey=ref('');
+// 跨对象跳转历史：从当前对象跳到关系另一端后，可以一键回来。
+const focusHistory=ref([]);
 // 同一记录的多条引文共用一张核验矩阵：各条引文的状态在这里汇总。
 const citationStates=reactive({});
 // 以「事件 id : 引文 id」为键：同一条引文挂在不同事件上时结论不能串用。
@@ -423,6 +426,42 @@ function navigate(mode){const focus=model.value.focus;const keepYear=buildYearSn
 function currentEventTime(r){return r.date.start==null?'时间未定':`${r.date.start}${r.date.end!==r.date.start?'—'+r.date.end:''}年`;}
 function recordTitle(r){return `${r.key} · ${currentEventTime(r)}\n${r.description}\n${r.reason}\n${r.date.basis}${r.personnelEvidence?.source==='dictionary_definition'?`\n官吏性质待核：${r.personnelEvidence.title}词条，第${r.personnelEvidence.page}页，“${r.personnelEvidence.quotation}”`:''}`;}
 function selectRecord(record){if(!record)return;if(selectedKey.value===record.key){recordDetailsOpen.value=false;clearYear();return;}recordDetailsOpen.value=true;selectedKey.value=record.key;if(record.date.start!=null && record.date.start>=960 && record.date.start<=1279){currentYear.value=Math.round((record.date.start+record.date.end)/2);selectionActive.value=true;}else{selectionActive.value=false;}pendingOpen.value=false;emit('selection-change',selectionForRecord(record));emitState();originalScroll.value?.scrollTo({top:0});}
+// 关系事件两端涉及的其他对象（排除当前焦点），用于“前往 X 视图”。
+const jumpTargets=computed(()=>{
+ const focus=focusId.value,out=[];
+ const push=entity=>{if(!entity||entity.id==null||entity.id===focus)return;if(out.some(item=>item.id===entity.id))return;out.push({id:entity.id,title:entity.title||`#${entity.id}`});};
+ push(selected.value?.source);push(selected.value?.target);
+ const counterpart=selected.value?.counterpartId!=null?index.value.entities.get(String(selected.value.counterpartId)):null;
+ push(counterpart);
+ return out;
+});
+// 对面对象上的同一条记载：关系端点时间点若在该对象下有自己的合同事件，就一并选中它。
+function mirrorEventKey(entityId){
+ const sources=selected.value?.contract?.source_record_ids||[];
+ for(const item of sources){
+  if(item?.table!=='Timepoints')continue;
+  const row=index.value.points.get(String(item.id));
+  if(!row||Number(row.entity_id)!==Number(entityId))continue;
+  const event=(props.data?.timelineEvents||[]).find(candidate=>String(candidate.source_key)===`T${item.id}`&&Number(candidate.entity_id)===Number(entityId));
+  if(event)return `V${event.id}`;
+ }
+ return '';
+}
+function jumpToEntity(entityId){
+ if(entityId==null||entityId===focusId.value)return;
+ const from=index.value.entities.get(String(focusId.value));
+ focusHistory.value=[...focusHistory.value,{id:focusId.value,title:from?.title||'上一对象',key:selectedKey.value||''}];
+ const mirror=mirrorEventKey(entityId);
+ chooseEntity(entityId);
+ pendingLocateKey.value=mirror;
+}
+function backToPreviousFocus(){
+ const last=focusHistory.value[focusHistory.value.length-1];
+ if(!last)return;
+ focusHistory.value=focusHistory.value.slice(0,-1);
+ chooseEntity(last.id);
+ pendingLocateKey.value=last.key||'';
+}
 function locateRecord(){
  const query=locatorQuery.value.trim();
  if(!query)return;
@@ -466,11 +505,11 @@ watch(()=>[selected.value?.key,selected.value?.date.start,selected.value?.date.e
  emitState();
 });
 watch(model,()=>{
- if(!pendingLocateKey.value)return;
- const hit=model.value.records.find(record=>record.key===pendingLocateKey.value);
- if(!hit)return;
+ const key=pendingLocateKey.value;
+ if(!key)return;
  pendingLocateKey.value='';
- selectRecord(hit);
+ const hit=model.value.records.find(record=>record.key===key);
+ if(hit)selectRecord(hit);
 });
 watch(selectedKey,()=>{reviewController?.abort();reviewBusy.value=false;reviewResult.value=null;aiMessage.value='';});
 const fontReady=ref(false);

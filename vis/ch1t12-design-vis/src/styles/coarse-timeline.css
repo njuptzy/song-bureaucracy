@@ -244,3 +244,8 @@
 .record-locator{width:100%;height:28px;padding:0 8px;border:1px solid #91806966;background:#faf7f0b8;font-size:13px;color:#563905;}
 .record-locator::placeholder{color:#756156;font-size:12px;}
 .record-locator:focus{border-color:#756156;background:#faf7f0;outline:0;}
+
+/* 关系两端跨对象跳转：前往另一对象视图 / 一键返回 */
+.focus-jump{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;}
+.focus-jump>button{padding:1px 7px;border:.7px solid #91806966;font-size:11px;color:#563905;}
+.focus-jump>button.jump-back{border-color:#2f607099;color:#2f6070;}
