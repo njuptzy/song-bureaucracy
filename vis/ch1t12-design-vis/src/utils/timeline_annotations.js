@@ -112,3 +112,24 @@ export function layoutLifecycleEndLabels(marks, baseline, { rowHeight = 14, clea
     ? placed.map((mark) => (hidden.has(mark.record?.key) ? { ...mark, hideGlyph: true } : mark))
     : placed;
 }
+
+/**
+ * 相邻状态图标（例如 993 实心圆点与 994 实心竖线）的点击归属：
+ * 按点击位置在时间轴上的坐标取最近的那一个，这样点圆点就选圆点、点竖线就选竖线；
+ * 只有两个图标中心完全重合（差值 1.5px 以内）时才轮到组内下一个，保证都点得到。
+ */
+export function pickPinnedMark(marks, currentKey, plotX, { radius = 12, sameAnchor = 1.5 } = {}) {
+  const pinned = (marks || []).filter((mark) => mark?.calloutX == null && !mark.hideGlyph && mark.record);
+  const base = pinned.find((mark) => mark.record.key === currentKey);
+  if (!base) return null;
+  const group = pinned.filter((mark) => Math.abs(mark.x - base.x) <= radius);
+  if (group.length <= 1) return base.record;
+  const nearest = group.reduce((best, mark) => (
+    Math.abs(mark.x - plotX) < Math.abs(best.x - plotX) ? mark : best
+  ), group[0]);
+  if (Math.abs(nearest.x - plotX) < sameAnchor) {
+    const index = group.findIndex((mark) => mark.record.key === currentKey);
+    return group[(index + 1) % group.length].record;
+  }
+  return nearest.record;
+}

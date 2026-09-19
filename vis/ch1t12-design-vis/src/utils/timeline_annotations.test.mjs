@@ -162,3 +162,18 @@ test('同一时间锚点上的两条普通记录只保留一个图标',()=>{
   assert.equal(marks.filter(m=>m.hideGlyph).length,1);
   assert.equal(marks.find(m=>m.hideGlyph).record.key,'V2','保留排在前面的那条');
 });
+
+import { pickPinnedMark } from './timeline_annotations.js';
+const statusMark=(key,x,extra={})=>({record:{key,contract:{source_key:`E:T${key.slice(1)}:deactivate`},date:{start:1000}},x,calloutX:null,labelX:x,width:60,...extra});
+test('点击状态图标时按位置取最近的一个',()=>{
+  const dot=statusMark('V1',100);
+  const bar=statusMark('V2',104);
+  const marks=[dot,bar];
+  assert.equal(pickPinnedMark(marks,'V2',99).key,'V1','点左边命中圆点');
+  assert.equal(pickPinnedMark(marks,'V1',106).key,'V2','点右边命中竖线');
+});
+test('两个状态图标中心完全重合时轮流选中',()=>{
+  const a=statusMark('V1',100),b=statusMark('V2',100);
+  assert.equal(pickPinnedMark([a,b],'V1',100).key,'V2');
+  assert.equal(pickPinnedMark([a,b],'V2',100).key,'V1');
+});

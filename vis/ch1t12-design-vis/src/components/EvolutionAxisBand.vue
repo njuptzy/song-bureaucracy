@@ -8,7 +8,7 @@
         <circle v-for="m in row.marks.filter(m=>m.calloutX!=null && m.showAnchor)" :key="m.record.key" class="callout-anchor" :cx="m.x" :cy="row.baseline" r="1.5" />
       </svg>
       <template v-for="m in row.marks.filter(m=>m.showAnchor && m.calloutX==null && !m.hideGlyph)" :key="m.record.key">
-        <button class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.x}px`,top:`${row.baseline}px`,zIndex:m.record.key===selectedKey?3:2}" :title="m.label" @click="pickPinned(m)"><TimelineGlyph :name="m.glyphOverride || recordGlyph(m.record)" :size="23.808" /></button>
+        <button class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.x}px`,top:`${row.baseline}px`,zIndex:m.record.key===selectedKey?3:2}" :title="m.label" @click="pickPinned(m,$event)"><TimelineGlyph :name="m.glyphOverride || recordGlyph(m.record)" :size="23.808" /></button>
         <button v-if="m.bandGlyphX!=null" class="record-mark" :class="{selected:m.record.key===selectedKey}" :style="{left:`${m.bandGlyphX}px`,top:`${(m.pinnedLabelY??row.baseline-20)+6}px`}" :title="m.label" @click="$emit('select',m.record)"><TimelineGlyph :name="recordGlyph(m.record)" :size="16" /></button>
         <button v-if="m.pinnedEnd && !m.hideLabel" class="record-label event-label" :class="{selected:m.record.key===selectedKey, inherited:!!m.record.inheritedFrom}" :style="{left:`${m.pinnedLabelX ?? m.labelX}px`,top:`${m.pinnedLabelY ?? row.baseline+2}px`,width:`${m.width}px`}" @click="$emit('select',m.record)">{{ m.label }}</button>
       </template>
@@ -20,17 +20,23 @@
 import TimelineGlyph from './TimelineGlyph.vue';
 import InstitutionIdentityGlyph from './InstitutionIdentityGlyph.vue';
 import {recordGlyph} from '../utils/coarse_timeline.js';
+import {pickPinnedMark} from '../utils/timeline_annotations.js';
 const props=defineProps({institution:Boolean,row:Object,width:Number,window:Array,x:Function,selectedKey:String});
 const emit=defineEmits(['select','show-row']);
 /**
  * 两个状态图标在年份上挨得太近时，点击区域会互相盖住。同一个位置反复点击时
  * 在这一组重叠记录之间轮流选中，并让被选中的那个显示在最上层，保证每个都点得到。
  */
-function pickPinned(mark){
-  const near=(props.row?.marks||[]).filter(m=>m.calloutX==null && !m.hideGlyph && Math.abs(m.x-mark.x)<=12);
-  if(near.length<2){emit('select',mark.record);return;}
-  const index=near.findIndex(m=>m.record.key===props.selectedKey);
-  emit('select',near[(index+1)%near.length].record);
+function pickPinned(mark,event){
+  const el=event?.currentTarget;
+  let plotX=mark.x;
+  if(el?.getBoundingClientRect){
+    const rect=el.getBoundingClientRect();
+    const scale=rect.width/(el.offsetWidth||rect.width||1);
+    const localX=(event.clientX-rect.left)/(scale||1);
+    plotX=mark.x+(localX-(el.offsetWidth||rect.width)/2);
+  }
+  emit('select',pickPinnedMark(props.row?.marks||[],mark.record.key,plotX)||mark.record);
 }
 </script>
 
