@@ -3,7 +3,7 @@
     <header>原文引文：<button v-if="targetId" :disabled="state?.status==='loading'||(!!state?.verdict&&!state?.partial)" @click="review">{{ evidenceReviewButtonLabel(state) }}</button></header>
     <blockquote><template v-for="(part,i) in quotationParts" :key="i"><mark v-if="part.highlighted">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></blockquote>
     <p v-if="state?.status==='error'" class="review-error" role="alert">{{ state.message || '引文核验暂时无法完成，请重试。' }}<span> 本次未形成核验结论，可点击上方“重试”。</span></p>
-    <section v-if="targetId || state" class="review-box" aria-label="引文核验项目">
+    <section v-if="showChecks && (targetId || state)" class="review-box" aria-label="引文核验项目">
       <div class="review-grid">
         <button v-for="item in checks" :key="item.key" class="check-cell" :class="[item.meta?.marker,{selected:expanded===item.key}]" :aria-expanded="expanded===item.key" :aria-label="`${item.label}：${item.status}，查看详情`" @click="expanded=expanded===item.key?'':item.key">
           <span class="check-symbol" aria-hidden="true">{{ item.meta?.symbol || '·' }}</span><span>{{ item.label }}</span><small>{{ item.status }}</small>
@@ -28,21 +28,15 @@ import {timelineFieldValue,timelineReviewText} from '../utils/event_timeline.js'
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import {evidenceReviewKey,evidenceReviewButtonLabel,EVIDENCE_VERDICT_META,evidenceReviewQuotationHighlights,requestCachedEvidenceReview,requestEvidenceReview} from '../utils/evidence_review.js';
 import {evidenceLineSegments} from '../utils/evidence_highlight.js';
-const props=defineProps({citation:{type:Object,required:true},timepointId:Number,timelineEvent:Object,eventText:String});
-defineEmits(['edit-field']);
+import {REVIEW_FIELD_LABELS,reviewFieldNames} from '../utils/evidence_merge.js';
+const props=defineProps({citation:{type:Object,required:true},timepointId:Number,timelineEvent:Object,eventText:String,showChecks:{type:Boolean,default:true}});
+const emit=defineEmits(['edit-field','state-change']);
 const targetId=computed(()=>props.timelineEvent?.id);
 const expanded=ref('');
 const state=ref(null);
-const fieldLabels={entity_id:'事件主体',lane:'泳道',event_type:'事件类型',time_type:'时间类型',event_time:'时间值',source_entity_id:'来源实体',target_entity_id:'目标实体',relation_type:'关系类型',staff_type:'人员类型',staff_quota:'员额'};
-const fieldNames=computed(()=>{
- if(!props.timelineEvent)return [];
- const e=props.timelineEvent,fields=['entity_id','lane','event_type','time_type','event_time'];
- if(e.relation_type || e.source_entity_id || e.target_entity_id)fields.push('relation_type','source_entity_id','target_entity_id');
- if(e.lane==='staff'||e.staff_type!=null||e.staff_quota!=null)fields.push('staff_type','staff_quota');
- return fields;
-});
+const fieldNames=computed(()=>reviewFieldNames(props.timelineEvent));
 const checks=computed(()=>fieldNames.value.map(key=>{
- const label=fieldLabels[key] || key;
+ const label=REVIEW_FIELD_LABELS[key] || key;
  const result=state.value?.checks?.[key];
  const meta=EVIDENCE_VERDICT_META[result?.verdict];
  const failure=state.value?.field_errors?.[key]||'';
@@ -78,6 +72,7 @@ async function review(){
  try{const result=await requestEvidenceReview(targetId.value,props.citation.id,signal,true,props.timelineEvent||null);if(!signal.aborted&&captured===key.value)state.value=matches(result)?{...result,status:'complete'}:{status:'error',code:'stale_fields',message:'字段已更新，本次结果不适用于当前记录。'};}
  catch(error){if(error.name!=='AbortError'&&captured===key.value)state.value={status:'error',code:error.code,message:error.message || '引文核验暂时无法完成。'};}
 }
+watch(state,value=>{emit('state-change',{citationId:props.citation.id,state:value});},{deep:true,immediate:true});
 onBeforeUnmount(()=>controller?.abort());
 </script>
 <style scoped>

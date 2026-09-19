@@ -1,0 +1,43 @@
+<template>
+  <section class="evidence-matrix" aria-label="整条记录的核验汇总">
+    <div class="evidence-matrix-head"><b>引文核验汇总</b><span>{{ reviewed }} / {{ total }} 条引文已核验</span></div>
+    <div class="evidence-matrix-grid">
+      <button v-for="item in checks" :key="item.key" class="evidence-matrix-cell" :class="[item.marker,{selected:expanded===item.key}]" :aria-expanded="expanded===item.key" :aria-label="`${item.label}：${item.status}，查看详情`" @click="expanded=expanded===item.key?'':item.key">
+        <span class="evidence-matrix-symbol" aria-hidden="true">{{ item.symbol }}</span><span>{{ item.label }}</span><small>{{ item.status }}</small>
+      </button>
+    </div>
+    <div v-if="activeCheck" class="evidence-matrix-detail">
+      <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
+      <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }} <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
+      <p v-if="activeCheck.failure && !activeCheck.contributions.length">{{ activeCheck.failure }}</p>
+      <template v-for="(item,index) in activeCheck.contributions" :key="`${item.citationId}:${index}`">
+        <p class="evidence-matrix-source">{{ item.verdict==='supported' ? '支持' : item.verdict==='contradicted' ? '冲突' : item.verdict==='not_supported' ? '证据不足' : '无关' }} · {{ item.citation || `引文 ${item.citationId}` }}</p>
+        <blockquote v-for="(quote,i) in item.quotations" :key="i">{{ quote }}</blockquote>
+        <p v-if="item.reason">{{ timelineReviewText(item.reason) }}</p>
+        <p v-if="item.suggestion && item.suggestion!=='无需修改'">修改建议：{{ timelineReviewText(item.suggestion) }}</p>
+      </template>
+    </div>
+  </section>
+</template>
+<script setup>
+import { computed, ref, watch } from 'vue';
+import { timelineFieldValue, timelineReviewText } from '../utils/event_timeline.js';
+import { mergeCitationChecks } from '../utils/evidence_merge.js';
+
+const props = defineProps({
+  fieldNames: { type: Array, default: () => [] },
+  entries: { type: Array, default: () => [] },
+  timelineEvent: { type: Object, default: null },
+});
+defineEmits(['edit-field']);
+const expanded = ref('');
+const merged = computed(() => mergeCitationChecks(props.fieldNames, props.entries));
+const checks = computed(() => props.fieldNames.map((key) => merged.value.fields[key]).filter(Boolean));
+const activeCheck = computed(() => checks.value.find((item) => item.key === expanded.value));
+const reviewed = computed(() => merged.value.reviewed);
+const total = computed(() => merged.value.total);
+watch(() => props.timelineEvent, () => { expanded.value = ''; });
+function fieldValue(key) {
+  return timelineFieldValue(key, props.timelineEvent?.[key]);
+}
+</script>

@@ -231,3 +231,21 @@
 .evidence-title{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:10px;border-top:1px dashed #91806988;}
 .evidence-title small{font-size:10px;color:#756156;font-weight:400;white-space:nowrap;}
 .endpoint-page-links small{margin-left:6px;padding:0 4px;border:.6px solid #91806955;font-size:10px;color:#756156;font-weight:400;}
+/* 整条记录的核验汇总矩阵：同一记录的多条引文合成一张，视觉沿用单条引文矩阵。 */
+.evidence-matrix{margin:8px 0;border:1.15px solid #563905;}
+.evidence-matrix-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:4px 8px;border-bottom:1px solid #91806955;font-size:11px;color:#756156;}
+.evidence-matrix-head b{font-size:12px;font-weight:400;color:#351704;}
+.evidence-matrix-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+.evidence-matrix-cell{display:flex;align-items:center;gap:6px;min-height:34px;text-align:left;border:0;border-radius:0;padding:5px 8px;line-height:1.4;font-size:12px;color:#563905;background:transparent;}
+.evidence-matrix-cell:nth-child(odd){border-right:1px solid #91806955;}
+.evidence-matrix-cell{border-bottom:1px solid #91806955;}
+.evidence-matrix-cell:hover,.evidence-matrix-cell.selected{background:#91806918;}
+.evidence-matrix-symbol{font:18px Georgia,serif;width:16px;text-align:center;flex:none;}
+.evidence-matrix-cell small{margin-left:auto;font-size:10px;color:#756156;white-space:nowrap;}
+.evidence-matrix-cell.green{color:#466347;}.evidence-matrix-cell.amber{color:#886023;}
+.evidence-matrix-cell.red,.evidence-matrix-cell.critical{color:#943e34;}
+.evidence-matrix-detail{border-top:1px solid #91806955;padding:8px 10px;background:#91806909;font-size:12px;}
+.evidence-matrix-detail header{display:flex;align-items:center;justify-content:space-between;}
+.evidence-matrix-detail p{margin:4px 0;white-space:pre-wrap;}
+.evidence-matrix-detail blockquote{margin:6px 0;padding:6px 10px;border-left:2px solid #918069;font-size:12px;}
+.evidence-matrix-source{margin-top:8px;color:#756156;}
