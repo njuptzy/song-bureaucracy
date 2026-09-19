@@ -58,7 +58,7 @@
 | `deploy/song-site/` | 历史发布／同步脚本和 systemd／Caddy 配置 | 使用前核实实际部署方式、上传清单及数据路径，不能照旧脚本盲目发布 |
 | `vis/docs/` / `vis/reports/` / `vis/resources/` | 流程说明、运行报告、设计 PDF 与参考资源 | 不放业务代码 |
 | `vis/legacy/CBDB-Migration-Map/` | v2 复制改造前的独立旧项目，也是各前端 `node_modules` 的共享来源 | 只读参考 |
-| `visualization/` | 旧的逐条审查工具（只读 `server.py` + 静态页） | 历史工具，仍可用 |
+| `visualization/` | 逐条审查工具（`server.py` + 静态页）。读取一律只读；唯一写入口是关系软删除：`relationship_edits.py` 在结果库追加 `RelationshipDeletions` 日志，`Relationships` 行与它的引用／构建记录都保留，可恢复；`--read-only` 关闭该入口 | 历史工具，仍可用；写入口只软删除，禁止改为物理删除 |
 | `process/ocr-results/` | OCR 清洗与各编切分建库脚本 | 输入预处理层 |
 | `data/` | 外部数据（辞典库、结果库、备份）；`data/database/` 正式库显式跟踪 | 只入不删 |
 | `agent/`、`agent_v0303/` | 当前仍保留的历史抽取版本 | 追溯思路用，不要同步修改；其他历史版本名不代表当前存在同名目录 |
@@ -178,6 +178,8 @@ python3 -m compileall -q agent-v0612 process/extract
 python3 -m unittest discover -s vis/tests -p 'test_*.py'
 # 引文核验：使用临时数据库和 mock
 (cd vis/ch1t12-design-vis && python3 -m unittest test_evidence_review)
+# 关系软删除（visualization/）：全部使用临时库，不触碰正式结果库
+python3 -m unittest visualization.test_relationship_edits
 # 完整前端工具与 renderer 测试
 node --test vis/ch1t12-design-vis/src/utils/*.test.mjs vis/ch1t12-design-vis/src/renderers/*.test.mjs
 # 前端构建

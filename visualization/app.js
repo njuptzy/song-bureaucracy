@@ -14,6 +14,8 @@ const state = {
   onlyIssues: false,
   filterIssueType: null,
   showRecords: false,
+  showDeletedRelations: false,
+  relationEditStatus: null,
 };
 
 const RELATION_TYPE_ORDER = ["上下级机构", "编制隶属", "前后演变", "统称与实例"];
@@ -63,6 +65,80 @@ async function fetchJson(url) {
   return data;
 }
 
+async function postJson(url, body) {
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  let data = {};
+  try {
+    data = await resp.json();
+  } catch {
+    data = {};
+  }
+  if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  return data;
+}
+
+/* ---------------- 关系软删除 ---------------- */
+
+function relationSummaryText(rel) {
+  const arrow = rel.role === "subject" ? "→" : "←";
+  const other = rel.other_entity_title || "?";
+  return `${rel.relation_type || "关系"} ${arrow} ${other}`;
+}
+
+function relationEditsEnabled() {
+  return Boolean(state.meta?.relationship_edits?.enabled);
+}
+
+/** 删除是软删除：Relationships 行与它的引用、构建记录都保留，可再恢复。 */
+async function deleteRelationship(relId, summary) {
+  const reason = window.prompt(
+    `删除关系 #${relId}（${summary}）\n\n` +
+      "这是软删除：关系行、它的引用与构建记录都会保留，之后可以恢复。\n" +
+      "请填写删除理由（必填）：",
+    ""
+  );
+  if (reason === null) return;
+  if (!reason.trim()) {
+    window.alert("必须填写删除理由，本次未删除。");
+    return;
+  }
+  await runRelationEdit(`/api/relationships/${relId}/delete`, { reason, actor: "review-ui" }, "删除");
+}
+
+async function restoreRelationship(relId, summary) {
+  const reason = window.prompt(
+    `恢复关系 #${relId}（${summary}）\n\n可填写恢复理由（可留空）：`,
+    ""
+  );
+  if (reason === null) return;
+  await runRelationEdit(`/api/relationships/${relId}/restore`, { reason, actor: "review-ui" }, "恢复");
+}
+
+async function runRelationEdit(url, body, label) {
+  try {
+    const result = await postJson(url, body);
+    const events = result.deactivated_event_ids || result.reactivated_event_ids || [];
+    state.relationEditStatus = {
+      error: false,
+      text: `${label}成功：关系 #${result.relationship.id}${
+        events.length ? `，同步${label === "删除" ? "停用" : "恢复"}派生事件 ${events.length} 条` : ""
+      }${result.backup ? `；检查点 ${result.backup.split("/").pop()}` : ""}`,
+    };
+    state.meta = await fetchJson("/api/meta");
+    if (state.currentEntityModalId !== null) {
+      await openEntityModal(state.currentEntityModalId);
+    }
+    renderMeta();
+  } catch (err) {
+    state.relationEditStatus = { error: true, text: `${label}失败：${err.message}` };
+    renderModalToolbar();
+  }
+}
+
 /* ---------------- 顶栏 ---------------- */
 
 function renderMeta() {
@@ -71,6 +147,12 @@ function renderMeta() {
   $("metaCounts").innerHTML = Object.entries(m.counts)
     .map(([k, v]) => `<span class="count-pill">${escapeHtml(k)} <b>${v}</b></span>`)
     .join("");
+  const deleted = m.relationship_edits?.deleted_count || 0;
+  if (deleted) {
+    $("metaCounts").innerHTML +=
+      `<span class="count-pill count-pill-deleted" title="软删除的关系仍保留在库中，可恢复">` +
+      `已删除关系 <b>${deleted}</b></span>`;
+  }
 
   const chips = Object.entries(m.issue_counts)
     .sort((a, b) => b[1] - a[1])
@@ -383,10 +465,13 @@ function renderModalToolbar() {
   const reviewedTimepoints = timepoints.filter(
     (tp) => tp.id != null && state.reviewedTimepointIds.has(String(tp.id))
   ).length;
-  const reviewedRelationships = relationships.filter(
+  const activeRelationships = relationships.filter((rel) => !rel.deleted);
+  const deletedCount = relationships.length - activeRelationships.length;
+  const reviewedRelationships = activeRelationships.filter(
     (rel) => rel.id != null && state.reviewedRelationshipIds.has(String(rel.id))
   ).length;
 
+  const status = state.relationEditStatus;
   toolbar.innerHTML = `
     <div class="relation-filters">
       <span class="modal-toolbar-label">显示关系：</span>
@@ -401,11 +486,21 @@ function renderModalToolbar() {
         </label>`
         )
         .join("")}
+      ${
+        deletedCount
+          ? `<button type="button" class="record-toggle ${
+              state.showDeletedRelations ? "record-toggle-active" : ""
+            }" data-toggle-deleted="1">${
+              state.showDeletedRelations ? "隐藏" : "显示"
+            }已删除关系 ${deletedCount}</button>`
+          : ""
+      }
+      ${status ? `<span class="rel-edit-status ${status.error ? "is-error" : ""}">${escapeHtml(status.text)}</span>` : ""}
     </div>
     <div class="review-progress">
       <span>时间点已确认 <b>${reviewedTimepoints}</b> / ${timepoints.length}</span>
       <span class="review-progress-sep">·</span>
-      <span>关系已确认 <b>${reviewedRelationships}</b> / ${relationships.length}</span>
+      <span>关系已确认 <b>${reviewedRelationships}</b> / ${activeRelationships.length}</span>
     </div>`;
 
   toolbar.querySelectorAll("input[data-relation-type]").forEach((input) => {
@@ -416,6 +511,13 @@ function renderModalToolbar() {
       renderModalTimeline();
     });
   });
+  const toggleDeleted = toolbar.querySelector("[data-toggle-deleted]");
+  if (toggleDeleted) {
+    toggleDeleted.addEventListener("click", () => {
+      state.showDeletedRelations = !state.showDeletedRelations;
+      renderModalTimeline();
+    });
+  }
 }
 
 function bindTimepointReviewEvents() {
@@ -454,6 +556,26 @@ function bindRelationshipReviewEvents() {
   });
 }
 
+/** 关系软删除：按钮代理在容器上，重绘后无需重新绑定。 */
+function bindRelationEditEvents() {
+  const root = $("modalTimeline");
+  if (!root || root.dataset.relEditBound === "1") return;
+  root.dataset.relEditBound = "1";
+  root.addEventListener("click", (ev) => {
+    const del = ev.target.closest("[data-rel-delete]");
+    const restore = ev.target.closest("[data-rel-restore]");
+    if (!del && !restore) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const button = del || restore;
+    const relId = Number(button.dataset.relDelete || button.dataset.relRestore);
+    const rel = uniqueModalRelationships().find((item) => item.id === relId);
+    const summary = rel ? relationSummaryText(rel) : "关系";
+    if (del) deleteRelationship(relId, summary);
+    else restoreRelationship(relId, summary);
+  });
+}
+
 function renderModalTimeline() {
   const e = state.currentEntityModalData;
   if (!e) return;
@@ -467,12 +589,14 @@ function renderModalTimeline() {
           relationFilter: state.visibleRelationTypes,
           reviewableTimepoint: true,
           reviewableRelations: true,
+          allowRelationEdits: true,
         })
       )
       .join("");
   bindCitationEvents($("modalTimeline"), $("modalEntries"));
   bindTimepointReviewEvents();
   bindRelationshipReviewEvents();
+  bindRelationEditEvents();
   renderModalToolbar();
 }
 
@@ -482,9 +606,13 @@ function renderTimepoint(tp, currentEntryId, options = {}) {
   if (tp.attr_officer_type) attrs.push(`官职分类：${escapeHtml(tp.attr_officer_type)}`);
   if (tp.attr_grade) attrs.push(`品阶：${escapeHtml(tp.attr_grade)}`);
   const noCite = !tp.citations.length && !tp.is_placeholder;
-  const relationships = (tp.relationships || []).filter(
-    (rel) => !options.relationFilter || options.relationFilter.has(rel.relation_type || "关系")
-  );
+  const relationships = (tp.relationships || [])
+    .filter(
+      (rel) => !options.relationFilter || options.relationFilter.has(rel.relation_type || "关系")
+    )
+    // 软删除的关系默认隐藏，避免继续参与阅读；需要时可从工具栏显式展开恢复。
+    .filter((rel) => !rel.deleted || state.showDeletedRelations);
+  const canEdit = options.allowRelationEdits && relationEditsEnabled();
   const reviewedTimepoint =
     options.reviewableTimepoint && tp.id != null && state.reviewedTimepointIds.has(String(tp.id));
   return `
@@ -519,17 +647,41 @@ function renderTimepoint(tp, currentEntryId, options = {}) {
             return `
         <div class="relation ${rel.citations.length ? "" : "rel-warn"} ${
               reviewed ? "relation-reviewed" : ""
-            }" ${rel.id != null ? `data-rel-id="${escapeHtml(rel.id)}"` : ""}>
+            } ${rel.deleted ? "rel-deleted" : ""}" ${rel.id != null ? `data-rel-id="${escapeHtml(rel.id)}"` : ""}>
           <div class="rel-head"><span class="rel-summary">${relationText(rel)}
-            ${rel.citations.length ? "" : `<span class="tag tag-orange">无引用</span>`}</span>
+            ${rel.citations.length ? "" : `<span class="tag tag-orange">无引用</span>`}
+            ${rel.deleted ? `<span class="tag tag-red">已删除</span>` : ""}</span>
+            <span class="rel-actions">
             ${
-              options.reviewableRelations && rel.id != null
+              canEdit && rel.id != null && !rel.deleted
+                ? `<button type="button" class="rel-edit-btn rel-delete-btn" data-rel-delete="${escapeHtml(
+                    rel.id
+                  )}" title="软删除该关系：保留引用与构建记录，可恢复">删除</button>`
+                : ""
+            }
+            ${
+              canEdit && rel.id != null && rel.deleted
+                ? `<button type="button" class="rel-edit-btn rel-restore-btn" data-rel-restore="${escapeHtml(
+                    rel.id
+                  )}" title="恢复该关系到视图中">恢复</button>`
+                : ""
+            }
+            ${
+              options.reviewableRelations && rel.id != null && !rel.deleted
                 ? `<label class="relation-review" title="勾选表示这条关系已经人工核对确认"><input type="checkbox" data-review-rel-id="${escapeHtml(
                     rel.id
                   )}" ${reviewed ? "checked" : ""}> 已确认</label>`
                 : ""
             }
+            </span>
           </div>
+          ${
+            rel.deleted && rel.deletion
+              ? `<div class="rel-deletion-note">${escapeHtml(rel.deletion.created_at || "")}${
+                  rel.deletion.actor ? ` · ${escapeHtml(rel.deletion.actor)}` : ""
+                } 删除：${escapeHtml(rel.deletion.reason || "")}</div>`
+              : ""
+          }
           ${renderBuildRecords(rel.build_records)}
           ${rel.citations.map((c) => renderCitation(c, currentEntryId)).join("")}
         </div>`;
@@ -646,6 +798,8 @@ async function selectEntry(id) {
 async function openEntityModal(entityId) {
   const data = await fetchJson(`/api/entity/${entityId}`);
   const e = data.entity;
+  // 换成另一个实体时清掉上一条操作提示；同一实体的重绘要保留它。
+  if (state.currentEntityModalId !== e.id) state.relationEditStatus = null;
   state.currentEntityModalId = e.id;
   state.currentEntityModalData = e;
   modalRelationTypes().forEach((type) => {

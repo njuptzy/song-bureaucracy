@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""职官演变审查可视化 —— 本地只读 Web 服务。
+"""职官演变审查可视化 —— 本地 Web 服务。
 
 将结构化结果数据库（Entities/Timepoints/Relationships/Citations）与
 《宋代官制辞典》原文并排展示，按辞典条目逐条审查，自动标出可疑数据。
@@ -7,7 +7,10 @@
 启动：
   python3 visualization/server.py [--entry-db PATH] [--dict-db PATH] [--port 8642]
 
-数据库以只读模式打开（uri mode=ro），本服务绝不写库。
+读取一律使用只读连接（uri mode=ro）。唯一的写入是“关系软删除”：
+Relationships 行永不删除，只在同库追加 RelationshipDeletions 日志，并停用
+由该关系派生的 TimelineEvents（见 relationship_edits.py）。用 --read-only
+可以完全关闭该写入口，恢复纯只读服务。
 """
 
 from __future__ import annotations
@@ -28,12 +31,19 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
   sys.path.insert(0, str(ROOT))
+if str(STATIC_DIR) not in sys.path:
+  sys.path.insert(0, str(STATIC_DIR))
 
 from vis.backend.normalize_times import normalize_time
+
+import relationship_edits
 
 DEFAULT_ENTRY_DB = ROOT / "agent-v0612/records/v0614-v4-flash/song_bureaucracy_entries_v0614-v4-flash.db"
 DEFAULT_DICT_DB = ROOT / "data/database/song_bureaucracy_dictionary.db"
 DICT_TABLE = "chapter8t10"
+
+#: 由 main() 按 --read-only 设置；为 False 时关闭所有写接口。
+RELATIONSHIP_EDITS_ENABLED = True
 
 PLACEHOLDER_TIME = "未知"
 PLACEHOLDER_EVENT = "占位"
@@ -234,6 +244,21 @@ class Model:
     self.build_records_by_target: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
     for br in self.build_records:
       self.build_records_by_target[(br["target_table"], br["target_id"])].append(br)
+
+    # 关系软删除状态（表可能不存在，例如历史分编库）
+    self.relationship_deletions: dict[int, dict[str, Any]] = {}
+    self.deleted_relationship_ids: set[int] = set()
+    try:
+      conn = sqlite3.connect(f"file:{self.entry_db}?mode=ro", uri=True)
+      try:
+        self.deleted_relationship_ids = relationship_edits.deleted_relationship_ids(conn)
+        self.relationship_deletions = {
+          row["relationship_id"]: row for row in relationship_edits.deletion_log(conn)
+        }
+      finally:
+        conn.close()
+    except sqlite3.DatabaseError:
+      pass
 
   def _index_dictionary(self) -> None:
     self.entry_by_id = {row["id"]: row for row in self.dict_entries}
@@ -459,8 +484,10 @@ class Model:
           **common,
         )
 
-    # 关系：悬空、缺引用
+    # 关系：悬空、缺引用（已软删除的关系不再报问题，它已由人工判定失效）
     for rel in self.relationships:
+      if rel["id"] in self.deleted_relationship_ids:
+        continue
       missing = [
         f"{side}={rel[side]}"
         for side in ("subject_id", "object_id")
@@ -665,6 +692,8 @@ class Model:
               for c in self.cites_by_target.get(("Relationships", rel["id"]), [])
             ],
             "build_records": self._serialize_build_records("Relationships", rel["id"]),
+            "deleted": rel["id"] in self.deleted_relationship_ids,
+            "deletion": self.relationship_deletions.get(rel["id"]),
           }
         )
       tps.append(
@@ -717,6 +746,11 @@ class Model:
         {"id": eid, "title": self.entity_by_id[eid]["title"]} for eid in self.unlinked_entities
       ],
       "unlinked_issue_count": len(self.unlinked_issues),
+      "relationship_edits": {
+        "enabled": RELATIONSHIP_EDITS_ENABLED,
+        "deleted_count": len(self.deleted_relationship_ids),
+        "entry_db": str(self.entry_db),
+      },
     }
 
   def api_entries(self) -> list[dict[str, Any]]:
@@ -804,6 +838,28 @@ class Model:
   def api_issues(self) -> list[dict[str, Any]]:
     return self.issues
 
+  def api_relationship_deletions(self) -> dict[str, Any]:
+    """已软删除的关系，供页面列出并恢复。"""
+    rows = []
+    for rel_id, info in sorted(self.relationship_deletions.items()):
+      if info["action"] != "delete":
+        continue
+      rel = self.rel_by_id.get(rel_id)
+      summary = {"id": rel_id, "relation_type": None, "subject_title": None, "object_title": None}
+      if rel is not None:
+        for side, key in (("subject_id", "subject_title"), ("object_id", "object_title")):
+          other = self.tp_by_id.get(rel[side])
+          entity = self.entity_by_id.get(other["entity_id"]) if other else None
+          summary[key] = entity["title"] if entity else None
+        summary["relation_type"] = rel["relation_type"]
+        summary["subject_id"] = rel["subject_id"]
+        summary["object_id"] = rel["object_id"]
+      rows.append({**info, **summary})
+    return {
+      "enabled": RELATIONSHIP_EDITS_ENABLED,
+      "deleted": rows,
+    }
+
 
 # ---------------------------------------------------------------------------
 # 模型缓存：按两个数据库文件的 mtime 自动失效，刷新页面即见最新数据
@@ -825,6 +881,12 @@ class ModelCache:
         self._model = Model(self.entry_db, self.dict_db, self.dict_table)
         self._stamp = stamp
       return self._model
+
+  def invalidate(self) -> None:
+    """写库之后强制重建模型，不依赖文件 mtime 的精度。"""
+    with self._lock:
+      self._model = None
+      self._stamp = None
 
 
 # ---------------------------------------------------------------------------
@@ -900,8 +962,49 @@ class Handler(BaseHTTPRequestHandler):
       self._send_json(data if data else {"error": "entity not found"}, 200 if data else 404)
     elif path == "/api/issues":
       self._send_json(model.api_issues())
+    elif path == "/api/relationship-deletions":
+      self._send_json(model.api_relationship_deletions())
     else:
       self._send_json({"error": "unknown api"}, 404)
+
+  def _read_body(self) -> dict[str, Any]:
+    length = int(self.headers.get("Content-Length") or 0)
+    if length <= 0:
+      return {}
+    raw = self.rfile.read(length)
+    try:
+      data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+      return {}
+    return data if isinstance(data, dict) else {}
+
+  def do_POST(self) -> None:  # noqa: N802 (http.server 接口命名)
+    path = unquote(urlparse(self.path).path)
+    match = re.fullmatch(r"/api/relationships/(\d+)/(delete|restore)", path)
+    if match is None:
+      self._send_json({"error": "unknown api"}, 404)
+      return
+    if not RELATIONSHIP_EDITS_ENABLED:
+      self._send_json({"error": "本次以 --read-only 启动，写接口已关闭"}, 403)
+      return
+    relationship_id, action = int(match.group(1)), match.group(2)
+    body = self._read_body()
+    reason = str(body.get("reason") or "")
+    actor = str(body.get("actor") or "review-ui")
+    entry_db = self.cache.entry_db
+    try:
+      if action == "delete":
+        result = relationship_edits.soft_delete(entry_db, relationship_id, reason, actor)
+      else:
+        result = relationship_edits.restore(entry_db, relationship_id, reason, actor)
+    except relationship_edits.RelationshipEditError as exc:
+      self._send_json({"error": str(exc)}, 400)
+      return
+    except Exception as exc:  # 兜底：把异常暴露给页面方便排查
+      self._send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+      return
+    self.cache.invalidate()
+    self._send_json(result)
 
 
 def main() -> None:
@@ -911,7 +1014,12 @@ def main() -> None:
   parser.add_argument("--dict-table", default=DICT_TABLE,
                       help=f"辞典库中的条目表名（默认 {DICT_TABLE}）")
   parser.add_argument("--port", type=int, default=8642)
+  parser.add_argument("--read-only", action="store_true",
+                      help="关闭关系软删除写接口，恢复纯只读服务")
   args = parser.parse_args()
+
+  global RELATIONSHIP_EDITS_ENABLED
+  RELATIONSHIP_EDITS_ENABLED = not args.read_only
 
   if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.dict_table):
     raise SystemExit(f"非法表名: {args.dict_table}")
@@ -928,6 +1036,10 @@ def main() -> None:
   server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
   print(f"结果数据库: {args.entry_db}")
   print(f"辞典数据库: {args.dict_db} (表 {args.dict_table})")
+  if RELATIONSHIP_EDITS_ENABLED:
+    print("关系软删除: 已启用（写入前自动生成 before-relationship-edits-*.db 检查点；加 --read-only 可关闭）")
+  else:
+    print("关系软删除: 已关闭（--read-only）")
   print(f"审查界面: http://127.0.0.1:{args.port}/")
   try:
     server.serve_forever()
