@@ -372,11 +372,6 @@ const timepointById=computed(()=>{
  return map;
 });
 // 事件字段里的“存废影响”写在来源时间点上：只有一个来源时才能直接写回。
-// 多来源事件：机构状态要选一个时间点写入，默认写第一个。
-const lifecycleTarget=ref(null);
-watch(lifecycleSource,source=>{
- lifecycleTarget.value=source?.multi?(source.points?.[0]?.id??null):null;
-},{immediate:true});
 const lifecycleSource=computed(()=>{
  if(!isTimelineSelection.value)return null;
  const refs=(editableTarget.value?.values?.source_record_ids||[]).filter(item=>item?.table==='Timepoints'&&item.id!=null);
@@ -393,6 +388,11 @@ const lifecycleSource=computed(()=>{
    :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
  return {id,supported:true,row:timepointById.value.get(id)||null,points,multi:false,note:''};
 });
+// 多来源事件：机构状态要选一个时间点写入，默认写第一个。
+const lifecycleTarget=ref(null);
+watch(lifecycleSource,source=>{
+ lifecycleTarget.value=source?.multi?(source.points?.[0]?.id??null):null;
+},{immediate:true});
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");
 const originalSelectionId = computed(() => (
