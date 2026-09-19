@@ -41,6 +41,11 @@ export function sanitizeCanvasState(value) {
         kind: value.selectedEvolutionItem.kind,
         id,
       };
+      // 粗分类时间线用 TimelineEvents 主键（V<id>）定位记录；丢掉它刷新后就回不到同一条记录。
+      const timelineEventId = finiteId(value.selectedEvolutionItem.timeline_event_id);
+      if (timelineEventId != null) {
+        state.selectedEvolutionItem.timeline_event_id = timelineEventId;
+      }
     }
   }
 
@@ -67,6 +72,10 @@ export function sanitizeCanvasState(value) {
   }
   if (typeof value.timelineSelectionActive === "boolean") {
     state.timelineSelectionActive = value.timelineSelectionActive;
+  }
+  // 右栏面板是“当前页面”的一部分：刷新后保持在依据/待归类页。
+  for (const key of ["recordDetailsOpen", "pendingOpen"]) {
+    if (typeof value[key] === "boolean") state[key] = value[key];
   }
   // Older builds persisted relation endpoint years as a selected interval.
   // A relation has two event times, not a continuous duration.

@@ -114,3 +114,28 @@ test("已移除的时间线树与对照视图不会从旧状态恢复", () => {
     selectedId: 174,
   });
 });
+
+test("粗分类时间线的选中记录与右栏面板随刷新保留", () => {
+  const storage = memoryStorage();
+  assert.equal(writeCanvasState({
+    viewMode: "evolution",
+    selectedId: 406,
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: 6527 },
+    recordDetailsOpen: true,
+    pendingOpen: false,
+  }, storage), true);
+  assert.deepEqual(readCanvasState(storage), {
+    viewMode: "evolution",
+    selectedId: 406,
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: 6527 },
+    recordDetailsOpen: true,
+    pendingOpen: false,
+  });
+});
+
+test("非布尔的面板开关与非法 V 主键不会写进状态", () => {
+  assert.deepEqual(sanitizeCanvasState({
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: "abc" },
+    recordDetailsOpen: "yes",
+  }), { selectedEvolutionItem: { kind: "timepoint", id: 6527 } });
+});

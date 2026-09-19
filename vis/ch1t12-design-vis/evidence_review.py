@@ -315,31 +315,31 @@ def load_evidence(
 
 def _validate_assessment(value: object, quotation: str, *, label: str, context: str = "") -> dict:
     if not isinstance(value, dict) or set(value) != {"verdict", "concise_quotations", "reason", "suggestion"}:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：核验结果结构不合法", code="invalid_model_output", status=502, retryable=True)
     verdict = value["verdict"]
     spans = value["concise_quotations"]
     reason = value["reason"]
     suggestion = value["suggestion"]
     if verdict not in {"supported", "not_supported", "contradicted", "irrelevant"}:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：verdict 取值不合法", code="invalid_model_output", status=502, retryable=True)
     if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 240:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：reason 缺失或超过 240 字", code="invalid_model_output", status=502, retryable=True)
     if not isinstance(suggestion, str) or not suggestion.strip() or len(suggestion.strip()) > 240:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：suggestion 缺失或超过 240 字", code="invalid_model_output", status=502, retryable=True)
     if not isinstance(spans, list) or any(not isinstance(span, str) for span in spans):
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：concise_quotations 必须是字符串数组", code="invalid_model_output", status=502, retryable=True)
     if verdict != "irrelevant" and not 1 <= len(spans) <= 3:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：verdict={verdict} 需要 1–3 条逐字片段", code="invalid_model_output", status=502, retryable=True)
     if verdict == "irrelevant" and spans != []:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：irrelevant 必须返回空数组", code="invalid_model_output", status=502, retryable=True)
     if len(set(spans)) != len(spans) or sum(map(len, spans)) > 600:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        raise EvidenceReviewError(f"{label}：逐字片断重复或合计超过 600 字", code="invalid_model_output", status=502, retryable=True)
     positions = []
     resolved_spans = []
     context_used = False
     for span in spans:
         if not span or len(span) > 600:
-            raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+            raise EvidenceReviewError(f"{label}：单条逐字片段为空或超过 600 字", code="invalid_model_output", status=502, retryable=True)
         resolved = _resolve_verbatim_span(span, quotation)
         if resolved is None and context:
             resolved = _resolve_verbatim_span(span, context)
@@ -371,7 +371,8 @@ def validate_model_result(value: object, quotation: str, dictionary_original: st
     if check_fields is not None:
         expected = {"checks", "dictionary_quotations"}
     if not isinstance(value, dict) or set(value) != expected:
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        got = sorted(value) if isinstance(value, dict) else type(value).__name__
+        raise EvidenceReviewError(f"模型返回的顶层字段不合法：{got}", code="invalid_model_output", status=502, retryable=True)
     result = {} if check_fields is not None else _validate_assessment(
         {key: value[key] for key in ("verdict", "concise_quotations", "reason", "suggestion")},
         quotation,
@@ -401,7 +402,8 @@ def validate_model_result(value: object, quotation: str, dictionary_original: st
     context = dictionary_original if check_fields is not None else ""
     check_fields = check_fields or ("event_type", "time_type", "lifecycle_effect")
     if not isinstance(checks, dict) or set(checks) != set(check_fields):
-        raise EvidenceReviewError("模型没有返回有效核验结果", code="invalid_model_output", status=502, retryable=True)
+        got = sorted(checks) if isinstance(checks, dict) else type(checks).__name__
+        raise EvidenceReviewError(f"模型返回的 checks 字段集合不符：{got}", code="invalid_model_output", status=502, retryable=True)
     result["checks"] = {
         key: _validate_assessment(checks[key], quotation, label=key, context=context)
         for key in check_fields
