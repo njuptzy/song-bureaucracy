@@ -320,9 +320,11 @@ function layoutRow(row,lane){
   // 画一个小图标并连一条引线，这样每条记录都有图标可认，又不会互相压在一起。
   if(lane==='evolution')marks=marks.map(mark=>{
     if(/^E:T\d+:/.test(String(mark.record.contract?.source_key||'')))return mark;
-    // 存续终点的事件文字已经排在轴带上，这里不再补小图标；
-    // 其余事件在自己的行内标签旁画小图标并连引线，保证每条记录都有图标可认。
-    if(mark.pinnedEnd)return {...mark,hideGlyph:true,calloutX:null};
+    // 事件记录：线上一律不叠图标，改为「自己的图标 + 自己的文字」。
+    // 存续终点的事件文字排在轴带上方，图标放在文字左边（整体右移，避免压住线上的状态图标）；
+    // 其余事件在行内标签旁画小图标并连引线。
+    if(mark.pinnedEnd)return {...mark,hideGlyph:true,calloutX:null,
+      labelX:mark.x+48,bandGlyphX:mark.x+30};
     return {...mark,hideGlyph:true,calloutX:mark.x,calloutY:(mark.labelY??baseline)+6,showAnchor:true};
   });
   // 存续终点标签排在轴带虚线上方，并按同日同源记录合并重复的状态图标（见 utils/timeline_annotations.js）。
