@@ -84,7 +84,7 @@
               <button type="button" class="icon-command" title="清空当前选择" @click="$emit('clear-selection')">×</button>
             </header>
 
-            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" advanced /><template v-else-if="isTimepointSelection">
+            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" advanced @locate="$emit('locate-timepoint',$event)" /><template v-else-if="isTimepointSelection">
               <div class="editor-tabs" role="tablist">
                 <button v-for="item in timepointActions" :key="item.value" type="button"
                   :class="{ active: action === item.value }" @click="action = item.value">{{ item.label }}</button>
@@ -292,7 +292,7 @@ const props = defineProps({
   focusField: {type:Object,default:null},
 });
 const emit = defineEmits([
-  "toggle-edit", "toggle-drawer", "clear-selection", "add-operation", "workspace-action",
+  "toggle-edit", "toggle-drawer", "clear-selection", "add-operation", "workspace-action", "locate-timepoint",
   "remove-group", "commit", "restore", "delete-commit", "toggle-connect", "cancel-connect", "add-connection",
 ]);
 
@@ -374,14 +374,19 @@ const timepointById=computed(()=>{
 // 事件字段里的“存废影响”写在来源时间点上：只有一个来源时才能直接写回。
 const lifecycleSource=computed(()=>{
  if(!isTimelineSelection.value)return null;
- const {id,count}=backingTimepointId(editableTarget.value?.values?.source_record_ids);
- if(!id){
-  const sources=(editableTarget.value?.values?.source_record_ids||[]).filter(item=>item?.table==='Timepoints'&&item.id!=null).map(item=>`T${item.id}`);
-  return {id:null,supported:false,row:null,note:count
-    ?`本事件由 ${count} 个时间点派生（${sources.join('、')}）：机构状态写在时间点上，不在事件上，所以这里不能直接改，请选中对应时间点那一条记录再改`
-    :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
- }
- return {id,supported:true,row:timepointById.value.get(id)||null,note:''};
+ const refs=(editableTarget.value?.values?.source_record_ids||[]).filter(item=>item?.table==='Timepoints'&&item.id!=null);
+ const {id,count}=backingTimepointId(refs);
+ const entityTitles=new Map((props.data?.entities||[]).map(entity=>[String(entity.id),entity.title]));
+ // 每条来源时间点带上编号与所属对象，界面上给“前往”按钮直接跳过去改。
+ const points=refs.map(item=>{
+  const row=timepointById.value.get(item.id);
+  const title=entityTitles.get(String(row?.entity_id));
+  return {id:item.id,label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}`};
+ });
+ if(!id)return {id:null,supported:false,row:null,points,note:count
+   ?`本事件由 ${count} 个时间点派生（${points.map(point=>`T${point.id}`).join('、')}）：机构状态写在时间点上、不在事件上，请点下面的“前往”跳到那条时间点记录再改`
+   :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
+ return {id,supported:true,row:timepointById.value.get(id)||null,points,note:''};
 });
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");

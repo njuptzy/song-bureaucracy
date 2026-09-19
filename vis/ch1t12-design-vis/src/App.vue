@@ -51,6 +51,7 @@
       @toggle-drawer="toggleDrawer"
       @clear-selection="selectedFact = null"
       @add-operation="addOperation"
+      @locate-timepoint="locateTimepoint"
       @workspace-action="workspaceAction"
       @remove-group="removeGroup"
       @commit="commitDraft"
@@ -396,6 +397,9 @@ async function loadCommits() {
   const payload = await revisionRequest("/api/revisions/commits");
   commits.value = payload.commits || [];
 }
+
+/** 从校订面板跳到某条来源时间点记录：交给 timeline 画布用定位框那套逻辑选中它。 */
+function locateTimepoint(id){ canvasRef.value?.locateTimepoint?.(id); }
 
 function toggleEditMode() {
   if (revisionState.value?.edit_locked) return;

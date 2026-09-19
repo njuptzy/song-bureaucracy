@@ -7,7 +7,8 @@
       </button>
     </div>
     <div v-if="lifecycle" class="lifecycle-row">
-      <span>机构状态：<b>{{ lifecycle.value || '未设' }}</b><small v-if="!lifecycle.id">本事件由 {{ lifecycle.count }} 个时间点派生，机构状态写在时间点上、不在事件上，请选中对应时间点那条记录再改（存续起止只由机构状态决定）</small><small v-else>写在来源时间点 T{{ lifecycle.id }} 上，不参与引文核验</small></span>
+      <span>机构状态：<b>{{ lifecycle.value || '未设' }}</b><small v-if="!lifecycle.id">本事件由 {{ lifecycle.count }} 个时间点派生，机构状态写在时间点上、不在事件上（存续起止只由机构状态决定）</small><small v-else>写在来源时间点 T{{ lifecycle.id }} 上，不参与引文核验</small></span>
+      <button v-for="point in lifecycle.points || []" :key="point.id" type="button" @click="$emit('locate',point.id)">前往 {{ point.label }}</button>
       <button v-if="lifecycle.id" type="button" @click="$emit('edit-field','lifecycle_effect')">修改此字段</button>
     </div>
     <div v-if="activeCheck" class="check-detail">
@@ -37,7 +38,7 @@ const props = defineProps({
   busy: { type: Boolean, default: false },
   lifecycle: { type: Object, default: null },
 });
-defineEmits(['edit-field', 'review-all']);
+defineEmits(['edit-field', 'review-all', 'locate']);
 const expanded = ref('');
 const editedFields = computed(() => timelineEditedFields(props.timelineEvent));
 const merged = computed(() => mergeCitationChecks(props.fieldNames, props.entries));
