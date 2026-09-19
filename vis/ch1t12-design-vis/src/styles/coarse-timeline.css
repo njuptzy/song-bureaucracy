@@ -239,10 +239,11 @@
 .duration-segment.edited{stroke:#2f6070;}
 .revision-tag{margin:4px 0;font-size:11px;line-height:1.6;color:#2f6070;}
 
-/* 改名继承：改名型「前后演变」的后继对象属于同一条制度线，其记录并入本条线并标出来源。 */
-.inherit-tag{margin:4px 0;font-size:11px;line-height:1.6;color:#2f6070;}
-.record-label.inherited{color:#2f6070!important;text-decoration:underline dotted #2f607099;text-underline-offset:2px;}
-.pending-record em.inherit{border-color:#2f607066;color:#2f6070;}
+/* 改名继承：改名型「前后演变」的后继对象属于同一条制度线，其记录并入本条线并标出来源。
+   这里只用中性虚线和文字「· 承自 X」标注，绝不使用人工修订的蓝色，避免被误读成人工改过。 */
+.inherit-tag{margin:4px 0;font-size:11px;line-height:1.6;color:#756156;}
+.record-label.inherited{text-decoration:underline dotted #91806999;text-underline-offset:2px;}
+.pending-record em.inherit{border-color:#91806966;color:#756156;}
 
 /* 定位记录：按 V/T/R 编号或事件关键词直接选中并跳到该年 */
 .record-locator-bar{flex:none;display:flex;margin:0 0 6px;}
