@@ -5,10 +5,7 @@ for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: crow
  const marks=[{x:100,width:140},{x:100,width:130},{x:110,width:140},{x:400,width:80}];
  const result=layoutTimelineAnnotations(marks,35,lane,900);
  assert.deepEqual(result.map(m=>m.x),marks.map(m=>m.x));
- // 时间锚点与配额基线不被标签挤动；演变主线会把拥挤的标签排到虚线上方，用上那条空白。
- assert.ok(result.every(m=>m.y===35));
- if(lane==='evolution')assert.ok(result.some(m=>m.labelY<35),'演变主线允许标签排到虚线上方');
- else assert.ok(result.every(m=>m.labelY>35));
+ assert.ok(result.every(m=>m.y===35 && m.labelY>35));
  assert.equal(result.filter(m=>m.x===100&&m.showAnchor).length,1);
  for(let i=0;i<result.length;i++)for(let j=i+1;j<result.length;j++){
  const a=result[i],b=result[j];if(a.labelY===b.labelY)assert.ok(a.labelX+a.width<b.labelX||b.labelX+b.width<a.labelX);

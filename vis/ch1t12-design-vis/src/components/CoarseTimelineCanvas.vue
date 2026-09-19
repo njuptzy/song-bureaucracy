@@ -53,8 +53,8 @@
                     <span v-if="mark.record.disputed" class="dispute-marker"><TimelineGlyph name="doubt" :size="8" /></span>
 
                   </button>
-                  <button v-if="!mark.bandLabel && (mark.calloutX!=null || mark.rowGlyphX!=null)" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey,covered:isCovered(mark.record.key)}" :style="{left:`${mark.rowGlyphX ?? mark.calloutX}px`,top:`${mark.rowGlyphY ?? mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="lane.id==='evolution'?16:23.808" /></button>
-                  <button v-if="!mark.hideLabel && !mark.bandLabel && !(lane.id==='evolution' && mark.pinnedEnd)" class="record-label" :class="{ selected: mark.record.key===selectedKey, covered: isCovered(mark.record.key), edited: mark.record.edited, 'staff-label': lane.id==='staff', 'observation-label':mark.compactObservation || mark.changeAnnotation, 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty', inherited: !!mark.record.inheritedFrom }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
+                  <button v-if="mark.calloutX!=null || mark.rowGlyphX!=null" class="record-mark annotation-glyph" :class="{selected:mark.record.key===selectedKey,covered:isCovered(mark.record.key)}" :style="{left:`${mark.rowGlyphX ?? mark.calloutX}px`,top:`${mark.rowGlyphY ?? mark.calloutY}px`}" :title="recordTitle(mark.record)" :aria-label="recordTitle(mark.record)" @click="selectRecord(mark.record)"><TimelineGlyph :name="recordGlyph(mark.record)" :size="lane.id==='evolution'?16:23.808" /></button>
+                  <button v-if="!mark.hideLabel && !(lane.id==='evolution' && mark.pinnedEnd)" class="record-label" :class="{ selected: mark.record.key===selectedKey, covered: isCovered(mark.record.key), edited: mark.record.edited, 'staff-label': lane.id==='staff', 'observation-label':mark.compactObservation || mark.changeAnnotation, 'event-label': ['evolution','duty'].includes(lane.id), 'duty-label': lane.id==='duty', inherited: !!mark.record.inheritedFrom }" :style="{left:`${mark.labelX}px`,top:`${mark.labelY}px`,width:`${mark.width}px`}" :title="recordTitle(mark.record)" @click="selectRecord(mark.record)"><template v-if="lane.id==='staff' && mark.record.kind==='relation'"><strong>{{ mark.record.quota ?? mark.record.quotaText }}</strong><small>{{ mark.label }}</small></template><template v-else>{{ mark.label }}</template></button>
                 </template>
               </div>
               <div v-if="visibility.undated" class="undated-cell" :style="{paddingTop:`${Math.max(0,row.baseline+(lane.id==='evolution'?16:-16))}px`}"><span class="undated-guide" :style="{top:`${row.baseline}px`}"></span><button v-for="record in row.undated" :key="record.key" class="undated-record" :style="{width:`${undatedWidth(record,lane.id)}px`}" :class="{selected:record.key===selectedKey,covered:isCovered(record.key),edited:record.edited}" :title="recordTitle(record)" @click="selectRecord(record)"><span v-if="lane.id==='staff' && record.quota!=null" class="undated-quota"><span class="quota-bar" :style="{height:`${quotaHeight(record.quota)}px`}"></span><span class="quota-circle"></span><span class="undated-quota-number">{{ record.quota }}</span></span><TimelineGlyph v-else :name="recordGlyph(record)" :size="22" /><span>{{ row.label }}<small v-if="lane.id==='staff' && record.quota==null">{{ record.quotaText || record.personnelText }}</small><small v-else>时间未详</small></span></button></div>
@@ -304,7 +304,7 @@ function layoutRow(row,lane){
   let undatedLines=0,used=0;
   if(visibility.undated)for(const record of undated){const width=undatedWidth(record,lane);if(!undatedLines || used+width+5>panes.undated-20){undatedLines++;used=width;}else used+=width+5;}
   const barHeight=Math.max(0,...[...dated,...(visibility.undated?undated:[])].map(r=>r.quota!=null?quotaHeight(r.quota)+4.5:0));
-  let baseline=lane==='staff'?Math.max(22,barHeight+8):(lane==='evolution'?35.52:18);
+  const baseline=lane==='staff'?Math.max(22,barHeight+8):(lane==='evolution'?35.52:18);
   marks=[...layoutTimelineAnnotations(marks.filter(mark=>!mark.hideLabel),baseline,lane,G.plotWidth),
     ...marks.filter(mark=>mark.hideLabel).map(mark=>({...mark,y:baseline,labelY:baseline,calloutY:baseline,calloutX:null,showAnchor:true}))].map(mark=>{
     // Lifecycle endpoints stay at their actual year on the row baseline.
@@ -315,21 +315,6 @@ function layoutRow(row,lane){
       labelY:lane==='staff'?mark.labelY:baseline-20};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
-  // 演变主线的标签在虚线上下来回排：把基线整体下移到最上面一排标签之下，保证它们仍落在轴带内。
-  if(lane==='evolution'){
-    const visible=marks.filter(mark=>!mark.hideLabel);
-    if(visible.length){
-      const top=Math.min(...visible.map(mark=>mark.labelY));
-      const shift=Math.max(0,8-top);
-      if(shift>0){
-        marks=marks.map(mark=>({...mark,labelY:mark.labelY+shift,calloutY:(mark.calloutY??mark.labelY)+shift,y:mark.y===baseline?baseline+shift:mark.y}));
-        baseline+=shift;
-      }
-    }
-    // 落在轴带高度内的标签（虚线上方那一排）由轴带组件绘制，否则会被轴带背景盖住。
-    const bandBottom=baseline+14;
-    marks=marks.map(mark=>mark.labelY<bandBottom?{...mark,bandLabel:true,leaderPath:''}:mark);
-  }
   // 机构演变主线上的图标只表示机构状态：状态记录（E:T…，启用/罢废）画在线上；
   // 事件记录（分出/合入/改名/设置…）不再往线段上叠图标，而是在自己的文字标签旁
   // 画一个小图标并连一条引线，这样每条记录都有图标可认，又不会互相压在一起。
