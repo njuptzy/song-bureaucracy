@@ -6,11 +6,16 @@ const state = {
   meta: null,
   currentEntryId: null,
   currentEntityModalId: null,
+  currentEntityModalData: null,
+  visibleRelationTypes: new Set(["上下级机构", "编制隶属", "前后演变", "统称与实例"]),
+  reviewedRelationshipIds: new Set(),
   filterText: "",
   onlyIssues: false,
   filterIssueType: null,
   showRecords: false,
 };
+
+const RELATION_TYPE_ORDER = ["上下级机构", "编制隶属", "前后演变", "统称与实例"];
 
 const $ = (id) => document.getElementById(id);
 const entityEmbedMode = new URLSearchParams(location.search).get("embed") === "entity";
@@ -279,12 +284,141 @@ function relationText(rel) {
     ${extra.length ? `<span class="rel-extra">（${extra.join("，")}）</span>` : ""}`;
 }
 
-function renderTimepoint(tp, currentEntryId) {
+function reviewedRelationshipsStorageKey() {
+  return `song-bureaucracy:reviewed-relationships:${state.meta?.entry_db || "default"}`;
+}
+
+function loadReviewedRelationships() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(reviewedRelationshipsStorageKey()) || "[]");
+    state.reviewedRelationshipIds = new Set(Array.isArray(ids) ? ids.map(String) : []);
+  } catch {
+    state.reviewedRelationshipIds = new Set();
+  }
+}
+
+function saveReviewedRelationships() {
+  const value = JSON.stringify(
+    [...state.reviewedRelationshipIds].sort((a, b) => Number(a) - Number(b))
+  );
+  try {
+    localStorage.setItem(reviewedRelationshipsStorageKey(), value);
+  } catch {
+    // 内嵌模式下部分浏览器会限制第三方 localStorage。
+    // 此时仍保留当前页面内的确认状态，不让存储异常阻断复选框交互。
+  }
+}
+
+function uniqueModalRelationships() {
+  const seen = new Set();
+  const relationships = [];
+  for (const tp of state.currentEntityModalData?.timepoints || []) {
+    for (const rel of tp.relationships || []) {
+      const key = rel.id == null ? `missing:${tp.id}:${relationships.length}` : `id:${rel.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      relationships.push(rel);
+    }
+  }
+  return relationships;
+}
+
+function modalRelationTypes() {
+  const types = new Set(uniqueModalRelationships().map((rel) => rel.relation_type || "关系"));
+  return [
+    ...RELATION_TYPE_ORDER.filter((type) => types.has(type)),
+    ...[...types].filter((type) => !RELATION_TYPE_ORDER.includes(type)).sort(),
+  ];
+}
+
+function renderModalToolbar() {
+  const toolbar = $("modalToolbar");
+  if (!toolbar) return;
+  const relationships = uniqueModalRelationships();
+  const types = modalRelationTypes();
+  const counts = new Map();
+  relationships.forEach((rel) => {
+    const type = rel.relation_type || "关系";
+    counts.set(type, (counts.get(type) || 0) + 1);
+  });
+  const reviewed = relationships.filter(
+    (rel) => rel.id != null && state.reviewedRelationshipIds.has(String(rel.id))
+  ).length;
+
+  toolbar.innerHTML = `
+    <div class="relation-filters">
+      <span class="modal-toolbar-label">显示关系：</span>
+      ${types
+        .map(
+          (type) => `
+        <label class="relation-filter">
+          <input type="checkbox" data-relation-type="${escapeHtml(type)}" ${
+            state.visibleRelationTypes.has(type) ? "checked" : ""
+          }>
+          <span>${escapeHtml(type)}</span><b>${counts.get(type) || 0}</b>
+        </label>`
+        )
+        .join("")}
+    </div>
+    <div class="review-progress">已确认 <b>${reviewed}</b> / ${relationships.length}</div>`;
+
+  toolbar.querySelectorAll("input[data-relation-type]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const type = input.dataset.relationType;
+      if (input.checked) state.visibleRelationTypes.add(type);
+      else state.visibleRelationTypes.delete(type);
+      renderModalTimeline();
+    });
+  });
+}
+
+function bindRelationshipReviewEvents() {
+  $("modalTimeline").querySelectorAll("input[data-review-rel-id]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const relId = input.dataset.reviewRelId;
+      if (input.checked) state.reviewedRelationshipIds.add(relId);
+      else state.reviewedRelationshipIds.delete(relId);
+      saveReviewedRelationships();
+      $("modalTimeline").querySelectorAll(".relation[data-rel-id]").forEach((row) => {
+        if (row.dataset.relId !== relId) return;
+        row.classList.toggle("relation-reviewed", input.checked);
+        const checkbox = row.querySelector("input[data-review-rel-id]");
+        if (checkbox) checkbox.checked = input.checked;
+      });
+      renderModalToolbar();
+    });
+  });
+}
+
+function renderModalTimeline() {
+  const e = state.currentEntityModalData;
+  if (!e) return;
+  $("modalTimeline").innerHTML =
+    (e.chain_problems.length
+      ? `<div class="chain-problems">⚠ ${e.chain_problems.map(escapeHtml).join("；")}</div>`
+      : "") +
+    e.timepoints
+      .map((tp) =>
+        renderTimepoint(tp, null, {
+          relationFilter: state.visibleRelationTypes,
+          reviewableRelations: true,
+        })
+      )
+      .join("");
+  bindCitationEvents($("modalTimeline"), $("modalEntries"));
+  bindRelationshipReviewEvents();
+  renderModalToolbar();
+}
+
+function renderTimepoint(tp, currentEntryId, options = {}) {
   const attrs = [];
   if (tp.attr_category) attrs.push(`类别：${escapeHtml(tp.attr_category)}`);
   if (tp.attr_officer_type) attrs.push(`官职分类：${escapeHtml(tp.attr_officer_type)}`);
   if (tp.attr_grade) attrs.push(`品阶：${escapeHtml(tp.attr_grade)}`);
   const noCite = !tp.citations.length && !tp.is_placeholder;
+  const relationships = (tp.relationships || []).filter(
+    (rel) => !options.relationFilter || options.relationFilter.has(rel.relation_type || "关系")
+  );
   return `
     <div class="timepoint ${tp.is_placeholder ? "tp-placeholder" : ""} ${noCite ? "tp-warn" : ""}">
       <div class="tp-head">
@@ -301,16 +435,28 @@ function renderTimepoint(tp, currentEntryId) {
       ${attrs.length ? `<div class="tp-attrs">${attrs.join(" ｜ ")}</div>` : ""}
       ${renderBuildRecords(tp.build_records)}
       ${tp.citations.map((c) => renderCitation(c, currentEntryId)).join("")}
-      ${tp.relationships
+      ${relationships
         .map(
-          (rel) => `
-        <div class="relation ${rel.citations.length ? "" : "rel-warn"}">
-          <div class="rel-head">${relationText(rel)}
-            ${rel.citations.length ? "" : `<span class="tag tag-orange">无引用</span>`}
+          (rel) => {
+            const reviewed = rel.id != null && state.reviewedRelationshipIds.has(String(rel.id));
+            return `
+        <div class="relation ${rel.citations.length ? "" : "rel-warn"} ${
+              reviewed ? "relation-reviewed" : ""
+            }" ${rel.id != null ? `data-rel-id="${escapeHtml(rel.id)}"` : ""}>
+          <div class="rel-head"><span class="rel-summary">${relationText(rel)}
+            ${rel.citations.length ? "" : `<span class="tag tag-orange">无引用</span>`}</span>
+            ${
+              options.reviewableRelations && rel.id != null
+                ? `<label class="relation-review" title="勾选表示这条关系已经人工核对确认"><input type="checkbox" data-review-rel-id="${escapeHtml(
+                    rel.id
+                  )}" ${reviewed ? "checked" : ""}> 已确认</label>`
+                : ""
+            }
           </div>
           ${renderBuildRecords(rel.build_records)}
           ${rel.citations.map((c) => renderCitation(c, currentEntryId)).join("")}
-        </div>`
+        </div>`;
+          }
         )
         .join("")}
     </div>`;
@@ -424,14 +570,14 @@ async function openEntityModal(entityId) {
   const data = await fetchJson(`/api/entity/${entityId}`);
   const e = data.entity;
   state.currentEntityModalId = e.id;
+  state.currentEntityModalData = e;
+  modalRelationTypes().forEach((type) => {
+    if (!RELATION_TYPE_ORDER.includes(type)) state.visibleRelationTypes.add(type);
+  });
   if (location.hash !== `#entity=${e.id}`) {
     history.replaceState(null, "", `#entity=${e.id}`);
   }
   $("modalTitle").textContent = `${e.title} （${e.type || "?"} #${e.id}）— 跨条目完整时间线`;
-  $("modalTimeline").innerHTML =
-    (e.chain_problems.length
-      ? `<div class="chain-problems">⚠ ${e.chain_problems.map(escapeHtml).join("；")}</div>`
-      : "") + e.timepoints.map((tp) => renderTimepoint(tp, null)).join("");
   $("modalEntries").innerHTML = data.entries.length
     ? data.entries
         .map(
@@ -443,7 +589,7 @@ async function openEntityModal(entityId) {
         )
         .join("")
     : `<p class="placeholder-tip">该实体没有关联到任何辞典条目</p>`;
-  bindCitationEvents($("modalTimeline"), $("modalEntries"));
+  renderModalTimeline();
   $("entityModal").classList.remove("hidden");
   if (entityEmbedMode && window.parent !== window) {
     window.parent.postMessage(
@@ -457,6 +603,7 @@ function closeEntityModal({ syncHash = true } = {}) {
   if (state.currentEntityModalId === null) return;
   $("entityModal").classList.add("hidden");
   state.currentEntityModalId = null;
+  state.currentEntityModalData = null;
   if (!syncHash || state.currentEntryId === null) return;
   const entryId = state.currentEntryId === "unlinked" ? "unlinked" : String(state.currentEntryId);
   history.replaceState(null, "", `#entry=${entryId}`);
@@ -470,6 +617,7 @@ async function init() {
     fetchJson("/api/entries"),
     fetchJson("/api/entities"),
   ]);
+  loadReviewedRelationships();
   renderMeta();
   renderEntryList();
   renderRecordToggle();

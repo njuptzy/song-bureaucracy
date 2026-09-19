@@ -350,9 +350,49 @@ mark.hl.active { background: var(--hl-active); outline: 2px solid var(--accent);
   font-size: 13px;
 }
 .rel-warn { border-left-color: var(--orange); background: var(--orange-bg); }
+.rel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rel-summary { min-width: 0; }
 .rel-head b { color: #41566e; }
 .tp-ref { color: var(--ink-soft); font-size: 12px; }
 .rel-extra { color: var(--ink-soft); }
+.relation-review {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid #b9c9bc;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.relation-review input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.relation-reviewed .relation-review {
+  border-color: #7fa087;
+  background: #e5f1e7;
+  color: #45644d;
+}
+.relation-reviewed {
+  border-left-color: #5d8a68;
+  background: #f0f7f1;
+}
+.relation-reviewed.rel-warn {
+  border-left-color: #5d8a68;
+  background: #f0f7f1;
+}
 
 /* ---------- BuildRecords 追溯 ---------- */
 .build-records {
@@ -418,6 +458,43 @@ mark.hl.active { background: var(--hl-active); outline: 2px solid var(--accent);
   padding: 4px 10px;
   cursor: pointer;
 }
+.modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: #fbfaf7;
+  font-size: 12px;
+}
+.relation-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.modal-toolbar-label { color: var(--ink-soft); }
+.relation-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+  user-select: none;
+}
+.relation-filter b {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.review-progress {
+  flex: 0 0 auto;
+  color: var(--ink-soft);
+}
+.review-progress b { color: #4f7b5a; }
 .modal-body {
   flex: 1;
   min-height: 0;
@@ -480,6 +557,10 @@ body.entity-embed .modal-close {
   }
   .modal-body {
     grid-template-columns: 1fr;
+  }
+  .modal-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
   }
   .modal-entries {
     border-left: 0;
