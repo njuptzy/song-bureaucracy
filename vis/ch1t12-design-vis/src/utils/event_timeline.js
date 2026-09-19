@@ -9,6 +9,15 @@ export function eventDate(event) {
   if(event.time_type==='range' && match && Number(match[1])<Number(match[2]))return {start:Number(match[1]),end:Number(match[2]),raw:event.raw_time || value,timeType:'range',basis:'事件发生时间范围'};
   return {start:null,end:null,raw:event.raw_time || '时间未定',timeType:'unknown',basis:'事件时间未定或字段不匹配'};
 }
+/** 人工修订（草稿）覆盖过的字段名；没有修订时返回空数组。 */
+export function timelineEditedFields(event) {
+  let overrides = event?.field_overrides;
+  if (typeof overrides === "string") {
+    try { overrides = JSON.parse(overrides); } catch { overrides = {}; }
+  }
+  return overrides && typeof overrides === "object" && !Array.isArray(overrides) ? Object.keys(overrides) : [];
+}
+
 export function boundaryRole(event) {
   const type=event.event_type;
   if(event.relation_type)return type==='affiliation_start'?'start':type==='affiliation_end'?'end':null;
@@ -70,6 +79,7 @@ export function buildEventTimeline(data, focusId, index) {
   for(const event of index.eventsByEntity?.get(String(focusId)) || data.timelineEvents || []) {
     if(event.active===0 || ![event.entity_id,event.source_entity_id,event.target_entity_id].includes(focus.id))continue;
     const sources=array(event.source_record_ids), relationRef=sources.find(s=>s.table==='Relationships'),pointRef=sources.find(s=>s.table==='Timepoints');
+    const editedFields=timelineEditedFields(event);
     const isRelation=!!event.relation_type;
     const source=index.entities.get(String(event.source_entity_id)),target=index.entities.get(String(event.target_entity_id));
     const counterpart=isRelation?(source?.id===focus.id?target:source):index.entities.get(String(event.entity_id));
@@ -81,7 +91,7 @@ export function buildEventTimeline(data, focusId, index) {
     records.push({key:`V${event.id}`,id:event.id,kind:isRelation?'relation':'timepoint',contract:event,entityId:focus.id,
       counterpartId:counterpart?.id,source,target,sourcePoint:index.points.get(String(sourceRaw?.subject_id)),targetPoint:index.points.get(String(sourceRaw?.object_id)),
       sourceId:relationRef?.id || pointRef?.id,evidenceKeys,raw:{...sourceRaw,event_type:event.event_type,lifecycle_effect:boundaryRole(event)==='start'?'activate':boundaryRole(event)==='end'?'deactivate':'preserve',relation_type:event.relation_type},
-      lane:auxiliary?null:event.lane,auxiliary,reason:Object.keys(typeof event.field_overrides==='string'?JSON.parse(event.field_overrides || '{}'):event.field_overrides || {}).length ? `使用人工修订后的事件字段；当前类型：${CONTRACT_EVENT_LABELS[event.event_type] || '待归类'}` : event.mapping_reason || '使用已保存事件字段',date,review:event.review_status,rowKey,rowLabel:counterpart?.title || entity?.title || '对象未载',
+      lane:auxiliary?null:event.lane,auxiliary,editedFields,edited:editedFields.length>0,reason:Object.keys(typeof event.field_overrides==='string'?JSON.parse(event.field_overrides || '{}'):event.field_overrides || {}).length ? `使用人工修订后的事件字段；当前类型：${CONTRACT_EVENT_LABELS[event.event_type] || '待归类'}` : event.mapping_reason || '使用已保存事件字段',date,review:event.review_status,rowKey,rowLabel:counterpart?.title || entity?.title || '对象未载',
       label:CONTRACT_EVENT_LABELS[event.event_type] || '待归类',description:event.description || '',
       quota:event.staff_quota,quotaText:event.staff_quota==null?'员额未载':`${event.staff_quota}人`,
       personnel:event.staff_type==='unknown'?null:event.staff_type,personnelText:{assignment:'差遣官',functional:'职事官',rank:'阶官',clerk:'吏',unknown:'性质未明'}[event.staff_type] || '',

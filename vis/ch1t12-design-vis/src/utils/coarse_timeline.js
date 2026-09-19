@@ -124,7 +124,9 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
       classification.auxiliary = true;
       classification.reason = '宋前记录，保留追溯但不进入宋代泳道';
     }
+    const edited = ['added', 'modified'].includes(raw._revision_status);
     return { key: `T${raw.id}`, id: raw.id, kind: 'timepoint', entityId: focus.id, raw,
+      editedFields: [], edited,
       ...classification, date: pointDate(raw), review: 'pending', rowKey: `entity:${focus.id}`,
       rowLabel: focus.title, label: EVENT_LABELS[raw.event_type] || '待归类', description: raw.event || '',
       ...(focus.type === '官职' ? personnelDisplay(data,focus,null,raw.attr_officer_type) : {personnel:null}),
@@ -142,7 +144,8 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
     const title = counterpart?.title || `对象未载（${outward ? raw.object_id : raw.subject_id}）`;
     const label = raw.relation_type === '上下级机构' ? (outward ? '隶属' : '上级')
       : raw.relation_type === '编制隶属' ? '编制' : raw.relation_type === '前后演变' ? '演变' : '统称';
-    records.push({ key: `R${raw.id}`, id: raw.id, kind: 'relation', raw, ...classification,
+    records.push({ key: `R${raw.id}`, id: raw.id, kind: 'relation', raw,
+      editedFields: [], edited: ['added', 'modified'].includes(raw._revision_status), ...classification,
       entityId: focus.id, counterpartId: counterpart?.id, source, target, sourcePoint: a, targetPoint: b,
       date: relationDate(a, b), review: 'pending',
       rowKey: `entity:${counterpart?.id ?? raw.id}:${outward ? 'out' : 'in'}`,

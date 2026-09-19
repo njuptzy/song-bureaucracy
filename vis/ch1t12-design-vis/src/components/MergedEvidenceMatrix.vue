@@ -8,7 +8,7 @@
     </div>
     <div v-if="activeCheck" class="check-detail">
       <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
-      <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }} <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
+      <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }}<span v-if="editedFields.includes(activeCheck.key)" class="field-edited">人工修订</span> <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
       <p v-if="activeCheck.failure && !activeCheck.contributions.length">{{ activeCheck.failure }}</p>
       <template v-for="(item,index) in activeCheck.contributions" :key="`${item.citationId}:${index}`">
         <p class="check-source">{{ verdictLabel(item.verdict) }} · {{ item.citation || `引文 ${item.citationId}` }}</p>
@@ -21,7 +21,7 @@
 </template>
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { timelineFieldValue, timelineReviewText } from '../utils/event_timeline.js';
+import { timelineFieldValue, timelineReviewText, timelineEditedFields } from '../utils/event_timeline.js';
 import { mergeCitationChecks } from '../utils/evidence_merge.js';
 
 const VERDICT_TEXT = { supported: '支持', not_supported: '证据不足', contradicted: '冲突', irrelevant: '无关' };
@@ -34,6 +34,7 @@ const props = defineProps({
 });
 defineEmits(['edit-field', 'review-all']);
 const expanded = ref('');
+const editedFields = computed(() => timelineEditedFields(props.timelineEvent));
 const merged = computed(() => mergeCitationChecks(props.fieldNames, props.entries));
 const checks = computed(() => props.fieldNames.map((key) => merged.value.fields[key]).filter(Boolean));
 const activeCheck = computed(() => checks.value.find((item) => item.key === expanded.value));

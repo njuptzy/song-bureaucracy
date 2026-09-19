@@ -73,3 +73,17 @@ test('待归类清单按时间从小到大，年代未定的排在最后',()=>{
  const model=buildCoarseTimeline(data,1);
  assert.deepEqual(model.pending.map(r=>r.id),[3,1,4,2]);
 });
+
+test('人工修订过的字段在记录上标为 edited',()=>{
+ const own=(id,extra={})=>event(id,'observed',1000,{lane:'affiliation',...extra});
+ const data={entities:[{id:1,title:'甲',type:'机构'},{id:2,title:'乙',type:'机构'}],timelineEvents:[
+  own(1,{field_overrides:{lane:'staff',staff_quota:2}}),
+  own(2,{field_overrides:'{"event_type":"abolish"}'}),
+  own(3),
+ ]};
+ const model=buildEventTimeline(data,1,timelineIndex(data));
+ assert.deepEqual(model.records[0].editedFields,['lane','staff_quota']);
+ assert.equal(model.records[0].edited,true);
+ assert.deepEqual(model.records[1].editedFields,['event_type']);
+ assert.equal(model.records[2].edited,false);
+});

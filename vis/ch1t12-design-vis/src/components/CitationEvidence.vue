@@ -11,7 +11,7 @@
       </div>
       <div v-if="activeCheck" class="check-detail">
         <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
-        <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }} <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
+        <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }}<span v-if="editedFields.includes(activeCheck.key)" class="field-edited">人工修订</span> <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
         <p v-if="activeCheck.failure">{{ activeCheck.failure }}</p>
         <p v-else>{{ activeCheck.result?.verdict==='supported' ? (activeCheck.result.evidence_scope==='context' ? '结合上下文支持' : '直接引文支持') : activeCheck.meta?.label || activeCheck.status }}</p>
         <blockquote v-for="(quote,i) in activeCheck.result?.concise_quotations || []" :key="i">{{ quote }}</blockquote>
@@ -24,7 +24,7 @@
   </article>
 </template>
 <script setup>
-import {timelineFieldValue,timelineReviewText} from '../utils/event_timeline.js';
+import {timelineFieldValue,timelineReviewText,timelineEditedFields} from '../utils/event_timeline.js';
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import {evidenceReviewKey,evidenceReviewButtonLabel,EVIDENCE_VERDICT_META,evidenceReviewQuotationHighlights,requestCachedEvidenceReview,requestEvidenceReview} from '../utils/evidence_review.js';
 import {evidenceLineSegments} from '../utils/evidence_highlight.js';
@@ -33,6 +33,7 @@ const props=defineProps({citation:{type:Object,required:true},timepointId:Number
 const emit=defineEmits(['edit-field','state-change']);
 const targetId=computed(()=>props.timelineEvent?.id);
 const expanded=ref('');
+const editedFields=computed(()=>timelineEditedFields(props.timelineEvent));
 const state=ref(null);
 const fieldNames=computed(()=>reviewFieldNames(props.timelineEvent));
 const checks=computed(()=>fieldNames.value.map(key=>{
