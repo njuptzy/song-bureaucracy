@@ -828,6 +828,29 @@ def build_payload(*, include_details: bool = True) -> dict:
     }
 
 
+def build_dictionary_entry(title: str) -> dict:
+    """按词条标题返回辞典原文，供时间点显示其引文出处的词条（如三司时间点引用“布库”条）。"""
+    wanted = (title or "").strip()
+    if not wanted:
+        raise ValueError("缺少词条标题")
+    if not DICT_TABLE.replace("_", "a").isalnum() or DICT_TABLE[0].isdigit():
+        raise ValueError("辞典表配置不合法")
+    dictionary = _connect(DICT_DB)
+    try:
+        row = dictionary.execute(
+            f'SELECT title, catalog, page, text, fields FROM "{DICT_TABLE}" '
+            "WHERE trim(title) = ? ORDER BY rowid LIMIT 1",
+            (wanted,),
+        ).fetchone()
+    finally:
+        dictionary.close()
+    if row is None:
+        raise ValueError(f"辞典中没有词条: {wanted}")
+    payload = _dictionary_row_payload(row, full_sections=True)
+    payload["title"] = row["title"]
+    return payload
+
+
 def build_entity_details(entity_id: int) -> dict:
     entries = _connect(ENTRIES_DB)
     dictionary = _connect(DICT_DB)
@@ -1786,6 +1809,12 @@ class Handler(BaseHTTPRequestHandler):
                         else "no-store"
                     ),
                 )
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+            return
+        if path == "/api/dictionary/entry":
+            try:
+                self._send_json(200, build_dictionary_entry(query.get("title", [""])[0]))
             except Exception as exc:  # noqa: BLE001
                 self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
             return

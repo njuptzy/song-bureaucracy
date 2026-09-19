@@ -74,7 +74,8 @@
       <HistoryTimeline :geometry="G" :range="timelineWindow" :meta="data.meta" :year="currentYear" :selection-active="selectionActive" :selected-range="selectedTimeRange" @year="setYear" @clear="clearYear" />
       <button class="sidebar-toggle" :class="{collapsed:panes.sidebarCollapsed}" :style="{left:`${sidebarLeft+(panes.sidebarCollapsed?-26:panes.sidebar-26)}px`}" :aria-expanded="!panes.sidebarCollapsed" :aria-label="panes.sidebarCollapsed?'展开原文与 AI':'收起右栏'" :title="panes.sidebarCollapsed?'展开原文与 AI':'收起右栏'" aria-controls="timeline-evidence-sidebar" @click="toggleSidebar"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="1" stroke="currentColor"/><path d="M13 4v12" stroke="currentColor" opacity=".55"/><path :d="panes.sidebarCollapsed?'M9.5 7 6.5 10 9.5 13':'M6.5 7 9.5 10 6.5 13'" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <aside id="timeline-evidence-sidebar" v-show="!panes.sidebarCollapsed" class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
-        <section class="original-panel"><HierarchyPanelFrame class="original-border" :notch-end="20+sourceTitle.length*20+12"/><h2 class="panel-title">{{ sourceTitle }}</h2><div class="source-toolbar"><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span><DictionaryPageButtons :pages="source.imagePages || []" :entry-title="sourceTitle" /></p><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav></div>
+        <section class="original-panel"><HierarchyPanelFrame class="original-border" :notch-end="20+displayedEntryTitle.length*20+12"/><h2 class="panel-title">{{ displayedEntryTitle }}</h2><div class="source-toolbar"><p class="panel-source-meta">《宋代官制辞典》<span v-if="source.page"> · 第 {{ source.page }} 页</span><DictionaryPageButtons :pages="source.imagePages || []" :entry-title="displayedEntryTitle" /></p><nav class="evidence-tabs"><button v-if="selected" @click="recordDetailsOpen=!recordDetailsOpen">{{ recordDetailsOpen?'收起依据':'依据' }}</button><button v-if="pendingOpen" @click="pendingOpen=false">返回原文</button><button :class="{ active: pendingOpen }" @click="pendingOpen=!pendingOpen">待归类 <b>{{ model.totals.pending }}</b></button><button class="audit-button" @click="exportAudit">导出分类表</button></nav></div>
+          <p v-if="evidenceEntryTitle" class="entry-switch"><span>{{ entryView==='evidence' ? `本条引文出处词条：${evidenceEntryTitle}` : `当前为主体词条：${sourceTitle}` }}</span><button @click="evidenceEntryView = entryView==='evidence' ? 'focus' : 'evidence'">{{ entryView==='evidence' ? `看主体词条「${sourceTitle}」` : `看引文出处「${evidenceEntryTitle}」` }}</button></p>
           <div v-if="pendingOpen" class="record-browser">
             <form class="record-search" role="search" @submit.prevent>
               <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4 14 14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
@@ -86,7 +87,7 @@
           </div>
           <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>事件时间：{{ currentEventTime(selected) }}</p><details class="source-time"><summary>来源记录时间</summary><p>{{ selected.date.raw || '未载' }}</p></details><details :key="selected.key" class="event-description"><summary>事件说明</summary><p>{{ selected.description }}</p></details><p>事件类型：{{ selected.label }}</p><div class="endpoint-page-links" v-if="relationshipEntries.length"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" @edit-field="$emit('edit-field',$event)" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text">{{ entry.text || '正在读取词条原文…' }}</div></section></template></template>
 
-            <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text">{{ originalText || '正在读取辞典原文…' }}</div>
+            <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ displayedEntryTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text">{{ originalText || (entryLoading ? `正在读取「${entryLoading}」词条…` : '正在读取辞典原文…') }}</div>
           </div>
           <footer class="source-footer">向下滚动阅读全文</footer>
         </section>
@@ -118,7 +119,7 @@ import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {buildTimelineYearTicks,formatTimelineSelectionHeader} from '../utils/timeline_data.js';
 import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord, searchRecords } from '../utils/coarse_timeline.js';
 import { relationshipSourceOriginal, mergedRelationshipEntries } from '../utils/relationship_source.js';
-import { dictionaryEntryText } from '../utils/dictionary_entry';
+import { dictionaryEntryText, citationEntryTitle } from '../utils/dictionary_entry';
 import { buildYearSnapshot } from '../utils/snapshot.js';
 import CitationEvidence from './CitationEvidence.vue';
 import { uniqueEvidenceCitations, requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
@@ -133,6 +134,8 @@ const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};
 const recordQuery=ref('');
+// 引文出处词条：三司的时间点常常引用别的词条（如“布库”条），右栏原文要能切到那一条。
+const evidenceEntryView=ref('evidence'),remoteEntries=reactive({}),entryLoading=ref('');
 const timelineWindow=ref(normalizeWindow(props.initialState?.timelineWindow));
 const selectionActive=ref(props.initialState?.timelineSelectionActive!==false);
 const visibility=reactive({evolution:true,affiliation:true,staff:true,duty:true,undated:true,...props.initialState?.timelineVisibility});
@@ -311,8 +314,29 @@ const relationEndpoints=computed(()=>{
 });
 const relationshipEntries=computed(()=>mergedRelationshipEntries(props.data,relationEvidenceKeys.value,relationEndpoints.value));
 const sourceTitle=computed(()=>model.value.focus?.title || '');
-const source=computed(()=>props.data.dictionary?.[sourceTitle.value] || {});
+// 当前记录引文出处里第一个不同于主体词条的词条名；解析不到就继续显示主体词条。
+const evidenceEntryTitle=computed(()=>{
+ const focusTitle=sourceTitle.value;
+ for(const citation of citations.value){
+  const title=citationEntryTitle(citation.citation);
+  if(title && title!==focusTitle)return title;
+ }
+ return '';
+});
+const entryView=computed(()=>evidenceEntryTitle.value && evidenceEntryView.value!=='focus' ? 'evidence' : 'focus');
+const displayedEntryTitle=computed(()=>entryView.value==='evidence' ? evidenceEntryTitle.value : sourceTitle.value);
+const displayedSource=computed(()=>props.data.dictionary?.[displayedEntryTitle.value] || remoteEntries[displayedEntryTitle.value] || {});
+const source=computed(()=>displayedSource.value);
 const originalText=computed(()=>[source.value.text || source.value.summary,...[['origin','职源与沿革'],['duty','职掌'],['composition','编制'],['children','下属机构'],['aliases','别称']].map(([k,title])=>source.value[k]?`${title}：${source.value[k]}`:'')].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join('\n\n'));
+watch([displayedEntryTitle,()=>props.data.dictionary],([title])=>{
+ if(!title || props.data.dictionary?.[title] || remoteEntries[title])return;
+ entryLoading.value=title;
+ fetch(`/api/dictionary/entry?title=${encodeURIComponent(title)}`,{cache:'no-store'})
+  .then(response=>response.ok?response.json():Promise.reject(new Error(String(response.status))))
+  .then(payload=>{remoteEntries[title]=payload;})
+  .catch(()=>{remoteEntries[title]={};})
+  .finally(()=>{if(entryLoading.value===title)entryLoading.value='';});
+},{immediate:true});
 function emitState(mode='evolution',overrides={}){emit('state-change',{...props.initialState,viewMode:mode,selectedId:focusId.value,evolutionEntityIds:[focusId.value],selectedRange:selectedTimeRange.value || [currentYear.value,currentYear.value],timelineWindow:[...timelineWindow.value],timelineVisibility:{...visibility},timelineSelectionActive:selectionActive.value,selectedEvolutionItem:selected.value?{kind:selected.value.kind,id:selected.value.sourceId ?? selected.value.id,timeline_event_id:selected.value.contract?selected.value.id:null}:null,...overrides});}
 function chooseEntity(id){focusId.value=id;selectedKey.value='';recordDetailsOpen.value=false;searchOpen.value=false;pendingOpen.value=false;for(const el of Object.values(laneScrolls))el?.scrollTo({top:0});emit('selection-change',null);emit('detail-entity-change',id);emitState();}
 function navigate(mode){const focus=model.value.focus;const keepYear=buildYearSnapshot(props.data,currentYear.value).entityIds.has(focusId.value);emitState(mode,{timelineSelectionActive:keepYear,selectedCategory:focus?.category || props.initialState?.selectedCategory || '中央机构',compositionFocusId:mode==='composition' && focus?.type==='机构'?focus.id:null});}
