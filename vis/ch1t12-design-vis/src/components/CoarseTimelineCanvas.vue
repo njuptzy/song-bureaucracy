@@ -117,7 +117,7 @@ import HierarchyPanelFrame from './HierarchyPanelFrame.vue';
 import { TIMELINE_GEOMETRY as BASE_GEOMETRY, normalizeWindow, yearPosition, panWindow, zoomWindow, fitWindow, dateInWindow } from '../utils/timeline_viewport.js';
 import {adaptiveHistoryTicks} from '../utils/history_labels.js';
 import {buildTimelineYearTicks,formatTimelineSelectionHeader} from '../utils/timeline_data.js';
-import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord, searchRecords, findRecordByQuery } from '../utils/coarse_timeline.js';
+import { buildCoarseTimeline, timelineIndex, recordGlyph, selectionForRecord, searchRecords, findRecordByQuery, findTimelineEventByQuery } from '../utils/coarse_timeline.js';
 import { relationshipSourceOriginal, mergedRelationshipEntries } from '../utils/relationship_source.js';
 import { dictionaryEntryText, citationEntryTitle } from '../utils/dictionary_entry';
 import { buildYearSnapshot } from '../utils/snapshot.js';
@@ -136,7 +136,7 @@ const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_eve
 const focusId=ref(props.initialState?.selectedId ?? props.data.entities.find(e=>e.type==='机构')?.id);
 const currentYear=ref(props.initialState?.selectedRange?.[0] || 960);
 const filters=reactive({}),sorts=reactive({}),sortMenu=ref(''),laneScrolls={};
-const recordQuery=ref(''),locatorQuery=ref('');
+const recordQuery=ref(''),locatorQuery=ref(''),pendingLocateKey=ref('');
 // 同一记录的多条引文共用一张核验矩阵：各条引文的状态在这里汇总。
 const citationStates=reactive({});
 // 以「事件 id : 引文 id」为键：同一条引文挂在不同事件上时结论不能串用。
@@ -426,11 +426,19 @@ function selectRecord(record){if(!record)return;if(selectedKey.value===record.ke
 function locateRecord(){
  const query=locatorQuery.value.trim();
  if(!query)return;
- const hit=findRecordByQuery(model.value.records,query);
  locatorQuery.value='';
- if(!hit){aiMessage.value=`没有找到“${query}”对应的记录（可用编号 V/T/R 或事件关键词）`;return;}
- aiMessage.value='';
- selectRecord(hit);
+ const hit=findRecordByQuery(model.value.records,query);
+ if(hit){aiMessage.value='';selectRecord(hit);return;}
+ // 本对象没有这条记录：在全部契约事件里找，找到就切换对象再选中它。
+ const global=findTimelineEventByQuery(props.data?.timelineEvents||[],query);
+ if(global && global.entityId!=null && global.entityId!==focusId.value && index.value.entities.get(String(global.entityId))){
+  pendingLocateKey.value=global.key;
+  aiMessage.value='';
+  chooseEntity(global.entityId);
+  return;
+ }
+ if(global && global.entityId===focusId.value){aiMessage.value=`“${query}”在当前对象下未归类，请检查编号`;return;}
+ aiMessage.value=`没有找到“${query}”对应的记录（可用编号 V/T/R 或事件关键词，会跨对象查找）`;
 }
 function showRow(row){if(row.records[0])selectRecord(row.records[0]);}
 function setYear(year){selectedKey.value='';emit('selection-change',null);currentYear.value=Math.round(Math.max(960,Math.min(1279,Number(year)||960)));selectionActive.value=true;emitState();}
@@ -456,6 +464,13 @@ watch(()=>[selected.value?.key,selected.value?.date.start,selected.value?.date.e
  selectionActive.value=next[1]!=null && next[1]>=960 && next[1]<=1279;
  if(selectionActive.value)currentYear.value=Math.round((next[1]+next[2])/2);
  emitState();
+});
+watch(model,()=>{
+ if(!pendingLocateKey.value)return;
+ const hit=model.value.records.find(record=>record.key===pendingLocateKey.value);
+ if(!hit)return;
+ pendingLocateKey.value='';
+ selectRecord(hit);
 });
 watch(selectedKey,()=>{reviewController?.abort();reviewBusy.value=false;reviewResult.value=null;aiMessage.value='';});
 const fontReady=ref(false);

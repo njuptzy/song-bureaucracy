@@ -113,6 +113,21 @@ export function findRecordByQuery(records, query) {
   return list.find(record => `${record.description || ''} ${record.label || ''} ${record.rowLabel || ''}`.toLowerCase().includes(lower)) || null;
 }
 
+/** 在全部契约事件里按 V 主键、source_key、来源记录键或文字关键词定位（可跨对象）。 */
+export function findTimelineEventByQuery(events, query) {
+  const raw = String(query ?? '').trim();
+  if (!raw) return null;
+  const list = events || [];
+  const key = raw.toUpperCase();
+  const prefix = item => item?.table === 'Timepoints' ? 'T' : item?.table === 'Relationships' ? 'R' : 'V';
+  const hit = list.find(event => `V${event.id}`.toUpperCase() === key)
+    || list.find(event => String(event.source_key || '').toUpperCase() === key)
+    || list.find(event => (event.source_record_ids || []).some(item => `${prefix(item)}${item.id}`.toUpperCase() === key))
+    || list.find(event => `${event.description || ''} ${event.source_key || ''}`.toLowerCase().includes(raw.toLowerCase()));
+  if (!hit) return null;
+  return { entityId: hit.entity_id == null ? null : Number(hit.entity_id), key: `V${hit.id}`, event: hit };
+}
+
 export function timelineIndex(data) {
   const entities = new Map((data.entities || []).map(e => [String(e.id), e]));
   const points = new Map();

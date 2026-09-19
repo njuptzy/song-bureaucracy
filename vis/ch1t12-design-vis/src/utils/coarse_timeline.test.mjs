@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCoarseTimeline, classifyPoint, classifyRelation, findRecordByQuery, relationDate, personnelKind, personnelDisplay, quotaNumber, searchRecords, selectionForRecord } from './coarse_timeline.js';
+import { buildCoarseTimeline, classifyPoint, classifyRelation, findRecordByQuery, findTimelineEventByQuery, relationDate, personnelKind, personnelDisplay, quotaNumber, searchRecords, selectionForRecord } from './coarse_timeline.js';
 const org = { id: 1, title: '机构甲', type: '机构' };
 const officer = { id: 2, title: '官职乙', type: '官职' };
 test('record 不用设置改名隶属等文字猜测，所有候选保留待核', () => {
@@ -122,4 +122,17 @@ test('按编号或关键词定位记录', () => {
   assert.equal(findRecordByQuery(records, '总计司').key, 'V787');
   assert.equal(findRecordByQuery(records, '不存在'), null);
   assert.equal(findRecordByQuery(records, '  '), null);
+});
+
+test('跨对象按编号/来源键/关键词定位契约事件', () => {
+  const events = [
+    { id: 797, entity_id: 410, source_key: 'T806', description: '由三司改名', source_record_ids: [{ table: 'Timepoints', id: 806 }] },
+    { id: 629, entity_id: 410, source_key: 'R629', description: '总计司 → 盐铁 · 前后演变', source_record_ids: [{ table: 'Relationships', id: 629 }] },
+  ];
+  assert.deepEqual(findTimelineEventByQuery(events, 'v797'), { entityId: 410, key: 'V797', event: events[0] });
+  assert.equal(findTimelineEventByQuery(events, 'T806').key, 'V797');
+  assert.equal(findTimelineEventByQuery(events, 'R629').key, 'V629');
+  assert.equal(findTimelineEventByQuery(events, '由三司改名').key, 'V797');
+  assert.equal(findTimelineEventByQuery(events, '不存在'), null);
+  assert.equal(findTimelineEventByQuery(events, '  '), null);
 });
