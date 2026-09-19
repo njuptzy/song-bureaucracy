@@ -1,6 +1,6 @@
 <template>
   <article class="citation-evidence">
-    <header>原文引文：<button v-if="targetId" :disabled="state?.status==='loading'||(!!state?.verdict&&!state?.partial)" @click="review">{{ evidenceReviewButtonLabel(state) }}</button></header>
+    <header><span class="citation-id">原文引文 #{{ citation.id }}：</span><button v-if="targetId" :disabled="state?.status==='loading'||(!!state?.verdict&&!state?.partial)" @click="review">{{ evidenceReviewButtonLabel(state) }}</button></header>
     <blockquote><template v-for="(part,i) in quotationParts" :key="i"><mark v-if="part.highlighted">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></blockquote>
     <p v-if="state?.status==='error'" class="review-error" role="alert">{{ state.message || '引文核验暂时无法完成，请重试。' }}<span> 本次未形成核验结论，可点击上方“重试”。</span></p>
     <section v-if="showChecks && (targetId || state)" class="review-box" aria-label="引文核验项目">
