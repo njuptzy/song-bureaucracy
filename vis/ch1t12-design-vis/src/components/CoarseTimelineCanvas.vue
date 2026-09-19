@@ -345,6 +345,22 @@ function layoutRow(row,lane){
   marks=layoutLifecycleEndLabels(marks,baseline);
   const leaderPaths=annotationLeaderPaths(marks,baseline,lane);
   marks=marks.map((mark,i)=>({...mark,leaderPath:leaderPaths[i]}));
+  // 演变主线一列标签各画一条引线时会堆成一束、穿过彼此的图标与文字：
+  // 每列只保留最上面那一条引线，其余不画（每条标签左边仍各有自己的事件图标，不会认错）。
+  if(lane==='evolution'){
+    const topOfColumn=new Map();
+    for(const mark of marks){
+      if(mark.calloutX==null || mark.bandLabel || mark.hideLabel)continue;
+      const key=Math.round(mark.x);
+      const current=topOfColumn.get(key);
+      if(current==null || mark.labelY<current)topOfColumn.set(key,mark.labelY);
+    }
+    marks=marks.map(mark=>{
+      if(mark.calloutX==null || mark.bandLabel || mark.hideLabel)return mark;
+      const key=Math.round(mark.x);
+      return Math.round(mark.labelY)===Math.round(topOfColumn.get(key))?mark:{...mark,leaderPath:''};
+    });
+  }
   const height=Math.max(36,baseline+34,...marks.map(m=>m.labelY+(lane==='staff'?32:20)),undatedLines?baseline+(lane==='evolution'?16:-10)+undatedLines*37:0);
   return {...row,marks,undated,baseline,height,intervalBaseline:baseline,endpoints:filters[lane]==='undated'?[]:(row.intervals || []).filter(s=>!s.endRecordKey).filter(s=>s.end>=timelineWindow.value[0]&&s.end<=timelineWindow.value[1]).map(s=>({...s,glyph:s.endKind==='end'?(lane==='affiliation'?'legend-affiliation-end':'end'):s.evidenceKeys.some(key=>key.startsWith('T')&&index.value.points.get(key.slice(1))?.lifecycle_effect==='deactivate')?(lane==='affiliation'?'legend-affiliation-end':'end'):'record'})).filter((e,i,all)=>all.findIndex(other=>other.end===e.end&&other.glyph===e.glyph)===i && !(e.glyph==='record' && marks.some(m=>m.calloutX!=null && m.record.date.start===e.end))),segments:filters[lane]==='undated'?[]:(row.intervals || []).filter(intervalVisible)};
 }
