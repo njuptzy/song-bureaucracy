@@ -375,7 +375,12 @@ const timepointById=computed(()=>{
 const lifecycleSource=computed(()=>{
  if(!isTimelineSelection.value)return null;
  const {id,count}=backingTimepointId(editableTarget.value?.values?.source_record_ids);
- if(!id)return {id:null,supported:false,row:null,note:count?`本事件由 ${count} 个时间点派生，请到对应时间点校订机构状态`:'本事件没有可写回的时间点'};
+ if(!id){
+  const sources=(editableTarget.value?.values?.source_record_ids||[]).filter(item=>item?.table==='Timepoints'&&item.id!=null).map(item=>`T${item.id}`);
+  return {id:null,supported:false,row:null,note:count
+    ?`本事件由 ${count} 个时间点派生（${sources.join('、')}）：机构状态写在时间点上，不在事件上，所以这里不能直接改，请选中对应时间点那一条记录再改`
+    :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
+ }
  return {id,supported:true,row:timepointById.value.get(id)||null,note:''};
 });
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
