@@ -118,10 +118,10 @@ for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: rang
  assert.equal(mark.x,100);
 });
 
-test('右侧放不下的事件标签居中留在圆点下方，不再翻到左侧',()=>{
- const [mark]=layoutTimelineAnnotations([{x:850,width:200}],35,'evolution',900);
- assert.equal(mark.calloutX,mark.x);
- assert.equal(mark.labelX,700);                       // 夹在绘图区右边界
- assert.ok(mark.labelX+mark.width>=mark.x);           // 标签仍覆盖圆点位置
- assert.ok(Math.abs((mark.labelX+mark.width/2)-mark.x)<=50);
+test('事件标签一律紧贴圆点右侧，空间不足时按剩余宽度裁剪',()=>{
+ const laid=layoutTimelineAnnotations([{x:100,width:200},{x:850,width:200}],35,'evolution',900);
+ for(const mark of laid){assert.equal(mark.labelX,mark.x+8);assert.equal(mark.calloutX,mark.x);}
+ const [wide,narrow]=[...laid].sort((a,b)=>a.x-b.x);
+ assert.equal(wide.width,200);                        // 空间充足：保持原宽
+ assert.equal(narrow.width,Math.max(40,900-858));     // 右侧只剩 42px：裁剪到 42
 });

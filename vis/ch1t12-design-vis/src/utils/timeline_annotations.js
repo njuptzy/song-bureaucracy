@@ -12,14 +12,15 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
   for(const mark of ordered){
     const event=['evolution','duty'].includes(lane) || mark.compactObservation || mark.changeAnnotation;
     const width=mark.width;
-    const gap=mark.compactObservation?10:mark.changeAnnotation?12:19;
+    const gap=mark.compactObservation?10:mark.changeAnnotation?8:8;
     const half=mark.compactObservation?6:12;
-    // 事件标签优先贴近圆点右侧；右侧放不下时居中在圆点下方（并夹在绘图区内），
-    // 不再翻到圆点左侧——否则以年份开头的标签会把“960”推到离圆点最远的地方。
+    // 事件标签一律紧贴圆点右侧（小间距），不再翻到左侧、也不居中；
+    // 右侧剩余空间不足时按剩余宽度裁剪标签（CSS 省略号），保证“年份”始终挨着圆点。
     const centered=Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
-    let labelX=event?(mark.x+gap+width<=plotWidth?mark.x+gap:centered):centered;
+    let labelX=event?mark.x+gap:centered;
+    let labelWidth=event?Math.min(width,Math.max(40,plotWidth-labelX)):width;
     let left=event?Math.min(mark.x-half,labelX):labelX;
-    let right=event?Math.max(mark.x+half,labelX+width):labelX+width;
+    let right=event?Math.max(mark.x+half,labelX+labelWidth):labelX+labelWidth;
     const padding=mark.compactObservation?4:8;
     let level=levels.findIndex(spans=>spans.every(([a,b])=>left>b+padding || right<a-padding));
     // Staff labels can move a few pixels beside their fixed time anchor before
@@ -39,7 +40,7 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
     if(!levels[level])levels[level]=[];
     levels[level].push([left,right]);
     const labelY=baseline+(baselineObservation?-6:compactRow?10:18)+level*(lane==='staff'&&!mark.changeAnnotation?32:compactRow?18:26);
-    result.push({...mark,y:baseline,labelX:lane==='duty' && marks.length===1 && !hasRange?Math.min(plotWidth-width,mark.x+35):labelX,labelY:lane==='duty' && marks.length===1 && !hasRange?baseline-6:labelY,level,showAnchor:!seen.has(mark.x),calloutX:event && !(lane==='duty'&&marks.length===1&&!hasRange)?mark.x:null,calloutY:labelY+6});
+    result.push({...mark,width:labelWidth,y:baseline,labelX:lane==='duty' && marks.length===1 && !hasRange?Math.min(plotWidth-width,mark.x+35):labelX,labelY:lane==='duty' && marks.length===1 && !hasRange?baseline-6:labelY,level,showAnchor:!seen.has(mark.x),calloutX:event && !(lane==='duty'&&marks.length===1&&!hasRange)?mark.x:null,calloutY:labelY+6});
     seen.add(mark.x);
   }
   return result;

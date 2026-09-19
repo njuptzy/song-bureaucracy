@@ -290,7 +290,7 @@ function layoutRow(row,lane){
     const changeAnnotation=lane==='staff' && record.kind==='timepoint' && record.quota==null && !['activate','deactivate'].includes(record.raw.lifecycle_effect);
     const width=(compactObservation || changeAnnotation)?Math.min(350,labelWidth+2):Math.min(350,Math.max(lane==='staff'?38:50,labelWidth+10));
     const beside=['evolution','duty'].includes(lane);
-    const besideX=px+(recordGlyph(record)==='transfer'?35:19);
+    const besideX=px+(recordGlyph(record)==='transfer'?24:8);
     const labelX=beside?(besideX+width>G.plotWidth?Math.max(0,px-width-12):besideX):Math.min(G.plotWidth-width,Math.max(0,px-width/2));
     let level=levels.findIndex(end=>Math.min(px-12,labelX)>end+6);if(level<0)level=levels.length;levels[level]=Math.max(px+12,labelX+width);
     return {record,x:px,label,labelX,width,level,beside,compactObservation,changeAnnotation};
@@ -305,7 +305,7 @@ function layoutRow(row,lane){
     const isStart=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
     const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
     if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
-      labelX:lane==='staff'?mark.labelX:(mark.x+19+mark.width<=G.plotWidth?mark.x+19:Math.max(0,Math.min(G.plotWidth-mark.width,mark.x-mark.width/2))),
+      labelX:lane==='staff'?mark.labelX:mark.x+8,
       labelY:lane==='staff'?mark.labelY:baseline-6};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });
