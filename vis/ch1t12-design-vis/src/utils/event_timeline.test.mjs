@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {eventDate,pairEventIntervals,buildEventTimeline} from './event_timeline.js';
+import {eventDate,pairEventIntervals,buildEventTimeline,renameSuccessionChain} from './event_timeline.js';
 import {buildCoarseTimeline,timelineIndex,recordGlyph,selectionForRecord} from './coarse_timeline.js';
 import {applyRevisionPreview} from './revision_patch.js';
 const event=(id,type,time,extra={})=>({id,entity_id:1,source_entity_id:1,target_entity_id:2,relation_type:'上下级机构',lane:'affiliation',event_type:type,time_type:'exact',event_time:time,source_record_ids:[],event_evidence_ids:[],review_status:'pending',...extra});
@@ -95,4 +95,41 @@ test('事件背后的来源时间点：唯一时才允许写回存废影响',asy
  assert.deepEqual(backingTimepointId([{table:'Timepoints',id:1},{table:'Timepoints',id:2}]),{id:null,count:2});
  assert.deepEqual(backingTimepointId([{table:'Relationships',id:619}]),{id:null,count:0});
  assert.deepEqual(backingTimepointId(null),{id:null,count:0});
+});
+
+// 改名型「前后演变」是同一条制度线的换名：后继对象的记录并入本条线，标出来源。
+const renameEvent=(id,from,to,year)=>({id,entity_id:from,source_entity_id:from,target_entity_id:to,relation_type:'前后演变',lane:'evolution',event_type:'rename',time_type:'exact',event_time:String(year),description:`${from}改名为${to}`,source_record_ids:[],event_evidence_ids:[],review_status:'pending'});
+const ownEvent=(id,entity,type,year,extra={})=>({id,entity_id:entity,source_entity_id:null,target_entity_id:null,relation_type:null,lane:'evolution',event_type:type,time_type:'exact',event_time:String(year),description:`${type}事件`,source_record_ids:[],event_evidence_ids:[],review_status:'pending',...extra});
+test('改名后继对象的记录并入本条线，换名本身不重复继承',()=>{
+ const data={entities:[{id:1,title:'三司',type:'机构'},{id:2,title:'总计司',type:'机构'}],timelineEvents:[
+  ownEvent(11,1,'merge',990),
+  renameEvent(10,1,2,993),
+  ownEvent(12,2,'rename',993),
+  ownEvent(13,2,'split',994),
+  ownEvent(14,2,'observed',995,{relation_type:'上下级机构',lane:'affiliation',source_entity_id:2,target_entity_id:null}),
+ ]};
+ const model=buildCoarseTimeline(data,1,timelineIndex(data));
+ assert.deepEqual(model.records.map(r=>r.key).sort(),['V10','V11','V13','V14']);
+ const end=model.records.find(r=>r.key==='V13');
+ assert.deepEqual([end.inheritedFrom.title,end.inheritedFrom.key,end.inheritedFrom.year,end.ownerEntityId],['总计司','V10',993,2]);
+ assert.equal(model.totals.inherited,2);
+ assert.equal(model.lanes[0].records.length,3);
+ assert.equal(model.lanes[1].rows[0].label,'总计司');
+ assert.equal(model.records.some(r=>r.key==='V12'),false);
+});
+test('分拆型前后演变不算同一条线，不继承其后继记录',()=>{
+ const data={entities:[{id:1,title:'三司',type:'机构'},{id:2,title:'总计司',type:'机构'},{id:3,title:'盐铁',type:'机构'}],timelineEvents:[
+  renameEvent(10,1,2,993),
+  ownEvent(13,2,'split',994),
+  {id:20,entity_id:2,source_entity_id:2,target_entity_id:3,relation_type:'前后演变',lane:'evolution',event_type:'split',time_type:'exact',event_time:'994',description:'分为三部',source_record_ids:[],event_evidence_ids:[],review_status:'pending'},
+  ownEvent(21,3,'establish',994),
+ ]};
+ assert.deepEqual(renameSuccessionChain(data.timelineEvents,1).map(step=>step.id),[2]);
+ assert.deepEqual(renameSuccessionChain(data.timelineEvents,2),[]);
+ assert.equal(buildCoarseTimeline(data,1,timelineIndex(data)).records.some(r=>r.key==='V21'),false);
+});
+test('改名链防环：A→B→A 只走一遍',()=>{
+ const events=[renameEvent(1,1,2,993),renameEvent(2,2,1,1003)];
+ assert.deepEqual(renameSuccessionChain(events,1).map(step=>step.id),[2]);
+ assert.deepEqual(renameSuccessionChain(events,2).map(step=>step.id),[1]);
 });

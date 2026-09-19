@@ -79,18 +79,51 @@ export function sortRecordsByTime(records) {
     return String(a?.key ?? '').localeCompare(String(b?.key ?? ''),'zh-CN',{numeric:true});
   });
 }
+/**
+ * 改名型「前后演变」是同一条制度线的换名（如三司→总计司），后继实体继承前驱的记录。
+ * 只沿改名边前进：分拆、合并型的演变是一个对象变成多个，不算延续，交给关系视图和跳转。
+ * 改名可以先后多条（A→B→C），也可能绕回复归（A→B→A），按年代顺序走并防环。
+ */
+export function renameSuccessionChain(events, focusId) {
+  const edges=new Map();
+  for(const event of events || []) {
+    if(event?.active===0 || event?.relation_type!=='前后演变' || event.event_type!=='rename')continue;
+    if(event.source_entity_id==null || event.target_entity_id==null)continue;
+    const from=String(event.source_entity_id);
+    if(!edges.has(from))edges.set(from,[]);
+    edges.get(from).push({id:Number(event.target_entity_id),key:`V${event.id}`,year:eventDate(event).start,description:event.description||''});
+  }
+  const chain=[],visited=new Set([String(focusId)]);
+  let current=String(focusId);
+  while(true) {
+    const next=(edges.get(current)||[])
+      .filter(step=>!visited.has(String(step.id)))
+      .sort((a,b)=>(a.year??Number.POSITIVE_INFINITY)-(b.year??Number.POSITIVE_INFINITY)||a.key.localeCompare(b.key))[0];
+    if(!next)break;
+    visited.add(String(next.id));
+    chain.push(next);
+    current=String(next.id);
+  }
+  return chain;
+}
+
 export function buildEventTimeline(data, focusId, index) {
   const focus=index.entities.get(String(focusId));
-  if(!focus)return {focus:null,records:[],pending:[],auxiliary:[],lanes:CONTRACT_LANES.map(l=>({...l,rows:[],records:[]})),totals:{source:0,mapped:0,pending:0,auxiliary:0}};
-  const records=[];
+  if(!focus)return {focus:null,records:[],pending:[],auxiliary:[],lanes:CONTRACT_LANES.map(l=>({...l,rows:[],records:[]})),totals:{source:0,mapped:0,pending:0,auxiliary:0,inherited:0}};
+  const records=[],seen=new Set();
+  const allEvents=data.timelineEvents || [];
   const relations=index.relationsById || new Map(index.relations.map(r=>[String(r.id),r]));
-  for(const event of index.eventsByEntity?.get(String(focusId)) || data.timelineEvents || []) {
-    if(event.active===0 || ![event.entity_id,event.source_entity_id,event.target_entity_id].includes(focus.id))continue;
+  const collect=(event,memberId,inherited)=>{
+    if(!event || event.active===0)return;
+    if(![event.entity_id,event.source_entity_id,event.target_entity_id].includes(memberId))return;
+    const key=`V${event.id}`;
+    if(seen.has(key))return;
+    seen.add(key);
     const sources=array(event.source_record_ids), relationRef=sources.find(s=>s.table==='Relationships'),pointRef=sources.find(s=>s.table==='Timepoints');
     const editedFields=timelineEditedFields(event);
     const isRelation=!!event.relation_type;
     const source=index.entities.get(String(event.source_entity_id)),target=index.entities.get(String(event.target_entity_id));
-    const counterpart=isRelation?(source?.id===focus.id?target:source):index.entities.get(String(event.entity_id));
+    const counterpart=isRelation?(source?.id===memberId?target:source):index.entities.get(String(event.entity_id));
     const sourceRaw=relationRef?relations.get(String(relationRef.id)):index.points.get(String(pointRef?.id));
     const date=eventDate(event), evidenceKeys=sources.map(s=>`${s.table==='Timepoints'?'T':'R'}${s.id}`);
     const auxiliary=event.relation_type==='统称与实例'||(date.end!=null&&date.end<960);
@@ -104,7 +137,18 @@ export function buildEventTimeline(data, focusId, index) {
       quota:event.staff_quota,quotaText:event.staff_quota==null?'员额未载':`${event.staff_quota}人`,
       personnel:event.staff_type==='unknown'?null:event.staff_type,personnelText:{assignment:'差遣官',functional:'职事官',rank:'阶官',clerk:'吏',unknown:'性质未明'}[event.staff_type] || '',
       disputed:evidenceKeys.some(key=>(data.citations?.[key]||[]).some(c=>!!c.conflict_flag)),
+      ...(inherited?{inheritedFrom:inherited,ownerEntityId:inherited.id}:{}),
     });
+  };
+  for(const event of index.eventsByEntity?.get(String(focusId)) || allEvents)collect(event,focus.id,null);
+  for(const step of renameSuccessionChain(allEvents,focusId)) {
+    const owner=index.entities.get(String(step.id));
+    if(!owner)continue;
+    for(const event of index.eventsByEntity?.get(String(step.id)) || allEvents) {
+      // 换名本身那几条记录不重复继承：它就是把这条件线接过来的那一步，前驱线上已由演变关系事件显示。
+      if(event.event_type==='rename' && (step.year==null || eventDate(event).start==null || eventDate(event).start<=step.year))continue;
+      collect(event,owner.id,{id:owner.id,title:owner.title,key:step.key,year:step.year,description:step.description});
+    }
   }
   const pending=sortRecordsByTime(records.filter(r=>!r.lane&&!r.auxiliary)),auxiliary=records.filter(r=>r.auxiliary);
   const lanes=CONTRACT_LANES.map(l=>{
@@ -112,7 +156,7 @@ export function buildEventTimeline(data, focusId, index) {
     for(const r of assigned){const key=l.id==='evolution'?`entity:${focus.id}`:r.rowKey;if(!rows.has(key))rows.set(key,{key,label:l.id==='evolution'?focus.title:r.rowLabel,entityId:r.counterpartId||focus.id,records:[]});rows.get(key).records.push(r);}
     return {...l,records:assigned,rows:[...rows.values()].map(row=>({...row,intervals:pairEventIntervals(row.records)}))};
   });
-  return {focus,records,pending,auxiliary,lanes,totals:{source:records.length,mapped:records.filter(r=>r.lane).length,pending:pending.length,auxiliary:auxiliary.length}};
+  return {focus,records,pending,auxiliary,lanes,totals:{source:records.length,mapped:records.filter(r=>r.lane).length,pending:pending.length,auxiliary:auxiliary.length,inherited:records.filter(r=>r.inheritedFrom).length}};
 }
 
 export const CONTRACT_VALUE_LABELS={

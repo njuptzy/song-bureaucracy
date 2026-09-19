@@ -91,6 +91,7 @@ export function recordSearchText(record) {
     raw.event_type, raw.relation_type, contract.event_type, contract.relation_type,
     record?.quotaText, record?.personnelText,
     record?.source?.title, record?.target?.title,
+    record?.inheritedFrom?.title, record?.inheritedFrom?.description,
   ].filter(value => value != null && value !== '').join(' ').toLowerCase();
 }
 /** 在当前对象的记录里做关键字检索；空关键字返回空数组，由调用方决定回落到待归类清单。 */
