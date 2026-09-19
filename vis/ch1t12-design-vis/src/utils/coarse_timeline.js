@@ -108,6 +108,11 @@ export function findRecordByQuery(records, query) {
   const key = raw.toUpperCase();
   const exact = list.find(record => String(record.key || '').toUpperCase() === key);
   if (exact) return exact;
+  // 来源记录编号（T791 / R628）：优先 source_key 完全一致的事件，其次来源里含该编号的记录。
+  const bySourceKey = list.find(record => String(record.contract?.source_key || '').toUpperCase() === key);
+  if (bySourceKey) return bySourceKey;
+  const bySource = list.find(record => (record.evidenceKeys || []).some(item => String(item).toUpperCase() === key));
+  if (bySource) return bySource;
   const byKey = list.find(record => String(record.key || '').toUpperCase().includes(key));
   if (byKey) return byKey;
   const lower = raw.toLowerCase();

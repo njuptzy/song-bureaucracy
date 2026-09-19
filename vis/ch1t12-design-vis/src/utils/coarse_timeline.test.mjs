@@ -136,3 +136,14 @@ test('跨对象按编号/来源键/关键词定位契约事件', () => {
   assert.equal(findTimelineEventByQuery(events, '不存在'), null);
   assert.equal(findTimelineEventByQuery(events, '  '), null);
 });
+
+// 用来源记录编号（T791 / R628）也要能定位到画布上的记录，否则“前往 T…”按钮点了没反应。
+test('按来源时间点编号定位记录',()=>{
+  const own={key:'V782',description:'改为总计司',label:'待归类',contract:{source_key:'T791'},evidenceKeys:['T791']};
+  const relation={key:'V16397',description:'十月，三司改为总计度司。',label:'改名',contract:{source_key:'R628'},evidenceKeys:['R628','T791','T806']};
+  const records=[relation,own];
+  assert.equal(findRecordByQuery(records,'T791').key,'V782','优先命中 source_key 完全一致的事件');
+  assert.equal(findRecordByQuery(records,'R628').key,'V16397');
+  assert.equal(findRecordByQuery(records,'t806').key,'V16397','来源里含该编号也能命中');
+  assert.equal(findRecordByQuery(records,'不存在'),null);
+});
