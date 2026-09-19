@@ -49,6 +49,19 @@ export function pairEventIntervals(records) {
   }
   return intervals;
 }
+/** 待归类清单按时间从小到大排列；年代未定的记录排在最后，同年再按键稳定排序。 */
+export function sortRecordsByTime(records) {
+  const start=row=>row?.date?.start,end=row=>row?.date?.end;
+  return [...(records || [])].sort((a,b)=>{
+    const aStart=start(a),bStart=start(b);
+    if(aStart==null||bStart==null){ if(aStart==null&&bStart!=null)return 1; if(bStart==null&&aStart!=null)return -1; }
+    else if(aStart!==bStart)return aStart-bStart;
+    const aEnd=end(a),bEnd=end(b);
+    if(aEnd==null||bEnd==null){ if(aEnd==null&&bEnd!=null)return 1; if(bEnd==null&&aEnd!=null)return -1; }
+    else if(aEnd!==bEnd)return aEnd-bEnd;
+    return String(a?.key ?? '').localeCompare(String(b?.key ?? ''),'zh-CN',{numeric:true});
+  });
+}
 export function buildEventTimeline(data, focusId, index) {
   const focus=index.entities.get(String(focusId));
   if(!focus)return {focus:null,records:[],pending:[],auxiliary:[],lanes:CONTRACT_LANES.map(l=>({...l,rows:[],records:[]})),totals:{source:0,mapped:0,pending:0,auxiliary:0}};
@@ -75,7 +88,7 @@ export function buildEventTimeline(data, focusId, index) {
       disputed:evidenceKeys.some(key=>(data.citations?.[key]||[]).some(c=>!!c.conflict_flag)),
     });
   }
-  const pending=records.filter(r=>!r.lane&&!r.auxiliary),auxiliary=records.filter(r=>r.auxiliary);
+  const pending=sortRecordsByTime(records.filter(r=>!r.lane&&!r.auxiliary)),auxiliary=records.filter(r=>r.auxiliary);
   const lanes=CONTRACT_LANES.map(l=>{
     const assigned=records.filter(r=>r.lane===l.id),rows=new Map();
     for(const r of assigned){const key=l.id==='evolution'?`entity:${focus.id}`:r.rowKey;if(!rows.has(key))rows.set(key,{key,label:l.id==='evolution'?focus.title:r.rowLabel,entityId:r.counterpartId||focus.id,records:[]});rows.get(key).records.push(r);}

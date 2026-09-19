@@ -66,3 +66,10 @@ test('manual event corrections do not retain a contradictory auto-mapping explan
  assert.match(r.reason,/隶属开始/);
  assert.doesNotMatch(r.reason,/不自动配对/);
 });
+
+test('待归类清单按时间从小到大，年代未定的排在最后',()=>{
+ const own=(id,y,extra={})=>event(id,'unclassified',y,{lane:null,relation_type:null,source_entity_id:null,target_entity_id:null,...extra});
+ const data={entities:[{id:1,title:'甲',type:'机构'}],timelineEvents:[own(1,1050),own(2,null,{time_type:'unknown'}),own(3,1000),own(4,1050)]};
+ const model=buildCoarseTimeline(data,1);
+ assert.deepEqual(model.pending.map(r=>r.id),[3,1,4,2]);
+});

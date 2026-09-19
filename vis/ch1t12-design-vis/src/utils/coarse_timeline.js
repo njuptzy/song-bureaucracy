@@ -1,4 +1,4 @@
-import { buildEventTimeline } from './event_timeline.js';
+import { buildEventTimeline, sortRecordsByTime } from './event_timeline.js';
 import { intervalIndex, buildRowIntervals, relationshipStartEvidence } from './timeline_intervals.js';
 /** 四泳道的候选映射。只读结构化字段；不解释 event 自由文本，不改变数据库事实。 */
 export const LANES = [
@@ -134,7 +134,7 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
       ...(raw.relation_type === '编制隶属' ? personnelDisplay(data,target,raw.staff_type,b?.attr_officer_type) : {personnel:null,personnelText:''}),
     });
   }
-  const pending = records.filter(r => !r.lane && !r.auxiliary);
+  const pending = sortRecordsByTime(records.filter(r => !r.lane && !r.auxiliary));
   for (const record of records) {
     record.disputed = (data.citations?.[record.key] || []).some(c => c.conflict_flag === 1 || c.conflict_flag === true);
   }

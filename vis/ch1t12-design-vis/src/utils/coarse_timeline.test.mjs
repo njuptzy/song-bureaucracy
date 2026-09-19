@@ -74,3 +74,13 @@ test('关系图标使用官职端定义，切换焦点不丢失图标或改变�
     assert.equal(model.pending[0].raw.event_type,'record');
   }
 });
+
+test('待归类清单按时间从小到大，未定年排在最后', () => {
+  const data = { entities: [org], timepoints: { 1: [
+    { id: 11, event_type: 'record', year_start: 1050, year_end: 1050, time_type: 'exact' },
+    { id: 12, event_type: 'record', time_type: 'unknown' },
+    { id: 13, event_type: 'record', year_start: 1000, year_end: 1000, time_type: 'exact' },
+  ] } };
+  const model = buildCoarseTimeline(data, 1);
+  assert.deepEqual(model.pending.map(r => r.id), [13, 11, 12]);
+});
