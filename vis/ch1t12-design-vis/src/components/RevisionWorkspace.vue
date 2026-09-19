@@ -84,7 +84,7 @@
               <button type="button" class="icon-command" title="清空当前选择" @click="$emit('clear-selection')">×</button>
             </header>
 
-            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" advanced @locate="$emit('locate-timepoint',$event)" /><template v-else-if="isTimepointSelection">
+            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" :lifecycle-target="lifecycleTarget" advanced @update:lifecycle-target="lifecycleTarget=$event" @locate="$emit('locate-timepoint',$event)" /><template v-else-if="isTimepointSelection">
               <div class="editor-tabs" role="tablist">
                 <button v-for="item in timepointActions" :key="item.value" type="button"
                   :class="{ active: action === item.value }" @click="action = item.value">{{ item.label }}</button>
@@ -372,6 +372,11 @@ const timepointById=computed(()=>{
  return map;
 });
 // 事件字段里的“存废影响”写在来源时间点上：只有一个来源时才能直接写回。
+// 多来源事件：机构状态要选一个时间点写入，默认写第一个。
+const lifecycleTarget=ref(null);
+watch(lifecycleSource,source=>{
+ lifecycleTarget.value=source?.multi?(source.points?.[0]?.id??null):null;
+},{immediate:true});
 const lifecycleSource=computed(()=>{
  if(!isTimelineSelection.value)return null;
  const refs=(editableTarget.value?.values?.source_record_ids||[]).filter(item=>item?.table==='Timepoints'&&item.id!=null);
@@ -383,10 +388,10 @@ const lifecycleSource=computed(()=>{
   const title=entityTitles.get(String(row?.entity_id));
   return {id:item.id,label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}`};
  });
- if(!id)return {id:null,supported:false,row:null,points,note:count
-   ?`本事件由 ${count} 个时间点派生（${points.map(point=>`T${point.id}`).join('、')}）：机构状态写在时间点上、不在事件上，请点下面的“前往”跳到那条时间点记录再改`
+ if(!id)return {id:null,supported:points.length>0,row:null,points,multi:points.length>1,note:count
+   ?`本事件由 ${count} 个时间点派生（${points.map(point=>`T${point.id}`).join('、')}）：机构状态写在时间点上，选好“写入到”哪一个时间点再改`
    :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
- return {id,supported:true,row:timepointById.value.get(id)||null,points,note:''};
+ return {id,supported:true,row:timepointById.value.get(id)||null,points,multi:false,note:''};
 });
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");
@@ -563,8 +568,10 @@ function submitSelection() {
     const after=Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==original[key] && !(key==='event_time' && value!=null && original[key]!=null && String(value)===String(original[key]))));
     // 存废影响写在来源时间点上（合同事件本身没有这个字段）。
     const lifecycle=lifecycleSource.value;
-    if(lifecycle?.supported && eventForm.lifecycle_effect && eventForm.lifecycle_effect!==(lifecycle.row?.lifecycle_effect||null)){
-      extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycle.id,after:{lifecycle_effect:eventForm.lifecycle_effect}});
+    const lifecycleTargetId=lifecycle?.multi?lifecycleTarget.value:lifecycle?.id;
+    const lifecycleRow=lifecycleTargetId!=null?timepointById.value.get(lifecycleTargetId)||null:null;
+    if(lifecycle?.supported && lifecycleTargetId!=null && eventForm.lifecycle_effect && eventForm.lifecycle_effect!==(lifecycleRow?.lifecycle_effect||null)){
+      extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycleTargetId,after:{lifecycle_effect:eventForm.lifecycle_effect}});
     }
     if(!Object.keys(after).length && !extraOperations.length){localError.value='字段尚未修改';return;}
     operation=Object.keys(after).length?{action:'update',target_table:'TimelineEvents',target_id:id,after}:null;
