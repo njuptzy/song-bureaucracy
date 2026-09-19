@@ -383,17 +383,25 @@ const lifecycleSource=computed(()=>{
  const points=refs.map(item=>{
   const row=timepointById.value.get(item.id);
   const title=entityTitles.get(String(row?.entity_id));
-  return {id:item.id,label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}（当前 ${row?.lifecycle_effect||'preserve'}）`,effect:row?.lifecycle_effect||'preserve'};
+  return {id:item.id,entityId:row?.entity_id==null?null:Number(row.entity_id),label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}（当前 ${row?.lifecycle_effect||'preserve'}）`,effect:row?.lifecycle_effect||'preserve'};
  });
  if(!id)return {id:null,supported:points.length>0,row:null,points,multi:points.length>1,note:count
    ?`本事件由 ${count} 个时间点派生（${points.map(point=>`T${point.id}`).join('、')}）：机构状态写在时间点上，选好“写入到”哪一个时间点再改`
    :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
  return {id,supported:true,row:timepointById.value.get(id)||null,points,multi:false,note:''};
 });
-// 多来源事件：机构状态要选一个时间点写入，默认写第一个。
+// 多来源事件：机构状态必须写到当前页面对象对应的时间点。
+// source_record_ids 的顺序只是派生记录顺序，不能据此判断用户正在修改哪一端。
 const lifecycleTarget=ref(null);
-watch(lifecycleSource,source=>{
- lifecycleTarget.value=source?.multi?(source.points?.[0]?.id??null):null;
+const selectionEntityId=computed(()=>{
+ const candidates=[props.selection?.entityId,props.selection?.item?.entityId,props.selection?.item?.entity_id];
+ const value=candidates.find(item=>item!=null&&item!=='');
+ return value==null?null:Number(value);
+});
+watch([lifecycleSource,selectionEntityId],([source,entityId])=>{
+ if(!source?.multi){lifecycleTarget.value=null;return;}
+ const current=source.points?.find(point=>entityId!=null&&Number(point.entityId)===entityId);
+ lifecycleTarget.value=current?.id??source.points?.[0]?.id??null;
 },{immediate:true});
 // 切换“写入到”的时间点后，把下拉同步成那个时间点的当前状态，
 // 否则显示的是事件自己的状态，改完还会被判定成“字段尚未修改”。
