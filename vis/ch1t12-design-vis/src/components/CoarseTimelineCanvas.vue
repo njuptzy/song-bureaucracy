@@ -305,7 +305,7 @@ function layoutRow(row,lane){
     const isStart=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='activate';
     const isEnd=mark.record.date.start===mark.record.date.end && mark.record.date.start>=timelineWindow.value[0] && mark.record.raw.lifecycle_effect==='deactivate';
     if(isEnd)return {...mark,y:baseline,calloutX:null,showAnchor:true,pinnedEnd:true,
-      labelX:lane==='staff'?mark.labelX:(mark.x+19+mark.width<=G.plotWidth?mark.x+19:Math.max(0,mark.x-mark.width-19)),
+      labelX:lane==='staff'?mark.labelX:(mark.x+19+mark.width<=G.plotWidth?mark.x+19:Math.max(0,Math.min(G.plotWidth-mark.width,mark.x-mark.width/2))),
       labelY:lane==='staff'?mark.labelY:baseline-6};
     return isStart?{...mark,y:baseline,calloutX:null,showAnchor:true}:mark;
   });

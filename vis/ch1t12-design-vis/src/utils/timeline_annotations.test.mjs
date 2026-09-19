@@ -117,3 +117,11 @@ for(const lane of ['evolution','affiliation','staff','duty'])test(`${lane}: rang
  assert.ok(mark.labelY>mark.y+4);
  assert.equal(mark.x,100);
 });
+
+test('右侧放不下的事件标签居中留在圆点下方，不再翻到左侧',()=>{
+ const [mark]=layoutTimelineAnnotations([{x:850,width:200}],35,'evolution',900);
+ assert.equal(mark.calloutX,mark.x);
+ assert.equal(mark.labelX,700);                       // 夹在绘图区右边界
+ assert.ok(mark.labelX+mark.width>=mark.x);           // 标签仍覆盖圆点位置
+ assert.ok(Math.abs((mark.labelX+mark.width/2)-mark.x)<=50);
+});

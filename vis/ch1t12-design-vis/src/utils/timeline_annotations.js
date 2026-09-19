@@ -14,7 +14,10 @@ export function layoutTimelineAnnotations(marks, baseline, lane, plotWidth) {
     const width=mark.width;
     const gap=mark.compactObservation?10:mark.changeAnnotation?12:19;
     const half=mark.compactObservation?6:12;
-    let labelX=event?(mark.x+gap+width<=plotWidth?mark.x+gap:Math.max(0,mark.x-width-gap)):Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
+    // 事件标签优先贴近圆点右侧；右侧放不下时居中在圆点下方（并夹在绘图区内），
+    // 不再翻到圆点左侧——否则以年份开头的标签会把“960”推到离圆点最远的地方。
+    const centered=Math.min(plotWidth-width,Math.max(0,mark.x-width/2));
+    let labelX=event?(mark.x+gap+width<=plotWidth?mark.x+gap:centered):centered;
     let left=event?Math.min(mark.x-half,labelX):labelX;
     let right=event?Math.max(mark.x+half,labelX+width):labelX+width;
     const padding=mark.compactObservation?4:8;
