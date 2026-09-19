@@ -45,7 +45,7 @@
       <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
       <div class="revision-form-scroll">
         <details class="revision-event-description"><summary>事件说明</summary><p>{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p></details>
-        <TimelineEventFields ref="eventFieldsRef" :model="eventForm" :entities="data?.entities || []" advanced />
+        <TimelineEventFields ref="eventFieldsRef" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" advanced />
         <section class="revision-evidence-fields">
           <div class="evidence-mode"><label v-if="existingEvidence.length"><input type="radio" v-model="evidenceMode" value="existing" />已有依据</label><label><input type="radio" v-model="evidenceMode" value="new" />补充依据</label></div>
           <fieldset v-if="evidenceMode==='existing'" class="evidence-choices"><legend>选择修订依据（可多选）</legend><label v-for="item in existingEvidence" :key="item.id"><input type="checkbox" v-model="existingCitationIds" :value="item.id" :aria-label="item.citation"/><span>{{ item.citation }}<small>{{ item.quotation }}</small></span></label></fieldset>
@@ -84,7 +84,7 @@
               <button type="button" class="icon-command" title="清空当前选择" @click="$emit('clear-selection')">×</button>
             </header>
 
-            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" advanced /><template v-else-if="isTimepointSelection">
+            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" advanced /><template v-else-if="isTimepointSelection">
               <div class="editor-tabs" role="tablist">
                 <button v-for="item in timepointActions" :key="item.value" type="button"
                   :class="{ active: action === item.value }" @click="action = item.value">{{ item.label }}</button>
@@ -267,7 +267,7 @@
 </template>
 
 <script setup>
-import {timelineFieldValue,normalizeEventTimeInput} from '../utils/event_timeline.js';
+import {backingTimepointId,timelineFieldValue,normalizeEventTimeInput} from '../utils/event_timeline.js';
 import TimelineEventFields from "./TimelineEventFields.vue";
 import HierarchyPanelFrame from "./HierarchyPanelFrame.vue";
 import { computed, reactive, ref, watch, nextTick } from "vue";
@@ -334,7 +334,7 @@ const commitSummary = ref("");
 const connectReason = ref("");
 const connectQuotation = ref("");
 const connectEvidence = reactive({ citation: "", quotation: "" });
-const eventForm=reactive({lane:null,event_type:'unclassified',time_type:'unknown',event_time:null,entity_id:null,source_entity_id:null,target_entity_id:null,relation_type:null,staff_type:null,staff_quota:null,review_status:'pending'});
+const eventForm=reactive({lane:null,event_type:'unclassified',time_type:'unknown',event_time:null,entity_id:null,source_entity_id:null,target_entity_id:null,relation_type:null,staff_type:null,staff_quota:null,review_status:'pending',lifecycle_effect:null});
 const timeForm = reactive({
   time: "",
   event: "",
@@ -365,6 +365,18 @@ const isEditableSelection = computed(() => (
 const targetTable = computed(() => editableTarget.value?.table
   || (props.selection?.kind === "timepoint" ? "Timepoints" : "Relationships"));
 const isTimelineSelection=computed(()=>targetTable.value === "TimelineEvents");
+const timepointById=computed(()=>{
+ const map=new Map();
+ for(const rows of Object.values(props.data?.timepoints||{}))for(const row of rows||[])if(row?.id!=null)map.set(row.id,row);
+ return map;
+});
+// 事件字段里的“存废影响”写在来源时间点上：只有一个来源时才能直接写回。
+const lifecycleSource=computed(()=>{
+ if(!isTimelineSelection.value)return null;
+ const {id,count}=backingTimepointId(editableTarget.value?.values?.source_record_ids);
+ if(!id)return {id:null,supported:false,row:null,note:count?`本事件由 ${count} 个时间点派生，请到对应时间点校订存废影响`:'本事件没有可写回的时间点'};
+ return {id,supported:true,row:timepointById.value.get(id)||null,note:''};
+});
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");
 const originalSelectionId = computed(() => (
@@ -466,6 +478,7 @@ function resetSelection(selection,restore=false) {
   const values = item.editableTarget?.values || item;
   if(item.editableTarget?.table==='TimelineEvents') {
     for(const key of Object.keys(eventForm))eventForm[key]=values[key] ?? null;
+    eventForm.lifecycle_effect = lifecycleSource.value?.row?.lifecycle_effect || 'preserve';
   } else if ((item.editableTarget?.table || (selection?.kind === "timepoint" ? "Timepoints" : "Relationships")) === "Timepoints") {
     Object.assign(timeForm, {
       time: values.rawTime || values.raw_time || values.time || item.eventTime || "",
@@ -530,12 +543,18 @@ function submitSelection() {
   if(evidenceMode.value==='new' && (!evidence.citation.trim() || !evidence.quotation.trim())){localError.value='请填写出处和逐字引文';return;}
   const id = originalSelectionId.value;
   let operation;
+  const extraOperations=[];
   if (isTimelineSelection.value) {
     const values={...eventForm,staff_quota:eventForm.staff_quota===''?null:eventForm.staff_quota,event_time:normalizeEventTimeInput(eventForm.event_time,eventForm.time_type)};
     const original=editableTarget.value?.values || {};
     const after=Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==original[key] && !(key==='event_time' && value!=null && original[key]!=null && String(value)===String(original[key]))));
-    if(!Object.keys(after).length){localError.value='字段尚未修改';return;}
-    operation={action:'update',target_table:'TimelineEvents',target_id:id,after};
+    // 存废影响写在来源时间点上（合同事件本身没有这个字段）。
+    const lifecycle=lifecycleSource.value;
+    if(lifecycle?.supported && eventForm.lifecycle_effect && eventForm.lifecycle_effect!==(lifecycle.row?.lifecycle_effect||null)){
+      extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycle.id,after:{lifecycle_effect:eventForm.lifecycle_effect}});
+    }
+    if(!Object.keys(after).length && !extraOperations.length){localError.value='字段尚未修改';return;}
+    operation=Object.keys(after).length?{action:'update',target_table:'TimelineEvents',target_id:id,after}:null;
   } else if (isTimepointSelection.value) {
     if (action.value === "insert") {
       const selected = props.selection.item || {};
@@ -566,11 +585,14 @@ function submitSelection() {
       } : {}),
     };
   }
-  operation.evidence = evidencePayload();
+  const operations=[];
+  if(operation){operation.evidence=evidencePayload();operations.push(operation);}
+  for(const extra of extraOperations){extra.evidence=evidencePayload();operations.push(extra);}
+  if(!operations.length){localError.value='字段尚未修改';return;}
   emit("add-operation", {
     label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimelineSelection.value ? "事件字段" : isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
     reason: reason.value,
-    operations: [operation],
+    operations,
   });
 }
 

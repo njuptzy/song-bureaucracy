@@ -18,6 +18,14 @@ export function timelineEditedFields(event) {
   return overrides && typeof overrides === "object" && !Array.isArray(overrides) ? Object.keys(overrides) : [];
 }
 
+/** 事件背后的来源时间点：只有一个时可以直接把存废影响写回它。 */
+export function backingTimepointId(sourceRecordIds) {
+  const ids = (sourceRecordIds || [])
+    .filter((item) => item?.table === "Timepoints" && item.id != null)
+    .map((item) => item.id);
+  return { id: ids.length === 1 ? ids[0] : null, count: ids.length };
+}
+
 export function boundaryRole(event) {
   const type=event.event_type;
   if(event.relation_type)return type==='affiliation_start'?'start':type==='affiliation_end'?'end':null;

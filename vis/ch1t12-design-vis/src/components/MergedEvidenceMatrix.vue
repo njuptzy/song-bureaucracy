@@ -6,6 +6,10 @@
         <span class="check-symbol" aria-hidden="true">{{ item.symbol }}</span><span>{{ item.label }}</span><small>{{ item.status }}</small>
       </button>
     </div>
+    <div v-if="lifecycle" class="lifecycle-row">
+      <span>存废影响：<b>{{ lifecycle.value || '未设' }}</b><small v-if="!lifecycle.id">本事件由 {{ lifecycle.count }} 个时间点派生，请到对应时间点修改</small><small v-else>写在来源时间点 T{{ lifecycle.id }} 上，不参与引文核验</small></span>
+      <button v-if="lifecycle.id" type="button" @click="$emit('edit-field','lifecycle_effect')">修改此字段</button>
+    </div>
     <div v-if="activeCheck" class="check-detail">
       <header><b>{{ activeCheck.label }}</b><button aria-label="关闭核验详情" @click="expanded=''">×</button></header>
       <p v-if="timelineEvent">当前值：{{ fieldValue(activeCheck.key) }}<span v-if="editedFields.includes(activeCheck.key)" class="field-edited">人工修订</span> <button @click="$emit('edit-field',activeCheck.key)">修改此字段</button></p>
@@ -31,6 +35,7 @@ const props = defineProps({
   timelineEvent: { type: Object, default: null },
   pending: { type: Number, default: 0 },
   busy: { type: Boolean, default: false },
+  lifecycle: { type: Object, default: null },
 });
 defineEmits(['edit-field', 'review-all']);
 const expanded = ref('');

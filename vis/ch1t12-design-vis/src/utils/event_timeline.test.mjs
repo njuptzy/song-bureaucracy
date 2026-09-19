@@ -87,3 +87,12 @@ test('人工修订过的字段在记录上标为 edited',()=>{
  assert.deepEqual(model.records[1].editedFields,['event_type']);
  assert.equal(model.records[2].edited,false);
 });
+
+test('事件背后的来源时间点：唯一时才允许写回存废影响',async()=>{
+ const {backingTimepointId}=await import('./event_timeline.js');
+ assert.deepEqual(backingTimepointId([{table:'Timepoints',id:796}]),{id:796,count:1});
+ assert.deepEqual(backingTimepointId([{table:'Timepoints',id:796},{table:'Relationships',id:12374}]),{id:796,count:1});
+ assert.deepEqual(backingTimepointId([{table:'Timepoints',id:1},{table:'Timepoints',id:2}]),{id:null,count:2});
+ assert.deepEqual(backingTimepointId([{table:'Relationships',id:619}]),{id:null,count:0});
+ assert.deepEqual(backingTimepointId(null),{id:null,count:0});
+});
