@@ -305,7 +305,7 @@ function layoutRow(row,lane){
     // A derived lifecycle effect retains its endpoint, but shares the original
     // event's annotation only when both records are visible in this same row.
     const origin=record.contract?.source_key?.match(/^E:(T\d+):/);
-    const hideLabel=!!origin && dated.some(other=>other.contract?.source_key===origin[1] && other.date.start===record.date.start && other.date.end===record.date.end && other.description===record.description);
+    const hideLabel=record.hideLabel===true || !!origin && dated.some(other=>other.contract?.source_key===origin[1] && other.date.start===record.date.start && other.date.end===record.date.end && other.description===record.description);
     if(hideLabel)return {record,x:px,label,labelX:px,width:0,level:0,beside:false,hideLabel:true};
     // Staffing labels contain two independently sized lines. Reserve space for
     // the quota text as well as the year, including when the quota is unknown.

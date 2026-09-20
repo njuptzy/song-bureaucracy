@@ -172,3 +172,18 @@ test('改名链防环：A→B→A 只走一遍',()=>{
  assert.deepEqual(pair([event(19,'affiliation_start',null,{time_type:'unknown'}),start,end]).map(s=>[s.start,s.end]),[[1003,1082]]);
  assert.equal(pair([start,event(22,'affiliation_end','1040—1050',{time_type:'range'}),end]).length,0);
  });
+
+test('状态端点跟随修订后的事件时间，不沿用宋初旧解析',()=>{
+ const data={entities:[{id:1,title:'机构',type:'机构'}],timepoints:{1:[
+ {id:1,entity_id:1,time:'宋初',year_start:960,year_end:960,time_type:'bounded',lifecycle_effect:'activate'},
+ {id:2,entity_id:1,time:'983',year_start:983,year_end:983,time_type:'exact',lifecycle_effect:'deactivate'}]},timelineRelations:[],timelineEvents:[
+ {...ownEvent(1,1,'observed',960),source_key:'T1',source_record_ids:[{table:'Timepoints',id:1}]},
+ {...ownEvent(2,1,'abolish',983),source_key:'T2',source_record_ids:[{table:'Timepoints',id:2}]}]};
+ let m=buildCoarseTimeline(data,1);
+ assert.equal(m.records.find(r=>r.key==='T1').date.timeType,'exact');
+ assert.deepEqual(m.lanes[0].rows[0].intervals.map(s=>[s.start,s.end]),[[960,983]]);
+ data.timelineEvents[0].time_type='unknown';data.timelineEvents[0].event_time=null;
+ m=buildCoarseTimeline(data,1);
+ assert.equal(m.records.find(r=>r.key==='T1').date.start,null);
+ assert.equal(m.lanes[0].rows[0].intervals.length,0);
+});

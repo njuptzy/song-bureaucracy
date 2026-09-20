@@ -218,14 +218,16 @@ export function buildEventTimeline(data, focusId, index) {
     for(const point of index.points.values()){
       if(Number(point.entity_id)!==Number(owner.id))continue;
       if(point.lifecycle_effect!=='activate'&&point.lifecycle_effect!=='deactivate')continue;
-      // 端点必须落在确定年份上：时间段/年代未定的状态不补端点。
-      if(point.year_start==null||point.year_end==null||point.year_start!==point.year_end)continue;
       const key=`T${point.id}`;
       if(records.some(row=>row.evidenceKeys.includes(key)&&(row.statusRecord||/^E:T\d+:/.test(String(row.contract?.source_key||'')))))continue;
       if(records.some(row=>row.key===key))continue;
       // 状态标记负责绘图，编辑仍进入该时间点对应的新版事件表单。
       const editContract=allEvents.find(event=>event.active!==0&&event.source_key===key&&!event.relation_type);
-      records.push({...statusMarkerRecord(point,focus,owner.inherited),editContract:editContract||null});
+      const marker=statusMarkerRecord(point,focus,owner.inherited);
+      // 状态与事件分开编码，但必须使用同一份当前事件时间（包含人工修订）。
+      // 不能用旧原文解析值覆盖新版 exact/range/unknown 判断。
+      const date=editContract?eventDate(editContract):marker.date;
+      records.push({...marker,date,editContract:editContract||null});
     }
   }
   const pending=sortRecordsByTime(records.filter(r=>!r.lane&&!r.auxiliary)),auxiliary=records.filter(r=>r.auxiliary);
