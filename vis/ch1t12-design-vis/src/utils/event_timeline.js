@@ -65,10 +65,11 @@ export function pairEventIntervals(records) {
     scopes.get(key).push(r);
   }
   for(const rows of scopes.values()) {
-    // An unlocated boundary cannot safely be placed before or after a segment.
-    if(rows.some(r=>((r.contract?.time_type ?? r.date.timeType)!=='exact')||r.date.start==null)){for(const r of rows)r.intervalReason='存在未定或时间段形式的起止事件，无法确定配对';continue;}
+    // 未定位的起止不参与配对，不能因此删除同一对象其他明确的存续段。
+    const uncertain=rows.filter(r=>(r.contract?.time_type ?? r.date.timeType)!=='exact'||r.date.start==null);
+    for(const r of uncertain)r.intervalReason='起止时间未明确，本条暂不参与存续配对';
     const unique=[];
-    for(const r of rows){
+    for(const r of rows.filter(r=>!uncertain.includes(r))){
       // 同一来源时间点的「事件」与「机构状态」记录是同一个起止，合并成一条。
       const same=unique.find(other=>other.date.start===r.date.start && recordBoundaryRole(other)===recordBoundaryRole(r) && other.evidenceKeys.some(key=>key.startsWith('T') && r.evidenceKeys.includes(key)));
       if(same){same.evidenceKeys=[...new Set([...same.evidenceKeys,...r.evidenceKeys])];continue;}
@@ -87,7 +88,7 @@ export function pairEventIntervals(records) {
         if(opening) opening.intervalReason='后续再次开始，先前存续终点不足；不跨越该边界';
         opening=r;
       } else {
-        if(opening && r.date.start>opening.date.start)intervals.push({key:`${opening.key}:${r.key}`,start:opening.date.start,end:r.date.start,recordKey:opening.key,endRecordKey:r.key,start_event_id:opening.id,end_event_id:r.id,startKind:'start',endKind:'end',evidenceKeys:[...new Set([...opening.evidenceKeys,...r.evidenceKeys])],basis:'同一对象或关系的独立开始、结束事件配对',review:opening.review==='confirmed'&&r.review==='confirmed'?'confirmed':'pending'});
+        if(opening && r.date.start>opening.date.start && !uncertain.some(boundary=>boundary.date.start!=null && boundary.date.start<=r.date.start && (boundary.date.end??boundary.date.start)>=opening.date.start))intervals.push({key:`${opening.key}:${r.key}`,start:opening.date.start,end:r.date.start,recordKey:opening.key,endRecordKey:r.key,start_event_id:opening.id,end_event_id:r.id,startKind:'start',endKind:'end',evidenceKeys:[...new Set([...opening.evidenceKeys,...r.evidenceKeys])],basis:'同一对象或关系的独立开始、结束事件配对',review:opening.review==='confirmed'&&r.review==='confirmed'?'confirmed':'pending'});
         opening=null;
       }
     }

@@ -166,3 +166,9 @@ test('改名链防环：A→B→A 只走一遍',()=>{
  assert.deepEqual(renameSuccessionChain(events,1).map(step=>step.id),[2]);
  assert.deepEqual(renameSuccessionChain(events,2).map(step=>step.id),[1]);
 });
+
+ test('未定起止不清空其他明确存续段，有界不确定起止仍阻断跨越',()=>{
+ const start=event(20,'affiliation_start',1003),end=event(21,'affiliation_end',1082);
+ assert.deepEqual(pair([event(19,'affiliation_start',null,{time_type:'unknown'}),start,end]).map(s=>[s.start,s.end]),[[1003,1082]]);
+ assert.equal(pair([start,event(22,'affiliation_end','1040—1050',{time_type:'range'}),end]).length,0);
+ });
