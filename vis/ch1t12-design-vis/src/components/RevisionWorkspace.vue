@@ -45,7 +45,7 @@
       <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
       <div class="revision-form-scroll">
         <details class="revision-event-description"><summary>事件说明</summary><p>{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p></details>
-        <TimelineEventFields ref="eventFieldsRef" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" advanced />
+        <TimelineEventFields ref="eventFieldsRef" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" :lifecycle-target="lifecycleTarget" advanced @update:lifecycle-target="lifecycleTarget=$event" @locate="$emit('locate-timepoint',$event)" />
         <section class="revision-evidence-fields">
           <div class="evidence-mode"><label v-if="existingEvidence.length"><input type="radio" v-model="evidenceMode" value="existing" />已有依据</label><label><input type="radio" v-model="evidenceMode" value="new" />补充依据</label></div>
           <fieldset v-if="evidenceMode==='existing'" class="evidence-choices"><legend>选择修订依据（可多选）</legend><label v-for="item in existingEvidence" :key="item.id"><input type="checkbox" v-model="existingCitationIds" :value="item.id" :aria-label="item.citation"/><span>{{ item.citation }}<small>{{ item.quotation }}</small></span></label></fieldset>

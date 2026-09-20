@@ -223,7 +223,9 @@ export function buildEventTimeline(data, focusId, index) {
       const key=`T${point.id}`;
       if(records.some(row=>row.evidenceKeys.includes(key)&&(row.statusRecord||/^E:T\d+:/.test(String(row.contract?.source_key||'')))))continue;
       if(records.some(row=>row.key===key))continue;
-      records.push(statusMarkerRecord(point,focus,owner.inherited));
+      // 状态标记负责绘图，编辑仍进入该时间点对应的新版事件表单。
+      const editContract=allEvents.find(event=>event.active!==0&&event.source_key===key&&!event.relation_type);
+      records.push({...statusMarkerRecord(point,focus,owner.inherited),editContract:editContract||null});
     }
   }
   const pending=sortRecordsByTime(records.filter(r=>!r.lane&&!r.auxiliary)),auxiliary=records.filter(r=>r.auxiliary);

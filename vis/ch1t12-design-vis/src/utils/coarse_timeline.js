@@ -229,7 +229,8 @@ export function buildCoarseTimeline(data, focusId, index = timelineIndex(data)) 
     totals: { source: records.length, mapped: records.filter(r => r.lane).length, pending: pending.length, auxiliary: auxiliary.length } };
 }
 export function selectionForRecord(record) {
-  if(record.contract)return {kind:record.kind,id:record.sourceId,entityId:record.entityId,item:{...record.raw,timeline_event_id:record.id,displayTitle:record.description,evidenceKeys:record.evidenceKeys,editableTarget:{table:'TimelineEvents',id:record.id,editorType:'timeline_event',values:{...record.contract}}}};
+  const contract=record.editContract||record.contract;
+  if(contract)return {kind:record.kind,id:record.sourceId,entityId:record.editContract?record.raw.entity_id:record.entityId,item:{...record.raw,timeline_event_id:contract.id,displayTitle:record.description,evidenceKeys:record.evidenceKeys,editableTarget:{table:'TimelineEvents',id:contract.id,editorType:'timeline_event',values:{...contract}}}};
   return { kind: record.kind, id: record.id, entityId: record.entityId,
     item: { ...record.raw, displayTitle: record.description, source_timepoint_id: record.raw.subject_id,
       target_timepoint_id: record.raw.object_id, relationType: record.raw.relation_type,
