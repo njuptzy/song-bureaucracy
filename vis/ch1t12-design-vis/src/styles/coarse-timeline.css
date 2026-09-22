@@ -175,6 +175,7 @@
 .header-year text{font-family:'TimelineFZ',serif;font-size:32px;fill:#563905;}
 .timeline-header .view-controls{position:absolute;right:0;top:13px;height:34px;gap:8px;font-size:16px;}
 .timeline-header .view-controls>button{width:90px;height:30px;line-height:28px;}
+.timeline-header .view-controls>button.hierarchy-jump-btn{width:auto;min-width:90px;padding:0 8px;font-size:14px;}
 .timeline-header .view-controls>.undo-control{width:28px;}
 .timeline-header .revision-controls{width:270px;height:32px;grid-template-columns:100px 85px 85px;font-size:14px;}
 .timeline-header::after{top:72px;}
@@ -255,3 +256,14 @@
 .focus-jump{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;}
 .focus-jump>button{padding:1px 7px;border:.7px solid #91806966;font-size:11px;color:#563905;}
 .focus-jump>button.jump-back{border-color:#2f607099;color:#2f6070;}
+
+/* 层级跳转相关入口 */
+.hierarchy-record-jump{margin:8px 0;display:flex;}
+.hierarchy-record-jump-btn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;background:#56390510;border:1px solid #563905;border-radius:3px;font-family:'TimelineFZ',serif;font-size:12px;color:#563905;font-weight:bold;cursor:pointer;transition:background-color .15s,color .15s;}
+.hierarchy-record-jump-btn:hover{background:#563905;color:#f5f3ec;}
+.hierarchy-record-jump-btn .jump-icon{font-size:14px;line-height:1;}
+.focus-control{display:flex;align-items:center;gap:10px;}
+.focus-hierarchy-link{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px dashed #918069;border-radius:3px;background:transparent;font-family:'TimelineFZ',serif;font-size:12px;color:#563905;cursor:pointer;white-space:nowrap;}
+.focus-hierarchy-link:hover{background:#91806922;}
+.evidence-tabs .hierarchy-tab-btn{border-color:#56390566;color:#563905;font-weight:bold;}
+.evidence-tabs .hierarchy-tab-btn:hover{background:#56390518;}

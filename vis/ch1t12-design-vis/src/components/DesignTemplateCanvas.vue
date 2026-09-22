@@ -1181,7 +1181,7 @@ function templateSelectionCategory() {
   return entityCategory(context.root || focus);
 }
 
-function focusHierarchyContext(entity, revealPath = false) {
+function focusHierarchyContext(entity, revealPath = false, { expandSelf = true } = {}) {
   const context = resolveHierarchyContext(entity.id, hierarchyEdgesForView(), entityMap);
   const root = context.root || entity;
   const category = entityCategory(root);
@@ -1192,20 +1192,35 @@ function focusHierarchyContext(entity, revealPath = false) {
   );
   expandedInstitutionGroupIds = [lastExpandedInstitutionGroupId];
   if (revealPath) {
-    expandedHierarchyPath = context.path.slice(0, -1);
-    lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
-    if (!spaceAwareExpansion.value) expandedSubordinateGroupIds = [];
+    const pathToExpand = expandSelf
+      ? [...new Set([...context.path, entity.id])]
+      : context.path.slice(0, -1);
+    expandedHierarchyPath = pathToExpand;
+    lastExpandedHierarchyId = entity.id ?? expandedHierarchyPath.at(-1) ?? null;
+    const nextSubordinateGroupIds = spaceAwareExpansion.value ? [...expandedSubordinateGroupIds] : [];
     for (let index = 0; index < context.path.length - 1; index += 1) {
       const parent = entityMap.get(context.path[index]);
       const child = entityMap.get(context.path[index + 1]);
       const group = subordinateGroupFor(parent?.title, child?.title);
       if (!group) continue;
       const groupId = subordinateGroupId(parent.id, group);
-      expandedSubordinateGroupIds = spaceAwareExpansion.value
-        ? [...new Set([...expandedSubordinateGroupIds, groupId])]
-        : [groupId];
+      nextSubordinateGroupIds.push(groupId);
       lastExpandedSubordinateGroupId = groupId;
     }
+    if (expandSelf) {
+      const childEdges = childrenFor(entity.id);
+      for (const edge of childEdges) {
+        const child = entityMap.get(edge.child);
+        const group = subordinateGroupFor(entity?.title, child?.title);
+        if (group) {
+          const groupId = subordinateGroupId(entity.id, group);
+          nextSubordinateGroupIds.push(groupId);
+          lastExpandedSubordinateGroupId = groupId;
+        }
+      }
+    }
+    expandedSubordinateGroupIds = [...new Set(nextSubordinateGroupIds)];
+    hierarchyPanFocusId = entity.id;
   }
   return context;
 }
