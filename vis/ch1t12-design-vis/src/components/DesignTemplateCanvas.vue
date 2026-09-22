@@ -244,6 +244,10 @@ const selectedRange = ref(Array.isArray(initialState.selectedRange)
 const pendingRange = ref([...selectedRange.value]);
 const timelineSelectionActive = ref(initialState.timelineSelectionActive ?? true);
 const selectedId = ref(initialState.selectedId ?? null);
+// 一键跳转的目标机构：层级图中以朱色外框标出，刚跳入时短暂脉动；选中其他实体后取消。
+const jumpHighlightId = ref(null);
+let jumpHighlightStartedAt = 0;
+const JUMP_HIGHLIGHT_PULSE_MS = 2400;
 // 入口上下文只存在于本次层级 → 演变会话，不写入 localStorage。
 const evolutionEntryContext = ref(null);
 const hierarchyReturnNotice = ref(null);
@@ -552,6 +556,9 @@ watch(persistedCanvasState, (state) => emit("state-change", state, { replace: re
   deep: true,
 });
 
+watch(selectedId, (entityId) => {
+  if (jumpHighlightId.value != null && entityId !== jumpHighlightId.value) jumpHighlightId.value = null;
+});
 watch(selectedId, (entityId) => emit("detail-entity-change", entityId), {
   immediate: true,
 });
@@ -2891,6 +2898,28 @@ function renderDynamicHierarchy(svg) {
       }
     }
     appendNodeChangeIndicator(nodeGroup, node, hitBounds, indicatorGeometryByNode.get(node));
+    // 点击其他节点时会同步重绘，早于 selectedId 的 watch 清除标记，所以这里同时校验当前选中。
+    if (
+      !node.data.isVirtual
+      && polygonBounds
+      && node.data.id === jumpHighlightId.value
+      && selectedId.value === jumpHighlightId.value
+    ) {
+      const pulsing = performance.now() - jumpHighlightStartedAt < JUMP_HIGHLIGHT_PULSE_MS;
+      // 外圈半透明光晕 + 内圈实线外框，缩小显示时仍能一眼看出跳转目标。
+      for (const [className, inset] of [["jump-highlight-halo", 7], ["jump-highlight-ring", 3.5]]) {
+        const ring = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        ring.classList.add(className);
+        if (pulsing) ring.classList.add("pulsing");
+        ring.setAttribute("x", String(polygonBounds.x - inset));
+        ring.setAttribute("y", String(polygonBounds.y - inset));
+        ring.setAttribute("width", String(polygonBounds.width + inset * 2));
+        ring.setAttribute("height", String(polygonBounds.height + inset * 2));
+        ring.setAttribute("rx", String(inset));
+        ring.setAttribute("aria-hidden", "true");
+        nodeGroup.appendChild(ring);
+      }
+    }
 
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     const interactionHint = node.data.childCount
@@ -5927,6 +5956,8 @@ function applyHierarchyJump(jump) {
 
   selectedId.value = institution.id;
   selectedEvolutionItem.value = null;
+  jumpHighlightId.value = institution.id;
+  jumpHighlightStartedAt = performance.now();
   focusHierarchyContext(institution, true, { expandSelf: true });
   hierarchyReturnNotice.value = context.active
     ? null
@@ -7122,6 +7153,36 @@ onUnmounted(() => {
   stroke: #563905;
   stroke-miterlimit: 10;
   stroke-width: 0.75px;
+}
+
+.svg-mount :deep(.jump-highlight-ring) {
+  fill: none;
+  stroke: #a0432e;
+  stroke-width: 3.2px;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.jump-highlight-halo) {
+  fill: none;
+  stroke: #a0432e;
+  stroke-width: 6px;
+  stroke-opacity: 0.28;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.jump-highlight-halo.pulsing) {
+  animation: jump-highlight-pulse 0.8s ease-in-out 3;
+}
+
+@keyframes jump-highlight-pulse {
+  0%, 100% { stroke-width: 6px; stroke-opacity: 0.28; }
+  50% { stroke-width: 14px; stroke-opacity: 0.5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svg-mount :deep(.jump-highlight-halo.pulsing) {
+    animation: none;
+  }
 }
 
 .svg-mount :deep(.dynamic-tree-node:focus) {
