@@ -5,16 +5,13 @@
         <div class="project-title"><span class="project-logo"><img v-for="(name,i) in ['logo3','logo2','logo1','logo4']" :key="name" :src="asset(name)" :class="`part-${i}`" alt="" /></span><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span><svg class="dynasty-arrows" viewBox="659.5 74.4 22.4 9" aria-hidden="true"><path opacity=".3" d="M659.98,79.27l6.38,3.79c.3.18.68-.04.68-.38v-7.58c0-.35-.38-.56-.68-.38l-6.38,3.79c-.29.17-.29.6,0,.77Z"/><path d="M681.41,78.5l-6.38-3.79c-.3-.18-.68.04-.68.38v7.58c0,.35.38.56.68.38l6.38-3.79c.29-.17.29-.6,0-.77Z"/></svg></div>
         <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="879.15" y="30" text-anchor="middle" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
         <nav class="view-controls" aria-label="视图切换">
-          <button class="active">演变视图</button><button class="hierarchy-jump-btn" :title="'在' + currentYear + '年打开层级图（自动展开）'" @click="navigate('hierarchy')">返回层级（{{ currentYear }}年）</button><button @click="navigate('composition')">编制视图</button>
+          <button class="active">演变视图</button><button :title="'在' + hierarchyJumpYear + '年层级图中定位「' + hierarchyJumpTarget.title + '」'" @click="navigate('hierarchy')">返回层级</button><button @click="navigate('composition')">编制视图</button>
           <button class="undo-control" :disabled="!globalUndoAvailable" aria-label="撤回" @click="$emit('global-undo')">↶</button><span class="control-divider"></span>
           <div class="revision-controls"><button :class="{ active: editMode }" @click="$emit('toggle-edit')"><span class="revision-seal">校</span>{{ editMode ? '退出修改' : '进入修改' }}</button><button @click="$emit('toggle-drawer','workspace')">修改工作区</button><button @click="$emit('toggle-drawer','history')">提交历史</button></div>
         </nav>
       </header>
       <div class="focus-control">
         <button class="focus-button" :aria-expanded="searchOpen" @click="searchOpen=!searchOpen">{{ model.focus?.title || '选择机构' }}演变 </button>
-        <button class="focus-hierarchy-link" type="button" :title="'在' + hierarchyJumpYear + '年层级图中定位「' + hierarchyJumpTarget.title + '」'" @click="jumpToHierarchyTarget">
-          在 {{ hierarchyJumpYear }} 年层级中定位「{{ hierarchyJumpTarget.title }}」→
-        </button>
 
         <section v-if="searchOpen" class="entity-picker"><input v-model="search" autofocus aria-label="检索机构或官职" placeholder="输入机构或官职名称" /><div class="entity-options"><button v-for="entity in matchingEntities" :key="entity.id" @click="chooseEntity(entity.id)">{{ entity.title }}<small>{{ entity.type }} · {{ entity.id }}</small></button><p v-if="!matchingEntities.length">没有匹配对象</p></div></section>
       </div>
