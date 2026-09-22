@@ -2652,6 +2652,8 @@ function renderDynamicHierarchy(svg) {
     layer.setAttribute("transform", `translate(${hierarchyPanX} ${hierarchyPanY})`);
     updatePanControls();
   };
+  // 供键盘左右键平移使用；每次重绘都会以最新的边界重新挂载。
+  svg.__panHierarchyBy = (dx) => applyHierarchyPan(hierarchyPanX + dx, hierarchyPanY);
   if (horizontalHitArea && horizontalThumb) {
     d3.select(horizontalHitArea).on("click.tree-scroll", (event) => {
       event.preventDefault();
@@ -6022,6 +6024,97 @@ function applyHierarchyJump(jump) {
     };
 }
 
+// 层级视图的年份步进与画布左右平移：时间线右上方 ◀ ▶ ＋ − 四个按钮与键盘 ← → + - 共用。
+const HIERARCHY_KEY_PAN_STEP = 160;
+function currentHierarchySvg() {
+  if (viewMode.value !== "hierarchy") return null;
+  return svgMountRef.value?.querySelector("svg.live-design-svg") || null;
+}
+// 年份（或选中的年份区间）整体前后移一年；到达边界时不动。
+function stepHierarchyYear(step) {
+  const year = currentCanvasYear();
+  const [start, end] = timelineSelectionActive.value ? selectedRange.value : [year, year];
+  if ((step < 0 && start <= YEAR_MIN) || (step > 0 && end >= YEAR_MAX)) return false;
+  commitTimelineRange([start + step, end + step]);
+  return true;
+}
+// direction：-1 查看左侧内容，1 查看右侧内容（与横向滚轮方向一致）。
+function panHierarchyHorizontally(direction, multiplier = 1) {
+  const svg = currentHierarchySvg();
+  if (!svg?.__panHierarchyBy) return false;
+  svg.__panHierarchyBy(-direction * HIERARCHY_KEY_PAN_STEP * multiplier);
+  return true;
+}
+
+function isTypingTarget(target) {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
+}
+function onHierarchyKeydown(event) {
+  if (!currentHierarchySvg() || event.defaultPrevented) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+  // 同时识别 key 与 code：中文输入法或非美式布局下 key 可能不是 +/-，物理键位仍可用。
+  const yearStep = ["+", "="].includes(event.key) || ["Equal", "NumpadAdd"].includes(event.code)
+    ? 1
+    : ["-", "_"].includes(event.key) || ["Minus", "NumpadSubtract"].includes(event.code)
+      ? -1
+      : 0;
+  if (yearStep) {
+    event.preventDefault();
+    stepHierarchyYear(yearStep);
+    return;
+  }
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    panHierarchyHorizontally(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey ? 3 : 1);
+  }
+}
+
+// 设计稿中时间线右上方的四个静态图形（◀ ▶ ＋ −）上方叠透明点击区，不改原稿图形。
+const HIERARCHY_STEP_CONTROLS = [
+  { key: "pan-left", x: 1737, width: 17, label: "画布向左移动", run: () => panHierarchyHorizontally(-1) },
+  { key: "pan-right", x: 1761, width: 17, label: "画布向右移动", run: () => panHierarchyHorizontally(1) },
+  { key: "year-plus", x: 1781.87, width: 13.99, label: "后一年", run: () => stepHierarchyYear(1) },
+  { key: "year-minus", x: 1799.32, width: 13.99, label: "前一年", run: () => stepHierarchyYear(-1) },
+];
+function ensureHierarchyStepControls(svg) {
+  let layer = svg.querySelector(".hierarchy-step-controls");
+  if (!layer) {
+    layer = svgElement("g", { class: "hierarchy-step-controls" });
+    for (const control of HIERARCHY_STEP_CONTROLS) {
+      const hit = svgElement("rect", {
+        class: "hierarchy-step-control",
+        x: control.x - 1.5,
+        y: 887.5,
+        width: control.width + 3,
+        height: 18.5,
+        rx: 2.5,
+        role: "button",
+        tabindex: 0,
+        "aria-label": control.label,
+        "data-control": control.key,
+      });
+      const title = svgElement("title");
+      title.textContent = control.label;
+      hit.appendChild(title);
+      const activate = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        control.run();
+      };
+      d3.select(hit)
+        .on("click.hierarchy-step", activate)
+        .on("keydown.hierarchy-step", (event) => {
+          if (event.key === "Enter" || event.key === " ") activate(event);
+        });
+      layer.appendChild(hit);
+    }
+  }
+  layer.style.display = viewMode.value === "hierarchy" ? "" : "none";
+  // 放到最上层，避免被时间线刷选层或动态图层遮住。
+  svg.appendChild(layer);
+}
+
 function restoreHierarchyFocus() {
   openHierarchyFromEvolution({ reason: "top-entry" });
 }
@@ -6988,6 +7081,7 @@ async function renderTemplate() {
     populateCenter(svg);
     bindEntityTexts(svg);
     bindTemplateControls(svg);
+    ensureHierarchyStepControls(svg);
     bindTimelineRange(svg);
     setupDetailPanel(svg);
     updateDetails(svg);
@@ -7032,6 +7126,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
   svg.__syncSpaceAwareExpansionControl?.();
   svg.__syncHierarchyAnimationControl?.();
   svg.__syncVirtualNodeVisibilityControl?.();
+  ensureHierarchyStepControls(svg);
 }
 
 function scheduleTimelineRefresh({ rebindStatic = false } = {}) {
@@ -7067,12 +7162,14 @@ onMounted(async () => {
   } catch {
     // 字体加载失败时仍保留 SVG 自带的回退字体。
   }
+  window.addEventListener("keydown", onHierarchyKeydown);
   applyHierarchyJump(initialState.hierarchyJump);
   await renderTemplate();
   await nextTick();
   replaceHistoryOnSync = false;
 });
 onUnmounted(() => {
+  window.removeEventListener("keydown", onHierarchyKeydown);
   evidenceReviewController?.abort();
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
   if (svg) cancelHierarchyTransition(svg);
@@ -7205,6 +7302,23 @@ onUnmounted(() => {
   stroke: #563905;
   stroke-miterlimit: 10;
   stroke-width: 0.75px;
+}
+
+.svg-mount :deep(.hierarchy-step-control) {
+  fill: #563905;
+  fill-opacity: 0;
+  cursor: pointer;
+  pointer-events: all;
+  outline: none;
+}
+
+.svg-mount :deep(.hierarchy-step-control:hover),
+.svg-mount :deep(.hierarchy-step-control:focus-visible) {
+  fill-opacity: 0.14;
+}
+
+.svg-mount :deep(.hierarchy-step-control:active) {
+  fill-opacity: 0.26;
 }
 
 .svg-mount :deep(.jump-highlight-ring) {
