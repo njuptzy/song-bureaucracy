@@ -1181,7 +1181,7 @@ function templateSelectionCategory() {
   return entityCategory(context.root || focus);
 }
 
-function focusHierarchyContext(entity, revealPath = false, { expandSelf = true } = {}) {
+function focusHierarchyContext(entity, revealPath = false, { expandSelf = false } = {}) {
   const context = resolveHierarchyContext(entity.id, hierarchyEdgesForView(), entityMap);
   const root = context.root || entity;
   const category = entityCategory(root);
@@ -5892,6 +5892,50 @@ function openHierarchyFromEvolution({ entityId = null, year = null, reason = "en
   viewMode.value = "hierarchy";
 }
 
+// 演变视图（CoarseTimelineCanvas）一键跳转层级：画布重新挂载时读取一次性的
+// initialState.hierarchyJump，按目标年份截面把官职换成所属机构，展开上级路径
+// 与该机构自身的下属分支，并把画布移到该机构。
+function applyHierarchyJump(jump) {
+  if (!jump || viewMode.value !== "hierarchy") return;
+  const requested = entityMap.get(jump.entityId)
+    || entityMap.get(Number(jump.entityId))
+    || entityMap.get(String(jump.entityId));
+  if (!requested) return;
+  const rawYear = Number.isFinite(Number(jump.year)) ? Math.round(Number(jump.year)) : currentCanvasYear();
+  const targetYear = Math.max(YEAR_MIN, Math.min(YEAR_MAX, rawYear));
+  selectedRange.value = [targetYear, targetYear];
+  pendingRange.value = [targetYear, targetYear];
+  timelineSelectionActive.value = true;
+
+  const snapshot = yearSnapshot(targetYear);
+  const resolveWith = (staffEdges) => resolveHierarchyReturnContexts({
+    entityId: requested.id,
+    entities: props.data.entities,
+    hierarchyEdges: snapshot.hierarchyEdges,
+    staffEdges,
+    activeEntityIds: snapshot.entityIds,
+  });
+  // 官职当年没有编制记录时退回全时段编制，至少定位到它曾隶属的机构并给出提示。
+  let contexts = resolveWith(snapshot.staffEdges);
+  if (!contexts.length && requested.type !== "机构") contexts = resolveWith(props.data.staffEdges || []);
+  const context = contexts.find((item) => item.active) || contexts[0];
+  const institution = context ? entityMap.get(context.institutionId) : null;
+  if (!institution) return;
+
+  selectedId.value = institution.id;
+  selectedEvolutionItem.value = null;
+  focusHierarchyContext(institution, true, { expandSelf: true });
+  hierarchyReturnNotice.value = context.active
+    ? null
+    : {
+      requestedEntityId: requested.id,
+      institutionId: institution.id,
+      title: requested.title,
+      year: targetYear,
+      reason: "timeline-jump",
+    };
+}
+
 function restoreHierarchyFocus() {
   openHierarchyFromEvolution({ reason: "top-entry" });
 }
@@ -6937,6 +6981,7 @@ onMounted(async () => {
   } catch {
     // 字体加载失败时仍保留 SVG 自带的回退字体。
   }
+  applyHierarchyJump(initialState.hierarchyJump);
   renderTemplate();
 });
 onUnmounted(() => {

@@ -541,6 +541,8 @@ function jumpToHierarchy(entityId, year) {
     selectedCategory: targetCategory,
     selectedRange: [targetYear, targetYear],
     timelineSelectionActive: true,
+    // 一次性标记：层级画布挂载时据此换算所属机构并展开分支，不写入持久状态。
+    hierarchyJump: { entityId: targetId, year: targetYear },
   });
 }
 function navigate(mode){
