@@ -246,6 +246,8 @@ const timelineSelectionActive = ref(initialState.timelineSelectionActive ?? true
 const selectedId = ref(initialState.selectedId ?? null);
 // 一键跳转的目标机构：层级图中以朱色外框标出，刚跳入时短暂脉动；选中其他实体后取消。
 const jumpHighlightId = ref(null);
+// 跳转目标是官职时：在所属机构的就地编制面板中高亮该官职。
+const jumpHighlightOfficialId = ref(null);
 let jumpHighlightStartedAt = 0;
 const JUMP_HIGHLIGHT_PULSE_MS = 2400;
 // 入口上下文只存在于本次层级 → 演变会话，不写入 localStorage。
@@ -557,7 +559,15 @@ watch(persistedCanvasState, (state) => emit("state-change", state, { replace: re
 });
 
 watch(selectedId, (entityId) => {
-  if (jumpHighlightId.value != null && entityId !== jumpHighlightId.value) jumpHighlightId.value = null;
+  if (jumpHighlightId.value != null && entityId !== jumpHighlightId.value) {
+    jumpHighlightId.value = null;
+    jumpHighlightOfficialId.value = null;
+  }
+});
+watch(inlineDetailOfficialId, (officialId) => {
+  if (jumpHighlightOfficialId.value != null && officialId !== jumpHighlightOfficialId.value) {
+    jumpHighlightOfficialId.value = null;
+  }
 });
 watch(selectedId, (entityId) => emit("detail-entity-change", entityId), {
   immediate: true,
@@ -1950,6 +1960,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     fitQuotaLabel(quota, person, edge, group.querySelector("rect.cls-15"));
     const isSelected = edge.official === inlineDetailOfficialId.value;
     label.style.fill = isSelected ? "#866d6d" : "#351704";
+    const isJumpTarget = isSelected && edge.official === jumpHighlightOfficialId.value;
     group.style.cursor = "pointer";
     d3.select(group).on("click.inline-official", (event) => {
       event.preventDefault();
@@ -1959,6 +1970,33 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
       refreshTemplate();
     });
     compositionContent.appendChild(group);
+    if (isJumpTarget) {
+      const bar = group.querySelector("rect.cls-15") || group.querySelector("rect");
+      const barX = Number(bar?.getAttribute("x"));
+      const box = Number.isFinite(barX)
+        ? {
+          x: barX,
+          y: INLINE_COMPOSITION.barY,
+          width: INLINE_COMPOSITION.barWidth,
+          height: INLINE_COMPOSITION.barHeight,
+        }
+        : null;
+      if (box) {
+        const pulsing = performance.now() - jumpHighlightStartedAt < JUMP_HIGHLIGHT_PULSE_MS;
+        for (const [className, inset] of [["jump-highlight-halo", 4], ["jump-highlight-ring", 1.5]]) {
+          const ring = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          ring.classList.add(className);
+          if (pulsing) ring.classList.add("pulsing");
+          ring.setAttribute("x", String(box.x - inset));
+          ring.setAttribute("y", String(box.y - inset));
+          ring.setAttribute("width", String(box.width + inset * 2));
+          ring.setAttribute("height", String(box.height + inset * 2));
+          ring.setAttribute("rx", String(inset));
+          ring.setAttribute("aria-hidden", "true");
+          group.appendChild(ring);
+        }
+      }
+    }
   });
 
   if (selectedOfficial && pageTemplate && values) {
@@ -5950,15 +5988,29 @@ function applyHierarchyJump(jump) {
   // 官职当年没有编制记录时退回全时段编制，至少定位到它曾隶属的机构并给出提示。
   let contexts = resolveWith(snapshot.staffEdges);
   if (!contexts.length && requested.type !== "机构") contexts = resolveWith(props.data.staffEdges || []);
-  const context = contexts.find((item) => item.active) || contexts[0];
+  // 从某条编制关系跳来时优先落到这条关系的机构。
+  const hinted = jump.institutionId == null
+    ? null
+    : contexts.find((item) => String(item.institutionId) === String(jump.institutionId));
+  const context = hinted || contexts.find((item) => item.active) || contexts[0];
   const institution = context ? entityMap.get(context.institutionId) : null;
   if (!institution) return;
+  const isOfficial = requested.type !== "机构";
 
   selectedId.value = institution.id;
   selectedEvolutionItem.value = null;
   jumpHighlightId.value = institution.id;
+  jumpHighlightOfficialId.value = isOfficial ? requested.id : null;
   jumpHighlightStartedAt = performance.now();
-  focusHierarchyContext(institution, true, { expandSelf: true });
+  // 机构：展开到它自身及其下属；官职：只展开到所属机构，再就地展开编制并选中该官职。
+  focusHierarchyContext(institution, true, { expandSelf: !isOfficial });
+  if (isOfficial) {
+    detailPanelScrollOffset = 0;
+    inlineDetailField.value = "duty";
+    inlineCompositionScrollOffset = 0;
+    expandedDetailId.value = institution.id;
+    inlineDetailOfficialId.value = requested.id;
+  }
   hierarchyReturnNotice.value = context.active
     ? null
     : {
