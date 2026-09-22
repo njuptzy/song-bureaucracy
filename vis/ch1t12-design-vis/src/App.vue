@@ -144,7 +144,7 @@ const revisionPanelVisible = computed(() => {
   return Boolean(selectedFact.value);
 });
 
-function handleCanvasStateChange(state) {
+function handleCanvasStateChange(state, { replace = false } = {}) {
   const nextState = state || {};
   const nextSignature = JSON.stringify(nextState);
   const previousState = canvasState.value;
@@ -169,7 +169,7 @@ function handleCanvasStateChange(state) {
     return;
   }
 
-  if (previousState && nextSignature !== previousSignature) {
+  if (previousState && nextSignature !== previousSignature && !replace) {
     navigationHistory.value = [
       ...navigationHistory.value,
       JSON.parse(JSON.stringify(previousState)),

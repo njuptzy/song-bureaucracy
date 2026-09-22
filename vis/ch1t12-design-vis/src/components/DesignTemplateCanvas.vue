@@ -12,7 +12,7 @@
 import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import * as d3 from "d3";
 import {
   buildYearSnapshot,
@@ -544,7 +544,10 @@ function restoreCanvasState(state) {
 
 defineExpose({ restoreCanvasState });
 
-watch(persistedCanvasState, (state) => emit("state-change", state), {
+// 由演变视图一键跳转而来时，挂载期间的状态同步只替换当前记录，不单独入栈，
+// 这样右上角撤回一次即可回到跳转前的演变视图。
+let replaceHistoryOnSync = Boolean(initialState.hierarchyJump);
+watch(persistedCanvasState, (state) => emit("state-change", state, { replace: replaceHistoryOnSync }), {
   immediate: true,
   deep: true,
 });
@@ -6982,7 +6985,9 @@ onMounted(async () => {
     // 字体加载失败时仍保留 SVG 自带的回退字体。
   }
   applyHierarchyJump(initialState.hierarchyJump);
-  renderTemplate();
+  await renderTemplate();
+  await nextTick();
+  replaceHistoryOnSync = false;
 });
 onUnmounted(() => {
   evidenceReviewController?.abort();
