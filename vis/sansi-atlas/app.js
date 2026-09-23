@@ -298,6 +298,111 @@ function recordArticle(table, item) {
   } else add(block, element('p', 'empty-note', '此记录暂无独立引用行；上方显示的是记录自带引文。'));
   return block;
 }
+
+function relationQuotes(records) {
+  const quotes = new Set();
+  for (const record of records) {
+    if (record.quotation?.trim()) quotes.add(record.quotation.trim());
+    for (const citation of citationsFor('Relationships', record.id)) {
+      if (citation.quotation?.trim()) quotes.add(citation.quotation.trim());
+    }
+  }
+  return [...quotes];
+}
+
+function quoteRanges(text, quotes) {
+  const ranges = [];
+  for (const quote of quotes) {
+    const fragments = text.includes(quote) ? [quote] : quote.match(/[^。；！？]+[。；！？]?/g) || [];
+    for (const fragment of fragments) {
+      const piece = fragment.trim();
+      if (piece.length < 8) continue;
+      let from = 0;
+      while ((from = text.indexOf(piece, from)) !== -1) {
+        ranges.push([from, from + piece.length]);
+        from += piece.length;
+      }
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [];
+  for (const range of ranges) {
+    const last = merged.at(-1);
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push([...range]);
+  }
+  return merged;
+}
+
+function highlightedText(text, quotes) {
+  const content = element('p');
+  const ranges = quoteRanges(String(text), quotes);
+  let from = 0;
+  for (const [start, end] of ranges) {
+    content.append(document.createTextNode(text.slice(from, start)), element('mark', 'evidence-mark', text.slice(start, end)));
+    from = end;
+  }
+  content.append(document.createTextNode(text.slice(from)));
+  return { content, matched: ranges.length > 0 };
+}
+
+function dictionaryComparison(entry, label, quotes) {
+  const section = element('section', 'dictionary-comparison');
+  add(section, element('span', 'dictionary-role', label), element('h4', '', entry.title),
+    element('p', 'dictionary-page', `《宋代官制辞典》第 ${entry.page || '未载'} 页 · 词条 #${entry.id}`));
+  let matched = false;
+  for (const [name, value] of [['词条正文', entry.text], ...Object.entries(entry.fields || {})]) {
+    if (!value) continue;
+    const field = element('div', 'dictionary-field');
+    const marked = highlightedText(String(value), quotes);
+    matched ||= marked.matched;
+    add(field, element('h5', '', name), marked.content);
+    section.append(field);
+  }
+  section.classList.toggle('has-match', matched);
+  add(section, element('p', `dictionary-match ${matched ? 'found' : ''}`,
+    matched ? '已高亮原文中可逐字匹配的引文片段' : '本组引文未在此词条中逐字匹配'));
+  return section;
+}
+
+function relationComparison(records) {
+  const section = element('section', 'comparison');
+  add(section, element('h3', '', '关系词条对照'), element('p', 'evidence-lead',
+    '先看下属机构词条，再核对引文出处。高亮只表示文字匹配，不自动证明关系判断正确。'));
+  const quotes = relationQuotes(records);
+  const isStaffing = records.some(record => record.relation_type === '编制隶属');
+  const targets = new Set(records.map(record => record.target_entity_id));
+  const sources = new Set(records.map(record => record.source_entity_id));
+  const seen = new Set();
+  const entries = [];
+  const appendEntity = (ids, label) => {
+    for (const id of ids) {
+      const current = entity(id);
+      if (!current) continue;
+      if (!current.dictionary?.length) {
+        entries.push(element('p', 'empty-note', `${label}「${current.title}」暂无同名辞典词条。`));
+      }
+      for (const entry of current.dictionary || []) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        entries.push(dictionaryComparison(entry, label, quotes));
+      }
+    }
+  };
+  appendEntity(targets, isStaffing ? '职官词条' : '下属机构词条');
+  appendEntity(sources, isStaffing ? '所属机构词条' : '上级机构词条');
+  for (const record of records) {
+    for (const citation of citationsFor('Relationships', record.id)) {
+      for (const entry of state.data.cited_entries?.[citation.id] || []) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        entries.push(dictionaryComparison(entry, '引文出处词条', quotes));
+      }
+    }
+  }
+  return add(section, ...entries);
+}
+
 function renderEvidence() {
   const current = entity(state.selectedId), content = $('evidence-content');
   $('evidence-context').textContent = current?.title || '';
@@ -316,7 +421,12 @@ function renderEvidence() {
   }
   if (state.selectedRecord) {
     const { table, item, group } = state.selectedRecord;
-    return replace(content, element('p', 'evidence-lead', group ? `同一对象共有 ${group.length} 条独立关系记录，按原始编号逐条保留。` : '所选记录的字段、纪年和引文如下。'), ...(group || [item]).map(record => recordArticle(table, record)));
+    const records = group || [item];
+    replace(content, element('p', 'evidence-lead', group ? `同一对象共有 ${group.length} 条独立关系记录，按原始编号逐条保留。` : '所选记录的字段、纪年和引文如下。'),
+      table === 'Relationships' ? relationComparison(records) : null,
+      ...records.map(record => recordArticle(table, record)));
+    content.scrollTop = 0;
+    return;
   }
   const events = index.events.get(state.selectedId) || [];
   const intro = element('p', 'evidence-lead', `该实体关联 ${events.length} 条事件判断、${(index.points.get(state.selectedId) || []).length} 条原始时间点、${(index.hierarchyByEntity.get(state.selectedId) || []).length} 条机构关系、${(index.staffByEntity.get(state.selectedId) || []).length} 条编制关系。点击中间的具体记录核对引文。`);

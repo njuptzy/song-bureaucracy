@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "vis/backend"))
 from normalize_times import normalize_time  # noqa: E402
 
 FOCUS_ID = 406
+ENTRY_CITATION = re.compile(r'第\s*(\d+)\s*页\s*[“"]([^”"]+)[”"]条')
 
 
 def _open_readonly(path: Path) -> sqlite3.Connection:
@@ -134,6 +135,12 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
         if evidence_ids - existing_citations:
             citations += _rows(entries, "SELECT * FROM Citations WHERE id IN ({ids}) ORDER BY id", evidence_ids - existing_citations)
         titles = {row["title"] for row in entities}
+        cited_entries = {}
+        for citation in citations:
+            match = ENTRY_CITATION.search(citation.get("citation") or "")
+            if match:
+                cited_entries[citation["id"]] = {"page": match[1], "title": match[2]}
+                titles.add(match[2])
         dictionary_rows = [dict(row) for row in dictionary.execute("SELECT id,title,page,text,fields FROM chapter1t12") if row["title"] in titles]
         dictionary_by_title = {}
         for row in dictionary_rows:
@@ -145,6 +152,9 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
         for entity in entities:
             entity["depth"] = depths.get(entity["id"])
             entity["dictionary"] = dictionary_by_title.get(entity["title"], [])
+        for citation_id, reference in list(cited_entries.items()):
+            candidates = dictionary_by_title.get(reference["title"], [])
+            cited_entries[citation_id] = [row for row in candidates if str(row["page"]) == reference["page"]] or candidates
         return {
             "focus_id": FOCUS_ID,
             "entities": entities,
@@ -153,6 +163,7 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
             "staffing": staffing,
             "events": events,
             "citations": citations,
+            "cited_entries": cited_entries,
             "summary": {
                 "direct_institutions": sum(1 for depth in depths.values() if depth == 1),
                 "descendant_institutions": len(institution_ids) - 1,
