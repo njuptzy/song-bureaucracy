@@ -63,7 +63,7 @@ test("制度组总线位于父子节点之间，不压到首层节点顶部", ()
   assert.ok(103 - busY >= 12);
 });
 
-test("下属虚拟组内保持紧凑，两个虚拟组之间保留独立边界", () => {
+test("下属虚拟组紧排：组节点按兄弟间距，不同组的下级机构留出分区边界", () => {
   const parent = { data: { id: 406 } };
   const groupA = {
     data: { id: "subordinate-group:406:a", isSubordinateGroup: true },
@@ -79,8 +79,8 @@ test("下属虚拟组内保持紧凑，两个虚拟组之间保留独立边界",
 
   assert.equal(subordinateGroupAncestorId(childA1), groupA.data.id);
   assert.equal(hierarchyNodeGap(childA1, childA2), 18);
-  assert.equal(hierarchyNodeGap(childA2, childB), 64);
-  assert.equal(hierarchyNodeGap(groupA, groupB), 64);
+  assert.equal(hierarchyNodeGap(childA2, childB), 30);
+  assert.equal(hierarchyNodeGap(groupA, groupB), 18);
 });
 
 test("没有下属虚拟组时沿用原有不同父节点间距", () => {

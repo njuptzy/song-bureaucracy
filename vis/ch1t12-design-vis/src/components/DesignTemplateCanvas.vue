@@ -2439,6 +2439,31 @@ function renderDynamicHierarchy(svg) {
     }
   }
 
+  // 制度组是新增的一层导航，不能再完整占用旧树的一层高度。
+  // 一级机构贴近制度组，后续真实上下级仍沿用设计稿的层间距。
+  // 下属虚拟分组只是矮横框：它与上级、与组内机构之间都按真实层级
+  // 相同的净空紧贴排布，不再各占一整层层高。
+  const realLayerClearance = depthGap - templatePolygonBounds.height;
+  const layerYCache = new Map();
+  const hierarchyLayerY = (node) => {
+    if (layerYCache.has(node)) return layerYCache.get(node);
+    let y;
+    if (!showVirtualNodes.value) y = noVirtualNodeY.get(node) ?? 147.15;
+    else if (node.depth === 0) y = 147.15;
+    else if (node.depth === 1) y = 221.11;
+    else if (node.depth === 2) y = institutionDepthY;
+    else if (node.data.isSubordinateGroup || node.parent.data.isSubordinateGroup) {
+      y = nextHierarchyLayerY(
+        hierarchyLayerY(node.parent),
+        nodeVerticalOffsets(node.parent).bottom,
+        nodeVerticalOffsets(node).top,
+        realLayerClearance,
+      );
+    } else y = hierarchyLayerY(node.parent) + depthGap;
+    layerYCache.set(node, y);
+    return y;
+  };
+
   const nodeLayout = new Map(hierarchyNodes.map((node) => {
     let x;
     if (node.depth === 0) {
@@ -2454,15 +2479,7 @@ function renderDynamicHierarchy(svg) {
         + node.x - institutionGroupAncestor.x
         : areaCenterX + node.x - root.x;
     }
-    // 制度组是新增的一层导航，不能再完整占用旧树的一层高度。
-    // 一级机构贴近制度组，后续真实上下级仍沿用设计稿的层间距。
-    const y = !showVirtualNodes.value
-      ? noVirtualNodeY.get(node) ?? 147.15
-      : node.depth === 0
-        ? 147.15
-        : node.depth >= 2
-          ? institutionDepthY + (node.depth - 2) * depthGap
-          : 221.11 + (node.depth - 1) * depthGap;
+    const y = hierarchyLayerY(node);
     if (node.data.isVirtual) {
       const width = virtualNodeWidth(node);
       const height = Number(emperorRect.getAttribute("height"));

@@ -37,8 +37,11 @@ export function subordinateGroupAncestorId(node) {
 export function hierarchyNodeGap(
   a,
   b,
-  { sibling = 18, cousin = 30, subordinateGroup = 64 } = {},
+  { sibling = 18, cousin = 30, subordinateGroup = 30 } = {},
 ) {
+  // 虚拟分组节点本身是矮横框，彼此按普通兄弟间距紧排；
+  // 只有分属不同组的下级机构之间保留稍宽的分区边界。
+  if (a?.data?.isSubordinateGroup && b?.data?.isSubordinateGroup) return sibling;
   const aGroupId = subordinateGroupAncestorId(a);
   const bGroupId = subordinateGroupAncestorId(b);
   if (aGroupId != null && bGroupId != null && aGroupId !== bGroupId) {
