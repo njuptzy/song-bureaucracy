@@ -6338,6 +6338,13 @@ function ensureHierarchyStepControls(svg) {
         control.run();
       };
       d3.select(hit)
+        // 连续快速点击时，浏览器在 mousedown 阶段把第二、三下识别为双击/三击，
+        // 会选中整页 SVG 文字；在此拦截，双击也不再冒泡到画布。
+        .on("mousedown.hierarchy-step", (event) => event.preventDefault())
+        .on("dblclick.hierarchy-step", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        })
         .on("click.hierarchy-step", activate)
         .on("keydown.hierarchy-step", (event) => {
           if (event.key === "Enter" || event.key === " ") activate(event);
@@ -7543,6 +7550,8 @@ onUnmounted(() => {
 }
 
 .svg-mount :deep(.hierarchy-step-control) {
+  user-select: none;
+  -webkit-user-select: none;
   fill: #563905;
   fill-opacity: 0;
   cursor: pointer;
