@@ -91,6 +91,7 @@ import {
   staffEdgesForEvolutionTimepoint,
 } from "../utils/evolution_context";
 import { dictionaryEntryText } from "../utils/dictionary_entry";
+import { deferredStaffFor } from "../utils/deferred_staff";
 import { timepointContextSections } from "../utils/evolution_detail_metadata";
 import { relationshipSourceOriginal } from "../utils/relationship_source";
 import {
@@ -1720,7 +1721,23 @@ function displayStaffFor(entityId) {
       byOfficial.set(edge.official, edge);
     }
   }
-  return [...byOfficial.values()];
+  return [...byOfficial.values(), ...deferredStaffForView(entityId)];
+}
+
+// 机构当年存续却无编制、而最早一批编制锚定在更晚年份时，以淡色书脊
+// 占位提示“编制后见”，便于识别员额概述句被挂到较晚时间点的情况。
+function deferredStaffForView(entityId) {
+  const snapshot = currentSnapshot.value;
+  if (!snapshot) return [];
+  return deferredStaffFor({
+    orgId: entityId,
+    year: snapshot.year,
+    currentStaffEdges: snapshot.staffEdges,
+    allStaffEdges: props.data.staffEdges,
+  }).filter((edge) => {
+    const official = entityMap.get(edge.official);
+    return official?.title?.trim() && official.type === "官职";
+  });
 }
 
 function inlineCompositionGeometry(entityId) {
@@ -1944,6 +1961,25 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     const isSelected = edge.official === inlineDetailOfficialId.value;
     label.style.fill = isSelected ? "#866d6d" : "#351704";
     group.style.cursor = "pointer";
+    if (edge.deferredYear != null) {
+      group.classList.add("inline-official-deferred");
+      group.style.opacity = isSelected ? "0.9" : "0.65";
+      for (const bar of group.querySelectorAll("rect")) {
+        bar.setAttribute("stroke-dasharray", "3 2");
+      }
+      if (quota) {
+        const hint = `${edge.deferredYear}见`;
+        setText(quota, hint);
+        quota.style.fontSize = `${Math.min(INLINE_COMPOSITION.quotaFontSize, 24 / Math.max(2, hint.length))}px`;
+      }
+      if (person) person.style.display = "none";
+      const hintTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      hintTitle.textContent = `${officialTitleText}：本机构${selectedRange.value[0]}年尚无编制记录，`
+        + `最早一批编制关系锚定于${edge.deferredYear}年`
+        + `${edge.staff_quota ? `（${edge.staff_quota}人${edge.staff_type ? `，${edge.staff_type}` : ""}）` : ""}。`
+        + "若原文员额为概述性记载，锚定时间可能偏晚，待核。";
+      group.appendChild(hintTitle);
+    }
     d3.select(group).on("click.inline-official", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -5459,7 +5495,7 @@ function updateDetails(svg) {
     } else if (field.key === "composition" && staff.length) {
       const tokens = staff.flatMap((edge, index) => [
         { text: titleOf(edge.official), entityId: edge.official },
-        { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}）` },
+        { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}${edge.deferredYear != null ? `；编制关系${edge.deferredYear}年始见，待核` : ""}）` },
         ...(index < staff.length - 1 ? [{ text: "；" }] : []),
       ]);
       lines = renderLinkedTokens(content, tokens, values.composition);
