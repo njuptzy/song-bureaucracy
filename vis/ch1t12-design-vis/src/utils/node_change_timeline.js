@@ -30,24 +30,34 @@ export function nodeChangePayload(data) {
   return Object.fromEntries(NODE_CHANGE_PAYLOAD_KEYS.map((key) => [key, data?.[key]]));
 }
 
-/**
- * 逐年计算层级截面并比较相邻两年，返回 [[entityId, 变化列表], ...]。
- * 追踪范围与层级视图一致：机构类实体，排除统称与治所。
- */
-export function computeNodeChangeTimeline(data, { yearMin, yearMax, onProgress } = {}) {
+// 追踪范围与层级视图一致：机构类实体，排除统称与治所。
+export function nodeChangeTracking(data) {
   const collective = new Set(data?.collectiveEntityIds || []);
   const seats = governanceSeatEntityIds(data?.timepoints);
   const tracked = new Set((data?.entities || [])
     .filter((entity) => entity.type === "机构" && !collective.has(entity.id) && !seats.has(entity.id))
     .map((entity) => entity.id));
+  return { tracked, seats };
+}
+
+// 某一年的层级截面状态（可见机构及其上下级）。
+export function nodeStateForYear(data, year, tracking = nodeChangeTracking(data)) {
+  const snapshot = buildYearSnapshot(data, year);
+  return yearState({
+    entityIds: snapshot.entityIds,
+    hierarchyEdges: hierarchyEdgesWithoutSeats(snapshot.hierarchyEdges, tracking.seats),
+  }, tracking.tracked);
+}
+
+/**
+ * 逐年计算层级截面并比较相邻两年，返回 [[entityId, 变化列表], ...]。
+ */
+export function computeNodeChangeTimeline(data, { yearMin, yearMax, onProgress } = {}) {
+  const tracking = nodeChangeTracking(data);
   const changes = new Map();
   let previous = null;
   for (let year = yearMin; year <= yearMax; year += 1) {
-    const snapshot = buildYearSnapshot(data, year);
-    const state = yearState({
-      entityIds: snapshot.entityIds,
-      hierarchyEdges: hierarchyEdgesWithoutSeats(snapshot.hierarchyEdges, seats),
-    }, tracked);
+    const state = nodeStateForYear(data, year, tracking);
     if (previous) diffYearStates(previous, state, year, changes);
     previous = state;
     if (onProgress && (year - yearMin) % 16 === 0) {

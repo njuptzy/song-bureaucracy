@@ -97,7 +97,13 @@ import { dictionaryEntryText } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
 import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
 import { primaryChangeKind } from "../utils/node_change_marks";
-import { NODE_CHANGE_ALGORITHM_VERSION, hashText, nodeChangePayload } from "../utils/node_change_timeline";
+import {
+  NODE_CHANGE_ALGORITHM_VERSION,
+  hashText,
+  nodeChangePayload,
+  nodeStateForYear,
+} from "../utils/node_change_timeline";
+import { groupChangeTimeline } from "../utils/group_change_marks";
 import { timepointContextSections } from "../utils/evolution_detail_metadata";
 import { relationshipSourceOriginal } from "../utils/relationship_source";
 import {
@@ -793,6 +799,7 @@ function selectLinkedEntity(entityId) {
   inlineCompositionScrollOffset = 0;
   expandedDetailId.value = null;
   inlineDetailOfficialId.value = null;
+  clearNodeChangeGroupFocus();
   selectedId.value = target.id;
   if (isEvolutionCanvasMode()) {
     selectedEvolutionItem.value = null;
@@ -1595,6 +1602,7 @@ function openEntityChangeTrack(entityId, event = null) {
   event?.preventDefault?.();
   event?.stopPropagation?.();
   selectedId.value = entityId;
+  clearNodeChangeGroupFocus();
   changeTrackEntityId.value = entityId;
   changeTrackGroup.value = null;
   focusedTransition.value = null;
@@ -3166,6 +3174,7 @@ function renderDynamicHierarchy(svg) {
       hierarchyReturnNotice.value = null;
       changeTrackGroup.value = null;
       hierarchyPanFocusId = node.data.id;
+      focusNodeChangeGroup(node.data);
       if (node.data.isSubordinateGroup) {
         const wasExpanded = expandedSubordinateGroupIds.includes(node.data.id);
         expandedSubordinateGroupIds = toggleInstitutionGroupIds(
@@ -3217,6 +3226,7 @@ function renderDynamicHierarchy(svg) {
         inlineCompositionScrollOffset = 0;
         hierarchyPanFocusId = node.data.id;
         changeTrackGroup.value = null;
+        clearNodeChangeGroupFocus();
         expandedDetailId.value = null;
         inlineDetailOfficialId.value = null;
         selectedId.value = node.data.id;
@@ -6180,6 +6190,7 @@ function openHierarchyFromEvolution({ entityId = null, year = null, reason = "en
     commitTimelineRange([targetYear, targetYear]);
   }
   selectedId.value = institution.id;
+  clearNodeChangeGroupFocus();
   selectedEvolutionItem.value = null;
   compositeSelectedEvent.value = null;
   focusHierarchyContext(institution, true, { expandSelf: true });
@@ -6238,6 +6249,7 @@ function applyHierarchyJump(jump) {
   const isOfficial = requested.type !== "机构";
 
   selectedId.value = institution.id;
+  clearNodeChangeGroupFocus();
   selectedEvolutionItem.value = null;
   jumpHighlightId.value = institution.id;
   jumpHighlightOfficialId.value = isOfficial ? requested.id : null;
@@ -6330,12 +6342,21 @@ const NODE_CHANGE_LEGEND = [
   ["childAdded", "下级增"],
   ["childRemoved", "下级减"],
 ];
+const NODE_CHANGE_GROUP_LEGEND = [
+  ["appear", "出现"],
+  ["disappear", "消失"],
+  ["childAdded", "成员增"],
+  ["childRemoved", "成员减"],
+];
 let nodeChangeWorker = null;
 let nodeChangeToken = 0;
 let nodeChangeTimeline = null;
 let nodeChangeRestartTimer = null;
 const nodeChangeProgress = ref(null);
 const pinnedNodeChange = ref(null);
+// 点击虚拟节点（分组）后，时间轴改为标出该分组的变化点；选中真实机构时清除。
+const nodeChangeGroupFocus = ref(null);
+let nodeChangeInitialState = null;
 
 const NODE_CHANGE_CACHE_KEY = "song-bureaucracy:node-change-timeline";
 
@@ -6360,6 +6381,7 @@ function startNodeChangeWorker(data) {
   nodeChangeWorker?.terminate();
   nodeChangeWorker = null;
   nodeChangeTimeline = null;
+  nodeChangeInitialState = null;
   if (!data?.entities) return;
   const redraw = () => renderNodeChangeMarks(svgMountRef.value?.querySelector("svg.live-design-svg"));
   // 页面数据里嵌有 Vue 响应式代理，不能直接结构化克隆；序列化成 JSON 文本再传，
@@ -6442,7 +6464,19 @@ function nodeChangeNames(ids = [], limit = 4) {
   return `${names.slice(0, limit).join("、")}等${names.length}个`;
 }
 
-function nodeChangeLines(change) {
+function groupChangeLines(change) {
+  return change.kinds.map((kind) => {
+    let text = "";
+    if (kind === "appear") text = `出现：此年起有成员（${nodeChangeNames(change.childrenAdded)}）`;
+    else if (kind === "disappear") text = `消失：此年起无成员（原有${nodeChangeNames(change.childrenRemoved)}）`;
+    else if (kind === "childAdded") text = `成员新增：${nodeChangeNames(change.childrenAdded)}`;
+    else if (kind === "childRemoved") text = `成员移出：${nodeChangeNames(change.childrenRemoved)}`;
+    return { kind, text };
+  }).filter((line) => line.text);
+}
+
+function nodeChangeLines(change, subject = null) {
+  if (subject?.isGroup) return groupChangeLines(change);
   const lines = [];
   for (const kind of change.kinds) {
     let text = "";
@@ -6503,7 +6537,7 @@ function textRight(text, fallback) {
   }
 }
 
-function renderNodeChangeCard(layer, entity, change, { pinned }) {
+function renderNodeChangeCard(layer, subject, change, { pinned }) {
   layer.querySelector(".node-change-card")?.remove();
   layer.querySelector(".node-change-guide")?.remove();
   if (!change) return;
@@ -6547,17 +6581,25 @@ function renderNodeChangeCard(layer, entity, change, { pinned }) {
   const texts = [];
   let y = 0;
   texts.push(appendNodeChangeText(content, {
-    x: padX, y, text: `${entity.title} · ${header}`, size: 11.5, fill: "#351704",
+    x: padX, y, text: `${subject.title} · ${header}`, size: 11.5, fill: "#351704",
   }));
   y += lineGap + 1;
-  for (const line of nodeChangeLines(change)) {
+  for (const line of nodeChangeLines(change, subject)) {
     content.appendChild(nodeChangeGlyph(line.kind, padX + 3.5, y, 0.85));
     texts.push(appendNodeChangeText(content, { x: padX + 12, y, text: line.text }));
     y += lineGap;
   }
-  const evidence = nodeChangeEvidence(entity.id, change.year);
-  if (evidence) {
-    texts.push(appendNodeChangeText(content, { x: padX, y, text: `依据：${evidence}`, size: 9, fill: "#7a6a55" }));
+  // 分组没有自己的原文，取当年进出成员中第一条有记载的作依据。
+  const evidenceSource = subject.isGroup
+    ? [...(change.childrenAdded || []), ...(change.childrenRemoved || [])]
+      .map((id) => ({ id, text: nodeChangeEvidence(id, change.year) }))
+      .find((item) => item.text)
+    : { id: subject.entityId, text: nodeChangeEvidence(subject.entityId, change.year) };
+  if (evidenceSource?.text) {
+    const label = subject.isGroup ? `依据（${titleOf(evidenceSource.id)}）：` : "依据：";
+    texts.push(appendNodeChangeText(content, {
+      x: padX, y, text: `${label}${evidenceSource.text}`, size: 9, fill: "#7a6a55",
+    }));
     y += lineGap - 1;
   }
   if (!pinned) {
@@ -6601,14 +6643,14 @@ function renderNodeChangeCard(layer, entity, change, { pinned }) {
   }
 }
 
-function renderNodeChangeCaption(layer, entity, changes) {
+function renderNodeChangeCaption(layer, subject, changes) {
   const x = 94;
   const y = 1064;
   if (!changes) {
     const progress = nodeChangeProgress.value;
     if (progress != null) {
       appendNodeChangeText(layer, {
-        x, y, text: `正在推算${entity.title}的变化点… ${Math.round(progress * 100)}%`, size: 9.5, fill: "#918069",
+        x, y, text: `正在推算${subject.title}的变化点… ${Math.round(progress * 100)}%`, size: 9.5, fill: "#918069",
       });
     }
     return;
@@ -6617,37 +6659,96 @@ function renderNodeChangeCaption(layer, entity, changes) {
   const caption = appendNodeChangeText(layer, {
     x: x + 10,
     y,
-    text: changes.length ? `${entity.title} · ${changes.length} 处结构变化` : `${entity.title} · 各年无结构变化`,
+    text: changes.length
+      ? `${subject.title}${subject.isGroup ? "（分组）" : ""} · ${changes.length} 处${subject.isGroup ? "成员" : "结构"}变化`
+      : `${subject.title} · 各年无结构变化`,
   });
   if (!changes.length) return;
   let legendX = textRight(caption, x + 130) + 14;
-  for (const [kind, label] of NODE_CHANGE_LEGEND) {
+  for (const [kind, label] of subject.isGroup ? NODE_CHANGE_GROUP_LEGEND : NODE_CHANGE_LEGEND) {
     layer.appendChild(nodeChangeGlyph(kind, legendX + 3, y, 0.75));
     const legend = appendNodeChangeText(layer, { x: legendX + 9, y, text: label, size: 9, fill: "#7a6a55" });
     legendX = textRight(legend, legendX + 40) + 10;
   }
 }
 
+// 虚拟节点的成员规则：候选机构（按分组规则可能属于该组）与“给定上级时是否在组内”。
+function nodeChangeGroupRule(nodeData) {
+  const [, scope] = String(nodeData.id).split(":");
+  if (nodeData.isSubordinateGroup) {
+    const parentId = Number(scope);
+    const parentTitle = entityMap.get(parentId)?.title;
+    return {
+      candidate: (entity) => subordinateGroupFor(parentTitle, entity.title) === nodeData.title,
+      belongs: (parents) => parents.includes(parentId),
+    };
+  }
+  // 制度分组与大类根都挂在层级顶端：成员是该大类中没有上级的机构。
+  const category = nodeData.isInstitutionGroup ? scope : nodeData.title;
+  return {
+    candidate: (entity) => entityCategory(entity) === category
+      && (!nodeData.isInstitutionGroup || entityInstitutionGroup(entity, category) === nodeData.title),
+    belongs: (parents) => parents.length === 0,
+  };
+}
+
+function focusNodeChangeGroup(nodeData) {
+  nodeChangeGroupFocus.value = { id: nodeData.id, title: nodeData.title, rule: nodeChangeGroupRule(nodeData), changes: null };
+}
+
+function clearNodeChangeGroupFocus() {
+  nodeChangeGroupFocus.value = null;
+}
+
+// 当前要在时间轴上标出变化点的对象：点过的虚拟分组，否则为选中的机构。
+function nodeChangeSubject() {
+  const focus = nodeChangeGroupFocus.value;
+  if (focus) {
+    if (!focus.changes && nodeChangeTimeline) {
+      nodeChangeInitialState ??= nodeStateForYear(toRaw(props.data), YEAR_MIN);
+      const candidateIds = props.data.entities
+        .filter((entity) => nodeChangeInitialState && entity.type === "机构" && focus.rule.candidate(entity))
+        .map((entity) => entity.id);
+      focus.changes = groupChangeTimeline({
+        candidateIds,
+        belongs: focus.rule.belongs,
+        initialState: nodeChangeInitialState,
+        entityChanges: nodeChangeTimeline,
+      });
+    }
+    return { key: focus.id, title: focus.title, isGroup: true, changes: nodeChangeTimeline ? focus.changes : null };
+  }
+  const entity = entityMap.get(selectedId.value);
+  if (!entity || entity.type !== "机构" || seatEntityIds.has(entity.id)
+    || collectiveEntityIds.has(entity.id)) return null;
+  return {
+    key: `entity:${entity.id}`,
+    title: entity.title,
+    entityId: entity.id,
+    isGroup: false,
+    changes: nodeChangeTimeline ? nodeChangeTimeline.get(entity.id) || [] : null,
+  };
+}
+
 function renderNodeChangeMarks(svg) {
   if (!svg) return;
   svg.querySelector(".timeline-node-changes")?.remove();
   if (viewMode.value !== "hierarchy") return;
-  const entity = entityMap.get(selectedId.value);
-  if (!entity || entity.type !== "机构" || seatEntityIds.has(entity.id)
-    || collectiveEntityIds.has(entity.id)) return;
+  const subject = nodeChangeSubject();
+  if (!subject) return;
 
-  const layer = svgElement("g", { class: "timeline-node-changes", "aria-label": `${entity.title}的结构变化点` });
+  const layer = svgElement("g", { class: "timeline-node-changes", "aria-label": `${subject.title}的结构变化点` });
   svg.appendChild(layer);
-  const changes = nodeChangeTimeline
-    ? (nodeChangeTimeline.get(entity.id) || []).filter((change) => change.year >= YEAR_MIN && change.year <= YEAR_MAX)
+  const changes = subject.changes
+    ? subject.changes.filter((change) => change.year >= YEAR_MIN && change.year <= YEAR_MAX)
     : null;
-  renderNodeChangeCaption(layer, entity, changes);
+  renderNodeChangeCaption(layer, subject, changes);
   if (!changes?.length) return;
 
   const singleYear = timelineSelectionActive.value && selectedRange.value[0] === selectedRange.value[1]
     ? selectedRange.value[0]
     : null;
-  const pinned = pinnedNodeChange.value?.entityId === entity.id && pinnedNodeChange.value.year === singleYear
+  const pinned = pinnedNodeChange.value?.key === subject.key && pinnedNodeChange.value.year === singleYear
     ? changes.find((change) => change.year === singleYear) || null
     : null;
   const marks = svgElement("g", { class: "node-change-marks" });
@@ -6660,7 +6761,7 @@ function renderNodeChangeMarks(svg) {
       class: "node-change-mark",
       role: "button",
       tabindex: 0,
-      "aria-label": `${change.year}年：${nodeChangeLines(change).map((line) => line.text).join("；")}`,
+      "aria-label": `${change.year}年：${nodeChangeLines(change, subject).map((line) => line.text).join("；")}`,
     });
     if (change.year === singleYear) {
       group.appendChild(svgElement("circle", {
@@ -6682,7 +6783,7 @@ function renderNodeChangeMarks(svg) {
     const activate = (event) => {
       event.preventDefault();
       event.stopPropagation();
-      pinnedNodeChange.value = { entityId: entity.id, year: change.year };
+      pinnedNodeChange.value = { key: subject.key, year: change.year };
       commitTimelineRange([change.year, change.year]);
     };
     d3.select(group)
@@ -6690,15 +6791,15 @@ function renderNodeChangeMarks(svg) {
         event.preventDefault();
         event.stopPropagation();
       })
-      .on("mouseenter", () => renderNodeChangeCard(layer, entity, change, { pinned: false }))
-      .on("mouseleave", () => renderNodeChangeCard(layer, entity, pinned, { pinned: true }))
+      .on("mouseenter", () => renderNodeChangeCard(layer, subject, change, { pinned: false }))
+      .on("mouseleave", () => renderNodeChangeCard(layer, subject, pinned, { pinned: true }))
       .on("click", activate)
       .on("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") activate(event);
       });
     marks.appendChild(group);
   }
-  renderNodeChangeCard(layer, entity, pinned, { pinned: true });
+  renderNodeChangeCard(layer, subject, pinned, { pinned: true });
 }
 
 const HIERARCHY_STEP_CONTROLS = [
@@ -7048,6 +7149,7 @@ function bindTemplateControls(svg) {
           hierarchyPanX = 0;
           hierarchyPanY = 0;
           selectedCategory.value = category;
+          clearNodeChangeGroupFocus();
           selectedId.value = null;
           expandedDetailId.value = null;
           inlineDetailOfficialId.value = null;
