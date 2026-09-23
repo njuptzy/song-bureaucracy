@@ -1,11 +1,12 @@
 import { makeTimelineModel, SONG_START, SONG_END } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
-const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', year: 980, axisEnd: 1127, onlyCurrent: false, sourcesOpen: false, evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false };
+const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', year: 980, axisEnd: 1127, onlyCurrent: false, sourcesOpen: false, evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false, reviewed: new Set() };
 const eventTypeNames = { establish: '设置', restore: '复置', abolish: '罢废', rename: '改名', reorganize: '改制', merge: '合并', split: '分拆', incorporate: '并入', affiliation_start: '隶属开始', affiliation_end: '隶属结束', affiliation_change: '隶属变化', staffing_change: '编制变化', duty_change: '职掌变化', duty_transfer: '职掌移交', observed: '见存', unclassified: '待归类' };
 const laneNames = { evolution: '机构演变', affiliation: '隶属关系', staff: '官吏编制', duty: '职责变化' };
 let index = null;
 let timeline = null;
+const pendingReviews = new Set();
 
 function element(tag, className = '', text = '') {
   const item = document.createElement(tag);
@@ -23,6 +24,47 @@ function recordKey(table, id) { return `${table}:${id}`; }
 function dateLabel(date) { return date?.raw || '时间未定'; }
 function shortText(value, length = 76) { const text = String(value || ''); return text.length > length ? `${text.slice(0, length)}…` : text; }
 function knownYear(date) { return date?.type === 'exact' && date.start != null && date.start === date.end ? date.start : null; }
+function syncReviewUI(key, checked) {
+  document.querySelectorAll(`[data-review-key="${key}"]`).forEach(input => { input.checked = checked; });
+  document.querySelectorAll('[data-active-keys]').forEach(section => {
+    const keys = section.dataset.activeKeys ? section.dataset.activeKeys.split(',') : [];
+    const counter = section.querySelector('.review-progress');
+    if (counter) counter.textContent = `${keys.filter(item => state.reviewed.has(item)).length}/${keys.length} 已看`;
+  });
+}
+async function saveReviewed(key, checked) {
+  if (pendingReviews.has(key)) return;
+  pendingReviews.add(key);
+  const old = state.reviewed.has(key);
+  if (checked) state.reviewed.add(key); else state.reviewed.delete(key);
+  syncReviewUI(key, checked);
+  document.querySelectorAll(`[data-review-key="${key}"]`).forEach(input => { input.disabled = true; });
+  try {
+    const response = await fetch('/api/reviewed', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, checked }),
+    });
+    if (!response.ok) throw new Error(`服务返回 ${response.status}`);
+    $('summary-note').textContent = '勾选只表示已阅读原始记录，不代表史料核验通过。';
+  } catch (error) {
+    if (old) state.reviewed.add(key); else state.reviewed.delete(key);
+    syncReviewUI(key, old);
+    $('summary-note').textContent = `“${key}”的勾选未保存：${error.message}。请重试。`;
+  } finally {
+    pendingReviews.delete(key);
+    document.querySelectorAll(`[data-review-key="${key}"]`).forEach(input => { input.disabled = false; });
+  }
+}
+function reviewCheck(key) {
+  const label = element('label', 'review-toggle');
+  const input = element('input');
+  input.type = 'checkbox'; input.dataset.reviewKey = key;
+  input.checked = state.reviewed.has(key); input.disabled = pendingReviews.has(key);
+  input.setAttribute('aria-label', `${key} 已看过`);
+  input.addEventListener('change', () => saveReviewed(key, input.checked));
+  add(label, input, element('span', '', '看过'));
+  return label;
+}
 function inPeriod(date) {
   if (state.period === 'all') return true;
   const year = knownYear(date);
@@ -280,9 +322,13 @@ function yearChart(id, kind, label, records) {
     targetId, group, active: timeline.edgeFor(kind, id, targetId, state.year),
   })).filter(row => !state.onlyCurrent || row.active)
     .sort((a, b) => nameSort(a.targetId, b.targetId));
-  const activeCount = [...grouped.keys()].filter(targetId => timeline.edgeFor(kind, id, targetId, state.year)).length;
+  const activeKeys = [...grouped.keys()].map(targetId => timeline.edgeFor(kind, id, targetId, state.year))
+    .filter(Boolean).map(edge => `R${edge.id}`);
+  const activeCount = activeKeys.length;
+  section.dataset.activeKeys = activeKeys.join(',');
   add(section, add(element('div', 'year-chart-heading'), element('h4', '', label),
-    element('span', '', `${activeCount} 个当年关联 · ${grouped.size} 个历史相关`)));
+    add(element('span', 'year-chart-stats'), element('span', '', `${activeCount} 个当年关联 · ${grouped.size} 个历史相关`),
+      element('b', 'review-progress', `${activeKeys.filter(key => state.reviewed.has(key)).length}/${activeCount} 已看`))));
   if (!rows.length) return add(section, element('p', 'empty-note', '该年度没有可显示的关系；可关闭“仅看当年关联”查看其他年份的记录。'));
   const span = state.axisEnd - SONG_START + 1;
   const list = element('div', 'year-chart-list');
@@ -318,7 +364,8 @@ function yearChart(id, kind, label, records) {
         : timeline.snapshot(state.year).entityIds.has(targetId) ? '另属或未定' : '未确认存续');
     const proof = button('依据', 'year-row-proof', () => selectRecord('Relationships', group[0], group));
     proof.title = `查看 ${group.length} 条关系记录与词条引文`;
-    add(line, name, track, status, proof); list.append(line);
+    add(line, name, track, status, active ? reviewCheck(`R${active.id}`) : element('span', 'review-spacer'), proof);
+    list.append(line);
   }
   return add(section, list);
 }
@@ -329,10 +376,12 @@ function yearEventSection(id) {
   add(section, add(element('div', 'year-chart-heading'), element('h4', '', `${state.year} 年相关事件`), element('span', '', `${events.length} 条`)));
   if (!events.length) return add(section, element('p', 'empty-note', '当前实体在这一年没有精确到年的事件字段。'));
   for (const event of events.slice(0, 8)) {
+    const item = element('div', 'year-event-item');
     const row = button('', 'year-event-row', () => selectRecord('TimelineEvents', event));
     add(row, element('span', 'year-event-type', eventTypeNames[event.event_type] || event.event_type || '待核'),
       element('span', '', shortText(event.description, 70)), element('small', '', `V${event.id}`));
-    section.append(row);
+    add(item, row, reviewCheck(`V${event.id}`));
+    section.append(item);
   }
   if (events.length > 8) section.append(element('p', 'empty-note', `另有 ${events.length - 8} 条；可在下方原始记录中展开查看。`));
   return section;
@@ -441,7 +490,8 @@ function recordDescription(table, item) {
 function recordArticle(table, item) {
   const block = element('article', 'record-block');
   const prefix = table === 'Timepoints' ? 'T' : table === 'TimelineEvents' ? 'V' : 'R';
-  add(block, element('h3', '', recordDescription(table, item)));
+  add(block, add(element('div', 'record-title-row'),
+    element('h3', '', recordDescription(table, item)), reviewCheck(`${prefix}${item.id}`)));
   const meta = element('div', 'record-meta');
   add(meta, element('span', '', `${prefix}${item.id}`), element('span', '', table === 'Timepoints' ? '原始时间点' : table === 'TimelineEvents' ? '事件判断' : item.relation_type),
     element('span', '', table !== 'Relationships' ? dateLabel(item.date) : item.date ? `两端同纪年：${dateLabel(item.date)}` : '两端纪年未能确认同一年'));
@@ -615,6 +665,15 @@ async function load() {
     if (!response.ok) throw new Error(`服务返回 ${response.status}`);
     state.data = await response.json(); index = makeIndex(state.data);
     timeline = makeTimelineModel(state.data);
+    try {
+      const reviewedResponse = await fetch('/api/reviewed', { cache: 'no-store' });
+      if (!reviewedResponse.ok) throw new Error(`服务返回 ${reviewedResponse.status}`);
+      const reviewed = await reviewedResponse.json();
+      state.reviewed = new Set(reviewed.keys || []);
+      $('summary-note').textContent = '勾选只表示已阅读原始记录，不代表史料核验通过。';
+    } catch (error) {
+      $('summary-note').textContent = `已看状态未能读取：${error.message}。页面仍可浏览，勾选前请重新读取数据。`;
+    }
     const requested = Number(new URLSearchParams(location.search).get('entity'));
     if (entity(requested)) state.selectedId = requested;
     render();

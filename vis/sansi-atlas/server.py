@@ -1,12 +1,14 @@
-"""Independent read-only 三司 explorer, default http://127.0.0.1:8670/."""
+"""Independent 三司 explorer; historical databases remain read-only."""
 
 import argparse
 import json
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 from data import DEFAULT_DICTIONARY, DEFAULT_ENTRIES, load_atlas
+from review_state import ReviewStore
 
 HERE = Path(__file__).resolve().parent
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
@@ -20,6 +22,8 @@ SHARED_MODULES = {
 
 
 def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
+    reviews = ReviewStore(entries)
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlparse(self.path).path
@@ -30,6 +34,11 @@ def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
                     return self.respond(200, load_atlas(entries, dictionary))
                 except Exception as error:
                     return self.respond(500, {"error": f"数据库读取失败：{error}"})
+            if path == "/api/reviewed":
+                try:
+                    return self.respond(200, {"keys": reviews.keys()})
+                except sqlite3.Error as error:
+                    return self.respond(500, {"error": f"勾选状态读取失败：{error}"})
             if path in ASSETS:
                 file, mime = ASSETS[path]
                 content = (HERE / file).read_bytes()
@@ -50,6 +59,23 @@ def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
                 self.wfile.write(content)
                 return
             self.respond(404, {"error": "页面不存在"})
+
+        def do_POST(self):
+            if urlparse(self.path).path != "/api/reviewed":
+                return self.respond(404, {"error": "接口不存在"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or length > 1024:
+                    raise ValueError("请求大小无效")
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("请求格式无效")
+                reviews.set_checked(payload.get("key"), payload.get("checked"))
+                return self.respond(200, {"key": payload["key"], "checked": payload["checked"]})
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self.respond(400, {"error": str(error)})
+            except sqlite3.Error as error:
+                return self.respond(500, {"error": f"勾选状态保存失败：{error}"})
 
         def respond(self, status: int, data: dict) -> None:
             content = json.dumps(data, ensure_ascii=False).encode("utf-8")
