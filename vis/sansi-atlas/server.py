@@ -5,8 +5,9 @@ import json
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+from calendar_reference import convert_time_query
 from data import DEFAULT_DICTIONARY, DEFAULT_ENTRIES, load_atlas
 from review_state import ReviewStore
 
@@ -17,6 +18,7 @@ ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 SHARED_MODULES = {
     "/ch1t12-design-vis/src/utils/snapshot.js": HERE.parent / "ch1t12-design-vis/src/utils/snapshot.js",
+    "/ch1t12-design-vis/src/utils/timeline_data.js": HERE.parent / "ch1t12-design-vis/src/utils/timeline_data.js",
     "/shared/entity_lifecycle.js": HERE.parent / "shared/entity_lifecycle.js",
 }
 
@@ -26,7 +28,8 @@ def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
             if path == "/api/health":
                 return self.respond(200, {"ok": True, "entries": entries.name, "dictionary": dictionary.name})
             if path == "/api/data":
@@ -39,6 +42,12 @@ def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
                     return self.respond(200, {"keys": reviews.keys()})
                 except sqlite3.Error as error:
                     return self.respond(500, {"error": f"勾选状态读取失败：{error}"})
+            if path == "/api/convert-time":
+                try:
+                    raw = parse_qs(parsed.query).get("text", [""])[0]
+                    return self.respond(200, convert_time_query(raw))
+                except ValueError as error:
+                    return self.respond(400, {"error": str(error)})
             if path in ASSETS:
                 file, mime = ASSETS[path]
                 content = (HERE / file).read_bytes()

@@ -1,7 +1,8 @@
 import { makeTimelineModel, SONG_START, SONG_END } from './timeline.js';
+import { formatChineseRegnalYear, formatTimelineEmperor, formatTimelineHeader } from '../ch1t12-design-vis/src/utils/timeline_data.js';
 
 const $ = (id) => document.getElementById(id);
-const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', year: 980, axisEnd: 1127, onlyCurrent: false, sourcesOpen: false, evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false, reviewed: new Set() };
+const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', year: 980, axisEnd: 1127, onlyCurrent: false, sourcesOpen: false, eraTableOpen: false, eraQuery: '', timeQuery: '', timeResult: null, evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false, reviewed: new Set() };
 const eventTypeNames = { establish: '设置', restore: '复置', abolish: '罢废', rename: '改名', reorganize: '改制', merge: '合并', split: '分拆', incorporate: '并入', affiliation_start: '隶属开始', affiliation_end: '隶属结束', affiliation_change: '隶属变化', staffing_change: '编制变化', duty_change: '职掌变化', duty_transfer: '职掌移交', observed: '见存', unclassified: '待归类' };
 const laneNames = { evolution: '机构演变', affiliation: '隶属关系', staff: '官吏编制', duty: '职责变化' };
 let index = null;
@@ -258,6 +259,101 @@ function changeYear(year) {
   if (!state.selectedRecord) renderEvidence();
 }
 
+function jumpToYear(year) {
+  if (!Number.isInteger(year) || year < SONG_START || year > SONG_END) return;
+  if (year > state.axisEnd) state.axisEnd = SONG_END;
+  changeYear(year);
+}
+
+async function lookupTime(phrase, jump = false) {
+  state.timeQuery = String(phrase || '').trim();
+  if (!state.timeQuery) { state.timeResult = { error: '请输入词条中的年号日期或公元年份。' }; renderExploration(); return; }
+  try {
+    const response = await fetch(`/api/convert-time?text=${encodeURIComponent(state.timeQuery)}`);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `服务返回 ${response.status}`);
+    state.timeResult = result;
+    if (jump && result.type === 'exact') jumpToYear(result.start);
+    else renderExploration();
+    if (jump) $('exploration').scrollTop = 0;
+  } catch (error) {
+    state.timeResult = { error: error.message };
+    renderExploration();
+  }
+}
+
+function renderEraReference() {
+  const calendar = state.data.calendar || { eras: [], reigns: [] };
+  const eraLabels = year => calendar.eras
+    .filter(era => year >= era.start && year <= era.end)
+    .map(era => `${era.name}${formatChineseRegnalYear(year - era.start + 1)}`)
+    .join('、') || '年号未明';
+  const section = element('section', 'era-reference');
+  const heading = element('div', 'era-reference-heading');
+  add(heading, element('strong', '', '纪年对照'), element('span', '', `年末：${formatTimelineHeader(state.year, calendar.eras, calendar.reigns)}`));
+  const form = element('form', 'era-lookup');
+  const input = element('input');
+  input.type = 'search'; input.value = state.timeQuery;
+  input.placeholder = '输入词条纪年，如“淳化四年五月二十一日”';
+  input.setAttribute('aria-label', '查询词条纪年');
+  input.addEventListener('input', () => { state.timeQuery = input.value; });
+  const submit = element('button', '', '换算并定位'); submit.type = 'submit';
+  form.addEventListener('submit', event => { event.preventDefault(); lookupTime(input.value, true); });
+  add(form, input, submit);
+  add(section, heading, form);
+  if (state.timeResult) {
+    const result = state.timeResult;
+    const box = element('div', `era-result ${result.error || result.type !== 'exact' ? 'uncertain' : ''}`);
+    if (result.error) box.textContent = result.error;
+    else {
+      const range = result.start == null ? '年份未能确定' : result.start === result.end ? `公元 ${result.start} 年` : `公元 ${result.start}—${result.end} 年`;
+      const originalDay = [result.month_text, result.day_text].filter(Boolean).join('');
+      add(box, element('strong', '', `${result.query} → ${range}${originalDay ? ` · 原文${originalDay}` : ''}`), element('span', '', result.message || ''));
+      if (result.note) box.append(element('small', '', result.note));
+      if (result.type === 'exact' && result.start >= SONG_START && result.start <= SONG_END) {
+        box.append(button('定位此年 →', 'era-result-jump', () => jumpToYear(result.start)));
+      }
+    }
+    section.append(box);
+  }
+  const toggle = button(state.eraTableOpen ? '收起完整对照表' : '展开公元年／年号对照表', 'era-table-toggle', () => {
+    state.eraTableOpen = !state.eraTableOpen; renderExploration();
+  });
+  section.append(toggle);
+  if (state.eraTableOpen) {
+    const search = element('input', 'era-table-search');
+    search.type = 'search'; search.placeholder = '筛选公元年、帝王或年号'; search.value = state.eraQuery;
+    search.setAttribute('aria-label', '筛选年号对照表');
+    const wrap = element('div', 'era-table-wrap');
+    const table = element('table', 'era-table');
+    const head = element('thead');
+    const row = element('tr');
+    for (const label of ['公元年', '帝王', '年号年次']) row.append(element('th', '', label));
+    head.append(row); table.append(head);
+    const body = element('tbody'); table.append(body);
+    const fill = () => {
+      const term = search.value.trim().toLowerCase();
+      state.eraQuery = search.value;
+      const rows = [];
+      for (let year = SONG_START; year <= SONG_END; year++) {
+        const emperor = formatTimelineEmperor(year, calendar.reigns);
+        const regnal = eraLabels(year);
+        if (term && !`${year} ${emperor} ${regnal}`.toLowerCase().includes(term)) continue;
+        const tr = element('tr', year === state.year ? 'selected' : '');
+        const yearCell = element('td'); yearCell.append(button(String(year), 'era-year-link', () => jumpToYear(year)));
+        add(tr, yearCell, element('td', '', emperor), element('td', '', regnal));
+        rows.push(tr);
+      }
+      replace(body, ...rows);
+      if (!rows.length) body.append(add(element('tr'), element('td', 'era-no-match', '没有匹配的年份。请尝试完整年号或公元数字。')));
+    };
+    search.addEventListener('input', fill); fill();
+    add(wrap, table);
+    add(section, search, wrap, element('p', 'era-reference-note', '同一年更换年号时，表中列出所有相关年号；上方年度快照按年末显示。词条日期可点击换算，月日不折算公历。'));
+  }
+  return section;
+}
+
 function milestoneYears(id) {
   return [...new Set((index.events.get(id) || [])
     .map(event => knownYear(event.date))
@@ -413,7 +509,7 @@ function renderYearOverview(id) {
   const snapshot = timeline.snapshot(state.year);
   const ownState = element('p', `year-entity-state ${snapshot.entityIds.has(id) ? 'present' : 'absent'}`,
     snapshot.entityIds.has(id) ? '该实体在年度快照中见存' : '该实体在年度快照中未确认存续');
-  add(panel, header, yearAxis(id), actions, ownState);
+  add(panel, header, renderEraReference(), yearAxis(id), actions, ownState);
   if (entity(id).type === '机构') {
     add(panel,
       yearChart(id, 'hierarchy', '下属机构', index.children.get(id) || []),
@@ -558,15 +654,36 @@ function quoteRanges(text, quotes) {
   return merged;
 }
 
+function appendLinkedDates(parent, text) {
+  const eras = state.data?.calendar?.eras || [];
+  const names = [...new Set(eras.map(era => era.name))].sort((a, b) => b.length - a.length);
+  if (!names.length) { parent.append(document.createTextNode(text)); return; }
+  const escaped = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const pattern = new RegExp(`(?:北宋|南宋)?(?:${escaped})(?:元|[一二三四五六七八九十廿卅〇零两\\d]+)年(?:闰?[正一二三四五六七八九十冬腊\\d]+月)?(?:[初一二三四五六七八九十廿卅\\d]+日)?`, 'g');
+  let from = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    if (start > from) parent.append(document.createTextNode(text.slice(from, start)));
+    const link = button(match[0], 'source-date-link', () => lookupTime(match[0], true));
+    link.title = `换算「${match[0]}」并定位到时间线`;
+    parent.append(link);
+    from = start + match[0].length;
+  }
+  if (from < text.length) parent.append(document.createTextNode(text.slice(from)));
+}
+
 function highlightedText(text, quotes) {
   const content = element('p');
   const ranges = quoteRanges(String(text), quotes);
   let from = 0;
   for (const [start, end] of ranges) {
-    content.append(document.createTextNode(text.slice(from, start)), element('mark', 'evidence-mark', text.slice(start, end)));
+    appendLinkedDates(content, text.slice(from, start));
+    const marked = element('mark', 'evidence-mark');
+    appendLinkedDates(marked, text.slice(start, end));
+    content.append(marked);
     from = end;
   }
-  content.append(document.createTextNode(text.slice(from)));
+  appendLinkedDates(content, text.slice(from));
   return { content, matched: ranges.length > 0 };
 }
 
@@ -637,11 +754,17 @@ function renderEvidence() {
     for (const entry of entries) {
       const header = element('div');
       add(header, element('h3', 'original-title', entry.title), element('div', 'original-page', `《宋代官制辞典》第 ${entry.page || '未载'} 页 · 词条 #${entry.id}`));
-      if (entry.text) add(header, add(element('div', 'original-field'), element('h4', '', '词条正文'), element('p', '', entry.text)));
-      for (const [name, value] of Object.entries(entry.fields || {})) if (value) add(header, add(element('div', 'original-field'), element('h4', '', name), element('p', '', value)));
+      if (entry.text) {
+        const paragraph = element('p'); appendLinkedDates(paragraph, String(entry.text));
+        add(header, add(element('div', 'original-field'), element('h4', '', '词条正文'), paragraph));
+      }
+      for (const [name, value] of Object.entries(entry.fields || {})) if (value) {
+        const paragraph = element('p'); appendLinkedDates(paragraph, String(value));
+        add(header, add(element('div', 'original-field'), element('h4', '', name), paragraph));
+      }
       parts.push(header);
     }
-    return replace(content, element('p', 'evidence-lead', '下列内容来自同名辞典词条，便于对照结构化记录。'), ...parts);
+    return replace(content, element('p', 'evidence-lead', '下列内容来自同名辞典词条。点击原文中的年号日期，可换算公元年并定位时间线。'), ...parts);
   }
   if (state.selectedRecord) {
     const { table, item, group } = state.selectedRecord;

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENTRIES = ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
 DEFAULT_DICTIONARY = ROOT / "data/database/song_bureaucracy_dictionary_ch1t12.db"
 sys.path.insert(0, str(ROOT / "vis/backend"))
-from normalize_times import normalize_time  # noqa: E402
+from normalize_times import ERA_YEARS, SONG_EMPEROR_REIGNS, normalize_time  # noqa: E402
 
 FOCUS_ID = 406
 ENTRY_CITATION = re.compile(r'第\s*(\d+)\s*页\s*[“"]([^”"]+)[”"]条')
@@ -196,6 +196,12 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
                 "hierarchy": extra_hierarchy,
                 "staffing": extra_staffing,
                 "transitions": transitions,
+            },
+            "calendar": {
+                "eras": [{"name": name, "start": start, "end": end}
+                         for name, (start, end) in ERA_YEARS.items()],
+                "reigns": [dict(reign) for reign in SONG_EMPEROR_REIGNS],
+                "source": "vis/backend/normalize_times.py · ERA_YEARS / SONG_EMPEROR_REIGNS",
             },
             "summary": {
                 "direct_institutions": sum(1 for depth in depths.values() if depth == 1),

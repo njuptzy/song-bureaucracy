@@ -23,6 +23,8 @@ class AtlasDataTests(unittest.TestCase):
     @unittest.skipUnless(DEFAULT_ENTRIES.exists() and DEFAULT_DICTIONARY.exists(), "本地正式库不可用")
     def test_actual_data_keeps_relationship_records_and_time_uncertainty(self):
         atlas = load_atlas()
+        self.assertEqual(next(era for era in atlas["calendar"]["eras"] if era["name"] == "淳化"),
+                         {"name": "淳化", "start": 990, "end": 994})
         entities = {item["id"]: item for item in atlas["entities"]}
         self.assertEqual(entities[406]["title"], "三司")
         self.assertGreater(atlas["summary"]["direct_institutions"], 0)
