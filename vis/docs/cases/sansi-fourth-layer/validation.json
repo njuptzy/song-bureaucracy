@@ -1,0 +1,50 @@
+{
+  "status": "pass",
+  "checks": 23,
+  "passed": [
+    "记录ID与证据ID唯一",
+    "三司门159条来源范围完整",
+    "202条来源均有覆盖索引",
+    "来源快照逐字段与当前辞典一致",
+    "所有断言及判断均可逐字回到证据",
+    "职责通述和职掌互见不伪装为变化",
+    "时间精度保留且不补连续职责线",
+    "箭头有前后承担者且不转移全部职掌",
+    "三司总体与局部职责分层",
+    "1051新设与胄案撤权没有伪造成同日转移",
+    "1058河渠承接保留互见判断",
+    "量具出售不等于制造职移交",
+    "1077仅为锁钥职责",
+    "1003各部签署同属一次分工调整",
+    "993通签保留月范围不补撤权日",
+    "1072清帐不拿帐册形成期定年",
+    "1082接收方不是三司户部分部",
+    "都盐案合并保持未定年",
+    "大将任职类别及机构合分罢废不直接当职责消失",
+    "跨层事件引用可解析",
+    "原比较案例59条记录全部有处理去向",
+    "正式数据库未变",
+    "规则及前层输入版本可复现"
+  ],
+  "counts": {
+    "source_entries": 202,
+    "dictionary_section_entries": 159,
+    "responsibility_statements": 131,
+    "explicit_cross_references": 6,
+    "changes": 21,
+    "dated_changes": 20,
+    "undated_changes": 1,
+    "directed_transfers": 4,
+    "reviewed_non_events": 22,
+    "evidence": 160,
+    "source_units": 516,
+    "original_comparison_timepoints": 59,
+    "unresolved": 9,
+    "events_by_scope": {
+      "internal": 3,
+      "office": 5,
+      "subordinate": 12,
+      "focal": 1
+    }
+  }
+}

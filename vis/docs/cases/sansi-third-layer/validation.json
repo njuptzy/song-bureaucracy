@@ -1,0 +1,45 @@
+{
+  "status": "pass",
+  "checks": 19,
+  "passed": [
+    "配置ID唯一",
+    "169条原关系完整且恰好一次审查",
+    "三司门159条全文覆盖",
+    "81机构种子含无边对象",
+    "全部引用逐字存在于辞典快照",
+    "未知非零；数值有据；不发明品数或连续区间",
+    "权摄不新增名额",
+    "原库凭由司3不冒充确定人数",
+    "巡官部称案称同一行",
+    "通称八作官按东司西司去重",
+    "户部判官1014后三员归回本职",
+    "都勾院1075减至一员有补证",
+    "大将军将1500合额只记一次",
+    "布库1077钥匙事件不变成配置起日",
+    "合司旧四员不倒推1007",
+    "工匠与吏职不归官员",
+    "三条原第三层时间点全路由",
+    "正式数据库文件未变",
+    "辞典快照与当前只读源逐条一致"
+  ],
+  "counts": {
+    "seed_institutions": 81,
+    "initial_relationships": 161,
+    "supplemental_relationships": 8,
+    "raw_relationships": 169,
+    "raw_offices": 135,
+    "office_rows": 171,
+    "configurations": 230,
+    "source_supplements": 61,
+    "sources": 199,
+    "evidence": 523,
+    "undated_configurations": 157,
+    "unresolved": 11,
+    "rows_by_population": {
+      "official": 126,
+      "clerk": 33,
+      "service": 4,
+      "worker": 8
+    }
+  }
+}

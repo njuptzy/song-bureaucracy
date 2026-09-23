@@ -1,7 +1,24 @@
 <template>
   <main ref="applicationShellRef" class="application-shell">
+    <CoarseTimelineCanvas
+      v-if="data && isEvolutionView"
+      ref="canvasRef"
+      :data="data"
+      :initial-state="canvasState"
+      :edit-mode="editMode"
+      :drawer="revisionDrawer"
+      :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
+      @state-change="handleCanvasStateChange"
+      @selection-change="handleSelectionChange"
+      @detail-entity-change="handleDetailEntityChange"
+      @global-undo="undoCanvasNavigation"
+      @layout-change="updateResizablePanel"
+      @edit-field="editTimelineField"
+      @toggle-edit="toggleEditMode"
+      @toggle-drawer="toggleDrawer"
+    />
     <DesignTemplateCanvas
-      v-if="data"
+      v-else-if="data"
       ref="canvasRef"
       :data="data"
       :initial-state="canvasState"
@@ -28,10 +45,13 @@
       :connect-source="connectSource"
       :connect-target="connectTarget"
       :panel-style="revisionPanelStyle"
+      :hide-toolbar="true"
+      :focus-field="revisionFocus"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
       @clear-selection="selectedFact = null"
       @add-operation="addOperation"
+      @locate-timepoint="locateTimepoint"
       @workspace-action="workspaceAction"
       @remove-group="removeGroup"
       @commit="commitDraft"
@@ -45,8 +65,10 @@
 </template>
 
 <script setup>
+import {fitDesignCanvas} from './utils/design_canvas.js';
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
+import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
 import RevisionWorkspace from "./components/RevisionWorkspace.vue";
 import { readCanvasState, writeCanvasState } from "./utils/canvas_state";
 import { filterSongData } from "./utils/song_scope";
@@ -57,10 +79,17 @@ const baseData = ref(null);
 const data = ref(null);
 const dataVersion = ref("");
 const loadError = ref("");
-const canvasState = ref(readCanvasState());
+const initialCanvasState = readCanvasState();
+const routeQuery = new URLSearchParams(window.location.search);
+const routeEntity = Number(routeQuery.get("entity"));
+const canvasState = ref(routeQuery.get("view") === "evolution"
+  ? { ...initialCanvasState, viewMode: "evolution", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
+  : initialCanvasState);
 const revisionState = ref(null);
 const revisionPreview = ref(null);
 const revisionDrawer = ref("");
+const revisionFocus=ref(null);
+function editTimelineField(field){editMode.value=true;revisionDrawer.value='';revisionFocus.value={field,nonce:Date.now()};}
 const revisionError = ref("");
 const revisionBusy = ref(false);
 const editMode = ref(false);
@@ -85,23 +114,24 @@ const pendingDetailRequests = new Map();
 const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 
-const DESIGN_VIEWBOX = { width: 1920, height: 1080 };
-const REVISION_PANEL_BOUNDS = { x: 82, y: 145, width: 393, height: 338 };
 
+let REVISION_PANEL_BOUNDS = { x: 1401, y: 521.485, width: 507, height: 300 };
+
+function updateResizablePanel(bounds){REVISION_PANEL_BOUNDS=bounds;updateRevisionPanelGeometry();}
 function updateRevisionPanelGeometry() {
   const shell = applicationShellRef.value;
   if (!shell) return;
   const width = shell.clientWidth;
   const height = shell.clientHeight;
   if (!width || !height) return;
-  const scale = Math.min(width / DESIGN_VIEWBOX.width, height / DESIGN_VIEWBOX.height);
-  const offsetX = (width - DESIGN_VIEWBOX.width * scale) / 2;
-  const offsetY = (height - DESIGN_VIEWBOX.height * scale) / 2;
+  const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
   revisionPanelStyle.value = {
+    display: REVISION_PANEL_BOUNDS.collapsed ? "none" : undefined,
     "--revision-panel-left": `${offsetX + REVISION_PANEL_BOUNDS.x * scale}px`,
     "--revision-panel-top": `${offsetY + REVISION_PANEL_BOUNDS.y * scale}px`,
-    "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width * scale}px`,
-    "--revision-panel-height": `${REVISION_PANEL_BOUNDS.height * scale}px`,
+    "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width}px`,
+    "--revision-panel-height": `${REVISION_PANEL_BOUNDS.height}px`,
+    "--revision-panel-scale": scale,
   };
 }
 
@@ -114,7 +144,7 @@ const revisionPanelVisible = computed(() => {
   return Boolean(selectedFact.value);
 });
 
-function handleCanvasStateChange(state) {
+function handleCanvasStateChange(state, { replace = false } = {}) {
   const nextState = state || {};
   const nextSignature = JSON.stringify(nextState);
   const previousState = canvasState.value;
@@ -139,7 +169,7 @@ function handleCanvasStateChange(state) {
     return;
   }
 
-  if (previousState && nextSignature !== previousSignature) {
+  if (previousState && nextSignature !== previousSignature && !replace) {
     navigationHistory.value = [
       ...navigationHistory.value,
       JSON.parse(JSON.stringify(previousState)),
@@ -164,12 +194,20 @@ function undoCanvasNavigation() {
 function handleSelectionChange(selection) {
   selectedFact.value = selection;
   if (selection?.entityId != null) void loadEntityDetails(selection.entityId);
-  const relationIds = selection?.kind === "relation"
-    ? [selection.id]
-    : (selection?.item?.evidenceKeys || [])
-      .map((key) => /^R(\d+)$/.exec(String(key))?.[1])
-      .filter(Boolean);
-  relationIds.forEach((relationId) => void loadRelationDetails(relationId));
+  const relationIds = [...new Set([
+    ...(selection?.kind === "relation" ? [selection.id] : []),
+    ...(selection?.item?.evidenceKeys || []).map((key) => /^R(\d+)$/.exec(String(key))?.[1]),
+  ].filter(Boolean))];
+  relationIds.forEach((relationId) => {
+    void loadRelationDetails(relationId);
+    const relation = (baseData.value?.timelineRelations || []).find(row => String(row.id) === String(relationId));
+    const pointIds = new Set([relation?.subject_id, relation?.object_id].filter(id => id != null).map(String));
+    for (const bucket of [baseData.value?.timepoints, baseData.value?.preSongTimepoints]) {
+      for (const [entityId, points] of Object.entries(bucket || {})) {
+        if (points.some(point => pointIds.has(String(point.id)))) void loadEntityDetails(entityId);
+      }
+    }
+  });
   if (editMode.value && selection && !connectionMode.value) {
     revisionDrawer.value = "";
   }
@@ -249,11 +287,18 @@ function mergeEntityDetails(target, details) {
       ? { quotation: relationQuotations[relation.id] }
       : {}),
   }));
+  const timelineRelations = (target.timelineRelations || []).map((relation) => ({
+    ...relation,
+    ...(Object.prototype.hasOwnProperty.call(relationQuotations, relation.id)
+      ? { quotation: relationQuotations[relation.id] }
+      : {}),
+  }));
   return {
     ...target,
     detailUpdateEntityId: Number(details.entityId),
     timepoints,
     changeRelations,
+    timelineRelations,
     citations: { ...(target.citations || {}), ...(details.citations || {}) },
     dictionary: { ...(target.dictionary || {}), ...(details.dictionary || {}) },
   };
@@ -277,7 +322,7 @@ async function loadEntityDetails(entityId) {
   const request = (async () => {
     try {
       const url = `/api/details/entity/${numericId}?v=${encodeURIComponent(requestVersion)}`;
-      const details = await fetchJson(url, "force-cache");
+      const details = await fetchJson(url, "no-store");
       if (!baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeEntityDetails(baseData.value, details);
       loadedDetailEntityIds.add(numericId);
@@ -300,7 +345,7 @@ async function loadRelationDetails(relationId) {
   const request = (async () => {
     try {
       const url = `/api/details/relation/${numericId}?v=${encodeURIComponent(requestVersion)}`;
-      const details = await fetchJson(url, "force-cache");
+      const details = await fetchJson(url, "no-store");
       if (!baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeRelationDetails(baseData.value, details);
       loadedDetailRelationIds.add(numericId);
@@ -331,7 +376,9 @@ async function refreshData(force = false) {
       return;
     }
     const dataUrl = `/data/song-bureaucracy-core.json?v=${encodeURIComponent(version)}`;
-    baseData.value = filterSongData(await fetchJson(dataUrl, "force-cache"));
+    // 首屏数据是唯一数据源，服务端本身也是 no-store：这里绝不能走 force-cache，
+    // 否则浏览器里一旦存在同一 URL 的坏缓存（例如旧响应被写成 HTML），页面会永远加载失败。
+    baseData.value = filterSongData(await fetchJson(dataUrl, "no-store"));
     dataVersion.value = version;
     loadedDetailEntityIds.clear();
     pendingDetailRequests.clear();
@@ -350,6 +397,9 @@ async function loadCommits() {
   const payload = await revisionRequest("/api/revisions/commits");
   commits.value = payload.commits || [];
 }
+
+/** 从校订面板跳到某条来源时间点记录：交给 timeline 画布用定位框那套逻辑选中它。 */
+function locateTimepoint(id){ canvasRef.value?.locateTimepoint?.(id); }
 
 function toggleEditMode() {
   if (revisionState.value?.edit_locked) return;

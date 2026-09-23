@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" color="#563905" role="img" aria-labelledby="institution-timeline-glyphs-title">
+  <title id="institution-timeline-glyphs-title">第一层机构自身沿革图形合集</title>
+  <symbol id="institution-start" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-institution-start-title">
+    <title id="institution-glyphs-institution-start-title">机构存续阶段开始：设置或复置</title>
+    <path d="M16 16H32" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="butt"/>
+    <circle cx="16" cy="16" r="8" fill="currentColor"/>
+  </symbol>
+  <symbol id="institution-end" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-institution-end-title">
+    <title id="institution-glyphs-institution-end-title">机构建制存续结束，具体原因由文字说明</title>
+    <path d="M0 16H16" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="butt"/>
+    <rect x="13" y="4" width="6" height="24" rx="1.5" fill="currentColor"/>
+  </symbol>
+  <symbol id="institution-change" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-institution-change-title">
+    <title id="institution-glyphs-institution-change-title">机构自身变化，具体类型由文字说明</title>
+    <path d="M0 16H8M24 16H32" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="butt"/>
+    <path d="M16 8L24 16L16 24L8 16Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="institution-record" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-institution-record-title">
+    <title id="institution-glyphs-institution-record-title">定年机构记载，未确认存废变化</title>
+    <circle cx="16" cy="16" r="7" fill="none" stroke="currentColor" stroke-width="4"/>
+  </symbol>
+  <symbol id="event-converge" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-event-converge-title">
+    <title id="institution-glyphs-event-converge-title">多入一出的事件参与结构，不表示存续时长</title>
+    <path d="M2 6H6L16 16H30M2 26H6L16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="event-diverge" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-event-diverge-title">
+    <title id="institution-glyphs-event-diverge-title">一入多出的事件参与结构，不表示存续时长</title>
+    <path d="M2 16H16L26 6H30M16 16L26 26H30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="time-range" viewBox="0 0 32 32" preserveAspectRatio="none" role="img" aria-labelledby="institution-glyphs-time-range-title">
+    <title id="institution-glyphs-time-range-title">事件发生时间范围，非机构存续期限</title>
+    <path d="M5 10V22M5 16H27M27 10V22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="butt" vector-effect="non-scaling-stroke"/>
+  </symbol>
+  <symbol id="continues-left" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-continues-left-title">
+    <title id="institution-glyphs-continues-left-title">机构存续段延续至左侧视窗外，非开始事件</title>
+    <path d="M32 13H14L20 19H32ZM11 13H6L12 19H17ZM3 13H0V19H9Z" fill="currentColor"/>
+  </symbol>
+  <symbol id="continues-right" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-continues-right-title">
+    <title id="institution-glyphs-continues-right-title">机构存续段延续至右侧视窗外，非结束事件</title>
+    <path d="M0 13H18L12 19H0ZM21 13H26L20 19H15ZM29 13H32V19H23Z" fill="currentColor"/>
+  </symbol>
+  <symbol id="existence-line" viewBox="0 0 32 32" role="img" aria-labelledby="institution-glyphs-existence-line-title">
+    <title id="institution-glyphs-existence-line-title">机构存续段，起止须另据证据确定</title>
+    <path d="M0 16H32" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="butt"/>
+  </symbol>
+</svg>

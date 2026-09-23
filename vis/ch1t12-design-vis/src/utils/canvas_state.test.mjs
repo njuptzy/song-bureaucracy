@@ -147,3 +147,28 @@ test("缺少层级展开状态时不生成该字段，兼容旧存档", () => {
   assert.equal(sanitizeCanvasState({ viewMode: "hierarchy" }).hierarchyExpansion, undefined);
   assert.equal(sanitizeCanvasState({ viewMode: "hierarchy", hierarchyExpansion: [] }).hierarchyExpansion, undefined);
 });
+
+test("粗分类时间线的选中记录与右栏面板随刷新保留", () => {
+  const storage = memoryStorage();
+  assert.equal(writeCanvasState({
+    viewMode: "evolution",
+    selectedId: 406,
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: 6527 },
+    recordDetailsOpen: true,
+    pendingOpen: false,
+  }, storage), true);
+  assert.deepEqual(readCanvasState(storage), {
+    viewMode: "evolution",
+    selectedId: 406,
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: 6527 },
+    recordDetailsOpen: true,
+    pendingOpen: false,
+  });
+});
+
+test("非布尔的面板开关与非法 V 主键不会写进状态", () => {
+  assert.deepEqual(sanitizeCanvasState({
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: "abc" },
+    recordDetailsOpen: "yes",
+  }), { selectedEvolutionItem: { kind: "timepoint", id: 6527 } });
+});

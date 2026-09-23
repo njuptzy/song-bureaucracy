@@ -1,0 +1,260 @@
+{
+  "checkedEntities": 7010,
+  "failed": [],
+  "samples": [
+    {
+      "id": 128,
+      "title": "尚书省吏部",
+      "source": 36,
+      "mapped": 32,
+      "pending": 2,
+      "auxiliary": 2,
+      "lanes": [
+        {
+          "lane": "evolution",
+          "records": 2,
+          "rows": 1,
+          "undated": 0
+        },
+        {
+          "lane": "affiliation",
+          "records": 23,
+          "rows": 17,
+          "undated": 2
+        },
+        {
+          "lane": "staff",
+          "records": 7,
+          "rows": 5,
+          "undated": 2
+        },
+        {
+          "lane": "duty",
+          "records": 0,
+          "rows": 0,
+          "undated": 0
+        }
+      ],
+      "pendingIds": [
+        "T2589",
+        "T285"
+      ]
+    },
+    {
+      "id": 406,
+      "title": "三司",
+      "source": 138,
+      "mapped": 121,
+      "pending": 17,
+      "auxiliary": 0,
+      "lanes": [
+        {
+          "lane": "evolution",
+          "records": 19,
+          "rows": 1,
+          "undated": 0
+        },
+        {
+          "lane": "affiliation",
+          "records": 73,
+          "rows": 64,
+          "undated": 11
+        },
+        {
+          "lane": "staff",
+          "records": 28,
+          "rows": 18,
+          "undated": 4
+        },
+        {
+          "lane": "duty",
+          "records": 1,
+          "rows": 1,
+          "undated": 0
+        }
+      ],
+      "pendingIds": [
+        "T787",
+        "T788",
+        "T791",
+        "T1163",
+        "T1166",
+        "T1167",
+        "T1194",
+        "T6453",
+        "T6531",
+        "T6548",
+        "T6579",
+        "T6598",
+        "T6817",
+        "T7831",
+        "T7911",
+        "T7977",
+        "T8055"
+      ]
+    },
+    {
+      "id": 409,
+      "title": "户部",
+      "source": 41,
+      "mapped": 31,
+      "pending": 5,
+      "auxiliary": 5,
+      "lanes": [
+        {
+          "lane": "evolution",
+          "records": 3,
+          "rows": 1,
+          "undated": 0
+        },
+        {
+          "lane": "affiliation",
+          "records": 11,
+          "rows": 9,
+          "undated": 1
+        },
+        {
+          "lane": "staff",
+          "records": 16,
+          "rows": 12,
+          "undated": 5
+        },
+        {
+          "lane": "duty",
+          "records": 1,
+          "rows": 1,
+          "undated": 0
+        }
+      ],
+      "pendingIds": [
+        "T802",
+        "T803",
+        "T805",
+        "T859",
+        "T970"
+      ]
+    },
+    {
+      "id": 625,
+      "title": "三司孔目官",
+      "source": 2,
+      "mapped": 1,
+      "pending": 1,
+      "auxiliary": 0,
+      "lanes": [
+        {
+          "lane": "evolution",
+          "records": 0,
+          "rows": 0,
+          "undated": 0
+        },
+        {
+          "lane": "affiliation",
+          "records": 0,
+          "rows": 0,
+          "undated": 0
+        },
+        {
+          "lane": "staff",
+          "records": 1,
+          "rows": 1,
+          "undated": 0
+        },
+        {
+          "lane": "duty",
+          "records": 0,
+          "rows": 0,
+          "undated": 0
+        }
+      ],
+      "pendingIds": [
+        "T1267"
+      ]
+    },
+    {
+      "id": 845,
+      "title": "中书省",
+      "source": 54,
+      "mapped": 43,
+      "pending": 5,
+      "auxiliary": 6,
+      "lanes": [
+        {
+          "lane": "evolution",
+          "records": 4,
+          "rows": 1,
+          "undated": 0
+        },
+        {
+          "lane": "affiliation",
+          "records": 20,
+          "rows": 20,
+          "undated": 8
+        },
+        {
+          "lane": "staff",
+          "records": 19,
+          "rows": 19,
+          "undated": 0
+        },
+        {
+          "lane": "duty",
+          "records": 0,
+          "rows": 0,
+          "undated": 0
+        }
+      ],
+      "pendingIds": [
+        "T1806",
+        "T1829",
+        "T1833",
+        "T2137",
+        "T9546"
+      ]
+    },
+    {
+      "id": 1183,
+      "title": "尚书省兵部",
+      "source": 47,
+      "mapped": 38,
+      "pending": 8,
+      "auxiliary": 1,
+      "lanes": [
+        {
+          "lane": "evolution",
+          "records": 2,
+          "rows": 1,
+          "undated": 1
+        },
+        {
+          "lane": "affiliation",
+          "records": 23,
+          "rows": 6,
+          "undated": 6
+        },
+        {
+          "lane": "staff",
+          "records": 13,
+          "rows": 9,
+          "undated": 4
+        },
+        {
+          "lane": "duty",
+          "records": 0,
+          "rows": 0,
+          "undated": 0
+        }
+      ],
+      "pendingIds": [
+        "T3003",
+        "T3004",
+        "T2481",
+        "T3005",
+        "T3006",
+        "T3008",
+        "T3009",
+        "T4033"
+      ]
+    }
+  ]
+}

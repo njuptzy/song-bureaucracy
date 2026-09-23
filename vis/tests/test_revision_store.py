@@ -202,6 +202,22 @@ class RevisionStoreTest(unittest.TestCase):
         refreshed.redo()
         self.assertEqual(refreshed.preview()["patch"]["timepoints"]["upsert"][0]["time"], "1005年")
 
+    def test_draft_group_accepts_empty_reason(self):
+        self.store.add_group({
+            "label": "校正甲司纪年",
+            "reason": "   ",
+            "operations": [{
+                "action": "update",
+                "target_table": "Timepoints",
+                "target_id": 10,
+                "after": {"time": "1005年", "event": "甲司设置"},
+                "evidence": self.existing_evidence(),
+            }],
+        })
+        draft = self.store.state()["draft"]
+        self.assertEqual(draft["groups"][-1].get("reason") or "", "")
+        self.assertTrue(self.store.preview()["validation"]["valid"])
+
     def test_commit_updates_four_tables_and_sidecar_atomically(self):
         self.store.add_group({
             "reason": "依据新核对的原文校正纪年",
@@ -218,7 +234,11 @@ class RevisionStoreTest(unittest.TestCase):
                 }],
             }],
         })
-        result = self.store.commit("校正甲司设置纪年")
+        result = self.store.commit("校正甲司设置纪年", origin="manual")
+        history = self.store.list_commits()["commits"]
+        self.assertEqual(history[0]["origin"], "manual")
+        self.assertEqual(history[0]["origin_source"], "修订界面")
+        self.assertEqual(history[-1]["origin"], "baseline")
         self.assertEqual(result["commit"]["parent_hash"], self.store.state()["baseline"])
         self.assertGreaterEqual(result["commit"]["operation_count"], 3)
         with sqlite3.connect(self.database) as connection:
@@ -469,9 +489,9 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual(changed["staff_quota"], 2)
         self.assertEqual(changed["staff_type"], "吏")
 
-    def test_reason_evidence_and_external_change_are_hard_validation_boundaries(self):
-        with self.assertRaisesRegex(REVISION.RevisionError, "理由"):
-            self.store.add_group({"operations": [{}]})
+    def test_evidence_and_external_change_are_hard_validation_boundaries(self):
+        # 修改理由已改为选填（见 test_draft_group_accepts_empty_reason）；
+        # 证据缺失与外部改动仍是硬边界。
         with self.assertRaisesRegex(REVISION.RevisionError, "证据"):
             self.store.add_group({
                 "reason": "缺少证据",

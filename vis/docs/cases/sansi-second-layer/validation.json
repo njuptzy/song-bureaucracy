@@ -1,0 +1,41 @@
+{
+  "status": "passed",
+  "checks": [
+    "来源数据库哈希",
+    "246片段逐字可定位",
+    "75边／66对象覆盖",
+    "33候选全覆盖",
+    "事件与证据引用完整",
+    "离散段与单端点约束",
+    "改名不切断隶属",
+    "统称／治所排除",
+    "层级纠正",
+    "关键史料缺口不补长线",
+    "闰月／季节／干支日精度保留"
+  ],
+  "counts": {
+    "raw_hierarchy_edges": 75,
+    "database_targets": 66,
+    "original_L2_records": 33,
+    "supplemented_members": 13,
+    "events": 37,
+    "relation_assertions": 79,
+    "render_modes": {
+      "period_segment": 10,
+      "review_annotation": 36,
+      "endpoint_only": 12,
+      "undated_record": 21
+    },
+    "placements": {
+      "direct": 28,
+      "review": 16,
+      "nested": 9,
+      "context": 3,
+      "exclude": 1,
+      "collective": 9
+    },
+    "dictionary_entries": 66,
+    "quotation_fragments": 246
+  },
+  "historical_status": "通过的是数据完整性与已声明语义边界检查，9组史料／身份问题仍显式待核。"
+}

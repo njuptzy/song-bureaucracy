@@ -9,7 +9,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
+import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
+import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import * as d3 from "d3";
 import {
   buildYearSnapshot,
@@ -100,6 +103,8 @@ import {
 } from "../utils/evidence_highlight";
 import { relationOriginalSections } from "../utils/relation_detail_sections";
 import {
+  uniqueEvidenceCitations,
+  evidenceReviewButtonLabel,
   evidenceReviewDictionaryHighlights,
   evidenceReviewKey,
   evidenceReviewQuotationHighlights,
@@ -134,22 +139,13 @@ import {
 } from "../utils/timetree_layout";
 import { formatStandardTime } from "../utils/time_format";
 import {
-  buildTimelineYearTicks,
   formatTimelineEmperor,
   formatTimelineRegnalYear,
   formatTimelineSelectionHeader,
-  layoutTimelineEraLabels,
-  layoutTimelineEmperorLabels,
   normalizeTimelineEras,
   normalizeTimelineEmperorReigns,
 } from "../utils/timeline_data";
-import {
-  layoutMajorEventLabels,
-  MAJOR_EVENTS,
-  STATIC_MAJOR_EVENT_TITLES,
-  majorEventTooltip,
-  normalizeMajorEvents,
-} from "../utils/major_events";
+
 import { detailHeaderLayout } from "../utils/detail_header";
 import {
   nodeChangeIndicatorAriaLabel,
@@ -249,6 +245,12 @@ const selectedRange = ref(Array.isArray(initialState.selectedRange)
 const pendingRange = ref([...selectedRange.value]);
 const timelineSelectionActive = ref(initialState.timelineSelectionActive ?? true);
 const selectedId = ref(initialState.selectedId ?? null);
+// 一键跳转的目标机构：层级图中以朱色外框标出，刚跳入时短暂脉动；选中其他实体后取消。
+const jumpHighlightId = ref(null);
+// 跳转目标是官职时：在所属机构的就地编制面板中高亮该官职。
+const jumpHighlightOfficialId = ref(null);
+let jumpHighlightStartedAt = 0;
+const JUMP_HIGHLIGHT_PULSE_MS = 2400;
 // 入口上下文只存在于本次层级 → 演变会话，不写入 localStorage。
 const evolutionEntryContext = ref(null);
 const hierarchyReturnNotice = ref(null);
@@ -370,8 +372,8 @@ const TIMELINE_SCALE_END = YEAR_MAX + 1;
 // 1280 年 x=1546.36。210.2/1535.6 是原稿年份文字的左起点，
 // 不是刻度坐标；若误用文字起点，960 年的所有运行标记都会整体偏左。
 // 时间轴上的所有运行数据（年号、事件、范围选择）必须共用这条坐标映射。
-const TIMELINE_X_MIN = 221.63;
-const TIMELINE_X_MAX = 1546.36;
+const TIMELINE_X_MIN = HISTORY_GEOMETRY.startX;
+const TIMELINE_X_MAX = HISTORY_GEOMETRY.endX;
 const yearScale = d3.scaleLinear()
   .domain([YEAR_MIN, TIMELINE_SCALE_END])
   .range([TIMELINE_X_MIN, TIMELINE_X_MAX])
@@ -599,11 +601,25 @@ function restoreCanvasState(state) {
 
 defineExpose({ restoreCanvasState });
 
-watch(persistedCanvasState, (state) => emit("state-change", state), {
+// 由演变视图一键跳转而来时，挂载期间的状态同步只替换当前记录，不单独入栈，
+// 这样右上角撤回一次即可回到跳转前的演变视图。
+let replaceHistoryOnSync = Boolean(initialState.hierarchyJump);
+watch(persistedCanvasState, (state) => emit("state-change", state, { replace: replaceHistoryOnSync }), {
   immediate: true,
   deep: true,
 });
 
+watch(selectedId, (entityId) => {
+  if (jumpHighlightId.value != null && entityId !== jumpHighlightId.value) {
+    jumpHighlightId.value = null;
+    jumpHighlightOfficialId.value = null;
+  }
+});
+watch(inlineDetailOfficialId, (officialId) => {
+  if (jumpHighlightOfficialId.value != null && officialId !== jumpHighlightOfficialId.value) {
+    jumpHighlightOfficialId.value = null;
+  }
+});
 watch(selectedId, (entityId) => emit("detail-entity-change", entityId), {
   immediate: true,
 });
@@ -989,6 +1005,7 @@ function timepointActive(timepoint) {
 }
 
 function selectedRangeLabel() {
+  if (!timelineSelectionActive.value) return `宋代历史全貌（${YEAR_MIN}—${YEAR_MAX}年）`;
   const [start, end] = selectedRange.value;
   if (start === YEAR_MIN && end === YEAR_MAX) return `宋代历史全貌（${start}—${end}年）`;
   if (start === end) return `公元${start}年制度截面`;
@@ -1235,7 +1252,7 @@ function templateSelectionCategory() {
   return entityCategory(context.root || focus);
 }
 
-function focusHierarchyContext(entity, revealPath = false, { expandSelf = true } = {}) {
+function focusHierarchyContext(entity, revealPath = false, { expandSelf = false } = {}) {
   const context = resolveHierarchyContext(entity.id, hierarchyEdgesForView(), entityMap);
   const root = context.root || entity;
   const category = entityCategory(root);
@@ -2010,6 +2027,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     fitQuotaLabel(quota, person, edge, group.querySelector("rect.cls-15"));
     const isSelected = edge.official === inlineDetailOfficialId.value;
     label.style.fill = isSelected ? "#866d6d" : "#351704";
+    const isJumpTarget = isSelected && edge.official === jumpHighlightOfficialId.value;
     group.style.cursor = "pointer";
     if (edge.deferredYear != null) {
       group.classList.add("inline-official-deferred");
@@ -2051,6 +2069,33 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
       refreshTemplate();
     });
     compositionContent.appendChild(group);
+    if (isJumpTarget) {
+      const bar = group.querySelector("rect.cls-15") || group.querySelector("rect");
+      const barX = Number(bar?.getAttribute("x"));
+      const box = Number.isFinite(barX)
+        ? {
+          x: barX,
+          y: INLINE_COMPOSITION.barY,
+          width: INLINE_COMPOSITION.barWidth,
+          height: INLINE_COMPOSITION.barHeight,
+        }
+        : null;
+      if (box) {
+        const pulsing = performance.now() - jumpHighlightStartedAt < JUMP_HIGHLIGHT_PULSE_MS;
+        for (const [className, inset] of [["jump-highlight-halo", 4], ["jump-highlight-ring", 1.5]]) {
+          const ring = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          ring.classList.add(className);
+          if (pulsing) ring.classList.add("pulsing");
+          ring.setAttribute("x", String(box.x - inset));
+          ring.setAttribute("y", String(box.y - inset));
+          ring.setAttribute("width", String(box.width + inset * 2));
+          ring.setAttribute("height", String(box.height + inset * 2));
+          ring.setAttribute("rx", String(inset));
+          ring.setAttribute("aria-hidden", "true");
+          group.appendChild(ring);
+        }
+      }
+    }
   });
 
   if (selectedOfficial && pageTemplate && values) {
@@ -2706,6 +2751,8 @@ function renderDynamicHierarchy(svg) {
     layer.setAttribute("transform", `translate(${hierarchyPanX} ${hierarchyPanY})`);
     updatePanControls();
   };
+  // 供键盘左右键平移使用；每次重绘都会以最新的边界重新挂载。
+  svg.__panHierarchyBy = (dx) => applyHierarchyPan(hierarchyPanX + dx, hierarchyPanY);
   if (horizontalHitArea && horizontalThumb) {
     d3.select(horizontalHitArea).on("click.tree-scroll", (event) => {
       event.preventDefault();
@@ -2990,6 +3037,28 @@ function renderDynamicHierarchy(svg) {
       }
     }
     appendNodeChangeIndicator(nodeGroup, node, hitBounds, indicatorGeometryByNode.get(node));
+    // 点击其他节点时会同步重绘，早于 selectedId 的 watch 清除标记，所以这里同时校验当前选中。
+    if (
+      !node.data.isVirtual
+      && polygonBounds
+      && node.data.id === jumpHighlightId.value
+      && selectedId.value === jumpHighlightId.value
+    ) {
+      const pulsing = performance.now() - jumpHighlightStartedAt < JUMP_HIGHLIGHT_PULSE_MS;
+      // 外圈半透明光晕 + 内圈实线外框，缩小显示时仍能一眼看出跳转目标。
+      for (const [className, inset] of [["jump-highlight-halo", 7], ["jump-highlight-ring", 3.5]]) {
+        const ring = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        ring.classList.add(className);
+        if (pulsing) ring.classList.add("pulsing");
+        ring.setAttribute("x", String(polygonBounds.x - inset));
+        ring.setAttribute("y", String(polygonBounds.y - inset));
+        ring.setAttribute("width", String(polygonBounds.width + inset * 2));
+        ring.setAttribute("height", String(polygonBounds.height + inset * 2));
+        ring.setAttribute("rx", String(inset));
+        ring.setAttribute("aria-hidden", "true");
+        nodeGroup.appendChild(ring);
+      }
+    }
 
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     const interactionHint = node.data.childCount
@@ -4546,15 +4615,7 @@ const EVOLUTION_TIME_TYPE_LABELS = {
 };
 
 function evidenceLinesForKeys(keys, fallbackQuotation = "") {
-  const seen = new Set();
-  const citations = (keys || []).flatMap((key) => props.data.citations?.[key] || [])
-    .filter((item) => {
-      const identity = [item.citation, item.quotation, item.note].filter(Boolean).join(":")
-        || item.id;
-      if (seen.has(identity)) return false;
-      seen.add(identity);
-      return true;
-    });
+  const citations = uniqueEvidenceCitations((keys || []).flatMap(key => props.data.citations?.[key] || []));
   const uniqueValues = (field) => [...new Set(
     citations.map((item) => item[field]).filter(Boolean),
   )];
@@ -4574,13 +4635,6 @@ function evidenceLinesForKeys(keys, fallbackQuotation = "") {
 
 function evidenceLines(key, fallbackQuotation = "") {
   return evidenceLinesForKeys([key], fallbackQuotation);
-}
-
-function evidenceReviewButtonLabel(state) {
-  if (state?.status === "loading") return "核验中…";
-  if (state?.status === "error") return "重试";
-  if (state?.verdict) return "已核验";
-  return "引文核验";
 }
 
 async function runEvidenceReview(timepointId, citationRowId, key, expectedQuotation) {
@@ -6118,6 +6172,157 @@ function openHierarchyFromEvolution({ entityId = null, year = null, reason = "en
   viewMode.value = "hierarchy";
 }
 
+// 演变视图（CoarseTimelineCanvas）一键跳转层级：画布重新挂载时读取一次性的
+// initialState.hierarchyJump，按目标年份截面把官职换成所属机构，展开上级路径
+// 与该机构自身的下属分支，并把画布移到该机构。
+function applyHierarchyJump(jump) {
+  if (!jump || viewMode.value !== "hierarchy") return;
+  const requested = entityMap.get(jump.entityId)
+    || entityMap.get(Number(jump.entityId))
+    || entityMap.get(String(jump.entityId));
+  if (!requested) return;
+  const rawYear = Number.isFinite(Number(jump.year)) ? Math.round(Number(jump.year)) : currentCanvasYear();
+  const targetYear = Math.max(YEAR_MIN, Math.min(YEAR_MAX, rawYear));
+  selectedRange.value = [targetYear, targetYear];
+  pendingRange.value = [targetYear, targetYear];
+  timelineSelectionActive.value = true;
+
+  const snapshot = yearSnapshot(targetYear);
+  const resolveWith = (staffEdges) => resolveHierarchyReturnContexts({
+    entityId: requested.id,
+    entities: props.data.entities,
+    hierarchyEdges: snapshot.hierarchyEdges,
+    staffEdges,
+    activeEntityIds: snapshot.entityIds,
+  });
+  // 官职当年没有编制记录时退回全时段编制，至少定位到它曾隶属的机构并给出提示。
+  let contexts = resolveWith(snapshot.staffEdges);
+  if (!contexts.length && requested.type !== "机构") contexts = resolveWith(props.data.staffEdges || []);
+  // 从某条编制关系跳来时优先落到这条关系的机构。
+  const hinted = jump.institutionId == null
+    ? null
+    : contexts.find((item) => String(item.institutionId) === String(jump.institutionId));
+  const context = hinted || contexts.find((item) => item.active) || contexts[0];
+  const institution = context ? entityMap.get(context.institutionId) : null;
+  if (!institution) return;
+  const isOfficial = requested.type !== "机构";
+
+  selectedId.value = institution.id;
+  selectedEvolutionItem.value = null;
+  jumpHighlightId.value = institution.id;
+  jumpHighlightOfficialId.value = isOfficial ? requested.id : null;
+  jumpHighlightStartedAt = performance.now();
+  // 机构：展开到它自身及其下属；官职：只展开到所属机构，再就地展开编制并选中该官职。
+  focusHierarchyContext(institution, true, { expandSelf: !isOfficial });
+  if (isOfficial) {
+    detailPanelScrollOffset = 0;
+    inlineDetailField.value = "duty";
+    inlineCompositionScrollOffset = 0;
+    expandedDetailId.value = institution.id;
+    inlineDetailOfficialId.value = requested.id;
+  }
+  hierarchyReturnNotice.value = context.active
+    ? null
+    : {
+      requestedEntityId: requested.id,
+      institutionId: institution.id,
+      title: requested.title,
+      year: targetYear,
+      reason: "timeline-jump",
+    };
+}
+
+// 层级视图的年份步进与画布左右平移：时间线右上方 ◀ ▶ ＋ − 四个按钮与键盘 ← → + - 共用。
+const HIERARCHY_KEY_PAN_STEP = 160;
+function currentHierarchySvg() {
+  if (viewMode.value !== "hierarchy") return null;
+  return svgMountRef.value?.querySelector("svg.live-design-svg") || null;
+}
+// 年份（或选中的年份区间）整体前后移一年；到达边界时不动。
+function stepHierarchyYear(step) {
+  const year = currentCanvasYear();
+  const [start, end] = timelineSelectionActive.value ? selectedRange.value : [year, year];
+  if ((step < 0 && start <= YEAR_MIN) || (step > 0 && end >= YEAR_MAX)) return false;
+  commitTimelineRange([start + step, end + step]);
+  return true;
+}
+// direction：-1 查看左侧内容，1 查看右侧内容（与横向滚轮方向一致）。
+function panHierarchyHorizontally(direction, multiplier = 1) {
+  const svg = currentHierarchySvg();
+  if (!svg?.__panHierarchyBy) return false;
+  svg.__panHierarchyBy(-direction * HIERARCHY_KEY_PAN_STEP * multiplier);
+  return true;
+}
+
+function isTypingTarget(target) {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
+}
+function onHierarchyKeydown(event) {
+  if (!currentHierarchySvg() || event.defaultPrevented) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+  // 同时识别 key 与 code：中文输入法或非美式布局下 key 可能不是 +/-，物理键位仍可用。
+  const yearStep = ["+", "="].includes(event.key) || ["Equal", "NumpadAdd"].includes(event.code)
+    ? 1
+    : ["-", "_"].includes(event.key) || ["Minus", "NumpadSubtract"].includes(event.code)
+      ? -1
+      : 0;
+  if (yearStep) {
+    event.preventDefault();
+    stepHierarchyYear(yearStep);
+    return;
+  }
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    panHierarchyHorizontally(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey ? 3 : 1);
+  }
+}
+
+// 设计稿中时间线右上方的四个静态图形（◀ ▶ ＋ −）上方叠透明点击区，不改原稿图形。
+const HIERARCHY_STEP_CONTROLS = [
+  { key: "pan-left", x: 1737, width: 17, label: "画布向左移动", run: () => panHierarchyHorizontally(-1) },
+  { key: "pan-right", x: 1761, width: 17, label: "画布向右移动", run: () => panHierarchyHorizontally(1) },
+  { key: "year-plus", x: 1781.87, width: 13.99, label: "后一年", run: () => stepHierarchyYear(1) },
+  { key: "year-minus", x: 1799.32, width: 13.99, label: "前一年", run: () => stepHierarchyYear(-1) },
+];
+function ensureHierarchyStepControls(svg) {
+  let layer = svg.querySelector(".hierarchy-step-controls");
+  if (!layer) {
+    layer = svgElement("g", { class: "hierarchy-step-controls" });
+    for (const control of HIERARCHY_STEP_CONTROLS) {
+      const hit = svgElement("rect", {
+        class: "hierarchy-step-control",
+        x: control.x - 1.5,
+        y: 887.5,
+        width: control.width + 3,
+        height: 18.5,
+        rx: 2.5,
+        role: "button",
+        tabindex: 0,
+        "aria-label": control.label,
+        "data-control": control.key,
+      });
+      const title = svgElement("title");
+      title.textContent = control.label;
+      hit.appendChild(title);
+      const activate = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        control.run();
+      };
+      d3.select(hit)
+        .on("click.hierarchy-step", activate)
+        .on("keydown.hierarchy-step", (event) => {
+          if (event.key === "Enter" || event.key === " ") activate(event);
+        });
+      layer.appendChild(hit);
+    }
+  }
+  layer.style.display = viewMode.value === "hierarchy" ? "" : "none";
+  // 放到最上层，避免被时间线刷选层或动态图层遮住。
+  svg.appendChild(layer);
+}
+
 function restoreHierarchyFocus() {
   openHierarchyFromEvolution({ reason: "top-entry" });
 }
@@ -6814,278 +7019,10 @@ function commitTimelineRange(nextRange, { focusedChange = null } = {}) {
   if (oldFrame && svg) playHierarchyTransition(svg, oldFrame, changes);
 }
 
-function bindMajorEvents(svg) {
-  const labelBaseY = 928.02;
-  const labelRowGap = 13;
-  const staticTitleSet = new Set(STATIC_MAJOR_EVENT_TITLES);
-  const staticLabels = [...svg.querySelectorAll("text")].filter((text) => {
-    const point = position(text);
-    return point
-      && Math.abs(point.y - 931.02) < 0.2
-      && staticTitleSet.has(normalizeText(text));
-  });
-  const staticPointLines = [...svg.querySelectorAll("line")].filter((line) => (
-    Math.abs(Number(line.getAttribute("y1")) - 909.59) < 0.1
-    && Math.abs(Number(line.getAttribute("y2")) - 916.43) < 0.1
-  ));
-  const staticRangeBars = [...svg.querySelectorAll("rect")].filter((rect) => {
-    const y = Number(rect.getAttribute("y"));
-    const height = Number(rect.getAttribute("height"));
-    return Math.abs(height - 2.95) < 0.1
-      && (Math.abs(y - 909.83) < 0.1 || Math.abs(y - 913.58) < 0.1);
-  });
-
-  const labelTemplate = staticLabels[0]?.cloneNode(true);
-  const pointTemplate = staticPointLines.find((line) => (
-    (line.getAttribute("class") || "").split(/\s+/).includes("cls-26")
-  ))?.cloneNode(true) || staticPointLines[0]?.cloneNode(true);
-  const rangeTemplate = staticRangeBars.find((rect) => Math.abs(Number(rect.getAttribute("y")) - 909.83) < 0.1)
-    ?.cloneNode(true);
-  if (!labelTemplate || !pointTemplate || !rangeTemplate) return;
-
-  staticLabels.forEach((element) => element.style.setProperty("display", "none"));
-  staticPointLines.forEach((element) => element.style.setProperty("display", "none"));
-  staticRangeBars.forEach((element) => element.style.setProperty("display", "none"));
-
-  const eventLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
-  eventLayer.classList.add("timeline-major-events");
-  eventLayer.setAttribute("data-source", "src/utils/major_events.js");
-  eventLayer.setAttribute("aria-label", "依据史料时间绑定的重大事件");
-
-  const events = normalizeMajorEvents(MAJOR_EVENTS, { yearMin: YEAR_MIN, yearMax: YEAR_MAX });
-  const labelLayouts = layoutMajorEventLabels(events, yearScale);
-  for (const [eventIndex, event] of events.entries()) {
-    const titleText = majorEventTooltip(event);
-    if (event.kind === "range") {
-      const bar = rangeTemplate.cloneNode(true);
-      bar.style.removeProperty("display");
-      const startX = yearScale(event.startYear);
-      const endX = yearScale(Math.min(TIMELINE_SCALE_END, event.endYear + 1));
-      bar.setAttribute("x", String(startX));
-      bar.setAttribute("width", String(Math.max(0, endX - startX)));
-      bar.setAttribute("pointer-events", "none");
-      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      title.textContent = titleText;
-      bar.replaceChildren(title);
-      eventLayer.appendChild(bar);
-    } else {
-      const marker = pointTemplate.cloneNode(true);
-      marker.style.removeProperty("display");
-      const x = yearScale(event.startYear);
-      marker.setAttribute("x1", String(x));
-      marker.setAttribute("x2", String(x));
-      marker.setAttribute("pointer-events", "none");
-      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      title.textContent = titleText;
-      marker.replaceChildren(title);
-      eventLayer.appendChild(marker);
-    }
-
-    const label = labelTemplate.cloneNode(true);
-    label.style.removeProperty("display");
-    const labelLayout = labelLayouts[eventIndex];
-    label.setAttribute(
-      "transform",
-      `translate(${labelLayout.x} ${labelBaseY + labelLayout.row * labelRowGap})`,
-    );
-    label.setAttribute("text-anchor", "middle");
-    label.setAttribute("pointer-events", "none");
-    const tspan = label.querySelector("tspan");
-    if (tspan) {
-      tspan.setAttribute("x", "0");
-      tspan.setAttribute("y", "0");
-      tspan.textContent = event.title;
-    } else {
-      label.textContent = event.title;
-    }
-    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    title.textContent = titleText;
-    label.appendChild(title);
-    eventLayer.appendChild(label);
-  }
-
-  svg.appendChild(eventLayer);
-}
-
 function bindTimelineRange(svg) {
-  const originalTriangle = [...svg.querySelectorAll("path")].find(
-    (path) => (path.getAttribute("d") || "").startsWith("M837.34,1027.81")
-  );
-  const originalYear = [...svg.querySelectorAll("text")].find(
-    (text) => normalizeText(text) === "1109年" && Math.abs((position(text)?.y ?? 0) - 1035.22) < 1
-  );
-  const originalGuideLine = [...svg.querySelectorAll("line")].find(
-    (line) => Math.abs(Number(line.getAttribute("x1")) - 838.19) < 0.1
-      && Math.abs(Number(line.getAttribute("y1")) - 913.08) < 0.1
-      && Math.abs(Number(line.getAttribute("y2")) - 1021.73) < 0.1
-  );
-  if (!originalTriangle || !originalYear) return;
-  const timelineTextAtY = (y, predicate = () => true) => [...svg.querySelectorAll("text")].find((text) => {
-    const point = position(text);
-    return point && Math.abs(point.y - y) < 1 && predicate(normalizeText(text));
-  });
-  const yearTickClass = timelineTextAtY(1008.07, (value) => /^\d+年$/.test(value))
-    ?.getAttribute("class") || originalYear.getAttribute("class") || "cls-39";
-  const emperorClass = timelineTextAtY(964.71)?.getAttribute("class") || "cls-58";
-  const eraClass = timelineTextAtY(982.24)?.getAttribute("class") || "cls-44";
-  const emperorSeparatorClass = [...svg.querySelectorAll("line")]
-    .find((line) => Math.abs(Number(line.getAttribute("y1")) - 951.49) < 0.1
-      && Math.abs(Number(line.getAttribute("y2")) - 969.8) < 0.1)
-    ?.getAttribute("class") || "cls-26";
-  const eraSeparatorClass = [...svg.querySelectorAll("line")]
-    .find((line) => Math.abs(Number(line.getAttribute("y1")) - 973.55) < 0.1
-      && Math.abs(Number(line.getAttribute("y2")) - 984.96) < 0.1)
-    ?.getAttribute("class") || "cls-36";
-  originalTriangle.style.display = "none";
-  originalYear.style.display = "none";
-  const eraRecords = normalizeTimelineEras(props.data?.meta?.eras);
-  const emperorRecords = normalizeTimelineEmperorReigns(props.data?.meta?.emperorReigns);
-  if (eraRecords.length) {
-    // 原 SVG 中的年份、年号是设计示意，不是运行数据。只有在服务端提供
-    // 完整年号表时才隐藏它们，避免旧 API 暂时缺字段时出现空时间轴。
-    [...svg.querySelectorAll("text")].forEach((text) => {
-      const point = position(text);
-      const value = normalizeText(text);
-      const isStaticYear = Math.abs((point?.y ?? 0) - 1008.07) < 3
-        && /^\d+年$/.test(value);
-      const isStaticEra = Math.abs((point?.y ?? 0) - 982.24) < 3;
-      if (isStaticYear || isStaticEra) text.style.display = "none";
-    });
-    // cls-36 是原稿示意年号的分隔竖线；它们与真实年号起点不一致，
-    // 必须和示意文字一起移除，后面再按 ERA_YEARS 重新绘制。
-    [...svg.querySelectorAll("line")].forEach((line) => {
-      const y1 = Number(line.getAttribute("y1"));
-      const y2 = Number(line.getAttribute("y2"));
-      if (Math.abs(y1 - 973.55) < 0.1
-        && Math.abs(y2 - 984.96) < 0.1) {
-        line.style.display = "none";
-      }
-    });
-  }
-  if (emperorRecords.length) {
-    // 设计稿中的帝王名称及分隔线仅为示意，按完整在位数据重新绘制。
-    [...svg.querySelectorAll("text")].forEach((text) => {
-      const point = position(text);
-      if (Math.abs((point?.y ?? 0) - 964.71) < 1) {
-        text.style.display = "none";
-      }
-    });
-    [...svg.querySelectorAll("line")].forEach((line) => {
-      const y1 = Number(line.getAttribute("y1"));
-      const y2 = Number(line.getAttribute("y2"));
-      if (Math.abs(y1 - 951.49) < 0.1
-        && Math.abs(y2 - 969.8) < 0.1) {
-        line.style.display = "none";
-      }
-    });
-  }
-  // 设计稿的 1109 年标记由三段竖线和上下端帽组成，需与静态三角一起隐藏。
-  originalGuideLine?.parentElement?.parentElement?.style.setProperty("display", "none");
-
-  bindMajorEvents(svg);
-
-  if (eraRecords.length || emperorRecords.length) {
-    const timelineDataLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    timelineDataLayer.classList.add("timeline-data-labels");
-    const timelineSources = [];
-    if (emperorRecords.length) timelineSources.push("normalize_times.SONG_EMPEROR_REIGNS");
-    if (eraRecords.length) timelineSources.push("normalize_times.ERA_YEARS");
-    timelineDataLayer.setAttribute("data-source", timelineSources.join(","));
-    timelineDataLayer.setAttribute("aria-label", "依据完整帝王在位与年号数据绘制的时间轴");
-
-    if (emperorRecords.length) {
-      const emperorLabels = layoutTimelineEmperorLabels(
-        emperorRecords,
-        (year) => yearScale(Math.min(YEAR_MAX + 1, year)),
-        { fontSize: 14.26, padding: 0 },
-      );
-      const boundaryXs = emperorLabels.map((reign) => reign.startX);
-      const finalBoundaryX = emperorLabels.at(-1)?.endX;
-      if (Number.isFinite(finalBoundaryX)) boundaryXs.push(finalBoundaryX);
-
-      for (const x of [...new Set(boundaryXs)]) {
-        const separator = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        separator.setAttribute("class", emperorSeparatorClass);
-        separator.setAttribute("x1", String(x));
-        separator.setAttribute("x2", String(x));
-        separator.setAttribute("y1", "951.49");
-        separator.setAttribute("y2", "969.8");
-        separator.setAttribute("pointer-events", "none");
-        timelineDataLayer.appendChild(separator);
-      }
-
-      for (const reign of emperorLabels) {
-        if (!reign.labelVisible) continue;
-        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        label.setAttribute("class", emperorClass);
-        label.setAttribute("x", String(reign.labelX));
-        label.setAttribute("y", "964.71");
-        label.setAttribute("text-anchor", "middle");
-        label.setAttribute("pointer-events", "none");
-        label.textContent = reign.labelText;
-        const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-        const personalName = reign.personalName ? `（${reign.personalName}）` : "";
-        title.textContent = `${reign.name}${personalName}：${reign.start}—${reign.end}年`;
-        label.appendChild(title);
-        timelineDataLayer.appendChild(label);
-      }
-    }
-
-    if (eraRecords.length) {
-      for (const year of buildTimelineYearTicks(YEAR_MIN, YEAR_MAX, 10)) {
-        const x = yearScale(year);
-        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        label.setAttribute("class", yearTickClass);
-        label.setAttribute("x", String(x));
-        label.setAttribute("y", "1008.07");
-        label.setAttribute("text-anchor", "middle");
-        label.setAttribute("pointer-events", "none");
-        label.textContent = `${year}年`;
-        timelineDataLayer.appendChild(label);
-      }
-
-      // 年号区间和起始竖线全部保留。起止年份跨度不足 4 年的年号不显示文字，
-      // 达到年限但名称过长时在自己的时间格内显示省略号，不按字数改变年限阈值。
-      const labelY = 982.24;
-      const labelFontSize = 10;
-      const eraLabels = layoutTimelineEraLabels(
-        eraRecords,
-        (year) => yearScale(Math.min(YEAR_MAX + 1, year)),
-        { minYears: 4, fontSize: labelFontSize, padding: 0 },
-      );
-
-      for (const era of eraLabels) {
-        const { startX } = era;
-        // 竖线是年号区间的分隔符，x 必须绑定真实起始年，不能跟随避让后的文字。
-        const separator = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        separator.setAttribute("class", eraSeparatorClass);
-        separator.setAttribute("x1", String(startX));
-        separator.setAttribute("x2", String(startX));
-        separator.setAttribute("y1", "973.55");
-        separator.setAttribute("y2", "984.96");
-        separator.setAttribute("pointer-events", "none");
-        timelineDataLayer.appendChild(separator);
-
-        if (!era.labelVisible) continue;
-
-        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        label.setAttribute("class", eraClass);
-        label.setAttribute("x", String(era.labelX));
-        label.setAttribute("y", String(labelY));
-        label.setAttribute("text-anchor", "middle");
-        label.setAttribute("pointer-events", "none");
-        label.textContent = era.labelText;
-        const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-        title.textContent = `${era.name}：${era.start}—${era.end}年`;
-        label.appendChild(title);
-        timelineDataLayer.appendChild(label);
-      }
-    }
-
-    // 让范围选择控件位于数据标签之上，但不改变数据标签的位置。
-    svg.appendChild(timelineDataLayer);
-  }
-
+  const templates = bindHierarchyHistory(svg, {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END});
+  if (!templates) return;
+  const {originalTriangle, originalYear, eraRecords, emperorRecords} = templates;
   const timelineLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
   timelineLayer.classList.add("timeline-range-control");
   svg.appendChild(timelineLayer);
@@ -7346,12 +7283,14 @@ async function renderTemplate() {
     svgMountRef.value.replaceChildren(svg);
     svg.removeAttribute("width");
     svg.removeAttribute("height");
+    svg.setAttribute("viewBox", DESIGN_VIEW_BOX);
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     svg.classList.add("live-design-svg");
     selectedEntity();
     populateCenter(svg);
     bindEntityTexts(svg);
     bindTemplateControls(svg);
+    ensureHierarchyStepControls(svg);
     bindTimelineRange(svg);
     setupDetailPanel(svg);
     updateDetails(svg);
@@ -7397,6 +7336,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
   svg.__syncSpaceAwareExpansionControl?.();
   svg.__syncHierarchyAnimationControl?.();
   svg.__syncVirtualNodeVisibilityControl?.();
+  ensureHierarchyStepControls(svg);
   syncPersistedHierarchyExpansion();
 }
 
@@ -7433,9 +7373,14 @@ onMounted(async () => {
   } catch {
     // 字体加载失败时仍保留 SVG 自带的回退字体。
   }
-  renderTemplate();
+  window.addEventListener("keydown", onHierarchyKeydown);
+  applyHierarchyJump(initialState.hierarchyJump);
+  await renderTemplate();
+  await nextTick();
+  replaceHistoryOnSync = false;
 });
 onUnmounted(() => {
+  window.removeEventListener("keydown", onHierarchyKeydown);
   evidenceReviewController?.abort();
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
   if (svg) cancelHierarchyTransition(svg);
@@ -7568,6 +7513,53 @@ onUnmounted(() => {
   stroke: #563905;
   stroke-miterlimit: 10;
   stroke-width: 0.75px;
+}
+
+.svg-mount :deep(.hierarchy-step-control) {
+  fill: #563905;
+  fill-opacity: 0;
+  cursor: pointer;
+  pointer-events: all;
+  outline: none;
+}
+
+.svg-mount :deep(.hierarchy-step-control:hover),
+.svg-mount :deep(.hierarchy-step-control:focus-visible) {
+  fill-opacity: 0.14;
+}
+
+.svg-mount :deep(.hierarchy-step-control:active) {
+  fill-opacity: 0.26;
+}
+
+.svg-mount :deep(.jump-highlight-ring) {
+  fill: none;
+  stroke: #a0432e;
+  stroke-width: 3.2px;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.jump-highlight-halo) {
+  fill: none;
+  stroke: #a0432e;
+  stroke-width: 6px;
+  stroke-opacity: 0.28;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.jump-highlight-halo.pulsing) {
+  animation: jump-highlight-pulse 0.8s ease-in-out 3;
+}
+
+@keyframes jump-highlight-pulse {
+  0%, 100% { stroke-width: 6px; stroke-opacity: 0.28; }
+  50% { stroke-width: 14px; stroke-opacity: 0.5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svg-mount :deep(.jump-highlight-halo.pulsing) {
+    animation: none;
+  }
 }
 
 .svg-mount :deep(.dynamic-tree-node:focus) {

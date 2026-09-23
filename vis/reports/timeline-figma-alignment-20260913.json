@@ -1,0 +1,46 @@
+{
+  "date": "2026-09-13",
+  "figma_file": "w4SaK4cP3YsrwRQ3OZdeeY",
+  "reading_node": "23:2",
+  "editing_node": "231:2",
+  "viewport": [
+    1920,
+    1080
+  ],
+  "baseline_commit": "6638a57",
+  "source_database_modified": false,
+  "reimplemented": [
+    "页头标识与分组按钮",
+    "四泳道边界及等高布局",
+    "图例尺寸与间距",
+    "行名、定年图及未定栏共同滚动",
+    "职责转移以圆点定位",
+    "员额柱底圆点定位与未定栏员额",
+    "原文及AI缺口边框",
+    "紧凑演变校订窗口",
+    "重大事件/帝王年号/年份历史轴",
+    "范围/平移/缩放/内容适配/泳道显隐"
+  ],
+  "verification": {
+    "frontend_tests": 411,
+    "backend_tests": 20,
+    "vite_build": "passed",
+    "svg_xml": "passed",
+    "browser_console_errors": 0,
+    "browser_checks": [
+      "1920x1080 normal and editing views",
+      "1082 duty dot aligned with linked year",
+      "zoom 960-1279 to 1040-1200",
+      "pan to 1072-1232",
+      "fit content to 960-1089",
+      "full Song reset",
+      "lane visibility and equal height",
+      "undated staff filter and common scroll",
+      "compact editor populated from T793 and citation"
+    ]
+  },
+  "remaining_data_gaps": [
+    "粗分类记录不自动推导机构或隶属关系连续存续线；Figma中的已整理示例不作为虚构数据写入",
+    "自由AI问答尚无后端；输入保留，界面如实提示未接入"
+  ]
+}

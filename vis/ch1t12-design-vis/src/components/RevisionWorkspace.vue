@@ -1,6 +1,6 @@
 <template>
-  <div class="revision-ui" :class="{ 'is-editing': editMode }" :style="panelStyle">
-    <nav class="revision-toolbar" aria-label="修订工具">
+  <div class="revision-ui" :class="{ 'is-editing': editMode, 'latest-layout': hideToolbar }" :style="panelStyle">
+    <nav v-if="!hideToolbar" class="revision-toolbar" aria-label="修订工具">
       <button
         class="toolbar-command edit-command"
         :class="{ active: editMode }"
@@ -40,10 +40,39 @@
       <button type="button" class="text-command" @click="$emit('cancel-connect')">取消连接</button>
     </div>
 
-    <section v-if="!drawer && editMode && !connectionMode" class="selection-editor" aria-label="演变校订区域">
+    <section v-if="hideToolbar && isTimelineSelection && !drawer && editMode && !connectionMode" class="selection-editor event-revision" aria-label="演变校订区域">
+      <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
+      <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
+      <div class="revision-form-scroll">
+        <details class="revision-event-description"><summary>事件说明</summary><p>{{ selection?.item?.description || selection?.item?.editableTarget?.values?.description || selectionTitle }}</p></details>
+        <TimelineEventFields ref="eventFieldsRef" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" :lifecycle-target="lifecycleTarget" advanced @update:lifecycle-target="lifecycleTarget=$event" @locate="$emit('locate-timepoint',$event)" />
+        <section class="revision-evidence-fields">
+          <div class="evidence-mode"><label v-if="existingEvidence.length"><input type="radio" v-model="evidenceMode" value="existing" />已有依据</label><label><input type="radio" v-model="evidenceMode" value="new" />补充依据</label></div>
+          <fieldset v-if="evidenceMode==='existing'" class="evidence-choices"><legend>选择修订依据（可多选）</legend><label v-for="item in existingEvidence" :key="item.id"><input type="checkbox" v-model="existingCitationIds" :value="item.id" :aria-label="item.citation"/><span>{{ item.citation }}<small>{{ item.quotation }}</small></span></label></fieldset>
+          <template v-else><input v-model="evidence.citation" aria-label="证据出处" placeholder="出处" /><textarea v-model="evidence.quotation" aria-label="逐字引文" rows="2" placeholder="逐字引文"/><input v-model="evidence.note" aria-label="证据说明" placeholder="证据说明（选填）" /></template>
+          <label>修改理由（选填）<textarea v-model="reason" aria-label="修改理由" rows="2" placeholder="可留空；留空时历史按操作类型回退"/></label>
+        </section>
+      </div>
+      <footer class="compact-footer"><span role="status" :class="{'has-error':localError}">{{ localError || '输入已暂存，切换记录不会丢失；保存草稿后可预览' }}</span><button :disabled="busy" @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy || state?.edit_locked" @click="submitSelection">{{busy?'保存中…':'保存草稿'}}</button></footer>
+    </section>
+
+    <section v-if="hideToolbar && !isTimelineSelection && !advancedEditor && !drawer && editMode && !connectionMode" class="selection-editor compact-correction" :class="{'event-correction':isTimelineSelection}" aria-label="演变校订区域">
+      <HierarchyPanelFrame class="correction-border" :notch-end="102"/>
+      <header class="compact-heading"><h2>演变校订</h2><button class="correction-close" aria-label="关闭演变校订" title="关闭演变校订" @click="$emit('toggle-edit')"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
+      <div class="compact-context"><span>{{ selection ? `所选：${selectionTitle}` : '请在泳道或待归类列表中选择记录' }}</span><button v-if="selection" @click="advancedEditor=true">更多字段</button></div>
+      <template v-if="selection && isEditableSelection">
+        <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" /><div v-else-if="isTimepointSelection" class="compact-fields"><label><span>时间</span><input aria-label="校订时间" v-model="timeForm.time" @input="normalizeTime" /></label><label><span>类型</span><select aria-label="校订事件类型" v-model="timeForm.event_type"><option v-for="item in eventTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
+        <div v-else class="compact-fields"><label><span>来源</span><select aria-label="校订来源时间点" v-model="relationForm.subject_id"><option v-for="point in compatibleSourceTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option></select></label><label><span>目标</span><select aria-label="校订目标时间点" v-model="relationForm.object_id"><option v-for="point in compatibleTargetTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option></select></label></div>
+        <div class="compact-evidence"><template v-if="compactCitation"><div>原文依据　“{{ compactCitation.quotation || '未载引文' }}”</div><div>{{ compactCitation.citation }}</div></template><span v-else>本条尚无可关联引文，请在“更多字段”补充依据。</span></div>
+        <input class="compact-reason" aria-label="修改说明" v-model="reason" placeholder="修改说明：填写调整内容及依据…" />
+        <footer class="compact-footer"><span :class="{'has-error':localError}">{{ localError || '暂存至修改工作区' }}</span><button @click="resetSelection(selection)">重置</button><button class="save-compact" :disabled="busy" @click="submitSelection">保存草稿</button></footer>
+      </template>
+    </section>
+
+    <section v-if="(!hideToolbar || advancedEditor) && !(hideToolbar && isTimelineSelection) && !drawer && editMode && !connectionMode" class="selection-editor" aria-label="演变校订区域">
       <fieldset class="editor-frame">
         <legend class="editor-heading editor-frame-title">
-          <strong>演变校订</strong>
+          <strong>演变校订</strong><button v-if="hideToolbar" class="text-command" @click="advancedEditor=false">收起</button>
         </legend>
         <div class="editor-frame-scroll">
           <template v-if="selection && isEditableSelection">
@@ -55,7 +84,7 @@
               <button type="button" class="icon-command" title="清空当前选择" @click="$emit('clear-selection')">×</button>
             </header>
 
-            <template v-if="isTimepointSelection">
+            <TimelineEventFields v-if="isTimelineSelection" :model="eventForm" :entities="data?.entities || []" :lifecycle="lifecycleSource" :lifecycle-target="lifecycleTarget" advanced @update:lifecycle-target="lifecycleTarget=$event" @locate="$emit('locate-timepoint',$event)" /><template v-else-if="isTimepointSelection">
               <div class="editor-tabs" role="tablist">
                 <button v-for="item in timepointActions" :key="item.value" type="button"
                   :class="{ active: action === item.value }" @click="action = item.value">{{ item.label }}</button>
@@ -80,7 +109,7 @@
                   </select>
                 </label>
                 <label class="field">
-                  <span>存废影响</span>
+                  <span>机构状态</span>
                   <select v-model="timeForm.lifecycle_effect">
                     <option v-for="item in lifecycleEffectOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
                   </select>
@@ -123,7 +152,7 @@
             </template>
 
             <div class="evidence-section">
-              <label class="field field-wide"><span>修改理由</span><textarea v-model="reason" rows="2" placeholder="说明为什么要作出这项历史判断"></textarea></label>
+              <label class="field field-wide"><span>修改理由（选填）</span><textarea v-model="reason" rows="2" placeholder="可留空"></textarea></label>
               <div v-if="existingEvidence.length && action !== 'insert'" class="evidence-mode">
                 <label><input v-model="evidenceMode" type="radio" value="existing" /> 关联已有证据</label>
                 <label><input v-model="evidenceMode" type="radio" value="new" /> 新增证据</label>
@@ -145,6 +174,7 @@
           <div v-else-if="selection" class="drawer-empty">
             该改隶事件由上下级关系变化派生，请在对应关系记录中校订。
           </div>
+          <div v-else class="drawer-empty">选择泳道中的节点或“待归类”中的记录，查看并校订其类型、时间与依据。</div>
         </div>
       </fieldset>
     </section>
@@ -156,7 +186,7 @@
           <template v-if="connectSource && connectTarget">
             <header class="editor-context-heading"><strong>{{ connectLabel }}</strong></header>
             <label class="field field-wide"><span>关系说明</span><input v-model="connectQuotation" type="text" /></label>
-            <label class="field field-wide"><span>修改理由</span><textarea v-model="connectReason" rows="2"></textarea></label>
+            <label class="field field-wide"><span>修改理由（选填）</span><textarea v-model="connectReason" rows="2" placeholder="可留空"></textarea></label>
             <label class="field field-wide"><span>出处</span><input v-model="connectEvidence.citation" type="text" /></label>
             <label class="field field-wide"><span>逐字引文</span><textarea v-model="connectEvidence.quotation" rows="2"></textarea></label>
             <footer class="editor-footer">
@@ -198,7 +228,7 @@
                 <dl v-if="fieldChanges(operation).length" class="field-differences">
                   <template v-for="change in fieldChanges(operation)" :key="change.field">
                     <dt>{{ fieldLabel(change.field) }}</dt>
-                    <dd><del>{{ valueText(change.before) }}</del><span>→</span><ins>{{ valueText(change.after) }}</ins></dd>
+                    <dd><del>{{ valueText(change.before,change.field) }}</del><span>→</span><ins>{{ valueText(change.after,change.field) }}</ins></dd>
                   </template>
                 </dl>
               </div>
@@ -212,16 +242,16 @@
           </li>
         </ol>
         <div v-if="groups.length" class="commit-section">
-          <label class="field field-wide"><span>提交说明</span><textarea v-model="commitSummary" rows="2" placeholder="概括这一组完整历史判断"></textarea></label>
-          <button type="button" class="primary-command" :disabled="busy || !activeGroupCount" @click="$emit('commit', commitSummary)">提交全部草稿</button>
+          <details class="commit-note"><summary>提交说明{{ commitSummary ? '（已填写）' : '（默认汇总草稿理由或操作类型）' }}</summary><label class="field field-wide"><textarea aria-label="提交说明" v-model="commitSummary" rows="2" :placeholder="revisionCommitSummary('',state?.draft) || '概括这一组完整历史判断'"></textarea></label></details>
+          <button type="button" class="primary-command" :disabled="busy || !activeGroupCount" @click="$emit('commit', revisionCommitSummary(commitSummary,state?.draft))">提交全部草稿</button>
         </div>
       </template>
       <template v-else>
-        <div v-if="!commits.length" class="drawer-empty">尚无提交历史。</div>
+        <p class="history-explanation">包含系统基线、维护修复与人工提交；保存草稿不会产生提交。</p><div v-if="!commits.length" class="drawer-empty">尚无提交历史。</div>
         <ol v-else class="history-list">
           <li v-for="commit in commits" :key="commit.hash" :class="{ head: commit.hash === state?.head }">
-            <div class="history-line"><strong>{{ commit.summary }}</strong><code>{{ commit.hash.slice(0, 8) }}</code></div>
-            <p>{{ formatDate(commit.created_at) }} · {{ commit.operation_count }} 项操作</p>
+            <div class="history-origin"><span :data-origin="commit.origin">{{ commit.origin_label || '来源未记录' }}</span><span v-if="commit.hash === state?.head">当前版本</span></div><div class="history-line"><strong>{{ commit.summary }}</strong><code>{{ commit.hash.slice(0, 8) }}</code></div>
+            <p>{{ commit.origin_source || '操作来源未记录' }}</p><p>{{ formatDate(commit.created_at) }} · {{ commit.operation_count }} 项操作</p>
             <div class="history-actions">
               <button v-if="!commit.is_baseline && commit.hash !== state?.head" type="button" class="text-command" @click="$emit('restore', commit.hash)">恢复至此版本</button>
               <button v-else-if="commit.is_baseline && commit.hash !== state?.head" type="button" class="text-command" @click="$emit('restore', commit.hash)">恢复至初始基线</button>
@@ -237,7 +267,12 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import {backingTimepointId,timelineFieldValue,normalizeEventTimeInput} from '../utils/event_timeline.js';
+import TimelineEventFields from "./TimelineEventFields.vue";
+import HierarchyPanelFrame from "./HierarchyPanelFrame.vue";
+import { computed, reactive, ref, watch, nextTick } from "vue";
+import {rememberRevisionForm,recalledRevisionForm,forgetRevisionForm} from '../utils/revision_form_cache.js';
+import {revisionCommitSummary} from '../utils/revision_patch.js';
 import { revisionPost } from "../utils/revision_api";
 
 const props = defineProps({
@@ -253,9 +288,11 @@ const props = defineProps({
   connectSource: { type: Object, default: null },
   connectTarget: { type: Object, default: null },
   panelStyle: { type: Object, default: () => ({}) },
+  hideToolbar: { type: Boolean, default: false },
+  focusField: {type:Object,default:null},
 });
 const emit = defineEmits([
-  "toggle-edit", "toggle-drawer", "clear-selection", "add-operation", "workspace-action",
+  "toggle-edit", "toggle-drawer", "clear-selection", "add-operation", "workspace-action", "locate-timepoint",
   "remove-group", "commit", "restore", "delete-commit", "toggle-connect", "cancel-connect", "add-connection",
 ]);
 
@@ -278,23 +315,27 @@ const eventTypeOptions = [
   { value: "staffing_change", label: "编制变化" },
   { value: "record", label: "一般记载" },
 ];
+// 机构状态独立于事件类型：只有这里的启用/罢废决定存续线的起止。
 const lifecycleEffectOptions = [
-  { value: "activate", label: "启用" },
-  { value: "preserve", label: "普通记载" },
-  { value: "deactivate", label: "罢废" },
-  { value: "ignore", label: "拟议未行" },
+  { value: "activate", label: "启用（存续开始）" },
+  { value: "preserve", label: "普通记载（延续）" },
+  { value: "deactivate", label: "罢废（存续结束）" },
+  { value: "ignore", label: "拟议未行（不计入）" },
 ];
 const action = ref("update");
 const insertPosition = ref("after");
 const reason = ref("");
 const evidenceMode = ref("new");
 const existingCitationId = ref(null);
+const existingCitationIds=ref([]);
+const eventFieldsRef=ref(null);
 const normalizedTime = ref(null);
 const localError = ref("");
 const commitSummary = ref("");
 const connectReason = ref("");
 const connectQuotation = ref("");
 const connectEvidence = reactive({ citation: "", quotation: "" });
+const eventForm=reactive({lane:null,event_type:'unclassified',time_type:'unknown',event_time:null,entity_id:null,source_entity_id:null,target_entity_id:null,relation_type:null,staff_type:null,staff_quota:null,review_status:'pending',lifecycle_effect:null});
 const timeForm = reactive({
   time: "",
   event: "",
@@ -313,6 +354,8 @@ const relationForm = reactive({
 const evidence = reactive({ citation: "", quotation: "", note: "" });
 let normalizeTimer = null;
 
+const advancedEditor=ref(false);
+const compactCitation=computed(()=>existingEvidence.value.find(c=>c.id===existingCitationId.value)||existingEvidence.value[0]);
 const draftCount = computed(() => props.state?.draft?.group_count || 0);
 const groups = computed(() => props.state?.draft?.groups || []);
 const activeGroupCount = computed(() => props.state?.draft?.group_count || 0);
@@ -322,6 +365,52 @@ const isEditableSelection = computed(() => (
 ));
 const targetTable = computed(() => editableTarget.value?.table
   || (props.selection?.kind === "timepoint" ? "Timepoints" : "Relationships"));
+const isTimelineSelection=computed(()=>targetTable.value === "TimelineEvents");
+const timepointById=computed(()=>{
+ const map=new Map();
+ // 客户端时间点按实体分桶存放，行里没有 entity_id，这里从桶键补上，
+ // 否则“写入 T1090”这种选择器只能显示编号，看不出是哪个机构。
+ for(const [entityId,rows] of Object.entries(props.data?.timepoints||{}))for(const row of rows||[])if(row?.id!=null)map.set(row.id,{...row,entity_id:row.entity_id??Number(entityId)});
+ return map;
+});
+// 事件字段里的“存废影响”写在来源时间点上：只有一个来源时才能直接写回。
+const lifecycleSource=computed(()=>{
+ if(!isTimelineSelection.value)return null;
+ const refs=(editableTarget.value?.values?.source_record_ids||[]).filter(item=>item?.table==='Timepoints'&&item.id!=null);
+ const {id,count}=backingTimepointId(refs);
+ const entityTitles=new Map((props.data?.entities||[]).map(entity=>[String(entity.id),entity.title]));
+ // 每条来源时间点带上编号与所属对象，界面上给“前往”按钮直接跳过去改。
+ const points=refs.map(item=>{
+  const row=timepointById.value.get(item.id);
+  const title=entityTitles.get(String(row?.entity_id));
+  return {id:item.id,entityId:row?.entity_id==null?null:Number(row.entity_id),label:`T${item.id}${title?`·${title}`:''}${row?.time?`·${row.time}`:''}（当前 ${row?.lifecycle_effect||'preserve'}）`,effect:row?.lifecycle_effect||'preserve'};
+ });
+ if(!id)return {id:null,supported:points.length>0,row:null,points,multi:points.length>1,note:count
+   ?`本事件由 ${count} 个时间点派生（${points.map(point=>`T${point.id}`).join('、')}）：机构状态写在时间点上，选好“写入到”哪一个时间点再改`
+   :'本事件没有可写回的时间点（它不由时间点派生），机构状态请到所属时间点上修改'};
+ return {id,supported:true,row:timepointById.value.get(id)||null,points,multi:false,note:''};
+});
+// 多来源事件：机构状态必须写到当前页面对象对应的时间点。
+// source_record_ids 的顺序只是派生记录顺序，不能据此判断用户正在修改哪一端。
+const lifecycleTarget=ref(null);
+const selectionEntityId=computed(()=>{
+ const candidates=[props.selection?.entityId,props.selection?.item?.entityId,props.selection?.item?.entity_id];
+ const value=candidates.find(item=>item!=null&&item!=='');
+ return value==null?null:Number(value);
+});
+watch([lifecycleSource,selectionEntityId],([source,entityId])=>{
+ if(!source?.multi){lifecycleTarget.value=null;return;}
+ const current=source.points?.find(point=>entityId!=null&&Number(point.entityId)===entityId);
+ lifecycleTarget.value=current?.id??source.points?.[0]?.id??null;
+},{immediate:true});
+// 切换“写入到”的时间点后，把下拉同步成那个时间点的当前状态，
+// 否则显示的是事件自己的状态，改完还会被判定成“字段尚未修改”。
+watch([lifecycleSource,lifecycleTarget],([source,target])=>{
+ if(!source?.supported)return;
+ const id=source.multi?target:source.id;
+ const row=id!=null?timepointById.value.get(id):null;
+ if(row)eventForm.lifecycle_effect=row.lifecycle_effect||'preserve';
+},{immediate:true});
 const isTimepointSelection = computed(() => targetTable.value === "Timepoints");
 const isStaffRelationSelection = computed(() => editableTarget.value?.editorType === "staff_relation");
 const originalSelectionId = computed(() => (
@@ -342,14 +431,17 @@ const selectionTitle = computed(() => {
 const editorKicker = computed(() => {
   const editorType = editableTarget.value?.editorType;
   return {
+    timeline_event: "事件字段校订",
     institution_timepoint: "机构时间点校订",
     staff_timepoint: "官职与职级校订",
+    duty_timepoint: "职责时间点校订",
+    affiliation_relation: "隶属关系校订",
     institution_relation: "机构演变关系校订",
     staff_relation: "编制隶属校订",
   }[editorType] || (isTimepointSelection.value ? "时间点校订" : "演变关系校订");
 });
-const evidenceKey = computed(() => `${isTimepointSelection.value ? "T" : "R"}${originalSelectionId.value}`);
-const existingEvidence = computed(() => (props.data?.citations?.[evidenceKey.value] || []).filter((item) => item.id != null));
+const evidenceKey = computed(() => `${isTimelineSelection.value ? "V" : isTimepointSelection.value ? "T" : "R"}${originalSelectionId.value}`);
+const existingEvidence = computed(() => [...new Map([evidenceKey.value,...(isTimelineSelection.value?props.selection?.item?.evidenceKeys || []:[])].flatMap(key=>props.data?.citations?.[key] || []).filter(item=>item.id!=null && (!isTimelineSelection.value || (editableTarget.value?.values?.event_evidence_ids || []).includes(item.id) || props.data?.citations?.[evidenceKey.value]?.some(c=>c.id===item.id))).map(item=>[item.id,item])).values()]);
 const allEditableTimepoints = computed(() => {
   const points = [];
   const entityMap = new Map((props.data?.entities || []).map((entity) => [entity.id, entity]));
@@ -396,14 +488,32 @@ const connectLabel = computed(() => {
   return `${title(props.connectSource)} → ${title(props.connectTarget)}`;
 });
 
-watch(() => props.selection, (selection) => {
+let restoringForm=false,activeFormId=null,activeFormBaseline='';
+const inMemoryForms=new Map();
+function formStorage(){try{return window.sessionStorage;}catch{return null;}}
+function formSnapshot(){return {eventForm:{...eventForm},reason:reason.value,evidenceMode:evidenceMode.value,existingCitationIds:[...existingCitationIds.value],evidence:{...evidence}};}
+function rememberForm(){
+ if(restoringForm||!activeFormId)return;
+ const form=formSnapshot();inMemoryForms.set(activeFormId,{baseline:activeFormBaseline,form});
+ rememberRevisionForm(formStorage(),activeFormId,activeFormBaseline,form);
+}
+function resetSelection(selection,restore=false) {
+ restoringForm=true;
+ activeFormId=null;
+ existingCitationIds.value=[];
+  advancedEditor.value=false;
+  existingCitationId.value=null;
+  Object.assign(evidence,{citation:"",quotation:"",note:""});
   action.value = "update";
   reason.value = "";
   localError.value = "";
   evidenceMode.value = "new";
   const item = selection?.item || {};
   const values = item.editableTarget?.values || item;
-  if ((item.editableTarget?.table || (selection?.kind === "timepoint" ? "Timepoints" : "Relationships")) === "Timepoints") {
+  if(item.editableTarget?.table==='TimelineEvents') {
+    for(const key of Object.keys(eventForm))eventForm[key]=values[key] ?? null;
+    eventForm.lifecycle_effect = lifecycleSource.value?.row?.lifecycle_effect || 'preserve';
+  } else if ((item.editableTarget?.table || (selection?.kind === "timepoint" ? "Timepoints" : "Relationships")) === "Timepoints") {
     Object.assign(timeForm, {
       time: values.rawTime || values.raw_time || values.time || item.eventTime || "",
       event: values.event || item.displayTitle || "",
@@ -423,8 +533,21 @@ watch(() => props.selection, (selection) => {
   if (existingEvidence.value.length) {
     evidenceMode.value = "existing";
     existingCitationId.value = existingEvidence.value[0].id;
+    existingCitationIds.value=[existingEvidence.value[0].id];
   }
-}, { immediate: true, deep: false });
+  if(item.editableTarget?.table==='TimelineEvents'){
+    activeFormId=String(item.editableTarget.id);activeFormBaseline=JSON.stringify(values);
+    const memory=inMemoryForms.get(activeFormId);
+    const saved=restore?(memory?.baseline===activeFormBaseline?memory.form:recalledRevisionForm(formStorage(),activeFormId,activeFormBaseline)):null;
+    if(saved){Object.assign(eventForm,saved.eventForm);reason.value=saved.reason;evidenceMode.value=saved.evidenceMode;existingCitationIds.value=saved.existingCitationIds;Object.assign(evidence,saved.evidence);}
+    else {inMemoryForms.delete(activeFormId);forgetRevisionForm(formStorage(),activeFormId);}
+  }
+  restoringForm=false;
+}
+watch(() => props.selection, (selection)=>{rememberForm();resetSelection(selection,true);}, { immediate:true,deep:false });
+watch([eventForm,reason,evidenceMode,existingCitationIds,evidence],rememberForm,{deep:true,flush:'sync'});
+watch(()=>props.focusField,async request=>{if(!request)return;await nextTick();eventFieldsRef.value?.focusField(request.field);},{flush:'post'});
+watch(existingEvidence, items=>{if(items.length && !existingCitationId.value && !evidence.quotation){existingCitationId.value=items[0].id;if(!existingCitationIds.value.length)existingCitationIds.value=[items[0].id];evidenceMode.value="existing";}});
 
 watch(action, (value) => {
   if (value === "insert") evidenceMode.value = "new";
@@ -443,20 +566,44 @@ function normalizeTime() {
 
 function evidencePayload() {
   if (evidenceMode.value === "existing") {
-    return [{ mode: "existing", citation_id: existingCitationId.value }];
+    return (isTimelineSelection.value?existingCitationIds.value:[existingCitationId.value]).map(id=>({mode:"existing",citation_id:id}));
   }
   return [{ mode: "new", ...evidence }];
 }
 
 function submitSelection() {
   localError.value = "";
-  if (!reason.value.trim()) {
-    localError.value = "请填写修改理由";
-    return;
-  }
   const id = originalSelectionId.value;
   let operation;
-  if (isTimepointSelection.value) {
+  const extraOperations=[];
+  if (isTimelineSelection.value) {
+    const values={...eventForm,staff_quota:eventForm.staff_quota===''?null:eventForm.staff_quota,event_time:normalizeEventTimeInput(eventForm.event_time,eventForm.time_type)};
+    // 存废影响不是合同事件字段（TimelineEvents 白名单里没有），只能写回来源时间点。
+    delete values.lifecycle_effect;
+    const original=editableTarget.value?.values || {};
+    const after=Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==original[key] && !(key==='event_time' && value!=null && original[key]!=null && String(value)===String(original[key]))));
+    // 存废影响写在来源时间点上（合同事件本身没有这个字段）。
+    const lifecycle=lifecycleSource.value;
+    const lifecycleTargetId=lifecycle?.multi?lifecycleTarget.value:lifecycle?.id;
+    const lifecycleRow=lifecycleTargetId!=null?timepointById.value.get(lifecycleTargetId)||null:null;
+    if(lifecycle?.supported && lifecycleTargetId!=null && eventForm.lifecycle_effect && eventForm.lifecycle_effect!==(lifecycleRow?.lifecycle_effect||null)){
+      // 依据必须属于被改的那条事实：写到某个时间点时优先用该时间点自己的引用，
+      // 否则后端会以“已有证据不属于当前事实”拒绝（它没有引用时才回落到你填的新增证据）。
+      const own=(props.data?.citations?.[`T${lifecycleTargetId}`]||[]).filter(item=>item?.id!=null).slice(0,1)
+        .map(item=>({mode:'existing',citation_id:item.id}));
+      extraOperations.push({action:'update',target_table:'Timepoints',target_id:lifecycleTargetId,
+        after:{lifecycle_effect:eventForm.lifecycle_effect},...(own.length?{evidence:own}:{})});
+    }
+    if(!Object.keys(after).length && !extraOperations.length){
+      const source=lifecycleSource.value;
+      const id=source?.multi?lifecycleTarget.value:source?.id;
+      const row=id!=null?timepointById.value.get(id):null;
+      const target=source?.points?.find(point=>point.id===id);
+      localError.value=row?`字段尚未修改：「${target?.label||`T${id}`}」当前的机构状态就是 ${row.lifecycle_effect||'preserve'}，改成别的值再点“加入草稿”`:'字段尚未修改';
+      return;
+    }
+    operation=Object.keys(after).length?{action:'update',target_table:'TimelineEvents',target_id:id,after}:null;
+  } else if (isTimepointSelection.value) {
     if (action.value === "insert") {
       const selected = props.selection.item || {};
       const prevId = selected.prevId ?? selected.prev_id ?? null;
@@ -486,11 +633,20 @@ function submitSelection() {
       } : {}),
     };
   }
-  operation.evidence = evidencePayload();
+  const operations=[];
+  if(operation){operation.evidence=evidencePayload();operations.push(operation);}
+  for(const extra of extraOperations){if(!extra.evidence?.length)extra.evidence=evidencePayload();operations.push(extra);}
+  if(!operations.length){localError.value='字段尚未修改';return;}
+  // 每条操作检查自己的依据：改机构状态时会自动带上该时间点自己的引用，
+  // 这时就不该再逼用户去填“出处+引文”（否则点“加入草稿”会被客户端拦下、什么都不提交）。
+  const badEvidence=operations.some(op=>(op.evidence||[]).some(item=>item.mode==='new'
+    ?(!item.citation||!String(item.citation).trim()||!item.quotation||!String(item.quotation).trim())
+    :!item.citation_id));
+  if(badEvidence){localError.value=evidenceMode.value==='existing'?'请选择修订依据':'请填写出处和逐字引文';return;}
   emit("add-operation", {
-    label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
+    label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimelineSelection.value ? "事件字段" : isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
     reason: reason.value,
-    operations: [operation],
+    operations,
   });
 }
 
@@ -499,10 +655,6 @@ function swapRelation() {
 }
 
 function submitConnection() {
-  if (!connectReason.value.trim()) {
-    localError.value = "请填写修改理由";
-    return;
-  }
   emit("add-connection", {
     label: "新增前后演变关系",
     reason: connectReason.value,
@@ -532,7 +684,8 @@ function automaticCount(group) {
 }
 
 const fieldNames = {
-  time: "纪年", event: "事件", event_type: "事件类型", lifecycle_effect: "存废影响",
+  lane:"泳道",time_type:"时间类型",event_time:"事件时间",review_status:"核验状态",field_overrides:"校订覆盖",entity_id:"主体实体",source_entity_id:"来源实体",target_entity_id:"目标实体",relation_type:"关系类型",
+  time: "纪年", event: "事件", event_type: "事件类型", lifecycle_effect: "机构状态",
   attr_category: "属性分类",
   attr_officer_type: "官员类型", attr_grade: "品级", quotation: "逐字引文",
   staff_quota: "员额", staff_type: "人员类型",
@@ -542,7 +695,7 @@ const fieldNames = {
 
 function operationLabel(operation) {
   const actionName = { insert: "新增", update: "修改", delete: "删除" }[operation.action] || operation.action;
-  const tableName = { Timepoints: "时间点", Relationships: "演变关系", Citations: "引用", NormalizedTimes: "标准化时间" }[operation.target_table] || operation.target_table;
+  const tableName = { TimelineEvents: "事件", Timepoints: "时间点", Relationships: "演变关系", Citations: "引用", NormalizedTimes: "标准化时间" }[operation.target_table] || operation.target_table;
   return `${actionName}${tableName} #${operation.target_id}`;
 }
 
@@ -553,15 +706,15 @@ function fieldLabel(field) {
 function fieldChanges(operation) {
   const before = operation.before || {};
   const after = operation.after || {};
-  const ignored = new Set(["id", "timepoint_id", "entity_id", "target_id", "target_table"]);
+  const ignored = new Set(["id", "timepoint_id", "target_id", "target_table", "field_overrides"]);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((field) => !ignored.has(field) && JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null))
     .map((field) => ({ field, before: before[field], after: after[field] }));
 }
 
-function valueText(value) {
-  if (value === null || value === undefined || value === "") return "空";
-  return String(value);
+function valueText(value,field) {
+ if(['entity_id','source_entity_id','target_entity_id'].includes(field) && value!=null){const entity=props.data?.entities?.find(e=>String(e.id)===String(value));if(entity)return `${entity.title}（${value}）`;}
+ return timelineFieldValue(field,value);
 }
 
 function formatDate(value) {
@@ -709,4 +862,39 @@ button { color: inherit; }
 @media (max-width: 1100px) {
   .revision-toolbar { right: 12px; }
 }
+.latest-layout { font-family: 'TimelineFZ', serif; --font-design: 'TimelineFZ', serif; }
+.latest-layout .selection-editor, .latest-layout .connection-editor, .latest-layout .revision-drawer { transform: scale(var(--revision-panel-scale, 1)); transform-origin: top left; }
+.latest-layout .editor-frame-title { font-size: 20px; font-weight: 400; }
+.latest-layout .editor-frame-title strong { font-weight: 400; }
+
+.latest-layout .compact-correction{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:#351704;font-size:13px;}
+.correction-border{position:absolute;left:0;top:31px;width:507px;height:269px;pointer-events:none;}
+.compact-heading{height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;}.compact-heading h2{font:400 18px 'TimelineFZ',serif;margin:0;}.compact-heading button{width:64px;height:28px;background:transparent;border:.7px solid #56390573;font:400 12px 'TimelineFZ',serif;cursor:pointer;color:#351704;}
+.compact-context{height:22px;flex:none;display:flex;align-items:center;gap:8px;color:#756156;}.compact-context>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;}.compact-context button{border:0;border-bottom:1px solid #918069;color:#756156;cursor:pointer;background:transparent;font:400 10px 'TimelineFZ',serif;padding:0;}
+.compact-fields{display:grid;grid-template-columns:270px 185px;gap:12px;height:34px;flex:none;}.compact-fields label{display:flex;align-items:center;gap:8px;border:1px solid #56390573;padding:0 10px;min-width:0;}.compact-fields label>span{flex:none;}.compact-fields input,.compact-fields select{border:0;background:transparent;min-width:0;width:100%;font:400 13px 'TimelineFZ',serif;color:#351704;outline:none;}
+.compact-evidence{height:48px;flex:none;overflow:auto;font-size:12px;line-height:24px;scrollbar-width:thin;}
+.compact-reason{height:38px;flex:none;min-width:0;width:467px;box-sizing:border-box;padding:0 10px;border:1px solid #56390573;background:transparent;font:400 12px 'TimelineFZ',serif;color:#351704;}
+.compact-footer{height:34px;flex:none;display:flex;gap:10px;align-items:center;}.compact-footer>span{width:251px;min-width:0;font-size:12px;color:#756156;}.compact-footer>span.has-error{color:#a0432e;font-size:10px;}.compact-footer button{width:98px;height:34px;flex:none;background:transparent;border:1px solid #56390573;font:400 13px 'TimelineFZ',serif;color:#351704;cursor:pointer;}.compact-footer .save-compact{background:#563905;color:#fffbf2;}.compact-correction button:hover{background:#91806930;}.compact-footer .save-compact:hover{background:#6f5125;}
+.latest-layout .drawer-empty{font-size:13px;font-weight:400;}.latest-layout .editor-frame-title strong{font-size:18px;}
+.latest-layout .event-correction{gap:6px;}
+.event-correction :deep(.timeline-event-fields){min-height:64px;max-height:none;overflow:visible;flex:none;}
+.event-correction :deep(.timeline-event-fields label){flex-direction:row;align-items:center;gap:6px;}
+.event-correction :deep(.timeline-event-fields label>span){flex:none;}
+.event-correction .compact-evidence{height:32px;line-height:16px;}
+.event-correction .compact-reason{height:30px;}
+.event-correction .compact-footer,.event-correction .compact-footer button{height:30px;}
+.latest-layout .correction-border{width:100%;height:calc(100% - 31px);}
+.latest-layout .compact-reason{width:100%;}
+.latest-layout .compact-fields{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);}
+.latest-layout .compact-footer>span{width:auto;flex:1;}
+.latest-layout .compact-footer button{width:90px;}
+.latest-layout .compact-correction{box-sizing:border-box;overflow:auto;}
+
+.latest-layout .editor-frame{border:1.15px solid #563905;border-radius:0;background:transparent;}
+.latest-layout .event-revision{box-sizing:border-box;padding:16px 20px 12px;display:flex;flex-direction:column;gap:8px;color:#351704;font-size:13px}
+.revision-form-scroll{flex:1;min-height:0;overflow:auto;padding-right:5px;scrollbar-width:thin}.revision-event-description{margin:2px 0 10px;line-height:1.6}.revision-evidence-fields{display:grid;gap:7px;margin-top:12px;padding-top:8px;border-top:1px solid #91806966}.revision-evidence-fields input:not([type=radio]):not([type=checkbox]),.revision-evidence-fields textarea,.revision-evidence-fields select{box-sizing:border-box;width:100%;min-width:0;background:transparent;border:1px solid #91806988;color:#351704;font:inherit;padding:5px}.revision-evidence-fields blockquote{margin:0;padding:4px 8px;border-left:2px solid #918069;color:#756156;line-height:1.6}.event-revision .compact-footer{padding-top:8px;border-top:1px solid #91806966;height:auto}.event-revision .compact-footer>span{font-size:11px;line-height:1.4}
+.latest-layout .compact-heading{height:48px;align-items:flex-start}.latest-layout .compact-heading h2{line-height:30px}.latest-layout .compact-heading .correction-close{position:absolute;right:14px;top:38px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:3px;border:1px solid transparent;background:transparent}.correction-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round}.latest-layout .compact-heading .correction-close:hover{border-color:#91806980;background:#91806918}.correction-close:focus-visible{outline:1px solid #563905;outline-offset:2px}
+.history-explanation{margin:8px 0;font-size:12px;line-height:1.6;color:#756156}.history-origin{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:11px;color:#756156}.history-origin>span:first-child{border:1px solid #91806988;padding:2px 6px}.history-origin [data-origin=manual]{color:#466347;border-color:#46634780}
+.evidence-choices{border:0;margin:0;padding:0;display:grid;gap:8px}.evidence-choices legend{padding:0 0 6px}.evidence-choices label{display:flex;align-items:flex-start;gap:7px;cursor:pointer}.evidence-choices input{accent-color:#563905}.evidence-choices small{display:block;line-height:1.5;color:#756156;margin-top:3px}.revision-event-description summary{cursor:pointer;color:#756156}.revision-event-description p{margin:4px 0;font-size:12px}
+.latest-layout .revision-drawer .workspace-controls{padding:5px 0;flex-shrink:0}.latest-layout .revision-drawer .drawer-heading{padding-bottom:5px}.latest-layout .revision-drawer .commit-section{flex-shrink:0;padding-top:5px}.commit-note{margin-bottom:5px}.commit-note summary{cursor:pointer;font-size:12px}.latest-layout .draft-list{min-height:95px}.latest-layout .revision-drawer{overflow:auto}.latest-layout .field-differences,.latest-layout .group-evidence{font-size:12px}.latest-layout .group-differences summary{font-size:12px}
 </style>

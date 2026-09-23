@@ -64,7 +64,7 @@ export function evidenceReviewSections(result) {
   const checkLabels = {
     event_type: "事件类型",
     time_type: "时间类型",
-    lifecycle_effect: "存废影响",
+    lifecycle_effect: "机构状态",
   };
   for (const [key, check] of Object.entries(result.checks || {})) {
     const checkMeta = EVIDENCE_VERDICT_META[check?.verdict];
@@ -94,16 +94,20 @@ export function evidenceReviewSections(result) {
   return sections;
 }
 
-export async function requestEvidenceReview(timepointId, citationRowId, signal) {
-  const response = await fetch("/api/evidence-review", {
+export async function requestEvidenceReview(timepointId, citationRowId, signal, timeline = false, fields = null) {
+  // 带上界面上的当前字段值（含未提交修订），服务端只允许它覆盖被核验字段，
+  // 引文与词条原文仍从库里重读。
+  const body = {
+    [timeline ? "timeline_event_id" : "timepoint_id"]: Number(timepointId),
+    citation_row_id: Number(citationRowId),
+    ...(timeline && fields && typeof fields === "object" ? { fields } : {}),
+  };
+  const response = await fetch(timeline ? "/api/timeline-evidence-review" : "/api/evidence-review", {
     method: "POST",
     cache: "no-store",
     signal,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      timepoint_id: Number(timepointId),
-      citation_row_id: Number(citationRowId),
-    }),
+    body: JSON.stringify(body),
   });
   let payload = {};
   try {
@@ -120,12 +124,16 @@ export async function requestEvidenceReview(timepointId, citationRowId, signal) 
   return payload;
 }
 
-export async function requestCachedEvidenceReview(timepointId, citationRowId, signal) {
+export async function requestCachedEvidenceReview(timepointId, citationRowId, signal, timeline = false, fields = null) {
   const query = new URLSearchParams({
-    timepoint_id: String(Number(timepointId)),
+    [timeline ? "timeline_event_id" : "timepoint_id"]: String(Number(timepointId)),
     citation_row_id: String(Number(citationRowId)),
   });
-  const response = await fetch(`/api/evidence-review?${query}`, {
+  // 带上界面当前字段值，否则未提交修订时读回的是正式库字段的旧结论，会被判成“不适用于当前记录”。
+  if (timeline && fields && typeof fields === "object") {
+    query.set("fields", JSON.stringify(fields));
+  }
+  const response = await fetch(`${timeline ? "/api/timeline-evidence-review" : "/api/evidence-review"}?${query}`, {
     method: "GET",
     cache: "no-store",
     signal,
@@ -139,4 +147,30 @@ export async function requestCachedEvidenceReview(timepointId, citationRowId, si
   }
   if (!response.ok) return null;
   return payload;
+}
+
+// 沿用原详情页的出处、引文、校勘说明联合去重规则。
+export function uniqueEvidenceCitations(citations = []) {
+  const positions = new Map();
+  const rows = [];
+  for (const item of citations) {
+    const identity = [item.citation, item.quotation, item.note].filter(Boolean).join(":") || item.id;
+    if (!positions.has(identity)) {
+      positions.set(identity, rows.length);
+      rows.push(item);
+    } else {
+      const position = positions.get(identity);
+      // 相同引文优先保留真实时间点引用，以保持核验接口的目标与引用配对。
+      if (!rows[position].reviewTimepointId && item.reviewTimepointId) rows[position] = item;
+    }
+  }
+  return rows;
+}
+export function evidenceReviewButtonLabel(state) {
+  if (state?.status === "loading") return "核验中…";
+  if (state?.status === "error") return "重试";
+  // 字段被改过后只沿用未改动字段的结论，改动字段仍需重核，按钮不能显示成“已核验”。
+  if (state?.partial) return "核验改动字段";
+  if (state?.verdict) return "已核验";
+  return "引文核验";
 }

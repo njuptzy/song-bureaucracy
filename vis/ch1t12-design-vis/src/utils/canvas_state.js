@@ -1,3 +1,4 @@
+import {normalizeWindow} from './timeline_viewport.js';
 export const CANVAS_STATE_STORAGE_KEY = "song-bureaucracy:canvas-state:v1";
 
 const CANVAS_STATE_VERSION = 1;
@@ -76,6 +77,11 @@ export function sanitizeCanvasState(value) {
         kind: value.selectedEvolutionItem.kind,
         id,
       };
+      // 粗分类时间线用 TimelineEvents 主键（V<id>）定位记录；丢掉它刷新后就回不到同一条记录。
+      const timelineEventId = finiteId(value.selectedEvolutionItem.timeline_event_id);
+      if (timelineEventId != null) {
+        state.selectedEvolutionItem.timeline_event_id = timelineEventId;
+      }
     }
   }
 
@@ -90,8 +96,22 @@ export function sanitizeCanvasState(value) {
     }
   }
 
+  if (Array.isArray(value.timelineWindow) && value.timelineWindow.length===2 && value.timelineWindow.every(Number.isFinite)) {
+    state.timelineWindow=normalizeWindow(value.timelineWindow);
+  }
+  if (value.timelineVisibility && typeof value.timelineVisibility==='object') {
+    state.timelineVisibility={};
+    for(const key of ['evolution','affiliation','staff','duty','undated']) {
+      if(typeof value.timelineVisibility[key]==='boolean')state.timelineVisibility[key]=value.timelineVisibility[key];
+    }
+    if(['evolution','affiliation','staff','duty'].every(key=>state.timelineVisibility[key]===false))state.timelineVisibility.evolution=true;
+  }
   if (typeof value.timelineSelectionActive === "boolean") {
     state.timelineSelectionActive = value.timelineSelectionActive;
+  }
+  // 右栏面板是“当前页面”的一部分：刷新后保持在依据/待归类页。
+  for (const key of ["recordDetailsOpen", "pendingOpen"]) {
+    if (typeof value[key] === "boolean") state[key] = value[key];
   }
   // Older builds persisted relation endpoint years as a selected interval.
   // A relation has two event times, not a continuous duration.

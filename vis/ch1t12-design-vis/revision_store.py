@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Callable
 
 
+try:
+    from timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
+except ModuleNotFoundError:
+    from vis.backend.timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
+
 EDITABLE_FIELDS = {
+    "TimelineEvents": TIMELINE_FIELDS,
     "Timepoints": {
         "time", "event", "event_type", "lifecycle_effect", "attr_category",
         "attr_officer_type", "attr_grade", "quotation",
@@ -30,8 +36,9 @@ EVENT_TYPES = {
     "record",
 }
 LIFECYCLE_EFFECTS = {"activate", "preserve", "deactivate", "ignore"}
-SUPPORTED_TABLES = ("Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes")
+SUPPORTED_TABLES = ("Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents")
 ROW_KEYS = {
+    "TimelineEvents": "id",
     "Entities": "id",
     "Timepoints": "id",
     "Relationships": "id",
@@ -259,6 +266,22 @@ class RevisionStore:
                 self._set_meta(connection, "expected_fingerprint", fingerprint)
                 self._set_meta(connection, "expected_marker", self._file_marker())
 
+    def register_schema_baseline(self, summary: str) -> dict:
+        """Explicit migration entrypoint, never used to bypass edit-time conflicts."""
+        with self._lock, self._revision_connection() as connection:
+            if connection.execute('SELECT count(*) FROM DraftGroups').fetchone()[0]:
+                raise RevisionError('存在未处理草稿，不能迁移字段基线', code='DRAFT_NOT_EMPTY')
+            with self._entries_connection() as entries:
+                fingerprint = self._content_fingerprint(entries)
+            if fingerprint != self._meta(connection, 'expected_fingerprint'):
+                baseline_hash = hashlib.sha256(f'timeline-schema-baseline\n{fingerprint}'.encode()).hexdigest()
+                connection.execute('INSERT OR IGNORE INTO RevisionCommits(hash,parent_hash,summary,created_at,reverts_hash,operation_count,result_fingerprint,is_baseline) VALUES (?,NULL,?,?,NULL,0,?,1)',
+                    (baseline_hash,summary,utc_now(),fingerprint))
+                self._set_meta(connection,'head',baseline_hash)
+                self._set_meta(connection,'expected_fingerprint',fingerprint)
+            self._set_meta(connection,'expected_marker',self._file_marker())
+        return self.state()
+
     @staticmethod
     def _meta(connection: sqlite3.Connection, key: str) -> str | None:
         row = connection.execute("SELECT value FROM RevisionMeta WHERE key = ?", (key,)).fetchone()
@@ -363,9 +386,62 @@ class RevisionStore:
             key = token(operation["target_id"])
             if operation["action"] == "delete":
                 table_state.pop(key, None)
+            elif operation["action"] == "update":
+                current = table_state.get(key)
+                if current is not None:
+                    table_state[key] = self._rebase_update(current, operation)
             else:
                 table_state[key] = dict(operation["after"])
         return state
+
+    @staticmethod
+    def _json_object(value) -> dict:
+        if isinstance(value, dict):
+            return dict(value)
+        if isinstance(value, str):
+            try:
+                decoded = json.loads(value or "{}")
+                return dict(decoded) if isinstance(decoded, dict) else {}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return {}
+        return {}
+
+    def _rebase_update(self, current: dict, operation: dict) -> dict:
+        """Apply only this operation's changed fields to the current row.
+
+        Draft rows retain complete before/after snapshots for history. A later
+        draft therefore contains values introduced by earlier groups. If one of
+        those earlier groups is removed, the remaining operation must not bring
+        its values back or compare its stale whole-row snapshot at commit time.
+        """
+        before = operation.get("before") or {}
+        after = operation.get("after") or {}
+        result = dict(current)
+        key_name = ROW_KEYS[operation["target_table"]]
+        missing = object()
+        for field in set(before) | set(after):
+            if field == key_name:
+                continue
+            if field == "field_overrides" and operation["target_table"] == "TimelineEvents":
+                before_overrides = self._json_object(before.get(field))
+                after_overrides = self._json_object(after.get(field))
+                current_overrides = self._json_object(result.get(field))
+                for override_key in set(before_overrides) | set(after_overrides):
+                    if before_overrides.get(override_key, missing) == after_overrides.get(override_key, missing):
+                        continue
+                    if override_key in after_overrides:
+                        current_overrides[override_key] = after_overrides[override_key]
+                    else:
+                        current_overrides.pop(override_key, None)
+                result[field] = canonical_json(current_overrides)
+                continue
+            if before.get(field, missing) == after.get(field, missing):
+                continue
+            if field in after:
+                result[field] = after[field]
+            else:
+                result.pop(field, None)
+        return result
 
     def _ensure_editable(self, table: str, action: str, after: dict | None) -> None:
         if table not in EDITABLE_FIELDS:
@@ -455,7 +531,22 @@ class RevisionStore:
             target_id = f"tmp:{uuid.uuid4().hex}"
 
         operations: list[dict] = []
-        if table == "Timepoints":
+        if table == "TimelineEvents":
+            if action != "update":
+                raise RevisionError("统一事件目前通过字段校订更新，新增来自数据转换", code="INVALID_ACTION")
+            current = state[table].get(token(target_id))
+            if current is None:
+                raise RevisionError("事件不存在", code="ROW_NOT_FOUND")
+            after = dict(after_input)
+            overrides = json.loads(current.get("field_overrides") or "{}")
+            overrides.update(after)
+            after["field_overrides"] = canonical_json(overrides)
+            errors = validate_event({**current, **after}, set(state["Entities"]))
+            if errors:
+                raise RevisionError("；".join(errors), code="INVALID_TIMELINE_EVENT")
+            operations.append(self._new_operation(state, group_id=group_id, action=action, table=table,
+                target_id=target_id, after=after, automatic=False, reason=reason))
+        elif table == "Timepoints":
             if action == "insert":
                 after = dict(after_input)
                 if after.get("entity_id") is None:
@@ -640,7 +731,11 @@ class RevisionStore:
                 row = state["Citations"].get(token(citation_id))
                 if not row:
                     raise RevisionError("关联的已有证据不存在", code="EVIDENCE_NOT_FOUND")
-                if row.get("target_table") != target_table or token(row.get("target_id")) != token(target_id):
+                same_target = row.get("target_table") == target_table and token(row.get("target_id")) == token(target_id)
+                if target_table == "TimelineEvents":
+                    event = state["TimelineEvents"].get(token(target_id)) or {}
+                    same_target = same_target or row["id"] in json.loads(event.get("event_evidence_ids") or "[]")
+                if not same_target:
                     raise RevisionError("已有证据不属于当前事实", code="EVIDENCE_TARGET_MISMATCH")
                 result.append({
                     "mode": "existing",
@@ -668,9 +763,8 @@ class RevisionStore:
         return result
 
     def add_group(self, payload: dict) -> dict:
+        # 修改理由选填：留空时历史按操作组标签回退，提交说明也按标签汇总。
         reason = str(payload.get("reason") or "").strip()
-        if not reason:
-            raise RevisionError("修改理由不能为空", code="REASON_REQUIRED")
         requests = payload.get("operations")
         if not isinstance(requests, list) or not requests:
             raise RevisionError("操作组不能为空", code="OPERATIONS_REQUIRED")
@@ -862,6 +956,9 @@ class RevisionStore:
 
     def _validate_changed_state(self, state: dict, operations: list[dict]) -> list[str]:
         errors = []
+        for operation in operations:
+            if operation['target_table'] == 'TimelineEvents' and operation['action'] != 'delete':
+                errors.extend(validate_event(state['TimelineEvents'][token(operation['target_id'])], set(state['Entities'])))
         changed_timepoints = {
             token(operation["target_id"])
             for operation in operations
@@ -927,6 +1024,7 @@ class RevisionStore:
                 ("Relationships", "relationships"),
                 ("Citations", "citations"),
                 ("NormalizedTimes", "normalized_times"),
+                ("TimelineEvents", "timeline_events"),
             ):
                 base_rows = base_state[table]
                 final_rows = state[table]
@@ -938,6 +1036,13 @@ class RevisionStore:
                 row.update(normalized.get(token(row["id"]), {}))
             affected_entities = set()
             affected_years = set()
+            for operation in operations:
+                if operation['target_table'] != 'TimelineEvents': continue
+                for row in (operation.get('before'),operation.get('after')):
+                    if not row: continue
+                    affected_entities.update(row.get(key) for key in ('entity_id','source_entity_id','target_entity_id'))
+                    if row.get('time_type')=='exact' and row.get('event_time') is not None:
+                        affected_years.add(int(row['event_time']))
             for row in patch["timepoints"]["upsert"]:
                 affected_entities.add(row.get("entity_id"))
                 for key in ("year_start", "year_end"):
@@ -1040,24 +1145,23 @@ class RevisionStore:
             table = operation["target_table"]
             key_name = ROW_KEYS[table]
             target_id = operation["target_id"]
-            before = self._resolve_row(operation["before"], temp_ids)
+            recorded_before = self._resolve_row(operation["before"], temp_ids)
             if operation["action"] == "insert" and is_temp(target_id) and target_id not in temp_ids:
                 unresolved_after = dict(operation["after"] or {})
                 unresolved_after.pop(key_name, None)
                 after = self._resolve_row(unresolved_after, temp_ids)
             else:
                 after = self._resolve_row(operation["after"], temp_ids)
+            current = None
             if operation["action"] in {"update", "delete"}:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
                 current_row = connection.execute(
                     f'SELECT * FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 ).fetchone()
                 current = dict(current_row) if current_row else None
-                if current != before:
+                if current is None:
                     raise RevisionError(
-                        f"{table} {resolved_id} 已变化，提交被拒绝",
-                        code="STALE_BEFORE_VALUE",
-                        status=409,
+                        f"{table} {resolved_id} 不存在", code="ROW_NOT_FOUND", status=404
                     )
             if operation["action"] == "insert":
                 insert_row = dict(after or {})
@@ -1082,22 +1186,28 @@ class RevisionStore:
                 resolved_id = actual_id
             elif operation["action"] == "update":
                 resolved_id = self._resolve_temp(target_id, temp_ids)
-                columns = [column for column in self._columns(connection, table, "data") if column != key_name]
-                connection.execute(
-                    f'UPDATE data."{table}" SET '
-                    + ",".join(f'"{column}"=?' for column in columns)
-                    + f' WHERE "{key_name}"=?',
-                    [after.get(column) for column in columns] + [resolved_id],
-                )
+                after = self._resolve_row(self._rebase_update(current, operation), temp_ids)
+                columns = [
+                    column for column in self._columns(connection, table, "data")
+                    if column != key_name and current.get(column) != after.get(column)
+                ]
+                if columns:
+                    connection.execute(
+                        f'UPDATE data."{table}" SET '
+                        + ",".join(f'"{column}"=?' for column in columns)
+                        + f' WHERE "{key_name}"=?',
+                        [after.get(column) for column in columns] + [resolved_id],
+                    )
             else:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
                 connection.execute(
                     f'DELETE FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 )
+                after = None
             realized.append({
                 **operation,
                 "target_id": token(resolved_id),
-                "before": before,
+                "before": current if operation["action"] in {"update", "delete"} else recorded_before,
                 "after": after,
             })
         return realized
@@ -1118,9 +1228,13 @@ class RevisionStore:
                     SELECT 1 FROM data.Timepoints t WHERE t.id=c.target_id))
                OR (c.target_table='Relationships' AND NOT EXISTS(
                     SELECT 1 FROM data.Relationships r WHERE r.id=c.target_id))
-               OR c.target_table NOT IN ('Entities','Timepoints','Relationships')
+               OR c.target_table NOT IN ('Entities','Timepoints','Relationships','TimelineEvents')
             """
         ).fetchone()[0]
+        if self._table_exists(connection, 'TimelineEvents', 'data'):
+            orphan_citations += connection.execute("SELECT count(*) FROM data.Citations c WHERE c.target_table='TimelineEvents' AND NOT EXISTS (SELECT 1 FROM data.TimelineEvents e WHERE e.id=c.target_id)").fetchone()[0]
+        else:
+            orphan_citations += connection.execute("SELECT count(*) FROM data.Citations WHERE target_table='TimelineEvents'").fetchone()[0]
         if orphan_citations:
             raise RevisionError("引用孤儿检查失败", code="ORPHAN_CITATION_CHECK_FAILED")
         chain_error = connection.execute(
@@ -1173,7 +1287,9 @@ class RevisionStore:
             if mismatch or orphan:
                 raise RevisionError("标准化时间与时间点不一致", code="NORMALIZED_TIME_MISMATCH")
 
-    def commit(self, summary: str, *, reverts_hash: str | None = None, operations: list[dict] | None = None) -> dict:
+    def commit(self, summary: str, *, reverts_hash: str | None = None, operations: list[dict] | None = None, origin: str = "unknown") -> dict:
+        if origin not in {"manual", "system", "unknown"}:
+            raise RevisionError("无效的提交来源", code="INVALID_ORIGIN")
         summary = str(summary or "").strip()
         if not summary:
             raise RevisionError("提交说明不能为空", code="SUMMARY_REQUIRED")
@@ -1194,6 +1310,13 @@ class RevisionStore:
             try:
                 connection.execute("PRAGMA data.journal_mode = DELETE")
                 connection.execute("BEGIN IMMEDIATE")
+                locked_fingerprint = self._content_fingerprint(connection, "data")
+                if locked_fingerprint != expected_base:
+                    raise RevisionError(
+                        "正式数据库已变化，提交被拒绝",
+                        code="BASE_VERSION_CONFLICT",
+                        status=409,
+                    )
                 realized = self._apply_operations(connection, draft_operations)
                 self._database_checks(connection, realized)
                 parent = self._meta(connection, "head")
@@ -1225,6 +1348,7 @@ class RevisionStore:
                         len(realized), result_fingerprint,
                     ),
                 )
+                self._set_meta(connection, f"commit_origin:{commit_hash}", origin)
                 for order, operation in enumerate(realized, start=1):
                     connection.execute(
                         """
@@ -1300,7 +1424,20 @@ class RevisionStore:
                 """,
                 (max(1, min(int(limit), 200)),),
             )
-            return {"commits": [dict(row) for row in rows], "head": self._meta(connection, "head")}
+            commits = []
+            for row in rows:
+                item = dict(row)
+                if item["is_baseline"]:
+                    origin, label, source = "baseline", "初始基线", "系统初始化或字段迁移"
+                elif item["hash"] == "f369d743b0a8f2ac93d19533121210b93e225500c1f2c75b4c9509a9337757d7":
+                    # Verified historical repair registered by Codex on 2026-09-14.
+                    origin, label, source = "system", "系统修复", "Codex · 关系证据范围修复"
+                else:
+                    origin = self._meta(connection, f"commit_origin:{item['hash']}") or "unknown"
+                    label, source = {"manual": ("人工提交", "修订界面"), "system": ("系统修复", "维护程序"), "unknown": ("来源未记录", "历史记录未保存操作来源")}[origin]
+                item.update(origin=origin, origin_label=label, origin_source=source)
+                commits.append(item)
+            return {"commits": commits, "head": self._meta(connection, "head")}
 
     def delete_commit(self, commit_hash: str) -> dict:
         """Undo and permanently remove the current HEAD commit."""
@@ -1494,4 +1631,5 @@ class RevisionStore:
             summary or f"恢复至版本 {target_hash[:12]}",
             reverts_hash=target_hash,
             operations=operations,
+            origin="manual",
         )

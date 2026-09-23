@@ -60,3 +60,30 @@ export function relationshipSourceOriginal(data = {}, evidenceKeys = []) {
       : "该关系没有 BuildRecords 来源记录，无法展示完整词条原文。",
   };
 }
+
+// 端点 id 是实体 id，来源 id 是辞典 id，不能跨表按 id 去重。
+export function mergedRelationshipEntries(data, evidenceKeys, endpoints = []) {
+  const entries = [];
+  function add(entry, role) {
+    const title = String(entry.title || '').trim();
+    const page = entry.page == null ? '' : String(entry.page).trim();
+    const text = String(entry.originalText || entry.text || '').trim();
+    const existing = entries.find(row => title && row.title === title
+      && (!page || !row.page || row.page === page));
+    if (existing) {
+      if (!existing.roles.includes(role)) existing.roles.push(role);
+      if (!existing.text) existing.text = text;
+      if (!existing.page) existing.page = page;
+      existing.imagePages = [...new Set([...existing.imagePages,...(entry.imagePages || [])])];
+    } else entries.push({title,page,text,imagePages:entry.imagePages || [],roles:[role]});
+  }
+  for (const key of evidenceKeys || []) {
+    const id = relationIdFromKey(key);
+    if (id == null) continue;
+    for (const source of data.relationshipSources?.[id] || []) {
+      for (const entry of source.entries || []) add(entry,'关系来源');
+    }
+  }
+  for (const entry of endpoints) add(entry,'端点');
+  return entries;
+}

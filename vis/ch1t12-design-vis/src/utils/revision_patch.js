@@ -269,7 +269,7 @@ function applyRelationPatch(data, preview, points) {
 }
 
 function citationKey(row) {
-  return `${row.target_table === "Timepoints" ? "T" : "R"}${row.target_id}`;
+  return `${row.target_table === "TimelineEvents" ? "V" : row.target_table === "Timepoints" ? "T" : "R"}${row.target_id}`;
 }
 
 function applyCitationPatch(data, preview) {
@@ -299,9 +299,20 @@ export function applyRevisionPreview(data, preview) {
   const buckets = applyTimepointPatch(data, preview);
   const withTimepoints = { ...data, ...buckets };
   const points = timepointIndex(withTimepoints);
+  const relationPatch = preview.patch.relationships || { upsert: [], delete: [] };
+  const removedRelations = new Set((relationPatch.delete || []).map(idKey));
+  const rawRelations = new Map((data.timelineRelations || [])
+    .filter(row => !removedRelations.has(idKey(row.id))).map(row => [idKey(row.id), row]));
+  for (const row of relationPatch.upsert || []) rawRelations.set(idKey(row.id), { ...row });
+  const eventPatch = preview.patch.timeline_events;
+  const eventRows = new Map((data.timelineEvents || []).map(row=>[idKey(row.id),row]));
+  for(const id of eventPatch?.delete || [])eventRows.delete(idKey(id));
+  for(const row of eventPatch?.upsert || [])eventRows.set(idKey(row.id), normalizeTimelineEvent(row));
   return {
     ...withTimepoints,
+    ...(Array.isArray(data.timelineEvents) || eventPatch?.upsert?.length ? {timelineEvents:[...eventRows.values()]} : {}),
     ...applyRelationPatch(data, preview, points),
+    timelineRelations: [...rawRelations.values()],
     citations: applyCitationPatch(data, preview),
     revisionPreview: {
       differences: preview.differences || [],
@@ -309,4 +320,26 @@ export function applyRevisionPreview(data, preview) {
       affectedYears: preview.affected_years || [],
     },
   };
+}
+
+/** SQLite preview rows must have the same JSON field types as API event rows. */
+export function normalizeTimelineEvent(row) {
+ const result={...row};
+ for(const key of ['event_evidence_ids','source_record_ids']) {
+  let value=result[key];
+  if(typeof value==='string'){try{value=JSON.parse(value);}catch{value=[];}}
+  result[key]=Array.isArray(value)?value:[];
+ }
+ let overrides=result.field_overrides;
+ if(typeof overrides==='string'){try{overrides=JSON.parse(overrides);}catch{overrides={};}}
+ result.field_overrides=overrides && typeof overrides==='object' && !Array.isArray(overrides)?overrides:{};
+ return result;
+}
+
+/** Use the reviewed reasons verbatim when no separate commit description is entered. */
+export function revisionCommitSummary(summary, draft) {
+ const explicit=String(summary??'').trim();
+ if(explicit)return explicit;
+ return (draft?.groups || []).filter(group=>group.position<=draft.cursor)
+  .map(group=>String(group.reason || group.label || '').trim()).filter(Boolean).join('；');
 }

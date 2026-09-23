@@ -28,6 +28,10 @@ REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "vis/backend"))
 
+# dictionary_pages lives beside this file, so it must be imported after HERE is
+# added to sys.path. Importing it earlier broke `unittest discover -s vis/tests`
+# from the repository root, which loads this module via importlib by path.
+from dictionary_pages import entry_pages, page_image  # noqa: E402
 from normalize_times import (  # noqa: E402
     ERA_YEARS,
     REFERENCE_SOURCES,
@@ -41,10 +45,12 @@ from institution_categories import (  # noqa: E402
     resolve_source_catalogs,
     resolve_source_order,
 )
+from timeline_contract import decode_event
 from revision_store import RevisionError, RevisionStore  # noqa: E402
 from evidence_review import (  # noqa: E402
     EvidenceReviewError,
     EvidenceReviewService,
+    TimelineEvidenceReviewService,
 )
 ENTRIES_DB = REPO_ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
 EVIDENCE_REVIEWS_DB = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
@@ -58,7 +64,7 @@ DESIGN_TIMELINE_SVG = (
     REPO_ROOT
     / "vis/宋代职官体系可视化打包文件 /svg格式/宋代职官体系可视化界面字体转曲_画板 1 副本 4-01.svg"
 )
-DESIGN_FZQING_FONT = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /字体/FZQingKBYSJW-M.TTF"
+DESIGN_FZQING_FONT = HERE / "src/assets/FZQingKBYSJW-M.TTF"
 DESIGN_ADOBE_SONG_FONT = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /字体/AdobeSongStd-Light.otf"
 
 SUMMARY_LEN = 400
@@ -71,7 +77,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20260819-full-dictionary-sections-v1"
+PAYLOAD_SCHEMA_VERSION = "20260915-dictionary-pages-v2"
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -91,6 +97,16 @@ def get_evidence_review_service() -> EvidenceReviewService:
             cache_db_path=EVIDENCE_REVIEWS_DB,
         )
     return _evidence_review_service
+
+
+_timeline_evidence_review_service = None
+
+def get_timeline_evidence_review_service():
+    global _timeline_evidence_review_service
+    if _timeline_evidence_review_service is None:
+        _timeline_evidence_review_service = TimelineEvidenceReviewService(ENTRIES_DB,
+            dictionary_db_path=DICT_DB, dictionary_table=DICT_TABLE, cache_db_path=EVIDENCE_REVIEWS_DB)
+    return _timeline_evidence_review_service
 
 
 def allow_evidence_request(client_ip: str, cookie: str) -> bool:
@@ -133,6 +149,49 @@ def _connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def soft_deleted_relationship_ids(entries: sqlite3.Connection) -> set[int]:
+    """审查工具（visualization/）写在本库的关系软删除状态。
+
+    visualization/relationship_edits.py 在同一个结果库里追加 RelationshipDeletions
+    日志，最新一条 action 决定关系是否失效；表不存在时返回空集合，历史分编库照常读取。
+    """
+    if not entries.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='RelationshipDeletions'"
+    ).fetchone():
+        return set()
+    rows = entries.execute(
+        """
+        SELECT d.relationship_id
+        FROM RelationshipDeletions d
+        WHERE d.id = (
+          SELECT MAX(x.id) FROM RelationshipDeletions x
+          WHERE x.relationship_id = d.relationship_id
+        ) AND d.action = 'delete'
+        """
+    ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
+def _event_relationship_refs(event: dict) -> set[int]:
+    refs = event.get("source_record_ids") or []
+    if isinstance(refs, str):
+        try:
+            refs = json.loads(refs)
+        except (TypeError, ValueError):
+            return set()
+    if not isinstance(refs, list):
+        return set()
+    result = set()
+    for ref in refs:
+        if not isinstance(ref, dict) or ref.get("table") != "Relationships":
+            continue
+        try:
+            result.add(int(ref.get("id")))
+        except (TypeError, ValueError):
+            continue
+    return result
 
 
 def _dict_section(fields: dict, keys, *, limit: int | None = SECTION_LEN) -> str:
@@ -242,6 +301,7 @@ def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) ->
     section_limit = None if full_sections else SECTION_LEN
     return {
         "page": row["page"],
+        "imagePages": entry_pages(row["title"], row["page"]),
         "catalog": full_catalog.split("/")[-1],
         "summary": text[:SUMMARY_LEN],
         "text": text,
@@ -294,6 +354,9 @@ def build_payload(*, include_details: bool = True) -> dict:
     entries = _connect(ENTRIES_DB)
     dictionary = _connect(DICT_DB)
 
+    # 审查工具软删除的关系不再进入任何视图；它派生的事件已由删除操作置 active=0。
+    deleted_relationship_ids = soft_deleted_relationship_ids(entries)
+
     entities = [
         {"id": r["id"], "title": r["title"], "type": r["type"]}
         for r in entries.execute("SELECT id, title, type FROM Entities ORDER BY id")
@@ -338,7 +401,7 @@ def build_payload(*, include_details: bool = True) -> dict:
             """,
             (relation_type,),
         )
-        return list(rows)
+        return [r for r in rows if r["rid"] not in deleted_relationship_ids]
 
     def periods_for(row):
         periods = []
@@ -458,6 +521,10 @@ def build_payload(*, include_details: bool = True) -> dict:
     change_relations = _build_change_relations(
         entries, normalized_by_id, include_quotation=include_details
     )
+    if deleted_relationship_ids:
+        change_relations = [
+            item for item in change_relations if item.get("id") not in deleted_relationship_ids
+        ]
 
     citations = {}
     if include_details:
@@ -465,7 +532,7 @@ def build_payload(*, include_details: bool = True) -> dict:
             "SELECT id, target_table, target_id, citation, quotation, note, conflict_flag"
             " FROM Citations ORDER BY target_table, target_id, id"
         ):
-            key = ("T" if r["target_table"] == "Timepoints" else "R") + str(r["target_id"])
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(r["target_table"],"E")) + str(r["target_id"])
             citations.setdefault(key, []).append(
                 {
                     "id": r["id"],
@@ -478,6 +545,7 @@ def build_payload(*, include_details: bool = True) -> dict:
 
     # 辞典匹配：按 title 精确匹配当前辞典表，抽取摘要与 fields 中的职源/职掌
     dict_rows = {}
+    dictionary_definitions = {}
     catalogs_by_title = {}
     catalogs_by_page = {}
     catalogs_by_reference = {}
@@ -487,6 +555,9 @@ def build_payload(*, include_details: bool = True) -> dict:
     query = f'SELECT id, title, catalog, page, text, fields FROM "{DICT_TABLE}"'
     for r in dictionary.execute(query):
         title = r["title"]
+        dictionary_definitions.setdefault(title, {
+            "page": r["page"], "summary": (r["text"] or "").strip()[:120],
+        })
         page = str(r["page"] or "").strip()
         source_order = int(r["id"])
         full_catalog = r["catalog"] or ""
@@ -671,6 +742,23 @@ def build_payload(*, include_details: bool = True) -> dict:
             else:
                 central_group_unresolved_ids.append(entity["id"])
 
+    # 四泳道粗分类读取逐条关系，保留自关系和原始 ID；不从聚合边重建事实。
+    timeline_relations = [
+        dict(row)
+        for row in entries.execute(
+            "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
+            " FROM Relationships ORDER BY id"
+        )
+        if row["id"] not in deleted_relationship_ids
+    ]
+    timeline_events = [decode_event(row) for row in entries.execute("SELECT * FROM TimelineEvents WHERE active=1 ORDER BY id")] if entries.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone() else None
+    if timeline_events is not None and deleted_relationship_ids:
+        # 兜底：即使有人重跑迁移把事件 active 重新置 1，也不让它回到视图。
+        timeline_events = [
+            event
+            for event in timeline_events
+            if not (_event_relationship_refs(event) & deleted_relationship_ids)
+        ]
     entries.close()
     dictionary.close()
 
@@ -680,6 +768,8 @@ def build_payload(*, include_details: bool = True) -> dict:
     return {
         "entities": entities,
         "timepoints": timepoints,
+        "timelineRelations": timeline_relations,
+        **({"timelineEvents": timeline_events} if timeline_events is not None else {}),
         "hierarchyEdges": hierarchy_edges,
         "staffEdges": staff_edges,
         "evolutionEdges": evolution_edges,
@@ -688,6 +778,7 @@ def build_payload(*, include_details: bool = True) -> dict:
         "collectiveInstanceEdges": collective_instance_edges,
         "citations": citations,
         "dictionary": dictionary_payload,
+        "dictionaryDefinitions": {t: v for t, v in dictionary_definitions.items() if t in entity_titles},
         "meta": {
             "entities": len(entities),
             "hierarchyEdges": len(hierarchy_edges),
@@ -737,10 +828,34 @@ def build_payload(*, include_details: bool = True) -> dict:
     }
 
 
+def build_dictionary_entry(title: str) -> dict:
+    """按词条标题返回辞典原文，供时间点显示其引文出处的词条（如三司时间点引用“布库”条）。"""
+    wanted = (title or "").strip()
+    if not wanted:
+        raise ValueError("缺少词条标题")
+    if not DICT_TABLE.replace("_", "a").isalnum() or DICT_TABLE[0].isdigit():
+        raise ValueError("辞典表配置不合法")
+    dictionary = _connect(DICT_DB)
+    try:
+        row = dictionary.execute(
+            f'SELECT title, catalog, page, text, fields FROM "{DICT_TABLE}" '
+            "WHERE trim(title) = ? ORDER BY rowid LIMIT 1",
+            (wanted,),
+        ).fetchone()
+    finally:
+        dictionary.close()
+    if row is None:
+        raise ValueError(f"辞典中没有词条: {wanted}")
+    payload = _dictionary_row_payload(row, full_sections=True)
+    payload["title"] = row["title"]
+    return payload
+
+
 def build_entity_details(entity_id: int) -> dict:
     entries = _connect(ENTRIES_DB)
     dictionary = _connect(DICT_DB)
     try:
+        deleted_relationship_ids = soft_deleted_relationship_ids(entries)
         entity = entries.execute(
             "SELECT id, title FROM Entities WHERE id = ?", (entity_id,)
         ).fetchone()
@@ -763,13 +878,23 @@ def build_entity_details(entity_id: int) -> dict:
             """,
             (entity_id, entity_id),
         ))
+        if deleted_relationship_ids:
+            relation_rows = [
+                row for row in relation_rows if row["id"] not in deleted_relationship_ids
+            ]
         relation_ids = [row["id"] for row in relation_rows]
 
         citations = {}
         targets = [("Timepoints", target_id) for target_id in timepoint_ids]
         targets.extend(("Relationships", target_id) for target_id in relation_ids)
-        for target_table, target_id in targets:
-            key = ("T" if target_table == "Timepoints" else "R") + str(target_id)
+        if entries.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone():
+            event_rows = entries.execute("SELECT id,event_evidence_ids FROM TimelineEvents WHERE entity_id=? OR source_entity_id=? OR target_entity_id=?", (entity_id,entity_id,entity_id)).fetchall()
+            targets.extend(('TimelineEvents',r['id']) for r in event_rows)
+            evidence_ids = {i for r in event_rows for i in json.loads(r['event_evidence_ids'])}
+            if evidence_ids:
+                targets.extend((r['target_table'],r['target_id']) for r in entries.execute('SELECT DISTINCT target_table,target_id FROM Citations WHERE id IN ('+','.join('?' for _ in evidence_ids)+')',list(evidence_ids)))
+        for target_table, target_id in set(targets):
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(target_table,"E")) + str(target_id)
             rows = entries.execute(
                 """
                 SELECT id, citation, quotation, note, conflict_flag
@@ -929,6 +1054,8 @@ def build_relation_details(relation_id: int) -> dict:
         ).fetchone()
         if exists is None:
             raise ValueError(f"关系不存在: {relation_id}")
+        if relation_id in soft_deleted_relationship_ids(entries):
+            raise ValueError(f"关系已在审查工具中删除: {relation_id}")
         return {
             "relationId": relation_id,
             "relationshipSources": {
@@ -1496,7 +1623,17 @@ def get_relation_details_payload(relation_id: int) -> bytes:
 
 
 def get_version() -> bytes:
-    return json.dumps({"version": _database_fingerprint()}, ensure_ascii=False).encode("utf-8")
+    details = {"version": _database_fingerprint()}
+    # 便于确认审查工具的关系软删除是否写进了本服务正在读取的这个库。
+    try:
+        entries = _connect(ENTRIES_DB)
+        try:
+            details["softDeletedRelationships"] = len(soft_deleted_relationship_ids(entries))
+        finally:
+            entries.close()
+    except (sqlite3.Error, SystemExit):
+        details["softDeletedRelationships"] = None
+    return json.dumps(details, ensure_ascii=False).encode("utf-8")
 
 
 def get_revision_store() -> RevisionStore:
@@ -1589,6 +1726,18 @@ class Handler(BaseHTTPRequestHandler):
         request_url = urlparse(self.path)
         path = request_url.path
         query = parse_qs(request_url.query)
+        scan_match = re.fullmatch(r"/api/dictionary-page/(\d+)\.png", path)
+        if scan_match:
+            try:
+                body = page_image(int(scan_match[1]), REPO_ROOT)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (FileNotFoundError, OSError, RuntimeError) as exc:
+                self._send_json(404, {"error": str(exc)})
+            return
         if path == "/api/revisions/state":
             self._revision_call(lambda: get_revision_store().state())
             return
@@ -1663,6 +1812,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
             return
+        if path == "/api/dictionary/entry":
+            try:
+                self._send_json(200, build_dictionary_entry(query.get("title", [""])[0]))
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+            return
         if path == "/data/song-bureaucracy-core.json":
             try:
                 requested_version = query.get("v", [""])[0]
@@ -1729,8 +1884,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send(200, b'{"ok":true}', "application/json")
             return
-        if path == "/api/evidence-review":
-            timepoint_text = query.get("timepoint_id", [""])[0]
+        if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
+            timeline_review = path == "/api/timeline-evidence-review"
+            target_field = "timeline_event_id" if timeline_review else "timepoint_id"
+            review_service = get_timeline_evidence_review_service if timeline_review else get_evidence_review_service
+            timepoint_text = query.get(target_field, [""])[0]
             citation_text = query.get("citation_row_id", [""])[0]
             if not re.fullmatch(r"[1-9]\d*", timepoint_text) or not re.fullmatch(r"[1-9]\d*", citation_text):
                 self._send_json(400, {
@@ -1739,9 +1897,17 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
+            overrides = None
+            if timeline_review and query.get("fields", [""])[0]:
+                try:
+                    parsed_fields = json.loads(query.get("fields", [""])[0])
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    parsed_fields = None
+                if isinstance(parsed_fields, dict):
+                    overrides = parsed_fields
             try:
-                cached = get_evidence_review_service().cached_review(
-                    int(timepoint_text), int(citation_text)
+                cached = review_service().cached_review(
+                    int(timepoint_text), int(citation_text), overrides
                 )
             except EvidenceReviewError as exc:
                 self._send_json(exc.status, exc.payload())
@@ -1762,6 +1928,17 @@ class Handler(BaseHTTPRequestHandler):
         safe = Path(*[p for p in path.split("/") if p not in ("", "..")])
         target = (DIST_DIR / safe).resolve()
         if not str(target).startswith(str(DIST_DIR.resolve())) or not target.is_file():
+            # 缺失的构建资源必须直接 404：不能回退成 index.html。否则浏览器会把
+            # HTML 当作脚本执行（还按 assets 规则缓存一年），页面会一直白屏，
+            # 而且刷新也救不回来。
+            if path.startswith("/assets/"):
+                self._send(
+                    404,
+                    "构建资源不存在，请刷新页面；若仍失败请重新构建 dist/".encode(),
+                    "text/plain; charset=utf-8",
+                    cache_control="no-store",
+                )
+                return
             # SPA 回退
             target = DIST_DIR / "index.html"
             if not target.is_file():
@@ -1771,13 +1948,19 @@ class Handler(BaseHTTPRequestHandler):
         cache_control = "no-cache"
         if path.startswith("/assets/"):
             cache_control = "public, max-age=31536000, immutable"
+        elif target.name == "index.html":
+            # 入口 HTML 每次回源：否则刷新可能拿到引用旧资源的旧入口。
+            cache_control = "no-store"
         elif target.name == "favicon.svg":
             cache_control = "public, max-age=86400"
         self._send(200, target.read_bytes(), ctype, cache_control=cache_control)
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path == "/api/evidence-review":
+        if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
+            timeline_review = path == "/api/timeline-evidence-review"
+            target_field = "timeline_event_id" if timeline_review else "timepoint_id"
+            review_service = get_timeline_evidence_review_service if timeline_review else get_evidence_review_service
             fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
             origin = self.headers.get("Origin", "")
             host = self.headers.get("Host", "")
@@ -1807,8 +1990,8 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = 0
-            if length <= 0 or length > 1024:
-                self._send_json(413 if length > 1024 else 400, {
+            if length <= 0 or length > 8192:
+                self._send_json(413 if length > 8192 else 400, {
                     "error": "引文核验请求体不合法",
                     "code": "invalid_request",
                     "retryable": False,
@@ -1823,14 +2006,27 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
-            if not isinstance(payload, dict) or set(payload) != {"timepoint_id", "citation_row_id"}:
+            required_keys = {target_field, "citation_row_id"}
+            allowed_keys = required_keys | ({"fields"} if timeline_review else set())
+            if (not isinstance(payload, dict) or not required_keys.issubset(payload)
+                    or not set(payload).issubset(allowed_keys)):
                 self._send_json(400, {
                     "error": "引文核验请求字段不合法",
                     "code": "invalid_request",
                     "retryable": False,
                 })
                 return
-            timepoint_id = payload.get("timepoint_id")
+            # fields 是界面上的当前值（可能含未提交修订）：只允许覆盖被核验字段，
+            # 引文、词条原文与对象名称仍由服务端从库里读。
+            overrides = payload.get("fields") if timeline_review else None
+            if overrides is not None and not isinstance(overrides, dict):
+                self._send_json(400, {
+                    "error": "字段当前值格式不合法",
+                    "code": "invalid_request",
+                    "retryable": False,
+                })
+                return
+            timepoint_id = payload.get(target_field)
             citation_row_id = payload.get("citation_row_id")
             if (
                 isinstance(timepoint_id, bool) or not isinstance(timepoint_id, int)
@@ -1843,8 +2039,8 @@ class Handler(BaseHTTPRequestHandler):
                     "retryable": False,
                 })
                 return
-            self._evidence_call(lambda: get_evidence_review_service().review(
-                timepoint_id, citation_row_id
+            self._evidence_call(lambda: review_service().review(
+                timepoint_id, citation_row_id, overrides
             ))
             return
         payload_cache = None
@@ -1860,7 +2056,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/revisions/draft/undo": lambda: get_revision_store().undo(),
             "/api/revisions/draft/redo": lambda: get_revision_store().redo(),
             "/api/revisions/draft/discard": lambda: get_revision_store().discard(),
-            "/api/revisions/commit": lambda: get_revision_store().commit(body().get("summary", "")),
+            "/api/revisions/commit": lambda: get_revision_store().commit(body().get("summary", ""), origin="manual"),
             "/api/revisions/restore-preview": lambda: get_revision_store().restore_preview(
                 body().get("target_hash", "")
             ),
