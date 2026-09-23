@@ -1,4 +1,4 @@
-import { makeTimelineModel, SONG_START, SONG_END } from './timeline.js';
+import { makeTimelineModel, staffQuotaWithoutDate, SONG_START, SONG_END } from './timeline.js';
 import { formatChineseRegnalYear, formatTimelineEmperor, formatTimelineHeader } from '../ch1t12-design-vis/src/utils/timeline_data.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,6 +20,7 @@ function replace(parent, ...children) { parent.replaceChildren(...children.filte
 function button(text, className, action) { const item = element('button', className, text); item.type = 'button'; item.addEventListener('click', action); return item; }
 function entity(id) { return index.entities.get(Number(id)); }
 function title(id) { return entity(id)?.title || `实体 #${id}`; }
+function contextTitle(id) { return entity(id)?.title || state.data?.snapshot_context?.entities?.find(item => item.id === Number(id))?.title || `实体 #${id}`; }
 function nameSort(a, b) { return title(a).localeCompare(title(b), 'zh-CN'); }
 function recordKey(table, id) { return `${table}:${id}`; }
 function dateLabel(date) { return date?.raw || '时间未定'; }
@@ -403,7 +404,7 @@ function yearAxis(id) {
 }
 
 function relationYears(records) {
-  return [...new Set(records.map(row => knownYear(row.date)).filter(year => year != null))].sort((a, b) => a - b);
+  return [...new Set(records.filter(row => !staffQuotaWithoutDate(row)).map(row => knownYear(row.date)).filter(year => year != null))].sort((a, b) => a - b);
 }
 
 function yearChart(id, kind, label, records) {
@@ -423,8 +424,9 @@ function yearChart(id, kind, label, records) {
   const activeCount = activeKeys.length;
   section.dataset.activeKeys = activeKeys.join(',');
   add(section, add(element('div', 'year-chart-heading'), element('h4', '', label),
-    add(element('span', 'year-chart-stats'), element('span', '', `${activeCount} 个当年关联 · ${grouped.size} 个历史相关`),
+    add(element('span', 'year-chart-stats'), element('span', '', `${activeCount} 个当年推定关联 · ${grouped.size} 个历史相关`),
       element('b', 'review-progress', `${activeKeys.filter(key => state.reviewed.has(key)).length}/${activeCount} 已看`))));
+  section.append(element('p', 'year-chart-caution', '斜纹表示按时间点、存废和最新关系逐年推演的状态，并非词条直接记载的起讫。竖线只标数据库关系两端的同年时间点。'));
   if (!rows.length) return add(section, element('p', 'empty-note', '该年度没有可显示的关系；可关闭“仅看当年关联”查看其他年份的记录。'));
   const span = state.axisEnd - SONG_START + 1;
   const list = element('div', 'year-chart-list');
@@ -433,7 +435,7 @@ function yearChart(id, kind, label, records) {
     const name = button(title(targetId), 'year-row-name', () => selectEntity(targetId));
     name.title = `查看${title(targetId)}的下属和官职`;
     const track = element('div', 'year-row-track');
-    track.title = '点击色带附近选择年份；色带按年度快照计算，具体依据见右侧';
+    track.title = '斜纹是按字段推演的年度状态，不是原文给出的存续起讫；点击选择年份，点“依据”核对计算过程';
     track.addEventListener('click', event => {
       const rect = track.getBoundingClientRect();
       if (rect.width) changeYear(SONG_START + Math.floor((event.clientX - rect.left) / rect.width * span));
@@ -442,22 +444,23 @@ function yearChart(id, kind, label, records) {
       const band = element('span', 'year-band');
       band.style.left = `${((segment.start - SONG_START) / span) * 100}%`;
       band.style.width = `${((segment.end - segment.start + 1) / span) * 100}%`;
-      band.title = `${segment.start}—${segment.end} 年：按当前结构化字段计算的年度关联`;
+      band.title = `${segment.start}—${segment.end} 年：按结构化字段推演，非原文直接记载的存续时间段`;
       track.append(band);
     }
     for (const year of relationYears(group)) {
       if (year < SONG_START || year > state.axisEnd) continue;
       const dot = element('span', 'year-evidence-dot');
       dot.style.left = `${((year - SONG_START + .5) / span) * 100}%`;
-      dot.title = `${year} 年有原始关系记录`;
+      dot.title = `${year} 年：关系两端时间点同年；原文是否记载该关系始于此年仍需核对`;
       track.append(dot);
     }
     const cursor = element('span', 'year-row-cursor');
     cursor.style.left = `${((state.year - SONG_START + .5) / span) * 100}%`;
     track.append(cursor);
     const status = element('span', `year-row-status ${active ? 'active' : ''}`,
-      active ? (kind === 'hierarchy' ? '当年下属' : '当年在编')
-        : timeline.snapshot(state.year).entityIds.has(targetId) ? '另属或未定' : '未确认存续');
+      active ? (kind === 'hierarchy' ? '推定下属' : '推定在编')
+        : group.every(staffQuotaWithoutDate) ? '原文未定年'
+          : timeline.ownSnapshot(state.year).entityIds.has(targetId) ? '另属或未定' : '未确认存续');
     const proof = button('依据', 'year-row-proof', () => selectRecord('Relationships', group[0], group));
     proof.title = `查看 ${group.length} 条关系记录与词条引文`;
     add(line, name, track, status, active ? reviewCheck(`R${active.id}`) : element('span', 'review-spacer'), proof);
@@ -506,9 +509,12 @@ function renderYearOverview(id) {
     button(state.onlyCurrent ? '显示全部历史关联' : '仅看当年关联', 'chip', () => {
       state.onlyCurrent = !state.onlyCurrent; renderExploration();
     }));
-  const snapshot = timeline.snapshot(state.year);
-  const ownState = element('p', `year-entity-state ${snapshot.entityIds.has(id) ? 'present' : 'absent'}`,
-    snapshot.entityIds.has(id) ? '该实体在年度快照中见存' : '该实体在年度快照中未确认存续');
+  const ownSnapshot = timeline.ownSnapshot(state.year);
+  const staffRecords = index.staffOf.get(id) || [];
+  const uncertainOwnYear = entity(id).type === '官职' && staffRecords.length > 0 && staffRecords.every(staffQuotaWithoutDate);
+  const ownState = element('p', `year-entity-state ${ownSnapshot.entityIds.has(id) && !uncertainOwnYear ? 'present' : 'absent'}`,
+    uncertainOwnYear ? '原文未给该编制的起年；实体时间点的年份是挂载值，年度状态待核'
+      : ownSnapshot.entityIds.has(id) ? '按本实体时间点推演：该年见存' : '本实体时间点未能确认该年存续');
   add(panel, header, renderEraReference(), yearAxis(id), actions, ownState);
   if (entity(id).type === '机构') {
     add(panel,
@@ -518,7 +524,7 @@ function renderYearOverview(id) {
     add(panel, element('p', 'guide', '官职的年度存续状态见上方；所属机构及关系依据可在下方原始记录中核对。'));
   }
   add(panel, yearEventSection(id), element('p', 'year-method',
-    '色带由实体存废状态与当年最新关系记录共同计算；小点表示精确到年的原始关系记载。空白不等于历史上绝对不存在。'));
+    '斜纹色带是年度快照推演，小竖线是数据库关系端点同年的位置；两者都不能单独证明原文记载了完整起讫。空白不等于历史上绝对不存在。'));
   return panel;
 }
 
@@ -706,10 +712,52 @@ function dictionaryComparison(entry, label, quotes) {
   return section;
 }
 
+function formatSegments(segments) {
+  if (!segments.length) return '没有可定位的年度推演段';
+  return segments.map(({ start, end }) => start === end ? `${start} 年` : `${start}—${end} 年`).join('、');
+}
+
+function relationTimeAudit(records) {
+  const first = records[0];
+  const kind = first.relation_type === '上下级机构' ? 'hierarchy' : 'staffing';
+  const sourceId = first.source_entity_id;
+  const targetId = first.target_entity_id;
+  const relationSegments = timeline.segments(kind, sourceId, targetId, SONG_START, state.axisEnd);
+  const entitySegments = timeline.presenceSegments(targetId, SONG_START, state.axisEnd);
+  const undatedQuota = kind === 'staffing' && records.every(staffQuotaWithoutDate);
+  const card = element('section', 'time-audit');
+  add(card, element('h4', '', '这条时间段怎样算出'),
+    element('p', '', undatedQuota
+      ? `${title(targetId)}的时间点虽然挂有年份，但编制原文未给起年，本页不据此确定其年度在编状态。`
+      : `${title(targetId)}自身时间点的存续推演：${formatSegments(entitySegments)}。`),
+    element('p', '', `${title(sourceId)} → ${title(targetId)}的年度关系推演：${formatSegments(relationSegments)}。`));
+  for (const record of records) {
+    card.append(element('p', 'time-audit-record', `R${record.id} 的端点纪年：${dateLabel(record.source_date)} → ${dateLabel(record.target_date)}。`));
+    if (staffQuotaWithoutDate(record)) card.append(element('p', 'time-audit-gap',
+      `R${record.id} 原文中“${record.staff_type}${record.staff_quota}人”的编制句没有纪年；端点年份不能当成该编制的设置年份，因此本页不为它绘制年度编制段。`));
+  }
+  for (let i = 0; i < relationSegments.length - 1; i++) {
+    const gapStart = relationSegments[i].end + 1;
+    const gapEnd = relationSegments[i + 1].start - 1;
+    const snapshot = timeline.snapshot(gapStart);
+    const reason = !snapshot.entityIds.has(sourceId) ? `${title(sourceId)}在该段未被年度快照判为存续`
+      : !snapshot.entityIds.has(targetId) ? `${title(targetId)}在该段未被年度快照判为存续`
+        : '该段最新关系并非这一对实体';
+    card.append(element('p', 'time-audit-gap', `中断 ${gapStart}—${gapEnd} 年：${reason}；不表示${title(targetId)}在史实中停办。`));
+  }
+  const competing = [...(state.data.hierarchy || []), ...(state.data.snapshot_context?.hierarchy || []),
+    ...(state.data.staffing || []), ...(state.data.snapshot_context?.staffing || [])]
+    .filter(row => row.target_entity_id === targetId && row.source_entity_id !== sourceId && row.relation_type === first.relation_type);
+  if (competing.length) card.append(element('p', '', `其他记录中的所属：${[...new Set(competing.map(row => `${contextTitle(row.source_entity_id)}（R${row.id}，${row.target_time || '时间未载'}）`))].join('、')}。`));
+  card.append(element('p', 'time-audit-warning', '这里的长条不是史料直接写出的存续区间：程序把关系端点时间当作候选生效年，延续到下一次结构变化，并受两端实体存废影响。端点时间是否真正属于关系句，需要对照下方原文。'));
+  return card;
+}
+
 function relationComparison(records) {
   const section = element('section', 'comparison');
   add(section, element('h3', '', '关系词条对照'), element('p', 'evidence-lead',
     '先看下属机构词条，再核对引文出处。高亮只表示文字匹配，不自动证明关系判断正确。'));
+  section.append(relationTimeAudit(records));
   const quotes = relationQuotes(records);
   const isStaffing = records.some(record => record.relation_type === '编制隶属');
   const targets = new Set(records.map(record => record.target_entity_id));
