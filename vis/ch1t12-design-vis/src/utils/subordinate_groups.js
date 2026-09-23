@@ -1,16 +1,17 @@
 export const THREE_DEPARTMENTS_GROUP_NAMES = [
-  "三部与本司",
+  "三部",
   "勾院与帐籍审核",
   "库藏与粮料",
   "营造与场务",
   "财税贸易与专务",
+  "出巡临时机构",
 ];
 
 const THREE_DEPARTMENTS_GROUP_BY_TITLE = new Map([
   ...[
     // 三司使厅是三司使治所，不作为下级机构展示（见 governance_seats.js），不列入分组。
-    "盐铁", "度支", "户部", "留守司三司", "行在三司", "随驾三司",
-  ].map((title) => [title, "三部与本司"]),
+    "盐铁", "度支", "户部",
+  ].map((title) => [title, "三部"]),
   ...[
     "三司二十四案", "三司催驱司", "三司勾凿司", "三司勾院", "三司发放司",
     "三司受事司", "三司度支勾院", "三司开拆司", "三司户部勾院",
@@ -31,6 +32,10 @@ const THREE_DEPARTMENTS_GROUP_BY_TITLE = new Map([
   ...[
     "三司推勘院", "三司衙司", "在京斗秤务", "课利司", "都商税院", "都提举市易司",
   ].map((title) => [title, "财税贸易与专务"]),
+  // 皇帝出巡、亲征时临时设置的三司分司，性质不同于常设三部，单独成组。
+  ...[
+    "行在三司", "随驾三司", "留守司三司",
+  ].map((title) => [title, "出巡临时机构"]),
 ]);
 
 export function subordinateGroupId(parentId, group) {

@@ -8,7 +8,10 @@ import {
 } from "./subordinate_groups.js";
 
 test("三司下属按职能进入稳定分类", () => {
-  assert.equal(subordinateGroupFor("三司", "盐铁"), "三部与本司");
+  assert.equal(subordinateGroupFor("三司", "盐铁"), "三部");
+  assert.equal(subordinateGroupFor("三司", "行在三司"), "出巡临时机构");
+  assert.equal(subordinateGroupFor("三司", "随驾三司"), "出巡临时机构");
+  assert.equal(subordinateGroupFor("三司", "留守司三司"), "出巡临时机构");
   assert.equal(subordinateGroupFor("三司", "三司都磨勘司"), "勾院与帐籍审核");
   assert.equal(subordinateGroupFor("三司", "布库"), "库藏与粮料");
   assert.equal(subordinateGroupFor("三司", "西染院"), "营造与场务");
@@ -34,7 +37,7 @@ test("三司虚拟分类默认收起且只展开指定分类", () => {
   assert.deepEqual(
     groups.map(({ title, childCount, hiddenCount }) => ({ title, childCount, hiddenCount })),
     [
-      { title: "三部与本司", childCount: 1, hiddenCount: 1 },
+      { title: "三部", childCount: 1, hiddenCount: 1 },
       { title: "勾院与帐籍审核", childCount: 1, hiddenCount: 1 },
       { title: "库藏与粮料", childCount: 1, hiddenCount: 0 },
     ]
