@@ -8,7 +8,8 @@ export const THREE_DEPARTMENTS_GROUP_NAMES = [
 
 const THREE_DEPARTMENTS_GROUP_BY_TITLE = new Map([
   ...[
-    "三司使厅", "盐铁", "度支", "户部", "留守司三司", "行在三司", "随驾三司",
+    // 三司使厅是三司使治所，不作为下级机构展示（见 governance_seats.js），不列入分组。
+    "盐铁", "度支", "户部", "留守司三司", "行在三司", "随驾三司",
   ].map((title) => [title, "三部与本司"]),
   ...[
     "三司二十四案", "三司催驱司", "三司勾凿司", "三司勾院", "三司发放司",
