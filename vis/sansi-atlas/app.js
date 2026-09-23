@@ -1,0 +1,306 @@
+const $ = (id) => document.getElementById(id);
+const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', evidenceTab: 'records', selectedRecord: null, showAll: false };
+let index = null;
+
+function element(tag, className = '', text = '') {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  if (text !== '') item.textContent = String(text);
+  return item;
+}
+function add(parent, ...children) { children.filter(Boolean).forEach(child => parent.append(child)); return parent; }
+function replace(parent, ...children) { parent.replaceChildren(...children.filter(Boolean)); }
+function button(text, className, action) { const item = element('button', className, text); item.type = 'button'; item.addEventListener('click', action); return item; }
+function entity(id) { return index.entities.get(Number(id)); }
+function title(id) { return entity(id)?.title || `实体 #${id}`; }
+function nameSort(a, b) { return title(a).localeCompare(title(b), 'zh-CN'); }
+function recordKey(table, id) { return `${table}:${id}`; }
+function dateLabel(date) { return date?.raw || '时间未定'; }
+function knownYear(date) { return date?.type === 'exact' && date.start != null && date.start === date.end ? date.start : null; }
+function inPeriod(date) {
+  if (state.period === 'all') return true;
+  const year = knownYear(date);
+  if (state.period === 'unknown') return year == null;
+  if (year == null) return false;
+  return { early: year < 1000, middle: year >= 1000 && year < 1060, reform: year >= 1060 && year < 1128, south: year >= 1128 }[state.period];
+}
+function citationsFor(table, id) { return index.citations.get(recordKey(table, id)) || []; }
+function recordsFor(id) {
+  return [
+    ...(index.points.get(id) || []).map(item => ({ table: 'Timepoints', item })),
+    ...(index.hierarchyByEntity.get(id) || []).map(item => ({ table: 'Relationships', item })),
+    ...(index.staffByEntity.get(id) || []).map(item => ({ table: 'Relationships', item })),
+  ];
+}
+
+function makeIndex(data) {
+  const result = { entities: new Map(data.entities.map(item => [item.id, item])), points: new Map(), citations: new Map(), hierarchyByEntity: new Map(), staffByEntity: new Map(), children: new Map(), parents: new Map(), staffOf: new Map(), postsOf: new Map() };
+  const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
+  for (const point of data.timepoints) push(result.points, point.entity_id, point);
+  for (const citation of data.citations) push(result.citations, recordKey(citation.target_table, citation.target_id), citation);
+  for (const relation of data.hierarchy) {
+    push(result.hierarchyByEntity, relation.source_entity_id, relation);
+    push(result.hierarchyByEntity, relation.target_entity_id, relation);
+    push(result.children, relation.source_entity_id, relation);
+    push(result.parents, relation.target_entity_id, relation);
+  }
+  for (const relation of data.staffing) {
+    push(result.staffByEntity, relation.source_entity_id, relation);
+    push(result.staffByEntity, relation.target_entity_id, relation);
+    push(result.postsOf, relation.source_entity_id, relation);
+    push(result.staffOf, relation.target_entity_id, relation);
+  }
+  return result;
+}
+
+function selectEntity(id) {
+  if (!entity(id)) return;
+  state.selectedId = Number(id);
+  state.selectedRecord = null;
+  state.showAll = false;
+  state.kind = entity(id).type === '机构' ? 'institution' : 'staff';
+  const url = new URL(location.href);
+  url.searchParams.set('entity', String(id));
+  history.replaceState(null, '', url);
+  render();
+}
+function selectRecord(table, item, group = null) {
+  state.selectedRecord = { table, item, group };
+  state.evidenceTab = 'records';
+  renderEvidence();
+  renderTabs();
+}
+function groupRelations(rows, key) {
+  const groups = new Map();
+  for (const row of rows.filter(item => inPeriod(item.date))) {
+    const id = row[key];
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(row);
+  }
+  return [...groups.entries()].sort((a, b) => nameSort(a[0], b[0]));
+}
+function pathTo(id) {
+  let current = id;
+  if (entity(id)?.type === '官职') current = (index.staffOf.get(id) || [])[0]?.source_entity_id;
+  if (current == null) return [id];
+  const path = [current], seen = new Set(path);
+  while (current !== state.data.focus_id) {
+    const parent = [...(index.parents.get(current) || [])]
+      .filter(row => (entity(row.source_entity_id)?.depth ?? 99) < (entity(current)?.depth ?? 99))
+      .sort((a, b) => (entity(a.source_entity_id)?.depth ?? 99) - (entity(b.source_entity_id)?.depth ?? 99))[0]?.source_entity_id;
+    if (parent == null || seen.has(parent)) break;
+    path.unshift(parent); seen.add(parent); current = parent;
+  }
+  if (id !== path.at(-1)) path.push(id);
+  return path;
+}
+
+function renderSummary() {
+  const s = state.data.summary;
+  $('summary-title').textContent = `从三司出发，逐条查看 ${s.hierarchy_records} 条机构关系与 ${s.staffing_records} 条编制关系`;
+  const stats = [['直接下属', s.direct_institutions], ['下属机构', s.descendant_institutions], ['相关职官', s.staff_entities]];
+  replace($('summary-stats'), ...stats.map(([label, value]) => add(element('span'), element('b', '', value), element('em', '', label))));
+}
+function renderTabs() {
+  for (const [id, active] of [['tab-institutions', state.kind === 'institution'], ['tab-staff', state.kind === 'staff'], ['tab-records', state.evidenceTab === 'records'], ['tab-original', state.evidenceTab === 'original']]) {
+    $(id).classList.toggle('active', active);
+    $(id).setAttribute('aria-selected', String(active));
+  }
+}
+function renderDirectory() {
+  const options = $('directory-options');
+  const list = $('directory-list');
+  const items = state.data.entities.filter(item => state.kind === 'institution' ? item.type === '机构' : item.type === '官职');
+  const filters = state.kind === 'institution'
+    ? [['all', '全部层级'], ['1', '直接下属'], ['2', '第二层'], ['3', '第三层']]
+    : [['all', '全部'], ['官', '官'], ['吏', '吏'], ['other', '其他或未标']];
+  replace(options, ...filters.map(([value, label]) => button(label, `chip ${(state.kind === 'institution' ? state.depth : state.staffKind) === value ? 'active' : ''}`, () => {
+    if (state.kind === 'institution') state.depth = value; else state.staffKind = value;
+    renderDirectory();
+  })));
+  const term = state.query.trim().toLowerCase();
+  const visible = items.filter(item => {
+    if (term && !`${item.title} ${item.id}`.toLowerCase().includes(term)) return false;
+    if (state.kind === 'institution') return state.depth === 'all' || item.depth === Number(state.depth);
+    if (state.staffKind === 'all') return true;
+    const types = new Set((index.staffOf.get(item.id) || []).map(row => row.staff_type).filter(Boolean));
+    if (state.staffKind === 'other') return !types.has('官') && !types.has('吏');
+    return types.has(state.staffKind);
+  }).sort((a, b) => state.kind === 'institution' ? (a.depth ?? 99) - (b.depth ?? 99) || nameSort(a.id, b.id) : nameSort(a.id, b.id));
+  $('directory-count').textContent = `${visible.length} 个实体`;
+  if (!visible.length) return replace(list, element('p', 'directory-empty', '没有匹配的实体。可清空检索或调整筛选。'));
+  replace(list, ...visible.map(item => {
+    const row = button('', `directory-entry ${item.id === state.selectedId ? 'active' : ''} depth-${item.depth ?? 0}`, () => selectEntity(item.id));
+    row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(item.id === state.selectedId));
+    row.title = `${item.title} · #${item.id}`;
+    add(row, element('span', `branch ${item.depth === 0 ? 'root-branch' : ''}`), element('span', 'entry-name', item.title), element('small', '', `#${item.id}`));
+    return row;
+  }));
+}
+
+function relationshipSection(label, rows, key, emptyText) {
+  const section = element('section', 'section');
+  const groups = groupRelations(rows, key);
+  add(section, add(element('div', 'section-heading'), element('h3', '', label), element('span', '', `${groups.length} 个实体 · ${rows.filter(row => inPeriod(row.date)).length} 条记录`)));
+  if (!groups.length) return add(section, element('p', 'empty-note', emptyText));
+  const list = element('div', 'relationship-list');
+  for (const [id, records] of groups) {
+    const row = element('div', 'relationship-row');
+    const identity = button('', 'relation-main', () => selectEntity(id));
+    const names = element('span');
+    const known = records.map(record => knownYear(record.date)).filter(year => year != null);
+    add(names, element('strong', '', title(id)), element('small', '', known.length ? `记载于 ${[...new Set(known)].sort((a, b) => a - b).join('、')} 年` : '记载时间未定'));
+    add(identity, element('span', 'relation-symbol', entity(id)?.type === '机构' ? '机' : '职'), names);
+    const evidence = button(`${records.length} 条依据`, 'relation-proof', () => selectRecord('Relationships', records[0], records));
+    evidence.title = `查看 ${title(id)} 的全部 ${records.length} 条关系记录`;
+    add(row, identity, evidence); list.append(row);
+  }
+  return add(section, list);
+}
+
+function timepointSection(id) {
+  const section = element('section', 'section');
+  const all = [...(index.points.get(id) || [])].filter(point => point.event && point.event !== '占位' && inPeriod(point.date));
+  all.sort((a, b) => (knownYear(a.date) ?? 9999) - (knownYear(b.date) ?? 9999) || a.id - b.id);
+  add(section, add(element('div', 'section-heading'), element('h3', '', '本体时间记录'), element('span', '', `${all.length} 条`)));
+  if (!all.length) return add(section, element('p', 'empty-note', '该筛选范围内没有可展示的时间点。'));
+  const list = element('div', 'timeline-list');
+  const shown = state.showAll ? all : all.slice(0, 8);
+  for (const point of shown) {
+    const row = button('', 'timeline-entry', () => selectRecord('Timepoints', point));
+    add(row, element('time', '', dateLabel(point.date)), element('span', 'event-name', point.event), element('small', '', `T${point.id} · ${point.event_type || '类型未载'} · ${point.lifecycle_effect || '状态未载'}`));
+    list.append(row);
+  }
+  section.append(list);
+  if (all.length > 8) section.append(button(state.showAll ? '收起时间记录' : `展开全部 ${all.length} 条时间记录`, 'all-records', () => { state.showAll = !state.showAll; renderExploration(); }));
+  return section;
+}
+
+function exportCurrent() {
+  const id = state.selectedId;
+  const records = recordsFor(id);
+  const citationKeys = new Set(records.map(({ table, item }) => recordKey(table, item.id)));
+  const payload = {
+    entity: entity(id),
+    timepoints: index.points.get(id) || [],
+    hierarchy: index.hierarchyByEntity.get(id) || [],
+    staffing: index.staffByEntity.get(id) || [],
+    citations: state.data.citations.filter(row => citationKeys.has(recordKey(row.target_table, row.target_id))),
+    note: state.data.disclaimer,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+  const link = element('a'); link.href = url; link.download = `${entity(id)?.title || id}-结构化记录.json`; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function renderExploration() {
+  const id = state.selectedId, current = entity(id), main = $('exploration');
+  if (!current) return replace(main, element('p', 'empty-note', '找不到这个实体。'));
+  const path = element('nav', 'path'); path.setAttribute('aria-label', '结构路径');
+  pathTo(id).forEach((entryId, number) => {
+    if (number) path.append(element('span', '', '／'));
+    path.append(button(title(entryId), '', () => selectEntity(entryId)));
+  });
+  const header = element('div', 'entity-header');
+  const headText = element('div');
+  add(headText, element('h2', '', current.title), element('p', '', `实体 #${id} · ${current.type}${current.depth == null ? '' : ` · 距三司 ${current.depth} 层`}`));
+  add(header, headText, element('span', 'entity-kind', current.type));
+  const tools = element('div', 'filter-bar');
+  add(tools, element('span', '', '按记录时间'), (() => {
+    const select = element('select'); select.setAttribute('aria-label', '按记录时间筛选');
+    [['all', '全部时间'], ['early', '960—999 年'], ['middle', '1000—1059 年'], ['reform', '1060—1127 年'], ['south', '1128 年以后'], ['unknown', '时间未定']].forEach(([value, label]) => {
+      const option = element('option', '', label); option.value = value; option.selected = state.period === value; select.append(option);
+    });
+    select.addEventListener('change', () => { state.period = select.value; renderExploration(); });
+    return select;
+  })(), button('导出此实体数据', 'chip', exportCurrent));
+  const lead = element('p', 'guide', state.data.disclaimer);
+  const sections = [];
+  if (current.type === '机构') {
+    sections.push(relationshipSection('直接下属机构', index.children.get(id) || [], 'target_entity_id', '该筛选范围内没有下属机构关系记录。'));
+    sections.push(relationshipSection('所属职官与吏', index.postsOf.get(id) || [], 'target_entity_id', '该筛选范围内没有编制隶属记录。'));
+    if (id !== state.data.focus_id) sections.push(relationshipSection('上级机构', index.parents.get(id) || [], 'source_entity_id', '该筛选范围内没有上级机构记录。'));
+  } else {
+    sections.push(relationshipSection('编制所属机构', index.staffOf.get(id) || [], 'source_entity_id', '该筛选范围内没有编制隶属记录。'));
+  }
+  sections.push(timepointSection(id));
+  replace(main, path, header, tools, lead, ...sections);
+}
+
+function recordDescription(table, item) {
+  if (table === 'Timepoints') return item.event || '时间点记载';
+  return `${title(item.source_entity_id)} → ${title(item.target_entity_id)}`;
+}
+function recordArticle(table, item) {
+  const block = element('article', 'record-block');
+  const prefix = table === 'Timepoints' ? 'T' : 'R';
+  add(block, element('h3', '', recordDescription(table, item)));
+  const meta = element('div', 'record-meta');
+  add(meta, element('span', '', `${prefix}${item.id}`), element('span', '', table === 'Timepoints' ? '时间点' : item.relation_type),
+    element('span', '', table === 'Timepoints' ? dateLabel(item.date) : item.date ? `两端同纪年：${dateLabel(item.date)}` : '两端纪年未能确认同一年'));
+  block.append(meta);
+  if (table === 'Relationships') {
+    add(block, element('p', '', `来源：${dateLabel(item.source_date)}；目标：${dateLabel(item.target_date)}`));
+    if (item.staff_type || item.staff_quota != null) add(block, element('p', '', `人员类型：${item.staff_type || '未载'}；员额：${item.staff_quota ?? '未载'}`));
+  } else {
+    add(block, element('p', '', `事件类型：${item.event_type || '未载'}；存续影响：${item.lifecycle_effect || '未载'}`));
+  }
+  if (item.quotation) add(block, element('p', 'quotation', item.quotation));
+  const citations = citationsFor(table, item.id);
+  if (citations.length) {
+    for (const citation of citations) {
+      const cite = element('div', 'citation');
+      add(cite, element('cite', '', citation.citation || '出处未载'), element('p', '', citation.quotation || '引文未载'));
+      if (citation.note) add(cite, element('p', '', `校勘说明：${citation.note}`));
+      block.append(cite);
+    }
+  } else add(block, element('p', 'empty-note', '此记录暂无独立引用行；上方显示的是记录自带引文。'));
+  return block;
+}
+function renderEvidence() {
+  const current = entity(state.selectedId), content = $('evidence-content');
+  $('evidence-context').textContent = current?.title || '';
+  if (state.evidenceTab === 'original') {
+    const entries = current?.dictionary || [];
+    if (!entries.length) return replace(content, element('p', 'empty-note', '辞典库中没有找到与此实体名称完全相同的词条。'));
+    const parts = [];
+    for (const entry of entries) {
+      const header = element('div');
+      add(header, element('h3', 'original-title', entry.title), element('div', 'original-page', `《宋代官制辞典》第 ${entry.page || '未载'} 页 · 词条 #${entry.id}`));
+      if (entry.text) add(header, add(element('div', 'original-field'), element('h4', '', '词条正文'), element('p', '', entry.text)));
+      for (const [name, value] of Object.entries(entry.fields || {})) if (value) add(header, add(element('div', 'original-field'), element('h4', '', name), element('p', '', value)));
+      parts.push(header);
+    }
+    return replace(content, element('p', 'evidence-lead', '下列内容来自同名辞典词条，便于对照结构化记录。'), ...parts);
+  }
+  if (state.selectedRecord) {
+    const { table, item, group } = state.selectedRecord;
+    return replace(content, element('p', 'evidence-lead', group ? `同一对象共有 ${group.length} 条独立关系记录，按原始编号逐条保留。` : '所选记录的字段、纪年和引文如下。'), ...(group || [item]).map(record => recordArticle(table, record)));
+  }
+  const points = (index.points.get(state.selectedId) || []).filter(item => item.event && item.event !== '占位');
+  const intro = element('p', 'evidence-lead', `该实体有 ${points.length} 条时间点、${(index.hierarchyByEntity.get(state.selectedId) || []).length} 条机构关系、${(index.staffByEntity.get(state.selectedId) || []).length} 条编制关系。点击中间的具体记录查看逐条引文。`);
+  replace(content, intro, ...points.slice(0, 12).map(point => recordArticle('Timepoints', point)));
+}
+function render() { if (!state.data) return; renderSummary(); renderTabs(); renderDirectory(); renderExploration(); renderEvidence(); }
+
+async function load() {
+  $('summary-title').textContent = '正在读取三司资料…';
+  try {
+    const response = await fetch('/api/data', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`服务返回 ${response.status}`);
+    state.data = await response.json(); index = makeIndex(state.data);
+    const requested = Number(new URLSearchParams(location.search).get('entity'));
+    if (entity(requested)) state.selectedId = requested;
+    render();
+  } catch (error) {
+    $('summary-title').textContent = '资料读取失败';
+    replace($('exploration'), element('p', 'error', `${error.message}。请确认本页面的独立数据服务正在运行，然后点击“重新读取数据”。`));
+  }
+}
+
+$('reload').addEventListener('click', load);
+$('search').addEventListener('input', event => { state.query = event.target.value; renderDirectory(); });
+$('tab-institutions').addEventListener('click', () => { state.kind = 'institution'; renderTabs(); renderDirectory(); });
+$('tab-staff').addEventListener('click', () => { state.kind = 'staff'; renderTabs(); renderDirectory(); });
+$('tab-records').addEventListener('click', () => { state.evidenceTab = 'records'; renderTabs(); renderEvidence(); });
+$('tab-original').addEventListener('click', () => { state.evidenceTab = 'original'; renderTabs(); renderEvidence(); });
+load();
