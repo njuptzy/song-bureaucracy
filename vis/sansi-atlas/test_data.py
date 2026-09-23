@@ -39,6 +39,8 @@ class AtlasDataTests(unittest.TestCase):
         self.assertTrue(any(item["date"] is None for item in atlas["hierarchy"]))
         self.assertTrue(any(item["entity_id"] == 406 and item["date"]["start"] == 960
                             for item in atlas["events"]))
+        self.assertTrue(any(item["source_entity_id"] == 406 and item["relation_type"] == "前后演变"
+                            for item in atlas["snapshot_context"]["transitions"]))
         citations = {(item["target_table"], item["target_id"]): item for item in atlas["citations"]}
         cited = citations[("Relationships", 896)]
         self.assertEqual(atlas["cited_entries"][cited["id"]][0]["title"], "勾院")

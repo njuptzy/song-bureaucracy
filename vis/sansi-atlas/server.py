@@ -11,7 +11,12 @@ from data import DEFAULT_DICTIONARY, DEFAULT_ENTRIES, load_atlas
 HERE = Path(__file__).resolve().parent
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
+SHARED_MODULES = {
+    "/ch1t12-design-vis/src/utils/snapshot.js": HERE.parent / "ch1t12-design-vis/src/utils/snapshot.js",
+    "/shared/entity_lifecycle.js": HERE.parent / "shared/entity_lifecycle.js",
+}
 
 
 def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
@@ -30,6 +35,15 @@ def serve(host: str, port: int, entries: Path, dictionary: Path) -> None:
                 content = (HERE / file).read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(content)
+                return
+            if path in SHARED_MODULES:
+                content = SHARED_MODULES[path].read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
                 self.send_header("Content-Length", str(len(content)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()

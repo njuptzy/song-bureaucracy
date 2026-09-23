@@ -1,8 +1,11 @@
+import { makeTimelineModel, SONG_START, SONG_END } from './timeline.js';
+
 const $ = (id) => document.getElementById(id);
-const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false };
+const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', year: 980, axisEnd: 1127, onlyCurrent: false, sourcesOpen: false, evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false };
 const eventTypeNames = { establish: '设置', restore: '复置', abolish: '罢废', rename: '改名', reorganize: '改制', merge: '合并', split: '分拆', incorporate: '并入', affiliation_start: '隶属开始', affiliation_end: '隶属结束', affiliation_change: '隶属变化', staffing_change: '编制变化', duty_change: '职掌变化', duty_transfer: '职掌移交', observed: '见存', unclassified: '待归类' };
 const laneNames = { evolution: '机构演变', affiliation: '隶属关系', staff: '官吏编制', duty: '职责变化' };
 let index = null;
+let timeline = null;
 
 function element(tag, className = '', text = '') {
   const item = document.createElement(tag);
@@ -207,6 +210,173 @@ function eventSection(id) {
   return section;
 }
 
+function changeYear(year) {
+  state.year = Math.max(SONG_START, Math.min(state.axisEnd, Math.round(Number(year))));
+  renderExploration();
+  if (!state.selectedRecord) renderEvidence();
+}
+
+function milestoneYears(id) {
+  return [...new Set((index.events.get(id) || [])
+    .map(event => knownYear(event.date))
+    .filter(year => year != null && year >= SONG_START && year <= state.axisEnd))].sort((a, b) => a - b);
+}
+
+function yearAxis(id) {
+  const start = SONG_START, end = state.axisEnd, span = end - start + 1;
+  const axis = element('div', 'year-axis');
+  const marks = element('div', 'year-axis-marks');
+  for (let year = start; year <= end; year += 20) {
+    const tick = button(String(year), 'year-tick', () => changeYear(year));
+    tick.style.left = `${((year - start + .5) / span) * 100}%`;
+    marks.append(tick);
+  }
+  if ((end - start) % 20 !== 0) {
+    const tick = button(String(end), 'year-tick year-tick-last', () => changeYear(end));
+    tick.style.left = `${((end - start + .5) / span) * 100}%`;
+    marks.append(tick);
+  }
+  const events = element('div', 'year-event-marks');
+  for (const year of milestoneYears(id)) {
+    const mark = button('', `year-event-mark ${year === state.year ? 'active' : ''}`, () => changeYear(year));
+    mark.style.left = `${((year - start + .5) / span) * 100}%`;
+    mark.title = `${year} 年 · 查看相关事件`;
+    mark.setAttribute('aria-label', `${year} 年相关事件`);
+    events.append(mark);
+  }
+  const cursor = element('div', 'year-cursor');
+  cursor.style.left = `${((state.year - start + .5) / span) * 100}%`;
+  add(axis, marks, events, cursor);
+  const input = element('input', 'year-slider');
+  input.type = 'range'; input.min = start; input.max = end; input.step = 1; input.value = state.year;
+  input.setAttribute('aria-label', '选择年度快照');
+  input.addEventListener('input', () => {
+    // Keep the native range control mounted while dragging; replacing it here
+    // would cancel pointer capture after the first year of a drag.
+    const preview = Number(input.value);
+    const left = `${((preview - start + .5) / span) * 100}%`;
+    const readout = $('exploration').querySelector('.year-readout');
+    if (readout) readout.textContent = String(preview);
+    cursor.style.left = left;
+    $('exploration').querySelectorAll('.year-row-cursor').forEach(item => { item.style.left = left; });
+  });
+  input.addEventListener('change', () => changeYear(input.value));
+  return add(element('div', 'year-axis-wrap'), axis, input);
+}
+
+function relationYears(records) {
+  return [...new Set(records.map(row => knownYear(row.date)).filter(year => year != null))].sort((a, b) => a - b);
+}
+
+function yearChart(id, kind, label, records) {
+  const section = element('section', 'year-chart');
+  const grouped = new Map();
+  for (const record of records) {
+    const target = record.target_entity_id;
+    if (!grouped.has(target)) grouped.set(target, []);
+    grouped.get(target).push(record);
+  }
+  const rows = [...grouped.entries()].map(([targetId, group]) => ({
+    targetId, group, active: timeline.edgeFor(kind, id, targetId, state.year),
+  })).filter(row => !state.onlyCurrent || row.active)
+    .sort((a, b) => nameSort(a.targetId, b.targetId));
+  const activeCount = [...grouped.keys()].filter(targetId => timeline.edgeFor(kind, id, targetId, state.year)).length;
+  add(section, add(element('div', 'year-chart-heading'), element('h4', '', label),
+    element('span', '', `${activeCount} 个当年关联 · ${grouped.size} 个历史相关`)));
+  if (!rows.length) return add(section, element('p', 'empty-note', '该年度没有可显示的关系；可关闭“仅看当年关联”查看其他年份的记录。'));
+  const span = state.axisEnd - SONG_START + 1;
+  const list = element('div', 'year-chart-list');
+  for (const { targetId, group, active } of rows) {
+    const line = element('div', `year-chart-row ${active ? 'current' : ''}`);
+    const name = button(title(targetId), 'year-row-name', () => selectEntity(targetId));
+    name.title = `查看${title(targetId)}的下属和官职`;
+    const track = element('div', 'year-row-track');
+    track.title = '点击色带附近选择年份；色带按年度快照计算，具体依据见右侧';
+    track.addEventListener('click', event => {
+      const rect = track.getBoundingClientRect();
+      if (rect.width) changeYear(SONG_START + Math.floor((event.clientX - rect.left) / rect.width * span));
+    });
+    for (const segment of timeline.segments(kind, id, targetId, SONG_START, state.axisEnd)) {
+      const band = element('span', 'year-band');
+      band.style.left = `${((segment.start - SONG_START) / span) * 100}%`;
+      band.style.width = `${((segment.end - segment.start + 1) / span) * 100}%`;
+      band.title = `${segment.start}—${segment.end} 年：按当前结构化字段计算的年度关联`;
+      track.append(band);
+    }
+    for (const year of relationYears(group)) {
+      if (year < SONG_START || year > state.axisEnd) continue;
+      const dot = element('span', 'year-evidence-dot');
+      dot.style.left = `${((year - SONG_START + .5) / span) * 100}%`;
+      dot.title = `${year} 年有原始关系记录`;
+      track.append(dot);
+    }
+    const cursor = element('span', 'year-row-cursor');
+    cursor.style.left = `${((state.year - SONG_START + .5) / span) * 100}%`;
+    track.append(cursor);
+    const status = element('span', `year-row-status ${active ? 'active' : ''}`,
+      active ? (kind === 'hierarchy' ? '当年下属' : '当年在编')
+        : timeline.snapshot(state.year).entityIds.has(targetId) ? '另属或未定' : '未确认存续');
+    const proof = button('依据', 'year-row-proof', () => selectRecord('Relationships', group[0], group));
+    proof.title = `查看 ${group.length} 条关系记录与词条引文`;
+    add(line, name, track, status, proof); list.append(line);
+  }
+  return add(section, list);
+}
+
+function yearEventSection(id) {
+  const events = (index.events.get(id) || []).filter(item => knownYear(item.date) === state.year);
+  const section = element('section', 'year-events');
+  add(section, add(element('div', 'year-chart-heading'), element('h4', '', `${state.year} 年相关事件`), element('span', '', `${events.length} 条`)));
+  if (!events.length) return add(section, element('p', 'empty-note', '当前实体在这一年没有精确到年的事件字段。'));
+  for (const event of events.slice(0, 8)) {
+    const row = button('', 'year-event-row', () => selectRecord('TimelineEvents', event));
+    add(row, element('span', 'year-event-type', eventTypeNames[event.event_type] || event.event_type || '待核'),
+      element('span', '', shortText(event.description, 70)), element('small', '', `V${event.id}`));
+    section.append(row);
+  }
+  if (events.length > 8) section.append(element('p', 'empty-note', `另有 ${events.length - 8} 条；可在下方原始记录中展开查看。`));
+  return section;
+}
+
+function renderYearOverview(id) {
+  const panel = element('section', 'year-overview');
+  const header = element('div', 'year-overview-head');
+  const titleBlock = element('div');
+  add(titleBlock, element('span', 'eyebrow', 'ANNUAL STRUCTURE · 年度结构'), element('h3', '', `${state.year} 年的${title(id)}结构`));
+  const milestones = milestoneYears(id);
+  const controls = element('div', 'year-controls');
+  const previous = [...milestones].reverse().find(year => year < state.year);
+  const next = milestones.find(year => year > state.year);
+  const prevButton = button('‹ 上一变化', 'year-step', () => changeYear(previous)); prevButton.disabled = previous == null;
+  const nextButton = button('下一变化 ›', 'year-step', () => changeYear(next)); nextButton.disabled = next == null;
+  add(controls, prevButton, element('strong', 'year-readout', state.year), nextButton);
+  add(header, titleBlock, controls);
+  const actions = element('div', 'year-view-options');
+  add(actions,
+    button(state.axisEnd === 1127 ? '查看全宋 960—1279' : '聚焦北宋 960—1127', 'chip', () => {
+      state.axisEnd = state.axisEnd === 1127 ? SONG_END : 1127;
+      if (state.year > state.axisEnd) state.year = state.axisEnd;
+      renderExploration();
+    }),
+    button(state.onlyCurrent ? '显示全部历史关联' : '仅看当年关联', 'chip', () => {
+      state.onlyCurrent = !state.onlyCurrent; renderExploration();
+    }));
+  const snapshot = timeline.snapshot(state.year);
+  const ownState = element('p', `year-entity-state ${snapshot.entityIds.has(id) ? 'present' : 'absent'}`,
+    snapshot.entityIds.has(id) ? '该实体在年度快照中见存' : '该实体在年度快照中未确认存续');
+  add(panel, header, yearAxis(id), actions, ownState);
+  if (entity(id).type === '机构') {
+    add(panel,
+      yearChart(id, 'hierarchy', '下属机构', index.children.get(id) || []),
+      yearChart(id, 'staffing', '职官与吏', index.postsOf.get(id) || []));
+  } else {
+    add(panel, element('p', 'guide', '官职的年度存续状态见上方；所属机构及关系依据可在下方原始记录中核对。'));
+  }
+  add(panel, yearEventSection(id), element('p', 'year-method',
+    '色带由实体存废状态与当年最新关系记录共同计算；小点表示精确到年的原始关系记载。空白不等于历史上绝对不存在。'));
+  return panel;
+}
+
 function exportCurrent() {
   const id = state.selectedId;
   const records = recordsFor(id);
@@ -256,7 +426,11 @@ function renderExploration() {
     sections.push(relationshipSection('编制所属机构', index.staffOf.get(id) || [], 'source_entity_id', '该筛选范围内没有编制隶属记录。'));
   }
   sections.push(eventSection(id), timepointSection(id));
-  replace(main, path, header, tools, lead, ...sections);
+  const sources = element('details', 'source-details');
+  sources.open = state.sourcesOpen;
+  sources.addEventListener('toggle', () => { state.sourcesOpen = sources.open; });
+  add(sources, element('summary', '', '展开逐条记录与原始时间点'), tools, lead, ...sections);
+  replace(main, path, header, renderYearOverview(id), sources);
 }
 
 function recordDescription(table, item) {
@@ -440,6 +614,7 @@ async function load() {
     const response = await fetch('/api/data', { cache: 'no-store' });
     if (!response.ok) throw new Error(`服务返回 ${response.status}`);
     state.data = await response.json(); index = makeIndex(state.data);
+    timeline = makeTimelineModel(state.data);
     const requested = Number(new URLSearchParams(location.search).get('entity'));
     if (entity(requested)) state.selectedId = requested;
     render();

@@ -98,11 +98,37 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
                     and row["source_entity_id"] in institution_ids]
         staff_ids = {row["target_entity_id"] for row in staffing}
         entity_ids = institution_ids | staff_ids
+        # Snapshot comparison needs competing parents/employers too. Otherwise a later
+        # transfer outside the atlas would leave an obsolete 三司 edge looking current.
+        extra_hierarchy = [row for row in hierarchy_all if row["target_entity_id"] in institution_ids
+                           and row not in hierarchy]
+        extra_staffing = [row for row in relationship_rows if row["relation_type"] == "编制隶属"
+                          and row["target_entity_id"] in staff_ids and row not in staffing]
+        context_relations = extra_hierarchy + extra_staffing
+        transition_rows = [dict(row) for row in entries.execute("""
+            SELECT r.*, source.entity_id AS source_entity_id, target.entity_id AS target_entity_id
+            FROM Relationships r
+            JOIN Timepoints source ON source.id = r.subject_id
+            JOIN Timepoints target ON target.id = r.object_id
+            WHERE r.relation_type IN ('前后演变', '统称与实例')
+            ORDER BY r.id
+        """)]
+        transitions = [row for row in transition_rows if row["source_entity_id"] in entity_ids
+                       or row["target_entity_id"] in entity_ids]
+        snapshot_ids = entity_ids | {row["source_entity_id"] for row in context_relations + transitions} \
+            | {row["target_entity_id"] for row in context_relations + transitions}
+        extra_ids = snapshot_ids - entity_ids
         entities = _rows(entries, "SELECT id,title,type,quotation FROM Entities WHERE id IN ({ids}) ORDER BY id", entity_ids)
         timepoints = _rows(entries, """SELECT id,entity_id,time,event,event_type,lifecycle_effect,
                    attr_category,attr_officer_type,attr_grade,quotation,prev_id,succ_id
                    FROM Timepoints WHERE entity_id IN ({ids}) ORDER BY id""", entity_ids)
         for point in timepoints:
+            point["date"] = _date(point["time"])
+        snapshot_entities = _rows(entries, "SELECT id,title,type FROM Entities WHERE id IN ({ids}) ORDER BY id", extra_ids)
+        snapshot_points = _rows(entries, """SELECT id,entity_id,time,event,event_type,lifecycle_effect,
+                   attr_category,attr_officer_type,attr_grade,prev_id,succ_id
+                   FROM Timepoints WHERE entity_id IN ({ids}) ORDER BY id""", extra_ids)
+        for point in snapshot_points:
             point["date"] = _date(point["time"])
         points_by_id = {point["id"]: point for point in timepoints}
         events = _rows(entries, """SELECT * FROM TimelineEvents
@@ -164,6 +190,13 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
             "events": events,
             "citations": citations,
             "cited_entries": cited_entries,
+            "snapshot_context": {
+                "entities": snapshot_entities,
+                "timepoints": snapshot_points,
+                "hierarchy": extra_hierarchy,
+                "staffing": extra_staffing,
+                "transitions": transitions,
+            },
             "summary": {
                 "direct_institutions": sum(1 for depth in depths.values() if depth == 1),
                 "descendant_institutions": len(institution_ids) - 1,
