@@ -95,6 +95,7 @@ import {
 } from "../utils/evolution_context";
 import { dictionaryEntryText } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
+import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
 import { timepointContextSections } from "../utils/evolution_detail_metadata";
 import { relationshipSourceOriginal } from "../utils/relationship_source";
 import {
@@ -402,6 +403,8 @@ const COMPOSITION_CONTENT_BOUNDS = {
 
 let entityMap = new Map();
 let collectiveEntityIds = new Set();
+// 治所（官员办公处所）不是下设机构，层级视图中隐藏。
+let seatEntityIds = new Set();
 let titleMap = new Map();
 let timepointRowById = new Map();
 let institutionGroupNames = { 中央机构: CENTRAL_GROUP_NAMES };
@@ -409,6 +412,7 @@ let institutionGroupNames = { 中央机构: CENTRAL_GROUP_NAMES };
 function rebuildDataIndexes(data) {
   entityMap = new Map((data?.entities || []).map((entity) => [entity.id, entity]));
   collectiveEntityIds = new Set(data?.collectiveEntityIds || []);
+  seatEntityIds = governanceSeatEntityIds(data?.timepoints);
   titleMap = new Map();
   for (const entity of data?.entities || []) {
     if (!titleMap.has(entity.title)) titleMap.set(entity.title, entity);
@@ -1035,12 +1039,17 @@ function hierarchyEdgeIndexForView() {
   if (
     hierarchyEdgeIndexCache.sourceEdges !== sourceEdges
     || hierarchyEdgeIndexCache.collectiveIds !== collectiveEntityIds
+    || hierarchyEdgeIndexCache.seatIds !== seatEntityIds
   ) {
     hierarchyEdgeIndexCache = {
       sourceEdges,
       collectiveIds: collectiveEntityIds,
+      seatIds: seatEntityIds,
       index: buildHierarchyEdgeIndex(
-        hierarchyEdgesWithoutCollectives(sourceEdges, collectiveEntityIds),
+        hierarchyEdgesWithoutSeats(
+          hierarchyEdgesWithoutCollectives(sourceEdges, collectiveEntityIds),
+          seatEntityIds,
+        ),
       ),
     };
   }
@@ -1302,6 +1311,7 @@ function hierarchyRootEntities(category) {
   return props.data.entities.filter(
     (entity) => entity.type === "机构"
       && !collectiveEntityIds.has(entity.id)
+      && !seatEntityIds.has(entity.id)
       && entityCategory(entity) === category
       && entityActive(entity.id)
       && !childIds.has(entity.id)
