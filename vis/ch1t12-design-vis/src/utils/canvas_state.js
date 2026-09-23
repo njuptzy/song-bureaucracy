@@ -14,6 +14,42 @@ function finiteId(value) {
   return number == null ? null : number;
 }
 
+// 层级树节点既有实体 id（数字），也有虚拟分类/分组 id（字符串）。
+function nodeId(value) {
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text && text.length <= 200 ? text : null;
+  }
+  return finiteId(value);
+}
+
+function nodeIdList(value, limit = 500) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map(nodeId).filter((id) => id != null))].slice(0, limit);
+}
+
+const HIERARCHY_ID_LIST_KEYS = [
+  "expandedHierarchyPath",
+  "collapsedHierarchyIds",
+  "expandedInstitutionGroupIds",
+  "expandedSubordinateGroupIds",
+];
+const HIERARCHY_ID_KEYS = [
+  "lastExpandedHierarchyId",
+  "lastExpandedInstitutionGroupId",
+  "lastExpandedSubordinateGroupId",
+  "expandedDetailId",
+  "inlineDetailOfficialId",
+];
+
+export function sanitizeHierarchyExpansion(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const state = {};
+  for (const key of HIERARCHY_ID_LIST_KEYS) state[key] = nodeIdList(value[key]);
+  for (const key of HIERARCHY_ID_KEYS) state[key] = nodeId(value[key]);
+  return state;
+}
+
 export function sanitizeCanvasState(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 
@@ -81,6 +117,8 @@ export function sanitizeCanvasState(value) {
   if (typeof value.showVirtualNodes === "boolean") {
     state.showVirtualNodes = value.showVirtualNodes;
   }
+  const hierarchyExpansion = sanitizeHierarchyExpansion(value.hierarchyExpansion);
+  if (hierarchyExpansion) state.hierarchyExpansion = hierarchyExpansion;
   return Object.keys(state).length ? state : null;
 }
 

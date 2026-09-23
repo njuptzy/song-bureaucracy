@@ -260,6 +260,9 @@ const selectedCategory = ref(initialState.selectedCategory || "中央机构");
 const expandedDetailId = ref(null);
 const inlineDetailField = ref("duty");
 const inlineDetailOfficialId = ref(null);
+// 层级树展开状态多为非响应式变量，每次重绘后同步一份快照供持久化，
+// 刷新页面后据此恢复原有展开界面。
+const persistedHierarchyExpansion = ref(null);
 const spaceAwareExpansion = ref(initialState.spaceAwareExpansion ?? false);
 const showVirtualNodes = ref(initialState.showVirtualNodes !== false);
 const hierarchyAnimationEnabled = ref(false);
@@ -426,6 +429,48 @@ lastExpandedInstitutionGroupId = institutionGroupId(
   entityInstitutionGroup(titleMap.get("尚书省"), "中央机构")
 );
 expandedInstitutionGroupIds = [lastExpandedInstitutionGroupId];
+if (initialState.hierarchyExpansion) applyHierarchyExpansion(initialState.hierarchyExpansion);
+
+function captureHierarchyExpansion() {
+  return {
+    expandedHierarchyPath: [...expandedHierarchyPath],
+    collapsedHierarchyIds: [...collapsedHierarchyIds],
+    expandedInstitutionGroupIds: [...expandedInstitutionGroupIds],
+    expandedSubordinateGroupIds: [...expandedSubordinateGroupIds],
+    lastExpandedHierarchyId,
+    lastExpandedInstitutionGroupId,
+    lastExpandedSubordinateGroupId,
+    expandedDetailId: expandedDetailId.value,
+    inlineDetailOfficialId: inlineDetailOfficialId.value,
+  };
+}
+
+function syncPersistedHierarchyExpansion() {
+  const next = captureHierarchyExpansion();
+  if (JSON.stringify(next) !== JSON.stringify(persistedHierarchyExpansion.value)) {
+    persistedHierarchyExpansion.value = next;
+  }
+}
+
+function applyHierarchyExpansion(saved) {
+  expandedHierarchyPath = [...(saved.expandedHierarchyPath || [])];
+  collapsedHierarchyIds.clear();
+  (saved.collapsedHierarchyIds || []).forEach((id) => collapsedHierarchyIds.add(id));
+  expandedInstitutionGroupIds = [...(saved.expandedInstitutionGroupIds || [])];
+  expandedSubordinateGroupIds = [...(saved.expandedSubordinateGroupIds || [])];
+  lastExpandedHierarchyId = saved.lastExpandedHierarchyId ?? null;
+  lastExpandedInstitutionGroupId = saved.lastExpandedInstitutionGroupId ?? null;
+  lastExpandedSubordinateGroupId = saved.lastExpandedSubordinateGroupId ?? null;
+  expandedDetailId.value = saved.expandedDetailId ?? null;
+  inlineDetailOfficialId.value = saved.inlineDetailOfficialId ?? null;
+  inlineCompositionScrollOffset = 0;
+  // 平移量不持久化（拖动过于频繁）；恢复后把视口对准上次操作的节点。
+  hierarchyPanX = 0;
+  hierarchyPanY = 0;
+  hierarchyPanFocusId = saved.expandedDetailId ?? saved.lastExpandedHierarchyId ?? selectedId.value ?? null;
+  persistedHierarchyExpansion.value = captureHierarchyExpansion();
+}
+
 function yearSnapshot(year) {
   if (yearSnapshotCache.has(year)) {
     const cached = yearSnapshotCache.get(year);
@@ -481,6 +526,7 @@ const persistedCanvasState = computed(() => ({
   selectedCategory: selectedCategory.value,
   spaceAwareExpansion: spaceAwareExpansion.value,
   showVirtualNodes: showVirtualNodes.value,
+  hierarchyExpansion: persistedHierarchyExpansion.value,
 }));
 
 function restoreCanvasState(state) {
@@ -536,11 +582,15 @@ function restoreCanvasState(state) {
   changeTrackEntityId.value = null;
   changeTrackGroup.value = null;
   focusedTransition.value = null;
-  expandedDetailId.value = null;
-  inlineDetailOfficialId.value = null;
-  collapsedHierarchyIds.clear();
-  expandedHierarchyPath = [];
-  lastExpandedHierarchyId = null;
+  if (state.hierarchyExpansion) {
+    applyHierarchyExpansion(state.hierarchyExpansion);
+  } else {
+    expandedDetailId.value = null;
+    inlineDetailOfficialId.value = null;
+    collapsedHierarchyIds.clear();
+    expandedHierarchyPath = [];
+    lastExpandedHierarchyId = null;
+  }
 
   if (!viewChanged) {
     flushTimelineRefresh(true);
@@ -1963,16 +2013,29 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     group.style.cursor = "pointer";
     if (edge.deferredYear != null) {
       group.classList.add("inline-official-deferred");
-      group.style.opacity = isSelected ? "0.9" : "0.65";
-      for (const bar of group.querySelectorAll("rect")) {
+      // 只淡化书脊底色与官名，年份提示保持实色，保证小尺寸下可读。
+      // 底色矩形自带设计稿透明度，不能覆盖；只把外框改为淡色虚线。
+      for (const bar of group.querySelectorAll("rect.cls-15")) {
         bar.setAttribute("stroke-dasharray", "3 2");
+        bar.style.opacity = isSelected ? "0.9" : "0.55";
       }
-      if (quota) {
-        const hint = `${edge.deferredYear}见`;
-        setText(quota, hint);
-        quota.style.fontSize = `${Math.min(INLINE_COMPOSITION.quotaFontSize, 24 / Math.max(2, hint.length))}px`;
+      label.style.opacity = isSelected ? "1" : "0.6";
+      const bar = group.querySelector("rect.cls-15");
+      const barBottom = Number(bar?.getAttribute("y")) + Number(bar?.getAttribute("height"));
+      if (quota && Number.isFinite(barBottom)) {
+        setText(quota, String(edge.deferredYear));
+        quota.style.fontSize = "9px";
+        quota.style.fontWeight = "600";
+        quota.style.fill = "#7a3b1e";
+        quota.setAttribute("y", String(barBottom - 13));
       }
-      if (person) person.style.display = "none";
+      if (person && Number.isFinite(barBottom)) {
+        setText(person, "年始见");
+        person.style.display = "";
+        person.style.fontSize = "8px";
+        person.style.fill = "#7a3b1e";
+        person.setAttribute("y", String(barBottom - 3));
+      }
       const hintTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
       hintTitle.textContent = `${officialTitleText}：本机构${selectedRange.value[0]}年尚无编制记录，`
         + `最早一批编制关系锚定于${edge.deferredYear}年`
@@ -7292,6 +7355,7 @@ async function renderTemplate() {
     bindTimelineRange(svg);
     setupDetailPanel(svg);
     updateDetails(svg);
+    syncPersistedHierarchyExpansion();
   } catch (reason) {
     if (revision !== renderRevision) return;
     error.value = `SVG 设计稿加载失败：${reason.message}`;
@@ -7333,6 +7397,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
   svg.__syncSpaceAwareExpansionControl?.();
   svg.__syncHierarchyAnimationControl?.();
   svg.__syncVirtualNodeVisibilityControl?.();
+  syncPersistedHierarchyExpansion();
 }
 
 function scheduleTimelineRefresh({ rebindStatic = false } = {}) {
