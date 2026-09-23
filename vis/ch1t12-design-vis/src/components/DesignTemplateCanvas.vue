@@ -1184,7 +1184,7 @@ function templateSelectionCategory() {
   return entityCategory(context.root || focus);
 }
 
-function focusHierarchyContext(entity, revealPath = false) {
+function focusHierarchyContext(entity, revealPath = false, { expandSelf = true } = {}) {
   const context = resolveHierarchyContext(entity.id, hierarchyEdgesForView(), entityMap);
   const root = context.root || entity;
   const category = entityCategory(root);
@@ -1195,20 +1195,35 @@ function focusHierarchyContext(entity, revealPath = false) {
   );
   expandedInstitutionGroupIds = [lastExpandedInstitutionGroupId];
   if (revealPath) {
-    expandedHierarchyPath = context.path.slice(0, -1);
-    lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
-    if (!spaceAwareExpansion.value) expandedSubordinateGroupIds = [];
+    const pathToExpand = expandSelf
+      ? [...new Set([...context.path, entity.id])]
+      : context.path.slice(0, -1);
+    expandedHierarchyPath = pathToExpand;
+    lastExpandedHierarchyId = entity.id ?? expandedHierarchyPath.at(-1) ?? null;
+    const nextSubordinateGroupIds = spaceAwareExpansion.value ? [...expandedSubordinateGroupIds] : [];
     for (let index = 0; index < context.path.length - 1; index += 1) {
       const parent = entityMap.get(context.path[index]);
       const child = entityMap.get(context.path[index + 1]);
       const group = subordinateGroupFor(parent?.title, child?.title);
       if (!group) continue;
       const groupId = subordinateGroupId(parent.id, group);
-      expandedSubordinateGroupIds = spaceAwareExpansion.value
-        ? [...new Set([...expandedSubordinateGroupIds, groupId])]
-        : [groupId];
+      nextSubordinateGroupIds.push(groupId);
       lastExpandedSubordinateGroupId = groupId;
     }
+    if (expandSelf) {
+      const childEdges = childrenFor(entity.id);
+      for (const edge of childEdges) {
+        const child = entityMap.get(edge.child);
+        const group = subordinateGroupFor(entity?.title, child?.title);
+        if (group) {
+          const groupId = subordinateGroupId(entity.id, group);
+          nextSubordinateGroupIds.push(groupId);
+          lastExpandedSubordinateGroupId = groupId;
+        }
+      }
+    }
+    expandedSubordinateGroupIds = [...new Set(nextSubordinateGroupIds)];
+    hierarchyPanFocusId = entity.id;
   }
   return context;
 }
@@ -3950,8 +3965,8 @@ function renderDynamicEvolution(svg) {
     layout,
     entities: props.data.entities,
     focusEntities,
-    activeEntityId: selectedId.value,
-    selectedItem: selectedEvolutionItem.value,
+    selectedItem: selectedEvolutionItem.value
+      || (compositeSelectedEvent.value ? compositeEventSelection(compositeSelectedEvent.value) : null),
     selectedRange: selectedRange.value,
     selectionActive: timelineSelectionActive.value,
     entryContext: evolutionEntryContext.value,
@@ -4610,6 +4625,19 @@ function relationDetailPayload(relation) {
     year: endpointYears.length ? endpointYears.join(" → ") : "年代未明",
     yearBelowTitle: true,
     sections: [
+      {
+        label: "层级跳转：",
+        value: `前往${currentCanvasYear()}年层级图（自动展开）`,
+        evidenceAction: {
+          label: "打开层级",
+          ariaLabel: `在${currentCanvasYear()}年打开层级图`,
+          run: () => openHierarchyFromEvolution({
+            entityId: evolutionReturnEntityId(),
+            year: currentCanvasYear(),
+            reason: "detail-action",
+          }),
+        },
+      },
       { label: "关系：", value: relation.label },
       { label: "来源：", value: sources || "来源端点未完整记录。" },
       { label: "目标：", value: targets || "目标端点未完整记录。" },
@@ -4663,6 +4691,19 @@ function evolutionDetailPayload(svg) {
       year: detailHeader.year,
       yearBelowTitle: compositeEvent.band === "institution",
       sections: [
+        {
+          label: "层级跳转：",
+          value: `前往${compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear()}年层级图（自动展开）`,
+          evidenceAction: {
+            label: "打开层级",
+            ariaLabel: `在${compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear()}年打开层级图`,
+            run: () => openHierarchyFromEvolution({
+              entityId: subject.entityId ?? compositeEvent.entityId ?? selectedId.value,
+              year: compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear(),
+              reason: "detail-action",
+            }),
+          },
+        },
         { label: "信息带：", value: compositeEvent.band === "institution" ? "机构结构演变" : compositeEvent.band === "staff" ? "官员 / 吏员 / 编制演变" : "职责演变" },
         { label: "事件：", value: eventTitle },
         ...relationOriginalSections({
@@ -4690,6 +4731,9 @@ function evolutionDetailPayload(svg) {
   if (selected?.kind === "timepoint") {
     const event = selected.item;
     const entity = entityMap.get(event.entityId) || selectedEntity();
+    const jumpComparison = evolutionSelectionComparison(selected, evolutionEntryYear());
+    const jumpYear = jumpComparison?.year ?? currentCanvasYear();
+    const jumpEntityId = event.entityId ?? entity?.id ?? selectedId.value;
     if (event.structuralHierarchyChange && event.hierarchyChange) {
       const change = event.hierarchyChange;
       const child = entityMap.get(change.childId);
@@ -4697,7 +4741,7 @@ function evolutionDetailPayload(svg) {
       const nextParent = entityMap.get(change.nextParentId);
       const evidence = evidenceLinesForKeys(event.evidenceKeys, event.quotation);
       const relationshipOriginal = relationshipSourceOriginal(props.data, event.evidenceKeys);
-      const comparison = evolutionSelectionComparison(selected, evolutionEntryYear());
+      const comparison = jumpComparison;
       const role = event.hierarchyRole === "subject"
         ? "本机构的上级发生变化"
         : event.hierarchyRole === "former_parent"
@@ -4715,6 +4759,19 @@ function evolutionDetailPayload(svg) {
         title: entity?.title || "层级变化",
         year: eventTimeLabel(event),
         sections: [
+          {
+            label: "层级跳转：",
+            value: `前往${jumpYear}年层级图（自动展开）`,
+            evidenceAction: {
+              label: "打开层级",
+              ariaLabel: `在${jumpYear}年打开层级图`,
+              run: () => openHierarchyFromEvolution({
+                entityId: jumpEntityId,
+                year: jumpYear,
+                reason: "detail-action",
+              }),
+            },
+          },
           { label: "事件：", value: event.event || event.hierarchyChangeLabel || "改隶事件" },
           {
             label: "事件类型：",
@@ -4803,6 +4860,19 @@ function evolutionDetailPayload(svg) {
       title: entity?.title || "时间节点",
       year: eventTimeLabel(event),
       sections: [
+        {
+          label: "层级跳转：",
+          value: `前往${jumpYear}年层级图（自动展开）`,
+          evidenceAction: {
+            label: "打开层级",
+            ariaLabel: `在${jumpYear}年打开层级图`,
+            run: () => openHierarchyFromEvolution({
+              entityId: jumpEntityId,
+              year: jumpYear,
+              reason: "detail-action",
+            }),
+          },
+        },
         { label: "事件：", value: event.event || "原文未单列事件名。" },
         {
           label: "事件类型：",
@@ -4839,10 +4909,24 @@ function evolutionDetailPayload(svg) {
   const segmentLabel = lane?.segments?.length
     ? lane.segments.map((segment) => `${segment.startYear}—${segment.endYear}`).join("；")
     : "当前算法未确认宋代存续段。";
+  const jumpYear = currentCanvasYear();
   return {
     title: entity.title,
     year: `${timepoints.length} 个时间点`,
     sections: [
+      {
+        label: "层级跳转：",
+        value: `前往${jumpYear}年层级图（自动展开）`,
+        evidenceAction: {
+          label: "打开层级",
+          ariaLabel: `在${jumpYear}年打开层级图`,
+          run: () => openHierarchyFromEvolution({
+            entityId: entity.id,
+            year: jumpYear,
+            reason: "detail-action",
+          }),
+        },
+      },
       { label: "实体类型：", value: entity.type },
       { label: "入口上下文：", value: evolutionCurrentEntryText() },
       {
@@ -5808,32 +5892,64 @@ function enterEvolutionView({ entityId = null, sourceView = viewMode.value } = {
   viewMode.value = "evolution";
 }
 
+function evolutionSelectedYear() {
+  const selectedItem = selectedEvolutionItem.value;
+  if (selectedItem?.kind === "timepoint") {
+    const year = evolutionSelectionComparison(
+      selectedItem,
+      evolutionEntryContext.value?.entryYear,
+    )?.year;
+    if (year != null) return year;
+  }
+  if (compositeSelectedEvent.value) {
+    const year = compositeSelectedEvent.value.year
+      ?? compositeSelectedEvent.value.yearStart;
+    if (year != null) return Math.round(Number(year));
+  }
+  return currentCanvasYear();
+}
+
 function evolutionReturnEntityId() {
   const selectedItem = selectedEvolutionItem.value;
   if (selectedItem?.kind === "timepoint" && selectedItem.item?.entityId != null) {
     return selectedItem.item.entityId;
   }
+  if (compositeSelectedEvent.value) {
+    const entityId = compositeSelectedEvent.value.subject?.entityId
+      ?? compositeSelectedEvent.value.entityId;
+    if (entityId != null) return entityId;
+  }
   return selectedId.value ?? evolutionEntryContext.value?.entryEntityId ?? null;
 }
 
 function evolutionHierarchyResolution() {
-  const selectedItem = selectedEvolutionItem.value;
-  if (selectedItem?.kind !== "timepoint") return { targets: [] };
-  const year = evolutionSelectionComparison(
-    selectedItem,
-    evolutionEntryContext.value?.entryYear,
-  )?.year;
+  const selectedItem = selectedEvolutionItem.value
+    || (compositeSelectedEvent.value ? compositeEventSelection(compositeSelectedEvent.value) : null);
+  let year;
+  let requestedId;
+  if (selectedItem && selectedItem.kind !== "relation") {
+    year = evolutionSelectionComparison(
+      selectedItem,
+      evolutionEntryContext.value?.entryYear,
+    )?.year;
+    requestedId = selectedItem.kind === "composite-event"
+      ? (selectedItem.item?.subject?.entityId ?? selectedItem.item?.entityId ?? selectedId.value)
+      : selectedItem.item?.entityId;
+  } else {
+    year = currentCanvasYear();
+    requestedId = selectedId.value ?? evolutionEntryContext.value?.entryEntityId;
+  }
   if (year == null) {
     return { targets: [], message: "该时间点年份未定，无法定位编制机构" };
   }
 
-  const requested = entityMap.get(selectedItem.item?.entityId);
+  const requested = entityMap.get(requestedId);
   if (!requested) return { targets: [], message: `${year}年没有明确编制机构` };
   const snapshot = yearSnapshot(year);
   const snapshotStaffEdges = requested.type === "官职"
     ? staffEdgesForEvolutionTimepoint({
       officialId: requested.id,
-      timepointId: selectedItem.item?.id,
+      timepointId: selectedItem?.item?.id,
       staffEdges: props.data.staffEdges || [],
       snapshotStaffEdges: snapshot.staffEdges,
     })
@@ -5864,7 +5980,7 @@ function openHierarchyFromEvolution({ entityId = null, year = null, reason = "en
   if (!requested) return;
   const targetYear = Number.isFinite(Number(year))
     ? Math.round(Number(year))
-    : currentCanvasYear();
+    : evolutionSelectedYear();
   const targetSnapshot = yearSnapshot(targetYear);
   const context = resolveHierarchyReturnContext({
     entityId: requested.id,
@@ -5882,7 +5998,15 @@ function openHierarchyFromEvolution({ entityId = null, year = null, reason = "en
   }
   selectedId.value = institution.id;
   selectedEvolutionItem.value = null;
-  focusHierarchyContext(institution, true);
+  compositeSelectedEvent.value = null;
+  focusHierarchyContext(institution, true, { expandSelf: true });
+  if (requested.type === "官职") {
+    expandedDetailId.value = institution.id;
+    inlineDetailOfficialId.value = requested.id;
+  } else {
+    expandedDetailId.value = null;
+    inlineDetailOfficialId.value = null;
+  }
   hierarchyReturnNotice.value = context.active
     ? null
     : {
@@ -6120,7 +6244,8 @@ function bindTemplateControls(svg) {
         this.setAttribute("transform", `translate(${viewLabelCenter} 98.84)`);
         const returningFromEvolution = targetMode === "hierarchy"
           && viewMode.value === "evolution";
-        const returnLabel = returningFromEvolution ? "返回层级" : "层级视图";
+        const returnYear = evolutionSelectedYear();
+        const returnLabel = returningFromEvolution ? `返回层级（${returnYear}年）` : "层级视图";
         // 编制视图只能从层级机构词条的右下角入口进入；顶栏只承担返回层级。
         const canActivate = !viewModeLocked.value && targetMode === "hierarchy"
           && (viewMode.value === "composition"
@@ -6134,7 +6259,7 @@ function bindTemplateControls(svg) {
             const focus = entityMap.get(compositionFocusId.value);
             if (focus) {
               selectedId.value = focus.id;
-              focusHierarchyContext(focus, true);
+              focusHierarchyContext(focus, true, { expandSelf: true });
             }
           }
           if (!viewModeLocked.value) viewMode.value = "hierarchy";
@@ -6145,7 +6270,7 @@ function bindTemplateControls(svg) {
         this.setAttribute(
           "aria-label",
           returningFromEvolution
-            ? `返回层级（${currentCanvasYear() === evolutionEntryYear() ? "入口年" : "当前年"}）`
+            ? `返回层级（${returnYear}年）`
             : "层级视图",
         );
         d3.select(this).on("click.view-mode", canActivate ? activateView : null);
