@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 from collections import defaultdict, deque
@@ -41,7 +42,7 @@ def _rows(connection: sqlite3.Connection, query: str, ids: set[int]) -> list[dic
     if not ids:
         return []
     marks = ",".join("?" for _ in ids)
-    return [dict(row) for row in connection.execute(query.format(ids=marks), sorted(ids))]
+    return [dict(row) for row in connection.execute(query.format(ids=marks), sorted(ids) * query.count("{ids}"))]
 
 
 def _depths(edges: list[dict], root: int, maximum: int = 3) -> dict[int, int]:
@@ -59,6 +60,18 @@ def _depths(edges: list[dict], root: int, maximum: int = 3) -> dict[int, int]:
                 depths[child] = depths[parent] + 1
                 queue.append(child)
     return depths
+
+
+def _event_date(event: dict) -> dict:
+    raw = event.get("raw_time") or "时间未定"
+    value = str(event.get("event_time") or "")
+    kind = event.get("time_type")
+    if kind == "exact" and re.fullmatch(r"-?\d{1,4}", value):
+        return {"raw": raw, "start": int(value), "end": int(value), "type": "exact", "note": "结构化事件时间"}
+    match = re.fullmatch(r"(-?\d{1,4})—(-?\d{1,4})", value)
+    if kind == "range" and match and int(match[1]) < int(match[2]):
+        return {"raw": raw, "start": int(match[1]), "end": int(match[2]), "type": "range", "note": "事件时间范围"}
+    return {"raw": raw, "start": None, "end": None, "type": "unknown", "note": "结构化事件时间未定"}
 
 
 def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEFAULT_DICTIONARY) -> dict:
@@ -91,6 +104,16 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
         for point in timepoints:
             point["date"] = _date(point["time"])
         points_by_id = {point["id"]: point for point in timepoints}
+        events = _rows(entries, """SELECT * FROM TimelineEvents
+            WHERE active=1 AND (entity_id IN ({ids}) OR source_entity_id IN ({ids}) OR target_entity_id IN ({ids}))
+            ORDER BY id""", entity_ids) if entries.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone() else []
+        for event in events:
+            for key in ("source_record_ids", "event_evidence_ids", "field_overrides"):
+                try:
+                    event[key] = json.loads(event[key] or ("{}" if key == "field_overrides" else "[]"))
+                except (TypeError, json.JSONDecodeError):
+                    event[key] = {} if key == "field_overrides" else []
+            event["date"] = _event_date(event)
         relationships = hierarchy + staffing
         for relation in relationships:
             source_date = points_by_id.get(relation["subject_id"], {}).get("date", _date(relation["source_time"]))
@@ -106,6 +129,10 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
             citations += _rows(entries, "SELECT * FROM Citations WHERE target_table='Timepoints' AND target_id IN ({ids}) ORDER BY id", point_ids)
         if relation_ids:
             citations += _rows(entries, "SELECT * FROM Citations WHERE target_table='Relationships' AND target_id IN ({ids}) ORDER BY id", relation_ids)
+        evidence_ids = {int(value) for event in events for value in event["event_evidence_ids"] if str(value).isdigit()}
+        existing_citations = {row["id"] for row in citations}
+        if evidence_ids - existing_citations:
+            citations += _rows(entries, "SELECT * FROM Citations WHERE id IN ({ids}) ORDER BY id", evidence_ids - existing_citations)
         titles = {row["title"] for row in entities}
         dictionary_rows = [dict(row) for row in dictionary.execute("SELECT id,title,page,text,fields FROM chapter1t12") if row["title"] in titles]
         dictionary_by_title = {}
@@ -124,6 +151,7 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
             "timepoints": timepoints,
             "hierarchy": hierarchy,
             "staffing": staffing,
+            "events": events,
             "citations": citations,
             "summary": {
                 "direct_institutions": sum(1 for depth in depths.values() if depth == 1),
@@ -131,6 +159,7 @@ def load_atlas(entries_path: Path = DEFAULT_ENTRIES, dictionary_path: Path = DEF
                 "staff_entities": len(staff_ids),
                 "hierarchy_records": len(hierarchy),
                 "staffing_records": len(staffing),
+                "mapped_events": len(events),
             },
             "disclaimer": "关系时间只表示该条记录所附时间；无法据此直接推定完整存续区间。",
         }

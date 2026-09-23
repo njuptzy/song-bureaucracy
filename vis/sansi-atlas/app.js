@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
-const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', evidenceTab: 'records', selectedRecord: null, showAll: false };
+const state = { data: null, selectedId: 406, kind: 'institution', query: '', depth: 'all', staffKind: 'all', period: 'all', evidenceTab: 'records', selectedRecord: null, showAllEvents: false, showAllPoints: false };
+const eventTypeNames = { establish: '设置', restore: '复置', abolish: '罢废', rename: '改名', reorganize: '改制', merge: '合并', split: '分拆', incorporate: '并入', affiliation_start: '隶属开始', affiliation_end: '隶属结束', affiliation_change: '隶属变化', staffing_change: '编制变化', duty_change: '职掌变化', duty_transfer: '职掌移交', observed: '见存', unclassified: '待归类' };
+const laneNames = { evolution: '机构演变', affiliation: '隶属关系', staff: '官吏编制', duty: '职责变化' };
 let index = null;
 
 function element(tag, className = '', text = '') {
@@ -16,6 +18,7 @@ function title(id) { return entity(id)?.title || `实体 #${id}`; }
 function nameSort(a, b) { return title(a).localeCompare(title(b), 'zh-CN'); }
 function recordKey(table, id) { return `${table}:${id}`; }
 function dateLabel(date) { return date?.raw || '时间未定'; }
+function shortText(value, length = 76) { const text = String(value || ''); return text.length > length ? `${text.slice(0, length)}…` : text; }
 function knownYear(date) { return date?.type === 'exact' && date.start != null && date.start === date.end ? date.start : null; }
 function inPeriod(date) {
   if (state.period === 'all') return true;
@@ -27,6 +30,7 @@ function inPeriod(date) {
 function citationsFor(table, id) { return index.citations.get(recordKey(table, id)) || []; }
 function recordsFor(id) {
   return [
+    ...(index.events.get(id) || []).map(item => ({ table: 'TimelineEvents', item })),
     ...(index.points.get(id) || []).map(item => ({ table: 'Timepoints', item })),
     ...(index.hierarchyByEntity.get(id) || []).map(item => ({ table: 'Relationships', item })),
     ...(index.staffByEntity.get(id) || []).map(item => ({ table: 'Relationships', item })),
@@ -34,10 +38,11 @@ function recordsFor(id) {
 }
 
 function makeIndex(data) {
-  const result = { entities: new Map(data.entities.map(item => [item.id, item])), points: new Map(), citations: new Map(), hierarchyByEntity: new Map(), staffByEntity: new Map(), children: new Map(), parents: new Map(), staffOf: new Map(), postsOf: new Map() };
+  const result = { entities: new Map(data.entities.map(item => [item.id, item])), points: new Map(), events: new Map(), citations: new Map(), citationsById: new Map(), hierarchyByEntity: new Map(), staffByEntity: new Map(), children: new Map(), parents: new Map(), staffOf: new Map(), postsOf: new Map() };
   const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
   for (const point of data.timepoints) push(result.points, point.entity_id, point);
-  for (const citation of data.citations) push(result.citations, recordKey(citation.target_table, citation.target_id), citation);
+  for (const event of data.events || []) for (const id of new Set([event.entity_id, event.source_entity_id, event.target_entity_id].filter(id => id != null))) push(result.events, id, event);
+  for (const citation of data.citations) { push(result.citations, recordKey(citation.target_table, citation.target_id), citation); result.citationsById.set(citation.id, citation); }
   for (const relation of data.hierarchy) {
     push(result.hierarchyByEntity, relation.source_entity_id, relation);
     push(result.hierarchyByEntity, relation.target_entity_id, relation);
@@ -57,8 +62,13 @@ function selectEntity(id) {
   if (!entity(id)) return;
   state.selectedId = Number(id);
   state.selectedRecord = null;
-  state.showAll = false;
+  state.showAllEvents = false;
+  state.showAllPoints = false;
   state.kind = entity(id).type === '机构' ? 'institution' : 'staff';
+  state.query = '';
+  $('search').value = '';
+  state.depth = 'all';
+  state.staffKind = 'all';
   const url = new URL(location.href);
   url.searchParams.set('entity', String(id));
   history.replaceState(null, '', url);
@@ -97,7 +107,7 @@ function pathTo(id) {
 
 function renderSummary() {
   const s = state.data.summary;
-  $('summary-title').textContent = `从三司出发，逐条查看 ${s.hierarchy_records} 条机构关系与 ${s.staffing_records} 条编制关系`;
+  $('summary-title').textContent = `从三司出发，核对 ${s.hierarchy_records} 条机构关系、${s.staffing_records} 条编制关系与 ${s.mapped_events} 条事件判断`;
   const stats = [['直接下属', s.direct_institutions], ['下属机构', s.descendant_institutions], ['相关职官', s.staff_entities]];
   replace($('summary-stats'), ...stats.map(([label, value]) => add(element('span'), element('b', '', value), element('em', '', label))));
 }
@@ -151,7 +161,7 @@ function relationshipSection(label, rows, key, emptyText) {
     const known = records.map(record => knownYear(record.date)).filter(year => year != null);
     add(names, element('strong', '', title(id)), element('small', '', known.length ? `记载于 ${[...new Set(known)].sort((a, b) => a - b).join('、')} 年` : '记载时间未定'));
     add(identity, element('span', 'relation-symbol', entity(id)?.type === '机构' ? '机' : '职'), names);
-    const evidence = button(`${records.length} 条依据`, 'relation-proof', () => selectRecord('Relationships', records[0], records));
+    const evidence = button(`${records.length} 条记录`, 'relation-proof', () => selectRecord('Relationships', records[0], records));
     evidence.title = `查看 ${title(id)} 的全部 ${records.length} 条关系记录`;
     add(row, identity, evidence); list.append(row);
   }
@@ -162,17 +172,38 @@ function timepointSection(id) {
   const section = element('section', 'section');
   const all = [...(index.points.get(id) || [])].filter(point => point.event && point.event !== '占位' && inPeriod(point.date));
   all.sort((a, b) => (knownYear(a.date) ?? 9999) - (knownYear(b.date) ?? 9999) || a.id - b.id);
-  add(section, add(element('div', 'section-heading'), element('h3', '', '本体时间记录'), element('span', '', `${all.length} 条`)));
+  add(section, add(element('div', 'section-heading'), element('h3', '', '原始时间点'), element('span', '', `${all.length} 条`)));
   if (!all.length) return add(section, element('p', 'empty-note', '该筛选范围内没有可展示的时间点。'));
   const list = element('div', 'timeline-list');
-  const shown = state.showAll ? all : all.slice(0, 8);
+  const shown = state.showAllPoints ? all : all.slice(0, 8);
   for (const point of shown) {
     const row = button('', 'timeline-entry', () => selectRecord('Timepoints', point));
-    add(row, element('time', '', dateLabel(point.date)), element('span', 'event-name', point.event), element('small', '', `T${point.id} · ${point.event_type || '类型未载'} · ${point.lifecycle_effect || '状态未载'}`));
+    add(row, element('time', '', dateLabel(point.date)), element('span', 'event-name', shortText(point.event)), element('small', '', `T${point.id} · ${point.event_type || '类型未载'} · ${point.lifecycle_effect || '状态未载'}`));
     list.append(row);
   }
   section.append(list);
-  if (all.length > 8) section.append(button(state.showAll ? '收起时间记录' : `展开全部 ${all.length} 条时间记录`, 'all-records', () => { state.showAll = !state.showAll; renderExploration(); }));
+  if (all.length > 8) section.append(button(state.showAllPoints ? '收起时间记录' : `展开全部 ${all.length} 条时间记录`, 'all-records', () => { state.showAllPoints = !state.showAllPoints; renderExploration(); }));
+  return section;
+}
+
+function eventSection(id) {
+  const section = element('section', 'section');
+  const all = [...(index.events.get(id) || [])].filter(event => inPeriod(event.date));
+  all.sort((a, b) => (knownYear(a.date) ?? 9999) - (knownYear(b.date) ?? 9999) || a.id - b.id);
+  add(section, add(element('div', 'section-heading'), element('h3', '', '已判读事件'), element('span', '', `${all.length} 条`)));
+  add(section, element('p', 'guide', '这是从原始时间点和关系生成、之后可校订的事件字段。类型和泳道标为待核时，请回看右侧引文。'));
+  if (!all.length) return add(section, element('p', 'empty-note', '该筛选范围内没有已判读事件。'));
+  const list = element('div', 'timeline-list');
+  const shown = state.showAllEvents ? all : all.slice(0, 8);
+  for (const event of shown) {
+    const row = button('', 'timeline-entry', () => selectRecord('TimelineEvents', event));
+    add(row, element('time', '', event.date.type === 'exact' ? `${event.date.start} 年 · ${dateLabel(event.date)}` : dateLabel(event.date)),
+      element('span', 'event-name', shortText(event.description || '事件文字未载')),
+      element('small', '', `V${event.id} · ${laneNames[event.lane] || '待归类'} · ${eventTypeNames[event.event_type] || event.event_type || '类型未载'}${Object.keys(event.field_overrides || {}).length ? ' · 人工修订' : ''}`));
+    list.append(row);
+  }
+  section.append(list);
+  if (all.length > 8) section.append(button(state.showAllEvents ? '收起事件判断' : `展开全部 ${all.length} 条事件判断`, 'all-records', () => { state.showAllEvents = !state.showAllEvents; renderExploration(); }));
   return section;
 }
 
@@ -180,12 +211,14 @@ function exportCurrent() {
   const id = state.selectedId;
   const records = recordsFor(id);
   const citationKeys = new Set(records.map(({ table, item }) => recordKey(table, item.id)));
+  const evidenceIds = new Set((index.events.get(id) || []).flatMap(event => event.event_evidence_ids || []).map(Number));
   const payload = {
     entity: entity(id),
     timepoints: index.points.get(id) || [],
+    events: index.events.get(id) || [],
     hierarchy: index.hierarchyByEntity.get(id) || [],
     staffing: index.staffByEntity.get(id) || [],
-    citations: state.data.citations.filter(row => citationKeys.has(recordKey(row.target_table, row.target_id))),
+    citations: state.data.citations.filter(row => citationKeys.has(recordKey(row.target_table, row.target_id)) || evidenceIds.has(row.id)),
     note: state.data.disclaimer,
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
@@ -207,13 +240,13 @@ function renderExploration() {
   const tools = element('div', 'filter-bar');
   add(tools, element('span', '', '按记录时间'), (() => {
     const select = element('select'); select.setAttribute('aria-label', '按记录时间筛选');
-    [['all', '全部时间'], ['early', '960—999 年'], ['middle', '1000—1059 年'], ['reform', '1060—1127 年'], ['south', '1128 年以后'], ['unknown', '时间未定']].forEach(([value, label]) => {
+    [['all', '全部时间'], ['early', '960—999 年'], ['middle', '1000—1059 年'], ['reform', '1060—1127 年'], ['south', '1128 年以后'], ['unknown', '时间段或未定']].forEach(([value, label]) => {
       const option = element('option', '', label); option.value = value; option.selected = state.period === value; select.append(option);
     });
     select.addEventListener('change', () => { state.period = select.value; renderExploration(); });
     return select;
   })(), button('导出此实体数据', 'chip', exportCurrent));
-  const lead = element('p', 'guide', state.data.disclaimer);
+  const lead = element('p', 'guide', `${state.data.disclaimer} 上方路径用于导航；若有多条上级或编制关系，以下方逐条记录为准。`);
   const sections = [];
   if (current.type === '机构') {
     sections.push(relationshipSection('直接下属机构', index.children.get(id) || [], 'target_entity_id', '该筛选范围内没有下属机构关系记录。'));
@@ -222,30 +255,39 @@ function renderExploration() {
   } else {
     sections.push(relationshipSection('编制所属机构', index.staffOf.get(id) || [], 'source_entity_id', '该筛选范围内没有编制隶属记录。'));
   }
-  sections.push(timepointSection(id));
+  sections.push(eventSection(id), timepointSection(id));
   replace(main, path, header, tools, lead, ...sections);
 }
 
 function recordDescription(table, item) {
   if (table === 'Timepoints') return item.event || '时间点记载';
+  if (table === 'TimelineEvents') return item.description || '事件文字未载';
   return `${title(item.source_entity_id)} → ${title(item.target_entity_id)}`;
 }
 function recordArticle(table, item) {
   const block = element('article', 'record-block');
-  const prefix = table === 'Timepoints' ? 'T' : 'R';
+  const prefix = table === 'Timepoints' ? 'T' : table === 'TimelineEvents' ? 'V' : 'R';
   add(block, element('h3', '', recordDescription(table, item)));
   const meta = element('div', 'record-meta');
-  add(meta, element('span', '', `${prefix}${item.id}`), element('span', '', table === 'Timepoints' ? '时间点' : item.relation_type),
-    element('span', '', table === 'Timepoints' ? dateLabel(item.date) : item.date ? `两端同纪年：${dateLabel(item.date)}` : '两端纪年未能确认同一年'));
+  add(meta, element('span', '', `${prefix}${item.id}`), element('span', '', table === 'Timepoints' ? '原始时间点' : table === 'TimelineEvents' ? '事件判断' : item.relation_type),
+    element('span', '', table !== 'Relationships' ? dateLabel(item.date) : item.date ? `两端同纪年：${dateLabel(item.date)}` : '两端纪年未能确认同一年'));
   block.append(meta);
-  if (table === 'Relationships') {
+  if (table === 'TimelineEvents') {
+    add(block, element('p', '', `泳道：${laneNames[item.lane] || '待归类'}；事件类型：${eventTypeNames[item.event_type] || item.event_type || '未载'}；时间类型：${item.time_type || '未载'}${item.event_time == null ? '' : `；时间值：${item.event_time}`}`));
+    add(block, element('p', '', `核验状态：${item.review_status === 'confirmed' ? '已核' : '待核'}${Object.keys(item.field_overrides || {}).length ? '；含人工修订字段' : ''}`));
+    const refs = (item.source_record_ids || []).map(source => `${source.table === 'Timepoints' ? 'T' : 'R'}${source.id}`);
+    add(block, element('p', '', `来源记录：${refs.length ? refs.join('、') : '未载'}`));
+    if (item.mapping_reason) add(block, element('p', '', `映射依据：${item.mapping_reason}`));
+  } else if (table === 'Relationships') {
     add(block, element('p', '', `来源：${dateLabel(item.source_date)}；目标：${dateLabel(item.target_date)}`));
     if (item.staff_type || item.staff_quota != null) add(block, element('p', '', `人员类型：${item.staff_type || '未载'}；员额：${item.staff_quota ?? '未载'}`));
   } else {
     add(block, element('p', '', `事件类型：${item.event_type || '未载'}；存续影响：${item.lifecycle_effect || '未载'}`));
   }
   if (item.quotation) add(block, element('p', 'quotation', item.quotation));
-  const citations = citationsFor(table, item.id);
+  const citations = table === 'TimelineEvents'
+    ? [...new Set(item.event_evidence_ids || [])].map(id => index.citationsById.get(Number(id))).filter(Boolean)
+    : citationsFor(table, item.id);
   if (citations.length) {
     for (const citation of citations) {
       const cite = element('div', 'citation');
@@ -276,9 +318,9 @@ function renderEvidence() {
     const { table, item, group } = state.selectedRecord;
     return replace(content, element('p', 'evidence-lead', group ? `同一对象共有 ${group.length} 条独立关系记录，按原始编号逐条保留。` : '所选记录的字段、纪年和引文如下。'), ...(group || [item]).map(record => recordArticle(table, record)));
   }
-  const points = (index.points.get(state.selectedId) || []).filter(item => item.event && item.event !== '占位');
-  const intro = element('p', 'evidence-lead', `该实体有 ${points.length} 条时间点、${(index.hierarchyByEntity.get(state.selectedId) || []).length} 条机构关系、${(index.staffByEntity.get(state.selectedId) || []).length} 条编制关系。点击中间的具体记录查看逐条引文。`);
-  replace(content, intro, ...points.slice(0, 12).map(point => recordArticle('Timepoints', point)));
+  const events = index.events.get(state.selectedId) || [];
+  const intro = element('p', 'evidence-lead', `该实体关联 ${events.length} 条事件判断、${(index.points.get(state.selectedId) || []).length} 条原始时间点、${(index.hierarchyByEntity.get(state.selectedId) || []).length} 条机构关系、${(index.staffByEntity.get(state.selectedId) || []).length} 条编制关系。点击中间的具体记录核对引文。`);
+  replace(content, intro, ...events.slice(0, 10).map(event => recordArticle('TimelineEvents', event)));
 }
 function render() { if (!state.data) return; renderSummary(); renderTabs(); renderDirectory(); renderExploration(); renderEvidence(); }
 

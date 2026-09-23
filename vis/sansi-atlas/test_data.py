@@ -1,9 +1,14 @@
 import unittest
 
-from data import DEFAULT_DICTIONARY, DEFAULT_ENTRIES, _depths, load_atlas
+from data import DEFAULT_DICTIONARY, DEFAULT_ENTRIES, _depths, _event_date, load_atlas
 
 
 class AtlasDataTests(unittest.TestCase):
+    def test_event_time_uses_structured_value_and_preserves_uncertainty(self):
+        self.assertEqual(_event_date({"time_type": "exact", "event_time": "960", "raw_time": "宋初"})["start"], 960)
+        self.assertEqual(_event_date({"time_type": "unknown", "event_time": None, "raw_time": "宋初"})["start"], None)
+        self.assertEqual(_event_date({"time_type": "range", "event_time": "1000—1005"})["end"], 1005)
+
     def test_depths_preserve_shortest_path_and_stop_at_three(self):
         edges = [
             {"source_entity_id": 406, "target_entity_id": 1},
@@ -32,6 +37,8 @@ class AtlasDataTests(unittest.TestCase):
                 self.assertEqual(item["source_date"]["start"], item["target_date"]["start"])
                 self.assertEqual(item["date"]["start"], item["date"]["end"])
         self.assertTrue(any(item["date"] is None for item in atlas["hierarchy"]))
+        self.assertTrue(any(item["entity_id"] == 406 and item["date"]["start"] == 960
+                            for item in atlas["events"]))
 
 
 if __name__ == "__main__":
