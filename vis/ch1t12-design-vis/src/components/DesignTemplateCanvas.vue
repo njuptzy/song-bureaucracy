@@ -2467,10 +2467,8 @@ function renderDynamicHierarchy(svg) {
   yearText.style.fontSize = "32px";
   setText(yearText, yearLabel);
   if (stageLabel) {
-    // 年内时刻以小一号字接在年份后，避免标题过长顶到左侧“宋朝”。
+    // 月日继承时间标题的字体、字号和颜色，作为同一行完整纪年居中显示。
     const stageSpan = svgElement("tspan", { dx: 10 });
-    stageSpan.style.fontSize = "20px";
-    stageSpan.style.fill = "#7a6a55";
     stageSpan.textContent = `· ${stageLabel}`;
     yearText.appendChild(stageSpan);
   }
