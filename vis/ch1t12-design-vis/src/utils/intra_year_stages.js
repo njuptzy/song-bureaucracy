@@ -63,20 +63,25 @@ export function focusSignature(snapshot, focusId, lineageIds = []) {
 
 /**
  * 两段之间的变化，供点击后说明“这一段变了什么”。
- * @returns {{appeared:number[], disappeared:number[], reparented:Array<{id, from, to}>,
+ * @returns {{appeared:number[], disappeared:number[], disappearedFrom:Array<{id, from}>,
+ *   reparented:Array<{id, from, to}>,
  *   childrenAdded:number[], childrenRemoved:number[],
  *   staffAdded:Array<{official, quota}>, staffRemoved:Array<{official, quota}>, staffChanged:Array<{official, from, to}>}}
  */
 export function diffFocusFacts(previous, next) {
   const result = {
-    appeared: [], disappeared: [], reparented: [],
+    appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
     childrenAdded: [], childrenRemoved: [],
     staffAdded: [], staffRemoved: [], staffChanged: [],
   };
   for (const [id, parents] of next.presence) {
     const before = previous.presence.get(id) ?? null;
     if (before == null && parents != null) result.appeared.push(id);
-    else if (before != null && parents == null) result.disappeared.push(id);
+    else if (before != null && parents == null) {
+      // 记下消失前的上级，供视图在原位置留下虚影。
+      result.disappeared.push(id);
+      result.disappearedFrom.push({ id, from: before });
+    }
     else if (before != null && String(before) !== String(parents)) result.reparented.push({ id, from: before, to: parents });
   }
   const beforeChildren = new Set(previous.children);

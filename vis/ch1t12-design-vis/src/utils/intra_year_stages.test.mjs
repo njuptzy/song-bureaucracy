@@ -68,6 +68,7 @@ test("两段之间的变化：出现、消失、改隶、下级与编制增减",
   assert.deepEqual(diffFocusFacts(before, after), {
     appeared: [3],
     disappeared: [],
+    disappearedFrom: [],
     reparented: [{ id: 4, from: [1], to: [3] }],
     childrenAdded: [],
     childrenRemoved: [2, 4],
@@ -103,4 +104,12 @@ test("前身、后继的出现与改隶也构成分段：选中总计司能切�
     intraYearStages(lineageData, 993, 3, { buildSnapshot: snapshot }).map((stage) => stage.label),
     ["年初", "五月二十一日", "十月", "十月十六日"],
   );
+});
+
+test("消失的焦点或前身、后继记下消失前的上级", () => {
+  const before = focusFacts({ entityIds: new Set([1, 2]), hierarchyEdges: [{ parent: 2, child: 1 }], staffEdges: [] }, 1, []);
+  const after = focusFacts({ entityIds: new Set([2]), hierarchyEdges: [], staffEdges: [] }, 1, []);
+  const diff = diffFocusFacts(before, after);
+  assert.deepEqual(diff.disappeared, [1]);
+  assert.deepEqual(diff.disappearedFrom, [{ id: 1, from: [2] }]);
 });

@@ -1497,24 +1497,32 @@ function hierarchyTreeData(rootId, depth = 0, visiting = new Set()) {
     .filter((id) => !nextVisiting.has(id))
     .sort(compareInstitutionIds);
   const shouldExpand = expandedHierarchyPath.includes(rootId);
+  // 本步撤去/移出的下级以虚影留在原分组中（只在该机构展开时显示）。
+  const ghosts = (currentGhostPlan?.childGhosts.get(rootId) || [])
+    .filter((ghost) => !allChildren.includes(ghost.id));
+  const ghostTag = new Map(ghosts.map((ghost) => [ghost.id, ghost.tag]));
+  const childIdsWithGhosts = [...allChildren, ...ghosts.map((ghost) => ghost.id)].sort(compareInstitutionIds);
+  const childTree = (id, childDepth) => (ghostTag.has(id)
+    ? ghostTreeNode(id, ghostTag.get(id))
+    : hierarchyTreeData(id, childDepth, nextVisiting));
   const groupedChildren = shouldExpand
     && showVirtualNodes.value
     ? buildSubordinateGroupNodes({
       parent: entity,
-      childIds: allChildren,
+      childIds: childIdsWithGhosts,
       entityMap,
       expandedGroupIds: expandedSubordinateGroupIds,
-      treeForChild: (id) => hierarchyTreeData(id, depth + 2, nextVisiting),
+      treeForChild: (id) => childTree(id, depth + 2),
     })
     : null;
-  const shownChildren = shouldExpand ? allChildren : [];
+  const shownChildren = shouldExpand ? childIdsWithGhosts : [];
   return {
     id: rootId,
     title: entity.title,
     childCount: allChildren.length,
-    hiddenCount: allChildren.length - shownChildren.length,
+    hiddenCount: shouldExpand ? 0 : allChildren.length,
     children: groupedChildren || shownChildren
-      .map((id) => hierarchyTreeData(id, depth + 1, nextVisiting))
+      .map((id) => childTree(id, depth + 1))
       .filter(Boolean),
   };
 }
@@ -1570,16 +1578,24 @@ function categoryForestData(category) {
   }
   const virtualId = `category:${category}`;
   const showRoots = !collapsedHierarchyIds.has(virtualId);
+  // 本步消失、原为根机构的，以虚影留在原制度分组中。
+  const ghostRoots = [...(currentGhostPlan?.rootGhosts || new Map())]
+    .filter(([id]) => !orderedRoots.includes(id) && entityMap.get(id) && entityCategory(entityMap.get(id)) === category);
+  const ghostRootTag = new Map(ghostRoots);
+  const rootsWithGhosts = [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds);
+  const rootTree = (id, depth) => (ghostRootTag.has(id)
+    ? ghostTreeNode(id, ghostRootTag.get(id))
+    : hierarchyTreeData(id, depth));
   const visibleRoots = !showVirtualNodes.value
-    ? orderedRoots.map((id) => hierarchyTreeData(id, 1)).filter(Boolean)
+    ? rootsWithGhosts.map((id) => rootTree(id, 1)).filter(Boolean)
     : showRoots
     ? buildInstitutionGroupNodes({
-      rootIds: orderedRoots,
+      rootIds: rootsWithGhosts,
       entityMap,
       category,
       groupNames: institutionGroupNames[category] || [],
       expandedGroupIds: expandedInstitutionGroupIds,
-      treeForRoot: (id) => hierarchyTreeData(id, 2),
+      treeForRoot: (id) => rootTree(id, 2),
     })
     : [];
   if (showVirtualNodes.value) {
@@ -1852,7 +1868,13 @@ function displayStaffFor(entityId) {
       byOfficial.set(edge.official, edge);
     }
   }
-  return [...byOfficial.values(), ...deferredStaffForView(entityId)];
+  // 本步撤去的编制留一根虚影书脊（只对观察机构、只在这一步）。
+  const removed = entityId === observedEntityId()
+    ? (stepReveal.value?.changes?.staffRemoved || [])
+      .filter((item) => !byOfficial.has(item.official) && entityMap.get(item.official)?.title?.trim())
+      .map((item) => ({ org: entityId, official: item.official, staff_quota: item.quota, ghostRemoved: true }))
+    : [];
+  return [...byOfficial.values(), ...deferredStaffForView(entityId), ...removed];
 }
 
 // 机构当年存续却无编制、而最早一批编制锚定在更晚年份时，以淡色书脊
@@ -2124,6 +2146,33 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     label.style.fill = isSelected ? "#866d6d" : "#351704";
     const isJumpTarget = isSelected && edge.official === jumpHighlightOfficialId.value;
     group.style.cursor = "pointer";
+    if (edge.ghostRemoved) {
+      // 本步撤去的编制：书脊与官名淡化、外框改淡朱红虚线，顶端标“撤”；不可点选。
+      group.classList.add("inline-official-ghost");
+      group.style.cursor = "default";
+      group.style.pointerEvents = "none";
+      for (const bar of group.querySelectorAll("rect.cls-15")) {
+        bar.style.opacity = "0.4";
+        bar.style.stroke = "#a23a26";
+        bar.style.strokeOpacity = "0.6";
+        bar.style.strokeDasharray = "2 2";
+      }
+      label.style.opacity = "0.45";
+      if (quota) quota.style.opacity = "0.45";
+      if (person) person.style.opacity = "0.45";
+      const tag = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      tag.setAttribute("x", String(INLINE_COMPOSITION.barX + INLINE_COMPOSITION.barWidth / 2));
+      tag.setAttribute("y", String(INLINE_COMPOSITION.barY - 3.2));
+      tag.setAttribute("text-anchor", "middle");
+      tag.setAttribute("class", "cls-39");
+      tag.style.fontSize = "7.5px";
+      tag.style.fontWeight = "600";
+      tag.style.fill = "#a23a26";
+      tag.textContent = "撤";
+      group.appendChild(tag);
+      compositionContent.appendChild(group);
+      return;
+    }
     const stageMark = edge.deferredYear == null ? intraYearStaffMarks(entity.id).get(edge.official) : null;
     if (stageMark) {
       // 本段新增或员额变化的编制：书脊描朱红边框，顶端标“新”/“改”。
@@ -2377,6 +2426,7 @@ function renderDynamicHierarchy(svg) {
     emperorRect,
   } = templates;
 
+  currentGhostPlan = stepGhostPlan();
   const data = categoryForestData(selectedCategory.value);
   if (!data) return;
   const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
@@ -3120,7 +3170,7 @@ function renderDynamicHierarchy(svg) {
     nodeGroup.classList.add("dynamic-tree-node");
     nodeGroup.setAttribute("role", "button");
     nodeGroup.setAttribute("tabindex", "0");
-    if (!node.data.isVirtual) nodeGroup.dataset.entityId = String(node.data.id);
+    if (!node.data.isVirtual && !node.data.isGhost) nodeGroup.dataset.entityId = String(node.data.id);
     if (node.data.isVirtual) {
       nodeGroup.dataset.virtualRole = node.data.isInstitutionGroup
         ? "institution-group"
@@ -3155,7 +3205,7 @@ function renderDynamicHierarchy(svg) {
     const label = nodeGroup.querySelector("text");
     const hiddenCount = node.data.hiddenCount || 0;
     if (!node.data.isVirtual) setText(label, node.data.title);
-    if (label && !node.data.isVirtual) label.dataset.entityId = String(node.data.id);
+    if (label && !node.data.isVirtual && !node.data.isGhost) label.dataset.entityId = String(node.data.id);
     const isExpanded = node.data.isInstitutionGroup
       ? expandedInstitutionGroupIds.includes(node.data.id)
       : node.data.isSubordinateGroup
@@ -3211,6 +3261,11 @@ function renderDynamicHierarchy(svg) {
         bar.setAttribute("opacity", ".55");
         nodeGroup.appendChild(bar);
       }
+    }
+    if (node.data.isGhost) {
+      // 虚影只作提示：不响应点击，不显示变化气泡与编制按钮。
+      styleGhostNode(nodeGroup, hitBounds, node.data);
+      continue;
     }
     appendNodeChangeIndicator(nodeGroup, node, hitBounds, indicatorGeometryByNode.get(node));
     // 点击其他节点时会同步重绘，早于 selectedId 的 watch 清除标记，所以这里同时校验当前选中。
@@ -7066,6 +7121,7 @@ function selectIntraYearStage(moment, isLast) {
 // 自动展开前先记下用户自己的展开状态；下一步先恢复它再揭示新变化，没变化就回到原状；
 // 用户手动展开/收起后，以当时的状态为新的基础。
 let stepRevealBase = null;
+let currentGhostPlan = null;
 const stepReveal = ref(null); // { changes, prefix }
 
 function hasFocusChanges(changes) {
@@ -7146,6 +7202,42 @@ function stepRevealMarks() {
   return marks;
 }
 
+// 本步撤去/移出的机构在原位置留下的虚影：
+// childGhosts: 上级 id → [{ id, tag }]；rootGhosts: id → tag（消失前为根机构）。
+function stepGhostPlan() {
+  const plan = { childGhosts: new Map(), rootGhosts: new Map() };
+  const changes = stepReveal.value?.changes;
+  const snapshot = currentSnapshot.value;
+  if (!changes || !snapshot) return plan;
+  const add = (parentId, id, tag) => {
+    if (!plan.childGhosts.has(parentId)) plan.childGhosts.set(parentId, []);
+    if (!plan.childGhosts.get(parentId).some((item) => item.id === id)) plan.childGhosts.get(parentId).push({ id, tag });
+  };
+  const anchorId = observedEntityId();
+  for (const id of changes.childrenRemoved) {
+    add(anchorId, id, snapshot.entityIds.has(id) ? "移出" : "撤");
+  }
+  for (const { id, from } of changes.disappearedFrom || []) {
+    const parent = from.find((parentId) => snapshot.entityIds.has(parentId));
+    if (parent != null) add(parent, id, "撤");
+    else if (!from.length) plan.rootGhosts.set(id, "撤");
+  }
+  return plan;
+}
+
+function ghostTreeNode(entityId, tag) {
+  return {
+    id: `ghost:${entityId}`,
+    ghostOf: entityId,
+    ghostTag: tag,
+    isGhost: true,
+    title: entityMap.get(entityId)?.title || String(entityId),
+    childCount: 0,
+    hiddenCount: 0,
+    children: [],
+  };
+}
+
 // 只展开变化所在的位置：观察机构在则展开到它；新增下级只展开其所在分组；
 // 编制变化打开编制书脊；观察机构此时不在，则展开到改隶或新出现的前身/后继。
 function revealStepChanges(changes) {
@@ -7154,13 +7246,14 @@ function revealStepChanges(changes) {
   const anchor = entityMap.get(observedEntityId());
   const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
   const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
-  // 需要露出的下级：新增的下级，以及改隶到观察机构名下的机构。
+  // 需要露出的下级：新增的下级、改隶到观察机构名下的机构，以及撤去/移出的下级（以虚影显示）。
   const addedChildren = [
     ...changes.childrenAdded,
     ...changes.reparented.filter((item) => item.to.includes(anchor?.id)).map((item) => item.id),
+    ...changes.childrenRemoved,
   ]
     .map((id) => entityMap.get(id))
-    .filter((entity) => entity && snapshot.entityIds.has(entity.id));
+    .filter(Boolean);
   if (anchorPresent) {
     focusHierarchyContext(anchor, true);
     if (addedChildren.length) {
@@ -7174,8 +7267,15 @@ function revealStepChanges(changes) {
     if (staffChanged) {
       expandedDetailId.value = anchor.id;
       inlineDetailField.value = "duty";
-      inlineCompositionScrollOffset = 0;
       inlineDetailOfficialId.value = null;
+      // 书脊多时卡片可横向滚动：滚到第一根有变化的书脊（新增、员额变化或撤去虚影），前留一根作参照。
+      const changedOfficials = new Set([
+        ...changes.staffAdded.map((item) => item.official),
+        ...changes.staffChanged.map((item) => item.official),
+        ...changes.staffRemoved.map((item) => item.official),
+      ]);
+      const firstChanged = displayStaffFor(anchor.id).findIndex((edge) => changedOfficials.has(edge.official));
+      inlineCompositionScrollOffset = Math.max(0, (firstChanged - 1) * INLINE_COMPOSITION.barPitch);
     } else if (expandedDetailId.value === anchor.id) {
       expandedDetailId.value = null;
     }
@@ -7184,9 +7284,47 @@ function revealStepChanges(changes) {
   // 改隶的机构层级更深，展开到它会连同新上级与所在分组一起展开。
   const target = [...changes.reparented.map((item) => item.id), ...changes.appeared]
     .map((id) => entityMap.get(id))
-    .find((entity) => entity && snapshot.entityIds.has(entity.id));
+    .find((entity) => entity && snapshot.entityIds.has(entity.id))
+    // 只有消失、没有接替者时，展开到消失者原来所在的分组，露出它的虚影。
+    || entityMap.get(changes.disappeared[0]);
   if (target) focusHierarchyContext(target, true);
   if (expandedDetailId.value === anchor?.id) expandedDetailId.value = null;
+}
+
+// 本步撤去/移出的机构虚影：外形淡化，外加淡朱红虚线框，顶端标“撤”/“移出”。
+function styleGhostNode(nodeGroup, bounds, nodeData) {
+  for (const child of [...nodeGroup.children]) child.style.opacity = "0.35";
+  nodeGroup.style.pointerEvents = "none";
+  nodeGroup.removeAttribute("role");
+  nodeGroup.removeAttribute("tabindex");
+  nodeGroup.classList.add("step-ghost-node");
+  nodeGroup.setAttribute("aria-label", `${nodeData.title}（本步${nodeData.ghostTag}）`);
+  if (!bounds) return;
+  const gap = 4;
+  nodeGroup.appendChild(svgElement("rect", {
+    class: "step-ghost-frame",
+    x: bounds.x - gap,
+    y: bounds.y - gap,
+    width: bounds.width + gap * 2,
+    height: bounds.height + gap * 2,
+    rx: 3,
+    fill: "none",
+    stroke: "#a23a26",
+    "stroke-opacity": 0.55,
+    "stroke-width": 1.2,
+    "stroke-dasharray": "2 2.5",
+  }));
+  const tag = svgElement("text", {
+    class: "cls-39",
+    x: bounds.x + bounds.width / 2,
+    y: bounds.y - gap - 3,
+    "text-anchor": "middle",
+  });
+  tag.style.fontSize = "9px";
+  tag.style.fontWeight = "600";
+  tag.style.fill = "#a23a26";
+  tag.textContent = nodeData.ghostTag;
+  nodeGroup.appendChild(tag);
 }
 
 // 本步变化的机构：朱红虚线框（观察对象为实线框）。
