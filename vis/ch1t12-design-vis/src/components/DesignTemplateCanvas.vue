@@ -6512,6 +6512,9 @@ function onHierarchyKeydown(event) {
 // ---------------- 节点变化点（时间轴刻度上的“珠子”） ----------------
 // 选中机构后，在年份刻度轴上标出它自身新设/撤销、改隶、下级增减的年份；
 // 悬停预览、点击跳转并保持说明卡片。变化由后台线程逐年比较层级截面得到。
+// 时间轴下方的结构变化点（及其说明、图例）暂时隐藏；改为 true 即恢复，
+// 隐藏期间也不启动后台推算。
+const NODE_CHANGE_MARKS_VISIBLE = false;
 const NODE_CHANGE_AXIS_Y = 1024;
 const NODE_CHANGE_CARD_BOTTOM = 903;
 const NODE_CHANGE_CARD_MAX_X = 1722; // 右侧留给 ◀ ▶ ＋ − 控件
@@ -6570,7 +6573,7 @@ function startNodeChangeWorker(data) {
   nodeChangeWorker = null;
   nodeChangeTimeline = null;
   nodeChangeInitialState = null;
-  if (!data?.entities) return;
+  if (!NODE_CHANGE_MARKS_VISIBLE || !data?.entities) return;
   const redraw = () => renderNodeChangeMarks(svgMountRef.value?.querySelector("svg.live-design-svg"));
   // 页面数据里嵌有 Vue 响应式代理，不能直接结构化克隆；序列化成 JSON 文本再传，
   // 同时用它的指纹判断能否复用上次推算的结果。
@@ -6954,7 +6957,7 @@ function nodeChangeSubject() {
 function renderNodeChangeMarks(svg) {
   if (!svg) return;
   svg.querySelector(".timeline-node-changes")?.remove();
-  if (viewMode.value !== "hierarchy") return;
+  if (!NODE_CHANGE_MARKS_VISIBLE || viewMode.value !== "hierarchy") return;
   const subject = nodeChangeSubject();
   if (!subject) return;
 
