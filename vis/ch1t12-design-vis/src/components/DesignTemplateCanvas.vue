@@ -6396,6 +6396,10 @@ function stepHierarchyStage(step) {
     const nextStages = intraYearStagesFor(year + 1);
     intraYearMoment.value = nextStages.length ? nextStages[0].moment : null;
     commitTimelineRange([year + 1, year + 1]);
+    if (nextStages.length) {
+      revealIntraYearChanges(nextStages[0]);
+      refreshTemplate();
+    }
     return true;
   }
   return false;
@@ -6935,14 +6939,45 @@ function stageContaining(stages, moment) {
 function selectIntraYearStage(moment, isLast) {
   // 最后一段与年末截面相同，统一记为年末，避免同一画面两种状态。
   intraYearMoment.value = isLast ? null : moment;
+  revealIntraYearChanges(stageContaining(currentIntraYearStages(), moment));
   refreshTemplate();
+}
+
+// 切到某段后把变化的部分直接展开：编制有变就打开选中机构的编制书脊，
+// 下级有变就展开选中机构，选中机构此时不在则展开到新出现或改隶的前身/后继。
+function revealIntraYearChanges(stage) {
+  const changes = stage?.changes;
+  const snapshot = currentSnapshot.value;
+  if (!changes || !snapshot) return;
+  const anchor = entityMap.get(intraYearAnchorId.value ?? selectedId.value);
+  const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
+  const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
+  const childrenChanged = changes.childrenAdded.length || changes.childrenRemoved.length;
+  // 改隶的机构层级更深，展开到它会连同新上级一起展开（如三部改隶三司时展开三司及“三部”分组）。
+  const lineageTarget = [...changes.reparented.map((item) => item.id), ...changes.appeared]
+    .map((id) => entityMap.get(id))
+    .find((entity) => entity && entity.id !== anchor?.id && snapshot.entityIds.has(entity.id));
+  const target = anchorPresent ? anchor : lineageTarget;
+  if (!target) return;
+  if (!anchorPresent || staffChanged || childrenChanged || changes.appeared.includes(anchor.id)
+    || changes.reparented.some((item) => item.id === anchor.id)) {
+    focusHierarchyContext(target, true, { expandSelf: target === anchor && Boolean(childrenChanged) });
+  }
+  if (target === anchor && staffChanged) {
+    expandedDetailId.value = anchor.id;
+    inlineDetailField.value = "duty";
+    inlineCompositionScrollOffset = 0;
+    inlineDetailOfficialId.value = null;
+  } else if (!anchorPresent && expandedDetailId.value === anchor?.id) {
+    expandedDetailId.value = null;
+  }
 }
 
 // 当前段相对上一段（首段相对上年末）的变化，写在分段按钮右侧，
 // 编制增减在层级图上看不出，靠这行说明体现。
 function intraYearChangeText(changes) {
   if (!changes) return "";
-  const quota = (value) => (value == null ? "" : `（${value}人）`);
+  const quota = (value) => (value == null || value === "" ? "" : `（${value}人）`);
   const parts = [];
   if (changes.appeared.length) parts.push(`出现：${nodeChangeNames(changes.appeared)}`);
   if (changes.disappeared.length) parts.push(`消失：${nodeChangeNames(changes.disappeared)}`);
@@ -6959,7 +6994,7 @@ function intraYearChangeText(changes) {
     parts.push(`编制减：${nodeChangeNames(changes.staffRemoved.map((item) => item.official), 3)}`);
   }
   for (const item of changes.staffChanged.slice(0, 2)) {
-    parts.push(`${titleOf(item.official)}员额${item.from ?? "未载"}→${item.to ?? "未载"}人`);
+    parts.push(`${titleOf(item.official)}员额${item.from || "未载"}→${item.to || "未载"}${item.to ? "人" : ""}`);
   }
   return parts.join("；");
 }
