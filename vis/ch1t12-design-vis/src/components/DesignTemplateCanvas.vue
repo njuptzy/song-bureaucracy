@@ -20,7 +20,8 @@ import {
   hierarchyEdgesWithoutCollectives,
   timepointMoment,
 } from "../utils/snapshot";
-import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
+import { diffFocusFacts, focusFacts, focusLineage, intraYearStages, supplementIntraYearSummary } from "../utils/intra_year_stages";
+import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
 import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
@@ -1562,7 +1563,12 @@ function renderSubordinateGroupCandidate() {
 function categoryForestData(category) {
   const roots = hierarchyRootEntities(category).map((entity) => entity.id);
   const orderedRoots = roots.sort(compareInstitutionIds);
-  const availableGroupIds = new Set(orderedRoots.map((entityId) => {
+  // 虚影也占据制度组；仅剩观察虚影时不能把该组当作空组折叠。
+  const ghostRoots = [...(currentGhostPlan?.rootGhosts || new Map())]
+    .filter(([id]) => !orderedRoots.includes(id) && entityMap.get(id) && entityCategory(entityMap.get(id)) === category);
+  const ghostRootTag = new Map(ghostRoots);
+  const rootsWithGhosts = [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds);
+  const availableGroupIds = new Set(rootsWithGhosts.map((entityId) => {
     const entity = entityMap.get(entityId);
     return institutionGroupId(category, entityInstitutionGroup(entity, category));
   }));
@@ -1578,11 +1584,6 @@ function categoryForestData(category) {
   }
   const virtualId = `category:${category}`;
   const showRoots = !collapsedHierarchyIds.has(virtualId);
-  // 本步消失、原为根机构的，以虚影留在原制度分组中。
-  const ghostRoots = [...(currentGhostPlan?.rootGhosts || new Map())]
-    .filter(([id]) => !orderedRoots.includes(id) && entityMap.get(id) && entityCategory(entityMap.get(id)) === category);
-  const ghostRootTag = new Map(ghostRoots);
-  const rootsWithGhosts = [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds);
   const rootTree = (id, depth) => (ghostRootTag.has(id)
     ? ghostTreeNode(id, ghostRootTag.get(id))
     : hierarchyTreeData(id, depth));
@@ -1649,26 +1650,36 @@ function nodeStructuralChangeSummary(node) {
   // 虚影一般不带圆圈；观察对象此时不存在而以虚影出现时，仍带圆圈，便于跳到它的前后变化。
   if (node.data.isGhost) {
     if (node.data.ghostOf !== observedEntityId()) return null;
-    return nodeChangeTimeline
-      ? summaryFromYearChanges(nodeChangeTimeline.get(node.data.ghostOf), year)
-      : changeSummaryForEntity(structuralChangeIndex, node.data.ghostOf, year);
+    return entityNodeChangeSummary(node.data.ghostOf, year);
   }
   // 逐年变化表就绪后，圆圈绑定节点“自身”的变化：机构的出现/消失、改隶、下级与编制增减；
   // 虚拟分组为成员进出。与 ＋/− 步进揭示的判断一致，跳过去一定能看到变化。
   if (nodeChangeTimeline) {
-    if (!node.data.isVirtual) return summaryFromYearChanges(nodeChangeTimeline.get(node.data.id), year);
+    if (!node.data.isVirtual) return entityNodeChangeSummary(node.data.id, year);
     if (node.data.isSubordinateGroup || node.data.isInstitutionGroup) {
       return summaryFromYearChanges(groupChangesFor(node.data), year);
     }
   }
   if (!node.data.isVirtual) {
-    return changeSummaryForEntity(structuralChangeIndex, node.data.id, year);
+    return entityNodeChangeSummary(node.data.id, year);
   }
   return changeSummaryForEntities(
     structuralChangeIndex,
     node.data.memberEntityIds || [],
     year,
   );
+}
+
+function entityNodeChangeSummary(entityId, year) {
+  const summary = nodeChangeTimeline
+    ? summaryFromYearChanges(nodeChangeTimeline.get(entityId), year)
+    : changeSummaryForEntity(structuralChangeIndex, entityId, year);
+  if (entityId !== observedEntityId()) return summary;
+  return supplementIntraYearSummary(toRaw(props.data), entityId, year, summary, {
+    stagesForYear: intraYearStagesFor,
+    yearMin: YEAR_MIN,
+    yearMax: YEAR_MAX,
+  });
 }
 
 function hierarchyChangeIndicatorGeometry(node) {
@@ -6709,8 +6720,8 @@ function jumpToNodeChange(nodeData, year) {
     nodeChangeGroupFocus.value = null;
     intraYearAnchorId.value = nodeData.id;
     const stages = intraYearStagesFor(year);
-    const firstChanged = stages.findIndex((stage, index) => index > 0 && hasFocusChanges(essentialStepChanges(stage.changes)));
-    intraYearMoment.value = firstChanged > 0 && firstChanged < stages.length - 1 ? stages[firstChanged].moment : null;
+    const firstChanged = stages.findIndex((stage) => hasFocusChanges(essentialStepChanges(stage.changes)));
+    intraYearMoment.value = firstChanged >= 0 && firstChanged < stages.length - 1 ? stages[firstChanged].moment : null;
   }
   if (singleSelectedYear() === year) {
     applyStepReveal();
@@ -7245,7 +7256,7 @@ function applyStepReveal() {
   const info = currentStepChangeInfo();
   stepReveal.value = info && hasFocusChanges(info.changes) ? info : null;
   if (stepReveal.value) revealStepChanges(stepReveal.value.changes);
-  else revealObservedGhost();
+  revealObservedGhost();
 }
 
 // 观察机构此时不存在：展开到它虚影所在的位置（上级机构或原制度分组），保证虚影与其圆圈可见。
@@ -7254,14 +7265,22 @@ function revealObservedGhost() {
   if (!placement) return;
   const entity = entityMap.get(placement.id);
   const parent = entityMap.get(placement.parent);
+  const previousPath = expandedHierarchyPath;
+  const previousGroups = expandedInstitutionGroupIds;
+  const previousSubgroups = expandedSubordinateGroupIds;
   if (parent) {
     focusHierarchyContext(parent, true);
     expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parent.id])];
     const group = subordinateGroupFor(parent.title, entity?.title);
-    if (group) expandedSubordinateGroupIds = [subordinateGroupId(parent.id, group)];
+    if (group) expandedSubordinateGroupIds.push(subordinateGroupId(parent.id, group));
   } else if (entity) {
     focusHierarchyContext(entity, true);
   }
+  expandedHierarchyPath = [...new Set([...previousPath, ...expandedHierarchyPath])];
+  expandedInstitutionGroupIds = [...new Set([...previousGroups, ...expandedInstitutionGroupIds])];
+  expandedSubordinateGroupIds = [...new Set([...previousSubgroups, ...expandedSubordinateGroupIds])];
+  collapsedHierarchyIds.delete(`category:${selectedCategory.value}`);
+  hierarchyPanFocusId = `ghost:${placement.id}`;
 }
 
 // 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
@@ -7304,28 +7323,20 @@ function stepGhostPlan() {
   return plan;
 }
 
-// 观察机构此时不存在：始终留一个虚影（带圆圈），放在它撤销前、或将来设立时的位置，
-// 便于继续跳到它的前后变化。
-// 观察机构此时不存在时，它的虚影放在哪里：撤销前的上级，或将来设立时的上级；都不在则作根机构。
+// 以真实年内快照定位虚影，不依赖会漏掉同年设撤的年度变化表。
 function observedGhostPlacement(snapshot) {
   const anchorId = observedEntityId();
   if (anchorId == null || !snapshot || snapshot.entityIds.has(anchorId)) return null;
-  const year = snapshot.year;
-  const changes = nodeChangeTimeline?.get(anchorId) || [];
-  const lastGone = [...changes].reverse().find((change) => change.year <= year && change.kinds.includes("disappear"));
-  const nextSet = changes.find((change) => change.year > year && change.kinds.includes("appear"));
-  const parents = lastGone ? (lastGone.parentsFrom || []) : (nextSet?.parentsTo || []);
-  return {
-    id: anchorId,
-    tag: lastGone ? "已撤" : "未设",
-    parent: parents.find((parentId) => snapshot.entityIds.has(parentId)) ?? null,
-  };
+  return observedGhostPlacementForMoment(toRaw(props.data), anchorId, snapshot.moment, {
+    currentSnapshot: snapshot,
+  });
 }
 
 function addObservedAbsentGhost(plan, snapshot) {
   const placement = observedGhostPlacement(snapshot);
   if (!placement) return;
-  const { id: anchorId, tag, parent } = placement;
+  const { id: anchorId, parent } = placement;
+  const tag = stepReveal.value?.changes.disappeared.includes(anchorId) ? "撤" : placement.tag;
   if (plan.rootGhosts.has(anchorId)) return;
   for (const items of plan.childGhosts.values()) if (items.some((item) => item.id === anchorId)) return;
   if (parent != null) {
@@ -7402,14 +7413,14 @@ function revealStepChanges(changes) {
   if (expandedDetailId.value === anchor?.id) expandedDetailId.value = null;
 }
 
-// 本步撤去/移出的机构虚影：外形淡化，外加淡朱红虚线框，顶端标“撤”/“移出”。
+// 本步撤去/移出的机构虚影：外形淡化，外加淡朱红虚线框，下方标“撤”/“移出”。
 function styleGhostNode(nodeGroup, bounds, nodeData) {
   for (const child of [...nodeGroup.children]) child.style.opacity = "0.35";
   nodeGroup.style.pointerEvents = "none";
   nodeGroup.removeAttribute("role");
   nodeGroup.removeAttribute("tabindex");
   nodeGroup.classList.add("step-ghost-node");
-  nodeGroup.setAttribute("aria-label", `${nodeData.title}（本步${nodeData.ghostTag}）`);
+  nodeGroup.setAttribute("aria-label", `${nodeData.title}（${nodeData.ghostTag}）`);
   if (!bounds) return;
   const gap = 4;
   nodeGroup.appendChild(svgElement("rect", {
