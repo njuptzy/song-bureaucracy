@@ -2350,6 +2350,34 @@ function hierarchyTemplates(svg) {
   return templates;
 }
 
+// 观察对象的节点外描一圈朱红边框（与时间轴撤销点、编制“新”标同色），
+// 与普通选中（深色填充）区分；不拦截点击。
+function appendObservedNodeFrame(nodeGroup, bounds) {
+  const gap = 5;
+  const box = {
+    x: bounds.x - gap,
+    y: bounds.y - gap,
+    width: bounds.width + gap * 2,
+    height: bounds.height + gap * 2,
+    rx: 4,
+    "pointer-events": "none",
+  };
+  // 淡朱红底衬在节点之下，外框压在节点之上。
+  const glow = svgElement("rect", { ...box, class: "observed-node-glow", fill: "#a23a26", "fill-opacity": 0.1 });
+  nodeGroup.insertBefore(glow, nodeGroup.firstChild);
+  const frame = svgElement("rect", {
+    ...box,
+    class: "observed-node-frame",
+    fill: "none",
+    stroke: "#a23a26",
+    "stroke-width": 2.2,
+  });
+  const title = svgElement("title");
+  title.textContent = "观察对象：时间轴变化点与年内分段围绕此处";
+  frame.appendChild(title);
+  nodeGroup.appendChild(frame);
+}
+
 function renderDynamicHierarchy(svg) {
   svg.querySelector(".hierarchy-year-marker")?.remove();
   const templates = hierarchyTemplates(svg);
@@ -3168,6 +3196,7 @@ function renderDynamicHierarchy(svg) {
       hitArea.setAttribute("aria-hidden", "true");
       nodeGroup.insertBefore(hitArea, nodeGroup.firstChild);
     }
+    if (hitBounds && node.data.id === observedNodeId()) appendObservedNodeFrame(nodeGroup, hitBounds);
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (!node.data.isVirtual && expandedDetailId.value === node.data.id) {
       // 详情 SVG 自带同一根书脊，隐藏基础节点以免两层描边和文字叠在一起。
@@ -6848,7 +6877,17 @@ function clearNodeChangeGroupFocus() {
   nodeChangeGroupFocus.value = null;
 }
 
-// 当前要在时间轴上标出变化点的对象：点过的虚拟分组，否则为选中的机构。
+// 观察对象：时间轴变化点、年内分段与编制高亮共同围绕的对象。点过的虚拟分组优先；
+// 否则为用户主动选中的机构——该机构某时不存在、选中被自动改到别处时仍保持不变。
+function observedEntityId() {
+  return nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? selectedId.value);
+}
+
+function observedNodeId() {
+  return nodeChangeGroupFocus.value?.id ?? observedEntityId();
+}
+
+// 当前要在时间轴上标出变化点的对象：点过的虚拟分组，否则为观察中的机构。
 function nodeChangeSubject() {
   const focus = nodeChangeGroupFocus.value;
   if (focus) {
@@ -6866,7 +6905,7 @@ function nodeChangeSubject() {
     }
     return { key: focus.id, title: focus.title, isGroup: true, changes: nodeChangeTimeline ? focus.changes : null };
   }
-  const entity = entityMap.get(selectedId.value);
+  const entity = entityMap.get(observedEntityId());
   if (!entity || entity.type !== "机构" || seatEntityIds.has(entity.id)
     || collectiveEntityIds.has(entity.id)) return null;
   return {
