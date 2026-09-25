@@ -19,6 +19,7 @@ function harness(initial) {
     stepRelationInstitutions: () => [],
     expandedHierarchyPath: [99], expandedInstitutionGroupIds: ['old'], expandedSubordinateGroupIds: ['old-child'],
     expandedDetailId: {value: 99}, inlineDetailOfficialId: {value: 100},
+    stepVisibleEntityIds: null,
     lastExpandedHierarchyId: 99, lastExpandedInstitutionGroupId: 'old', lastExpandedSubordinateGroupId: 'old-child',
     observedEntityId() { return state.focus; },
     observedFactsAt: focusFacts, diffFocusFacts,
@@ -56,6 +57,6 @@ test('跨到无变化年份保留空差异，不再展示目标年份的历史�
   assert.ok(state.stepReveal.value);
   assert.equal(state.hasFocusChanges(state.stepReveal.value.changes), false);
   assert.equal(state.reveals.length, 1);
-  assert.deepEqual([...state.expandedHierarchyPath], [1]);
+  assert.deepEqual([...state.stepVisibleEntityIds], [1]);
   assert.equal(state.expandedDetailId.value, null);
 });
