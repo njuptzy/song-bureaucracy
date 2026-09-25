@@ -1911,6 +1911,7 @@ function displayStaffFor(entityId) {
 }
 
 function stepCompositionOfficials(entityId) {
+  if (stepReveal.value?.closedCompositionIds?.includes(entityId)) return new Set();
   const changes = stepReveal.value?.changes;
   const officials = new Set();
   if (!changes) return officials;
@@ -2381,7 +2382,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
   card.appendChild(compositionViewport);
 
   const cardTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-  cardTitle.textContent = `${entity.title}：点击官职翻开详情书页，点击机构书脊${stepCompositionOfficials(entity.id).size ? '退出本步变化展示' : '收起'}`;
+  cardTitle.textContent = `${entity.title}：点击官职翻开详情书页，点击机构书脊收起`;
   card.appendChild(cardTitle);
   d3.select(card)
     .on("click.inline-detail", (event) => event.stopPropagation())
@@ -2391,7 +2392,11 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
     d3.select(titleLabel.parentElement).on("click.inline-detail-close", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      settleStepReveal();
+      stepRevealBase = null;
+      if (stepReveal.value) stepReveal.value = {
+        ...stepReveal.value,
+        closedCompositionIds: [...new Set([...(stepReveal.value.closedCompositionIds || []), entity.id])],
+      };
       expandedDetailId.value = null;
       inlineDetailOfficialId.value = null;
       refreshTemplate();
@@ -2402,7 +2407,11 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
     if (spine) styleGhostNode(spine, INLINE_TITLE_POLYGON_BOUNDS, nodeData);
   }
   if (entity.id === observedEntityId()) appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
-  else if (stepCompositionOfficials(entity.id).size) appendStepChangeFrame(card, INLINE_TITLE_POLYGON_BOUNDS, '编制变化');
+  else {
+    const mark = stepRevealMarks().get(entity.id)
+      || (stepCompositionOfficials(entity.id).size ? '编制变化' : null);
+    if (mark) appendStepChangeFrame(card, INLINE_TITLE_POLYGON_BOUNDS, mark);
+  }
   layer.appendChild(card);
 }
 
@@ -3520,7 +3529,8 @@ function renderDynamicHierarchy(svg) {
         }
         flushPendingNodeClick();
         const run = () => {
-          settleStepReveal();
+          // 阅读详情或手动展开不结束本步变化；只解除旧展开态的自动恢复。
+          stepRevealBase = null;
           if (node.data.isVirtual) {
             toggleVirtualNode(event);
             return;
@@ -8329,6 +8339,7 @@ function captureHierarchyFrame(svg, { cloneNodes = false } = {}) {
     if (!Number.isFinite(entityId) || !matrix) return;
     nodes.set(entityId, {
       entityId,
+      node,
       matrix,
       center: transformedCenter(node, matrix),
       cloneSource: cloneNodes ? node : null,
@@ -8401,9 +8412,7 @@ function playHierarchyTransition(svg, oldFrame, changes) {
   cancelHierarchyTransition(svg);
   const revision = ++activeTransitionAnimation;
   const newFrame = captureHierarchyFrame(svg);
-  newFrame.nodes.forEach((item, entityId) => {
-    item.node = svg.querySelector(`.dynamic-tree-node[data-entity-id='${entityId}']`);
-  });
+  // 使用捕获几何时的同一个 DOM；编制卡与隐藏基础节点可能共享实体编号。
   if (!oldFrame?.nodes?.size || reduceMotionQuery?.matches) {
     return;
   }

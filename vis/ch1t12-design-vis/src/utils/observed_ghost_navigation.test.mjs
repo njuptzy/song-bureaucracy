@@ -8,6 +8,32 @@ import { nodeChangeIndicatorLayout, nodeChangeIndicatorItems } from './node_chan
 
 // Execute the actual canvas orchestration with small data/DOM-independent doubles.
 const canvas = readFileSync(new URL("../components/DesignTemplateCanvas.vue", import.meta.url), "utf8");
+test('动画几何和目标DOM都指向编制卡，而非同编号隐藏基础节点', () => {
+  const base = {dataset: {entityId: '3'}, getCTM: () => ({e: 10})};
+  const card = {dataset: {entityId: '3'}, getCTM: () => ({e: 90})};
+  const context = loadFunctions(['captureHierarchyFrame'], {
+    relativeAffineMatrix: (_, matrix) => matrix,
+    transformedCenter: (_, matrix) => ({x: matrix.e, y: 0}),
+  });
+  const frame = context.captureHierarchyFrame({getCTM: () => ({}), querySelectorAll: () => [base, card]});
+  assert.equal(frame.nodes.get(3).node, card);
+  assert.equal(frame.nodes.get(3).matrix.e, 90);
+});
+
+test('单击展开保持变化标记，关闭某个自动编制卡不影响其他卡', () => {
+  const changes = {descendantStaffChanges: [{org: 3, official: 10}, {org: 4, official: 11}]};
+  const context = loadFunctions(['stepCompositionOfficials'], {
+    stepReveal: {value: {changes, closedCompositionIds: [3]}},
+    observedEntityId: () => 1, currentSnapshot: {value: {staffEdges: []}},
+    stepRevealBase: {}, node: {data: {isVirtual: true}}, event: {}, toggleVirtualNode() {},
+  });
+  assert.equal(context.stepCompositionOfficials(3).size, 0);
+  assert.deepEqual([...context.stepCompositionOfficials(4)], [11]);
+  const run = canvas.match(/const run = \(\) => \{[^]*?\n        \};/)[0];
+  vm.runInContext(`${run}\nrun();`, context);
+  assert.equal(context.stepReveal.value.changes, changes);
+  assert.equal(context.stepRevealBase, null);
+});
 function loadFunctions(names, state) {
   const context = vm.createContext(state);
   for (const name of names) {
