@@ -489,6 +489,71 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual(changed["staff_quota"], 2)
         self.assertEqual(changed["staff_type"], "吏")
 
+    def _staff_evidence(self):
+        return [{"mode": "new", "citation": "《测试志》卷五", "quotation": "甲司置甲官一员"}]
+
+    def test_staff_relation_can_be_inserted_and_committed(self):
+        self.store.add_group({
+            "reason": "原文载甲司置甲官一员，补编制隶属",
+            "operations": [{
+                "action": "insert",
+                "target_table": "Relationships",
+                "after": {"subject_id": 10, "object_id": 30, "relation_type": "编制隶属",
+                          "staff_quota": 1, "staff_type": "官"},
+                "evidence": self._staff_evidence(),
+            }],
+        })
+        self.store.commit("补甲司甲官编制")
+        with sqlite3.connect(self.database) as connection:
+            row = connection.execute(
+                "SELECT relation_type,staff_quota,staff_type,quotation FROM Relationships "
+                "WHERE subject_id=10 AND object_id=30 AND relation_type='编制隶属'"
+            ).fetchone()
+        self.assertEqual(row, ("编制隶属", 1, "官", "甲司置甲官一员"))
+
+    def test_staff_relation_insert_requires_institution_to_official(self):
+        with self.assertRaisesRegex(REVISION.RevisionError, "编制关系.*来源必须是机构"):
+            self.store.add_group({
+                "reason": "方向写反",
+                "operations": [{
+                    "action": "insert",
+                    "target_table": "Relationships",
+                    "after": {"subject_id": 30, "object_id": 10, "relation_type": "编制隶属"},
+                    "evidence": self._staff_evidence(),
+                }],
+            })
+
+    def test_unsupported_relation_type_cannot_be_inserted(self):
+        with self.assertRaisesRegex(REVISION.RevisionError, "关系类型"):
+            self.store.add_group({
+                "reason": "暂不支持的类型",
+                "operations": [{
+                    "action": "insert",
+                    "target_table": "Relationships",
+                    "after": {"subject_id": 10, "object_id": 20, "relation_type": "上下级机构"},
+                    "evidence": self._staff_evidence(),
+                }],
+            })
+
+    def test_existing_staff_relation_update_can_be_committed(self):
+        database = self.root / "staff-commit.db"
+        make_database(database)
+        with sqlite3.connect(database) as connection:
+            connection.execute("INSERT INTO Relationships VALUES (102,10,30,'编制隶属',1,'官','甲官一员')")
+            connection.commit()
+        store = REVISION.RevisionStore(database, normalize_time)
+        store.add_group({
+            "reason": "复核员额",
+            "operations": [{
+                "action": "update", "target_table": "Relationships", "target_id": 102,
+                "after": {"staff_quota": 2},
+                "evidence": self._staff_evidence(),
+            }],
+        })
+        store.commit("校正甲官员额")
+        with sqlite3.connect(database) as connection:
+            self.assertEqual(connection.execute("SELECT staff_quota FROM Relationships WHERE id=102").fetchone(), (2,))
+
     def test_evidence_and_external_change_are_hard_validation_boundaries(self):
         # 修改理由已改为选填（见 test_draft_group_accepts_empty_reason）；
         # 证据缺失与外部改动仍是硬边界。

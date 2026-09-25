@@ -179,12 +179,21 @@
       </fieldset>
     </section>
 
-    <section v-if="!drawer && editMode && connectionMode" class="selection-editor connection-editor" aria-label="新建前后演变区域">
+    <section v-if="!drawer && editMode && connectionMode" class="selection-editor connection-editor" aria-label="新建关系区域">
       <fieldset class="editor-frame">
-        <legend class="editor-heading editor-frame-title"><strong>新建前后演变</strong></legend>
+        <legend class="editor-heading editor-frame-title"><strong>新建{{ connectRelationType }}</strong></legend>
         <div class="editor-frame-scroll">
           <template v-if="connectSource && connectTarget">
             <header class="editor-context-heading"><strong>{{ connectLabel }}</strong></header>
+            <label class="field field-wide"><span>关系类型</span>
+              <select v-model="connectRelationType">
+                <option v-for="type in INSERTABLE_RELATION_TYPES" :key="type" :value="type">{{ type }}</option>
+              </select>
+            </label>
+            <template v-if="connectRelationType === '编制隶属'">
+              <label class="field"><span>员额</span><input v-model="connectStaffQuota" type="number" min="0" placeholder="未载可留空" /></label>
+              <label class="field"><span>人员类型</span><input v-model="connectStaffType" type="text" placeholder="如 官、吏" /></label>
+            </template>
             <label class="field field-wide"><span>关系说明</span><input v-model="connectQuotation" type="text" /></label>
             <label class="field field-wide"><span>修改理由（选填）</span><textarea v-model="connectReason" rows="2" placeholder="可留空"></textarea></label>
             <label class="field field-wide"><span>出处</span><input v-model="connectEvidence.citation" type="text" /></label>
@@ -333,6 +342,11 @@ const normalizedTime = ref(null);
 const localError = ref("");
 const commitSummary = ref("");
 const connectReason = ref("");
+// 连接两个时间点时可新增的关系类型（与 revision_store.INSERTABLE_RELATION_TYPES 一致）。
+const INSERTABLE_RELATION_TYPES = ["前后演变", "编制隶属"];
+const connectRelationType = ref("前后演变");
+const connectStaffQuota = ref("");
+const connectStaffType = ref("");
 const connectQuotation = ref("");
 const connectEvidence = reactive({ citation: "", quotation: "" });
 const eventForm=reactive({lane:null,event_type:'unclassified',time_type:'unknown',event_time:null,entity_id:null,source_entity_id:null,target_entity_id:null,relation_type:null,staff_type:null,staff_quota:null,review_status:'pending',lifecycle_effect:null});
@@ -480,6 +494,21 @@ const normalizedLabel = computed(() => {
   const span = item.year_end && item.year_end !== item.year_start ? `${item.year_start}—${item.year_end}` : `${item.year_start}`;
   return `${span} 年 · ${item.time_type}`;
 });
+function connectEntityType(point) {
+  return (props.data?.entities || []).find((item) => item.id === point?.entityId)?.type || "";
+}
+
+// 两端选定后按实体类型给出默认关系：机构 → 官职默认编制隶属，其余默认前后演变。
+watch(() => [props.connectSource?.id, props.connectTarget?.id], () => {
+  if (!props.connectSource || !props.connectTarget) return;
+  connectRelationType.value = connectEntityType(props.connectSource) === "机构"
+    && connectEntityType(props.connectTarget) === "官职"
+    ? "编制隶属"
+    : "前后演变";
+  connectStaffQuota.value = "";
+  connectStaffType.value = "";
+});
+
 const connectLabel = computed(() => {
   const title = (point) => {
     const entity = (props.data?.entities || []).find((item) => item.id === point?.entityId);
@@ -655,8 +684,15 @@ function swapRelation() {
 }
 
 function submitConnection() {
+  const relationType = connectRelationType.value;
+  const isStaff = relationType === "编制隶属";
+  if (isStaff && (connectEntityType(props.connectSource) !== "机构" || connectEntityType(props.connectTarget) !== "官职")) {
+    localError.value = "编制隶属须由机构（来源）指向官职（目标）";
+    return;
+  }
+  const quota = String(connectStaffQuota.value ?? "").trim();
   emit("add-connection", {
-    label: "新增前后演变关系",
+    label: `新增${relationType}关系`,
     reason: connectReason.value,
     operations: [{
       action: "insert",
@@ -664,7 +700,12 @@ function submitConnection() {
       after: {
         subject_id: originalPointId(props.connectSource),
         object_id: originalPointId(props.connectTarget),
+        relation_type: relationType,
         quotation: connectQuotation.value || connectEvidence.quotation,
+        ...(isStaff ? {
+          staff_quota: quota === "" ? null : Number(quota),
+          staff_type: String(connectStaffType.value || "").trim() || null,
+        } : {}),
       },
       evidence: [{ mode: "new", ...connectEvidence }],
     }],

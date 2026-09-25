@@ -63,6 +63,9 @@ def is_temp(value) -> bool:
     return isinstance(value, str) and value.startswith("tmp:")
 
 
+INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属")
+
+
 def editable_relation_kind(relation_type: str | None) -> str | None:
     """Return the supported editor family without changing relation semantics."""
     if relation_type == "编制隶属":
@@ -660,7 +663,14 @@ class RevisionStore:
         else:
             if action == "insert":
                 after = dict(after_input)
-                after["relation_type"] = "前后演变"
+                # 可新增前后演变与编制隶属；未指定类型时沿用原默认的前后演变。
+                relation_type = str(after.get("relation_type") or "前后演变").strip()
+                if relation_type not in INSERTABLE_RELATION_TYPES:
+                    raise RevisionError(
+                        f"不支持新增“{relation_type}”关系类型，目前只能新增：{'、'.join(INSERTABLE_RELATION_TYPES)}",
+                        code="RELATION_TYPE_NOT_INSERTABLE",
+                    )
+                after["relation_type"] = relation_type
                 after.setdefault("staff_quota", None)
                 after.setdefault("staff_type", None)
                 after.setdefault("quotation", evidence[0]["quotation"] if evidence else "")
@@ -1255,6 +1265,8 @@ class RevisionStore:
             and operation["action"] != "delete"
             and not operation["automatic"]
         ]
+        # 与草稿校验（_validate_changed_state）同一规则：编制隶属须为机构→官职，
+        # 前后演变两端须同类；其余类型不可经版本工作区修改。
         for relation_id in changed_relation_ids:
             row = connection.execute(
                 """
@@ -1268,7 +1280,11 @@ class RevisionStore:
                 """,
                 (relation_id,),
             ).fetchone()
-            if not row or row[0] != "前后演变" or row[1] != row[2]:
+            kind = editable_relation_kind(row[0]) if row else None
+            if kind == "staff":
+                if row[1] != "机构" or row[2] != "官职":
+                    raise RevisionError("编制隶属关系必须由机构指向官职", code="INVALID_RELATION_ENDPOINTS")
+            elif kind != "evolution" or row[0] != "前后演变" or row[1] != row[2]:
                 raise RevisionError("前后演变关系端点类型或方向非法", code="INVALID_RELATION_ENDPOINTS")
         if self._table_exists(connection, "NormalizedTimes", "data"):
             mismatch = connection.execute(
