@@ -224,6 +224,34 @@ test('下级机构编制新增、员额变化和撤除书脊均能显示', () =>
   assert.equal(context.intraYearStaffMarks(3).get(12).short, '撤');
 });
 
+test('多机构自动编制卡各自计算完整宽度，只显示变化官职且选中互不串联', () => {
+  const changes = {...emptyChanges(), descendantStaffChanges: [
+    ...Array.from({length: 12}, (_, i) => ({org: 3, official: 100 + i, kind: 'added', to: 1})),
+    {org: 4, official: 100, kind: 'changed', from: 1, to: 2},
+  ]};
+  const context = loadFunctions(['stepCompositionOfficials', 'inlineCompositionGeometry'], {
+    stepReveal: {value: {changes}}, observedEntityId: () => 1,
+    expandedDetailId: {value: 3}, inlineDetailOfficialId: {value: 100}, inlineCompositionScrollOffset: 90,
+    displayStaffFor: org => org === 3
+      ? [...Array.from({length: 12}, (_, i) => ({official: 100 + i})), {official: 999}]
+      : [{official: 100}, {official: 999}],
+    clampCompositionScroll: (offset, max) => Math.max(0, Math.min(offset, max)),
+    INLINE_DETAIL_BOUNDS: {left: -16},
+    INLINE_COMPOSITION: {barX: 794.72, barPitch: 40, pageShift: 134, barWidth: 32,
+      panelX: 786.04, panelRightPadding: 12, maxPanelWidth: 330, spineX: 763.56,
+      pageXOffset: 37, pageWidth: 126},
+  });
+  const a = context.inlineCompositionGeometry(3), b = context.inlineCompositionGeometry(4);
+  assert.equal(a.staff.length, 12);
+  assert.ok(a.panelWidth > 330);
+  assert.equal(a.panelWidth, a.totalContentWidth);
+  assert.equal(a.maxScroll, 0);
+  assert.equal(b.staff.length, 1);
+  assert.equal(b.selectedIndex, -1);
+  assert.equal(b.scrollOffset, 0);
+  assert.equal(context.inlineCompositionScrollOffset, 90, '计算其他卡片几何不能改全局滚动状态');
+});
+
 test("焦点设撤保留所有附属变化；明细不截掉第三项员额或第五个机构", () => {
   const context = loadFunctions(["essentialStepChanges", "nodeChangeNames", "intraYearChangeLines", "intraYearChangeText"], {
     titleOf: (id) => `实体${id}`,

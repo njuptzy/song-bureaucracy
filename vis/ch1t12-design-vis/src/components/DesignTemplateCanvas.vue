@@ -1891,6 +1891,19 @@ function displayStaffFor(entityId) {
   return [...byOfficial.values(), ...deferredStaffForView(entityId), ...removed];
 }
 
+function stepCompositionOfficials(entityId) {
+  const changes = stepReveal.value?.changes;
+  const officials = new Set();
+  if (!changes) return officials;
+  if (entityId === observedEntityId()) {
+    for (const item of [...changes.staffAdded, ...changes.staffRemoved, ...changes.staffChanged]) officials.add(item.official);
+  }
+  for (const item of changes.descendantStaffChanges || []) {
+    if (item.org === entityId) officials.add(item.official);
+  }
+  return officials;
+}
+
 // 机构当年存续却无编制、而最早一批编制锚定在更晚年份时，以淡色书脊
 // 占位提示“编制后见”，便于识别员额概述句被挂到较晚时间点的情况。
 // 编制关系最早生效的时刻：每个状态取两端时间点中较晚者，多个状态取最早的一个；
@@ -1940,9 +1953,11 @@ function deferredStaffForView(entityId) {
 
 function inlineCompositionGeometry(entityId) {
   // 一个有效官职实体只生成一根书脊；重复关系和无标题端点不占空槽。
-  const staff = displayStaffFor(entityId);
+  const changedOfficials = stepCompositionOfficials(entityId);
+  const automatic = changedOfficials.size > 0;
+  const staff = displayStaffFor(entityId).filter((edge) => !automatic || (edge.deferredYear == null && changedOfficials.has(edge.official)));
   const selectedIndex = staff.findIndex(
-    (edge) => edge.official === inlineDetailOfficialId.value
+    (edge) => entityId === expandedDetailId.value && edge.official === inlineDetailOfficialId.value
   );
   const barX = (index) => (
     INLINE_COMPOSITION.barX
@@ -1960,11 +1975,11 @@ function inlineCompositionGeometry(entityId) {
   }
   const totalContentWidth = contentRight + INLINE_COMPOSITION.panelRightPadding
     - INLINE_COMPOSITION.panelX;
-  const panelWidth = Math.min(totalContentWidth, INLINE_COMPOSITION.maxPanelWidth);
+  const panelWidth = automatic ? totalContentWidth : Math.min(totalContentWidth, INLINE_COMPOSITION.maxPanelWidth);
   const panelRight = INLINE_COMPOSITION.panelX + panelWidth;
   const maxScroll = Math.max(0, totalContentWidth - panelWidth);
-  inlineCompositionScrollOffset = clampCompositionScroll(
-    inlineCompositionScrollOffset,
+  let scrollOffset = clampCompositionScroll(
+    automatic ? 0 : inlineCompositionScrollOffset,
     maxScroll
   );
   if (selectedIndex >= 0 && maxScroll > 0) {
@@ -1973,13 +1988,13 @@ function inlineCompositionGeometry(entityId) {
       + INLINE_COMPOSITION.pageXOffset
       + INLINE_COMPOSITION.pageWidth
       - INLINE_COMPOSITION.panelX;
-    if (selectedLeft < inlineCompositionScrollOffset) {
-      inlineCompositionScrollOffset = selectedLeft;
-    } else if (selectedRight > inlineCompositionScrollOffset + panelWidth) {
-      inlineCompositionScrollOffset = selectedRight - panelWidth;
+    if (selectedLeft < scrollOffset) {
+      scrollOffset = selectedLeft;
+    } else if (selectedRight > scrollOffset + panelWidth) {
+      scrollOffset = selectedRight - panelWidth;
     }
-    inlineCompositionScrollOffset = clampCompositionScroll(
-      inlineCompositionScrollOffset,
+    scrollOffset = clampCompositionScroll(
+      scrollOffset,
       maxScroll
     );
   }
@@ -1991,13 +2006,13 @@ function inlineCompositionGeometry(entityId) {
     panelWidth,
     totalContentWidth,
     maxScroll,
-    scrollOffset: inlineCompositionScrollOffset,
+    scrollOffset,
     left: INLINE_DETAIL_BOUNDS.left,
     right: panelRight - INLINE_COMPOSITION.spineX,
   };
 }
 
-function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
+function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeData = null) {
   if (!templateGroup || !layout || !entity) return;
   const card = templateGroup.cloneNode(true);
   card.classList.add("inline-design-detail", "dynamic-tree-node");
@@ -2008,6 +2023,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
   fitDynamicNodeLabel(titleLabel, entity.title, INLINE_TITLE_POLYGON_BOUNDS);
 
   const geometry = inlineCompositionGeometry(entity.id);
+  let cardScrollOffset = geometry.scrollOffset;
   const officialGroups = [...card.children].filter(
     (element) => element.tagName.toLowerCase() === "g" && element.querySelector("text.cls-64")
   );
@@ -2052,7 +2068,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
   ));
   const panelWidth = geometry.panelWidth;
 
-  const clipId = `inline-composition-clip-${entity.id}`;
+  const clipId = `inline-composition-clip-${String(nodeData?.id ?? entity.id).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const clipPath = document.createElementNS("http://www.w3.org/2000/svg", "clipPath");
   clipPath.id = clipId;
   clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
@@ -2079,17 +2095,18 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
   const sliderEnabled = slider.enabled;
   const { thumbWidth, thumbTravel } = slider;
   const updateCompositionScroll = (nextOffset) => {
-    inlineCompositionScrollOffset = clampCompositionScroll(nextOffset, geometry.maxScroll);
+    cardScrollOffset = clampCompositionScroll(nextOffset, geometry.maxScroll);
+    if (entity.id === expandedDetailId.value) inlineCompositionScrollOffset = cardScrollOffset;
     compositionContent.setAttribute(
       "transform",
-      `translate(${-inlineCompositionScrollOffset} 0)`
+      `translate(${-cardScrollOffset} 0)`
     );
     if (panelProgress && sliderEnabled) {
       const thumbX = INLINE_COMPOSITION.panelX
         + compositionSliderGeometry({
           panelWidth,
           totalContentWidth: geometry.totalContentWidth,
-          scrollOffset: inlineCompositionScrollOffset,
+          scrollOffset: cardScrollOffset,
           maxScroll: geometry.maxScroll,
         }).thumbOffset;
       panelProgress.setAttribute("x", String(thumbX));
@@ -2156,7 +2173,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     const quota = group.querySelector("text.cls-72");
     const person = group.querySelector("text.cls-74");
     fitQuotaLabel(quota, person, edge, group.querySelector("rect.cls-15"));
-    const isSelected = edge.official === inlineDetailOfficialId.value;
+    const isSelected = entity.id === expandedDetailId.value && edge.official === inlineDetailOfficialId.value;
     label.style.fill = isSelected ? "#866d6d" : "#351704";
     const isJumpTarget = isSelected && edge.official === jumpHighlightOfficialId.value;
     group.style.cursor = "pointer";
@@ -2245,6 +2262,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     d3.select(group).on("click.inline-official", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      expandedDetailId.value = entity.id;
       inlineDetailOfficialId.value = isSelected ? null : edge.official;
       inlineDetailField.value = "duty";
       refreshTemplate();
@@ -2307,7 +2325,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY)
       ? event.deltaX
       : event.deltaY;
-    updateCompositionScroll(inlineCompositionScrollOffset + delta);
+    updateCompositionScroll(cardScrollOffset + delta);
   };
   compositionViewport.addEventListener("wheel", scrollComposition, { passive: false });
   panelRect?.addEventListener("wheel", scrollComposition, { passive: false });
@@ -2320,7 +2338,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
         })
         .on("drag", (event) => {
           updateCompositionScroll(compositionScrollAfterDrag({
-            currentOffset: inlineCompositionScrollOffset,
+            currentOffset: cardScrollOffset,
             deltaX: event.dx,
             maxScroll: geometry.maxScroll,
             thumbTravel,
@@ -2334,7 +2352,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
   card.appendChild(compositionViewport);
 
   const cardTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-  cardTitle.textContent = `${entity.title}：点击官职翻开详情书页，点击机构书脊收起`;
+  cardTitle.textContent = `${entity.title}：点击官职翻开详情书页，点击机构书脊${stepCompositionOfficials(entity.id).size ? '退出本步变化展示' : '收起'}`;
   card.appendChild(cardTitle);
   d3.select(card)
     .on("click.inline-detail", (event) => event.stopPropagation())
@@ -2344,11 +2362,18 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     d3.select(titleLabel.parentElement).on("click.inline-detail-close", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      settleStepReveal();
       expandedDetailId.value = null;
       inlineDetailOfficialId.value = null;
       refreshTemplate();
     });
   }
+  if (nodeData?.isGhost) {
+    const spine = titleLabel?.parentElement;
+    if (spine) styleGhostNode(spine, INLINE_TITLE_POLYGON_BOUNDS, nodeData);
+  }
+  if (entity.id === observedEntityId()) appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
+  else if (stepCompositionOfficials(entity.id).size) appendStepChangeFrame(card, INLINE_TITLE_POLYGON_BOUNDS, '编制变化');
   layer.appendChild(card);
 }
 
@@ -2499,23 +2524,29 @@ function renderDynamicHierarchy(svg) {
   // 避免第三层气泡侵入第二层节点的底部区域。
   const depthGap = 150;
   const institutionDepthY = 295;
-  const expandedComposition = expandedDetailId.value != null
-    ? inlineCompositionGeometry(expandedDetailId.value)
-    : null;
+  const compositionGeometries = new Map();
+  for (const node of root.descendants()) {
+    if (node.data.isVirtual || node.data.isLayoutRoot) continue;
+    const id = node.data.ghostOf ?? node.data.id;
+    if (id === expandedDetailId.value || stepCompositionOfficials(id).size) {
+      compositionGeometries.set(node.data.id, inlineCompositionGeometry(id));
+    }
+  }
+  const compositionFor = (node) => compositionGeometries.get(node.data.id);
   const virtualNodeWidth = (node) => Math.max(
     Number(emperorRect.getAttribute("width")),
     node.data.title.length * 17.14 + 24
   );
   const nodeLeftExtent = (node) => {
     if (node.data.isVirtual) return virtualNodeWidth(node) / 2;
-    return expandedDetailId.value === node.data.id
-      ? Math.abs(expandedComposition?.left ?? INLINE_DETAIL_BOUNDS.left)
+    return compositionFor(node)
+      ? Math.abs(compositionFor(node).left)
       : 17;
   };
   const nodeRightExtent = (node) => {
     if (node.data.isVirtual) return virtualNodeWidth(node) / 2;
-    return expandedDetailId.value === node.data.id
-      ? Math.max(17, expandedComposition?.right ?? 17)
+    return compositionFor(node)
+      ? Math.max(17, compositionFor(node).right)
       : 17;
   };
   d3.tree()
@@ -2650,10 +2681,10 @@ function renderDynamicHierarchy(svg) {
       return { top: -height / 2, bottom: height / 2 };
     }
     return {
-      top: expandedDetailId.value === node.data.id
+      top: compositionFor(node)
         ? INLINE_DETAIL_BOUNDS.top
         : templatePolygonBounds.y - 196.11,
-      bottom: expandedDetailId.value === node.data.id
+      bottom: compositionFor(node)
         ? INLINE_DETAIL_BOUNDS.bottom
         : templatePolygonBounds.y + templatePolygonBounds.height - 196.11,
     };
@@ -2727,20 +2758,20 @@ function renderDynamicHierarchy(svg) {
       x,
       y,
       left: x + (
-        expandedDetailId.value === node.data.id
-          ? expandedComposition?.left ?? INLINE_DETAIL_BOUNDS.left
+        compositionFor(node)
+          ? compositionFor(node).left
           : -17
       ),
       right: x + (
-        expandedDetailId.value === node.data.id ? expandedComposition?.right ?? 17 : 17
+        compositionFor(node) ? compositionFor(node).right : 17
       ),
       top: y + (
-        expandedDetailId.value === node.data.id
+        compositionFor(node)
           ? INLINE_DETAIL_BOUNDS.top
           : templatePolygonBounds.y - 196.11
       ),
       bottom: y + (
-        expandedDetailId.value === node.data.id
+        compositionFor(node)
           ? INLINE_DETAIL_BOUNDS.bottom
           : templatePolygonBounds.y + templatePolygonBounds.height - 196.11
       ),
@@ -3191,7 +3222,7 @@ function renderDynamicHierarchy(svg) {
     }
   }
 
-  let expandedDetailNode = null;
+  const expandedDetailNodes = [];
   const stepMarks = stepRevealMarks();
   for (const node of hierarchyNodes) {
     if (node.data.isLayoutRoot) continue;
@@ -3269,7 +3300,8 @@ function renderDynamicHierarchy(svg) {
     if (hitBounds && node.data.id === observedNodeId()) appendObservedNodeFrame(nodeGroup, hitBounds);
     else if (hitBounds && stepMarks.has(node.data.id)) appendStepChangeFrame(nodeGroup, hitBounds, stepMarks.get(node.data.id));
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
-    if (!node.data.isVirtual && expandedDetailId.value === node.data.id) {
+    if (compositionFor(node)) {
+      expandedDetailNodes.push(node);
       // 详情 SVG 自带同一根书脊，隐藏基础节点以免两层描边和文字叠在一起。
       nodeGroup.style.visibility = "hidden";
     }
@@ -3341,13 +3373,12 @@ function renderDynamicHierarchy(svg) {
     if (!node.data.isVirtual) nodeGroup.setAttribute("aria-label", title.textContent);
 
     nodeGroup.style.cursor = "pointer";
-    if (!node.data.isVirtual && expandedDetailId.value === node.data.id) expandedDetailNode = node;
 
     if (compositionDetailButtonVisible({
       isVirtual: node.data.isVirtual,
       isExpanded,
       isSelected: node.data.id === selectedId.value,
-      isDetailOpen: expandedDetailId.value === node.data.id,
+      isDetailOpen: Boolean(compositionFor(node)),
     }) && polygonBounds) {
       const buttonSize = 11;
       const buttonX = polygonBounds.x + polygonBounds.width - buttonSize - 3;
@@ -3518,13 +3549,14 @@ function renderDynamicHierarchy(svg) {
     });
   }
 
-  if (expandedDetailNode) {
+  for (const expandedDetailNode of expandedDetailNodes) {
     renderInlineDetailCard(
       svg,
       layer,
       inlineDetailTemplate,
       nodeLayout.get(expandedDetailNode),
-      entityMap.get(expandedDetailNode.data.id)
+      entityMap.get(expandedDetailNode.data.ghostOf ?? expandedDetailNode.data.id),
+      expandedDetailNode.data
     );
   }
   svg.appendChild(viewport);
@@ -7398,8 +7430,7 @@ function applyStepReveal(info = currentStepChangeInfo()) {
   lastExpandedSubordinateGroupId = null;
   // 空差异也保留，避免详情/编制标记回退到目标分段的旧变化。
   stepReveal.value = info;
-  // 下级编制不能只留下机构上的概括标记；自动展示全部所属机构、官职与员额明细。
-  stepDetailsOpen.value = Boolean(info?.changes?.descendantStaffChanges?.length);
+  stepDetailsOpen.value = false;
   if (info) revealStepChanges(info.changes);
   revealObservedGhost();
   const changes = info?.changes;
