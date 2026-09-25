@@ -1732,9 +1732,22 @@ function appendNodeChangeIndicator(
       "dominant-baseline": "central",
     });
     label.textContent = item.label;
+    // 同年导航用明确尺寸的矢量箭头，避免宋体箭头字形过细、过小。
+    const isArrow = item.label === "←" || item.label === "→";
+    const glyph = isArrow ? svgElement("path", {
+      class: "node-change-indicator-arrow",
+      d: "M -5.5 0 H 5.5 M 1.5 -4 L 5.5 0 L 1.5 4",
+      transform: item.kind === "past" ? "rotate(180)" : "rotate(0)",
+      fill: "none",
+      stroke: item.kind === "past" ? "#fffdf8" : "#351704",
+      "stroke-width": 1.8,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "pointer-events": "none",
+    }) : label;
     const title = svgElement("title");
     title.textContent = item.title;
-    itemGroup.append(surface, label, title);
+    itemGroup.append(surface, glyph, title);
     marker.appendChild(itemGroup);
   });
   // 左圈跳到最近过去的变化年份，右圈跳到最近未来的；点在两圈之间按有的那一侧。
