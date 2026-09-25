@@ -536,6 +536,10 @@ const currentSnapshot = computed(() => {
 function currentIntraYearStages() {
   const year = singleSelectedYear();
   if (year == null || viewMode.value !== "hierarchy") return [];
+  return intraYearStagesFor(year);
+}
+
+function intraYearStagesFor(year) {
   const anchor = entityMap.get(intraYearAnchorId.value ?? selectedId.value);
   if (!anchor || anchor.type !== "机构") return [];
   const key = `${year}:${anchor.id}`;
@@ -2345,10 +2349,8 @@ function renderDynamicHierarchy(svg) {
     eras: props.data.meta?.eras,
     reigns: props.data.meta?.emperorReigns,
   });
-  const stageMoment = activeIntraYearMoment();
-  const stageLabel = stageMoment == null
-    ? ""
-    : stageContaining(currentIntraYearStages(), stageMoment)?.label || "";
+  // 有年内分段时，停在年末也标出最后一段的日期，逐段步进时标题日期不会忽有忽无。
+  const stageLabel = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity)?.label || "";
   // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
   // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
   const headerCenterY = 78;
@@ -6376,7 +6378,31 @@ function currentHierarchySvg() {
   return svgMountRef.value?.querySelector("svg.live-design-svg") || null;
 }
 // 年份（或选中的年份区间）整体前后移一年；到达边界时不动。
+// ＋/− 先在年内分段间逐段走，到头再跨年；跨入的年份若也有分段，
+// 前进时从“年初”开始，后退时停在年末（即最后一段）。
+function stepHierarchyStage(step) {
+  const year = singleSelectedYear();
+  if (year == null || viewMode.value !== "hierarchy") return false;
+  const stages = currentIntraYearStages();
+  if (stages.length) {
+    const index = stages.indexOf(stageContaining(stages, activeIntraYearMoment() ?? Infinity));
+    const target = index + step;
+    if (target >= 0 && target < stages.length) {
+      selectIntraYearStage(stages[target].moment, target === stages.length - 1);
+      return true;
+    }
+  }
+  if (step > 0 && year < YEAR_MAX) {
+    const nextStages = intraYearStagesFor(year + 1);
+    intraYearMoment.value = nextStages.length ? nextStages[0].moment : null;
+    commitTimelineRange([year + 1, year + 1]);
+    return true;
+  }
+  return false;
+}
+
 function stepHierarchyYear(step) {
+  if (stepHierarchyStage(step)) return true;
   const year = currentCanvasYear();
   const [start, end] = timelineSelectionActive.value ? selectedRange.value : [year, year];
   if ((step < 0 && start <= YEAR_MIN) || (step > 0 && end >= YEAR_MAX)) return false;
@@ -7037,8 +7063,8 @@ function renderIntraYearStages(svg) {
 const HIERARCHY_STEP_CONTROLS = [
   { key: "pan-left", x: 1737, width: 17, label: "画布向左移动", run: () => panHierarchyHorizontally(-1) },
   { key: "pan-right", x: 1761, width: 17, label: "画布向右移动", run: () => panHierarchyHorizontally(1) },
-  { key: "year-plus", x: 1781.87, width: 13.99, label: "后一年", run: () => stepHierarchyYear(1) },
-  { key: "year-minus", x: 1799.32, width: 13.99, label: "前一年", run: () => stepHierarchyYear(-1) },
+  { key: "year-plus", x: 1781.87, width: 13.99, label: "向后：年内下一段，没有则下一年", run: () => stepHierarchyYear(1) },
+  { key: "year-minus", x: 1799.32, width: 13.99, label: "向前：年内上一段，没有则上一年", run: () => stepHierarchyYear(-1) },
 ];
 function ensureHierarchyStepControls(svg) {
   let layer = svg.querySelector(".hierarchy-step-controls");
