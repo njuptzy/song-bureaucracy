@@ -34,8 +34,11 @@ test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局�
 test("圆圈跳转保留观察对象，落在首个变化分段后才揭示和重绘", () => {
   for (const changedAt of [0, 1]) {
     const changes = [];
+    let restored = false;
     const context = loadFunctions(["jumpToNodeChange"], {
-      settleStepReveal: () => {}, pinnedNodeChange: { value: null },
+      stepRevealBase: { originalExpansion: true },
+      restoreExpansionKeepingPan: () => { restored = true; },
+      settleStepReveal: () => { assert.equal(restored, true, "先恢复用户展开，避免累计上一步自动展开"); }, pinnedNodeChange: { value: null },
       navigationStep: { value: null },
       nodeChangeGroupFocus: { value: null }, intraYearAnchorId: { value: 1 },
       intraYearMoment: { value: null },
@@ -111,6 +114,7 @@ test("同年右圈使用精确月份，不回到该年首个变化", () => {
   const target = { year: 993, moment: 993.75, label: "十月", changes: { disappeared: [1] } };
   let reveals = 0;
   const context = loadFunctions(["jumpToNodeChange", "currentStageChangeInfo"], {
+    stepRevealBase: null,
     settleStepReveal: () => {}, pinnedNodeChange: { value: null }, navigationStep: { value: null },
     nodeChangeGroupFocus: { value: null }, intraYearAnchorId: { value: 1 }, intraYearMoment: { value: 993.4 },
     singleSelectedYear: () => 993, observedEntityId: () => 1,

@@ -6530,9 +6530,10 @@ function stepHierarchyStage(step) {
     }
   }
   if (step > 0 && year < YEAR_MAX) {
+    const reveal = prepareStepReveal();
     const nextStages = intraYearStagesFor(year + 1);
     intraYearMoment.value = nextStages.length ? nextStages[0].moment : null;
-    commitTimelineRange([year + 1, year + 1], { beforeRender: applyStepReveal });
+    commitTimelineRange([year + 1, year + 1], { beforeRender: reveal });
     prefetchStepNeighbors(year + 1);
     return true;
   }
@@ -6544,7 +6545,8 @@ function stepHierarchyYear(step) {
   const year = currentCanvasYear();
   const [start, end] = timelineSelectionActive.value ? selectedRange.value : [year, year];
   if ((step < 0 && start <= YEAR_MIN) || (step > 0 && end >= YEAR_MAX)) return false;
-  commitTimelineRange([start + step, end + step], { beforeRender: applyStepReveal });
+  const reveal = prepareStepReveal();
+  commitTimelineRange([start + step, end + step], { beforeRender: reveal });
   if (start === end) prefetchStepNeighbors(start + step);
   return true;
 }
@@ -6790,6 +6792,7 @@ function startNodeChangeWorker(data) {
 // 该年有年内分段时，停在第一个有变化的分段上（其后可用 ＋ 继续看）。
 function jumpToNodeChange(nodeData, target) {
   const year = typeof target === "number" ? target : target.year;
+  if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
   settleStepReveal();
   navigationStep.value = null;
   pinnedNodeChange.value = null;
@@ -7269,9 +7272,10 @@ function stageContaining(stages, moment) {
 }
 
 function selectIntraYearStage(moment, isLast) {
+  const reveal = prepareStepReveal();
   // 最后一段与年末截面相同，统一记为年末，避免同一画面两种状态。
   intraYearMoment.value = isLast ? null : moment;
-  applyStepReveal();
+  reveal();
   refreshTemplate();
 }
 
@@ -7332,12 +7336,29 @@ function restoreExpansionKeepingPan(saved) {
   hierarchyPanY = pan.y;
 }
 
-function applyStepReveal() {
+// 必须在改动年份/月日前捕获基准。后退也按刚离开的画面计算，
+// 不能复用目标分段相对其历史前一段的差异。
+function prepareStepReveal() {
+  const entityId = observedEntityId();
+  const snapshot = currentSnapshot.value;
+  const previousFacts = snapshot && entityId != null ? observedFactsAt(snapshot, entityId) : null;
+  navigationStep.value = null;
+  return () => {
+    const next = currentSnapshot.value;
+    const info = previousFacts && next ? {
+      changes: diffFocusFacts(previousFacts, observedFactsAt(next, entityId)),
+      prefix: "较上一步",
+    } : null;
+    applyStepReveal(info);
+  };
+}
+
+function applyStepReveal(info = currentStepChangeInfo()) {
   if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
   else stepRevealBase = captureHierarchyExpansion();
-  const info = currentStepChangeInfo();
-  stepReveal.value = info && hasFocusChanges(info.changes) ? info : null;
-  if (stepReveal.value) revealStepChanges(stepReveal.value.changes);
+  // 空差异也保留，避免详情/编制标记回退到目标分段的旧变化。
+  stepReveal.value = info;
+  if (info && hasFocusChanges(info.changes)) revealStepChanges(info.changes);
   revealObservedGhost();
 }
 
