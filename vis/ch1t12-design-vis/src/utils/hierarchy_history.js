@@ -4,7 +4,7 @@ import {MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMaj
 import {normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels, buildTimelineYearTicks} from './timeline_data.js';
 function normalizeText(element) { return (element.textContent || '').replace(/\s+/g, '').trim(); }
 function position(element) { const m=/translate\(([-.\d]+)[ ,]([-.\d]+)/.exec(element.getAttribute('transform')||''); return m ? {x:+m[1],y:+m[2]} : null; }
-function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END}) {
+function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis}) {
   const labelBaseY = 928.02;
   const labelRowGap = 13;
   const staticTitleSet = new Set(STATIC_MAJOR_EVENT_TITLES);
@@ -75,7 +75,7 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
     label.style.removeProperty("display");
     const labelLayout = labelLayouts[eventIndex];
     // The event band has room for two text rows; never spill into emperor labels.
-    if (labelLayout.row > 1) continue;
+    if (!preserveDesignAxis && labelLayout.row > 1) continue;
     label.setAttribute(
       "transform",
       `translate(${labelLayout.x} ${labelBaseY + labelLayout.row * labelRowGap})`,
@@ -99,8 +99,10 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
   svg.appendChild(eventLayer);
 }
 
-export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END = YEAR_MAX + 1, yearLabels}) {
+export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END = YEAR_MAX + 1, yearLabels, preserveDesignAxis = false}) {
   const tickPlan=adaptiveHistoryTicks([YEAR_MIN,YEAR_MAX],yearScale(YEAR_MAX)-yearScale(YEAR_MIN));
+  // 固定设计画板保留原稿刻度；可缩放的 timeline 继续使用自适应刻度。
+  if (!preserveDesignAxis) {
   const tickTemplate=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
   for(const line of svg.querySelectorAll('line')){
     if(+line.getAttribute('y2')===1023.75 && +line.getAttribute('x1')===+line.getAttribute('x2'))line.remove();
@@ -110,6 +112,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
     line.setAttribute('x1',x);line.setAttribute('x2',x);
     line.setAttribute('y1',year%tickPlan.majorStep===0?'1015.56':'1018');
     line.setAttribute('data-year-tick',year);svg.appendChild(line);
+  }
   }
   const originalTriangle = [...svg.querySelectorAll("path")].find(
     (path) => (path.getAttribute("d") || "").startsWith("M837.34,1027.81")
@@ -185,7 +188,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
   // 设计稿的 1109 年标记由三段竖线和上下端帽组成，需与静态三角一起隐藏。
   originalGuideLine?.parentElement?.parentElement?.style.setProperty("display", "none");
 
-  bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END});
+  bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis});
 
   if (eraRecords.length || emperorRecords.length) {
     const timelineDataLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -218,14 +221,14 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
       }
 
       for (const reign of emperorLabels) {
-        if (!reign.labelVisible || !historyNameFits(reign.name, reign.slotWidth, 14.26, 6)) continue;
+        if (!reign.labelVisible || (!preserveDesignAxis && !historyNameFits(reign.name, reign.slotWidth, 14.26, 6))) continue;
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", emperorClass);
         label.setAttribute("x", String(reign.labelX));
         label.setAttribute("y", "964.71");
         label.setAttribute("text-anchor", "middle");
         label.setAttribute("pointer-events", "none");
-        label.textContent = reign.name;
+        label.textContent = preserveDesignAxis ? reign.labelText : reign.name;
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
         const personalName = reign.personalName ? `（${reign.personalName}）` : "";
         title.textContent = `${reign.name}${personalName}：${reign.start}—${reign.end}年`;
@@ -235,7 +238,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
     }
 
     if (eraRecords.length) {
-      for (const year of yearLabels ?? tickPlan.labels) {
+      for (const year of yearLabels ?? (preserveDesignAxis ? buildTimelineYearTicks(YEAR_MIN, YEAR_MAX, 10) : tickPlan.labels)) {
         const x = yearScale(year);
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", yearTickClass);
@@ -269,7 +272,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         separator.setAttribute("pointer-events", "none");
         timelineDataLayer.appendChild(separator);
 
-        if (!era.labelVisible || !historyNameFits(era.name, era.slotWidth, 10, 4)) continue;
+        if (!era.labelVisible || (!preserveDesignAxis && !historyNameFits(era.name, era.slotWidth, 10, 4))) continue;
 
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", eraClass);
@@ -277,7 +280,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         label.setAttribute("y", String(labelY));
         label.setAttribute("text-anchor", "middle");
         label.setAttribute("pointer-events", "none");
-        label.textContent = era.name;
+        label.textContent = preserveDesignAxis ? era.labelText : era.name;
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
         title.textContent = `${era.name}：${era.start}—${era.end}年`;
         label.appendChild(title);

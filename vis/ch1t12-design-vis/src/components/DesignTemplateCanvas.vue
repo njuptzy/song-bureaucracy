@@ -8502,7 +8502,7 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
 }
 
 function bindTimelineRange(svg) {
-  const templates = bindHierarchyHistory(svg, {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END});
+  const templates = bindHierarchyHistory(svg, {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis: true});
   if (!templates) return;
   const {originalTriangle, originalYear, eraRecords, emperorRecords} = templates;
   const timelineLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
