@@ -18,6 +18,7 @@ import {
   buildMomentSnapshot,
   buildYearSnapshot,
   hierarchyEdgesWithoutCollectives,
+  timepointMoment,
 } from "../utils/snapshot";
 import { intraYearStages } from "../utils/intra_year_stages";
 import {
@@ -1865,17 +1866,48 @@ function displayStaffFor(entityId) {
 
 // 机构当年存续却无编制、而最早一批编制锚定在更晚年份时，以淡色书脊
 // 占位提示“编制后见”，便于识别员额概述句被挂到较晚时间点的情况。
+// 编制关系最早生效的时刻：每个状态取两端时间点中较晚者，多个状态取最早的一个；
+// 同时带回决定该时刻的时间点，供标注月日。
+function staffEdgeMomentInfo(edge) {
+  let best = null;
+  for (const state of edge.states || []) {
+    let stateBest = null;
+    for (const id of [state.subject_timepoint_id, state.object_timepoint_id]) {
+      const timepoint = timepointRowById.get(id);
+      const moment = timepointMoment(timepoint);
+      if (moment != null && (!stateBest || moment > stateBest.moment)) stateBest = { moment, timepoint };
+    }
+    if (stateBest && (!best || stateBest.moment < best.moment)) best = stateBest;
+  }
+  return best;
+}
+
 function deferredStaffForView(entityId) {
   const snapshot = currentSnapshot.value;
   if (!snapshot) return [];
   return deferredStaffFor({
     orgId: entityId,
     year: snapshot.year,
+    moment: snapshot.moment,
+    edgeMoment: (edge) => staffEdgeMomentInfo(edge)?.moment ?? null,
     currentStaffEdges: snapshot.staffEdges,
     allStaffEdges: props.data.staffEdges,
   }).filter((edge) => {
     const official = entityMap.get(edge.official);
     return official?.title?.trim() && official.type === "官职";
+  }).map((edge) => {
+    // 同一年内晚设的写月份（书脊上）与月日（提示里），跨年的写年份。
+    const timepoint = staffEdgeMomentInfo(edge)?.timepoint;
+    const sameYear = edge.deferredYear === snapshot.year;
+    const monthText = timepoint?.month_text || "";
+    return {
+      ...edge,
+      deferredShort: sameYear ? (monthText || "年内") : String(edge.deferredYear),
+      deferredSuffix: sameYear ? "始见" : "年始见",
+      deferredText: sameYear
+        ? `${edge.deferredYear}年${monthText}${timepoint?.day_text || ""}`
+        : `${edge.deferredYear}年`,
+    };
   });
 }
 
@@ -2113,24 +2145,24 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
       const bar = group.querySelector("rect.cls-15");
       const barBottom = Number(bar?.getAttribute("y")) + Number(bar?.getAttribute("height"));
       if (quota && Number.isFinite(barBottom)) {
-        setText(quota, String(edge.deferredYear));
+        setText(quota, edge.deferredShort ?? String(edge.deferredYear));
         quota.style.fontSize = "9px";
         quota.style.fontWeight = "600";
         quota.style.fill = "#7a3b1e";
         quota.setAttribute("y", String(barBottom - 13));
       }
       if (person && Number.isFinite(barBottom)) {
-        setText(person, "年始见");
+        setText(person, edge.deferredSuffix ?? "年始见");
         person.style.display = "";
         person.style.fontSize = "8px";
         person.style.fill = "#7a3b1e";
         person.setAttribute("y", String(barBottom - 3));
       }
       const hintTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      hintTitle.textContent = `${officialTitleText}：本机构${selectedRange.value[0]}年尚无编制记录，`
-        + `最早一批编制关系锚定于${edge.deferredYear}年`
+      hintTitle.textContent = `${officialTitleText}：本机构此时尚无编制记录，`
+        + `最早一批编制关系锚定于${edge.deferredText ?? `${edge.deferredYear}年`}`
         + `${edge.staff_quota ? `（${edge.staff_quota}人${edge.staff_type ? `，${edge.staff_type}` : ""}）` : ""}。`
-        + "若原文员额为概述性记载，锚定时间可能偏晚，待核。";
+        + (edge.deferredSuffix === "始见" ? "" : "若原文员额为概述性记载，锚定时间可能偏晚，待核。");
       group.appendChild(hintTitle);
     }
     d3.select(group).on("click.inline-official", (event) => {
@@ -5715,7 +5747,7 @@ function updateDetails(svg) {
     } else if (field.key === "composition" && staff.length) {
       const tokens = staff.flatMap((edge, index) => [
         { text: titleOf(edge.official), entityId: edge.official },
-        { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}${edge.deferredYear != null ? `；编制关系${edge.deferredYear}年始见，待核` : ""}）` },
+        { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}${edge.deferredYear != null ? `；编制关系${edge.deferredText ?? `${edge.deferredYear}年`}始见${edge.deferredShort && edge.deferredSuffix === "始见" ? "" : "，待核"}` : ""}）` },
         ...(index < staff.length - 1 ? [{ text: "；" }] : []),
       ]);
       lines = renderLinkedTokens(content, tokens, values.composition);

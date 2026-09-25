@@ -45,3 +45,22 @@ test("只取最早一批，并按官职去重、优先保留载有员额的关�
 test("年份无效时不提示", () => {
   assert.deepEqual(deferredStaffFor({ orgId: 3260, year: NaN, allStaffEdges: bukuStaff }), []);
 });
+
+test("按时刻比较时，同一年内晚于当前时刻才设的编制也算后见，并取最早一批", () => {
+  // 总计司：闰十月二十五日置总计度使，次年置判官；当前为十月十六日。
+  const staff = [
+    { id: 1, org: 410, official: 432, staff_quota: 1 },
+    { id: 2, org: 410, official: 468 },
+  ];
+  const moments = new Map([[1, 993.83], [2, 994]]);
+  const result = deferredStaffFor({
+    orgId: 410, year: 993, moment: 993.78, edgeMoment: (edge) => moments.get(edge.id),
+    currentStaffEdges: [], allStaffEdges: staff,
+  });
+  assert.deepEqual(result.map((edge) => [edge.official, edge.deferredYear, edge.deferredMoment]), [[432, 993, 993.83]]);
+  // 不给时刻时仍按年比较：同年的总计度使不算后见，只剩次年的判官。
+  const byYear = deferredStaffFor({ orgId: 410, year: 993, currentStaffEdges: [], allStaffEdges: staff.map((edge, index) => ({
+    ...edge, periods: [{ start: index ? 994 : 993, end: index ? 994 : 993, time_type: "exact" }],
+  })) });
+  assert.deepEqual(byYear.map((edge) => edge.official), [468]);
+});

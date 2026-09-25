@@ -21,28 +21,39 @@ export function staffEdgeEffectiveYear(edge) {
  * @param {object} options
  * @param {number} options.orgId 机构实体 id
  * @param {number} options.year 当前截面年份
+ * @param {number} [options.moment] 当前截面时刻（年 + 年内位置）；给出时按时刻比较，
+ *   同一年内晚于当前时刻才设的编制也算“后见”（如十月十六日看闰十月二十五日始置的官）
+ * @param {(edge) => number|null} [options.edgeMoment] 编制关系的生效时刻，与 moment 配合使用
  * @param {Array} options.currentStaffEdges 截面中该年已选出的编制关系（全部机构）
  * @param {Array} options.allStaffEdges 全量编制关系
- * @returns {Array} 该机构最早一批后见编制，附 deferredYear；机构当年已有编制时为空
+ * @returns {Array} 该机构最早一批后见编制，附 deferredYear（及 deferredMoment）；机构当时已有编制时为空
  */
-export function deferredStaffFor({ orgId, year, currentStaffEdges, allStaffEdges }) {
+export function deferredStaffFor({
+  orgId, year, moment = null, edgeMoment = null, currentStaffEdges, allStaffEdges,
+}) {
   if (!Number.isFinite(year)) return [];
   if ((currentStaffEdges || []).some((edge) => edge.org === orgId)) return [];
-  let firstYear = null;
+  const byMoment = Number.isFinite(moment) && typeof edgeMoment === "function";
+  const now = byMoment ? moment : year;
+  let first = null;
   const future = [];
   for (const edge of allStaffEdges || []) {
     if (edge.org !== orgId) continue;
-    const effectiveYear = staffEdgeEffectiveYear(edge);
-    if (effectiveYear == null || effectiveYear <= year) continue;
-    future.push({ edge, effectiveYear });
-    if (firstYear == null || effectiveYear < firstYear) firstYear = effectiveYear;
+    const effective = byMoment ? edgeMoment(edge) : staffEdgeEffectiveYear(edge);
+    if (effective == null || effective <= now) continue;
+    future.push({ edge, effective });
+    if (first == null || effective < first) first = effective;
   }
   const byOfficial = new Map();
-  for (const { edge, effectiveYear } of future) {
-    if (effectiveYear !== firstYear) continue;
+  for (const { edge, effective } of future) {
+    if (effective !== first) continue;
     const current = byOfficial.get(edge.official);
     if (!current || (!current.staff_quota && edge.staff_quota)) {
-      byOfficial.set(edge.official, { ...edge, deferredYear: effectiveYear });
+      byOfficial.set(edge.official, {
+        ...edge,
+        deferredYear: Math.floor(effective),
+        ...(byMoment ? { deferredMoment: effective } : {}),
+      });
     }
   }
   return [...byOfficial.values()];
