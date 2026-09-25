@@ -59,6 +59,7 @@ test("圆圈跳转保留观察对象，落在首个变化分段后才揭示和�
 test("有其他结构变化时也展开观察虚影，但不继承无关展开路径", () => {
   const entityMap = new Map([[1, { id: 1, title: "观察机构" }], [2, { id: 2, title: "原上级" }]]);
   const context = loadFunctions(["applyStepReveal", "revealObservedGhost"], {
+    stepRelationInstitutions: () => [],
     stepRevealBase: null, captureHierarchyExpansion: () => ({}),
     stepDetailsOpen: {value: false},
     expandedDetailId: { value: null }, inlineDetailOfficialId: { value: null },
@@ -190,7 +191,7 @@ test("深层叶子变化只标叶子，撤销虚影挂回原上级，编制明�
     ],
     descendantStaffChanges: [{org: 3, official: 6, kind: 'changed', from: 1, to: 2}],
   };
-  const context = loadFunctions(['stepRevealMarks', 'stepGhostPlan', 'intraYearChangeLines', 'nodeChangeNames'], {
+  const context = loadFunctions(['stepRevealMarks', 'stepGhostPlan', 'intraYearChangeLines', 'nodeChangeNames', 'staffChangeDescription'], {
     stepReveal: {value: {changes}}, currentSnapshot: {value: {entityIds: new Set([1, 2, 3, 5])}},
     observedEntityId: () => 1, titleOf: id => `实体${id}`,
   });
@@ -213,7 +214,8 @@ test('下级机构编制新增、员额变化和撤除书脊均能显示', () =>
     {org: 3, official: 11, kind: 'changed', from: 1, to: 3},
     {org: 3, official: 12, kind: 'removed', from: 4, to: null},
   ]};
-  const context = loadFunctions(['displayStaffFor', 'intraYearStaffMarks'], {
+  const context = loadFunctions(['displayStaffFor', 'intraYearStaffMarks', 'staffChangeDescription'], {
+    currentSnapshot: {value: {staffEdges: []}},
     stepReveal: {value: {changes, prefix: '较上一步'}}, observedEntityId: () => 1,
     staffFor: () => [{official: 10}, {official: 11}], deferredStaffForView: () => [],
     entityMap: new Map([10, 11, 12].map(id => [id, {title: `官职${id}`, type: '官职'}])),
@@ -230,6 +232,7 @@ test('多机构自动编制卡各自计算完整宽度，只显示变化官职�
     {org: 4, official: 100, kind: 'changed', from: 1, to: 2},
   ]};
   const context = loadFunctions(['stepCompositionOfficials', 'inlineCompositionGeometry'], {
+    currentSnapshot: {value: {staffEdges: []}},
     stepReveal: {value: {changes}}, observedEntityId: () => 1,
     expandedDetailId: {value: 3}, inlineDetailOfficialId: {value: 100}, inlineCompositionScrollOffset: 90,
     displayStaffFor: org => org === 3
@@ -253,7 +256,7 @@ test('多机构自动编制卡各自计算完整宽度，只显示变化官职�
 });
 
 test("焦点设撤保留所有附属变化；明细不截掉第三项员额或第五个机构", () => {
-  const context = loadFunctions(["essentialStepChanges", "nodeChangeNames", "intraYearChangeLines", "intraYearChangeText"], {
+  const context = loadFunctions(["essentialStepChanges", "nodeChangeNames", "intraYearChangeLines", "intraYearChangeText", 'staffChangeDescription'], {
     titleOf: (id) => `实体${id}`,
   });
   const changes = { ...emptyChanges(), appeared: [1], childrenAdded: [2, 3, 4, 5, 6],
@@ -280,6 +283,7 @@ test("撤销虚影保留所有有效原父；原父全撤的对象仍保留根�
 test("同一步多个后继展开全部路径，不只展开第一个", () => {
   const entityMap = new Map([1, 2, 3, 4].map((id) => [id, { id, title: String(id) }]));
   const context = loadFunctions(["revealStepChanges"], {
+    stepRelationInstitutions: () => [],
     currentSnapshot: { value: { entityIds: new Set([2, 3, 4]) } }, entityMap,
     observedEntityId: () => 1, selectedCategory: { value: "中央机构" },
     expandedHierarchyPath: [], expandedInstitutionGroupIds: [], expandedSubordinateGroupIds: [],

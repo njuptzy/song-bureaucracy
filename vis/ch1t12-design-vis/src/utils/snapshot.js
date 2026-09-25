@@ -372,9 +372,26 @@ function snapshotIndex(data) {
   }
   const memberships = collectiveMemberships(data, timepointById);
   const transitions = evolutionTransitions(data, timepointById, memberships);
+  // 演变是发生过的关系事实，不等于连续隶属期。保留每次关系时刻，
+  // 让端点均继续存续的合并/职掌移交等也能参与焦点变化比较。
+  const relationEvents = [];
+  for (const [collection, sourceKey, targetKey, relationType] of [
+    ['evolutionEdges', 'source', 'target', '前后演变'],
+    ['collectiveInstanceEdges', 'collective', 'instance', '统称与实例'],
+  ]) {
+    for (const [edgeIndex, edge] of (data[collection] || []).entries()) {
+      const states = edge.states?.length ? edge.states : (edge.periods || []).map(period => ({effective_year: period.start}));
+      for (const [stateIndex, state] of states.entries()) {
+        const effectiveMoment = relationEffectiveYear(state, timepointById);
+        if (!Number.isFinite(effectiveMoment)) continue;
+        relationEvents.push({key: `${collection}:${edge.id ?? edgeIndex}:${state.id ?? stateIndex}`,
+          source: edge[sourceKey], target: edge[targetKey], relationType, effectiveMoment});
+      }
+    }
+  }
   const index = {
     hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
-    memberships, transitions,
+    memberships, transitions, relationEvents,
   };
   snapshotIndexCache.set(data, index);
   return index;
@@ -385,7 +402,7 @@ export function buildMomentSnapshot(data, moment) {
   const calendarYear = Math.floor(moment);
   const {
     hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
-    memberships, transitions,
+    memberships, transitions, relationEvents,
   } = snapshotIndex(data);
   const currentTimepointByEntity = new Map();
   const presenceEvidenceByEntity = relationPresenceEvidence(snapshotData, year, timepointById);
@@ -508,5 +525,6 @@ export function buildMomentSnapshot(data, moment) {
     // 同一机构内该官职的员额变化仍按时间取最新状态。
     (edge) => `staff:${edge.org}:${edge.official}`
   );
-  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges };
+  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges,
+    relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };
 }

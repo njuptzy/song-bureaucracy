@@ -75,13 +75,58 @@ test("两段之间的变化：出现、消失、改隶、下级与编制增减",
     staffAdded: [{ official: 7, quota: null }],
     staffRemoved: [{ official: 6, quota: 2 }],
     staffChanged: [{ official: 5, from: 1, to: 2 }],
-    descendantChanges: [], descendantStaffChanges: [],
+    descendantChanges: [], descendantStaffChanges: [], relationChanges: [],
   });
 });
 
 function treeSnapshot(edges, staffEdges = [], ids = [1, 2, 3, 4, 5, 9]) {
   return { entityIds: new Set(ids), hierarchyEdges: edges.map(([parent, child]) => ({ parent, child })), staffEdges };
 }
+
+test("机构移出但编制未变不误报撤职，真正撤机构只报告机构撤销", () => {
+  const staff = [{ org: 2, official: 5, staff_quota: 2 }];
+  const before = focusFacts(treeSnapshot([[1, 2]], staff), 1);
+  const moved = focusFacts(treeSnapshot([[9, 2]], staff), 1);
+  assert.deepEqual(diffFocusFacts(before, moved).descendantStaffChanges, []);
+  const abolished = focusFacts(treeSnapshot([], [], [1, 9]), 1);
+  assert.deepEqual(diffFocusFacts(before, abolished).childrenRemoved, [2]);
+  assert.deepEqual(diffFocusFacts(before, abolished).descendantStaffChanges, []);
+  const separateRemoval = focusFacts(treeSnapshot([[1, 2]]), 1);
+  assert.deepEqual(diffFocusFacts(before, separateRemoval).descendantStaffChanges,
+    [{ org: 2, official: 5, kind: "removed", from: 2, to: null }]);
+  const focusBefore = focusFacts(treeSnapshot([], [{ org: 1, official: 5 }]), 1);
+  assert.deepEqual(diffFocusFacts(focusBefore, focusFacts(treeSnapshot([], [], [9]), 1)).staffRemoved, []);
+});
+
+test("直接前身后继的实际子树与同额编制类型变化可检测，不扩展无关兄弟", () => {
+  const before = treeSnapshot([[2, 3], [9, 4]], [{ org: 3, official: 5, staff_quota: 2, staff_type: "官" }]);
+  const after = treeSnapshot([[2, 3], [9, 4]], [{ org: 3, official: 5, staff_quota: 2, staff_type: "吏" }]);
+  const change = diffFocusFacts(focusFacts(before, 1, [2]), focusFacts(after, 1, [2]));
+  assert.deepEqual(change.descendantStaffChanges, [{ org: 3, official: 5, kind: "changed", from: 2, to: 2, fromType: "官", toType: "吏" }]);
+  assert.notEqual(focusSignature(before, 1, [2]), focusSignature(after, 1, [2]));
+  assert.equal(focusFacts(before, 1, [2]).descendantParents.has(4), false);
+});
+
+test("深层后继关系携带外部目标，入域既有关系不误报为新发生", () => {
+  const event = { key: "e:1", source: 3, target: 9, relationType: "前后演变", effectiveMoment: 1000 };
+  const before = { ...treeSnapshot([[1, 2], [2, 3]]), relationEvents: [] };
+  const after = { ...treeSnapshot([[1, 2]]), relationEvents: [event] };
+  assert.deepEqual(diffFocusFacts(focusFacts(before, 1), focusFacts(after, 1)).relationChanges, [{ ...event, kind: "added" }]);
+  const outside = { ...treeSnapshot([]), relationEvents: [event] };
+  const inside = { ...treeSnapshot([[1, 3]]), relationEvents: [event] };
+  assert.deepEqual(diffFocusFacts(focusFacts(outside, 1), focusFacts(inside, 1)).relationChanges, []);
+});
+
+test("下级官职同员额品级变动仍计入，空串与空值不产生虚假变化", () => {
+  const base = treeSnapshot([[1, 2]], [{ org: 2, official: 5, staff_quota: 1 }]);
+  const before = { ...base, currentTimepointByEntity: new Map([[5, { attr_grade: "正八品", attr_officer_type: "" }]]) };
+  const after = { ...base, currentTimepointByEntity: new Map([[5, { attr_grade: "从七品", attr_officer_type: null }]]) };
+  assert.deepEqual(diffFocusFacts(focusFacts(before, 1), focusFacts(after, 1)).descendantStaffChanges,
+    [{ org: 2, official: 5, kind: "changed", from: 1, to: 1, fromGrade: "正八品", toGrade: "从七品" }]);
+  assert.notEqual(focusSignature(before, 1), focusSignature(after, 1));
+  const same = { ...base, currentTimepointByEntity: new Map([[5, { attr_grade: "正八品", attr_officer_type: null }]]) };
+  assert.deepEqual(diffFocusFacts(focusFacts(before, 1), focusFacts(same, 1)).descendantStaffChanges, []);
+});
 
 test("递归观察任意深度叶子设撤、改隶，直属变化不重复计数", () => {
   const base = treeSnapshot([[1, 2], [2, 3], [3, 4]]);

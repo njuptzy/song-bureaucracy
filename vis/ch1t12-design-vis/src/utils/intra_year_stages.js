@@ -13,6 +13,17 @@ const EDGE_ENDPOINTS = [
   ["collectiveInstanceEdges", "collective", "instance"],
 ];
 
+const normalizedAttribute = (value) => value == null || String(value).trim() === "" ? null : String(value).trim();
+function staffMetadataChange(previous, next, org, official) {
+  const before = previous.globalStaffMetadata?.get(org)?.get(official);
+  const after = next.globalStaffMetadata?.get(org)?.get(official);
+  const fromType = before?.type ?? previous.globalStaffTypes?.get(org)?.get(official) ?? null;
+  const toType = after?.type ?? next.globalStaffTypes?.get(org)?.get(official) ?? null;
+  const fromGrade = before?.grade ?? null;
+  const toGrade = after?.grade ?? null;
+  return { ...(fromType !== toType ? { fromType, toType } : {}), ...(fromGrade !== toGrade ? { fromGrade, toGrade } : {}) };
+}
+
 // 与焦点机构直接相连的实体：它们的时间点决定了焦点周边关系的生效时刻。
 export function focusNeighborhood(data, focusId) {
   const ids = new Set([focusId]);
@@ -57,8 +68,8 @@ export function focusFacts(snapshot, focusId, lineageIds = []) {
   for (const edge of snapshot.staffEdges.filter((item) => item.org === focusId)) {
     staff.set(edge.official, edge.staff_quota ?? null);
   }
-  const visited = new Set([focusId]);
-  const pending = [focusId];
+  const visited = new Set([focusId, ...lineageIds].filter((id) => snapshot.entityIds.has(id)));
+  const pending = [...visited];
   while (pending.length) {
     for (const child of childrenByParent.get(pending.pop()) || []) {
       if (visited.has(child)) continue;
@@ -71,13 +82,29 @@ export function focusFacts(snapshot, focusId, lineageIds = []) {
     if (id !== focusId) descendantParents.set(id, parentsOf(id));
   }
   const descendantStaff = new Map();
+  const globalStaff = new Map();
+  const globalStaffTypes = new Map();
+  const globalStaffMetadata = new Map();
   for (const edge of snapshot.staffEdges) {
+    if (!globalStaff.has(edge.org)) globalStaff.set(edge.org, new Map());
+    if (!globalStaffTypes.has(edge.org)) globalStaffTypes.set(edge.org, new Map());
+    if (!globalStaffMetadata.has(edge.org)) globalStaffMetadata.set(edge.org, new Map());
+    globalStaff.get(edge.org).set(edge.official, edge.staff_quota ?? null);
+    const officialState = snapshot.currentTimepointByEntity?.get(edge.official);
+    const type = normalizedAttribute(edge.staff_type) ?? normalizedAttribute(officialState?.attr_officer_type);
+    globalStaffTypes.get(edge.org).set(edge.official, type);
+    globalStaffMetadata.get(edge.org).set(edge.official, { type, grade: normalizedAttribute(officialState?.attr_grade) });
     if (!descendantParents.has(edge.org)) continue;
     if (!descendantStaff.has(edge.org)) descendantStaff.set(edge.org, new Map());
     descendantStaff.get(edge.org).set(edge.official, edge.staff_quota ?? null);
   }
-  return { presence, children, staff, descendantParents, descendantStaff,
-    entityIds: snapshot.entityIds, hierarchyParents };
+  const scopeIds = new Set([focusId, ...lineageIds, ...visited]);
+  for (const edge of snapshot.staffEdges) if (scopeIds.has(edge.org)) scopeIds.add(edge.official);
+  const globalRelationEvents = snapshot.relationEvents || [];
+  const relationEvents = globalRelationEvents.filter((event) => scopeIds.has(event.source) || scopeIds.has(event.target));
+  return { focusId, presence, children, staff, descendantParents, descendantStaff,
+    entityIds: snapshot.entityIds, hierarchyParents, globalStaff, globalStaffTypes, globalStaffMetadata,
+    scopeIds, relationEvents, globalRelationEvents };
 }
 
 export function focusSignature(snapshot, focusId, lineageIds = []) {
@@ -89,6 +116,9 @@ export function focusSignature(snapshot, focusId, lineageIds = []) {
     [...facts.descendantParents],
     [...facts.descendantStaff].sort((a, b) => a[0] - b[0])
       .map(([org, staff]) => [org, [...staff].sort((a, b) => a[0] - b[0])]),
+    [...facts.scopeIds].sort((a, b) => a - b).map((org) => [org,
+      [...(facts.globalStaffMetadata.get(org) || [])].sort((a, b) => a[0] - b[0])]),
+    facts.relationEvents.map((event) => event.key).sort(),
   ]);
 }
 
@@ -105,6 +135,7 @@ export function diffFocusFacts(previous, next) {
     childrenAdded: [], childrenRemoved: [],
     staffAdded: [], staffRemoved: [], staffChanged: [],
     descendantChanges: [], descendantStaffChanges: [],
+    relationChanges: [],
   };
   for (const [id, parents] of next.presence) {
     const before = previous.presence.get(id) ?? null;
@@ -122,12 +153,14 @@ export function diffFocusFacts(previous, next) {
   result.childrenRemoved = previous.children.filter((id) => !afterChildren.has(id));
   for (const [official, quota] of next.staff) {
     if (!previous.staff.has(official)) result.staffAdded.push({ official, quota });
-    else if (previous.staff.get(official) !== quota) {
-      result.staffChanged.push({ official, from: previous.staff.get(official), to: quota });
+    else if (previous.staff.get(official) !== quota || Object.keys(staffMetadataChange(previous, next, previous.focusId, official)).length) {
+      const change = { official, from: previous.staff.get(official), to: quota };
+      Object.assign(change, staffMetadataChange(previous, next, previous.focusId, official));
+      result.staffChanged.push(change);
     }
   }
   for (const [official, quota] of previous.staff) {
-    if (!next.staff.has(official)) result.staffRemoved.push({ official, quota });
+    if (!next.staff.has(official) && !(previous.entityIds?.has(previous.focusId) && !next.entityIds?.has(previous.focusId))) result.staffRemoved.push({ official, quota });
   }
   const beforeDescendants = previous.descendantParents || new Map();
   const afterDescendants = next.descendantParents || new Map();
@@ -151,16 +184,27 @@ export function diffFocusFacts(previous, next) {
   }
   const beforeStaff = previous.descendantStaff || new Map();
   const afterStaff = next.descendantStaff || new Map();
-  for (const org of [...new Set([...beforeStaff.keys(), ...afterStaff.keys()])].sort((a, b) => a - b)) {
-    const before = beforeStaff.get(org) || new Map();
-    const after = afterStaff.get(org) || new Map();
+  for (const org of [...new Set([...beforeDescendants.keys(), ...afterDescendants.keys(), ...beforeStaff.keys(), ...afterStaff.keys()])].sort((a, b) => a - b)) {
+    const before = (previous.globalStaff || beforeStaff).get(org) || new Map();
+    const after = (next.globalStaff || afterStaff).get(org) || new Map();
     for (const official of [...new Set([...before.keys(), ...after.keys()])].sort((a, b) => a - b)) {
-      if (before.has(official) && after.has(official) && before.get(official) === after.get(official)) continue;
-      result.descendantStaffChanges.push({ org, official,
+      const metadataChange = staffMetadataChange(previous, next, org, official);
+      if (before.has(official) && after.has(official) && before.get(official) === after.get(official) && !Object.keys(metadataChange).length) continue;
+      if (!after.has(official) && previous.entityIds?.has(org) && !next.entityIds?.has(org)) continue;
+      const change = { org, official,
         kind: !before.has(official) ? "added" : !after.has(official) ? "removed" : "changed",
-        from: before.get(official) ?? null, to: after.get(official) ?? null });
+        from: before.get(official) ?? null, to: after.get(official) ?? null };
+      Object.assign(change, metadataChange);
+      result.descendantStaffChanges.push(change);
     }
   }
+  const scopeIds = new Set([...(previous.scopeIds || []), ...(next.scopeIds || [])]);
+  const relatedEvents = (facts) => new Map((facts.globalRelationEvents || facts.relationEvents || [])
+    .filter((event) => scopeIds.has(event.source) || scopeIds.has(event.target)).map((event) => [event.key, event]));
+  const beforeRelations = relatedEvents(previous);
+  const afterRelations = relatedEvents(next);
+  for (const [key, event] of afterRelations) if (!beforeRelations.has(key)) result.relationChanges.push({ ...event, kind: "added" });
+  for (const [key, event] of beforeRelations) if (!afterRelations.has(key)) result.relationChanges.push({ ...event, kind: "removed" });
   return result;
 }
 
@@ -181,8 +225,8 @@ function relevantTimepoints(data, focusId, lineage) {
   if (byFocus.has(focusId)) return byFocus.get(focusId);
   const core = new Set([focusId, ...lineage]);
   // 历史上曾可达的全部后代均进入候选集合，避免漏掉孙级及更深层的年内设撤。
-  const pending = [focusId];
-  const descendants = new Set([focusId]);
+  const pending = [focusId, ...lineage];
+  const descendants = new Set(pending);
   const childrenByParent = new Map();
   for (const edge of data?.hierarchyEdges || []) {
     if (!childrenByParent.has(edge.parent)) childrenByParent.set(edge.parent, []);

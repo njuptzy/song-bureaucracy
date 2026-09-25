@@ -1901,7 +1901,17 @@ function stepCompositionOfficials(entityId) {
   for (const item of changes.descendantStaffChanges || []) {
     if (item.org === entityId) officials.add(item.official);
   }
+  const endpoints = new Set((changes.relationChanges || []).flatMap(item => [item.source, item.target]));
+  for (const edge of currentSnapshot.value?.staffEdges || []) {
+    if (edge.org === entityId && endpoints.has(edge.official)) officials.add(edge.official);
+  }
   return officials;
+}
+
+function stepRelationInstitutions(changes) {
+  const endpoints = new Set((changes?.relationChanges || []).flatMap(item => [item.source, item.target]));
+  return [...new Set((currentSnapshot.value?.staffEdges || [])
+    .filter(edge => endpoints.has(edge.official)).map(edge => edge.org))];
 }
 
 // 机构当年存续却无编制、而最早一批编制锚定在更晚年份时，以淡色书脊
@@ -7442,6 +7452,8 @@ function applyStepReveal(info = currentStepChangeInfo()) {
     ...(changes?.disappearedFrom || []).flatMap(({id, from}) => [id, ...from]),
     ...(changes?.descendantChanges || []).flatMap(({id, from, to}) => [id, ...from, ...to]),
     ...(changes?.descendantStaffChanges || []).map(({org}) => org),
+    ...(changes?.relationChanges || []).flatMap(({source, target}) => [source, target]),
+    ...stepRelationInstitutions(changes),
   ]);
 }
 
@@ -7489,6 +7501,12 @@ function stepRevealMarks() {
   }
   for (const item of changes.descendantStaffChanges || []) {
     if (!marks.has(item.org)) marks.set(item.org, "编制变化");
+  }
+  for (const item of changes.relationChanges || []) {
+    const label = `${item.relationType}：${titleOf(item.source)} → ${titleOf(item.target)}`;
+    for (const id of [item.source, item.target]) {
+      marks.set(id, [marks.get(id), label].filter(Boolean).join('；'));
+    }
   }
   return marks;
 }
@@ -7582,6 +7600,8 @@ function revealStepChanges(changes) {
     ...changes.disappearedFrom.flatMap((item) => item.from.length ? item.from : [item.id]),
     ...(changes.descendantChanges || []).flatMap((item) => [item.id, ...item.from, ...item.to]),
     ...(changes.descendantStaffChanges || []).map((item) => item.org),
+    ...(changes.relationChanges || []).flatMap((item) => [item.source, item.target]),
+    ...stepRelationInstitutions(changes),
   ]);
   for (const id of targets) {
     const entity = entityMap.get(id);
@@ -7716,7 +7736,7 @@ function intraYearStaffMarks(orgId) {
   for (const item of orgId === observedEntityId() ? info.changes.staffChanged : []) {
     marks.set(item.official, {
       short: "改",
-      text: `${when}员额由${item.from || "未载"}改为${item.to || "未载"}${item.to ? "人" : ""}`,
+      text: `${when}${staffChangeDescription(item)}`,
     });
   }
   for (const item of info.changes.descendantStaffChanges || []) {
@@ -7724,8 +7744,13 @@ function intraYearStaffMarks(orgId) {
     const short = item.kind === 'added' ? '新' : item.kind === 'removed' ? '撤' : '改';
     const text = item.kind === 'added' ? `新增编制：${item.to ?? '未载'}人`
       : item.kind === 'removed' ? `撤去编制：${item.from ?? '未载'}人`
-      : `员额由${item.from ?? '未载'}改为${item.to ?? '未载'}人`;
+      : staffChangeDescription(item);
     marks.set(item.official, {short, text: `${when}${text}`});
+  }
+  for (const edge of currentSnapshot.value?.staffEdges || []) {
+    if (edge.org !== orgId || marks.has(edge.official)) continue;
+    const relations = (info.changes.relationChanges || []).filter(item => item.source === edge.official || item.target === edge.official);
+    if (relations.length) marks.set(edge.official, {short: '改', text: relations.map(item => `${item.relationType}：${titleOf(item.source)} → ${titleOf(item.target)}`).join('；')});
   }
   return marks;
 }
@@ -7734,6 +7759,18 @@ function intraYearStaffMarks(orgId) {
 // 编制增减在层级图上看不出，靠这行说明体现。
 function intraYearChangeText(changes) {
   return intraYearChangeLines(changes).join("；");
+}
+
+function staffChangeDescription(item) {
+  const parts = [];
+  if (item.from !== item.to) parts.push(`员额${item.from ?? '未载'}→${item.to ?? '未载'}${item.to != null ? '人' : ''}`);
+  for (const [before, after, label] of [
+    ['fromType', 'toType', '编制类型'], ['fromGrade', 'toGrade', '品级'],
+    ['fromOfficerType', 'toOfficerType', '官职类型'],
+  ]) {
+    if (item[before] !== item[after]) parts.push(`${label}${item[before] || '未载'}→${item[after] || '未载'}`);
+  }
+  return parts.join('；');
 }
 
 function intraYearChangeLines(changes) {
@@ -7755,8 +7792,11 @@ function intraYearChangeLines(changes) {
   for (const item of changes.descendantStaffChanges || []) {
     const action = item.kind === "added" ? `编制增${quota(item.to)}`
       : item.kind === "removed" ? `编制减${quota(item.from)}`
-      : `员额${item.from ?? "未载"}→${item.to ?? "未载"}`;
+      : staffChangeDescription(item);
     parts.push(`${titleOf(item.org)} · ${titleOf(item.official)}：${action}`);
+  }
+  for (const item of changes.relationChanges || []) {
+    parts.push(`${item.relationType}：${titleOf(item.source)} → ${titleOf(item.target)}（${item.kind === 'removed' ? '回到关系发生前' : '本步发生'}）`);
   }
   if (changes.staffAdded.length) {
     parts.push(`编制增：${changes.staffAdded.map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`);
@@ -7765,7 +7805,7 @@ function intraYearChangeLines(changes) {
     parts.push(`编制减：${changes.staffRemoved.map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`);
   }
   for (const item of changes.staffChanged) {
-    parts.push(`${titleOf(item.official)}员额${item.from ?? "未载"}→${item.to ?? "未载"}${item.to != null ? "人" : ""}`);
+    parts.push(`${titleOf(item.official)}${staffChangeDescription(item)}`);
   }
   return parts;
 }

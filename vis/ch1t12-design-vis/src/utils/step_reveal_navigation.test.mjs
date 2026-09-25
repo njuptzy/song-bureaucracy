@@ -16,6 +16,7 @@ function harness(initial) {
     currentSnapshot: {value: initial}, navigationStep: {value: {old: true}},
     stepReveal: {value: null}, stepRevealBase: null, focus: 1, reveals: [],
     stepDetailsOpen: {value: false},
+    stepRelationInstitutions: () => [],
     expandedHierarchyPath: [99], expandedInstitutionGroupIds: ['old'], expandedSubordinateGroupIds: ['old-child'],
     expandedDetailId: {value: 99}, inlineDetailOfficialId: {value: 100},
     stepVisibleEntityIds: null,
