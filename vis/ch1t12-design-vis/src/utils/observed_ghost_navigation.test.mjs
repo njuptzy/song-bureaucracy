@@ -393,4 +393,14 @@ test("后台查询切换数据后忽略旧回包，缓存命中清除等待状�
   assert.equal(state.observedMomentSummary(1, 993.4), summary);
   assert.equal(workers.length, 2, '详情补齐不应重新创建 worker 或丢失结构导航缓存');
   assert.equal(worker.terminated, undefined);
+  state.observedMomentSummary(1, 1000);
+  const superseded = worker.messages.at(-1).token;
+  state.observedMomentSummary(1, 1001);
+  state.observedMomentSummary(1, 1000);
+  const latest = worker.messages.at(-1).token;
+  assert.notEqual(latest, superseded, 'A→B→A 必须重发，不可等待已取消的旧 A');
+  worker.onmessage({ data: { token: superseded, cancelled: true } });
+  assert.equal(state.focusNavigationPending.get('1:1000'), latest);
+  worker.onmessage({ data: { token: latest, summary } });
+  assert.equal(state.observedMomentSummary(1, 1000), summary);
 });

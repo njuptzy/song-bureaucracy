@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { focusChangeSummary } from "./focus_change_navigation.js";
+import { focusChangeSummary, focusChangeSteps } from "./focus_change_navigation.js";
 import { timepointMoment } from "./snapshot.js";
 
 const may = { time_type: "exact", year_start: 993, month: 5, day: 21, month_text: "五月", day_text: "二十一日" };
@@ -8,6 +8,14 @@ const october = { time_type: "exact", year_start: 993, month: 10, month_text: "�
 const first = timepointMoment(may);
 const second = timepointMoment(october);
 const snapshot = (ids = [1], hierarchyEdges = [], staffEdges = []) => ({ entityIds: new Set(ids), hierarchyEdges, staffEdges });
+
+function runSteps(data, id, moment, options) {
+  const iterator = focusChangeSteps(data, id, moment, options);
+  let inspected = 0;
+  let step = iterator.next();
+  while (!step.done) { inspected += 1; step = iterator.next(); }
+  return { result: step.value, inspected };
+}
 
 test("right circle preserves later same-year changes and left circle finds the previous moment", () => {
   const data = { timepoints: { 1: [may, october] } };
@@ -146,4 +154,63 @@ test("circles include staffing quota changes at a grandchild institution", () =>
   assert.deepEqual(removed.changes.descendantStaffChanges, [
     { org: 3, official: 30, kind: "removed", from: 4, to: null },
   ]);
+});
+
+test("dependency candidates skip unrelated dated records without changing production snapshot results", () => {
+  const data = {
+    entities: [{ id: 1, type: "机构", title: "观察机构" }, { id: 90, type: "机构", title: "其他机构" }],
+    timepoints: {
+      1: [{ id: 1, time_type: "exact", year_start: 960, event_type: "establish", lifecycle_effect: "activate", event: "置" }],
+      90: Array.from({ length: 100 }, (_, i) => ({ id: 90 + i, time_type: "exact", year_start: 961 + i, month: 5, event: "记载" })),
+    },
+    hierarchyEdges: [], staffEdges: [],
+  };
+  const options = { yearMin: 960, yearMax: 1100 };
+  const optimized = runSteps(structuredClone(data), 1, 980, options);
+  const reference = runSteps(structuredClone(data), 1, 980, { ...options, candidateMode: "global" });
+  assert.deepEqual(optimized.result, reference.result);
+  assert.ok(optimized.inspected < reference.inspected / 10);
+});
+
+test("dependency candidates retain historical ancestors, future deep descendants and their staff metadata", () => {
+  let serial = 0;
+  const point = (year, month = null, lifecycle_effect = "activate", extra = {}) => ({
+    id: ++serial, time_type: "exact", year_start: year, month, month_text: month ? `${month}月` : "",
+    event: lifecycle_effect === "deactivate" ? "罢" : "置", lifecycle_effect, ...extra,
+  });
+  const data = {
+    entities: [1, 2, 3, 4, 10, 30, 90].map(id => ({ id, type: id === 30 ? "官职" : "机构", title: String(id) })),
+    timepoints: {
+      1: [point(960)], 2: [point(960)], 3: [point(994, 5)], 4: [point(994, 7)],
+      10: [point(960), point(995, 4, "deactivate"), point(996, 3)],
+      30: [point(994, 8, "activate", { attr_grade: "正五品" }), point(994, 9, "preserve", { attr_grade: "正四品" })],
+      90: [point(993, 7), point(995, 2)],
+    },
+    hierarchyEdges: [
+      { parent: 10, child: 1, states: [{ effective_year: 960 }] },
+      { parent: 1, child: 2, states: [{ effective_year: 960 }] },
+      { parent: 2, child: 3, states: [{ effective_year: 994 }] },
+      { parent: 3, child: 4, states: [{ effective_year: 994 }] },
+    ],
+    staffEdges: [{ org: 4, official: 30, states: [{ effective_year: 994, staff_quota: "2" }] }],
+  };
+  for (const moment of [993, 994, 994.5, 994.7, 995, 995.5, 996, 997]) {
+    const options = { yearMin: 992, yearMax: 998 };
+    assert.deepEqual(
+      focusChangeSummary(structuredClone(data), 1, moment, options),
+      focusChangeSummary(structuredClone(data), 1, moment, { ...options, candidateMode: "global" }),
+      `moment ${moment}`,
+    );
+  }
+});
+
+test("dependency candidates include expiry of temporary year-only evidence", () => {
+  const data = {
+    entities: [{ id: 1, type: "机构", title: "临时机构" }],
+    timepoints: { 1: [{ id: 1, time_type: "exact", year_start: 993, event: "置", lifecycle_effect: "activate", attr_category: "单次存在证据" }] },
+    hierarchyEdges: [], staffEdges: [],
+  };
+  const result = focusChangeSummary(data, 1, 993, { yearMin: 990, yearMax: 999 });
+  assert.equal(result.future.moment, 994);
+  assert.deepEqual(result.future.changes.disappeared, [1]);
 });

@@ -1,12 +1,19 @@
 // Keep the dataset and compact facts cache alive between focus navigation queries.
 // Exhaustive candidate checks run off the UI thread, including long empty spans.
-import { focusChangeSummary } from "../utils/focus_change_navigation.js";
+import { focusChangeSteps } from "../utils/focus_change_navigation.js";
 
 let data = null;
+let activeJob = null;
 
-self.onmessage = (event) => {
+self.onmessage = async (event) => {
   const message = event.data || {};
   const { token, focusId, moment, yearMin, yearMax } = message;
+  if (activeJob) {
+    activeJob.cancelled = true;
+    self.postMessage({ token: activeJob.token, cancelled: true });
+    activeJob = null;
+  }
+  const job = { token, cancelled: false };
   try {
     if (message.type === "init" || (Object.hasOwn(message, "payload") && focusId == null)) {
       // Clear old data first: a malformed replacement must not query stale facts.
@@ -18,9 +25,26 @@ self.onmessage = (event) => {
       return;
     }
     if (!data) throw new Error("观察变化数据尚未初始化");
-    const summary = focusChangeSummary(data, focusId, moment, { yearMin, yearMax });
-    self.postMessage({ token, summary });
+    activeJob = job;
+    const steps = focusChangeSteps(data, focusId, moment, { yearMin, yearMax });
+    let batchStart = performance.now();
+    while (!job.cancelled) {
+      const step = steps.next();
+      if (step.done) {
+        self.postMessage({ token, summary: step.value });
+        break;
+      }
+      // Yield to incoming queries without discarding already evaluated facts.
+      // Only the newest query continues; stale scans cannot block later clicks.
+      if (performance.now() - batchStart >= 8) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        batchStart = performance.now();
+      }
+    }
+    steps.return();
   } catch (error) {
-    self.postMessage({ token, error: String(error?.message || error) });
+    if (!job.cancelled) self.postMessage({ token, error: String(error?.message || error) });
+  } finally {
+    if (activeJob === job) activeJob = null;
   }
 };

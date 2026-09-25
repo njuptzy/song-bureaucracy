@@ -6753,6 +6753,7 @@ function observedMomentSummary(entityId, moment) {
       const pendingKey = [...focusNavigationPending].find(([, token]) => token === message.token)?.[0];
       if (!pendingKey) return;
       focusNavigationPending.delete(pendingKey);
+      if (message.cancelled) return;
       focusNavigationCache.set(pendingKey, message.error ? null : message.summary);
       if (focusNavigationCache.size > 128) focusNavigationCache.delete(focusNavigationCache.keys().next().value);
       if (pendingKey !== focusNavigationCurrentKey) return;
@@ -6777,6 +6778,9 @@ function observedMomentSummary(entityId, moment) {
     };
   }
   const token = ++focusNavigationToken;
+  // The worker keeps only the latest request. Remove superseded keys now so
+  // A → B → A can resubmit A before its asynchronous cancellation arrives.
+  focusNavigationPending.clear();
   focusNavigationPending.set(key, token);
   focusNavigationStatus.value = "正在核查观察对象前后所有结构变化";
   focusNavigationWorker.postMessage({ type: "query", token, focusId: entityId, moment, yearMin: YEAR_MIN, yearMax: YEAR_MAX });

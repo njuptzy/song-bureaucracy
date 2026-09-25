@@ -5,6 +5,7 @@ import { diffFocusFacts, focusFacts, focusLineage } from "./intra_year_stages.js
 // focus snapshot even when that ancestor is outside its immediate neighborhood.
 const candidateCache = new WeakMap();
 const focusCache = new WeakMap();
+const dependencyCache = new WeakMap();
 const MAX_FOCUSES = 4;
 const MAX_RANGES = 4;
 
@@ -49,6 +50,81 @@ function candidatesFor(data, yearMin, yearMax) {
   return retainRecent(cache, key, result, MAX_RANGES);
 }
 
+// Conservative all-history dependency index, not the currently visible subtree.
+// Ancestors can hide a whole branch; a future descendant or staffing endpoint
+// must remain eligible even before it joins the observation scope.
+function dependencyMoments(data, focusId, lineage) {
+  if (!dependencyCache.has(data)) dependencyCache.set(data, new Map());
+  const cache = dependencyCache.get(data);
+  if (cache.has(focusId)) return cache.get(focusId);
+  const children = new Map();
+  const parents = new Map();
+  const link = (map, a, b) => {
+    if (!map.has(a)) map.set(a, new Set());
+    map.get(a).add(b);
+  };
+  for (const edge of data.hierarchyEdges || []) {
+    link(children, edge.parent, edge.child);
+    link(parents, edge.child, edge.parent);
+  }
+  const expand = (ids, adjacency) => {
+    const queue = [...ids];
+    for (let i = 0; i < queue.length; i += 1) {
+      for (const next of adjacency.get(queue[i]) || []) {
+        if (ids.has(next)) continue;
+        ids.add(next);
+        queue.push(next);
+      }
+    }
+  };
+  const scope = new Set([focusId, ...lineage]);
+  expand(scope, children);
+  const dependencies = new Set(scope);
+  for (const edge of data.staffEdges || []) if (scope.has(edge.org)) dependencies.add(edge.official);
+  expand(dependencies, parents);
+  const moments = new Set();
+  const pointsById = new Map();
+  const add = (value) => { if (Number.isFinite(value)) moments.add(value); };
+  const addPoint = (point) => {
+    add(timepointMoment(point));
+    add(point.year_start);
+    // Single-evidence / temporary institutions can expire the following year,
+    // even when the source supplies only a year_start and no year_end.
+    if (Number.isFinite(point.year_start)) add(point.year_start + 1);
+    if (Number.isFinite(point.year_end)) add(point.year_end + 1);
+  };
+  for (const [id, points] of Object.entries(data.timepoints || {})) {
+    for (const point of points) {
+      pointsById.set(point.id, point);
+      if (dependencies.has(Number(id))) addPoint(point);
+    }
+  }
+  for (const [key, source, target] of [
+    ["hierarchyEdges", "parent", "child"], ["staffEdges", "org", "official"],
+    ["evolutionEdges", "source", "target"], ["collectiveInstanceEdges", "collective", "instance"],
+  ]) {
+    for (const edge of data[key] || []) {
+      // Keep ALL evolution/collective moments. A multi-hop successor path can
+      // release a child from an absent ancestor, beyond its immediate endpoints.
+      if ((key === "hierarchyEdges" || key === "staffEdges")
+        && !dependencies.has(edge[source]) && !dependencies.has(edge[target])) continue;
+      for (const state of edge.states || []) {
+        add(state.effective_moment);
+        add(state.effective_year);
+        for (const id of [state.subject_timepoint_id, state.object_timepoint_id]) {
+          const point = pointsById.get(id);
+          if (point) addPoint(point);
+        }
+      }
+      for (const period of edge.periods || []) {
+        add(period.start);
+        if (Number.isFinite(period.end)) add(period.end + 1);
+      }
+    }
+  }
+  return retainRecent(cache, focusId, moments, MAX_FOCUSES);
+}
+
 function contextFor(data, focusId, buildSnapshot) {
   if (!focusCache.has(data)) focusCache.set(data, new WeakMap());
   const builders = focusCache.get(data);
@@ -81,13 +157,18 @@ function changeCount(changes) {
  * total is the number of available navigation directions, not all-history events.
  * buildSnapshot injection is isolated in the cache, for tests and alternate data.
  */
-export function focusChangeSummary(data, focusId, moment, {
+export function* focusChangeSteps(data, focusId, moment, {
   yearMin = 960, yearMax = 1279, buildSnapshot = buildMomentSnapshot,
+  candidateMode = "dependency",
 } = {}) {
   const result = { past: null, current: null, future: null, total: 0 };
   if (!data || focusId == null || !Number.isFinite(moment)) return result;
   const candidates = candidatesFor(data, yearMin, yearMax);
   const context = contextFor(data, focusId, buildSnapshot);
+  // Arbitrary injected builders may depend on data outside the production graph
+  // contract. Keep exhaustive candidates for those and for the validation oracle.
+  const relevant = candidateMode === "global" || buildSnapshot !== buildMomentSnapshot
+    ? null : dependencyMoments(data, focusId, context.lineage);
   const rangeKey = `${yearMin}:${yearMax}`;
   // Keep the compact verdict (including no change) after its expensive snapshot
   // facts are evicted. Revisiting a blank century must not rebuild every year.
@@ -118,14 +199,25 @@ export function focusChangeSummary(data, focusId, moment, {
   let split = candidates.findIndex(([candidate]) => candidate >= moment);
   if (split < 0) split = candidates.length;
   for (let i = split - 1; i >= 0; i -= 1) {
+    if (relevant && i !== 0 && !relevant.has(candidates[i][0])) continue;
     result.past = inspect(i);
+    yield;
     if (result.past) break;
   }
   for (let i = split; i < candidates.length; i += 1) {
     if (candidates[i][0] <= moment) continue;
+    if (relevant && i !== 0 && !relevant.has(candidates[i][0])) continue;
     result.future = inspect(i);
+    yield;
     if (result.future) break;
   }
   result.total = Number(Boolean(result.past)) + Number(Boolean(result.future));
   return result;
+}
+
+export function focusChangeSummary(data, focusId, moment, options) {
+  const steps = focusChangeSteps(data, focusId, moment, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }
