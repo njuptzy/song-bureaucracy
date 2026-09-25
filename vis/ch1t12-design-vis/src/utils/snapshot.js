@@ -296,6 +296,52 @@ function evolutionTransitions(data, timepointById, memberships) {
   return expandCollectiveInstanceTransitions(transitions, memberships);
 }
 
+/**
+ * 上级都已不在、但此后已由上级（或上级演变成的后继机构）经“前后演变”分出的下级，
+ * 视为独立机构，不随旧上级一起隐藏。例如太平兴国八年三司分为盐铁、度支、户部，
+ * 三部在淳化四年五月并回三司之前是独立主司；上级在分出之后重新设立的不算。
+ */
+export function splitOutChildIds({
+  latestHierarchyStates, entityIds, transitions, moment, lastActivation,
+}) {
+  const statesByChild = new Map();
+  for (const edge of latestHierarchyStates) {
+    if (!statesByChild.has(edge.child)) statesByChild.set(edge.child, []);
+    statesByChild.get(edge.child).push(edge);
+  }
+  const effective = transitions.filter((transition) => (
+    transition.effectiveYear != null && transition.effectiveYear <= moment
+  ));
+  const successorsOf = new Map();
+  for (const transition of effective) {
+    if (!successorsOf.has(transition.sourceEntityId)) successorsOf.set(transition.sourceEntityId, []);
+    successorsOf.get(transition.sourceEntityId).push(transition.targetEntityId);
+  }
+  const released = new Set();
+  for (const [childId, states] of statesByChild) {
+    if (!entityIds.has(childId) || states.some((edge) => entityIds.has(edge.parent))) continue;
+    const parents = states.map((edge) => edge.parent);
+    const stateMoment = Math.max(...states.map((edge) => edge.effective_moment ?? edge.effective_year ?? -Infinity));
+    const parentReactivated = Math.max(...parents.map((parentId) => lastActivation(parentId)));
+    const lineage = new Set(parents);
+    const queue = [...parents];
+    while (queue.length) {
+      for (const next of successorsOf.get(queue.shift()) || []) {
+        if (next === childId || lineage.has(next)) continue;
+        lineage.add(next);
+        queue.push(next);
+      }
+    }
+    if (effective.some((transition) => (
+      transition.targetEntityId === childId
+      && lineage.has(transition.sourceEntityId)
+      && transition.effectiveYear >= stateMoment
+      && transition.effectiveYear > parentReactivated
+    ))) released.add(childId);
+  }
+  return released;
+}
+
 export function buildYearSnapshot(data, year) {
   return buildMomentSnapshot(data, year + YEAR_END_FRACTION);
 }
@@ -381,9 +427,8 @@ export function buildMomentSnapshot(data, moment) {
   }
 
   const memberships = collectiveMemberships(data, timepointById);
-  const evolutionDeactivations = evolutionDeactivationYears(
-    evolutionTransitions(data, timepointById, memberships), year,
-  );
+  const transitions = evolutionTransitions(data, timepointById, memberships);
+  const evolutionDeactivations = evolutionDeactivationYears(transitions, year);
   for (const [entityId, deactivationYear] of evolutionDeactivations) {
     const restoredLater = (timepointsByEntity.get(entityId) || []).some((timepoint) => (
       isDated(timepoint)
@@ -402,13 +447,27 @@ export function buildMomentSnapshot(data, moment) {
     (edge) => `hierarchy:${edge.child}`,
     { includeInactiveEndpoints: true },
   );
-  const detachedEntityIds = detachedHierarchyEntityIds(
-    latestHierarchyStates.map((edge) => ({ parentId: edge.parent, childId: edge.child })),
+  const releasedChildIds = splitOutChildIds({
+    latestHierarchyStates,
     entityIds,
-    expandHistoricalHierarchyChildIds(
-      new Set(hierarchyEdgesForSnapshot.map((edge) => edge.child)),
-      memberships,
-    ),
+    transitions,
+    moment: year,
+    lastActivation: (entityId) => Math.max(-Infinity, ...(timepointsByEntity.get(entityId) || [])
+      .filter((timepoint) => isDated(timepoint) && effectiveYear(timepoint) <= year
+        && classifyExistenceEffect(timepoint, entityById.get(entityId)) === "activate")
+      .map(effectiveYear)),
+  });
+  const historicalChildIds = expandHistoricalHierarchyChildIds(
+    new Set(hierarchyEdgesForSnapshot.map((edge) => edge.child)),
+    memberships,
+  );
+  for (const childId of releasedChildIds) historicalChildIds.delete(childId);
+  const detachedEntityIds = detachedHierarchyEntityIds(
+    latestHierarchyStates
+      .filter((edge) => !releasedChildIds.has(edge.child))
+      .map((edge) => ({ parentId: edge.parent, childId: edge.child })),
+    entityIds,
+    historicalChildIds,
   );
   for (const entityId of detachedEntityIds) {
     entityIds.delete(entityId);
