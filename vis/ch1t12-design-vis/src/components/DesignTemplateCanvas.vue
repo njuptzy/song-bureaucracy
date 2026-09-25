@@ -701,7 +701,6 @@ watch(() => props.data, (data) => {
   }
   navigationStep.value = null;
   stepReveal.value = null;
-  stepVisibleEntityIds = null;
   scheduleNodeChangeRestart(data);
   const affectedEntityIds = new Set(data?.revisionPreview?.affectedEntityIds || []);
   const affectedYears = data?.revisionPreview?.affectedYears || [];
@@ -1516,7 +1515,8 @@ function hierarchyTreeData(rootId, depth = 0, visiting = new Set()) {
     .filter((ghost) => !allChildren.includes(ghost.id));
   const ghostTag = new Map(ghosts.map((ghost) => [ghost.id, ghost.tag]));
   const childIdsWithGhosts = [...allChildren, ...ghosts.map((ghost) => ghost.id)].sort(compareInstitutionIds);
-  const childTree = (id, childDepth) => stepVisibleEntityIds && !stepVisibleEntityIds.has(id) ? null : (ghostTag.has(id)
+  // 展开路径只由变化决定，但已展开的一层保留全部同级作为上下文。
+  const childTree = (id, childDepth) => (ghostTag.has(id)
     ? ghostTreeNode(id, ghostTag.get(id))
     : hierarchyTreeData(id, childDepth, nextVisiting));
   const groupedChildren = shouldExpand
@@ -1587,7 +1587,7 @@ function categoryForestData(category) {
   }));
   const previousExpandedGroupIds = expandedInstitutionGroupIds;
   expandedInstitutionGroupIds = expandedInstitutionGroupIds.filter((id) => availableGroupIds.has(id));
-  if (!stepVisibleEntityIds && previousExpandedGroupIds.length && !expandedInstitutionGroupIds.length && orderedRoots.length) {
+  if (!stepReveal.value && previousExpandedGroupIds.length && !expandedInstitutionGroupIds.length && orderedRoots.length) {
     const fallback = entityMap.get(orderedRoots[0]);
     lastExpandedInstitutionGroupId = institutionGroupId(
       category,
@@ -1597,7 +1597,7 @@ function categoryForestData(category) {
   }
   const virtualId = `category:${category}`;
   const showRoots = !collapsedHierarchyIds.has(virtualId);
-  const rootTree = (id, depth) => stepVisibleEntityIds && !stepVisibleEntityIds.has(id) ? null : (ghostRootTag.has(id)
+  const rootTree = (id, depth) => (ghostRootTag.has(id)
     ? ghostTreeNode(id, ghostRootTag.get(id))
     : hierarchyTreeData(id, depth));
   const visibleRoots = !showVirtualNodes.value
@@ -1984,7 +1984,7 @@ function inlineCompositionGeometry(entityId) {
   // 一个有效官职实体只生成一根书脊；重复关系和无标题端点不占空槽。
   const changedOfficials = stepCompositionOfficials(entityId);
   const automatic = changedOfficials.size > 0;
-  const staff = displayStaffFor(entityId).filter((edge) => !automatic || (edge.deferredYear == null && changedOfficials.has(edge.official)));
+  const staff = displayStaffFor(entityId).filter((edge) => !automatic || edge.deferredYear == null);
   const selectedIndex = staff.findIndex(
     (edge) => entityId === expandedDetailId.value && edge.official === inlineDetailOfficialId.value
   );
@@ -7370,7 +7370,6 @@ function selectIntraYearStage(moment, isLast) {
 // 每一步只重建焦点和变化路径；无变化时仅保留焦点路径。
 // 用户手动展开/收起后退出变化过滤，恢复正常浏览。
 let stepRevealBase = null;
-let stepVisibleEntityIds = null;
 let currentGhostPlan = null;
 const stepReveal = ref(null); // { changes, prefix }
 const stepDetailsOpen = ref(false);
@@ -7443,7 +7442,7 @@ function prepareStepReveal() {
 
 function applyStepReveal(info = currentStepChangeInfo()) {
   if (!stepRevealBase) stepRevealBase = captureHierarchyExpansion();
-  // 步进是变化聚焦：每一步重新构造最小展开路径，不能把用户原先展开的
+  // 每一步重新构造变化的展开路径，同层节点全部保留，但不能把用户原先展开的
   // 无变化分支或上一步的自动展开混入本步。原展开态仅留作退出步进时恢复。
   expandedHierarchyPath = [];
   expandedInstitutionGroupIds = [];
@@ -7458,18 +7457,6 @@ function applyStepReveal(info = currentStepChangeInfo()) {
   stepDetailsOpen.value = false;
   if (info) revealStepChanges(info.changes);
   revealObservedGhost();
-  const changes = info?.changes;
-  stepVisibleEntityIds = new Set([
-    observedEntityId(), ...expandedHierarchyPath,
-    ...(changes?.appeared || []), ...(changes?.disappeared || []),
-    ...(changes?.childrenAdded || []), ...(changes?.childrenRemoved || []),
-    ...(changes?.reparented || []).flatMap(({id, from, to}) => [id, ...from, ...to]),
-    ...(changes?.disappearedFrom || []).flatMap(({id, from}) => [id, ...from]),
-    ...(changes?.descendantChanges || []).flatMap(({id, from, to}) => [id, ...from, ...to]),
-    ...(changes?.descendantStaffChanges || []).map(({org}) => org),
-    ...(changes?.relationChanges || []).flatMap(({source, target}) => [source, target]),
-    ...stepRelationInstitutions(changes),
-  ]);
 }
 
 // 观察机构此时不存在：展开到它虚影所在的位置（上级机构或原制度分组），保证虚影与其圆圈可见。
@@ -7499,7 +7486,6 @@ function revealObservedGhost() {
 // 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
 function settleStepReveal() {
   stepRevealBase = null;
-  stepVisibleEntityIds = null;
   stepReveal.value = null;
 }
 

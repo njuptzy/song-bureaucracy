@@ -127,22 +127,30 @@ test("有其他结构变化时也展开观察虚影，但不继承无关展开�
   assert.equal(context.hierarchyPanFocusId, "ghost:1");
 });
 
-test("步进只显示变化节点：无关分支收起，同组兄弟也不自动带出；手动浏览解除过滤", () => {
+test("步进展示全部同级，只有变化路径展开，无变化兄弟保持收起", () => {
   const entityMap = new Map([
     [1, {id: 1, title: '三司'}], [2, {id: 2, title: '三司推勘院'}],
     [3, {id: 3, title: '三司衙司'}], [4, {id: 4, title: '西染院'}],
+    [5, {id: 5, title: '变化叶子'}], [6, {id: 6, title: '无变化叶子'}],
   ]);
   const context = loadFunctions(['hierarchyTreeData', 'settleStepReveal'], {
-    entityMap, childrenFor: id => id === 1 ? [2, 3, 4].map(child => ({child})) : [],
-    compareInstitutionIds: (a, b) => a - b, expandedHierarchyPath: [1],
-    currentGhostPlan: null, stepVisibleEntityIds: new Set([1, 2]),
+    entityMap, childrenFor: id => (id === 1 ? [2, 3, 4] : id === 2 ? [5] : id === 3 ? [6] : []).map(child => ({child})),
+    compareInstitutionIds: (a, b) => a - b, expandedHierarchyPath: [1, 2],
+    currentGhostPlan: null,
     showVirtualNodes: {value: true}, buildSubordinateGroupNodes,
     expandedSubordinateGroupIds: [subordinateGroupId(1, '财税贸易与专务')],
     stepRevealBase: {}, stepReveal: {value: {}},
   });
   const groups = context.hierarchyTreeData(1).children;
-  assert.deepEqual(groups.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2]);
+  assert.deepEqual(groups.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2, 3]);
   assert.equal(groups.find(g => g.title === '营造与场务').children.length, 0);
+  context.showVirtualNodes.value = false;
+  const siblings = context.hierarchyTreeData(1).children;
+  assert.deepEqual(Array.from(siblings, node => node.id), [2, 3, 4]);
+  assert.deepEqual(Array.from(siblings[0].children, node => node.id), [5]);
+  assert.equal(siblings[1].children.length, 0);
+  assert.equal(siblings[1].childCount, 1);
+  context.showVirtualNodes.value = true;
   context.settleStepReveal();
   assert.deepEqual(context.hierarchyTreeData(1).children.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2, 3]);
 });
@@ -164,7 +172,7 @@ test("制度组只剩观察虚影时保留展开状态，不退回其他活节�
     currentGhostPlan: { rootGhosts: new Map([[1, "已撤"]]) }, entityMap,
     entityCategory: () => "中央机构", entityInstitutionGroup: (entity) => entity.group,
     institutionGroupId: (_, group) => group,
-    expandedInstitutionGroupIds: ["观察组"], lastExpandedInstitutionGroupId: "观察组", stepVisibleEntityIds: null,
+    expandedInstitutionGroupIds: ["观察组"], lastExpandedInstitutionGroupId: "观察组", stepReveal: {value: null},
     collapsedHierarchyIds: new Set(), showVirtualNodes: { value: true }, institutionGroupNames: {},
     ghostTreeNode: (id, tag) => ({ id, tag }), hierarchyTreeData: (id) => ({ id }), hierarchySubtreeIds: (id) => [id],
     buildInstitutionGroupNodes: ({ rootIds, expandedGroupIds, treeForRoot }) => rootIds
@@ -228,7 +236,7 @@ test('关系端点只展开当前真实机构，官职通过所属机构显示�
   assert.deepEqual([...context.expandedInstitutionGroupIds], ['group:1', 'group:7', 'group:6']);
 });
 
-test('变化揭示在根层也过滤无关兄弟，保留有关同级后继和观察虚影', () => {
+test('变化揭示在根层保留全部同级以及观察虚影', () => {
   const entityMap = new Map([1, 2, 3, 4].map(id => [id, {id}]));
   const context = loadFunctions(['categoryForestData'], {
     hierarchyRootEntities: () => [2, 3, 4].map(id => entityMap.get(id)),
@@ -236,13 +244,13 @@ test('变化揭示在根层也过滤无关兄弟，保留有关同级后继和�
     currentGhostPlan: {rootGhosts: new Map([[1, '撤']])}, entityMap,
     entityCategory: () => '中央机构', entityInstitutionGroup: () => '同组', institutionGroupId: () => '同组',
     expandedInstitutionGroupIds: ['同组'], collapsedHierarchyIds: new Set(),
-    stepVisibleEntityIds: new Set([1, 2]), showVirtualNodes: {value: false},
+    stepReveal: {value: {}}, showVirtualNodes: {value: false},
     ghostTreeNode: (id, tag) => ({id, tag}), hierarchyTreeData: id => ({id}), hierarchySubtreeIds: id => [id],
   });
   const forest = context.categoryForestData('中央机构');
-  assert.deepEqual(Array.from(forest.children, node => node.id), [1, 2]);
+  assert.deepEqual(Array.from(forest.children, node => node.id), [1, 2, 3, 4]);
   assert.equal(forest.children[0].tag, '撤');
-  context.stepVisibleEntityIds = null;
+  context.stepReveal.value = null;
   assert.deepEqual(Array.from(context.categoryForestData('中央机构').children, node => node.id), [1, 2, 3, 4]);
 });
 
@@ -316,7 +324,7 @@ test('下级机构编制新增、员额变化和撤除书脊均能显示', () =>
   assert.equal(context.intraYearStaffMarks(3).get(12).short, '撤');
 });
 
-test('多机构自动编制卡各自计算完整宽度，只显示变化官职且选中互不串联', () => {
+test('变化机构自动编制卡保留全部同级官职，排除未来占位且选中互不串联', () => {
   const changes = {...emptyChanges(), descendantStaffChanges: [
     ...Array.from({length: 12}, (_, i) => ({org: 3, official: 100 + i, kind: 'added', to: 1})),
     {org: 4, official: 100, kind: 'changed', from: 1, to: 2},
@@ -327,7 +335,7 @@ test('多机构自动编制卡各自计算完整宽度，只显示变化官职�
     expandedDetailId: {value: 3}, inlineDetailOfficialId: {value: 100}, inlineCompositionScrollOffset: 90,
     displayStaffFor: org => org === 3
       ? [...Array.from({length: 12}, (_, i) => ({official: 100 + i})), {official: 999}]
-      : [{official: 100}, {official: 999}],
+      : [{official: 100}, {official: 999}, {official: 998, deferredYear: 1100}, {official: 997, ghostRemoved: true}],
     clampCompositionScroll: (offset, max) => Math.max(0, Math.min(offset, max)),
     INLINE_DETAIL_BOUNDS: {left: -16},
     INLINE_COMPOSITION: {barX: 794.72, barPitch: 40, pageShift: 134, barWidth: 32,
@@ -335,11 +343,11 @@ test('多机构自动编制卡各自计算完整宽度，只显示变化官职�
       pageXOffset: 37, pageWidth: 126},
   });
   const a = context.inlineCompositionGeometry(3), b = context.inlineCompositionGeometry(4);
-  assert.equal(a.staff.length, 12);
+  assert.equal(a.staff.length, 13);
   assert.ok(a.panelWidth > 330);
   assert.equal(a.panelWidth, a.totalContentWidth);
   assert.equal(a.maxScroll, 0);
-  assert.equal(b.staff.length, 1);
+  assert.deepEqual(Array.from(b.staff, edge => edge.official), [100, 999, 997]);
   assert.equal(b.selectedIndex, -1);
   assert.equal(b.scrollOffset, 0);
   assert.equal(context.inlineCompositionScrollOffset, 90, '计算其他卡片几何不能改全局滚动状态');
