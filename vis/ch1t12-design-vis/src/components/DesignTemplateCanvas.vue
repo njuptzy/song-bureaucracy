@@ -2137,6 +2137,29 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity) {
     label.style.fill = isSelected ? "#866d6d" : "#351704";
     const isJumpTarget = isSelected && edge.official === jumpHighlightOfficialId.value;
     group.style.cursor = "pointer";
+    const stageMark = edge.deferredYear == null ? intraYearStaffMarks(entity.id).get(edge.official) : null;
+    if (stageMark) {
+      // 本段新增或员额变化的编制：书脊描朱红边框，顶端标“新”/“改”。
+      group.classList.add("inline-official-stage-change");
+      for (const bar of group.querySelectorAll("rect.cls-15")) {
+        bar.style.stroke = "#a23a26";
+        bar.style.strokeWidth = "1.6";
+        bar.style.strokeDasharray = "";
+      }
+      const tag = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      tag.setAttribute("x", String(INLINE_COMPOSITION.barX + INLINE_COMPOSITION.barWidth / 2));
+      tag.setAttribute("y", String(INLINE_COMPOSITION.barY - 3.2));
+      tag.setAttribute("text-anchor", "middle");
+      tag.setAttribute("class", "cls-39");
+      tag.style.fontSize = "7.5px";
+      tag.style.fontWeight = "600";
+      tag.style.fill = "#a23a26";
+      tag.textContent = stageMark.short;
+      group.appendChild(tag);
+      const tagTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      tagTitle.textContent = `${officialTitleText}：${stageMark.text}`;
+      group.appendChild(tagTitle);
+    }
     if (edge.deferredYear != null) {
       group.classList.add("inline-official-deferred");
       // 只淡化书脊底色与官名，年份提示保持实色，保证小尺寸下可读。
@@ -6941,6 +6964,26 @@ function selectIntraYearStage(moment, isLast) {
   intraYearMoment.value = isLast ? null : moment;
   revealIntraYearChanges(stageContaining(currentIntraYearStages(), moment));
   refreshTemplate();
+}
+
+// 当前年内分段里，选中机构新增或员额变化的编制：official → { short, text }。
+function intraYearStaffMarks(orgId) {
+  const marks = new Map();
+  if (orgId !== (intraYearAnchorId.value ?? selectedId.value)) return marks;
+  const stages = currentIntraYearStages();
+  const stage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
+  if (!stage?.changes) return marks;
+  const when = stage.isYearStart ? "较上年末" : `${stage.label}`;
+  for (const item of stage.changes.staffAdded) {
+    marks.set(item.official, { short: "新", text: `${when}新增编制` });
+  }
+  for (const item of stage.changes.staffChanged) {
+    marks.set(item.official, {
+      short: "改",
+      text: `${when}员额由${item.from || "未载"}改为${item.to || "未载"}${item.to ? "人" : ""}`,
+    });
+  }
+  return marks;
 }
 
 // 切到某段后把变化的部分直接展开：编制有变就打开选中机构的编制书脊，
