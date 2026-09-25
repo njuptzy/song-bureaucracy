@@ -46,11 +46,12 @@ test("与选中机构无关的实体时间点不作为候选；无变化时不�
   assert.equal(intraYearStages(data, 993, null).length, 0);
 });
 
-test("焦点签名只看选中机构的存在、上下级与编制", () => {
+test("焦点签名只看层级图上看得见的变化：存在与上下级，编制增减不算", () => {
   const base = { entityIds: new Set([1, 2]), hierarchyEdges: [{ parent: 1, child: 2 }], staffEdges: [] };
   const other = { ...base, hierarchyEdges: [...base.hierarchyEdges, { parent: 7, child: 8 }] };
   assert.equal(focusSignature(base, 1), focusSignature(other, 1));
-  assert.notEqual(focusSignature(base, 1), focusSignature({ ...base, staffEdges: [{ org: 1, official: 5 }] }, 1));
+  assert.equal(focusSignature(base, 1), focusSignature({ ...base, staffEdges: [{ org: 1, official: 5 }] }, 1));
+  assert.notEqual(focusSignature(base, 1), focusSignature({ ...base, hierarchyEdges: [] }, 1));
 });
 
 test("前身、后继的出现与改隶也构成分段：选中总计司能切到三司尚存的阶段", () => {

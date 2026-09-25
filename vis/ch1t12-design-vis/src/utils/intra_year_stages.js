@@ -1,7 +1,7 @@
 // 年内分段：同一年里选中机构发生多次（有月日的）变化时，把该年拆成若干阶段，
-// 每段对应一个截面。看选中机构本身是否存在、上级、下级与编制，以及它的前身、
+// 每段对应一个截面。只看层级图上看得见的变化：选中机构本身是否存在、上级、下级，以及它的前身、
 // 后继（前后演变关系）是否存在、隶属何处——这样选中总计司也能切到三司尚存的阶段。
-// 只保留让这些内容真正变化的时刻；只知年份的记载算在年初。
+// 编制增减在层级图上看不出，不单独成段。只知年份的记载算在年初。
 
 import { buildMomentSnapshot, timepointMoment } from "./snapshot.js";
 
@@ -43,9 +43,7 @@ export function focusSignature(snapshot, focusId, lineageIds = []) {
   const present = snapshot.entityIds.has(focusId);
   const parents = snapshot.hierarchyEdges.filter((edge) => edge.child === focusId).map((edge) => edge.parent).sort();
   const children = snapshot.hierarchyEdges.filter((edge) => edge.parent === focusId).map((edge) => edge.child).sort();
-  const staff = snapshot.staffEdges.filter((edge) => edge.org === focusId)
-    .map((edge) => `${edge.official}:${edge.staff_quota ?? ""}`).sort();
-  return `${present}|${parents}|${children}|${staff}|${lineage}`;
+  return `${present}|${parents}|${children}|${lineage}`;
 }
 
 // 标签取该时刻的月日原文，如“五月二十一日”“闰十月二十五日”。
