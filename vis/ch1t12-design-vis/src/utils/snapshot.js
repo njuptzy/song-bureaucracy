@@ -350,9 +350,12 @@ export function buildYearSnapshot(data, year) {
  * 某一时刻（生效年 + 年内位置）的截面。同一年内分多次变化时（如淳化四年
  * 五月三部合为三司、十月改总计司），可按时刻分别查看。
  */
-export function buildMomentSnapshot(data, moment) {
-  const year = moment;
-  const calendarYear = Math.floor(moment);
+// 与时刻无关的预处理（索引、统称归属、演变转换），同一份数据只做一次。
+// 数据更新时调用方传入的是新对象，缓存随之失效。
+const snapshotIndexCache = new WeakMap();
+function snapshotIndex(data) {
+  const cached = snapshotIndexCache.get(data);
+  if (cached) return cached;
   const hierarchyEdgesForSnapshot = hierarchyEdgesWithoutCollectives(
     data.hierarchyEdges,
     data.collectiveEntityIds,
@@ -361,13 +364,30 @@ export function buildMomentSnapshot(data, moment) {
   const entityById = new Map((data.entities || []).map((entity) => [entity.id, entity]));
   const timepointById = new Map();
   const timepointsByEntity = new Map();
-  const currentTimepointByEntity = new Map();
   for (const [entityIdText, timepoints] of Object.entries(data.timepoints || {})) {
     const entityId = Number(entityIdText);
     const normalized = timepoints.map((timepoint) => ({ ...timepoint, entity_id: entityId }));
     timepointsByEntity.set(entityId, normalized);
     normalized.forEach((timepoint) => timepointById.set(timepoint.id, timepoint));
   }
+  const memberships = collectiveMemberships(data, timepointById);
+  const transitions = evolutionTransitions(data, timepointById, memberships);
+  const index = {
+    hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
+    memberships, transitions,
+  };
+  snapshotIndexCache.set(data, index);
+  return index;
+}
+
+export function buildMomentSnapshot(data, moment) {
+  const year = moment;
+  const calendarYear = Math.floor(moment);
+  const {
+    hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
+    memberships, transitions,
+  } = snapshotIndex(data);
+  const currentTimepointByEntity = new Map();
   const presenceEvidenceByEntity = relationPresenceEvidence(snapshotData, year, timepointById);
   const hierarchyParentTimepointIds = hierarchyParentTimepoints(snapshotData, year, timepointById);
   for (const [entityId, entity] of entityById) {
@@ -426,8 +446,6 @@ export function buildMomentSnapshot(data, moment) {
     if (exists) currentTimepointByEntity.set(entityId, currentState);
   }
 
-  const memberships = collectiveMemberships(data, timepointById);
-  const transitions = evolutionTransitions(data, timepointById, memberships);
   const evolutionDeactivations = evolutionDeactivationYears(transitions, year);
   for (const [entityId, deactivationYear] of evolutionDeactivations) {
     const restoredLater = (timepointsByEntity.get(entityId) || []).some((timepoint) => (

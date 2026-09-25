@@ -95,6 +95,49 @@ export function diffFocusFacts(previous, next) {
   return result;
 }
 
+const RELATION_KEYS = [
+  ["hierarchyEdges", "parent", "child"],
+  ["staffEdges", "org", "official"],
+  ["evolutionEdges", "source", "target"],
+  ["collectiveInstanceEdges", "collective", "instance"],
+];
+
+// 可能改变焦点画面的时间点（每个数据集、每个焦点只算一次）：
+// 焦点及其前身、后继的全部时间点；与它们直接相连的关系两端；
+// 其余相关实体只取设立/撤销类时间点与其隶属、演变、统称关系两端。其他记载（如下级自身的职掌）
+// 不会改变焦点的存在、上下级与编制，不必逐一试算截面。
+const relevantTimepointCache = new WeakMap();
+function relevantTimepoints(data, focusId, lineage) {
+  if (!relevantTimepointCache.has(data)) relevantTimepointCache.set(data, new Map());
+  const byFocus = relevantTimepointCache.get(data);
+  if (byFocus.has(focusId)) return byFocus.get(focusId);
+  const core = new Set([focusId, ...lineage]);
+  const neighborhood = new Set(core);
+  for (const id of core) for (const neighbor of focusNeighborhood(data, id)) neighborhood.add(neighbor);
+  const ids = new Set();
+  for (const [key, a, b] of RELATION_KEYS) {
+    for (const edge of data?.[key] || []) {
+      const touchesCore = core.has(edge[a]) || core.has(edge[b]);
+      // 相关实体的改隶（如下级拨入别处）、演变与统称归属也会改变焦点画面；编制则只看焦点自身。
+      const structuralOfNeighbor = key !== "staffEdges" && (neighborhood.has(edge[a]) || neighborhood.has(edge[b]));
+      if (!touchesCore && !structuralOfNeighbor) continue;
+      for (const state of edge.states || []) {
+        if (state.subject_timepoint_id != null) ids.add(state.subject_timepoint_id);
+        if (state.object_timepoint_id != null) ids.add(state.object_timepoint_id);
+      }
+    }
+  }
+  const result = [];
+  for (const entityId of neighborhood) {
+    for (const timepoint of data?.timepoints?.[entityId] || []) {
+      const lifecycle = timepoint.lifecycle_effect === "activate" || timepoint.lifecycle_effect === "deactivate";
+      if (core.has(entityId) || lifecycle || ids.has(timepoint.id)) result.push(timepoint);
+    }
+  }
+  byFocus.set(focusId, result);
+  return result;
+}
+
 // 标签取该时刻的月日原文，如“五月二十一日”“闰十月二十五日”。
 function momentLabel(timepoint) {
   return `${timepoint.month_text || ""}${timepoint.day_text || ""}` || "月日不详";
@@ -108,14 +151,10 @@ export function intraYearStages(data, year, focusId, { buildSnapshot = buildMome
   if (focusId == null) return [];
   const lineage = focusLineage(data, focusId);
   const labels = new Map();
-  const candidates = new Set([...focusNeighborhood(data, focusId), ...lineage]);
-  for (const lineageId of lineage) for (const id of focusNeighborhood(data, lineageId)) candidates.add(id);
-  for (const entityId of candidates) {
-    for (const timepoint of data?.timepoints?.[entityId] || []) {
-      const moment = timepointMoment(timepoint);
-      if (moment == null || Math.floor(moment) !== year || moment === year) continue;
-      if (!labels.has(moment)) labels.set(moment, momentLabel(timepoint));
-    }
+  for (const timepoint of relevantTimepoints(data, focusId, lineage)) {
+    const moment = timepointMoment(timepoint);
+    if (moment == null || Math.floor(moment) !== year || moment === year) continue;
+    if (!labels.has(moment)) labels.set(moment, momentLabel(timepoint));
   }
   if (!labels.size) return [];
   const stages = [];

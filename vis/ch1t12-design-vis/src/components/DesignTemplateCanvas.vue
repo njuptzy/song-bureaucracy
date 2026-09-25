@@ -501,7 +501,8 @@ function yearSnapshot(year) {
     yearSnapshotCache.set(year, cached);
     return cached;
   }
-  const snapshot = buildYearSnapshot(props.data, year);
+  // 传原始对象：数据挂在深层响应式 ref 上，经代理遍历数千时间点会慢数倍。
+  const snapshot = buildYearSnapshot(toRaw(props.data), year);
   yearSnapshotCache.set(year, snapshot);
   if (yearSnapshotCache.size > 16) {
     yearSnapshotCache.delete(yearSnapshotCache.keys().next().value);
@@ -524,7 +525,7 @@ const currentSnapshot = computed(() => {
   if (!timelineSelectionActive.value) return null;
   const moment = activeIntraYearMoment();
   return moment != null
-    ? buildMomentSnapshot(props.data, moment)
+    ? buildMomentSnapshot(toRaw(props.data), moment)
     : yearSnapshot(selectedRange.value[0]);
 });
 
@@ -6458,9 +6459,8 @@ function stepHierarchyStage(step) {
   if (step > 0 && year < YEAR_MAX) {
     const nextStages = intraYearStagesFor(year + 1);
     intraYearMoment.value = nextStages.length ? nextStages[0].moment : null;
-    commitTimelineRange([year + 1, year + 1]);
-    applyStepReveal();
-    refreshTemplate();
+    commitTimelineRange([year + 1, year + 1], { beforeRender: applyStepReveal });
+    prefetchStepNeighbors(year + 1);
     return true;
   }
   return false;
@@ -6471,10 +6471,30 @@ function stepHierarchyYear(step) {
   const year = currentCanvasYear();
   const [start, end] = timelineSelectionActive.value ? selectedRange.value : [year, year];
   if ((step < 0 && start <= YEAR_MIN) || (step > 0 && end >= YEAR_MAX)) return false;
-  commitTimelineRange([start + step, end + step]);
-  applyStepReveal();
-  refreshTemplate();
+  commitTimelineRange([start + step, end + step], { beforeRender: applyStepReveal });
+  if (start === end) prefetchStepNeighbors(start + step);
   return true;
+}
+
+// 趁浏览器空闲预先算好前后两年的年内分段与下一年截面，下次 ＋/− 直接命中缓存。
+let stepPrefetchHandle = null;
+function prefetchStepNeighbors(year) {
+  const idle = window.requestIdleCallback || ((callback) => window.setTimeout(callback, 60));
+  const cancel = window.cancelIdleCallback || window.clearTimeout;
+  if (stepPrefetchHandle != null) cancel(stepPrefetchHandle);
+  const tasks = [
+    () => year < YEAR_MAX && yearSnapshot(year + 1),
+    () => year < YEAR_MAX && intraYearStagesFor(year + 1),
+    () => year > YEAR_MIN && intraYearStagesFor(year - 1),
+  ];
+  const runNext = () => {
+    stepPrefetchHandle = null;
+    const task = tasks.shift();
+    if (!task) return;
+    task();
+    if (tasks.length) stepPrefetchHandle = idle(runNext);
+  };
+  stepPrefetchHandle = idle(runNext);
 }
 // direction：-1 查看左侧内容，1 查看右侧内容（与横向滚轮方向一致）。
 function panHierarchyHorizontally(direction, multiplier = 1) {
@@ -8007,7 +8027,7 @@ function playHierarchyTransition(svg, oldFrame, changes) {
   });
 }
 
-function commitTimelineRange(nextRange, { focusedChange = null } = {}) {
+function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = null } = {}) {
   const normalized = [
     Math.max(YEAR_MIN, Math.min(YEAR_MAX, Math.round(nextRange[0]))),
     Math.max(YEAR_MIN, Math.min(YEAR_MAX, Math.round(nextRange[1] ?? nextRange[0]))),
@@ -8075,6 +8095,8 @@ function commitTimelineRange(nextRange, { focusedChange = null } = {}) {
   } else if (selection.reason === "context-only" && currentEntityId != null) {
     changeTrackEntityId.value = currentEntityId;
   }
+  // 调用方要在同一次重绘里做的调整（如步进揭示），放在重绘与层级动画之前，避免二次重绘打断动画。
+  beforeRender?.();
   if (oldFrame && svg) {
     hierarchyPanTransitionOverride = { x: hierarchyPanX, y: hierarchyPanY };
     try {
