@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
+import { buildSubordinateGroupNodes, subordinateGroupId } from './subordinate_groups.js';
 
 // Execute the actual canvas orchestration with small data/DOM-independent doubles.
 const canvas = readFileSync(new URL("../components/DesignTemplateCanvas.vue", import.meta.url), "utf8");
@@ -55,10 +56,12 @@ test("圆圈跳转保留观察对象，落在首个变化分段后才揭示和�
   }
 });
 
-test("有其他结构变化时也展开观察虚影，并合并原有展开路径", () => {
+test("有其他结构变化时也展开观察虚影，但不继承无关展开路径", () => {
   const entityMap = new Map([[1, { id: 1, title: "观察机构" }], [2, { id: 2, title: "原上级" }]]);
   const context = loadFunctions(["applyStepReveal", "revealObservedGhost"], {
     stepRevealBase: null, captureHierarchyExpansion: () => ({}),
+    expandedDetailId: { value: null }, inlineDetailOfficialId: { value: null },
+    observedEntityId: () => 1,
     currentStepChangeInfo: () => ({ changes: { appeared: [3] } }),
     hasFocusChanges: () => true, stepReveal: { value: null },
     revealStepChanges: () => {},
@@ -74,11 +77,31 @@ test("有其他结构变化时也展开观察虚影，并合并原有展开路�
     subordinateGroupFor: () => "原分组", subordinateGroupId: () => "ghost-subgroup",
   });
   context.applyStepReveal();
-  assert.deepEqual([...context.expandedHierarchyPath], [7, 8, 2]);
-  assert.deepEqual([...context.expandedInstitutionGroupIds], ["old", "ghost-group"]);
-  assert.deepEqual([...context.expandedSubordinateGroupIds], ["old-child", "ancestor-group", "ghost-subgroup"]);
+  assert.deepEqual([...context.expandedHierarchyPath], [8, 2]);
+  assert.deepEqual([...context.expandedInstitutionGroupIds], ["ghost-group"]);
+  assert.deepEqual([...context.expandedSubordinateGroupIds], ["ancestor-group", "ghost-subgroup"]);
   assert.equal(context.collapsedHierarchyIds.size, 0);
   assert.equal(context.hierarchyPanFocusId, "ghost:1");
+});
+
+test("步进只显示变化节点：无关分支收起，同组兄弟也不自动带出；手动浏览解除过滤", () => {
+  const entityMap = new Map([
+    [1, {id: 1, title: '三司'}], [2, {id: 2, title: '三司推勘院'}],
+    [3, {id: 3, title: '三司衙司'}], [4, {id: 4, title: '西染院'}],
+  ]);
+  const context = loadFunctions(['hierarchyTreeData', 'settleStepReveal'], {
+    entityMap, childrenFor: id => id === 1 ? [2, 3, 4].map(child => ({child})) : [],
+    compareInstitutionIds: (a, b) => a - b, expandedHierarchyPath: [1],
+    currentGhostPlan: null, stepVisibleEntityIds: new Set([1, 2]),
+    showVirtualNodes: {value: true}, buildSubordinateGroupNodes,
+    expandedSubordinateGroupIds: [subordinateGroupId(1, '财税贸易与专务')],
+    stepRevealBase: {}, stepReveal: {value: {}},
+  });
+  const groups = context.hierarchyTreeData(1).children;
+  assert.deepEqual(groups.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2]);
+  assert.equal(groups.find(g => g.title === '营造与场务').children.length, 0);
+  context.settleStepReveal();
+  assert.deepEqual(context.hierarchyTreeData(1).children.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2, 3]);
 });
 
 test("观察机构与原上级同一步撤销时，根虚影仍标本步撤而非已撤", () => {

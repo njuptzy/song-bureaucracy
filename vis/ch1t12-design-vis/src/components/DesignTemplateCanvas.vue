@@ -700,6 +700,7 @@ watch(() => props.data, (data) => {
   }
   navigationStep.value = null;
   stepReveal.value = null;
+  stepVisibleEntityIds = null;
   scheduleNodeChangeRestart(data);
   const affectedEntityIds = new Set(data?.revisionPreview?.affectedEntityIds || []);
   const affectedYears = data?.revisionPreview?.affectedYears || [];
@@ -1514,7 +1515,7 @@ function hierarchyTreeData(rootId, depth = 0, visiting = new Set()) {
     .filter((ghost) => !allChildren.includes(ghost.id));
   const ghostTag = new Map(ghosts.map((ghost) => [ghost.id, ghost.tag]));
   const childIdsWithGhosts = [...allChildren, ...ghosts.map((ghost) => ghost.id)].sort(compareInstitutionIds);
-  const childTree = (id, childDepth) => (ghostTag.has(id)
+  const childTree = (id, childDepth) => stepVisibleEntityIds && !stepVisibleEntityIds.has(id) ? null : (ghostTag.has(id)
     ? ghostTreeNode(id, ghostTag.get(id))
     : hierarchyTreeData(id, childDepth, nextVisiting));
   const groupedChildren = shouldExpand
@@ -7280,9 +7281,10 @@ function selectIntraYearStage(moment, isLast) {
 }
 
 // ── 步进揭示：每走一步（切年内分段、＋/− 跨年），只把这一步真正变化的部分临时展开并标出。
-// 自动展开前先记下用户自己的展开状态；下一步先恢复它再揭示新变化，没变化就回到原状；
-// 用户手动展开/收起后，以当时的状态为新的基础。
+// 每一步只重建焦点和变化路径；无变化时仅保留焦点路径。
+// 用户手动展开/收起后退出变化过滤，恢复正常浏览。
 let stepRevealBase = null;
+let stepVisibleEntityIds = null;
 let currentGhostPlan = null;
 const stepReveal = ref(null); // { changes, prefix }
 const stepDetailsOpen = ref(false);
@@ -7354,12 +7356,29 @@ function prepareStepReveal() {
 }
 
 function applyStepReveal(info = currentStepChangeInfo()) {
-  if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
-  else stepRevealBase = captureHierarchyExpansion();
+  if (!stepRevealBase) stepRevealBase = captureHierarchyExpansion();
+  // 步进是变化聚焦：每一步重新构造最小展开路径，不能把用户原先展开的
+  // 无变化分支或上一步的自动展开混入本步。原展开态仅留作退出步进时恢复。
+  expandedHierarchyPath = [];
+  expandedInstitutionGroupIds = [];
+  expandedSubordinateGroupIds = [];
+  expandedDetailId.value = null;
+  inlineDetailOfficialId.value = null;
+  lastExpandedHierarchyId = null;
+  lastExpandedInstitutionGroupId = null;
+  lastExpandedSubordinateGroupId = null;
   // 空差异也保留，避免详情/编制标记回退到目标分段的旧变化。
   stepReveal.value = info;
-  if (info && hasFocusChanges(info.changes)) revealStepChanges(info.changes);
+  if (info) revealStepChanges(info.changes);
   revealObservedGhost();
+  const changes = info?.changes;
+  stepVisibleEntityIds = new Set([
+    observedEntityId(), ...expandedHierarchyPath,
+    ...(changes?.appeared || []), ...(changes?.disappeared || []),
+    ...(changes?.childrenAdded || []), ...(changes?.childrenRemoved || []),
+    ...(changes?.reparented || []).flatMap(({id, from, to}) => [id, ...from, ...to]),
+    ...(changes?.disappearedFrom || []).flatMap(({id, from}) => [id, ...from]),
+  ]);
 }
 
 // 观察机构此时不存在：展开到它虚影所在的位置（上级机构或原制度分组），保证虚影与其圆圈可见。
@@ -7389,6 +7408,7 @@ function revealObservedGhost() {
 // 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
 function settleStepReveal() {
   stepRevealBase = null;
+  stepVisibleEntityIds = null;
   stepReveal.value = null;
 }
 

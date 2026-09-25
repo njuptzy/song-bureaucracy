@@ -15,12 +15,22 @@ function harness(initial) {
   const state = {
     currentSnapshot: {value: initial}, navigationStep: {value: {old: true}},
     stepReveal: {value: null}, stepRevealBase: null, focus: 1, reveals: [],
+    expandedHierarchyPath: [99], expandedInstitutionGroupIds: ['old'], expandedSubordinateGroupIds: ['old-child'],
+    expandedDetailId: {value: 99}, inlineDetailOfficialId: {value: 100},
+    stepVisibleEntityIds: null,
+    lastExpandedHierarchyId: 99, lastExpandedInstitutionGroupId: 'old', lastExpandedSubordinateGroupId: 'old-child',
     observedEntityId() { return state.focus; },
     observedFactsAt: focusFacts, diffFocusFacts,
     captureHierarchyExpansion: () => ({}), restoreExpansionKeepingPan() {},
     currentStepChangeInfo() { throw new Error('不得复用目标年份的旧变化'); },
     hasFocusChanges: changes => Object.values(changes).some(list => list.length),
-    revealStepChanges(changes) { state.reveals.push(changes); }, revealObservedGhost() {},
+    revealStepChanges(changes) {
+      assert.equal(state.expandedHierarchyPath.length, 0);
+      assert.equal(state.expandedInstitutionGroupIds.length, 0);
+      assert.equal(state.expandedSubordinateGroupIds.length, 0);
+      state.expandedHierarchyPath = [1];
+      state.reveals.push(changes);
+    }, revealObservedGhost() {},
   };
   runInNewContext(source, state);
   return state;
@@ -44,5 +54,7 @@ test('跨到无变化年份保留空差异，不再展示目标年份的历史�
   reveal();
   assert.ok(state.stepReveal.value);
   assert.equal(state.hasFocusChanges(state.stepReveal.value.changes), false);
-  assert.equal(state.reveals.length, 0);
+  assert.equal(state.reveals.length, 1);
+  assert.deepEqual([...state.stepVisibleEntityIds], [1]);
+  assert.equal(state.expandedDetailId.value, null);
 });
