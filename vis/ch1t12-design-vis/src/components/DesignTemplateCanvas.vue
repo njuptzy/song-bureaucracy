@@ -4,7 +4,15 @@
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
     <div ref="svgMountRef" class="svg-mount"></div>
+    <aside v-if="stepDetailsOpen && stepDetailLines.length && viewMode === 'hierarchy'"
+      class="step-change-details" aria-label="本步完整变化" @keydown.esc="stepDetailsOpen = false">
+      <header><strong>本步完整变化</strong><button type="button" @click="stepDetailsOpen = false">收起</button></header>
+      <p>图中展开当前类别的相关节点；跨类别、已撤编制等变化一并列在下方。</p>
+      <ul><li v-for="(line, index) in stepDetailLines" :key="index">{{ line }}</li></ul>
+    </aside>
     <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
+    <span v-if="focusNavigationStatus.startsWith('正在') || focusNavigationStatus.includes('失败')"
+      class="focus-navigation-status" role="status">{{ focusNavigationStatus }}</span>
   </div>
 </template>
 
@@ -19,8 +27,9 @@ import {
   buildYearSnapshot,
   hierarchyEdgesWithoutCollectives,
   timepointMoment,
+  YEAR_END_FRACTION,
 } from "../utils/snapshot";
-import { diffFocusFacts, focusFacts, focusLineage, intraYearStages, supplementIntraYearSummary } from "../utils/intra_year_stages";
+import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
 import {
   buildInstitutionGroupNodes,
@@ -689,6 +698,8 @@ watch(() => props.data, (data) => {
     if (svg) updateDetails(svg);
     return;
   }
+  navigationStep.value = null;
+  stepReveal.value = null;
   scheduleNodeChangeRestart(data);
   const affectedEntityIds = new Set(data?.revisionPreview?.affectedEntityIds || []);
   const affectedYears = data?.revisionPreview?.affectedYears || [];
@@ -1671,15 +1682,13 @@ function nodeStructuralChangeSummary(node) {
 }
 
 function entityNodeChangeSummary(entityId, year) {
+  if (entityId === observedEntityId()) {
+    return observedMomentSummary(entityId, activeIntraYearMoment() ?? year + YEAR_END_FRACTION);
+  }
   const summary = nodeChangeTimeline
     ? summaryFromYearChanges(nodeChangeTimeline.get(entityId), year)
     : changeSummaryForEntity(structuralChangeIndex, entityId, year);
-  if (entityId !== observedEntityId()) return summary;
-  return supplementIntraYearSummary(toRaw(props.data), entityId, year, summary, {
-    stagesForYear: intraYearStagesFor,
-    yearMin: YEAR_MIN,
-    yearMax: YEAR_MAX,
-  });
+  return summary;
 }
 
 function hierarchyChangeIndicatorGeometry(node) {
@@ -1753,7 +1762,7 @@ function appendNodeChangeIndicator(
       : event.target?.closest?.(".node-change-indicator-item") ? "past" : null;
     const target = (kind && summary[kind]) || summary.past || summary.future;
     const nodeData = node.data.isGhost ? { id: node.data.ghostOf, title: node.data.title } : node.data;
-    if (target) jumpToNodeChange(nodeData, target.year);
+    if (target) jumpToNodeChange(nodeData, target);
   };
   marker.style.cursor = "pointer";
   d3.select(marker)
@@ -6629,6 +6638,76 @@ let nodeChangeTimeline = null;
 let nodeChangeRestartTimer = null;
 const nodeChangeProgress = ref(null);
 const pinnedNodeChange = ref(null);
+const focusNavigationStatus = ref("");
+let focusNavigationWorker = null;
+let focusNavigationData = null;
+let focusNavigationToken = 0;
+let focusNavigationCurrentKey = null;
+let focusNavigationRefreshTimer = null;
+const focusNavigationCache = new Map();
+const focusNavigationPending = new Map();
+const navigationStep = ref(null);
+
+// 精确前后变化在独立线程核查；未就绪时不显示可能跳过变化的年度近似目标。
+function observedMomentSummary(entityId, moment) {
+  const data = toRaw(props.data);
+  if (focusNavigationData !== data) {
+    focusNavigationWorker?.terminate();
+    focusNavigationWorker = null;
+    focusNavigationData = data;
+    focusNavigationCache.clear();
+    focusNavigationPending.clear();
+  }
+  const key = `${entityId}:${moment}`;
+  focusNavigationCurrentKey = key;
+  if (focusNavigationCache.has(key)) {
+    const summary = focusNavigationCache.get(key);
+    focusNavigationStatus.value = summary ? "前后变化核查完成" : "变化核查失败，请重新载入页面后重试";
+    return summary;
+  }
+  if (focusNavigationPending.has(key)) return null;
+  if (typeof Worker === "undefined") {
+    focusNavigationStatus.value = "此浏览器不支持后台变化核查，请使用年内分段与年份步进";
+    return null;
+  }
+  if (!focusNavigationWorker) {
+    const worker = new Worker(new URL("../workers/focus_changes.worker.js", import.meta.url), { type: "module" });
+    focusNavigationWorker = worker;
+    worker.postMessage({ type: "init", payload: JSON.stringify(nodeChangePayload(data)) });
+    worker.onmessage = ({ data: message }) => {
+      if (worker !== focusNavigationWorker) return;
+      const pendingKey = [...focusNavigationPending].find(([, token]) => token === message.token)?.[0];
+      if (!pendingKey) return;
+      focusNavigationPending.delete(pendingKey);
+      focusNavigationCache.set(pendingKey, message.error ? null : message.summary);
+      if (focusNavigationCache.size > 128) focusNavigationCache.delete(focusNavigationCache.keys().next().value);
+      if (pendingKey !== focusNavigationCurrentKey) return;
+      focusNavigationStatus.value = message.error ? "变化核查失败，请重新载入页面后重试" : "前后变化核查完成";
+      const redraw = () => {
+        if (worker !== focusNavigationWorker || pendingKey !== focusNavigationCurrentKey || viewMode.value !== "hierarchy") return;
+        const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+        if (svg?.querySelector(".hierarchy-transition-layer")) {
+          focusNavigationRefreshTimer = window.setTimeout(redraw, 80);
+        } else refreshTemplate();
+      };
+      window.clearTimeout(focusNavigationRefreshTimer);
+      redraw();
+    };
+    worker.onerror = () => {
+      if (worker !== focusNavigationWorker) return;
+      worker.terminate();
+      focusNavigationWorker = null;
+      for (const key of focusNavigationPending.keys()) focusNavigationCache.set(key, null);
+      focusNavigationPending.clear();
+      focusNavigationStatus.value = "变化核查失败，请重新载入页面后重试";
+    };
+  }
+  const token = ++focusNavigationToken;
+  focusNavigationPending.set(key, token);
+  focusNavigationStatus.value = "正在核查观察对象前后所有结构变化";
+  focusNavigationWorker.postMessage({ type: "query", token, focusId: entityId, moment, yearMin: YEAR_MIN, yearMax: YEAR_MAX });
+  return null;
+}
 // 点击虚拟节点（分组）后，时间轴改为标出该分组的变化点；选中真实机构时清除。
 const nodeChangeGroupFocus = ref(null);
 let nodeChangeInitialState = null;
@@ -6710,8 +6789,10 @@ function startNodeChangeWorker(data) {
 
 // 点节点圆圈：把该节点设为观察对象，跳到它变化的那一年并按步进方式揭示变化。
 // 该年有年内分段时，停在第一个有变化的分段上（其后可用 ＋ 继续看）。
-function jumpToNodeChange(nodeData, year) {
+function jumpToNodeChange(nodeData, target) {
+  const year = typeof target === "number" ? target : target.year;
   settleStepReveal();
+  navigationStep.value = null;
   pinnedNodeChange.value = null;
   if (nodeData.isVirtual) {
     focusNodeChangeGroup(nodeData);
@@ -6719,9 +6800,14 @@ function jumpToNodeChange(nodeData, year) {
   } else {
     nodeChangeGroupFocus.value = null;
     intraYearAnchorId.value = nodeData.id;
-    const stages = intraYearStagesFor(year);
-    const firstChanged = stages.findIndex((stage) => hasFocusChanges(essentialStepChanges(stage.changes)));
-    intraYearMoment.value = firstChanged >= 0 && firstChanged < stages.length - 1 ? stages[firstChanged].moment : null;
+    if (Number.isFinite(target?.moment)) {
+      intraYearMoment.value = target.moment;
+      navigationStep.value = { ...target, entityId: nodeData.id };
+    } else {
+      const stages = intraYearStagesFor(year);
+      const firstChanged = stages.findIndex((stage) => hasFocusChanges(stage.changes));
+      intraYearMoment.value = firstChanged >= 0 ? stages[firstChanged].moment : null;
+    }
   }
   if (singleSelectedYear() === year) {
     applyStepReveal();
@@ -7196,6 +7282,8 @@ function selectIntraYearStage(moment, isLast) {
 let stepRevealBase = null;
 let currentGhostPlan = null;
 const stepReveal = ref(null); // { changes, prefix }
+const stepDetailsOpen = ref(false);
+const stepDetailLines = computed(() => intraYearChangeLines((stepReveal.value || currentStageChangeInfo())?.changes));
 
 function hasFocusChanges(changes) {
   return Boolean(changes) && Object.values(changes).some((list) => list.length);
@@ -7205,22 +7293,17 @@ function observedFactsAt(snapshot, entityId) {
   return focusFacts(snapshot, entityId, focusLineage(toRaw(props.data), entityId));
 }
 
-// 观察机构本身在这一步出现（或消失）时，它的全部下级与编制随之出现（或消失），
-// 属于“设立/撤销”这一件事的附带结果，不再逐个算作新增（减少），只保留真正改隶的机构。
+// 保留完整差异；附带于设撤的下级和编制仍需供展开和明细核对，不能从模型中清空。
 function essentialStepChanges(changes) {
-  const anchorId = observedEntityId();
-  if (!changes || anchorId == null) return changes;
-  if (changes.appeared.includes(anchorId)) {
-    return { ...changes, childrenAdded: [], staffAdded: [], staffChanged: [] };
-  }
-  if (changes.disappeared.includes(anchorId)) {
-    return { ...changes, childrenRemoved: [], staffRemoved: [], staffChanged: [] };
-  }
   return changes;
 }
 
 // 当前所在年内分段相对上一段（首段相对上年末）的变化；该年无分段时为空。
 function currentStageChangeInfo() {
+  const step = navigationStep.value;
+  if (step?.entityId === observedEntityId() && step.moment === activeIntraYearMoment()) {
+    return { changes: step.changes, prefix: `${step.year}年${step.label} · 较上一时刻` };
+  }
   const stage = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity);
   return stage?.changes
     ? { changes: essentialStepChanges(stage.changes), prefix: stage.isYearStart ? "较上年末" : "较上一段" }
@@ -7316,9 +7399,9 @@ function stepGhostPlan() {
     add(anchorId, id, snapshot.entityIds.has(id) ? "移出" : "撤");
   }
   for (const { id, from } of changes.disappearedFrom || []) {
-    const parent = from.find((parentId) => snapshot.entityIds.has(parentId));
-    if (parent != null) add(parent, id, "撤");
-    else if (!from.length) plan.rootGhosts.set(id, "撤");
+    const parents = from.filter((parentId) => snapshot.entityIds.has(parentId));
+    if (parents.length) for (const parent of parents) add(parent, id, "撤");
+    else if (!plan.childGhosts.get(anchorId)?.some((item) => item.id === id)) plan.rootGhosts.set(id, "撤");
   }
   return plan;
 }
@@ -7347,7 +7430,11 @@ function addObservedAbsentGhost(plan, snapshot) {
   }
 }
 
-function ghostTreeNode(entityId, tag) {
+function ghostTreeNode(entityId, tag, visiting = new Set()) {
+  const seen = new Set([...visiting, entityId]);
+  const children = (currentGhostPlan?.childGhosts.get(entityId) || [])
+    .filter((item) => !seen.has(item.id))
+    .map((item) => ghostTreeNode(item.id, item.tag, seen));
   return {
     id: `ghost:${entityId}`,
     ghostOf: entityId,
@@ -7356,7 +7443,7 @@ function ghostTreeNode(entityId, tag) {
     title: entityMap.get(entityId)?.title || String(entityId),
     childCount: 0,
     hiddenCount: 0,
-    children: [],
+    children,
   };
 }
 
@@ -7368,6 +7455,40 @@ function revealStepChanges(changes) {
   const anchor = entityMap.get(observedEntityId());
   const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
   const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
+  // 每个变化对象都累积展开路径，不只取第一个后继。跨类别仍由完整明细保留。
+  const category = selectedCategory.value;
+  const paths = new Set(expandedHierarchyPath);
+  const groups = new Set(expandedInstitutionGroupIds);
+  const subgroups = new Set(expandedSubordinateGroupIds);
+  const targets = new Set([
+    ...(anchorPresent ? [anchor.id] : []), ...changes.appeared,
+    ...changes.reparented.flatMap((item) => [item.id, ...item.from, ...item.to]),
+    ...changes.childrenAdded, ...changes.childrenRemoved,
+    ...changes.disappearedFrom.flatMap((item) => item.from.length ? item.from : [item.id]),
+  ]);
+  for (const id of targets) {
+    const entity = entityMap.get(id);
+    if (!entity) continue;
+    const context = resolveHierarchyContext(id, hierarchyEdgesForView(), entityMap);
+    if (entityCategory(context.root || entity) !== category) continue;
+    focusHierarchyContext(entity, true);
+    expandedHierarchyPath.forEach((item) => paths.add(item));
+    expandedInstitutionGroupIds.forEach((item) => groups.add(item));
+    expandedSubordinateGroupIds.forEach((item) => subgroups.add(item));
+  }
+  expandedHierarchyPath = [...paths];
+  expandedInstitutionGroupIds = [...groups];
+  expandedSubordinateGroupIds = [...subgroups];
+  collapsedHierarchyIds.delete(`category:${category}`);
+  for (const { id, from } of changes.disappearedFrom) {
+    for (const parentId of from.filter((id) => snapshot.entityIds.has(id))) {
+      const parent = entityMap.get(parentId);
+      const child = entityMap.get(id);
+      expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parentId])];
+      const group = subordinateGroupFor(parent?.title, child?.title);
+      if (group) expandedSubordinateGroupIds = [...new Set([...expandedSubordinateGroupIds, subordinateGroupId(parentId, group)])];
+    }
+  }
   // 需要露出的下级：新增的下级、改隶到观察机构名下的机构，以及撤去/移出的下级（以虚影显示）。
   const addedChildren = [
     ...changes.childrenAdded,
@@ -7377,14 +7498,14 @@ function revealStepChanges(changes) {
     .map((id) => entityMap.get(id))
     .filter(Boolean);
   if (anchorPresent) {
-    focusHierarchyContext(anchor, true);
+    hierarchyPanFocusId = anchor.id;
     if (addedChildren.length) {
       expandedHierarchyPath = [...new Set([...expandedHierarchyPath, anchor.id])];
       const groups = addedChildren
         .map((child) => subordinateGroupFor(anchor.title, child.title))
         .filter(Boolean)
         .map((group) => subordinateGroupId(anchor.id, group));
-      expandedSubordinateGroupIds = [...new Set(groups)];
+      expandedSubordinateGroupIds = [...new Set([...expandedSubordinateGroupIds, ...groups])];
     }
     if (staffChanged) {
       expandedDetailId.value = anchor.id;
@@ -7403,13 +7524,6 @@ function revealStepChanges(changes) {
     }
     return;
   }
-  // 改隶的机构层级更深，展开到它会连同新上级与所在分组一起展开。
-  const target = [...changes.reparented.map((item) => item.id), ...changes.appeared]
-    .map((id) => entityMap.get(id))
-    .find((entity) => entity && snapshot.entityIds.has(entity.id))
-    // 只有消失、没有接替者时，展开到消失者原来所在的分组，露出它的虚影。
-    || entityMap.get(changes.disappeared[0]);
-  if (target) focusHierarchyContext(target, true);
   if (expandedDetailId.value === anchor?.id) expandedDetailId.value = null;
 }
 
@@ -7495,27 +7609,31 @@ function intraYearStaffMarks(orgId) {
 // 当前段相对上一段（首段相对上年末）的变化，写在分段按钮右侧，
 // 编制增减在层级图上看不出，靠这行说明体现。
 function intraYearChangeText(changes) {
-  if (!changes) return "";
+  return intraYearChangeLines(changes).join("；");
+}
+
+function intraYearChangeLines(changes) {
+  if (!changes) return [];
   const quota = (value) => (value == null || value === "" ? "" : `（${value}人）`);
+  const names = (ids) => nodeChangeNames(ids, Infinity);
   const parts = [];
-  if (changes.appeared.length) parts.push(`出现：${nodeChangeNames(changes.appeared)}`);
-  if (changes.disappeared.length) parts.push(`消失：${nodeChangeNames(changes.disappeared)}`);
-  for (const { id, to } of changes.reparented) {
-    parts.push(to.length ? `${titleOf(id)}改隶${nodeChangeNames(to)}` : `${titleOf(id)}独立`);
+  if (changes.appeared.length) parts.push(`出现：${names(changes.appeared)}`);
+  if (changes.disappeared.length) parts.push(`消失：${names(changes.disappeared)}`);
+  for (const { id, from, to } of changes.reparented) {
+    parts.push(`${titleOf(id)}：${from.length ? names(from) : "无上级"} → ${to.length ? names(to) : "独立"}`);
   }
-  if (changes.childrenAdded.length) parts.push(`下级增：${nodeChangeNames(changes.childrenAdded)}`);
-  if (changes.childrenRemoved.length) parts.push(`下级减：${nodeChangeNames(changes.childrenRemoved)}`);
+  if (changes.childrenAdded.length) parts.push(`下级增：${names(changes.childrenAdded)}`);
+  if (changes.childrenRemoved.length) parts.push(`下级减：${names(changes.childrenRemoved)}`);
   if (changes.staffAdded.length) {
-    parts.push(`编制增：${changes.staffAdded.slice(0, 3).map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`
-      + (changes.staffAdded.length > 3 ? `等${changes.staffAdded.length}个` : ""));
+    parts.push(`编制增：${changes.staffAdded.map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`);
   }
   if (changes.staffRemoved.length) {
-    parts.push(`编制减：${nodeChangeNames(changes.staffRemoved.map((item) => item.official), 3)}`);
+    parts.push(`编制减：${changes.staffRemoved.map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`);
   }
-  for (const item of changes.staffChanged.slice(0, 2)) {
-    parts.push(`${titleOf(item.official)}员额${item.from || "未载"}→${item.to || "未载"}${item.to ? "人" : ""}`);
+  for (const item of changes.staffChanged) {
+    parts.push(`${titleOf(item.official)}员额${item.from ?? "未载"}→${item.to ?? "未载"}${item.to != null ? "人" : ""}`);
   }
-  return parts.join("；");
+  return parts;
 }
 
 const INTRA_YEAR_CHANGE_MAX_X = 1385; // 右侧为“空间展开”等控件
@@ -7592,11 +7710,11 @@ function renderIntraYearStages(svg) {
   let note = null;
   let full = "";
   if (changeText) {
-    full = `${changeInfo.prefix}　${changeText}`;
+    full = `查看全部变化 · ${changeInfo.prefix}　${changeText}`;
     note = appendNodeChangeText(layer, {
       x: x + 6,
       y: INTRA_YEAR_STAGE_Y + 0.5,
-      text: full,
+      text: `查看全部变化 · ${changeText.slice(0, 90)}${changeText.length > 90 ? "…" : ""}`,
       size: 10,
       fill: "#7a6a55",
     });
@@ -7606,13 +7724,25 @@ function renderIntraYearStages(svg) {
   layer.setAttribute("transform", `translate(${offset} 0)`);
   if (note) {
     const limit = INTRA_YEAR_CHANGE_MAX_X - offset;
-    let shown = full;
+    let shown = note.textContent;
     while (shown.length > 6 && textRight(note, 0) > limit) {
       shown = shown.slice(0, -1);
       note.textContent = `${shown}…`;
     }
     note.setAttribute("class", `${note.getAttribute("class")} intra-year-change`);
     note.setAttribute("pointer-events", "auto");
+    note.setAttribute("role", "button");
+    note.setAttribute("tabindex", "0");
+    note.setAttribute("aria-label", "查看本步完整变化");
+    note.style.cursor = "pointer";
+    const openDetails = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      stepDetailsOpen.value = true;
+    };
+    d3.select(note).on("click", openDetails).on("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") openDetails(event);
+    });
     const title = svgElement("title");
     title.textContent = full;
     note.appendChild(title);
@@ -8740,6 +8870,9 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener("keydown", onHierarchyKeydown);
   nodeChangeWorker?.terminate();
+  focusNavigationWorker?.terminate();
+  focusNavigationWorker = null;
+  window.clearTimeout(focusNavigationRefreshTimer);
   window.clearTimeout(nodeChangeRestartTimer);
   evidenceReviewController?.abort();
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
@@ -8755,6 +8888,41 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.focus-navigation-status {
+  position: absolute;
+  inset-block-start: 14%;
+  inset-inline-end: 2%;
+  max-width: 45%;
+  padding: 4px 8px;
+  background: #fbf8f1;
+  color: #563905;
+  font-size: 14px;
+  pointer-events: none;
+}
+.step-change-details {
+  position: absolute;
+  z-index: 12;
+  inset-block-start: 14%;
+  inset-inline-end: 2%;
+  width: min(30rem, 88%);
+  max-height: 65%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  box-sizing: border-box;
+  border: 1px solid #8c6d3f;
+  background: #fbf8f1;
+  color: #563905;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif;
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.step-change-details header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.step-change-details button { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; cursor: pointer; padding: 4px 12px; }
+.step-change-details button:focus-visible { outline: 2px solid #a23a26; outline-offset: 3px; }
+.step-change-details ul { padding-inline-start: 24px; }
+.step-change-details li + li { margin-block-start: 8px; }
 .sr-only {
   position: absolute;
   width: 1px;

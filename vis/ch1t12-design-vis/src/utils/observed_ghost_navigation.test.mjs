@@ -30,6 +30,7 @@ test("圆圈跳转保留观察对象，落在首个变化分段后才揭示和�
     const changes = [];
     const context = loadFunctions(["jumpToNodeChange"], {
       settleStepReveal: () => {}, pinnedNodeChange: { value: null },
+      navigationStep: { value: null },
       nodeChangeGroupFocus: { value: null }, intraYearAnchorId: { value: 1 },
       intraYearMoment: { value: null },
       intraYearStagesFor: () => [0, 1, 2].map((index) => ({ moment: 993 + index / 3, changes: { changed: index === changedAt } })),
@@ -98,4 +99,107 @@ test("制度组只剩观察虚影时保留展开状态，不退回其他活节�
   const forest = context.categoryForestData("中央机构");
   assert.deepEqual([...context.expandedInstitutionGroupIds], ["观察组"]);
   assert.equal(forest.children[0].children[0].tag, "已撤");
+});
+
+test("同年右圈使用精确月份，不回到该年首个变化", () => {
+  const target = { year: 993, moment: 993.75, label: "十月", changes: { disappeared: [1] } };
+  let reveals = 0;
+  const context = loadFunctions(["jumpToNodeChange", "currentStageChangeInfo"], {
+    settleStepReveal: () => {}, pinnedNodeChange: { value: null }, navigationStep: { value: null },
+    nodeChangeGroupFocus: { value: null }, intraYearAnchorId: { value: 1 }, intraYearMoment: { value: 993.4 },
+    singleSelectedYear: () => 993, observedEntityId: () => 1,
+    activeIntraYearMoment: () => context.intraYearMoment.value,
+    intraYearStagesFor: () => { throw new Error("不应重新选择年度首段"); },
+    applyStepReveal: () => { reveals += 1; }, refreshTemplate: () => {},
+  });
+  context.jumpToNodeChange({ id: 1 }, target);
+  assert.equal(context.intraYearMoment.value, 993.75);
+  assert.equal(reveals, 1);
+  assert.deepEqual(context.currentStageChangeInfo().changes, target.changes);
+});
+
+const emptyChanges = () => ({ appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
+  childrenAdded: [], childrenRemoved: [], staffAdded: [], staffRemoved: [], staffChanged: [] });
+
+test("焦点设撤保留所有附属变化；明细不截掉第三项员额或第五个机构", () => {
+  const context = loadFunctions(["essentialStepChanges", "nodeChangeNames", "intraYearChangeLines", "intraYearChangeText"], {
+    titleOf: (id) => `实体${id}`,
+  });
+  const changes = { ...emptyChanges(), appeared: [1], childrenAdded: [2, 3, 4, 5, 6],
+    staffAdded: [10, 11, 12, 13].map((official) => ({ official, quota: 1 })),
+    staffChanged: [20, 21, 22].map((official) => ({ official, from: 0, to: 2 })) };
+  assert.equal(context.essentialStepChanges(changes), changes);
+  const text = context.intraYearChangeText(changes);
+  for (const id of [6, 13, 22]) assert.ok(text.includes(`实体${id}`));
+  assert.ok(text.includes("员额0→2人"));
+});
+
+test("撤销虚影保留所有有效原父；原父全撤的对象仍保留根虚影", () => {
+  const context = loadFunctions(["stepGhostPlan"], {
+    stepReveal: { value: { changes: { ...emptyChanges(), disappearedFrom: [
+      { id: 1, from: [2, 3] }, { id: 4, from: [5] },
+    ] } } }, currentSnapshot: { value: { entityIds: new Set([2, 3]) } }, observedEntityId: () => 9,
+  });
+  const plan = context.stepGhostPlan();
+  assert.equal(plan.childGhosts.get(2)[0].id, 1);
+  assert.equal(plan.childGhosts.get(3)[0].id, 1);
+  assert.equal(plan.rootGhosts.get(4), "撤");
+});
+
+test("同一步多个后继展开全部路径，不只展开第一个", () => {
+  const entityMap = new Map([1, 2, 3, 4].map((id) => [id, { id, title: String(id) }]));
+  const context = loadFunctions(["revealStepChanges"], {
+    currentSnapshot: { value: { entityIds: new Set([2, 3, 4]) } }, entityMap,
+    observedEntityId: () => 1, selectedCategory: { value: "中央机构" },
+    expandedHierarchyPath: [], expandedInstitutionGroupIds: [], expandedSubordinateGroupIds: [],
+    expandedDetailId: { value: null }, collapsedHierarchyIds: new Set(),
+    hierarchyEdgesForView: () => [], entityCategory: () => "中央机构",
+    resolveHierarchyContext: (id) => ({ root: entityMap.get(id), path: [id] }),
+    focusHierarchyContext: (entity) => {
+      context.expandedHierarchyPath = [entity.id];
+      context.expandedInstitutionGroupIds = [`g${entity.id}`];
+      context.expandedSubordinateGroupIds = [`s${entity.id}`];
+    },
+  });
+  context.revealStepChanges({ ...emptyChanges(), appeared: [2, 3, 4] });
+  assert.deepEqual([...context.expandedHierarchyPath], [2, 3, 4]);
+  assert.deepEqual([...context.expandedInstitutionGroupIds], ["g2", "g3", "g4"]);
+});
+
+test("后台查询切换数据后忽略旧回包，缓存命中清除等待状态", () => {
+  const workers = [];
+  class FakeWorker {
+    constructor() { this.messages = []; workers.push(this); }
+    postMessage(message) { this.messages.push(message); }
+    terminate() { this.terminated = true; }
+  }
+  const original = canvas.match(/function observedMomentSummary\([^]*?\n}/)[0];
+  // import.meta only supplies the worker URL, unrelated to message handling.
+  const executable = original.replace('import.meta.url', '"file:///canvas.js"');
+  let redraws = 0;
+  const state = vm.createContext({
+    props: { data: { entities: [] } }, toRaw: (data) => data, Worker: FakeWorker, URL,
+    nodeChangePayload: (data) => data, YEAR_MIN: 960, YEAR_MAX: 1279,
+    focusNavigationWorker: null, focusNavigationData: null, focusNavigationToken: 0,
+    focusNavigationCurrentKey: null, focusNavigationCache: new Map(), focusNavigationPending: new Map(),
+    focusNavigationStatus: { value: "" }, focusNavigationRefreshTimer: null,
+    window: { clearTimeout() {} }, viewMode: { value: "hierarchy" },
+    svgMountRef: { value: null }, refreshTemplate: () => { redraws += 1; },
+  });
+  vm.runInContext(executable, state);
+  assert.equal(state.observedMomentSummary(1, 993.4), null);
+  const oldWorker = workers[0];
+  const oldToken = oldWorker.messages[1].token;
+  state.props.data = { entities: [] };
+  state.observedMomentSummary(1, 993.4);
+  const worker = workers[1];
+  oldWorker.onmessage({ data: { token: oldToken, summary: { total: 99 } } });
+  assert.equal(state.focusNavigationCache.size, 0);
+  const summary = { total: 1, future: { year: 993, moment: 993.75 } };
+  worker.onmessage({ data: { token: worker.messages[1].token, summary } });
+  assert.equal(redraws, 1);
+  state.focusNavigationStatus.value = "正在核查其他时刻";
+  assert.equal(state.observedMomentSummary(1, 993.4), summary);
+  assert.equal(state.focusNavigationStatus.value, "前后变化核查完成");
+  assert.equal(oldWorker.terminated, true);
 });
