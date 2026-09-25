@@ -19,10 +19,16 @@ test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局�
   const context = loadFunctions(["nodeStructuralChangeSummary"], {
     timelineSelectionActive: { value: true }, selectedRange: { value: [984, 984] },
     observedEntityId: () => 1,
+    intraYearAnchorId: { value: 1 },
     entityNodeChangeSummary: (id, year) => ({ id, year, future: { year: 993 } }),
   });
   assert.equal(context.nodeStructuralChangeSummary({ data: { isGhost: true, ghostOf: 2 } }), null);
   assert.equal(context.nodeStructuralChangeSummary({ data: { isGhost: true, ghostOf: 1 } }).future.year, 993);
+  assert.equal(context.nodeStructuralChangeSummary({ data: { id: 2 } }), null);
+  assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1, isVirtual: true } }), null);
+  assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1 } }).future.year, 993);
+  context.intraYearAnchorId.value = null;
+  assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1 } }), null, "单击选中不能冒充双击观察");
 });
 
 test("圆圈跳转保留观察对象，落在首个变化分段后才揭示和重绘", () => {

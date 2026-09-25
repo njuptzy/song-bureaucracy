@@ -298,7 +298,7 @@ const intraYearMoment = ref(null);
 const intraYearStagesCache = new Map();
 // 观察对象（机构）：双击节点设定，与单击选中分开；时间轴变化点、年内分段与编制高亮
 // 都围绕它。该机构某时不存在、选中被自动改到别处时也不变。
-const intraYearAnchorId = ref(initialState.observedId ?? initialState.selectedId ?? null);
+const intraYearAnchorId = ref(initialState.observedId ?? null);
 let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
 const collapsedHierarchyIds = new Set();
@@ -628,7 +628,7 @@ function restoreCanvasState(state) {
   pendingRange.value = [...normalizedRange];
   timelineSelectionActive.value = state.timelineSelectionActive !== false;
   selectedId.value = state.selectedId ?? null;
-  intraYearAnchorId.value = state.observedId ?? selectedId.value;
+  intraYearAnchorId.value = state.observedId ?? null;
   if (Array.isArray(state.compositeExpandedEntityIds)) {
     compositeExpandedEntityIds.value = new Set(state.compositeExpandedEntityIds);
   }
@@ -1658,27 +1658,11 @@ function nodeStructuralChangeSummary(node) {
     return null;
   }
   const year = selectedRange.value[0];
-  // 虚影一般不带圆圈；观察对象此时不存在而以虚影出现时，仍带圆圈，便于跳到它的前后变化。
-  if (node.data.isGhost) {
-    if (node.data.ghostOf !== observedEntityId()) return null;
-    return entityNodeChangeSummary(node.data.ghostOf, year);
-  }
-  // 逐年变化表就绪后，圆圈绑定节点“自身”的变化：机构的出现/消失、改隶、下级与编制增减；
-  // 虚拟分组为成员进出。与 ＋/− 步进揭示的判断一致，跳过去一定能看到变化。
-  if (nodeChangeTimeline) {
-    if (!node.data.isVirtual) return entityNodeChangeSummary(node.data.id, year);
-    if (node.data.isSubordinateGroup || node.data.isInstitutionGroup) {
-      return summaryFromYearChanges(groupChangesFor(node.data), year);
-    }
-  }
-  if (!node.data.isVirtual) {
-    return entityNodeChangeSummary(node.data.id, year);
-  }
-  return changeSummaryForEntities(
-    structuralChangeIndex,
-    node.data.memberEntityIds || [],
-    year,
-  );
+  // 只给双击设定的观察实体预留、绘制圆圈；单击选中和虚拟分组不获得入口。
+  const anchorId = intraYearAnchorId.value;
+  const entityId = node.data.isGhost ? node.data.ghostOf : node.data.id;
+  if (anchorId == null || node.data.isVirtual || observedEntityId() !== anchorId || entityId !== anchorId) return null;
+  return entityNodeChangeSummary(entityId, year);
 }
 
 function entityNodeChangeSummary(entityId, year) {
