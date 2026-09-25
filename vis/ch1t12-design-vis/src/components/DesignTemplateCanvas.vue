@@ -15,9 +15,11 @@ import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import * as d3 from "d3";
 import {
+  buildMomentSnapshot,
   buildYearSnapshot,
   hierarchyEdgesWithoutCollectives,
 } from "../utils/snapshot";
+import { intraYearStages } from "../utils/intra_year_stages";
 import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
@@ -280,6 +282,13 @@ const hierarchyAnimationEnabled = ref(false);
 const svgCache = new Map();
 const hierarchyTemplateCache = new WeakMap();
 const yearSnapshotCache = new Map();
+// 年内分段：选中单一年份时，可按月日查看该年内某一时刻的截面；null 表示年末。
+const intraYearMoment = ref(null);
+const intraYearStagesCache = new Map();
+// 分段围绕用户主动选中的机构；该机构在年末不存在、选中被自动改到别处时，
+// 分段仍按原机构计算（例如淳化四年十月后三司已改总计司）。
+let intraYearAnchorId = initialState.selectedId ?? null;
+let resolvingSelectionFallback = false;
 let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
 const collapsedHierarchyIds = new Set();
@@ -500,9 +509,41 @@ function yearSnapshot(year) {
   return snapshot;
 }
 
-const currentSnapshot = computed(() => (
-  timelineSelectionActive.value ? yearSnapshot(selectedRange.value[0]) : null
-));
+function singleSelectedYear() {
+  return timelineSelectionActive.value && selectedRange.value[0] === selectedRange.value[1]
+    ? selectedRange.value[0]
+    : null;
+}
+
+function activeIntraYearMoment() {
+  const moment = intraYearMoment.value;
+  return moment != null && Math.floor(moment) === singleSelectedYear() ? moment : null;
+}
+
+watch(selectedId, (id) => {
+  if (!resolvingSelectionFallback && id != null) intraYearAnchorId = id;
+}, { flush: "sync" });
+
+const currentSnapshot = computed(() => {
+  if (!timelineSelectionActive.value) return null;
+  const moment = activeIntraYearMoment();
+  return moment != null
+    ? buildMomentSnapshot(props.data, moment)
+    : yearSnapshot(selectedRange.value[0]);
+});
+
+function currentIntraYearStages() {
+  const year = singleSelectedYear();
+  if (year == null || viewMode.value !== "hierarchy") return [];
+  const anchor = entityMap.get(intraYearAnchorId ?? selectedId.value);
+  if (!anchor || anchor.type !== "机构") return [];
+  const key = `${year}:${anchor.id}`;
+  if (!intraYearStagesCache.has(key)) {
+    intraYearStagesCache.set(key, intraYearStages(toRaw(props.data), year, anchor.id));
+    if (intraYearStagesCache.size > 64) intraYearStagesCache.delete(intraYearStagesCache.keys().next().value);
+  }
+  return intraYearStagesCache.get(key);
+}
 
 function currentCanvasYear() {
   return Number.isFinite(Number(selectedRange.value[0]))
@@ -575,6 +616,7 @@ function restoreCanvasState(state) {
   pendingRange.value = [...normalizedRange];
   timelineSelectionActive.value = state.timelineSelectionActive !== false;
   selectedId.value = state.selectedId ?? null;
+  intraYearAnchorId = selectedId.value;
   if (Array.isArray(state.compositeExpandedEntityIds)) {
     compositeExpandedEntityIds.value = new Set(state.compositeExpandedEntityIds);
   }
@@ -647,6 +689,7 @@ watch(() => props.data, (data) => {
   scheduleNodeChangeRestart(data);
   const affectedEntityIds = new Set(data?.revisionPreview?.affectedEntityIds || []);
   const affectedYears = data?.revisionPreview?.affectedYears || [];
+  intraYearStagesCache.clear();
   if (!data?.revisionPreview) {
     yearSnapshotCache.clear();
   } else if (affectedYears.length) {
@@ -1407,7 +1450,14 @@ function selectedEntity() {
     ? null
     : categoryFocus(selectedCategory.value);
   const resolved = resolveVisibleSelection(selected, activeEntityIds, fallback);
-  if (resolved?.id !== selectedId.value) selectedId.value = resolved?.id ?? null;
+  if (resolved?.id !== selectedId.value) {
+    resolvingSelectionFallback = true;
+    try {
+      selectedId.value = resolved?.id ?? null;
+    } finally {
+      resolvingSelectionFallback = false;
+    }
+  }
   return resolved;
 }
 
@@ -2262,6 +2312,10 @@ function renderDynamicHierarchy(svg) {
     eras: props.data.meta?.eras,
     reigns: props.data.meta?.emperorReigns,
   });
+  const stageMoment = activeIntraYearMoment();
+  const stageLabel = stageMoment == null
+    ? ""
+    : currentIntraYearStages().find((stage) => stage.moment === stageMoment)?.label || "";
   // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
   // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
   const headerCenterY = 78;
@@ -2274,6 +2328,14 @@ function renderDynamicHierarchy(svg) {
   });
   yearText.style.fontSize = "32px";
   setText(yearText, yearLabel);
+  if (stageLabel) {
+    // 年内时刻以小一号字接在年份后，避免标题过长顶到左侧“宋朝”。
+    const stageSpan = svgElement("tspan", { dx: 10 });
+    stageSpan.style.fontSize = "20px";
+    stageSpan.style.fill = "#7a6a55";
+    stageSpan.textContent = `· ${stageLabel}`;
+    yearText.appendChild(stageSpan);
+  }
   yearMarker.appendChild(yearText);
   svg.appendChild(yearMarker);
   const root = d3.hierarchy(data);
@@ -6802,6 +6864,76 @@ function renderNodeChangeMarks(svg) {
   renderNodeChangeCard(layer, subject, pinned, { pinned: true });
 }
 
+const INTRA_YEAR_STAGE_Y = 110;
+
+function selectIntraYearStage(moment, isLast) {
+  // 最后一段与年末截面相同，统一记为年末，避免同一画面两种状态。
+  intraYearMoment.value = isLast ? null : moment;
+  refreshTemplate();
+}
+
+// 标题下方的一排年内分段：年初 · 五月二十一日 · 十月 …，当前段实心。
+function renderIntraYearStages(svg) {
+  if (!svg) return;
+  svg.querySelector(".intra-year-stages")?.remove();
+  const stages = currentIntraYearStages();
+  if (!stages.length) return;
+  const active = activeIntraYearMoment() ?? stages.at(-1).moment;
+  const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
+  svg.appendChild(layer);
+  const hint = appendNodeChangeText(layer, { x: 0, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
+  let x = textRight(hint, 22) + 8;
+  const chips = [];
+  stages.forEach((stage, index) => {
+    const isActive = stage.moment === active;
+    const isLast = index === stages.length - 1;
+    const chip = svgElement("g", {
+      class: "intra-year-stage",
+      role: "button",
+      tabindex: 0,
+      "aria-pressed": String(isActive),
+      "aria-label": `查看${stage.label}的截面`,
+    });
+    const surface = svgElement("rect", {
+      y: INTRA_YEAR_STAGE_Y - 7.5,
+      height: 15,
+      rx: 7.5,
+      fill: isActive ? "#563905" : NODE_CHANGE_PAPER,
+      stroke: "#563905",
+      "stroke-opacity": isActive ? 1 : 0.45,
+      "stroke-width": 0.8,
+    });
+    chip.appendChild(surface);
+    const label = appendNodeChangeText(chip, {
+      x: x + 8,
+      y: INTRA_YEAR_STAGE_Y + 0.5,
+      text: stage.label,
+      size: 10,
+      fill: isActive ? NODE_CHANGE_PAPER : "#563905",
+    });
+    layer.appendChild(chip);
+    const right = textRight(label, x + 60) + 8;
+    surface.setAttribute("x", String(x));
+    surface.setAttribute("width", String(right - x));
+    chip.style.cursor = isActive ? "default" : "pointer";
+    const activate = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!isActive) selectIntraYearStage(stage.moment, isLast);
+    };
+    d3.select(chip)
+      .on("mousedown", (event) => event.preventDefault())
+      .on("click", activate)
+      .on("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") activate(event);
+      });
+    chips.push(chip);
+    x = right + 6;
+  });
+  // 整排居中于标题（x = 960）下方。
+  layer.setAttribute("transform", `translate(${960 - (x - 6) / 2} 0)`);
+}
+
 const HIERARCHY_STEP_CONTROLS = [
   { key: "pan-left", x: 1737, width: 17, label: "画布向左移动", run: () => panHierarchyHorizontally(-1) },
   { key: "pan-right", x: 1761, width: 17, label: "画布向右移动", run: () => panHierarchyHorizontally(1) },
@@ -7481,6 +7613,10 @@ function commitTimelineRange(nextRange, { focusedChange = null } = {}) {
   const oldRange = [...selectedRange.value];
   const oldYear = oldRange[0];
   const nextYear = normalized[0];
+  if (intraYearMoment.value != null
+    && (normalized[0] !== normalized[1] || Math.floor(intraYearMoment.value) !== nextYear)) {
+    intraYearMoment.value = null;
+  }
   pendingRange.value = [...normalized];
   timelineSelectionActive.value = true;
   if (isEvolutionCanvasMode() && evolutionEntryContext.value) {
@@ -7826,6 +7962,7 @@ async function renderTemplate() {
     setupDetailPanel(svg);
     updateDetails(svg);
     renderNodeChangeMarks(svg);
+    renderIntraYearStages(svg);
     syncPersistedHierarchyExpansion();
   } catch (reason) {
     if (revision !== renderRevision) return;
@@ -7870,6 +8007,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
   svg.__syncVirtualNodeVisibilityControl?.();
   ensureHierarchyStepControls(svg);
   renderNodeChangeMarks(svg);
+  renderIntraYearStages(svg);
   syncPersistedHierarchyExpansion();
 }
 

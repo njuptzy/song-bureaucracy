@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { focusSignature, intraYearStages } from "./intra_year_stages.js";
+import { intraYearFraction, timepointMoment } from "./snapshot.js";
+
+test("年内位置：闰月排在同名月之后，只知年份的记载算在年初", () => {
+  assert.ok(intraYearFraction(10, false, 16) < intraYearFraction(10, true, 25));
+  assert.ok(intraYearFraction(5, false, 21) < intraYearFraction(10, false, null));
+  assert.ok(intraYearFraction(12, true, 31) < 1);
+  assert.equal(timepointMoment({ time_type: "exact", year_start: 993, year_end: 993 }), 993);
+  assert.equal(timepointMoment({ time_type: "bounded", year_start: 1078, year_end: 1085, month: 3 }), 1085);
+  assert.ok(timepointMoment({ time_type: "exact", year_start: 993, year_end: 993, month: 5, day: 21 }) > 993);
+});
+
+// 用假的截面函数：三司在五月二十一日出现、十月消失；八月的变化与三司无关。
+const data = {
+  timepoints: {
+    1: [
+      { time_type: "exact", year_start: 993, year_end: 993, month: 5, day: 21, month_text: "五月", day_text: "二十一日" },
+      { time_type: "exact", year_start: 993, year_end: 993, month: 10, month_text: "十月" },
+    ],
+    2: [{ time_type: "exact", year_start: 993, year_end: 993, month: 8, month_text: "八月" }],
+    9: [{ time_type: "exact", year_start: 993, year_end: 993, month: 3, month_text: "三月" }],
+  },
+  hierarchyEdges: [{ parent: 1, child: 2 }],
+};
+const snapshotAt = (_, moment) => {
+  const present = moment >= timepointMoment(data.timepoints[1][0]) && moment < timepointMoment(data.timepoints[1][1]);
+  return {
+    entityIds: new Set(present ? [1, 2] : [2]),
+    hierarchyEdges: present ? [{ parent: 1, child: 2 }] : [],
+    staffEdges: [],
+  };
+};
+
+test("只保留让选中机构截面变化的时刻，并以月日原文作标签", () => {
+  const stages = intraYearStages(data, 993, 1, { buildSnapshot: snapshotAt });
+  assert.deepEqual(stages.map((stage) => stage.label), ["年初", "五月二十一日", "十月"]);
+  assert.equal(stages[0].isYearStart, true);
+});
+
+test("与选中机构无关的实体时间点不作为候选；无变化时不分段", () => {
+  assert.deepEqual(intraYearStages(data, 993, 9, { buildSnapshot: snapshotAt }), []);
+  assert.deepEqual(intraYearStages(data, 994, 1, { buildSnapshot: snapshotAt }), []);
+  assert.equal(intraYearStages(data, 993, null).length, 0);
+});
+
+test("焦点签名只看选中机构的存在、上下级与编制", () => {
+  const base = { entityIds: new Set([1, 2]), hierarchyEdges: [{ parent: 1, child: 2 }], staffEdges: [] };
+  const other = { ...base, hierarchyEdges: [...base.hierarchyEdges, { parent: 7, child: 8 }] };
+  assert.equal(focusSignature(base, 1), focusSignature(other, 1));
+  assert.notEqual(focusSignature(base, 1), focusSignature({ ...base, staffEdges: [{ org: 1, official: 5 }] }, 1));
+});

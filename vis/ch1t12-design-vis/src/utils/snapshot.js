@@ -19,13 +19,40 @@ export function hierarchyEdgesWithoutCollectives(edges, collectiveEntityIds = []
   ));
 }
 
-function effectiveYear(timepoint) {
+function effectiveCalendarYear(timepoint) {
   if (!SNAPSHOT_TIME_TYPES.has(timepoint?.time_type) || timepoint?.year_start == null) return null;
   // “元祐初/熙宁末”等 bounded 纪年只知道事件落在一个区间内；到上界年后
   // 才能确定事件已经发生，避免把存废变化提前到区间起点。
   if (timepoint.time_type === "bounded") return timepoint.year_end ?? timepoint.year_start;
   return timepoint.year_start;
 }
+
+// 年内位置：闰月排在同名月之后，日在月内。结果落在 (0, 1) 内，只用于同一年内排先后。
+const MONTH_SLOTS = 26;
+const DAY_SLOTS = 32;
+export function intraYearFraction(month, isLeapMonth = false, day = null) {
+  const monthNumber = Number(month);
+  if (!Number.isFinite(monthNumber) || monthNumber < 1) return 0;
+  const slot = monthNumber * 2 + (isLeapMonth ? 1 : 0);
+  const dayNumber = Number.isFinite(Number(day)) ? Number(day) : 0;
+  return (slot * DAY_SLOTS + dayNumber) / (MONTH_SLOTS * DAY_SLOTS);
+}
+
+// 取某年年末的时刻：该年所有事件（含有月日的）都已生效。
+export const YEAR_END_FRACTION = 0.9999;
+
+/**
+ * 时间点的生效时刻 = 生效年 + 年内位置。只知道年份（或 bounded 区间）的记载
+ * 位于该年年初，即选中该年的任一年内阶段都已生效。
+ */
+export function timepointMoment(timepoint) {
+  const year = effectiveCalendarYear(timepoint);
+  if (year == null) return null;
+  if (timepoint.time_type === "bounded" || year !== timepoint.year_start) return year;
+  return year + intraYearFraction(timepoint.month, Boolean(timepoint.is_leap_month), timepoint.day);
+}
+
+const effectiveYear = timepointMoment;
 
 function isDated(timepoint) {
   return effectiveYear(timepoint) != null;
@@ -216,7 +243,8 @@ function selectRelationStates(
   const candidates = [...candidatesByKey.values()].flatMap(({ effectiveYear, items }) => items.map(({ edge, state }) => ({
     ...edge,
     id: state.id,
-    effective_year: effectiveYear,
+    effective_year: Math.floor(effectiveYear),
+    effective_moment: effectiveYear,
   })));
   const selected = candidates.filter((edge) => (
     includeInactiveEndpoints
@@ -269,6 +297,16 @@ function evolutionTransitions(data, timepointById, memberships) {
 }
 
 export function buildYearSnapshot(data, year) {
+  return buildMomentSnapshot(data, year + YEAR_END_FRACTION);
+}
+
+/**
+ * 某一时刻（生效年 + 年内位置）的截面。同一年内分多次变化时（如淳化四年
+ * 五月三部合为三司、十月改总计司），可按时刻分别查看。
+ */
+export function buildMomentSnapshot(data, moment) {
+  const year = moment;
+  const calendarYear = Math.floor(moment);
   const hierarchyEdgesForSnapshot = hierarchyEdgesWithoutCollectives(
     data.hierarchyEdges,
     data.collectiveEntityIds,
@@ -338,7 +376,7 @@ export function buildYearSnapshot(data, year) {
     }
     const temporaryIntervals = temporaryEvidenceIntervals(entity, timepointsByEntity.get(entityId) || []);
     if (exists && temporaryIntervals
-      && !temporaryIntervals.some((interval) => interval.start <= year && year <= interval.end)) exists = false;
+      && !temporaryIntervals.some((interval) => interval.start <= calendarYear && calendarYear <= interval.end)) exists = false;
     if (exists) currentTimepointByEntity.set(entityId, currentState);
   }
 
@@ -393,5 +431,5 @@ export function buildYearSnapshot(data, year) {
     // 同一机构内该官职的员额变化仍按时间取最新状态。
     (edge) => `staff:${edge.org}:${edge.official}`
   );
-  return { year, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges };
+  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges };
 }
