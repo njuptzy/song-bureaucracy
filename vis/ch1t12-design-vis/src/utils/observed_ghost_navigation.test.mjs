@@ -60,6 +60,7 @@ test("有其他结构变化时也展开观察虚影，但不继承无关展开�
   const entityMap = new Map([[1, { id: 1, title: "观察机构" }], [2, { id: 2, title: "原上级" }]]);
   const context = loadFunctions(["applyStepReveal", "revealObservedGhost"], {
     stepRevealBase: null, captureHierarchyExpansion: () => ({}),
+    stepDetailsOpen: {value: false},
     expandedDetailId: { value: null }, inlineDetailOfficialId: { value: null },
     observedEntityId: () => 1,
     currentStepChangeInfo: () => ({ changes: { appeared: [3] } }),
@@ -204,6 +205,23 @@ test("深层叶子变化只标叶子，撤销虚影挂回原上级，编制明�
   const text = context.intraYearChangeLines(changes).join('；');
   assert.ok(text.includes('实体4撤销'));
   assert.ok(text.includes('实体3 · 实体6：员额1→2'));
+});
+
+test('下级机构编制新增、员额变化和撤除书脊均能显示', () => {
+  const changes = {...emptyChanges(), descendantStaffChanges: [
+    {org: 3, official: 10, kind: 'added', from: null, to: 2},
+    {org: 3, official: 11, kind: 'changed', from: 1, to: 3},
+    {org: 3, official: 12, kind: 'removed', from: 4, to: null},
+  ]};
+  const context = loadFunctions(['displayStaffFor', 'intraYearStaffMarks'], {
+    stepReveal: {value: {changes, prefix: '较上一步'}}, observedEntityId: () => 1,
+    staffFor: () => [{official: 10}, {official: 11}], deferredStaffForView: () => [],
+    entityMap: new Map([10, 11, 12].map(id => [id, {title: `官职${id}`, type: '官职'}])),
+  });
+  assert.equal(context.displayStaffFor(3).find(edge => edge.official === 12).ghostRemoved, true);
+  assert.equal(context.intraYearStaffMarks(3).get(10).short, '新');
+  assert.equal(context.intraYearStaffMarks(3).get(11).short, '改');
+  assert.equal(context.intraYearStaffMarks(3).get(12).short, '撤');
 });
 
 test("焦点设撤保留所有附属变化；明细不截掉第三项员额或第五个机构", () => {

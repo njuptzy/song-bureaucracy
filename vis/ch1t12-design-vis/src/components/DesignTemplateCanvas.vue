@@ -1879,12 +1879,15 @@ function displayStaffFor(entityId) {
       byOfficial.set(edge.official, edge);
     }
   }
-  // 本步撤去的编制留一根虚影书脊（只对观察机构、只在这一步）。
-  const removed = entityId === observedEntityId()
-    ? (stepReveal.value?.changes?.staffRemoved || [])
+  // 观察对象及任意层下属机构，本步撤去的编制都保留虚影书脊。
+  const changes = stepReveal.value?.changes;
+  const removed = [
+    ...(entityId === observedEntityId() ? changes?.staffRemoved || [] : []),
+    ...(changes?.descendantStaffChanges || []).filter((item) => item.org === entityId && item.kind === 'removed')
+      .map((item) => ({ official: item.official, quota: item.from })),
+  ]
       .filter((item) => !byOfficial.has(item.official) && entityMap.get(item.official)?.title?.trim())
-      .map((item) => ({ org: entityId, official: item.official, staff_quota: item.quota, ghostRemoved: true }))
-    : [];
+      .map((item) => ({ org: entityId, official: item.official, staff_quota: item.quota, ghostRemoved: true }));
   return [...byOfficial.values(), ...deferredStaffForView(entityId), ...removed];
 }
 
@@ -2468,12 +2471,28 @@ function renderDynamicHierarchy(svg) {
   setText(yearText, yearLabel);
   if (stageLabel) {
     // 月日继承时间标题的字体、字号和颜色，作为同一行完整纪年居中显示。
-    const stageSpan = svgElement("tspan", { dx: 10 });
-    stageSpan.textContent = `· ${stageLabel}`;
+    const stageSpan = svgElement("tspan");
+    stageSpan.textContent = ` · ${stageLabel}`;
     yearText.appendChild(stageSpan);
   }
   yearMarker.appendChild(yearText);
   svg.appendChild(yearMarker);
+  // 以实际字框和右侧控件界定标题空间，长月日整体等比例缩小，不能压住品牌标题。
+  const screenMatrix = svg.getScreenCTM();
+  if (screenMatrix) {
+    const inverse = screenMatrix.inverse();
+    const svgX = (x, y) => new DOMPoint(x, y).matrixTransform(inverse).x;
+    const brand = [...svg.querySelectorAll('text')].find((text) => normalizeText(text) === '宋朝');
+    const controls = svg.querySelector('.space-aware-expansion-control');
+    const brandBox = brand?.getBoundingClientRect();
+    const controlBox = controls?.getBoundingClientRect();
+    const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
+    const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
+    const availableWidth = Math.max(1, right - left);
+    const textWidth = yearText.getBBox().width;
+    yearText.setAttribute('x', String((left + right) / 2));
+    if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
+  }
   const root = d3.hierarchy(data);
   const area = { left: 500, right: 1830, top: 130, bottom: 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
@@ -7379,6 +7398,8 @@ function applyStepReveal(info = currentStepChangeInfo()) {
   lastExpandedSubordinateGroupId = null;
   // 空差异也保留，避免详情/编制标记回退到目标分段的旧变化。
   stepReveal.value = info;
+  // 下级编制不能只留下机构上的概括标记；自动展示全部所属机构、官职与员额明细。
+  stepDetailsOpen.value = Boolean(info?.changes?.descendantStaffChanges?.length);
   if (info) revealStepChanges(info.changes);
   revealObservedGhost();
   const changes = info?.changes;
@@ -7655,18 +7676,25 @@ function appendStepChangeFrame(nodeGroup, bounds, label) {
 // 当前一步里，观察机构新增或员额变化的编制：official → { short, text }。
 function intraYearStaffMarks(orgId) {
   const marks = new Map();
-  if (orgId !== observedEntityId()) return marks;
   const info = stepReveal.value || currentStageChangeInfo();
   if (!info?.changes) return marks;
   const when = info.prefix;
-  for (const item of info.changes.staffAdded) {
+  for (const item of orgId === observedEntityId() ? info.changes.staffAdded : []) {
     marks.set(item.official, { short: "新", text: `${when}新增编制` });
   }
-  for (const item of info.changes.staffChanged) {
+  for (const item of orgId === observedEntityId() ? info.changes.staffChanged : []) {
     marks.set(item.official, {
       short: "改",
       text: `${when}员额由${item.from || "未载"}改为${item.to || "未载"}${item.to ? "人" : ""}`,
     });
+  }
+  for (const item of info.changes.descendantStaffChanges || []) {
+    if (item.org !== orgId) continue;
+    const short = item.kind === 'added' ? '新' : item.kind === 'removed' ? '撤' : '改';
+    const text = item.kind === 'added' ? `新增编制：${item.to ?? '未载'}人`
+      : item.kind === 'removed' ? `撤去编制：${item.from ?? '未载'}人`
+      : `员额由${item.from ?? '未载'}改为${item.to ?? '未载'}人`;
+    marks.set(item.official, {short, text: `${when}${text}`});
   }
   return marks;
 }
