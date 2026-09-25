@@ -50,6 +50,6 @@ test("同年剩余月份仍显示可点的前后圆圈，并提示具体月日",
     past: { year: 993, distance: 0, label: "五月二十一日" },
     future: { year: 993, distance: 0, label: "十月" },
   });
-  assert.deepEqual(items.map((item) => item.label), ["前", "后"]);
+  assert.deepEqual(items.map((item) => item.label), ["←", "→"]);
   assert.ok(items[1].title.includes("993年十月"));
 });
