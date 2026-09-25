@@ -1679,6 +1679,8 @@ function appendNodeChangeIndicator(
   if (!geometry || !hitBounds) return;
   const { summary, layout } = geometry;
   const marker = svgElement("g", { class: "node-change-indicator" });
+  // 展开编制时基础节点整体隐藏（由卡片书脊替代），圆圈须单独保持可见，才能继续点击跳转。
+  marker.style.visibility = "visible";
   const centerX = hitBounds.x + hitBounds.width / 2;
   marker.setAttribute(
     "transform",
@@ -2380,9 +2382,12 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
   };
   // 淡朱红底衬在节点之下，外框压在节点之上。
   const glow = svgElement("rect", { ...box, class: "observed-node-glow", fill: "#a23a26", "fill-opacity": 0.1 });
+  // 展开编制时基础节点隐藏，观察标记仍要显示在卡片书脊外围。
+  glow.style.visibility = "visible";
   nodeGroup.insertBefore(glow, nodeGroup.firstChild);
   const frame = svgElement("rect", {
     ...box,
+    style: "visibility: visible",
     class: "observed-node-frame",
     fill: "none",
     stroke: "#a23a26",
@@ -7374,6 +7379,7 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
 function appendStepChangeFrame(nodeGroup, bounds, label) {
   const gap = 4;
   const frame = svgElement("rect", {
+    style: "visibility: visible",
     class: "step-change-frame",
     x: bounds.x - gap,
     y: bounds.y - gap,
