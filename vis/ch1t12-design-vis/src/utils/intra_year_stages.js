@@ -1,9 +1,10 @@
 // 年内分段：同一年里选中机构发生多次（有月日的）变化时，把该年拆成若干阶段，
-// 每段对应一个截面。只看层级图上看得见的变化：选中机构本身是否存在、上级、下级，以及它的前身、
+// 每段对应一个截面。看选中机构本身是否存在、上级、下级与编制，以及它的前身、
 // 后继（前后演变关系）是否存在、隶属何处——这样选中总计司也能切到三司尚存的阶段。
-// 编制增减在层级图上看不出，不单独成段。只知年份的记载算在年初。
+// 每段附带相对上一段（首段相对上年末）的变化，点击后据此说明变了什么。
+// 只知年份的记载算在年初。
 
-import { buildMomentSnapshot, timepointMoment } from "./snapshot.js";
+import { YEAR_END_FRACTION, buildMomentSnapshot, timepointMoment } from "./snapshot.js";
 
 const EDGE_ENDPOINTS = [
   ["hierarchyEdges", "parent", "child"],
@@ -34,16 +35,64 @@ export function focusLineage(data, focusId) {
   return ids;
 }
 
+// 焦点周边的可比较事实：焦点与前身、后继各自是否存在、隶属何处；焦点的下级与编制。
+export function focusFacts(snapshot, focusId, lineageIds = []) {
+  const parentsOf = (id) => snapshot.hierarchyEdges
+    .filter((edge) => edge.child === id).map((edge) => edge.parent).sort((a, b) => a - b);
+  const presence = new Map();
+  for (const id of [focusId, ...[...lineageIds].sort((a, b) => a - b)]) {
+    presence.set(id, snapshot.entityIds.has(id) ? parentsOf(id) : null);
+  }
+  const children = snapshot.hierarchyEdges
+    .filter((edge) => edge.parent === focusId).map((edge) => edge.child).sort((a, b) => a - b);
+  const staff = new Map();
+  for (const edge of snapshot.staffEdges.filter((item) => item.org === focusId)) {
+    staff.set(edge.official, edge.staff_quota ?? null);
+  }
+  return { presence, children, staff };
+}
+
 export function focusSignature(snapshot, focusId, lineageIds = []) {
-  const lineage = [...lineageIds].sort((a, b) => a - b).map((id) => {
-    if (!snapshot.entityIds.has(id)) return `${id}:-`;
-    const parents = snapshot.hierarchyEdges.filter((edge) => edge.child === id).map((edge) => edge.parent).sort();
-    return `${id}:${parents}`;
-  });
-  const present = snapshot.entityIds.has(focusId);
-  const parents = snapshot.hierarchyEdges.filter((edge) => edge.child === focusId).map((edge) => edge.parent).sort();
-  const children = snapshot.hierarchyEdges.filter((edge) => edge.parent === focusId).map((edge) => edge.child).sort();
-  return `${present}|${parents}|${children}|${lineage}`;
+  const facts = focusFacts(snapshot, focusId, lineageIds);
+  return JSON.stringify([
+    [...facts.presence],
+    facts.children,
+    [...facts.staff].sort((a, b) => a[0] - b[0]),
+  ]);
+}
+
+/**
+ * 两段之间的变化，供点击后说明“这一段变了什么”。
+ * @returns {{appeared:number[], disappeared:number[], reparented:Array<{id, from, to}>,
+ *   childrenAdded:number[], childrenRemoved:number[],
+ *   staffAdded:Array<{official, quota}>, staffRemoved:Array<{official, quota}>, staffChanged:Array<{official, from, to}>}}
+ */
+export function diffFocusFacts(previous, next) {
+  const result = {
+    appeared: [], disappeared: [], reparented: [],
+    childrenAdded: [], childrenRemoved: [],
+    staffAdded: [], staffRemoved: [], staffChanged: [],
+  };
+  for (const [id, parents] of next.presence) {
+    const before = previous.presence.get(id) ?? null;
+    if (before == null && parents != null) result.appeared.push(id);
+    else if (before != null && parents == null) result.disappeared.push(id);
+    else if (before != null && String(before) !== String(parents)) result.reparented.push({ id, from: before, to: parents });
+  }
+  const beforeChildren = new Set(previous.children);
+  const afterChildren = new Set(next.children);
+  result.childrenAdded = next.children.filter((id) => !beforeChildren.has(id));
+  result.childrenRemoved = previous.children.filter((id) => !afterChildren.has(id));
+  for (const [official, quota] of next.staff) {
+    if (!previous.staff.has(official)) result.staffAdded.push({ official, quota });
+    else if (previous.staff.get(official) !== quota) {
+      result.staffChanged.push({ official, from: previous.staff.get(official), to: quota });
+    }
+  }
+  for (const [official, quota] of previous.staff) {
+    if (!next.staff.has(official)) result.staffRemoved.push({ official, quota });
+  }
+  return result;
 }
 
 // 标签取该时刻的月日原文，如“五月二十一日”“闰十月二十五日”。
@@ -52,7 +101,7 @@ function momentLabel(timepoint) {
 }
 
 /**
- * @returns {Array<{moment:number, label:string, isYearStart:boolean}>}
+ * @returns {Array<{moment:number, label:string, isYearStart:boolean, changes:object}>}
  *   少于两段时返回空数组（该年对该机构无需分段）。
  */
 export function intraYearStages(data, year, focusId, { buildSnapshot = buildMomentSnapshot } = {}) {
@@ -70,12 +119,21 @@ export function intraYearStages(data, year, focusId, { buildSnapshot = buildMome
   }
   if (!labels.size) return [];
   const stages = [];
-  let previous = null;
+  let previousFacts = focusFacts(buildSnapshot(data, year - 1 + YEAR_END_FRACTION), focusId, lineage);
+  let previousSignature = null;
   for (const moment of [year, ...[...labels.keys()].sort((a, b) => a - b)]) {
-    const signature = focusSignature(buildSnapshot(data, moment), focusId, lineage);
-    if (signature === previous) continue;
-    stages.push({ moment, label: moment === year ? "年初" : labels.get(moment), isYearStart: moment === year });
-    previous = signature;
+    const snapshot = buildSnapshot(data, moment);
+    const signature = focusSignature(snapshot, focusId, lineage);
+    if (signature === previousSignature) continue;
+    const facts = focusFacts(snapshot, focusId, lineage);
+    stages.push({
+      moment,
+      label: moment === year ? "年初" : labels.get(moment),
+      isYearStart: moment === year,
+      changes: diffFocusFacts(previousFacts, facts),
+    });
+    previousFacts = facts;
+    previousSignature = signature;
   }
   return stages.length > 1 ? stages : [];
 }

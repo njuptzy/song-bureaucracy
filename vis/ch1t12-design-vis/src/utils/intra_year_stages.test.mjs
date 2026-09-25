@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { focusSignature, intraYearStages } from "./intra_year_stages.js";
+import { diffFocusFacts, focusFacts, focusSignature, intraYearStages } from "./intra_year_stages.js";
 import { intraYearFraction, timepointMoment } from "./snapshot.js";
 
 test("年内位置：闰月排在同名月之后，只知年份的记载算在年初", () => {
@@ -46,12 +46,35 @@ test("与选中机构无关的实体时间点不作为候选；无变化时不�
   assert.equal(intraYearStages(data, 993, null).length, 0);
 });
 
-test("焦点签名只看层级图上看得见的变化：存在与上下级，编制增减不算", () => {
+test("焦点签名只看选中机构的存在、上下级与编制，别处变化不算", () => {
   const base = { entityIds: new Set([1, 2]), hierarchyEdges: [{ parent: 1, child: 2 }], staffEdges: [] };
   const other = { ...base, hierarchyEdges: [...base.hierarchyEdges, { parent: 7, child: 8 }] };
   assert.equal(focusSignature(base, 1), focusSignature(other, 1));
-  assert.equal(focusSignature(base, 1), focusSignature({ ...base, staffEdges: [{ org: 1, official: 5 }] }, 1));
+  assert.notEqual(focusSignature(base, 1), focusSignature({ ...base, staffEdges: [{ org: 1, official: 5 }] }, 1));
   assert.notEqual(focusSignature(base, 1), focusSignature({ ...base, hierarchyEdges: [] }, 1));
+});
+
+test("两段之间的变化：出现、消失、改隶、下级与编制增减", () => {
+  const before = focusFacts({
+    entityIds: new Set([1, 2, 4]),
+    hierarchyEdges: [{ parent: 1, child: 2 }, { parent: 1, child: 4 }],
+    staffEdges: [{ org: 1, official: 5, staff_quota: 1 }, { org: 1, official: 6, staff_quota: 2 }],
+  }, 1, [3, 4]);
+  const after = focusFacts({
+    entityIds: new Set([1, 3, 4]),
+    hierarchyEdges: [{ parent: 3, child: 4 }],
+    staffEdges: [{ org: 1, official: 5, staff_quota: 2 }, { org: 1, official: 7, staff_quota: null }],
+  }, 1, [3, 4]);
+  assert.deepEqual(diffFocusFacts(before, after), {
+    appeared: [3],
+    disappeared: [],
+    reparented: [{ id: 4, from: [1], to: [3] }],
+    childrenAdded: [],
+    childrenRemoved: [2, 4],
+    staffAdded: [{ official: 7, quota: null }],
+    staffRemoved: [{ official: 6, quota: 2 }],
+    staffChanged: [{ official: 5, from: 1, to: 2 }],
+  });
 });
 
 test("前身、后继的出现与改隶也构成分段：选中总计司能切到三司尚存的阶段", () => {

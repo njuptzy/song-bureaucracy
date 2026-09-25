@@ -287,7 +287,7 @@ const intraYearMoment = ref(null);
 const intraYearStagesCache = new Map();
 // 分段围绕用户主动选中的机构；该机构在年末不存在、选中被自动改到别处时，
 // 分段仍按原机构计算（例如淳化四年十月后三司已改总计司）。
-let intraYearAnchorId = initialState.selectedId ?? null;
+const intraYearAnchorId = ref(initialState.selectedId ?? null);
 let resolvingSelectionFallback = false;
 let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
@@ -521,7 +521,7 @@ function activeIntraYearMoment() {
 }
 
 watch(selectedId, (id) => {
-  if (!resolvingSelectionFallback && id != null) intraYearAnchorId = id;
+  if (!resolvingSelectionFallback && id != null) intraYearAnchorId.value = id;
 }, { flush: "sync" });
 
 const currentSnapshot = computed(() => {
@@ -535,7 +535,7 @@ const currentSnapshot = computed(() => {
 function currentIntraYearStages() {
   const year = singleSelectedYear();
   if (year == null || viewMode.value !== "hierarchy") return [];
-  const anchor = entityMap.get(intraYearAnchorId ?? selectedId.value);
+  const anchor = entityMap.get(intraYearAnchorId.value ?? selectedId.value);
   if (!anchor || anchor.type !== "机构") return [];
   const key = `${year}:${anchor.id}`;
   if (!intraYearStagesCache.has(key)) {
@@ -574,7 +574,8 @@ const persistedCanvasState = computed(() => ({
   evolutionLanePage: evolutionLanePage.value,
   selectedRange: [...selectedRange.value],
   timelineSelectionActive: timelineSelectionActive.value,
-  selectedId: selectedId.value,
+  // 保存用户主动选中的机构；因该年不存在而被自动改选的结果不写入，刷新后仍回到原选择。
+  selectedId: intraYearAnchorId.value ?? selectedId.value,
   compositeExpandedEntityIds: [...compositeExpandedEntityIds.value],
   compositeExpandedBands: [...compositeExpandedBands.value],
   compositionFocusId: compositionFocusId.value,
@@ -616,7 +617,7 @@ function restoreCanvasState(state) {
   pendingRange.value = [...normalizedRange];
   timelineSelectionActive.value = state.timelineSelectionActive !== false;
   selectedId.value = state.selectedId ?? null;
-  intraYearAnchorId = selectedId.value;
+  intraYearAnchorId.value = selectedId.value;
   if (Array.isArray(state.compositeExpandedEntityIds)) {
     compositeExpandedEntityIds.value = new Set(state.compositeExpandedEntityIds);
   }
@@ -6879,13 +6880,43 @@ function selectIntraYearStage(moment, isLast) {
   refreshTemplate();
 }
 
-// 标题下方的一排年内分段：年初 · 五月二十一日 · 十月 …，当前段实心。
+// 当前段相对上一段（首段相对上年末）的变化，写在分段按钮右侧，
+// 编制增减在层级图上看不出，靠这行说明体现。
+function intraYearChangeText(changes) {
+  if (!changes) return "";
+  const quota = (value) => (value == null ? "" : `（${value}人）`);
+  const parts = [];
+  if (changes.appeared.length) parts.push(`出现：${nodeChangeNames(changes.appeared)}`);
+  if (changes.disappeared.length) parts.push(`消失：${nodeChangeNames(changes.disappeared)}`);
+  for (const { id, to } of changes.reparented) {
+    parts.push(to.length ? `${titleOf(id)}改隶${nodeChangeNames(to)}` : `${titleOf(id)}独立`);
+  }
+  if (changes.childrenAdded.length) parts.push(`下级增：${nodeChangeNames(changes.childrenAdded)}`);
+  if (changes.childrenRemoved.length) parts.push(`下级减：${nodeChangeNames(changes.childrenRemoved)}`);
+  if (changes.staffAdded.length) {
+    parts.push(`编制增：${changes.staffAdded.slice(0, 3).map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`
+      + (changes.staffAdded.length > 3 ? `等${changes.staffAdded.length}个` : ""));
+  }
+  if (changes.staffRemoved.length) {
+    parts.push(`编制减：${nodeChangeNames(changes.staffRemoved.map((item) => item.official), 3)}`);
+  }
+  for (const item of changes.staffChanged.slice(0, 2)) {
+    parts.push(`${titleOf(item.official)}员额${item.from ?? "未载"}→${item.to ?? "未载"}人`);
+  }
+  return parts.join("；");
+}
+
+const INTRA_YEAR_CHANGE_MAX_X = 1385; // 右侧为“空间展开”等控件
+const INTRA_YEAR_ROW_MIN_X = 560; // 左侧为标题与简介
+
+// 标题下方的一排年内分段：年初 · 五月二十一日 · 十月 …，当前段实心，右侧写出该段变化。
 function renderIntraYearStages(svg) {
   if (!svg) return;
   svg.querySelector(".intra-year-stages")?.remove();
   const stages = currentIntraYearStages();
   if (!stages.length) return;
-  const active = stageContaining(stages, activeIntraYearMoment() ?? Infinity)?.moment;
+  const activeStage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
+  const active = activeStage?.moment;
   const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
   svg.appendChild(layer);
   const hint = appendNodeChangeText(layer, { x: 0, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
@@ -6937,8 +6968,38 @@ function renderIntraYearStages(svg) {
     chips.push(chip);
     x = right + 6;
   });
-  // 整排居中于标题（x = 960）下方。
-  layer.setAttribute("transform", `translate(${960 - (x - 6) / 2} 0)`);
+  // 按钮与右侧变化说明整体居中于标题（x = 960）下方；左不越过标题区，
+  // 右不越过控件区，放不下时截断说明（悬停可看全文）。
+  const chipsWidth = x - 6;
+  const changeText = intraYearChangeText(activeStage?.changes);
+  let note = null;
+  let full = "";
+  if (changeText) {
+    full = `${activeStage.isYearStart ? "较上年末" : "较上一段"}　${changeText}`;
+    note = appendNodeChangeText(layer, {
+      x: x + 6,
+      y: INTRA_YEAR_STAGE_Y + 0.5,
+      text: full,
+      size: 10,
+      fill: "#7a6a55",
+    });
+  }
+  const totalWidth = note ? textRight(note, x + 6) : chipsWidth;
+  const offset = Math.max(INTRA_YEAR_ROW_MIN_X, Math.min(INTRA_YEAR_CHANGE_MAX_X - totalWidth, 960 - totalWidth / 2));
+  layer.setAttribute("transform", `translate(${offset} 0)`);
+  if (note) {
+    const limit = INTRA_YEAR_CHANGE_MAX_X - offset;
+    let shown = full;
+    while (shown.length > 6 && textRight(note, 0) > limit) {
+      shown = shown.slice(0, -1);
+      note.textContent = `${shown}…`;
+    }
+    note.setAttribute("class", `${note.getAttribute("class")} intra-year-change`);
+    note.setAttribute("pointer-events", "auto");
+    const title = svgElement("title");
+    title.textContent = full;
+    note.appendChild(title);
+  }
 }
 
 const HIERARCHY_STEP_CONTROLS = [
