@@ -55,3 +55,57 @@ test("snapshot builder and dataset identity isolate cached facts", () => {
   assert.equal(focusChangeSummary(data, 1, 993, { ...options, buildSnapshot: () => snapshot([1]) }).future, null);
   assert.equal(focusChangeSummary(data, 1, 993, { ...options, buildSnapshot: (_, moment) => snapshot(moment >= first ? [1] : []) }).future.moment, first);
 });
+
+test("circles include a deep leaf's later-month establishment and abolition but skip another tree", () => {
+  const july = { time_type: "exact", year_start: 993, month: 7, month_text: "七月" };
+  const unrelatedMoment = timepointMoment(july);
+  const data = { timepoints: { 4: [may, october], 91: [july] } };
+  const buildSnapshot = (_, moment) => {
+    const leafExists = moment >= first && moment < second;
+    const unrelatedExists = moment >= unrelatedMoment;
+    return snapshot(
+      [1, 2, 3, 90, ...(leafExists ? [4] : []), ...(unrelatedExists ? [91] : [])],
+      [
+        { parent: 1, child: 2 }, { parent: 2, child: 3 },
+        ...(leafExists ? [{ parent: 3, child: 4 }] : []),
+        ...(unrelatedExists ? [{ parent: 90, child: 91 }] : []),
+      ],
+    );
+  };
+  const options = { yearMin: 993, yearMax: 994, buildSnapshot };
+  const established = focusChangeSummary(data, 1, 993, options).future;
+  assert.equal(established.moment, first);
+  assert.deepEqual(established.changes.childrenAdded, []);
+  assert.deepEqual(established.changes.descendantChanges, [
+    { id: 4, from: [], to: [3], existsBefore: false, existsAfter: true, inScopeBefore: false, inScopeAfter: true },
+  ]);
+  const abolished = focusChangeSummary(data, 1, first, options).future;
+  assert.equal(abolished.moment, second);
+  assert.equal(abolished.distance, 0);
+  assert.deepEqual(abolished.changes.descendantChanges, [
+    { id: 4, from: [3], to: [], existsBefore: true, existsAfter: false, inScopeBefore: true, inScopeAfter: false },
+  ]);
+  assert.equal(focusChangeSummary(data, 1, second, options).past.moment, first);
+  assert.equal(focusChangeSummary(data, 1, second, options).future, null);
+});
+
+test("circles include staffing quota changes at a grandchild institution", () => {
+  const data = { timepoints: { 30: [may, october] } };
+  const buildSnapshot = (_, moment) => snapshot(
+    [1, 2, 3, 30],
+    [{ parent: 1, child: 2 }, { parent: 2, child: 3 }],
+    moment >= second ? [] : [{ org: 3, official: 30, staff_quota: moment >= first ? 4 : 2 }],
+  );
+  const options = { yearMin: 993, yearMax: 994, buildSnapshot };
+  const changed = focusChangeSummary(data, 1, 993, options).future;
+  assert.equal(changed.moment, first);
+  assert.deepEqual(changed.changes.staffChanged, []);
+  assert.deepEqual(changed.changes.descendantStaffChanges, [
+    { org: 3, official: 30, kind: "changed", from: 2, to: 4 },
+  ]);
+  const removed = focusChangeSummary(data, 1, first, options).future;
+  assert.equal(removed.moment, second);
+  assert.deepEqual(removed.changes.descendantStaffChanges, [
+    { org: 3, official: 30, kind: "removed", from: 4, to: null },
+  ]);
+});

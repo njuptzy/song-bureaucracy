@@ -1,6 +1,6 @@
 // 年内分段：同一年里选中机构发生多次（有月日的）变化时，把该年拆成若干阶段，
 // 每段对应一个截面。看选中机构本身是否存在、上级、下级与编制，以及它的前身、
-// 后继（前后演变关系）是否存在、隶属何处——这样选中总计司也能切到三司尚存的阶段。
+// 后继（前后演变关系）是否存在、隶属何处，以及任意深度下属机构与其编制。
 // 每段附带相对上一段（首段相对上年末）的变化，点击后据此说明变了什么。
 // 只知年份的记载算在年初。
 
@@ -35,10 +35,18 @@ export function focusLineage(data, focusId) {
   return ids;
 }
 
-// 焦点周边的可比较事实：焦点与前身、后继各自是否存在、隶属何处；焦点的下级与编制。
+// 焦点的可比较事实：自身与前身后继的存续/归属、完整下属树及各级编制。
 export function focusFacts(snapshot, focusId, lineageIds = []) {
-  const parentsOf = (id) => snapshot.hierarchyEdges
-    .filter((edge) => edge.child === id).map((edge) => edge.parent).sort((a, b) => a - b);
+  const hierarchyParents = new Map();
+  const childrenByParent = new Map();
+  for (const edge of snapshot.hierarchyEdges) {
+    if (!hierarchyParents.has(edge.child)) hierarchyParents.set(edge.child, new Set());
+    hierarchyParents.get(edge.child).add(edge.parent);
+    if (!childrenByParent.has(edge.parent)) childrenByParent.set(edge.parent, new Set());
+    childrenByParent.get(edge.parent).add(edge.child);
+  }
+  for (const [id, parents] of hierarchyParents) hierarchyParents.set(id, [...parents].sort((a, b) => a - b));
+  const parentsOf = (id) => hierarchyParents.get(id) || [];
   const presence = new Map();
   for (const id of [focusId, ...[...lineageIds].sort((a, b) => a - b)]) {
     presence.set(id, snapshot.entityIds.has(id) ? parentsOf(id) : null);
@@ -49,7 +57,27 @@ export function focusFacts(snapshot, focusId, lineageIds = []) {
   for (const edge of snapshot.staffEdges.filter((item) => item.org === focusId)) {
     staff.set(edge.official, edge.staff_quota ?? null);
   }
-  return { presence, children, staff };
+  const visited = new Set([focusId]);
+  const pending = [focusId];
+  while (pending.length) {
+    for (const child of childrenByParent.get(pending.pop()) || []) {
+      if (visited.has(child)) continue;
+      visited.add(child);
+      pending.push(child);
+    }
+  }
+  const descendantParents = new Map();
+  for (const id of [...visited].sort((a, b) => a - b)) {
+    if (id !== focusId) descendantParents.set(id, parentsOf(id));
+  }
+  const descendantStaff = new Map();
+  for (const edge of snapshot.staffEdges) {
+    if (!descendantParents.has(edge.org)) continue;
+    if (!descendantStaff.has(edge.org)) descendantStaff.set(edge.org, new Map());
+    descendantStaff.get(edge.org).set(edge.official, edge.staff_quota ?? null);
+  }
+  return { presence, children, staff, descendantParents, descendantStaff,
+    entityIds: snapshot.entityIds, hierarchyParents };
 }
 
 export function focusSignature(snapshot, focusId, lineageIds = []) {
@@ -58,6 +86,9 @@ export function focusSignature(snapshot, focusId, lineageIds = []) {
     [...facts.presence],
     facts.children,
     [...facts.staff].sort((a, b) => a[0] - b[0]),
+    [...facts.descendantParents],
+    [...facts.descendantStaff].sort((a, b) => a[0] - b[0])
+      .map(([org, staff]) => [org, [...staff].sort((a, b) => a[0] - b[0])]),
   ]);
 }
 
@@ -73,6 +104,7 @@ export function diffFocusFacts(previous, next) {
     appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
     childrenAdded: [], childrenRemoved: [],
     staffAdded: [], staffRemoved: [], staffChanged: [],
+    descendantChanges: [], descendantStaffChanges: [],
   };
   for (const [id, parents] of next.presence) {
     const before = previous.presence.get(id) ?? null;
@@ -97,6 +129,38 @@ export function diffFocusFacts(previous, next) {
   for (const [official, quota] of previous.staff) {
     if (!next.staff.has(official)) result.staffRemoved.push({ official, quota });
   }
+  const beforeDescendants = previous.descendantParents || new Map();
+  const afterDescendants = next.descendantParents || new Map();
+  const directlyReported = new Set([
+    ...result.childrenAdded, ...result.childrenRemoved, ...result.appeared,
+    ...result.disappeared, ...result.reparented.map((change) => change.id),
+  ]);
+  for (const id of [...new Set([...beforeDescendants.keys(), ...afterDescendants.keys()])].sort((a, b) => a - b)) {
+    if (directlyReported.has(id)) continue;
+    const before = beforeDescendants.get(id);
+    const after = afterDescendants.get(id);
+    if (before && after && String(before) === String(after)) continue;
+    result.descendantChanges.push({
+      id,
+      from: previous.hierarchyParents?.get(id) || before || [],
+      to: next.hierarchyParents?.get(id) || after || [],
+      existsBefore: previous.entityIds?.has(id) ?? before != null,
+      existsAfter: next.entityIds?.has(id) ?? after != null,
+      inScopeBefore: before != null, inScopeAfter: after != null,
+    });
+  }
+  const beforeStaff = previous.descendantStaff || new Map();
+  const afterStaff = next.descendantStaff || new Map();
+  for (const org of [...new Set([...beforeStaff.keys(), ...afterStaff.keys()])].sort((a, b) => a - b)) {
+    const before = beforeStaff.get(org) || new Map();
+    const after = afterStaff.get(org) || new Map();
+    for (const official of [...new Set([...before.keys(), ...after.keys()])].sort((a, b) => a - b)) {
+      if (before.has(official) && after.has(official) && before.get(official) === after.get(official)) continue;
+      result.descendantStaffChanges.push({ org, official,
+        kind: !before.has(official) ? "added" : !after.has(official) ? "removed" : "changed",
+        from: before.get(official) ?? null, to: after.get(official) ?? null });
+    }
+  }
   return result;
 }
 
@@ -108,18 +172,37 @@ const RELATION_KEYS = [
 ];
 
 // 可能改变焦点画面的时间点（每个数据集、每个焦点只算一次）：
-// 焦点及其前身、后继的全部时间点；与它们直接相连的关系两端；
-// 其余相关实体只取设立/撤销类时间点与其隶属、演变、统称关系两端。其他记载（如下级自身的职掌）
-// 不会改变焦点的存在、上下级与编制，不必逐一试算截面。
+// 焦点、历史可达的所有下级及官职、直接前身后继的时间点与相关关系时刻。
+// 候选可以宽于真实变化，最终以完整子树的截面事实过滤普通记载。
 const relevantTimepointCache = new WeakMap();
 function relevantTimepoints(data, focusId, lineage) {
   if (!relevantTimepointCache.has(data)) relevantTimepointCache.set(data, new Map());
   const byFocus = relevantTimepointCache.get(data);
   if (byFocus.has(focusId)) return byFocus.get(focusId);
   const core = new Set([focusId, ...lineage]);
+  // 历史上曾可达的全部后代均进入候选集合，避免漏掉孙级及更深层的年内设撤。
+  const pending = [focusId];
+  const descendants = new Set([focusId]);
+  const childrenByParent = new Map();
+  for (const edge of data?.hierarchyEdges || []) {
+    if (!childrenByParent.has(edge.parent)) childrenByParent.set(edge.parent, []);
+    childrenByParent.get(edge.parent).push(edge.child);
+  }
+  while (pending.length) {
+    for (const child of childrenByParent.get(pending.pop()) || []) {
+      if (descendants.has(child)) continue;
+      descendants.add(child);
+      pending.push(child);
+    }
+  }
+  for (const id of descendants) core.add(id);
+  for (const edge of data?.staffEdges || []) {
+    if (descendants.has(edge.org)) core.add(edge.official);
+  }
   const neighborhood = new Set(core);
   for (const id of core) for (const neighbor of focusNeighborhood(data, id)) neighborhood.add(neighbor);
   const ids = new Set();
+  const relationMoments = new Set();
   for (const [key, a, b] of RELATION_KEYS) {
     for (const edge of data?.[key] || []) {
       const touchesCore = core.has(edge[a]) || core.has(edge[b]);
@@ -127,8 +210,14 @@ function relevantTimepoints(data, focusId, lineage) {
       const structuralOfNeighbor = key !== "staffEdges" && (neighborhood.has(edge[a]) || neighborhood.has(edge[b]));
       if (!touchesCore && !structuralOfNeighbor) continue;
       for (const state of edge.states || []) {
+        const moment = state.effective_moment ?? state.effective_year;
+        if (Number.isFinite(moment)) relationMoments.add(moment);
         if (state.subject_timepoint_id != null) ids.add(state.subject_timepoint_id);
         if (state.object_timepoint_id != null) ids.add(state.object_timepoint_id);
+      }
+      for (const period of edge.periods || []) {
+        if (Number.isFinite(period.start)) relationMoments.add(period.start);
+        if (Number.isFinite(period.end)) relationMoments.add(period.end + 1);
       }
     }
   }
@@ -139,6 +228,8 @@ function relevantTimepoints(data, focusId, lineage) {
       if (core.has(entityId) || lifecycle || ids.has(timepoint.id)) result.push(timepoint);
     }
   }
+  // 无独立时间点的关系时刻也必须参加分段；不把计算锚点冒充原始月日。
+  for (const moment of relationMoments) result.push({ candidateMoment: moment });
   byFocus.set(focusId, result);
   return result;
 }
@@ -148,7 +239,7 @@ export function intraYearCandidateYears(data, focusId) {
   if (focusId == null) return [];
   const years = new Set();
   for (const timepoint of relevantTimepoints(data, focusId, focusLineage(data, focusId))) {
-    const moment = timepointMoment(timepoint);
+    const moment = timepoint.candidateMoment ?? timepointMoment(timepoint);
     if (moment != null && moment !== Math.floor(moment)) years.add(Math.floor(moment));
   }
   return [...years].sort((a, b) => a - b);
@@ -195,9 +286,9 @@ export function intraYearStages(data, year, focusId, { buildSnapshot = buildMome
   const lineage = focusLineage(data, focusId);
   const labels = new Map();
   for (const timepoint of relevantTimepoints(data, focusId, lineage)) {
-    const moment = timepointMoment(timepoint);
+    const moment = timepoint.candidateMoment ?? timepointMoment(timepoint);
     if (moment == null || Math.floor(moment) !== year || moment === year) continue;
-    if (!labels.has(moment)) labels.set(moment, momentLabel(timepoint));
+    if (!labels.has(moment)) labels.set(moment, timepoint.candidateMoment != null ? "年内变化" : momentLabel(timepoint));
   }
   if (!labels.size) return [];
   const stages = [];

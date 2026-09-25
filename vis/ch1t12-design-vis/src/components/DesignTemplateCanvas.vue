@@ -7378,6 +7378,8 @@ function applyStepReveal(info = currentStepChangeInfo()) {
     ...(changes?.childrenAdded || []), ...(changes?.childrenRemoved || []),
     ...(changes?.reparented || []).flatMap(({id, from, to}) => [id, ...from, ...to]),
     ...(changes?.disappearedFrom || []).flatMap(({id, from}) => [id, ...from]),
+    ...(changes?.descendantChanges || []).flatMap(({id, from, to}) => [id, ...from, ...to]),
+    ...(changes?.descendantStaffChanges || []).map(({org}) => org),
   ]);
 }
 
@@ -7420,6 +7422,12 @@ function stepRevealMarks() {
   for (const id of changes.appeared) marks.set(id, "新出现");
   for (const id of changes.childrenAdded) marks.set(id, "新增下级");
   for (const item of changes.reparented) marks.set(item.id, item.to.length ? "改隶" : "独立");
+  for (const item of changes.descendantChanges || []) {
+    if (item.inScopeAfter !== false && item.to.length) marks.set(item.id, item.from.length ? "改隶" : "新增下属");
+  }
+  for (const item of changes.descendantStaffChanges || []) {
+    if (!marks.has(item.org)) marks.set(item.org, "编制变化");
+  }
   return marks;
 }
 
@@ -7435,6 +7443,11 @@ function stepGhostPlan() {
     if (!plan.childGhosts.get(parentId).some((item) => item.id === id)) plan.childGhosts.get(parentId).push({ id, tag });
   };
   const anchorId = observedEntityId();
+  for (const item of changes.descendantChanges || []) {
+    for (const parent of item.from.filter((id) => item.inScopeAfter === false || !item.to.includes(id))) {
+      add(parent, item.id, item.existsAfter ? "移出" : "撤");
+    }
+  }
   for (const id of changes.childrenRemoved) {
     add(anchorId, id, snapshot.entityIds.has(id) ? "移出" : "撤");
   }
@@ -7505,6 +7518,8 @@ function revealStepChanges(changes) {
     ...changes.reparented.flatMap((item) => [item.id, ...item.from, ...item.to]),
     ...changes.childrenAdded, ...changes.childrenRemoved,
     ...changes.disappearedFrom.flatMap((item) => item.from.length ? item.from : [item.id]),
+    ...(changes.descendantChanges || []).flatMap((item) => [item.id, ...item.from, ...item.to]),
+    ...(changes.descendantStaffChanges || []).map((item) => item.org),
   ]);
   for (const id of targets) {
     const entity = entityMap.get(id);
@@ -7520,7 +7535,7 @@ function revealStepChanges(changes) {
   expandedInstitutionGroupIds = [...groups];
   expandedSubordinateGroupIds = [...subgroups];
   collapsedHierarchyIds.delete(`category:${category}`);
-  for (const { id, from } of changes.disappearedFrom) {
+  for (const { id, from } of [...changes.disappearedFrom, ...(changes.descendantChanges || [])]) {
     for (const parentId of from.filter((id) => snapshot.entityIds.has(id))) {
       const parent = entityMap.get(parentId);
       const child = entityMap.get(id);
@@ -7664,6 +7679,16 @@ function intraYearChangeLines(changes) {
   }
   if (changes.childrenAdded.length) parts.push(`下级增：${names(changes.childrenAdded)}`);
   if (changes.childrenRemoved.length) parts.push(`下级减：${names(changes.childrenRemoved)}`);
+  for (const item of changes.descendantChanges || []) {
+    const action = item.inScopeAfter === false || !item.to.length ? (item.existsAfter ? "移出" : "撤销") : item.inScopeBefore === false || !item.from.length ? "新增下属" : "改隶";
+    parts.push(`${titleOf(item.id)}${action}：${item.from.length ? names(item.from) : "不在观察子树中"} → ${item.to.length ? names(item.to) : "不在观察子树中"}`);
+  }
+  for (const item of changes.descendantStaffChanges || []) {
+    const action = item.kind === "added" ? `编制增${quota(item.to)}`
+      : item.kind === "removed" ? `编制减${quota(item.from)}`
+      : `员额${item.from ?? "未载"}→${item.to ?? "未载"}`;
+    parts.push(`${titleOf(item.org)} · ${titleOf(item.official)}：${action}`);
+  }
   if (changes.staffAdded.length) {
     parts.push(`编制增：${changes.staffAdded.map((item) => `${titleOf(item.official)}${quota(item.quota)}`).join("、")}`);
   }

@@ -154,6 +154,31 @@ test("同年右圈使用精确月份，不回到该年首个变化", () => {
 const emptyChanges = () => ({ appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
   childrenAdded: [], childrenRemoved: [], staffAdded: [], staffRemoved: [], staffChanged: [] });
 
+test("深层叶子变化只标叶子，撤销虚影挂回原上级，编制明细保留所属机构", () => {
+  const changes = {...emptyChanges(),
+    descendantChanges: [
+      {id: 4, from: [3], to: [], existsBefore: true, existsAfter: false},
+      {id: 5, from: [], to: [3], existsBefore: false, existsAfter: true},
+    ],
+    descendantStaffChanges: [{org: 3, official: 6, kind: 'changed', from: 1, to: 2}],
+  };
+  const context = loadFunctions(['stepRevealMarks', 'stepGhostPlan', 'intraYearChangeLines', 'nodeChangeNames'], {
+    stepReveal: {value: {changes}}, currentSnapshot: {value: {entityIds: new Set([1, 2, 3, 5])}},
+    observedEntityId: () => 1, titleOf: id => `实体${id}`,
+  });
+  const marks = context.stepRevealMarks();
+  assert.equal(marks.has(1), false);
+  assert.equal(marks.has(2), false);
+  assert.equal(marks.get(5), '新增下属');
+  assert.equal(marks.get(3), '编制变化');
+  const ghosts = context.stepGhostPlan();
+  assert.equal(ghosts.childGhosts.get(3)[0].id, 4);
+  assert.equal(ghosts.childGhosts.get(3)[0].tag, '撤');
+  const text = context.intraYearChangeLines(changes).join('；');
+  assert.ok(text.includes('实体4撤销'));
+  assert.ok(text.includes('实体3 · 实体6：员额1→2'));
+});
+
 test("焦点设撤保留所有附属变化；明细不截掉第三项员额或第五个机构", () => {
   const context = loadFunctions(["essentialStepChanges", "nodeChangeNames", "intraYearChangeLines", "intraYearChangeText"], {
     titleOf: (id) => `实体${id}`,

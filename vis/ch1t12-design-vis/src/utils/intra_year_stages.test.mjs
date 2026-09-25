@@ -75,7 +75,74 @@ test("两段之间的变化：出现、消失、改隶、下级与编制增减",
     staffAdded: [{ official: 7, quota: null }],
     staffRemoved: [{ official: 6, quota: 2 }],
     staffChanged: [{ official: 5, from: 1, to: 2 }],
+    descendantChanges: [], descendantStaffChanges: [],
   });
+});
+
+function treeSnapshot(edges, staffEdges = [], ids = [1, 2, 3, 4, 5, 9]) {
+  return { entityIds: new Set(ids), hierarchyEdges: edges.map(([parent, child]) => ({ parent, child })), staffEdges };
+}
+
+test("递归观察任意深度叶子设撤、改隶，直属变化不重复计数", () => {
+  const base = treeSnapshot([[1, 2], [2, 3], [3, 4]]);
+  const removed = treeSnapshot([[1, 2], [2, 3]], [], [1, 2, 3]);
+  const change = diffFocusFacts(focusFacts(base, 1), focusFacts(removed, 1));
+  assert.deepEqual(change.descendantChanges, [{
+    id: 4, from: [3], to: [], existsBefore: true, existsAfter: false,
+    inScopeBefore: true, inScopeAfter: false,
+  }]);
+  const restored = diffFocusFacts(focusFacts(removed, 1), focusFacts(base, 1));
+  assert.equal(restored.descendantChanges[0].existsBefore, false);
+  const moved = treeSnapshot([[1, 2], [2, 3], [9, 4]]);
+  const move = diffFocusFacts(focusFacts(base, 1), focusFacts(moved, 1));
+  assert.deepEqual(move.descendantChanges[0].to, [9]);
+  assert.equal(move.descendantChanges[0].existsAfter, true);
+  const direct = diffFocusFacts(focusFacts(treeSnapshot([]), 1), focusFacts(treeSnapshot([[1, 2]]), 1));
+  assert.deepEqual(direct.childrenAdded, [2]);
+  assert.deepEqual(direct.descendantChanges, []);
+});
+
+test("深层编制新增、员额改变、撤除都计入，其他树不触发且遍历防环", () => {
+  const edges = [[1, 2], [2, 3], [3, 4], [4, 2]];
+  const base = treeSnapshot(edges, [{ org: 4, official: 5, staff_quota: 1 }]);
+  const changed = treeSnapshot([...edges, [8, 9]], [{ org: 4, official: 5, staff_quota: 2 }]);
+  assert.deepEqual(diffFocusFacts(focusFacts(base, 1), focusFacts(changed, 1)).descendantStaffChanges,
+    [{ org: 4, official: 5, kind: "changed", from: 1, to: 2 }]);
+  const empty = treeSnapshot(edges);
+  assert.equal(diffFocusFacts(focusFacts(empty, 1), focusFacts(base, 1)).descendantStaffChanges[0].kind, "added");
+  assert.equal(diffFocusFacts(focusFacts(base, 1), focusFacts(empty, 1)).descendantStaffChanges[0].kind, "removed");
+  assert.equal(focusSignature(base, 1), focusSignature(treeSnapshot([...edges].reverse(), [
+    { org: 9, official: 8, staff_quota: 100 }, { org: 4, official: 5, staff_quota: 1 },
+  ]), 1));
+});
+
+test("整支移出保留深层路径变化，并区分仍存在于外部的叶子", () => {
+  const before = focusFacts(treeSnapshot([[1, 2], [2, 3], [3, 4]]), 1);
+  const after = focusFacts(treeSnapshot([[9, 2], [2, 3], [3, 4]]), 1);
+  const changes = diffFocusFacts(before, after);
+  assert.deepEqual(changes.childrenRemoved, [2]);
+  assert.deepEqual(changes.descendantChanges.map((change) => change.id), [3, 4]);
+  assert.equal(changes.descendantChanges[1].existsAfter, true);
+  assert.equal(changes.descendantChanges[1].inScopeAfter, false);
+});
+
+test("历史可达孙级、叶子官职及无时间点关系的年内时刻均进入分段候选", () => {
+  const nestedData = {
+    hierarchyEdges: [{ parent: 1, child: 2 }, { parent: 2, child: 3,
+      states: [{ effective_moment: 1000.5 }] }],
+    staffEdges: [{ org: 3, official: 4 }],
+    timepoints: {
+      3: [{ id: 31, time_type: "exact", year_start: 1001, year_end: 1001, month: 3 }],
+      4: [{ id: 41, time_type: "exact", year_start: 1002, year_end: 1002, month: 3 }],
+      9: [{ id: 91, time_type: "exact", year_start: 1003, year_end: 1003, month: 3 }],
+    },
+  };
+  assert.deepEqual(intraYearCandidateYears(nestedData, 1), [1000, 1001, 1002]);
+  const stages = intraYearStages(nestedData, 1000, 1, {
+    buildSnapshot: (_, moment) => treeSnapshot(moment < 1000.5 ? [[1, 2]] : [[1, 2], [2, 3]]),
+  });
+  assert.deepEqual(stages.map((stage) => stage.label), ["年初", "年内变化"]);
+  assert.equal(stages[1].changes.descendantChanges[0].id, 3);
 });
 
 test("前身、后继的出现与改隶也构成分段：选中总计司能切到三司尚存的阶段", () => {

@@ -51,7 +51,9 @@ function factsFor(data, focusId, moment, buildSnapshot) {
   if (cache.has(moment)) return cache.get(moment);
   const facts = focusFacts(buildSnapshot(data, moment), focusId, focusLineage(data, focusId));
   cache.set(moment, facts);
-  if (cache.size > 2048) cache.delete(cache.keys().next().value);
+  // 子树事实还需保留全局存续/父级索引，以区分移出和撤销；限制缓存，
+  // 避免连续扫描多年时留住数千个完整截面的索引。
+  if (cache.size > 128) cache.delete(cache.keys().next().value);
   return facts;
 }
 
