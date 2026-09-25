@@ -119,7 +119,7 @@ export function sanitizeCanvasState(value) {
     state.timelineSelectionActive = false;
   }
 
-  for (const key of ["selectedId", "compositionFocusId"]) {
+  for (const key of ["selectedId", "compositionFocusId", "observedId"]) {
     if (value[key] === null) {
       state[key] = null;
       continue;

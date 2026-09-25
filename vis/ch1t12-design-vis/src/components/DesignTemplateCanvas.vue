@@ -286,10 +286,9 @@ const yearSnapshotCache = new Map();
 // 年内分段：选中单一年份时，可按月日查看该年内某一时刻的截面；null 表示年末。
 const intraYearMoment = ref(null);
 const intraYearStagesCache = new Map();
-// 分段围绕用户主动选中的机构；该机构在年末不存在、选中被自动改到别处时，
-// 分段仍按原机构计算（例如淳化四年十月后三司已改总计司）。
-const intraYearAnchorId = ref(initialState.selectedId ?? null);
-let resolvingSelectionFallback = false;
+// 观察对象（机构）：双击节点设定，与单击选中分开；时间轴变化点、年内分段与编制高亮
+// 都围绕它。该机构某时不存在、选中被自动改到别处时也不变。
+const intraYearAnchorId = ref(initialState.observedId ?? initialState.selectedId ?? null);
 let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
 const collapsedHierarchyIds = new Set();
@@ -521,10 +520,6 @@ function activeIntraYearMoment() {
   return moment != null && Math.floor(moment) === singleSelectedYear() ? moment : null;
 }
 
-watch(selectedId, (id) => {
-  if (!resolvingSelectionFallback && id != null) intraYearAnchorId.value = id;
-}, { flush: "sync" });
-
 const currentSnapshot = computed(() => {
   if (!timelineSelectionActive.value) return null;
   const moment = activeIntraYearMoment();
@@ -579,8 +574,8 @@ const persistedCanvasState = computed(() => ({
   evolutionLanePage: evolutionLanePage.value,
   selectedRange: [...selectedRange.value],
   timelineSelectionActive: timelineSelectionActive.value,
-  // 保存用户主动选中的机构；因该年不存在而被自动改选的结果不写入，刷新后仍回到原选择。
-  selectedId: intraYearAnchorId.value ?? selectedId.value,
+  selectedId: selectedId.value,
+  observedId: intraYearAnchorId.value,
   compositeExpandedEntityIds: [...compositeExpandedEntityIds.value],
   compositeExpandedBands: [...compositeExpandedBands.value],
   compositionFocusId: compositionFocusId.value,
@@ -622,7 +617,7 @@ function restoreCanvasState(state) {
   pendingRange.value = [...normalizedRange];
   timelineSelectionActive.value = state.timelineSelectionActive !== false;
   selectedId.value = state.selectedId ?? null;
-  intraYearAnchorId.value = selectedId.value;
+  intraYearAnchorId.value = state.observedId ?? selectedId.value;
   if (Array.isArray(state.compositeExpandedEntityIds)) {
     compositeExpandedEntityIds.value = new Set(state.compositeExpandedEntityIds);
   }
@@ -848,7 +843,6 @@ function selectLinkedEntity(entityId) {
   inlineCompositionScrollOffset = 0;
   expandedDetailId.value = null;
   inlineDetailOfficialId.value = null;
-  clearNodeChangeGroupFocus();
   selectedId.value = target.id;
   if (isEvolutionCanvasMode()) {
     selectedEvolutionItem.value = null;
@@ -1456,14 +1450,7 @@ function selectedEntity() {
     ? null
     : categoryFocus(selectedCategory.value);
   const resolved = resolveVisibleSelection(selected, activeEntityIds, fallback);
-  if (resolved?.id !== selectedId.value) {
-    resolvingSelectionFallback = true;
-    try {
-      selectedId.value = resolved?.id ?? null;
-    } finally {
-      resolvingSelectionFallback = false;
-    }
-  }
+  if (resolved?.id !== selectedId.value) selectedId.value = resolved?.id ?? null;
   return resolved;
 }
 
@@ -1658,7 +1645,6 @@ function openEntityChangeTrack(entityId, event = null) {
   event?.preventDefault?.();
   event?.stopPropagation?.();
   selectedId.value = entityId;
-  clearNodeChangeGroupFocus();
   changeTrackEntityId.value = entityId;
   changeTrackGroup.value = null;
   focusedTransition.value = null;
@@ -2373,7 +2359,7 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
     "stroke-width": 2.2,
   });
   const title = svgElement("title");
-  title.textContent = "观察对象：时间轴变化点与年内分段围绕此处";
+  title.textContent = "观察对象：时间轴变化点与年内分段围绕此处（双击其他节点可更换）";
   frame.appendChild(title);
   nodeGroup.appendChild(frame);
 }
@@ -3323,7 +3309,6 @@ function renderDynamicHierarchy(svg) {
       hierarchyReturnNotice.value = null;
       changeTrackGroup.value = null;
       hierarchyPanFocusId = node.data.id;
-      focusNodeChangeGroup(node.data);
       if (node.data.isSubordinateGroup) {
         const wasExpanded = expandedSubordinateGroupIds.includes(node.data.id);
         expandedSubordinateGroupIds = toggleInstitutionGroupIds(
@@ -3363,43 +3348,68 @@ function renderDynamicHierarchy(svg) {
       refreshTemplate();
     };
     const nodeSelection = d3.select(nodeGroup)
-      .on("click.dynamic-tree", (event) => {
-        if (node.data.isVirtual) {
-          toggleVirtualNode(event);
-          return;
-        }
+      .on("dblclick.dynamic-tree", (event) => {
+        // 双击由下方 click 自行识别；这里只阻止浏览器选中页面文字。
         event.preventDefault();
         event.stopPropagation();
-        hierarchyReturnNotice.value = null;
-        detailPanelScrollOffset = 0;
-        inlineCompositionScrollOffset = 0;
-        hierarchyPanFocusId = node.data.id;
-        changeTrackGroup.value = null;
-        clearNodeChangeGroupFocus();
-        expandedDetailId.value = null;
-        inlineDetailOfficialId.value = null;
-        selectedId.value = node.data.id;
-        if (node.data.childCount) {
-          const expandedIndex = expandedHierarchyPath.indexOf(node.data.id);
-          if (expandedIndex >= 0) {
-            expandedHierarchyPath = removeExpandedSubtree(
-              expandedHierarchyPath,
-              hierarchySubtreeIds(node.data.id)
-            );
-            lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
-          } else {
-            const fallbackPath = hierarchyExpansionPath(node);
-            expandedHierarchyPath = mergeExpansionPaths(
-              expandedHierarchyPath,
-              fallbackPath,
-              spaceAwareExpansion.value
-            );
-            lastExpandedHierarchyId = node.data.id;
-            renderExpansionCandidate();
+      })
+      .on("click.dynamic-tree", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        // 单击稍等片刻再执行：展开会重排整棵树、节点移位，若立即执行，双击的第二下会落空。
+        // 等待期内同一节点再点一下即判为双击，只设为观察对象，不展开。
+        if (pendingNodeClick?.id === node.data.id) {
+          window.clearTimeout(pendingNodeClick.timer);
+          pendingNodeClick = null;
+          setObservedNode(node.data);
+          return;
+        }
+        flushPendingNodeClick();
+        const run = () => {
+          if (node.data.isVirtual) {
+            toggleVirtualNode(event);
             return;
           }
-        }
-        refreshTemplate();
+          event.preventDefault();
+          event.stopPropagation();
+          hierarchyReturnNotice.value = null;
+          detailPanelScrollOffset = 0;
+          inlineCompositionScrollOffset = 0;
+          hierarchyPanFocusId = node.data.id;
+          changeTrackGroup.value = null;
+          expandedDetailId.value = null;
+          inlineDetailOfficialId.value = null;
+          selectedId.value = node.data.id;
+          if (node.data.childCount) {
+            const expandedIndex = expandedHierarchyPath.indexOf(node.data.id);
+            if (expandedIndex >= 0) {
+              expandedHierarchyPath = removeExpandedSubtree(
+                expandedHierarchyPath,
+                hierarchySubtreeIds(node.data.id)
+              );
+              lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
+            } else {
+              const fallbackPath = hierarchyExpansionPath(node);
+              expandedHierarchyPath = mergeExpansionPaths(
+                expandedHierarchyPath,
+                fallbackPath,
+                spaceAwareExpansion.value
+              );
+              lastExpandedHierarchyId = node.data.id;
+              renderExpansionCandidate();
+              return;
+            }
+          }
+          refreshTemplate();
+        };
+        pendingNodeClick = {
+          id: node.data.id,
+          run,
+          timer: window.setTimeout(() => {
+            pendingNodeClick = null;
+            run();
+          }, NODE_DOUBLE_CLICK_MS),
+        };
       });
     nodeSelection.on("keydown.dynamic-tree", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
@@ -6339,7 +6349,6 @@ function openHierarchyFromEvolution({ entityId = null, year = null, reason = "en
     commitTimelineRange([targetYear, targetYear]);
   }
   selectedId.value = institution.id;
-  clearNodeChangeGroupFocus();
   selectedEvolutionItem.value = null;
   compositeSelectedEvent.value = null;
   focusHierarchyContext(institution, true, { expandSelf: true });
@@ -6398,7 +6407,6 @@ function applyHierarchyJump(jump) {
   const isOfficial = requested.type !== "机构";
 
   selectedId.value = institution.id;
-  clearNodeChangeGroupFocus();
   selectedEvolutionItem.value = null;
   jumpHighlightId.value = institution.id;
   jumpHighlightOfficialId.value = isOfficial ? requested.id : null;
@@ -6873,8 +6881,30 @@ function focusNodeChangeGroup(nodeData) {
   nodeChangeGroupFocus.value = { id: nodeData.id, title: nodeData.title, rule: nodeChangeGroupRule(nodeData), changes: null };
 }
 
-function clearNodeChangeGroupFocus() {
-  nodeChangeGroupFocus.value = null;
+const NODE_DOUBLE_CLICK_MS = 260;
+let pendingNodeClick = null;
+
+// 另一处点击到来时，先把尚在等待的单击立即执行掉，避免被吞。
+function flushPendingNodeClick() {
+  if (!pendingNodeClick) return;
+  window.clearTimeout(pendingNodeClick.timer);
+  const { run } = pendingNodeClick;
+  pendingNodeClick = null;
+  run();
+}
+
+// 双击节点：设为观察对象。机构记为观察机构；虚拟分组改为观察该组成员变化。
+function setObservedNode(nodeData) {
+  if (nodeData.isVirtual) {
+    focusNodeChangeGroup(nodeData);
+  } else {
+    nodeChangeGroupFocus.value = null;
+    intraYearAnchorId.value = nodeData.id;
+    // 换了观察对象，原先的年内时刻未必还有意义，回到该年年末。
+    intraYearMoment.value = null;
+  }
+  pinnedNodeChange.value = null;
+  refreshTemplate();
 }
 
 // 观察对象：时间轴变化点、年内分段与编制高亮共同围绕的对象。点过的虚拟分组优先；
@@ -7524,7 +7554,6 @@ function bindTemplateControls(svg) {
           hierarchyPanX = 0;
           hierarchyPanY = 0;
           selectedCategory.value = category;
-          clearNodeChangeGroupFocus();
           selectedId.value = null;
           expandedDetailId.value = null;
           inlineDetailOfficialId.value = null;

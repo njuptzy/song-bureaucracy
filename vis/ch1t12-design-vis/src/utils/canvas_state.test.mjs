@@ -172,3 +172,12 @@ test("非布尔的面板开关与非法 V 主键不会写进状态", () => {
     recordDetailsOpen: "yes",
   }), { selectedEvolutionItem: { kind: "timepoint", id: 6527 } });
 });
+
+test("观察对象与选中机构分开保存，非法值不写入", () => {
+  assert.deepEqual(
+    [sanitizeCanvasState({ selectedId: 174, observedId: 410 }).observedId, sanitizeCanvasState({ selectedId: 174, observedId: 410 }).selectedId],
+    [410, 174],
+  );
+  assert.equal(sanitizeCanvasState({ observedId: null }).observedId, null);
+  assert.equal("observedId" in sanitizeCanvasState({ selectedId: 174, observedId: "abc" }), false);
+});
