@@ -14,7 +14,7 @@ export const NODE_CHANGE_PAYLOAD_KEYS = [
 ];
 
 // 变化点算法版本；算法改动时递增，使浏览器中缓存的旧结果失效。
-export const NODE_CHANGE_ALGORITHM_VERSION = 3;
+export const NODE_CHANGE_ALGORITHM_VERSION = 4;
 
 // 数据指纹（FNV-1a 32 位 + 长度），用于判断缓存的变化点是否仍对应当前数据。
 export function hashText(text) {
@@ -46,6 +46,7 @@ export function nodeStateForYear(data, year, tracking = nodeChangeTracking(data)
   return yearState({
     entityIds: snapshot.entityIds,
     hierarchyEdges: hierarchyEdgesWithoutSeats(snapshot.hierarchyEdges, tracking.seats),
+    staffEdges: snapshot.staffEdges,
   }, tracking.tracked);
 }
 

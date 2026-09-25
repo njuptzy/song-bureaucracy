@@ -1646,6 +1646,14 @@ function nodeStructuralChangeSummary(node) {
     return null;
   }
   const year = selectedRange.value[0];
+  // 逐年变化表就绪后，圆圈绑定节点“自身”的变化：机构的出现/消失、改隶、下级与编制增减；
+  // 虚拟分组为成员进出。与 ＋/− 步进揭示的判断一致，跳过去一定能看到变化。
+  if (nodeChangeTimeline) {
+    if (!node.data.isVirtual) return summaryFromYearChanges(nodeChangeTimeline.get(node.data.id), year);
+    if (node.data.isSubordinateGroup || node.data.isInstitutionGroup) {
+      return summaryFromYearChanges(groupChangesFor(node.data), year);
+    }
+  }
   if (!node.data.isVirtual) {
     return changeSummaryForEntity(structuralChangeIndex, node.data.id, year);
   }
@@ -1654,41 +1662,6 @@ function nodeStructuralChangeSummary(node) {
     node.data.memberEntityIds || [],
     year,
   );
-}
-
-function openEntityChangeTrack(entityId, event = null) {
-  const entity = entityMap.get(entityId);
-  if (!entity || entity.type !== "机构") return;
-  event?.preventDefault?.();
-  event?.stopPropagation?.();
-  selectedId.value = entityId;
-  changeTrackEntityId.value = entityId;
-  changeTrackGroup.value = null;
-  focusedTransition.value = null;
-  expandedChangeEvidenceKeys.clear();
-  detailPanelScrollOffset = 0;
-  pendingDetailSectionKey = "extra-1";
-  refreshTemplate();
-}
-
-function openGroupChangeTrack(nodeData, event = null) {
-  const memberEntityIds = [...new Set(nodeData.memberEntityIds || [])]
-    .filter((entityId) => entityMap.get(entityId)?.type === "机构");
-  if (!memberEntityIds.length) return;
-  event?.preventDefault?.();
-  event?.stopPropagation?.();
-  changeTrackEntityId.value = null;
-  changeTrackGroup.value = {
-    id: nodeData.id,
-    title: nodeData.title,
-    memberEntityIds,
-    changes: changesForEntities(structuralChangeIndex, memberEntityIds),
-  };
-  focusedTransition.value = null;
-  expandedChangeEvidenceKeys.clear();
-  detailPanelScrollOffset = 0;
-  pendingDetailSectionKey = "extra-1";
-  refreshTemplate();
 }
 
 function hierarchyChangeIndicatorGeometry(node) {
@@ -1750,9 +1723,16 @@ function appendNodeChangeIndicator(
     itemGroup.append(surface, label, title);
     marker.appendChild(itemGroup);
   });
-  const activate = node.data.isVirtual
-    ? (event) => openGroupChangeTrack(node.data, event)
-    : (event) => openEntityChangeTrack(node.data.id, event);
+  // 左圈跳到最近过去的变化年份，右圈跳到最近未来的；点在两圈之间按有的那一侧。
+  const activate = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const kind = event.target?.closest?.(".node-change-indicator-item")?.classList.contains("is-future")
+      ? "future"
+      : event.target?.closest?.(".node-change-indicator-item") ? "past" : null;
+    const target = (kind && summary[kind]) || summary.past || summary.future;
+    if (target) jumpToNodeChange(node.data, target.year);
+  };
   marker.style.cursor = "pointer";
   d3.select(marker)
     .on("click.change-indicator", activate)
@@ -6587,8 +6567,7 @@ function onHierarchyKeydown(event) {
 // ---------------- 节点变化点（时间轴刻度上的“珠子”） ----------------
 // 选中机构后，在年份刻度轴上标出它自身新设/撤销、改隶、下级增减的年份；
 // 悬停预览、点击跳转并保持说明卡片。变化由后台线程逐年比较层级截面得到。
-// 时间轴下方的结构变化点（及其说明、图例）暂时隐藏；改为 true 即恢复，
-// 隐藏期间也不启动后台推算。
+// 时间轴下方的结构变化点（及其说明、图例）暂时隐藏；改为 true 即恢复。
 const NODE_CHANGE_MARKS_VISIBLE = false;
 const NODE_CHANGE_AXIS_Y = 1024;
 const NODE_CHANGE_CARD_BOTTOM = 903;
@@ -6648,7 +6627,8 @@ function startNodeChangeWorker(data) {
   nodeChangeWorker = null;
   nodeChangeTimeline = null;
   nodeChangeInitialState = null;
-  if (!NODE_CHANGE_MARKS_VISIBLE || !data?.entities) return;
+  // 逐年变化表也供机构节点上的“最近变化”圆圈使用，标点隐藏时照常推算。
+  if (!data?.entities) return;
   const redraw = () => renderNodeChangeMarks(svgMountRef.value?.querySelector("svg.live-design-svg"));
   // 页面数据里嵌有 Vue 响应式代理，不能直接结构化克隆；序列化成 JSON 文本再传，
   // 同时用它的指纹判断能否复用上次推算的结果。
@@ -6664,7 +6644,7 @@ function startNodeChangeWorker(data) {
   if (cached) {
     nodeChangeTimeline = new Map(cached);
     nodeChangeProgress.value = null;
-    redraw();
+    onNodeChangeTimelineReady();
     return;
   }
   if (typeof Worker === "undefined") return;
@@ -6682,6 +6662,8 @@ function startNodeChangeWorker(data) {
       if (message.done) {
         nodeChangeTimeline = new Map(message.changes);
         writeNodeChangeCache(signature, message.changes);
+        onNodeChangeTimelineReady();
+        return;
       } else {
         console.warn("节点变化点推算失败：", message.error);
       }
@@ -6694,6 +6676,40 @@ function startNodeChangeWorker(data) {
     redraw();
   };
   worker.postMessage({ token, payload, yearMin: YEAR_MIN, yearMax: YEAR_MAX });
+}
+
+// 点节点圆圈：把该节点设为观察对象，跳到它变化的那一年并按步进方式揭示变化。
+// 该年有年内分段时，停在第一个有变化的分段上（其后可用 ＋ 继续看）。
+function jumpToNodeChange(nodeData, year) {
+  settleStepReveal();
+  pinnedNodeChange.value = null;
+  if (nodeData.isVirtual) {
+    focusNodeChangeGroup(nodeData);
+    intraYearMoment.value = null;
+  } else {
+    nodeChangeGroupFocus.value = null;
+    intraYearAnchorId.value = nodeData.id;
+    const stages = intraYearStagesFor(year);
+    const firstChanged = stages.findIndex((stage, index) => index > 0 && hasFocusChanges(essentialStepChanges(stage.changes)));
+    intraYearMoment.value = firstChanged > 0 && firstChanged < stages.length - 1 ? stages[firstChanged].moment : null;
+  }
+  if (singleSelectedYear() === year) {
+    applyStepReveal();
+    refreshTemplate();
+    return;
+  }
+  commitTimelineRange([year, year], { beforeRender: applyStepReveal });
+  prefetchStepNeighbors(year);
+}
+
+// 逐年变化表就绪：重绘层级图，节点圆圈由结构变化索引切换为逐年变化表。
+function onNodeChangeTimelineReady() {
+  groupChangeTimelineCache.clear();
+  if (nodeChangeWorker) {
+    nodeChangeWorker.terminate();
+    nodeChangeWorker = null;
+  }
+  if (svgMountRef.value?.querySelector("svg.live-design-svg")) refreshTemplate();
 }
 
 function scheduleNodeChangeRestart(data) {
@@ -6999,22 +7015,49 @@ function observedNodeId() {
   return nodeChangeGroupFocus.value?.id ?? observedEntityId();
 }
 
+// 虚拟分组各年的成员变化（按分组 id 缓存，逐年变化表更新时清空）。
+const groupChangeTimelineCache = new Map();
+function groupChangesFor(nodeData, rule = nodeChangeGroupRule(nodeData)) {
+  if (!nodeChangeTimeline) return null;
+  if (groupChangeTimelineCache.has(nodeData.id)) return groupChangeTimelineCache.get(nodeData.id);
+  nodeChangeInitialState ??= nodeStateForYear(toRaw(props.data), YEAR_MIN);
+  const candidateIds = toRaw(props.data).entities
+    .filter((entity) => entity.type === "机构" && rule.candidate(entity))
+    .map((entity) => entity.id);
+  const changes = groupChangeTimeline({
+    candidateIds,
+    belongs: rule.belongs,
+    initialState: nodeChangeInitialState,
+    entityChanges: nodeChangeTimeline,
+  });
+  groupChangeTimelineCache.set(nodeData.id, changes);
+  return changes;
+}
+
+// 由逐年变化表得出节点“最近过去/当年/最近未来”的变化，结构与 changeSummaryForEntities 相同。
+function summaryFromYearChanges(changes, year) {
+  if (!changes?.length) return { past: null, current: null, future: null, total: 0 };
+  let past = null;
+  let current = null;
+  let future = null;
+  for (const change of changes) {
+    if (change.year < year && (!past || change.year > past.year)) past = change;
+    else if (change.year === year) current = change;
+    else if (change.year > year && (!future || change.year < future.year)) future = change;
+  }
+  const item = (change) => change && {
+    year: change.year,
+    distance: Math.abs(year - change.year),
+    count: change.kinds.length,
+  };
+  return { past: item(past), current: item(current), future: item(future), total: changes.length };
+}
+
 // 当前要在时间轴上标出变化点的对象：点过的虚拟分组，否则为观察中的机构。
 function nodeChangeSubject() {
   const focus = nodeChangeGroupFocus.value;
   if (focus) {
-    if (!focus.changes && nodeChangeTimeline) {
-      nodeChangeInitialState ??= nodeStateForYear(toRaw(props.data), YEAR_MIN);
-      const candidateIds = props.data.entities
-        .filter((entity) => nodeChangeInitialState && entity.type === "机构" && focus.rule.candidate(entity))
-        .map((entity) => entity.id);
-      focus.changes = groupChangeTimeline({
-        candidateIds,
-        belongs: focus.rule.belongs,
-        initialState: nodeChangeInitialState,
-        entityChanges: nodeChangeTimeline,
-      });
-    }
+    if (!focus.changes && nodeChangeTimeline) focus.changes = groupChangesFor(focus, focus.rule);
     return { key: focus.id, title: focus.title, isGroup: true, changes: nodeChangeTimeline ? focus.changes : null };
   }
   const entity = entityMap.get(observedEntityId());

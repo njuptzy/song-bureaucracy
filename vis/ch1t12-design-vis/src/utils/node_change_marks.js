@@ -8,11 +8,15 @@ export const NODE_CHANGE_KINDS = Object.freeze({
   reparent: { label: "改隶", order: 2 },
   childRemoved: { label: "下级移出", order: 3 },
   childAdded: { label: "下级新增", order: 4 },
+  staffRemoved: { label: "编制减", order: 5 },
+  staffAdded: { label: "编制增", order: 6 },
+  staffChanged: { label: "员额变化", order: 7 },
 });
 
 /**
  * 把一年的截面压缩为比较所需的最小状态。
- * @param {{entityIds: Iterable<number>, hierarchyEdges: Array<{parent:number, child:number}>}} snapshot
+ * @param {{entityIds: Iterable<number>, hierarchyEdges: Array<{parent:number, child:number}>,
+ *   staffEdges?: Array<{org:number, official:number, staff_quota?:number}>}} snapshot
  * @param {Set<number>} trackedIds 需要追踪的实体（通常为可在层级视图显示的机构）
  */
 export function yearState(snapshot, trackedIds) {
@@ -28,7 +32,16 @@ export function yearState(snapshot, trackedIds) {
     childrenOf.get(edge.parent).add(edge.child);
   }
   for (const parents of parentsOf.values()) parents.sort((a, b) => a - b);
-  return { ids, parentsOf, childrenOf };
+  // 编制：机构 → (官职 → 员额)。
+  const staffOf = new Map();
+  for (const edge of snapshot?.staffEdges || []) {
+    if (!ids.has(edge.org)) continue;
+    if (!staffOf.has(edge.org)) staffOf.set(edge.org, new Map());
+    const quota = edge.staff_quota === "" ? null : edge.staff_quota ?? null;
+    const current = staffOf.get(edge.org);
+    if (!current.has(edge.official) || (current.get(edge.official) == null && quota != null)) current.set(edge.official, quota);
+  }
+  return { ids, parentsOf, childrenOf, staffOf };
 }
 
 const EMPTY_SET = new Set();
@@ -76,6 +89,25 @@ export function diffYearStates(prev, next, year, target = new Map()) {
       if (added.length) {
         change.kinds.push("childAdded");
         change.childrenAdded = added;
+      }
+      const staffBefore = prev.staffOf?.get(id) || new Map();
+      const staffAfter = next.staffOf?.get(id) || new Map();
+      const staffAdded = [...staffAfter.keys()].filter((official) => !staffBefore.has(official)).sort((a, b) => a - b);
+      const staffRemoved = [...staffBefore.keys()].filter((official) => !staffAfter.has(official)).sort((a, b) => a - b);
+      const staffChanged = [...staffAfter.keys()]
+        .filter((official) => staffBefore.has(official) && staffBefore.get(official) !== staffAfter.get(official))
+        .sort((a, b) => a - b);
+      if (staffRemoved.length) {
+        change.kinds.push("staffRemoved");
+        change.staffRemoved = staffRemoved;
+      }
+      if (staffAdded.length) {
+        change.kinds.push("staffAdded");
+        change.staffAdded = staffAdded;
+      }
+      if (staffChanged.length) {
+        change.kinds.push("staffChanged");
+        change.staffChanged = staffChanged;
       }
     }
     if (!change.kinds.length) continue;

@@ -49,3 +49,16 @@ test("数据指纹稳定且对内容变化敏感", () => {
   assert.notEqual(hashText("三司"), hashText("三部"));
   assert.match(hashText(""), /^811c9dc5-0$/);
 });
+
+test("编制增减与员额变化只记在前后两年都存在的机构上", () => {
+  const withStaff = (ids, staff) => yearState({ entityIds: ids, hierarchyEdges: [], staffEdges: staff }, tracked);
+  const prev = withStaff([1], [{ org: 1, official: 7, staff_quota: 1 }, { org: 1, official: 8, staff_quota: 2 }]);
+  const next = withStaff([1], [{ org: 1, official: 7, staff_quota: 2 }, { org: 1, official: 9, staff_quota: "" }]);
+  assert.deepEqual(diffYearStates(prev, next, 1027).get(1), [{
+    year: 1027,
+    kinds: ["staffRemoved", "staffAdded", "staffChanged"],
+    staffRemoved: [8],
+    staffAdded: [9],
+    staffChanged: [7],
+  }]);
+});

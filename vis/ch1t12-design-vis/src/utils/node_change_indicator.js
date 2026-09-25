@@ -8,12 +8,12 @@ export function nodeChangeIndicatorItems(summary) {
     summary?.past ? {
       kind: "past",
       label: `-${summary.past.distance}`,
-      title: `最近过去结构变化：${summary.past.year}年（距今${summary.past.distance}年）`,
+      title: `最近过去变化：${summary.past.year}年（距今${summary.past.distance}年）；点击跳转到该年并展开变化`,
     } : null,
     summary?.future ? {
       kind: "future",
       label: `+${summary.future.distance}`,
-      title: `最近未来结构变化：${summary.future.year}年（${summary.future.distance}年后）`,
+      title: `最近未来变化：${summary.future.year}年（${summary.future.distance}年后）；点击跳转到该年并展开变化`,
     } : null,
   ].filter(Boolean);
 }
