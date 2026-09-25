@@ -52,3 +52,31 @@ test("焦点签名只看选中机构的存在、上下级与编制", () => {
   assert.equal(focusSignature(base, 1), focusSignature(other, 1));
   assert.notEqual(focusSignature(base, 1), focusSignature({ ...base, staffEdges: [{ org: 1, official: 5 }] }, 1));
 });
+
+test("前身、后继的出现与改隶也构成分段：选中总计司能切到三司尚存的阶段", () => {
+  // 1 = 三司（五月出现、十月消失），3 = 总计司（十月出现），三司 → 总计司 有前后演变。
+  const lineageData = {
+    timepoints: {
+      1: [
+        { time_type: "exact", year_start: 993, year_end: 993, month: 5, day: 21, month_text: "五月", day_text: "二十一日" },
+        { time_type: "exact", year_start: 993, year_end: 993, month: 10, month_text: "十月" },
+      ],
+      3: [{ time_type: "exact", year_start: 993, year_end: 993, month: 10, day: 16, month_text: "十月", day_text: "十六日" }],
+    },
+    evolutionEdges: [{ source: 1, target: 3 }],
+  };
+  const [may, oct] = lineageData.timepoints[1].map(timepointMoment);
+  const oct16 = timepointMoment(lineageData.timepoints[3][0]);
+  const snapshot = (_, moment) => ({
+    entityIds: new Set([
+      ...(moment >= may && moment < oct ? [1] : []),
+      ...(moment >= oct16 ? [3] : []),
+    ]),
+    hierarchyEdges: [],
+    staffEdges: [],
+  });
+  assert.deepEqual(
+    intraYearStages(lineageData, 993, 3, { buildSnapshot: snapshot }).map((stage) => stage.label),
+    ["年初", "五月二十一日", "十月", "十月十六日"],
+  );
+});

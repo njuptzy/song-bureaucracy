@@ -2315,7 +2315,7 @@ function renderDynamicHierarchy(svg) {
   const stageMoment = activeIntraYearMoment();
   const stageLabel = stageMoment == null
     ? ""
-    : currentIntraYearStages().find((stage) => stage.moment === stageMoment)?.label || "";
+    : stageContaining(currentIntraYearStages(), stageMoment)?.label || "";
   // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
   // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
   const headerCenterY = 78;
@@ -6866,6 +6866,13 @@ function renderNodeChangeMarks(svg) {
 
 const INTRA_YEAR_STAGE_Y = 110;
 
+// 当前时刻所在的分段：换了分段依据的机构后，原时刻未必恰是某段起点，取不晚于它的最后一段。
+function stageContaining(stages, moment) {
+  let found = null;
+  for (const stage of stages) if (stage.moment <= moment) found = stage;
+  return found;
+}
+
 function selectIntraYearStage(moment, isLast) {
   // 最后一段与年末截面相同，统一记为年末，避免同一画面两种状态。
   intraYearMoment.value = isLast ? null : moment;
@@ -6878,7 +6885,7 @@ function renderIntraYearStages(svg) {
   svg.querySelector(".intra-year-stages")?.remove();
   const stages = currentIntraYearStages();
   if (!stages.length) return;
-  const active = activeIntraYearMoment() ?? stages.at(-1).moment;
+  const active = stageContaining(stages, activeIntraYearMoment() ?? Infinity)?.moment;
   const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
   svg.appendChild(layer);
   const hint = appendNodeChangeText(layer, { x: 0, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
