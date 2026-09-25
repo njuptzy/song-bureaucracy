@@ -56,6 +56,44 @@ test("snapshot builder and dataset identity isolate cached facts", () => {
   assert.equal(focusChangeSummary(data, 1, 993, { ...options, buildSnapshot: (_, moment) => snapshot(moment >= first ? [1] : []) }).future.moment, first);
 });
 
+test("blank spans longer than the facts cache are reused during consecutive navigation", () => {
+  const data = { timepoints: {} };
+  let builds = 0;
+  const buildSnapshot = () => { builds += 1; return snapshot([1]); };
+  const options = { yearMin: 960, yearMax: 1279, buildSnapshot };
+  assert.equal(focusChangeSummary(data, 1, 1100, options).total, 0);
+  assert.ok(builds > 128);
+  const initialBuilds = builds;
+  assert.equal(focusChangeSummary(data, 1, 1101, options).total, 0);
+  const afterCrossingCurrentCandidate = builds;
+  // The candidate at the first query's current moment was intentionally skipped.
+  assert.ok(afterCrossingCurrentCandidate - initialBuilds <= 2);
+  assert.equal(focusChangeSummary(data, 1, 1102, options).total, 0);
+  assert.equal(focusChangeSummary(data, 1, 1100, options).total, 0);
+  assert.equal(builds, afterCrossingCurrentCandidate);
+});
+
+test("cached changes recompute distance and isolate focus, range, builder and dataset", () => {
+  const data = { timepoints: {} };
+  let builds = 0;
+  const buildSnapshot = (_, moment) => {
+    builds += 1;
+    return snapshot(moment >= 1200 ? [1, 2] : [2]);
+  };
+  const options = { yearMin: 960, yearMax: 1279, buildSnapshot };
+  const firstResult = focusChangeSummary(data, 1, 1100, options);
+  assert.equal(firstResult.future.distance, 100);
+  const secondResult = focusChangeSummary(data, 1, 1110, options);
+  assert.equal(secondResult.future.distance, 90);
+  assert.equal(firstResult.future.distance, 100);
+  assert.equal(focusChangeSummary(data, 2, 1100, options).total, 0);
+  assert.equal(focusChangeSummary(data, 1, 1100, { ...options, yearMax: 1199 }).future, null);
+  assert.equal(focusChangeSummary(data, 1, 1100, { ...options, buildSnapshot: () => snapshot([1]) }).total, 0);
+  const initialBuilds = builds;
+  assert.equal(focusChangeSummary({ timepoints: {} }, 1, 1100, options).future.year, 1200);
+  assert.ok(builds > initialBuilds);
+});
+
 test("circles include a deep leaf's later-month establishment and abolition but skip another tree", () => {
   const july = { time_type: "exact", year_start: 993, month: 7, month_text: "七月" };
   const unrelatedMoment = timepointMoment(july);

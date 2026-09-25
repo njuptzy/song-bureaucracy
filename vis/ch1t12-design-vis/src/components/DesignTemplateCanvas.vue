@@ -110,6 +110,7 @@ import { dictionaryEntryText } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
 import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
 import { primaryChangeKind } from "../utils/node_change_marks";
+import { navigationDataIdentity } from "../utils/navigation_data_identity.js";
 import {
   NODE_CHANGE_ALGORITHM_VERSION,
   hashText,
@@ -1586,7 +1587,7 @@ function categoryForestData(category) {
   }));
   const previousExpandedGroupIds = expandedInstitutionGroupIds;
   expandedInstitutionGroupIds = expandedInstitutionGroupIds.filter((id) => availableGroupIds.has(id));
-  if (previousExpandedGroupIds.length && !expandedInstitutionGroupIds.length && orderedRoots.length) {
+  if (!stepVisibleEntityIds && previousExpandedGroupIds.length && !expandedInstitutionGroupIds.length && orderedRoots.length) {
     const fallback = entityMap.get(orderedRoots[0]);
     lastExpandedInstitutionGroupId = institutionGroupId(
       category,
@@ -1596,7 +1597,7 @@ function categoryForestData(category) {
   }
   const virtualId = `category:${category}`;
   const showRoots = !collapsedHierarchyIds.has(virtualId);
-  const rootTree = (id, depth) => (ghostRootTag.has(id)
+  const rootTree = (id, depth) => stepVisibleEntityIds && !stepVisibleEntityIds.has(id) ? null : (ghostRootTag.has(id)
     ? ghostTreeNode(id, ghostRootTag.get(id))
     : hierarchyTreeData(id, depth));
   const visibleRoots = !showVirtualNodes.value
@@ -6723,7 +6724,7 @@ const navigationStep = ref(null);
 
 // 精确前后变化在独立线程核查；未就绪时不显示可能跳过变化的年度近似目标。
 function observedMomentSummary(entityId, moment) {
-  const data = toRaw(props.data);
+  const data = navigationDataIdentity(toRaw(props.data));
   if (focusNavigationData !== data) {
     focusNavigationWorker?.terminate();
     focusNavigationWorker = null;
@@ -7585,6 +7586,12 @@ function ghostTreeNode(entityId, tag, visiting = new Set()) {
 function revealStepChanges(changes) {
   const snapshot = currentSnapshot.value;
   if (!snapshot) return;
+  // 关系端点也可能是官职、统称、治所或已撤实体，不能将它们当作
+  // 当前根机构定位而打开无关制度组。官职由所属机构定位，缺席实体由虚影揭示。
+  const canRevealInstitution = (id) => entityMap.get(id)?.type === "机构"
+    && snapshot.entityIds.has(id)
+    && !collectiveEntityIds.has(id)
+    && !seatEntityIds.has(id);
   const anchor = entityMap.get(observedEntityId());
   const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
   const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
@@ -7605,7 +7612,7 @@ function revealStepChanges(changes) {
   ]);
   for (const id of targets) {
     const entity = entityMap.get(id);
-    if (!entity) continue;
+    if (!canRevealInstitution(id)) continue;
     const context = resolveHierarchyContext(id, hierarchyEdgesForView(), entityMap);
     if (entityCategory(context.root || entity) !== category) continue;
     focusHierarchyContext(entity, true);
@@ -7618,7 +7625,7 @@ function revealStepChanges(changes) {
   expandedSubordinateGroupIds = [...subgroups];
   collapsedHierarchyIds.delete(`category:${category}`);
   for (const { id, from } of [...changes.disappearedFrom, ...(changes.descendantChanges || [])]) {
-    for (const parentId of from.filter((id) => snapshot.entityIds.has(id))) {
+    for (const parentId of from.filter(canRevealInstitution)) {
       const parent = entityMap.get(parentId);
       const child = entityMap.get(id);
       expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parentId])];

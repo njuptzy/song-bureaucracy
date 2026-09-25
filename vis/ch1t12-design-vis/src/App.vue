@@ -66,7 +66,8 @@
 
 <script setup>
 import {fitDesignCanvas} from './utils/design_canvas.js';
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
+import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
 import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
 import RevisionWorkspace from "./components/RevisionWorkspace.vue";
@@ -293,7 +294,7 @@ function mergeEntityDetails(target, details) {
       ? { quotation: relationQuotations[relation.id] }
       : {}),
   }));
-  return {
+  return inheritNavigationDataIdentity(toRaw(target), {
     ...target,
     detailUpdateEntityId: Number(details.entityId),
     timepoints,
@@ -301,17 +302,17 @@ function mergeEntityDetails(target, details) {
     timelineRelations,
     citations: { ...(target.citations || {}), ...(details.citations || {}) },
     dictionary: { ...(target.dictionary || {}), ...(details.dictionary || {}) },
-  };
+  });
 }
 
 function mergeRelationDetails(target, details) {
-  return {
+  return inheritNavigationDataIdentity(toRaw(target), {
     ...target,
     relationshipSources: {
       ...(target.relationshipSources || {}),
       ...(details.relationshipSources || {}),
     },
-  };
+  });
 }
 
 async function loadEntityDetails(entityId) {

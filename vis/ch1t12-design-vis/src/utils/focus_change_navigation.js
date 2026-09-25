@@ -4,7 +4,16 @@ import { diffFocusFacts, focusFacts, focusLineage } from "./intra_year_stages.js
 // Global candidates are intentional: an ancestor's disappearance can change a
 // focus snapshot even when that ancestor is outside its immediate neighborhood.
 const candidateCache = new WeakMap();
-const factsCache = new WeakMap();
+const focusCache = new WeakMap();
+const MAX_FOCUSES = 4;
+const MAX_RANGES = 4;
+
+function retainRecent(cache, key, value, limit) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > limit) cache.delete(cache.keys().next().value);
+  return value;
+}
 
 function candidatesFor(data, yearMin, yearMax) {
   if (!candidateCache.has(data)) candidateCache.set(data, new Map());
@@ -37,19 +46,24 @@ function candidatesFor(data, yearMin, yearMax) {
     }
   }
   const result = [...labels].sort((a, b) => a[0] - b[0]);
-  cache.set(key, result);
-  return result;
+  return retainRecent(cache, key, result, MAX_RANGES);
 }
 
-function factsFor(data, focusId, moment, buildSnapshot) {
-  if (!factsCache.has(data)) factsCache.set(data, new WeakMap());
-  const builders = factsCache.get(data);
+function contextFor(data, focusId, buildSnapshot) {
+  if (!focusCache.has(data)) focusCache.set(data, new WeakMap());
+  const builders = focusCache.get(data);
   if (!builders.has(buildSnapshot)) builders.set(buildSnapshot, new Map());
   const focuses = builders.get(buildSnapshot);
-  if (!focuses.has(focusId)) focuses.set(focusId, new Map());
-  const cache = focuses.get(focusId);
+  const context = focuses.get(focusId) || {
+    facts: new Map(), ranges: new Map(), lineage: focusLineage(data, focusId),
+  };
+  return retainRecent(focuses, focusId, context, MAX_FOCUSES);
+}
+
+function factsFor(data, focusId, moment, buildSnapshot, context) {
+  const cache = context.facts;
   if (cache.has(moment)) return cache.get(moment);
-  const facts = focusFacts(buildSnapshot(data, moment), focusId, focusLineage(data, focusId));
+  const facts = focusFacts(buildSnapshot(data, moment), focusId, context.lineage);
   cache.set(moment, facts);
   // 子树事实还需保留全局存续/父级索引，以区分移出和撤销；限制缓存，
   // 避免连续扫描多年时留住数千个完整截面的索引。
@@ -73,21 +87,33 @@ export function focusChangeSummary(data, focusId, moment, {
   const result = { past: null, current: null, future: null, total: 0 };
   if (!data || focusId == null || !Number.isFinite(moment)) return result;
   const candidates = candidatesFor(data, yearMin, yearMax);
+  const context = contextFor(data, focusId, buildSnapshot);
+  const rangeKey = `${yearMin}:${yearMax}`;
+  // Keep the compact verdict (including no change) after its expensive snapshot
+  // facts are evicted. Revisiting a blank century must not rebuild every year.
+  const verdicts = retainRecent(context.ranges, rangeKey,
+    context.ranges.get(rangeKey) || new Map(), MAX_RANGES);
   const inspect = (index) => {
     const [target, text] = candidates[index];
+    if (verdicts.has(index)) {
+      const verdict = verdicts.get(index);
+      return verdict ? { ...verdict, distance: Math.abs(Math.floor(target) - Math.floor(moment)) } : null;
+    }
     // The first candidate is compared with its real preceding state, not an
     // empty snapshot: entities already present at the range start are not new.
     const previous = index ? candidates[index - 1][0] : target - 0.000001;
     const changes = diffFocusFacts(
-      factsFor(data, focusId, previous, buildSnapshot),
-      factsFor(data, focusId, target, buildSnapshot),
+      factsFor(data, focusId, previous, buildSnapshot, context),
+      factsFor(data, focusId, target, buildSnapshot, context),
     );
     const count = changeCount(changes);
-    return count ? {
+    const verdict = count ? {
       year: Math.floor(target), moment: target,
       label: target === Math.floor(target) ? "年初" : text || "年内变化",
-      distance: Math.abs(Math.floor(target) - Math.floor(moment)), count, changes,
+      count, changes,
     } : null;
+    verdicts.set(index, verdict);
+    return verdict ? { ...verdict, distance: Math.abs(Math.floor(target) - Math.floor(moment)) } : null;
   };
   let split = candidates.findIndex(([candidate]) => candidate >= moment);
   if (split < 0) split = candidates.length;

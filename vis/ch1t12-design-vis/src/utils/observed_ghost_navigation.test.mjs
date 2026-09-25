@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 import { buildSubordinateGroupNodes, subordinateGroupId } from './subordinate_groups.js';
+import { navigationDataIdentity, inheritNavigationDataIdentity } from './navigation_data_identity.js';
 
 // Execute the actual canvas orchestration with small data/DOM-independent doubles.
 const canvas = readFileSync(new URL("../components/DesignTemplateCanvas.vue", import.meta.url), "utf8");
@@ -123,7 +124,7 @@ test("制度组只剩观察虚影时保留展开状态，不退回其他活节�
     currentGhostPlan: { rootGhosts: new Map([[1, "已撤"]]) }, entityMap,
     entityCategory: () => "中央机构", entityInstitutionGroup: (entity) => entity.group,
     institutionGroupId: (_, group) => group,
-    expandedInstitutionGroupIds: ["观察组"], lastExpandedInstitutionGroupId: "观察组",
+    expandedInstitutionGroupIds: ["观察组"], lastExpandedInstitutionGroupId: "观察组", stepVisibleEntityIds: null,
     collapsedHierarchyIds: new Set(), showVirtualNodes: { value: true }, institutionGroupNames: {},
     ghostTreeNode: (id, tag) => ({ id, tag }), hierarchyTreeData: (id) => ({ id }), hierarchySubtreeIds: (id) => [id],
     buildInstitutionGroupNodes: ({ rootIds, expandedGroupIds, treeForRoot }) => rootIds
@@ -155,6 +156,55 @@ test("同年右圈使用精确月份，不回到该年首个变化", () => {
 
 const emptyChanges = () => ({ appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
   childrenAdded: [], childrenRemoved: [], staffAdded: [], staffRemoved: [], staffChanged: [] });
+
+test('关系端点只展开当前真实机构，官职通过所属机构显示而不打开无关制度组', () => {
+  const entities = [
+    {id: 1, type: '机构', title: '观察机构'},
+    {id: 2, type: '官职', title: '关系官职'},
+    {id: 3, type: '机构', title: '统称'},
+    {id: 4, type: '机构', title: '治所'},
+    {id: 5, type: '机构', title: '已撤机构'},
+    {id: 6, type: '机构', title: '官职所属机构'},
+    {id: 7, type: '机构', title: '同级后继'},
+  ];
+  const revealed = [];
+  const context = loadFunctions(['revealStepChanges', 'stepRelationInstitutions'], {
+    entityMap: new Map(entities.map(entity => [entity.id, entity])),
+    currentSnapshot: {value: {entityIds: new Set([1, 2, 3, 4, 6, 7]), staffEdges: [{org: 6, official: 2}]}},
+    collectiveEntityIds: new Set([3]), seatEntityIds: new Set([4]),
+    observedEntityId: () => 1, selectedCategory: {value: '中央机构'},
+    expandedHierarchyPath: [], expandedInstitutionGroupIds: [], expandedSubordinateGroupIds: [],
+    expandedDetailId: {value: null}, collapsedHierarchyIds: new Set(),
+    hierarchyEdgesForView: () => [], resolveHierarchyContext: () => ({}), entityCategory: () => '中央机构',
+    focusHierarchyContext: entity => {
+      revealed.push(entity.id);
+      context.expandedHierarchyPath = [];
+      context.expandedInstitutionGroupIds = [`group:${entity.id}`];
+    },
+  });
+  context.revealStepChanges({...emptyChanges(), relationChanges: [2, 3, 4, 5, 7]
+    .map(target => ({source: 1, target}))});
+  assert.deepEqual(revealed, [1, 7, 6]);
+  assert.deepEqual([...context.expandedInstitutionGroupIds], ['group:1', 'group:7', 'group:6']);
+});
+
+test('变化揭示在根层也过滤无关兄弟，保留有关同级后继和观察虚影', () => {
+  const entityMap = new Map([1, 2, 3, 4].map(id => [id, {id}]));
+  const context = loadFunctions(['categoryForestData'], {
+    hierarchyRootEntities: () => [2, 3, 4].map(id => entityMap.get(id)),
+    compareInstitutionIds: (a, b) => a - b,
+    currentGhostPlan: {rootGhosts: new Map([[1, '撤']])}, entityMap,
+    entityCategory: () => '中央机构', entityInstitutionGroup: () => '同组', institutionGroupId: () => '同组',
+    expandedInstitutionGroupIds: ['同组'], collapsedHierarchyIds: new Set(),
+    stepVisibleEntityIds: new Set([1, 2]), showVirtualNodes: {value: false},
+    ghostTreeNode: (id, tag) => ({id, tag}), hierarchyTreeData: id => ({id}), hierarchySubtreeIds: id => [id],
+  });
+  const forest = context.categoryForestData('中央机构');
+  assert.deepEqual(Array.from(forest.children, node => node.id), [1, 2]);
+  assert.equal(forest.children[0].tag, '撤');
+  context.stepVisibleEntityIds = null;
+  assert.deepEqual(Array.from(context.categoryForestData('中央机构').children, node => node.id), [1, 2, 3, 4]);
+});
 
 test("左右快捷键复用观察对象圆圈目标，无目标不反向跳转，Shift保留平移", () => {
   const jumps = [], pans = [];
@@ -281,9 +331,10 @@ test("撤销虚影保留所有有效原父；原父全撤的对象仍保留根�
 });
 
 test("同一步多个后继展开全部路径，不只展开第一个", () => {
-  const entityMap = new Map([1, 2, 3, 4].map((id) => [id, { id, title: String(id) }]));
+  const entityMap = new Map([1, 2, 3, 4].map((id) => [id, { id, title: String(id), type: "机构" }]));
   const context = loadFunctions(["revealStepChanges"], {
     stepRelationInstitutions: () => [],
+    collectiveEntityIds: new Set(), seatEntityIds: new Set(),
     currentSnapshot: { value: { entityIds: new Set([2, 3, 4]) } }, entityMap,
     observedEntityId: () => 1, selectedCategory: { value: "中央机构" },
     expandedHierarchyPath: [], expandedInstitutionGroupIds: [], expandedSubordinateGroupIds: [],
@@ -314,6 +365,7 @@ test("后台查询切换数据后忽略旧回包，缓存命中清除等待状�
   let redraws = 0;
   const state = vm.createContext({
     props: { data: { entities: [] } }, toRaw: (data) => data, Worker: FakeWorker, URL,
+    navigationDataIdentity,
     nodeChangePayload: (data) => data, YEAR_MIN: 960, YEAR_MAX: 1279,
     focusNavigationWorker: null, focusNavigationData: null, focusNavigationToken: 0,
     focusNavigationCurrentKey: null, focusNavigationCache: new Map(), focusNavigationPending: new Map(),
@@ -337,4 +389,8 @@ test("后台查询切换数据后忽略旧回包，缓存命中清除等待状�
   assert.equal(state.observedMomentSummary(1, 993.4), summary);
   assert.equal(state.focusNavigationStatus.value, "前后变化核查完成");
   assert.equal(oldWorker.terminated, true);
+  state.props.data = inheritNavigationDataIdentity(state.props.data, {...state.props.data, quotation: '补充详情'});
+  assert.equal(state.observedMomentSummary(1, 993.4), summary);
+  assert.equal(workers.length, 2, '详情补齐不应重新创建 worker 或丢失结构导航缓存');
+  assert.equal(worker.terminated, undefined);
 });
