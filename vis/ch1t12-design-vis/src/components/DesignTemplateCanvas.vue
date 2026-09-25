@@ -1727,11 +1727,13 @@ function appendNodeChangeIndicator(
     });
     const label = svgElement("text", {
       x: 0,
-      y: 0.3,
+      y: 0,
       "text-anchor": "middle",
       "dominant-baseline": "central",
     });
     label.textContent = item.label;
+    // 数字与几何箭头使用同样明确的粗笔画；按含正负号的位数适配圆内宽度。
+    label.style.fontSize = `${item.label.length <= 2 ? 12 : item.label.length === 3 ? 10 : 8.5}px`;
     // 同年导航用明确尺寸的矢量箭头，避免宋体箭头字形过细、过小。
     const isArrow = item.label === "←" || item.label === "→";
     const glyph = isArrow ? svgElement("path", {
@@ -9121,9 +9123,10 @@ onUnmounted(() => {
 
 .svg-mount :deep(.node-change-indicator text) {
   fill: #351704;
-  font-family: AdobeSongStd-Light-GBpc-EUC-H, Songti SC, serif;
-  font-size: 8.8px;
-  font-weight: 700;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums lining-nums;
   letter-spacing: 0;
   pointer-events: none;
 }
