@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { diffFocusFacts, focusFacts, focusSignature, intraYearStages } from "./intra_year_stages.js";
+import { diffFocusFacts, focusFacts, focusSignature, intraYearCandidateYears, intraYearStages } from "./intra_year_stages.js";
 import { intraYearFraction, timepointMoment } from "./snapshot.js";
 
 test("年内位置：闰月排在同名月之后，只知年份的记载算在年初", () => {
@@ -112,4 +112,19 @@ test("消失的焦点或前身、后继记下消失前的上级", () => {
   const diff = diffFocusFacts(before, after);
   assert.deepEqual(diff.disappeared, [1]);
   assert.deepEqual(diff.disappearedFrom, [{ id: 1, from: [2] }]);
+});
+
+test("候选年份只取焦点相关记载里带月日的年份", () => {
+  const candidateData = {
+    timepoints: {
+      1: [
+        { id: 11, time_type: "exact", year_start: 993, year_end: 993, month: 5, day: 21 },
+        { id: 12, time_type: "exact", year_start: 1003, year_end: 1003 },
+      ],
+      2: [{ id: 21, time_type: "exact", year_start: 1010, year_end: 1010, month: 3 }],
+    },
+    hierarchyEdges: [],
+    evolutionEdges: [],
+  };
+  assert.deepEqual(intraYearCandidateYears(candidateData, 1), [993]);
 });

@@ -1646,6 +1646,13 @@ function nodeStructuralChangeSummary(node) {
     return null;
   }
   const year = selectedRange.value[0];
+  // 虚影一般不带圆圈；观察对象此时不存在而以虚影出现时，仍带圆圈，便于跳到它的前后变化。
+  if (node.data.isGhost) {
+    if (node.data.ghostOf !== observedEntityId()) return null;
+    return nodeChangeTimeline
+      ? summaryFromYearChanges(nodeChangeTimeline.get(node.data.ghostOf), year)
+      : changeSummaryForEntity(structuralChangeIndex, node.data.ghostOf, year);
+  }
   // 逐年变化表就绪后，圆圈绑定节点“自身”的变化：机构的出现/消失、改隶、下级与编制增减；
   // 虚拟分组为成员进出。与 ＋/− 步进揭示的判断一致，跳过去一定能看到变化。
   if (nodeChangeTimeline) {
@@ -1681,6 +1688,7 @@ function appendNodeChangeIndicator(
   const marker = svgElement("g", { class: "node-change-indicator" });
   // 展开编制时基础节点整体隐藏（由卡片书脊替代），圆圈须单独保持可见，才能继续点击跳转。
   marker.style.visibility = "visible";
+  marker.style.pointerEvents = "auto"; // 虚影整体不接收点击，圆圈仍要可点
   const centerX = hitBounds.x + hitBounds.width / 2;
   marker.setAttribute(
     "transform",
@@ -1733,7 +1741,8 @@ function appendNodeChangeIndicator(
       ? "future"
       : event.target?.closest?.(".node-change-indicator-item") ? "past" : null;
     const target = (kind && summary[kind]) || summary.past || summary.future;
-    if (target) jumpToNodeChange(node.data, target.year);
+    const nodeData = node.data.isGhost ? { id: node.data.ghostOf, title: node.data.title } : node.data;
+    if (target) jumpToNodeChange(nodeData, target.year);
   };
   marker.style.cursor = "pointer";
   d3.select(marker)
@@ -2412,6 +2421,7 @@ function renderDynamicHierarchy(svg) {
   } = templates;
 
   currentGhostPlan = stepGhostPlan();
+  addObservedAbsentGhost(currentGhostPlan, currentSnapshot.value);
   const data = categoryForestData(selectedCategory.value);
   if (!data) return;
   const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
@@ -3248,8 +3258,12 @@ function renderDynamicHierarchy(svg) {
       }
     }
     if (node.data.isGhost) {
-      // 虚影只作提示：不响应点击，不显示变化气泡与编制按钮。
+      // 虚影只作提示：不响应点击，不显示编制按钮；观察对象的虚影保留观察框与前后变化圆圈。
       styleGhostNode(nodeGroup, hitBounds, node.data);
+      if (node.data.ghostOf === observedEntityId()) {
+        appendObservedNodeFrame(nodeGroup, hitBounds);
+        appendNodeChangeIndicator(nodeGroup, node, hitBounds, indicatorGeometryByNode.get(node));
+      }
       continue;
     }
     appendNodeChangeIndicator(nodeGroup, node, hitBounds, indicatorGeometryByNode.get(node));
@@ -7231,6 +7245,23 @@ function applyStepReveal() {
   const info = currentStepChangeInfo();
   stepReveal.value = info && hasFocusChanges(info.changes) ? info : null;
   if (stepReveal.value) revealStepChanges(stepReveal.value.changes);
+  else revealObservedGhost();
+}
+
+// 观察机构此时不存在：展开到它虚影所在的位置（上级机构或原制度分组），保证虚影与其圆圈可见。
+function revealObservedGhost() {
+  const placement = observedGhostPlacement(currentSnapshot.value);
+  if (!placement) return;
+  const entity = entityMap.get(placement.id);
+  const parent = entityMap.get(placement.parent);
+  if (parent) {
+    focusHierarchyContext(parent, true);
+    expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parent.id])];
+    const group = subordinateGroupFor(parent.title, entity?.title);
+    if (group) expandedSubordinateGroupIds = [subordinateGroupId(parent.id, group)];
+  } else if (entity) {
+    focusHierarchyContext(entity, true);
+  }
 }
 
 // 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
@@ -7271,6 +7302,38 @@ function stepGhostPlan() {
     else if (!from.length) plan.rootGhosts.set(id, "撤");
   }
   return plan;
+}
+
+// 观察机构此时不存在：始终留一个虚影（带圆圈），放在它撤销前、或将来设立时的位置，
+// 便于继续跳到它的前后变化。
+// 观察机构此时不存在时，它的虚影放在哪里：撤销前的上级，或将来设立时的上级；都不在则作根机构。
+function observedGhostPlacement(snapshot) {
+  const anchorId = observedEntityId();
+  if (anchorId == null || !snapshot || snapshot.entityIds.has(anchorId)) return null;
+  const year = snapshot.year;
+  const changes = nodeChangeTimeline?.get(anchorId) || [];
+  const lastGone = [...changes].reverse().find((change) => change.year <= year && change.kinds.includes("disappear"));
+  const nextSet = changes.find((change) => change.year > year && change.kinds.includes("appear"));
+  const parents = lastGone ? (lastGone.parentsFrom || []) : (nextSet?.parentsTo || []);
+  return {
+    id: anchorId,
+    tag: lastGone ? "已撤" : "未设",
+    parent: parents.find((parentId) => snapshot.entityIds.has(parentId)) ?? null,
+  };
+}
+
+function addObservedAbsentGhost(plan, snapshot) {
+  const placement = observedGhostPlacement(snapshot);
+  if (!placement) return;
+  const { id: anchorId, tag, parent } = placement;
+  if (plan.rootGhosts.has(anchorId)) return;
+  for (const items of plan.childGhosts.values()) if (items.some((item) => item.id === anchorId)) return;
+  if (parent != null) {
+    if (!plan.childGhosts.has(parent)) plan.childGhosts.set(parent, []);
+    plan.childGhosts.get(parent).push({ id: anchorId, tag });
+  } else {
+    plan.rootGhosts.set(anchorId, tag);
+  }
 }
 
 function ghostTreeNode(entityId, tag) {
@@ -7362,10 +7425,11 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
     "stroke-width": 1.2,
     "stroke-dasharray": "2 2.5",
   }));
+  // 标注放在节点下方，避开上方的前后变化圆圈。
   const tag = svgElement("text", {
     class: "cls-39",
     x: bounds.x + bounds.width / 2,
-    y: bounds.y - gap - 3,
+    y: bounds.y + bounds.height + gap + 10,
     "text-anchor": "middle",
   });
   tag.style.fontSize = "9px";

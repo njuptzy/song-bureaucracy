@@ -143,6 +143,17 @@ function relevantTimepoints(data, focusId, lineage) {
   return result;
 }
 
+// 可能出现年内分段的年份（焦点相关记载里有月日的年份），升序。
+export function intraYearCandidateYears(data, focusId) {
+  if (focusId == null) return [];
+  const years = new Set();
+  for (const timepoint of relevantTimepoints(data, focusId, focusLineage(data, focusId))) {
+    const moment = timepointMoment(timepoint);
+    if (moment != null && moment !== Math.floor(moment)) years.add(Math.floor(moment));
+  }
+  return [...years].sort((a, b) => a - b);
+}
+
 // 标签取该时刻的月日原文，如“五月二十一日”“闰十月二十五日”。
 function momentLabel(timepoint) {
   return `${timepoint.month_text || ""}${timepoint.day_text || ""}` || "月日不详";
