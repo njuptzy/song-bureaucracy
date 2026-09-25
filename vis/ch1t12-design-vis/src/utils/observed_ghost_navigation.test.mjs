@@ -154,6 +154,33 @@ test("同年右圈使用精确月份，不回到该年首个变化", () => {
 const emptyChanges = () => ({ appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
   childrenAdded: [], childrenRemoved: [], staffAdded: [], staffRemoved: [], staffChanged: [] });
 
+test("左右快捷键复用观察对象圆圈目标，无目标不反向跳转，Shift保留平移", () => {
+  const jumps = [], pans = [];
+  const future = {year: 982, moment: 982.2};
+  const context = loadFunctions(['jumpObservedChange', 'onHierarchyKeydown'], {
+    intraYearAnchorId: {value: 406}, titleOf: () => '三司',
+    nodeStructuralChangeSummary: () => ({past: null, future}),
+    jumpToNodeChange: (node, target) => jumps.push({node, target}),
+    currentHierarchySvg: () => ({}), isTypingTarget: target => target === 'input',
+    panHierarchyHorizontally: (...args) => pans.push(args),
+  });
+  const press = (key, extra = {}) => context.onHierarchyKeydown({key, preventDefault() {}, ...extra});
+  press('ArrowLeft');
+  assert.equal(jumps.length, 0);
+  press('ArrowRight');
+  assert.equal(jumps[0].node.id, 406);
+  assert.equal(jumps[0].target, future);
+  press('ArrowRight', {repeat: true});
+  press('ArrowRight', {target: 'input'});
+  press('ArrowRight', {ctrlKey: true});
+  assert.equal(jumps.length, 1);
+  press('ArrowLeft', {shiftKey: true});
+  assert.deepEqual(pans, [[-1, 3]]);
+  context.intraYearAnchorId.value = null;
+  press('ArrowRight');
+  assert.equal(jumps.length, 1);
+});
+
 test("深层叶子变化只标叶子，撤销虚影挂回原上级，编制明细保留所属机构", () => {
   const changes = {...emptyChanges(),
     descendantChanges: [

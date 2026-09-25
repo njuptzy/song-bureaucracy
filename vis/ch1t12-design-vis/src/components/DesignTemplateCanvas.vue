@@ -6509,7 +6509,7 @@ function applyHierarchyJump(jump) {
     };
 }
 
-// 层级视图的年份步进与画布左右平移：时间线右上方 ◀ ▶ ＋ − 四个按钮与键盘 ← → + - 共用。
+// 底部 ◀ ▶ 控制平移；＋/− 步进。键盘 ←/→ 跳变化，Shift＋←/→ 平移。
 const HIERARCHY_KEY_PAN_STEP = 160;
 function currentHierarchySvg() {
   if (viewMode.value !== "hierarchy") return null;
@@ -6584,8 +6584,18 @@ function isTypingTarget(target) {
   if (!(target instanceof Element)) return false;
   return Boolean(target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
 }
+function jumpObservedChange(direction) {
+  const id = intraYearAnchorId.value;
+  if (id == null) return false;
+  const summary = nodeStructuralChangeSummary({ data: { id } });
+  const target = summary?.[direction < 0 ? "past" : "future"];
+  // 未计算完或此方向没有变化时不跳转，尤其不能退回另一个方向。
+  if (!target) return false;
+  jumpToNodeChange({ id, title: titleOf(id) }, target);
+  return true;
+}
 function onHierarchyKeydown(event) {
-  if (!currentHierarchySvg() || event.defaultPrevented) return;
+  if (!currentHierarchySvg() || event.defaultPrevented || event.isComposing) return;
   if (event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
   // 同时识别 key 与 code：中文输入法或非美式布局下 key 可能不是 +/-，物理键位仍可用。
   const yearStep = ["+", "="].includes(event.key) || ["Equal", "NumpadAdd"].includes(event.code)
@@ -6600,7 +6610,9 @@ function onHierarchyKeydown(event) {
   }
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     event.preventDefault();
-    panHierarchyHorizontally(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey ? 3 : 1);
+    const direction = event.key === "ArrowLeft" ? -1 : 1;
+    if (event.shiftKey) panHierarchyHorizontally(direction, 3);
+    else if (!event.repeat) jumpObservedChange(direction);
   }
 }
 
