@@ -4,6 +4,7 @@ import vm from "node:vm";
 import test from "node:test";
 import { buildSubordinateGroupNodes, subordinateGroupId } from './subordinate_groups.js';
 import { navigationDataIdentity, inheritNavigationDataIdentity } from './navigation_data_identity.js';
+import { nodeChangeIndicatorLayout, nodeChangeIndicatorItems } from './node_change_indicator.js';
 
 // Execute the actual canvas orchestration with small data/DOM-independent doubles.
 const canvas = readFileSync(new URL("../components/DesignTemplateCanvas.vue", import.meta.url), "utf8");
@@ -31,6 +32,45 @@ test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局�
   assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1 } }).future.year, 993);
   context.intraYearAnchorId.value = null;
   assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1 } }), null, "单击选中不能冒充双击观察");
+});
+
+test('后台待定时只给双击焦点及其虚影预留双圈空间，返回结果尺寸不变', () => {
+  let result = null;
+  const context = loadFunctions(['nodeStructuralChangeSummary', 'hierarchyChangeIndicatorGeometry'], {
+    timelineSelectionActive: {value: true}, selectedRange: {value: [984, 984]},
+    observedEntityId: () => 1, intraYearAnchorId: {value: 1},
+    entityNodeChangeSummary: () => result, nodeChangeIndicatorLayout, nodeChangeIndicatorItems,
+  });
+  const real = {data: {id: 1}}, ghost = {data: {isGhost: true, ghostOf: 1}};
+  const pending = context.hierarchyChangeIndicatorGeometry(real);
+  assert.equal(pending.summary.pending, true);
+  assert.deepEqual(pending.layout, context.hierarchyChangeIndicatorGeometry(ghost).layout);
+  for (const data of [{id: 2}, {isGhost: true, ghostOf: 2}, {id: 1, isVirtual: true}]) {
+    assert.equal(context.hierarchyChangeIndicatorGeometry({data}), null);
+  }
+  result = {total: 1, future: {year: 993, distance: 9}};
+  const ready = context.hierarchyChangeIndicatorGeometry(real);
+  assert.equal(ready.layout.width, pending.layout.width);
+  assert.equal(ready.layout.height, pending.layout.height);
+});
+
+test('圆圈局部补画覆盖真身与虚影，不刷新树、不修改动画中的节点透明度', () => {
+  const real = {style: {opacity: '0'}, querySelector: () => ({remove() {}})};
+  const ghost = {style: {opacity: '1'}, querySelector: () => null};
+  const unrelated = {};
+  const contexts = new WeakMap([[real, {node: {data: {id: 1}}, hitBounds: {x: 1}}],
+    [ghost, {node: {data: {ghostOf: 1}}, hitBounds: {x: 2}}]]);
+  const updated = [];
+  const context = loadFunctions(['updateObservedNodeChangeIndicators'], {
+    viewMode: {value: 'hierarchy'}, nodeChangeIndicatorContexts: contexts,
+    svgMountRef: {value: {querySelector: () => ({querySelectorAll: () => [real, ghost, unrelated]})}},
+    appendNodeChangeIndicator: (...args) => updated.push(args),
+    refreshTemplate: () => {throw new Error('禁止圆圈就绪刷新整树');},
+  });
+  context.updateObservedNodeChangeIndicators();
+  assert.deepEqual(updated.map(args => args[0]), [real, ghost]);
+  assert.equal(real.style.opacity, '0');
+  assert.equal(ghost.style.opacity, '1');
 });
 
 test("圆圈跳转保留观察对象，落在首个变化分段后才揭示和重绘", () => {
@@ -371,7 +411,8 @@ test("后台查询切换数据后忽略旧回包，缓存命中清除等待状�
     focusNavigationCurrentKey: null, focusNavigationCache: new Map(), focusNavigationPending: new Map(),
     focusNavigationStatus: { value: "" }, focusNavigationRefreshTimer: null,
     window: { clearTimeout() {} }, viewMode: { value: "hierarchy" },
-    svgMountRef: { value: null }, refreshTemplate: () => { redraws += 1; },
+    svgMountRef: { value: null }, updateObservedNodeChangeIndicators: () => { redraws += 1; },
+    refreshTemplate: () => {throw new Error('后台结果不应刷新整树');},
   });
   vm.runInContext(executable, state);
   assert.equal(state.observedMomentSummary(1, 993.4), null);

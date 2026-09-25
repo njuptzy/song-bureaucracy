@@ -1664,7 +1664,7 @@ function nodeStructuralChangeSummary(node) {
   const anchorId = intraYearAnchorId.value;
   const entityId = node.data.isGhost ? node.data.ghostOf : node.data.id;
   if (anchorId == null || node.data.isVirtual || observedEntityId() !== anchorId || entityId !== anchorId) return null;
-  return entityNodeChangeSummary(entityId, year);
+  return entityNodeChangeSummary(entityId, year) || { pending: true, total: 0 };
 }
 
 function entityNodeChangeSummary(entityId, year) {
@@ -1681,16 +1681,34 @@ function hierarchyChangeIndicatorGeometry(node) {
   // 类别根仅作导航，不显示组内变化圆圈。
   if (node.data.isVirtual && !node.parent) return null;
   const summary = nodeStructuralChangeSummary(node);
+  // 后台结果回来只补圆圈，不重排树；等待时为观察节点预留同样的双圈空间。
+  if (summary?.pending) return { summary, layout: nodeChangeIndicatorLayout([{ kind: "past" }, { kind: "future" }]) };
   if (!summary?.total) return null;
   const items = nodeChangeIndicatorItems(summary);
   return items.length ? { summary, layout: nodeChangeIndicatorLayout(items) } : null;
+}
+
+const nodeChangeIndicatorContexts = new WeakMap();
+
+function updateObservedNodeChangeIndicators() {
+  if (viewMode.value !== "hierarchy") return;
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  if (!svg) return;
+  for (const nodeGroup of svg.querySelectorAll(".dynamic-tree-node")) {
+    const context = nodeChangeIndicatorContexts.get(nodeGroup);
+    if (!context) continue;
+    nodeGroup.querySelector(".node-change-indicator")?.remove();
+    appendNodeChangeIndicator(nodeGroup, context.node, context.hitBounds);
+  }
 }
 
 function appendNodeChangeIndicator(
   nodeGroup, node, hitBounds, geometry = hierarchyChangeIndicatorGeometry(node),
 ) {
   if (!geometry || !hitBounds) return;
+  nodeChangeIndicatorContexts.set(nodeGroup, { node, hitBounds });
   const { summary, layout } = geometry;
+  if (summary.pending) return;
   const marker = svgElement("g", { class: "node-change-indicator" });
   // 展开编制时基础节点整体隐藏（由卡片书脊替代），圆圈须单独保持可见，才能继续点击跳转。
   marker.style.visibility = "visible";
@@ -6717,7 +6735,6 @@ let focusNavigationWorker = null;
 let focusNavigationData = null;
 let focusNavigationToken = 0;
 let focusNavigationCurrentKey = null;
-let focusNavigationRefreshTimer = null;
 const focusNavigationCache = new Map();
 const focusNavigationPending = new Map();
 const navigationStep = ref(null);
@@ -6758,15 +6775,8 @@ function observedMomentSummary(entityId, moment) {
       if (focusNavigationCache.size > 128) focusNavigationCache.delete(focusNavigationCache.keys().next().value);
       if (pendingKey !== focusNavigationCurrentKey) return;
       focusNavigationStatus.value = message.error ? "变化核查失败，请重新载入页面后重试" : "前后变化核查完成";
-      const redraw = () => {
-        if (worker !== focusNavigationWorker || pendingKey !== focusNavigationCurrentKey || viewMode.value !== "hierarchy") return;
-        const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-        if (svg?.querySelector(".hierarchy-transition-layer")) {
-          focusNavigationRefreshTimer = window.setTimeout(redraw, 80);
-        } else refreshTemplate();
-      };
-      window.clearTimeout(focusNavigationRefreshTimer);
-      redraw();
+      // 圆圈结果不改变结构；局部补画，不等待动画，更不能刷新整树打断展开/平移。
+      updateObservedNodeChangeIndicators();
     };
     worker.onerror = () => {
       if (worker !== focusNavigationWorker) return;
@@ -9057,7 +9067,6 @@ onUnmounted(() => {
   nodeChangeWorker?.terminate();
   focusNavigationWorker?.terminate();
   focusNavigationWorker = null;
-  window.clearTimeout(focusNavigationRefreshTimer);
   window.clearTimeout(nodeChangeRestartTimer);
   evidenceReviewController?.abort();
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");

@@ -195,11 +195,9 @@ function subdivisionKeepsParent(timepoint, entity, parentTimepointIds, timepoint
   return false;
 }
 
-function selectRelationStates(
-  edges, year, entityIds, timepointById, keyForEdge,
-  { includeInactiveEndpoints = false } = {},
-) {
-  const candidatesByKey = new Map();
+function indexRelationStates(edges, timepointById, keyForEdge) {
+  const groups = new Map();
+  let order = 0;
   for (const edge of edges) {
     const fallbackYears = (edge.periods || []).map((period) => period.start).filter(Number.isFinite);
     const states = edge.states?.length
@@ -207,7 +205,7 @@ function selectRelationStates(
       : fallbackYears.map((effectiveYear) => ({ id: edge.id, effective_year: effectiveYear }));
     for (const state of states) {
       const effectiveYear = relationEffectiveYear(state, timepointById);
-      if (effectiveYear == null || effectiveYear > year) continue;
+      if (effectiveYear == null) continue;
       const childEvent = edge.parent != null
         ? String(timepointById.get(state.object_timepoint_id)?.event || "")
         : "";
@@ -219,37 +217,55 @@ function selectRelationStates(
       const key = additiveHierarchy
         ? `${keyForEdge(edge)}:additive:${edge.parent}`
         : keyForEdge(edge);
-      const current = candidatesByKey.get(key);
-      if (!current || effectiveYear > current.effectiveYear) {
-        candidatesByKey.set(key, { effectiveYear, items: [{ edge, state }] });
-      } else if (effectiveYear === current.effectiveYear) {
-        current.items.push({ edge, state });
-      }
+      if (!groups.has(key)) groups.set(key, new Map());
+      const moments = groups.get(key);
+      if (!moments.has(effectiveYear)) moments.set(effectiveYear, { order, items: [] });
+      moments.get(effectiveYear).items.push({
+        ...edge, id: state.id,
+        effective_year: Math.floor(effectiveYear), effective_moment: effectiveYear,
+      });
+      order += 1;
     }
   }
-  const candidates = [...candidatesByKey.values()].flatMap(({ effectiveYear, items }) => items.map(({ edge, state }) => ({
-    ...edge,
-    id: state.id,
-    effective_year: Math.floor(effectiveYear),
-    effective_moment: effectiveYear,
-  })));
-  const selected = candidates.filter((edge) => (
-    includeInactiveEndpoints
+  return [...groups.values()].map(byMoment => {
+    const moments = [...byMoment.keys()].sort((a, b) => a - b);
+    let firstOrder = Infinity;
+    const buckets = moments.map(moment => {
+      const bucket = byMoment.get(moment);
+      firstOrder = Math.min(firstOrder, bucket.order);
+      // Preserve the original traversal's insertion order, including when a
+      // later-listed state becomes eligible before an earlier-listed state.
+      return { items: bucket.items, order: firstOrder };
+    });
+    return { moments, buckets };
+  });
+}
+
+function selectRelationStates(groups, year, entityIds, { includeInactiveEndpoints = false } = {}) {
+  const eligible = [];
+  for (const group of groups) {
+    const index = upperBound(group.moments, year) - 1;
+    if (index >= 0) eligible.push(group.buckets[index]);
+  }
+  eligible.sort((a, b) => a.order - b.order);
+  const deduped = new Map();
+  for (const bucket of eligible) for (const edge of bucket.items) {
+    const present = includeInactiveEndpoints
       ? true
     // 先按关系对象选出当年最新状态，再检查端点是否仍存在。新上级退出后，
     // 不能因此回退到已经被改隶取代的旧上级；只有新的复隶状态才能恢复旧关系。
       : edge.parent != null
         ? entityIds.has(edge.parent) && entityIds.has(edge.child)
-        : entityIds.has(edge.org) && entityIds.has(edge.official)
-  ));
-  const deduped = new Map();
-  for (const edge of selected) {
+        : entityIds.has(edge.org) && entityIds.has(edge.official);
+    if (!present) continue;
     const key = edge.parent != null
       ? `${edge.parent}:${edge.child}`
       : `${edge.org}:${edge.official}:${edge.staff_quota || ""}:${edge.staff_type || ""}`;
     if (!deduped.has(key) || edge.id > deduped.get(key).id) deduped.set(key, edge);
   }
-  return [...deduped.values()];
+  // Consumers may annotate a returned snapshot. Keep the indexed wrappers
+  // private so one snapshot cannot mutate another snapshot's edge fields.
+  return [...deduped.values()].map(edge => ({ ...edge }));
 }
 
 function collectiveMemberships(data, timepointById) {
@@ -419,6 +435,10 @@ function snapshotIndex(data) {
   const index = {
     hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
     memberships, transitions, relationEvents, localStates, effects,
+    hierarchyStateIndex: indexRelationStates(hierarchyEdgesForSnapshot, timepointById, edge => `hierarchy:${edge.child}`),
+    // Generic official titles may be staffed by several institutions at once.
+    staffStateIndex: indexRelationStates(data.staffEdges || [], timepointById, edge => `staff:${edge.org}:${edge.official}`),
+    historicalChildren: expandHistoricalHierarchyChildIds(new Set(hierarchyEdgesForSnapshot.map(edge => edge.child)), memberships),
   };
   snapshotIndexCache.set(data, index);
   return index;
@@ -430,6 +450,7 @@ export function buildMomentSnapshot(data, moment) {
   const {
     hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
     memberships, transitions, relationEvents, localStates, effects,
+    hierarchyStateIndex, staffStateIndex, historicalChildren,
   } = snapshotIndex(data);
   const currentTimepointByEntity = new Map();
   for (const [entityId, entity] of entityById) {
@@ -506,11 +527,9 @@ export function buildMomentSnapshot(data, moment) {
   }
   const entityIds = new Set(currentTimepointByEntity.keys());
   const latestHierarchyStates = selectRelationStates(
-    hierarchyEdgesForSnapshot,
+    hierarchyStateIndex,
     year,
     entityIds,
-    timepointById,
-    (edge) => `hierarchy:${edge.child}`,
     { includeInactiveEndpoints: true },
   );
   const releasedChildIds = splitOutChildIds({
@@ -523,10 +542,7 @@ export function buildMomentSnapshot(data, moment) {
         && effects.get(timepoint) === "activate")
       .map(effectiveYear)),
   });
-  const historicalChildIds = expandHistoricalHierarchyChildIds(
-    new Set(hierarchyEdgesForSnapshot.map((edge) => edge.child)),
-    memberships,
-  );
+  const historicalChildIds = new Set(historicalChildren);
   for (const childId of releasedChildIds) historicalChildIds.delete(childId);
   const detachedEntityIds = detachedHierarchyEntityIds(
     latestHierarchyStates
@@ -544,14 +560,12 @@ export function buildMomentSnapshot(data, moment) {
   // identical endpoints, so all of them either survive or disappear together.
   const hierarchyEdges = latestHierarchyStates.filter(edge => entityIds.has(edge.parent) && entityIds.has(edge.child));
   const staffEdges = selectRelationStates(
-    data.staffEdges || [],
+    staffStateIndex,
     year,
     entityIds,
-    timepointById,
     // “令史”“驱使官”等通用吏职可以在同一年分别隶属多个机构；
     // 只按官职实体取最新状态会把其他机构的同期编制错误覆盖掉。
     // 同一机构内该官职的员额变化仍按时间取最新状态。
-    (edge) => `staff:${edge.org}:${edge.official}`
   );
   return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges,
     relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };

@@ -46,3 +46,39 @@ test('重复查询不会重新读取实体事件并分类', () => {
   for (const moment of [980.1, 981, 982, 980.5]) buildMomentSnapshot(data, moment);
   assert.equal(reads, afterColdQuery);
 });
+
+test('关系有效时刻只索引一次，跨年查询不重新遍历原始关系状态', () => {
+  const data = fixture();
+  let reads = 0;
+  Object.defineProperty(data.hierarchyEdges[0].states[0], 'effective_year', {
+    get() { reads += 1; return 995; }, enumerable: true,
+  });
+  buildMomentSnapshot(data, 980);
+  const initialReads = reads;
+  assert.ok(initialReads > 0);
+  for (const moment of [995, 981, 1006, 996, 980]) buildMomentSnapshot(data, moment);
+  assert.equal(reads, initialReads);
+});
+
+test('关系索引保留乱序状态的首次可见顺序及同刻去重，逆向查询不污染结果', () => {
+  const data = {
+    entities: [1, 2, 3, 4].map(id => ({ id, title: `机构${id}`, type: '机构' })),
+    timepoints: Object.fromEntries([1, 2, 3, 4].map(id => [id, [{
+      id, year_start: 960, year_end: 960, time_type: 'exact', event: '始置',
+    }]])),
+    hierarchyEdges: [
+      { id: 1, parent: 1, child: 2, states: [{ id: 11, effective_year: 990 }] },
+      { id: 2, parent: 1, child: 3, periods: [{ start: 970, end: 971 }] },
+      { id: 3, parent: 4, child: 2, states: [{ id: 30, effective_year: 975 }, { id: 31, effective_year: 995 }, { id: 32, effective_year: 995 }] },
+    ],
+    staffEdges: [], evolutionEdges: [], collectiveInstanceEdges: [],
+  };
+  const edgesAt = moment => buildMomentSnapshot(data, moment).hierarchyEdges.map(edge => [edge.id, edge.parent, edge.child]);
+  assert.deepEqual(edgesAt(980), [[2, 1, 3], [30, 4, 2]]);
+  assert.deepEqual(edgesAt(990), [[11, 1, 2], [2, 1, 3]]);
+  assert.deepEqual(edgesAt(995), [[32, 4, 2], [2, 1, 3]]);
+  const snapshot = buildMomentSnapshot(data, 995);
+  snapshot.hierarchyEdges[0].parent = 999;
+  assert.deepEqual(edgesAt(995), [[32, 4, 2], [2, 1, 3]]);
+  assert.deepEqual(edgesAt(980), [[2, 1, 3], [30, 4, 2]]);
+});

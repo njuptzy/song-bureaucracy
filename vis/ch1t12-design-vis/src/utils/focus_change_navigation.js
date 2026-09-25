@@ -1,13 +1,24 @@
 import { buildMomentSnapshot, timepointMoment, YEAR_END_FRACTION } from "./snapshot.js";
 import { diffFocusFacts, focusFacts, focusLineage } from "./intra_year_stages.js";
 
-// Global candidates are intentional: an ancestor's disappearance can change a
-// focus snapshot even when that ancestor is outside its immediate neighborhood.
+// Keep the global sequence as a correctness oracle. Production queries use a
+// conservative all-history dependency subsequence, including absent ancestors.
 const candidateCache = new WeakMap();
 const focusCache = new WeakMap();
 const dependencyCache = new WeakMap();
 const MAX_FOCUSES = 4;
 const MAX_RANGES = 4;
+
+function lowerBound(candidates, moment) {
+  let low = 0;
+  let high = candidates.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (candidates[middle][0] < moment) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
 
 function retainRecent(cache, key, value, limit) {
   cache.delete(key);
@@ -131,7 +142,7 @@ function contextFor(data, focusId, buildSnapshot) {
   if (!builders.has(buildSnapshot)) builders.set(buildSnapshot, new Map());
   const focuses = builders.get(buildSnapshot);
   const context = focuses.get(focusId) || {
-    facts: new Map(), ranges: new Map(), lineage: focusLineage(data, focusId),
+    facts: new Map(), ranges: new Map(), candidates: new Map(), lineage: focusLineage(data, focusId),
   };
   return retainRecent(focuses, focusId, context, MAX_FOCUSES);
 }
@@ -163,13 +174,22 @@ export function* focusChangeSteps(data, focusId, moment, {
 } = {}) {
   const result = { past: null, current: null, future: null, total: 0 };
   if (!data || focusId == null || !Number.isFinite(moment)) return result;
-  const candidates = candidatesFor(data, yearMin, yearMax);
+  const globalCandidates = candidatesFor(data, yearMin, yearMax);
   const context = contextFor(data, focusId, buildSnapshot);
   // Arbitrary injected builders may depend on data outside the production graph
   // contract. Keep exhaustive candidates for those and for the validation oracle.
   const relevant = candidateMode === "global" || buildSnapshot !== buildMomentSnapshot
     ? null : dependencyMoments(data, focusId, context.lineage);
-  const rangeKey = `${yearMin}:${yearMax}`;
+  const rangeKey = `${yearMin}:${yearMax}:${relevant ? "dependency" : "global"}`;
+  // Neighboring dependency candidates have identical focus facts between them.
+  // Comparing consecutive relevant states reuses the previous evaluation rather
+  // than building an extra global snapshot immediately before every candidate.
+  // Evolution/collective events remain in this sequence even outside the scope,
+  // so entering a scope never bundles earlier relation events into a new change.
+  const candidates = relevant
+    ? retainRecent(context.candidates, rangeKey, context.candidates.get(rangeKey)
+      || globalCandidates.filter(([target], index) => index === 0 || relevant.has(target)), MAX_RANGES)
+    : globalCandidates;
   // Keep the compact verdict (including no change) after its expensive snapshot
   // facts are evicted. Revisiting a blank century must not rebuild every year.
   const verdicts = retainRecent(context.ranges, rangeKey,
@@ -196,17 +216,14 @@ export function* focusChangeSteps(data, focusId, moment, {
     verdicts.set(index, verdict);
     return verdict ? { ...verdict, distance: Math.abs(Math.floor(target) - Math.floor(moment)) } : null;
   };
-  let split = candidates.findIndex(([candidate]) => candidate >= moment);
-  if (split < 0) split = candidates.length;
+  const split = lowerBound(candidates, moment);
   for (let i = split - 1; i >= 0; i -= 1) {
-    if (relevant && i !== 0 && !relevant.has(candidates[i][0])) continue;
     result.past = inspect(i);
     yield;
     if (result.past) break;
   }
   for (let i = split; i < candidates.length; i += 1) {
     if (candidates[i][0] <= moment) continue;
-    if (relevant && i !== 0 && !relevant.has(candidates[i][0])) continue;
     result.future = inspect(i);
     yield;
     if (result.future) break;

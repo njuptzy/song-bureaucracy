@@ -214,3 +214,33 @@ test("dependency candidates include expiry of temporary year-only evidence", () 
   assert.equal(result.future.moment, 994);
   assert.deepEqual(result.future.changes.disappeared, [1]);
 });
+
+test("relevant predecessor reuse does not report old relations when a subtree enters scope", () => {
+  const data = {
+    entities: [1, 2, 3, 90].map(id => ({ id, type: "机构", title: String(id) })),
+    timepoints: Object.fromEntries([1, 2, 3, 90].map(id => [id, [{
+      id, time_type: "exact", year_start: 960, event: "置", lifecycle_effect: "activate",
+    }]])),
+    hierarchyEdges: [{ parent: 1, child: 2, states: [{ effective_year: 990 }] }],
+    staffEdges: [],
+    collectiveInstanceEdges: [{ id: 100, collective: 3, instance: 2, states: [{ effective_year: 970 }] }],
+  };
+  // The unrelated records between the relation and the reparenting must not
+  // force extra predecessor snapshots, nor turn the old relation into a new one.
+  data.timepoints[90].push(...Array.from({ length: 15 }, (_, i) => ({
+    id: 200 + i, time_type: "exact", year_start: 971 + i, event: "记载", lifecycle_effect: "preserve",
+  })));
+  const options = { yearMin: 960, yearMax: 995 };
+  for (const moment of [959, 970, 989, 990, 996]) {
+    const optimized = focusChangeSummary(structuredClone(data), 1, moment, options);
+    const oracle = focusChangeSummary(structuredClone(data), 1, moment, { ...options, candidateMode: "global" });
+    assert.deepEqual(optimized, oracle, `moment ${moment}`);
+  }
+  const next = focusChangeSummary(data, 1, 989, options).future;
+  assert.equal(next.moment, 990);
+  assert.deepEqual(next.changes.relationChanges, []);
+  assert.deepEqual(next.changes.childrenAdded, [2]);
+  // Both modes on the same data must have separately keyed verdict caches.
+  assert.deepEqual(focusChangeSummary(data, 1, 989, options),
+    focusChangeSummary(data, 1, 989, { ...options, candidateMode: "global" }));
+});
