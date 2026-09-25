@@ -20,7 +20,7 @@ import {
   hierarchyEdgesWithoutCollectives,
   timepointMoment,
 } from "../utils/snapshot";
-import { intraYearStages } from "../utils/intra_year_stages";
+import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
@@ -3109,6 +3109,7 @@ function renderDynamicHierarchy(svg) {
   }
 
   let expandedDetailNode = null;
+  const stepMarks = stepRevealMarks();
   for (const node of hierarchyNodes) {
     if (node.data.isLayoutRoot) continue;
     const layout = nodeLayout.get(node);
@@ -3183,6 +3184,7 @@ function renderDynamicHierarchy(svg) {
       nodeGroup.insertBefore(hitArea, nodeGroup.firstChild);
     }
     if (hitBounds && node.data.id === observedNodeId()) appendObservedNodeFrame(nodeGroup, hitBounds);
+    else if (hitBounds && stepMarks.has(node.data.id)) appendStepChangeFrame(nodeGroup, hitBounds, stepMarks.get(node.data.id));
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (!node.data.isVirtual && expandedDetailId.value === node.data.id) {
       // 详情 SVG 自带同一根书脊，隐藏基础节点以免两层描边和文字叠在一起。
@@ -3366,6 +3368,7 @@ function renderDynamicHierarchy(svg) {
         }
         flushPendingNodeClick();
         const run = () => {
+          settleStepReveal();
           if (node.data.isVirtual) {
             toggleVirtualNode(event);
             return;
@@ -6456,10 +6459,8 @@ function stepHierarchyStage(step) {
     const nextStages = intraYearStagesFor(year + 1);
     intraYearMoment.value = nextStages.length ? nextStages[0].moment : null;
     commitTimelineRange([year + 1, year + 1]);
-    if (nextStages.length) {
-      revealIntraYearChanges(nextStages[0]);
-      refreshTemplate();
-    }
+    applyStepReveal();
+    refreshTemplate();
     return true;
   }
   return false;
@@ -6471,6 +6472,8 @@ function stepHierarchyYear(step) {
   const [start, end] = timelineSelectionActive.value ? selectedRange.value : [year, year];
   if ((step < 0 && start <= YEAR_MIN) || (step > 0 && end >= YEAR_MAX)) return false;
   commitTimelineRange([start + step, end + step]);
+  applyStepReveal();
+  refreshTemplate();
   return true;
 }
 // direction：-1 查看左侧内容，1 查看右侧内容（与横向滚轮方向一致）。
@@ -6895,6 +6898,7 @@ function flushPendingNodeClick() {
 
 // 双击节点：设为观察对象。机构记为观察机构；虚拟分组改为观察该组成员变化。
 function setObservedNode(nodeData) {
+  settleStepReveal();
   if (nodeData.isVirtual) {
     focusNodeChangeGroup(nodeData);
   } else {
@@ -7031,58 +7035,176 @@ function stageContaining(stages, moment) {
 function selectIntraYearStage(moment, isLast) {
   // 最后一段与年末截面相同，统一记为年末，避免同一画面两种状态。
   intraYearMoment.value = isLast ? null : moment;
-  revealIntraYearChanges(stageContaining(currentIntraYearStages(), moment));
+  applyStepReveal();
   refreshTemplate();
 }
 
-// 当前年内分段里，选中机构新增或员额变化的编制：official → { short, text }。
+// ── 步进揭示：每走一步（切年内分段、＋/− 跨年），只把这一步真正变化的部分临时展开并标出。
+// 自动展开前先记下用户自己的展开状态；下一步先恢复它再揭示新变化，没变化就回到原状；
+// 用户手动展开/收起后，以当时的状态为新的基础。
+let stepRevealBase = null;
+const stepReveal = ref(null); // { changes, prefix }
+
+function hasFocusChanges(changes) {
+  return Boolean(changes) && Object.values(changes).some((list) => list.length);
+}
+
+function observedFactsAt(snapshot, entityId) {
+  return focusFacts(snapshot, entityId, focusLineage(toRaw(props.data), entityId));
+}
+
+// 观察机构本身在这一步出现（或消失）时，它的全部下级与编制随之出现（或消失），
+// 属于“设立/撤销”这一件事的附带结果，不再逐个算作新增（减少），只保留真正改隶的机构。
+function essentialStepChanges(changes) {
+  const anchorId = observedEntityId();
+  if (!changes || anchorId == null) return changes;
+  if (changes.appeared.includes(anchorId)) {
+    return { ...changes, childrenAdded: [], staffAdded: [], staffChanged: [] };
+  }
+  if (changes.disappeared.includes(anchorId)) {
+    return { ...changes, childrenRemoved: [], staffRemoved: [], staffChanged: [] };
+  }
+  return changes;
+}
+
+// 当前所在年内分段相对上一段（首段相对上年末）的变化；该年无分段时为空。
+function currentStageChangeInfo() {
+  const stage = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity);
+  return stage?.changes
+    ? { changes: essentialStepChanges(stage.changes), prefix: stage.isYearStart ? "较上年末" : "较上一段" }
+    : null;
+}
+
+// 当前画面相对“时间上的前一状态”的变化：有年内分段用分段结果，否则比上一年年末。
+function currentStepChangeInfo() {
+  const entityId = observedEntityId();
+  const year = singleSelectedYear();
+  if (entityId == null || year == null || viewMode.value !== "hierarchy") return null;
+  const stageInfo = currentStageChangeInfo();
+  if (stageInfo) return stageInfo;
+  if (year <= YEAR_MIN) return null;
+  return {
+    changes: essentialStepChanges(
+      diffFocusFacts(observedFactsAt(yearSnapshot(year - 1), entityId), observedFactsAt(yearSnapshot(year), entityId)),
+    ),
+    prefix: "较上一年",
+  };
+}
+
+function restoreExpansionKeepingPan(saved) {
+  const pan = { x: hierarchyPanX, y: hierarchyPanY };
+  applyHierarchyExpansion(saved);
+  hierarchyPanX = pan.x;
+  hierarchyPanY = pan.y;
+}
+
+function applyStepReveal() {
+  if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
+  else stepRevealBase = captureHierarchyExpansion();
+  const info = currentStepChangeInfo();
+  stepReveal.value = info && hasFocusChanges(info.changes) ? info : null;
+  if (stepReveal.value) revealStepChanges(stepReveal.value.changes);
+}
+
+// 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
+function settleStepReveal() {
+  stepRevealBase = null;
+  stepReveal.value = null;
+}
+
+// 本步新出现、新增为下级或改隶的机构：层级图上以朱红虚线框标出。
+function stepRevealMarks() {
+  const marks = new Map();
+  const changes = stepReveal.value?.changes;
+  if (!changes) return marks;
+  for (const id of changes.appeared) marks.set(id, "新出现");
+  for (const id of changes.childrenAdded) marks.set(id, "新增下级");
+  for (const item of changes.reparented) marks.set(item.id, item.to.length ? "改隶" : "独立");
+  return marks;
+}
+
+// 只展开变化所在的位置：观察机构在则展开到它；新增下级只展开其所在分组；
+// 编制变化打开编制书脊；观察机构此时不在，则展开到改隶或新出现的前身/后继。
+function revealStepChanges(changes) {
+  const snapshot = currentSnapshot.value;
+  if (!snapshot) return;
+  const anchor = entityMap.get(observedEntityId());
+  const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
+  const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
+  // 需要露出的下级：新增的下级，以及改隶到观察机构名下的机构。
+  const addedChildren = [
+    ...changes.childrenAdded,
+    ...changes.reparented.filter((item) => item.to.includes(anchor?.id)).map((item) => item.id),
+  ]
+    .map((id) => entityMap.get(id))
+    .filter((entity) => entity && snapshot.entityIds.has(entity.id));
+  if (anchorPresent) {
+    focusHierarchyContext(anchor, true);
+    if (addedChildren.length) {
+      expandedHierarchyPath = [...new Set([...expandedHierarchyPath, anchor.id])];
+      const groups = addedChildren
+        .map((child) => subordinateGroupFor(anchor.title, child.title))
+        .filter(Boolean)
+        .map((group) => subordinateGroupId(anchor.id, group));
+      expandedSubordinateGroupIds = [...new Set(groups)];
+    }
+    if (staffChanged) {
+      expandedDetailId.value = anchor.id;
+      inlineDetailField.value = "duty";
+      inlineCompositionScrollOffset = 0;
+      inlineDetailOfficialId.value = null;
+    } else if (expandedDetailId.value === anchor.id) {
+      expandedDetailId.value = null;
+    }
+    return;
+  }
+  // 改隶的机构层级更深，展开到它会连同新上级与所在分组一起展开。
+  const target = [...changes.reparented.map((item) => item.id), ...changes.appeared]
+    .map((id) => entityMap.get(id))
+    .find((entity) => entity && snapshot.entityIds.has(entity.id));
+  if (target) focusHierarchyContext(target, true);
+  if (expandedDetailId.value === anchor?.id) expandedDetailId.value = null;
+}
+
+// 本步变化的机构：朱红虚线框（观察对象为实线框）。
+function appendStepChangeFrame(nodeGroup, bounds, label) {
+  const gap = 4;
+  const frame = svgElement("rect", {
+    class: "step-change-frame",
+    x: bounds.x - gap,
+    y: bounds.y - gap,
+    width: bounds.width + gap * 2,
+    height: bounds.height + gap * 2,
+    rx: 3,
+    fill: "none",
+    stroke: "#a23a26",
+    "stroke-width": 1.6,
+    "stroke-dasharray": "4 2.5",
+    "pointer-events": "none",
+  });
+  const title = svgElement("title");
+  title.textContent = `本步变化：${label}`;
+  frame.appendChild(title);
+  nodeGroup.appendChild(frame);
+}
+
+// 当前一步里，观察机构新增或员额变化的编制：official → { short, text }。
 function intraYearStaffMarks(orgId) {
   const marks = new Map();
-  if (orgId !== (intraYearAnchorId.value ?? selectedId.value)) return marks;
-  const stages = currentIntraYearStages();
-  const stage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
-  if (!stage?.changes) return marks;
-  const when = stage.isYearStart ? "较上年末" : `${stage.label}`;
-  for (const item of stage.changes.staffAdded) {
+  if (orgId !== observedEntityId()) return marks;
+  const info = stepReveal.value || currentStageChangeInfo();
+  if (!info?.changes) return marks;
+  const when = info.prefix;
+  for (const item of info.changes.staffAdded) {
     marks.set(item.official, { short: "新", text: `${when}新增编制` });
   }
-  for (const item of stage.changes.staffChanged) {
+  for (const item of info.changes.staffChanged) {
     marks.set(item.official, {
       short: "改",
       text: `${when}员额由${item.from || "未载"}改为${item.to || "未载"}${item.to ? "人" : ""}`,
     });
   }
   return marks;
-}
-
-// 切到某段后把变化的部分直接展开：编制有变就打开选中机构的编制书脊，
-// 下级有变就展开选中机构，选中机构此时不在则展开到新出现或改隶的前身/后继。
-function revealIntraYearChanges(stage) {
-  const changes = stage?.changes;
-  const snapshot = currentSnapshot.value;
-  if (!changes || !snapshot) return;
-  const anchor = entityMap.get(intraYearAnchorId.value ?? selectedId.value);
-  const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
-  const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
-  const childrenChanged = changes.childrenAdded.length || changes.childrenRemoved.length;
-  // 改隶的机构层级更深，展开到它会连同新上级一起展开（如三部改隶三司时展开三司及“三部”分组）。
-  const lineageTarget = [...changes.reparented.map((item) => item.id), ...changes.appeared]
-    .map((id) => entityMap.get(id))
-    .find((entity) => entity && entity.id !== anchor?.id && snapshot.entityIds.has(entity.id));
-  const target = anchorPresent ? anchor : lineageTarget;
-  if (!target) return;
-  if (!anchorPresent || staffChanged || childrenChanged || changes.appeared.includes(anchor.id)
-    || changes.reparented.some((item) => item.id === anchor.id)) {
-    focusHierarchyContext(target, true, { expandSelf: target === anchor && Boolean(childrenChanged) });
-  }
-  if (target === anchor && staffChanged) {
-    expandedDetailId.value = anchor.id;
-    inlineDetailField.value = "duty";
-    inlineCompositionScrollOffset = 0;
-    inlineDetailOfficialId.value = null;
-  } else if (!anchorPresent && expandedDetailId.value === anchor?.id) {
-    expandedDetailId.value = null;
-  }
 }
 
 // 当前段相对上一段（首段相对上年末）的变化，写在分段按钮右侧，
@@ -7119,13 +7241,18 @@ function renderIntraYearStages(svg) {
   if (!svg) return;
   svg.querySelector(".intra-year-stages")?.remove();
   const stages = currentIntraYearStages();
-  if (!stages.length) return;
+  // 没有年内分段的年份，若按 ＋/− 走到这里且观察机构有变化，也只显示“较上一年”说明。
+  const changeInfo = stepReveal.value || currentStageChangeInfo();
+  if (!stages.length && !changeInfo) return;
   const activeStage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
   const active = activeStage?.moment;
   const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
   svg.appendChild(layer);
-  const hint = appendNodeChangeText(layer, { x: 0, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
-  let x = textRight(hint, 22) + 8;
+  let x = 0;
+  if (stages.length) {
+    const hint = appendNodeChangeText(layer, { x: 0, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
+    x = textRight(hint, 22) + 8;
+  }
   const chips = [];
   stages.forEach((stage, index) => {
     const isActive = stage.moment === active;
@@ -7176,11 +7303,11 @@ function renderIntraYearStages(svg) {
   // 按钮与右侧变化说明整体居中于标题（x = 960）下方；左不越过标题区，
   // 右不越过控件区，放不下时截断说明（悬停可看全文）。
   const chipsWidth = x - 6;
-  const changeText = intraYearChangeText(activeStage?.changes);
+  const changeText = intraYearChangeText(changeInfo?.changes);
   let note = null;
   let full = "";
   if (changeText) {
-    full = `${activeStage.isYearStart ? "较上年末" : "较上一段"}　${changeText}`;
+    full = `${changeInfo.prefix}　${changeText}`;
     note = appendNodeChangeText(layer, {
       x: x + 6,
       y: INTRA_YEAR_STAGE_Y + 0.5,
