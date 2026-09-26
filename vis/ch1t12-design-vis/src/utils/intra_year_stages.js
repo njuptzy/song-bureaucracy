@@ -48,6 +48,17 @@ export function focusLineage(data, focusId) {
 
 // 焦点的可比较事实：自身与前身后继的存续/归属、完整下属树及各级编制。
 export function focusFacts(snapshot, focusId, lineageIds = []) {
+  // 全历史 lineage 只用于搜索候选；画面及差异必须使用当前截面已经
+  // 生效的关系，不能因未来承接关系提前展示其对象和下属编制。
+  if (Array.isArray(snapshot.relationEvents)) {
+    const activeLineage = new Set();
+    for (const event of snapshot.relationEvents) {
+      if (event.relationType !== '前后演变') continue;
+      if (event.source === focusId) activeLineage.add(event.target);
+      if (event.target === focusId) activeLineage.add(event.source);
+    }
+    lineageIds = [...lineageIds].filter(id => activeLineage.has(id));
+  }
   const hierarchyParents = new Map();
   const childrenByParent = new Map();
   for (const edge of snapshot.hierarchyEdges) {
@@ -137,8 +148,12 @@ export function diffFocusFacts(previous, next) {
     descendantChanges: [], descendantStaffChanges: [],
     relationChanges: [],
   };
-  for (const [id, parents] of next.presence) {
-    const before = previous.presence.get(id) ?? null;
+  const presenceIds = new Set([...previous.presence.keys(), ...next.presence.keys()]);
+  for (const id of presenceIds) {
+    const parents = next.presence.has(id) ? next.presence.get(id)
+      : next.entityIds?.has(id) ? next.hierarchyParents?.get(id) || [] : null;
+    const before = previous.presence.has(id) ? previous.presence.get(id)
+      : previous.entityIds?.has(id) ? previous.hierarchyParents?.get(id) || [] : null;
     if (before == null && parents != null) result.appeared.push(id);
     else if (before != null && parents == null) {
       // 记下消失前的上级，供视图在原位置留下虚影。
@@ -164,6 +179,18 @@ export function diffFocusFacts(previous, next) {
   }
   const beforeDescendants = previous.descendantParents || new Map();
   const afterDescendants = next.descendantParents || new Map();
+  const changedLineage = new Set([...presenceIds].filter(id => previous.presence.has(id) !== next.presence.has(id)));
+  const entersThroughLineage = (id) => {
+    const pending = [id], seen = new Set();
+    while (pending.length) {
+      const current = pending.pop();
+      if (changedLineage.has(current)) return true;
+      if (seen.has(current)) continue;
+      seen.add(current);
+      pending.push(...(previous.hierarchyParents?.get(current) || []), ...(next.hierarchyParents?.get(current) || []));
+    }
+    return false;
+  };
   const directlyReported = new Set([
     ...result.childrenAdded, ...result.childrenRemoved, ...result.appeared,
     ...result.disappeared, ...result.reparented.map((change) => change.id),
@@ -173,6 +200,9 @@ export function diffFocusFacts(previous, next) {
     const before = beforeDescendants.get(id);
     const after = afterDescendants.get(id);
     if (before && after && String(before) === String(after)) continue;
+    // 仅关联范围改变，不代表后继原有的下属机构也在此刻新增/改隶。
+    if (changedLineage.size && entersThroughLineage(id) && previous.entityIds?.has(id) && next.entityIds?.has(id)
+      && String(previous.hierarchyParents?.get(id) || []) === String(next.hierarchyParents?.get(id) || [])) continue;
     result.descendantChanges.push({
       id,
       from: previous.hierarchyParents?.get(id) || before || [],

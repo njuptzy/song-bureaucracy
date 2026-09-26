@@ -4,6 +4,24 @@ import test from "node:test";
 import { diffFocusFacts, focusFacts, focusSignature, intraYearCandidateYears, intraYearStages, supplementIntraYearSummary } from "./intra_year_stages.js";
 import { intraYearFraction, timepointMoment } from "./snapshot.js";
 
+test('未来承接对象及其编制不进入当前范围，关系发生时再纳入且不误报新设', () => {
+  const before = { entityIds: new Set([1, 2, 3, 4]),
+    hierarchyEdges: [{parent: 2, child: 3}], staffEdges: [{org: 3, official: 4}], relationEvents: [] };
+  const after = {...before, relationEvents: [{key: 'e1', source: 1, target: 2, relationType: '前后演变', effectiveMoment: 1082.4}]};
+  const a = focusFacts(before, 1, new Set([2]));
+  const b = focusFacts(after, 1, new Set([2]));
+  assert.deepEqual([...a.scopeIds], [1]);
+  assert.equal(a.descendantStaff.size, 0);
+  assert.equal(b.scopeIds.has(2), true);
+  assert.equal(b.scopeIds.has(4), true);
+  const changes = diffFocusFacts(a, b);
+  assert.deepEqual(changes.appeared, []);
+  assert.deepEqual(changes.descendantChanges, []);
+  assert.deepEqual(changes.descendantStaffChanges, []);
+  assert.equal(changes.relationChanges[0].key, 'e1');
+  assert.deepEqual([...focusFacts(before, 1, [2]).scopeIds], [1], '回到关系生效前重新移除未来范围');
+});
+
 test("年内位置：闰月排在同名月之后，只知年份的记载算在年初", () => {
   assert.ok(intraYearFraction(10, false, 16) < intraYearFraction(10, true, 25));
   assert.ok(intraYearFraction(5, false, 21) < intraYearFraction(10, false, null));
