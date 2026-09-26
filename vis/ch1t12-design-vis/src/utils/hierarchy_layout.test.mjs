@@ -1,5 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hierarchy, tree } from "d3";
+
+test('非对称编制卡跨子树轮廓避让不受D3参数顺序影响', () => {
+  for (const width of [70, 240, 520]) {
+    const root = hierarchy({id: 0, children: [
+      {id: 1, children: [{id: 2}, {id: 3, right: width}]},
+      {id: 4, children: [{id: 5, right: 130}, {id: 6}]},
+    ]});
+    const left = () => 17;
+    const right = node => node.data.right || 17;
+    const separation = hierarchyCardSeparation(root, left, right);
+    const nodes = new Map(root.descendants().map(node => [node.data.id, node]));
+    assert.equal(separation(nodes.get(3), nodes.get(5)), separation(nodes.get(5), nodes.get(3)));
+    tree().nodeSize([52, 150]).separation(separation)(root);
+    const leaves = root.leaves();
+    for (let i = 1; i < leaves.length; i++) {
+      const a = leaves[i - 1], b = leaves[i];
+      assert.ok(b.x - left(b) - (a.x + right(a)) >= hierarchyNodeGap(a, b) - 1e-8,
+        `width=${width}, ${a.data.id}→${b.data.id} 卡片必须完整避让`);
+    }
+  }
+});
 
 import {
   anchorBranchToGroup,
@@ -7,6 +29,7 @@ import {
   fitRangeShift,
   focusPanToCenter,
   hierarchyNodeGap,
+  hierarchyCardSeparation,
   hierarchyPanBounds,
   hierarchyPackingBranches,
   horizontalRangesFit,
