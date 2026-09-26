@@ -35,6 +35,7 @@ test('单击展开保持变化标记，关闭某个自动编制卡不影响其�
   assert.equal(context.stepRevealBase, null);
 });
 function loadFunctions(names, state) {
+  state.ghostDetailSelection ??= {value: null};
   const context = vm.createContext(state);
   for (const name of names) {
     const source = canvas.match(new RegExp(`function ${name}\\([^]*?\\n}`))?.[0];
@@ -43,6 +44,24 @@ function loadFunctions(names, state) {
   }
   return context;
 }
+
+test('点击当前撤销虚影保留该实体详情，换时刻后不沿用旧历史选择', () => {
+  const ghost = {id: 7, title: '三司盐铁勾院'};
+  const fallback = {id: 1, title: '中书门下'};
+  const context = loadFunctions(['selectedEntity'], {
+    isEvolutionCanvasMode: () => false,
+    entityMap: new Map([[7, ghost], [1, fallback]]), selectedId: {value: 7},
+    ghostDetailSelection: {value: {id: 7, moment: 972}},
+    currentSnapshot: {value: {moment: 972, entityIds: new Set([1])}},
+    changeTrackEntityId: {value: null}, selectedCategory: {value: '中央机构'},
+    categoryFocus: () => fallback,
+    resolveVisibleSelection: (selected, ids, other) => ids.has(selected.id) ? selected : other,
+  });
+  assert.equal(context.selectedEntity(), ghost);
+  assert.equal(context.selectedId.value, 7);
+  context.currentSnapshot.value = {moment: 973, entityIds: new Set([1])};
+  assert.equal(context.selectedEntity(), fallback);
+});
 
 test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局占位", () => {
   const context = loadFunctions(["nodeStructuralChangeSummary"], {

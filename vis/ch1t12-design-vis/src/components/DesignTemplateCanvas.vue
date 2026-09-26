@@ -701,6 +701,7 @@ watch(() => props.data, (data) => {
   }
   navigationStep.value = null;
   stepReveal.value = null;
+  ghostDetailSelection.value = null;
   stepVisibleEntityIds = null;
   scheduleNodeChangeRestart(data);
   const affectedEntityIds = new Set(data?.revisionPreview?.affectedEntityIds || []);
@@ -1458,6 +1459,8 @@ function selectedEntity() {
     return evolutionSelection || null;
   }
   const selected = entityMap.get(selectedId.value);
+  if (selected && ghostDetailSelection.value?.id === selected.id
+    && ghostDetailSelection.value.moment === currentSnapshot.value?.moment) return selected;
   const activeEntityIds = currentSnapshot.value?.entityIds || null;
   const keepsTransitionContext = selected?.id === changeTrackEntityId.value;
   if (keepsTransitionContext) return selected;
@@ -3365,7 +3368,10 @@ function renderDynamicHierarchy(svg) {
       const inspectGhost = (event) => {
         event.preventDefault();
         event.stopPropagation();
+        ghostDetailSelection.value = { id: node.data.ghostOf, moment: currentSnapshot.value?.moment };
         selectedId.value = node.data.ghostOf;
+        changeTrackGroup.value = null;
+        hierarchyReturnNotice.value = null;
         detailPanelScrollOffset = 0;
         refreshTemplate();
       };
@@ -7389,6 +7395,7 @@ let stepRevealBase = null;
 let stepVisibleEntityIds = null;
 let currentGhostPlan = null;
 const stepReveal = ref(null); // { changes, prefix }
+const ghostDetailSelection = ref(null); // 明确点击的历史对象，不回退到当前存续机构。
 const stepDetailsOpen = ref(false);
 const stepDetailLines = computed(() => intraYearChangeLines((stepReveal.value || currentStageChangeInfo())?.changes));
 
@@ -7458,6 +7465,7 @@ function prepareStepReveal() {
 }
 
 function applyStepReveal(info = currentStepChangeInfo()) {
+  ghostDetailSelection.value = null;
   if (!stepRevealBase) stepRevealBase = captureHierarchyExpansion();
   // 每一步只展示变化及其连接路径，不能把用户原先展开的
   // 无变化分支或上一步的自动展开混入本步。原展开态仅留作退出步进时恢复。
@@ -7514,6 +7522,7 @@ function revealObservedGhost() {
 
 // 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
 function settleStepReveal() {
+  ghostDetailSelection.value = null;
   stepRevealBase = null;
   stepVisibleEntityIds = null;
   stepReveal.value = null;

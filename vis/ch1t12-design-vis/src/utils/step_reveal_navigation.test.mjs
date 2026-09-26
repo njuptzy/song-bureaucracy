@@ -13,6 +13,7 @@ const snapshot = (children) => ({
 
 function harness(initial) {
   const state = {
+    ghostDetailSelection: {value: null},
     currentSnapshot: {value: initial}, navigationStep: {value: {old: true}},
     stepReveal: {value: null}, stepRevealBase: null, focus: 1, reveals: [],
     stepDetailsOpen: {value: false},
