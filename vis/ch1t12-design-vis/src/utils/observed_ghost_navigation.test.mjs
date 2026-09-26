@@ -65,6 +65,37 @@ function loadFunctions(names, state) {
   return context;
 }
 
+test('双击撤销虚影取消单击重绘，以真实实体编号观察并保留原年内时刻', () => {
+  const timers = new Map();
+  let timerId = 0, inspected = 0, rendered = 0, revealed = 0;
+  const context = loadFunctions(['queueGhostNodeClick', 'flushPendingNodeClick', 'setObservedNode'], {
+    pendingNodeClick: null, NODE_DOUBLE_CLICK_MS: 260,
+    window: {setTimeout: fn => {timers.set(++timerId, fn); return timerId;}, clearTimeout: id => timers.delete(id)},
+    settleStepReveal() {context.ghostDetailSelection.value = null;},
+    nodeChangeGroupFocus: {value: null}, intraYearAnchorId: {value: 1},
+    intraYearMoment: {value: 972.9}, currentSnapshot: {value: {moment: 972.9}},
+    selectedId: {value: 1}, pinnedNodeChange: {value: null},
+    revealObservedGhost: () => revealed++, refreshTemplate: () => rendered++,
+  });
+  const ghost = {id: 'ghost:543', ghostOf: 543, isGhost: true};
+  context.queueGhostNodeClick(ghost, () => inspected++);
+  assert.equal(inspected, 0);
+  context.queueGhostNodeClick(ghost, () => inspected++);
+  assert.equal(timers.size, 0);
+  assert.equal(inspected, 0);
+  assert.equal(context.intraYearAnchorId.value, 543);
+  assert.equal(context.selectedId.value, 543);
+  assert.equal(context.intraYearMoment.value, 972.9);
+  assert.equal(context.ghostDetailSelection.value.id, 543);
+  assert.equal(context.ghostDetailSelection.value.moment, 972.9);
+  assert.equal(revealed, 1);
+  assert.equal(rendered, 1);
+  context.queueGhostNodeClick(ghost, () => inspected++);
+  [...timers.values()][0]();
+  assert.equal(inspected, 1);
+  assert.equal(context.pendingNodeClick, null);
+});
+
 test('点击当前撤销虚影保留该实体详情，换时刻后不沿用旧历史选择', () => {
   const ghost = {id: 7, title: '三司盐铁勾院'};
   const fallback = {id: 1, title: '中书门下'};

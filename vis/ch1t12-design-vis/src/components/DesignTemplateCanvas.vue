@@ -3460,7 +3460,14 @@ function renderDynamicHierarchy(svg) {
         detailPanelScrollOffset = 0;
         refreshTemplate();
       };
-      d3.select(nodeGroup).on("click.ghost-detail", inspectGhost)
+      d3.select(nodeGroup).on("click.ghost-detail", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        queueGhostNodeClick(node.data, () => inspectGhost(event));
+      }).on("dblclick.ghost-detail", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      })
         .on("keydown.ghost-detail", (event) => {
           if (event.key === "Enter" || event.key === " ") inspectGhost(event);
         });
@@ -7310,15 +7317,39 @@ function flushPendingNodeClick() {
 }
 
 // 双击节点：设为观察对象。机构记为观察机构；虚拟分组改为观察该组成员变化。
+function queueGhostNodeClick(nodeData, inspect) {
+  if (pendingNodeClick?.id === nodeData.id) {
+    window.clearTimeout(pendingNodeClick.timer);
+    pendingNodeClick = null;
+    setObservedNode(nodeData);
+    return;
+  }
+  flushPendingNodeClick();
+  pendingNodeClick = {
+    id: nodeData.id,
+    run: inspect,
+    timer: window.setTimeout(() => {
+      pendingNodeClick = null;
+      inspect();
+    }, NODE_DOUBLE_CLICK_MS),
+  };
+}
+
 function setObservedNode(nodeData) {
   settleStepReveal();
   if (nodeData.isVirtual) {
     focusNodeChangeGroup(nodeData);
   } else {
     nodeChangeGroupFocus.value = null;
-    intraYearAnchorId.value = nodeData.id;
+    intraYearAnchorId.value = nodeData.isGhost ? nodeData.ghostOf : nodeData.id;
     // 换了观察对象，原先的年内时刻未必还有意义，回到该年年末。
-    intraYearMoment.value = null;
+    if (!nodeData.isGhost) intraYearMoment.value = null;
+    else {
+      // 在被撤的原时刻观察，不跳到年末，也不回退到其它存续机构。
+      selectedId.value = nodeData.ghostOf;
+      ghostDetailSelection.value = { id: nodeData.ghostOf, moment: currentSnapshot.value?.moment };
+      revealObservedGhost();
+    }
   }
   pinnedNodeChange.value = null;
   refreshTemplate();
