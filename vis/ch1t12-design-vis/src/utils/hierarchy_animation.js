@@ -1,12 +1,14 @@
 export const HIERARCHY_HEADER_LAYOUT = Object.freeze({
   settingsY: 31,
   settingsHeight: 36,
-  controlWidth: 126,
-  controlGap: 18,
-  // 顶部三个层级设置与下方“演变 / 层级 / 编制”三列共用中心线。
-  spaceControlX: 1398.5,
-  animationControlX: 1542.5,
-  virtualNodeControlX: 1686.5,
+  controlWidth: 122,
+  controlGap: 10,
+  // 四个设置共用尺寸与右边界，下方三个视图保持原位。
+  spaceControlX: 1294.5,
+  animationControlX: 1426.5,
+  virtualNodeControlX: 1558.5,
+  reparentControlX: 1690.5,
+  settingsFontSize: 16,
   viewRowY: 80,
   evolutionViewX: 1398.5,
   evolutionViewLabelX: 1461.4,

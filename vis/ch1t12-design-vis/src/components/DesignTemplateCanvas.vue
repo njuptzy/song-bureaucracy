@@ -6212,6 +6212,7 @@ function bindSpaceAwareExpansionControl(svg) {
     label.setAttribute("y", "18");
     label.setAttribute("dominant-baseline", "central");
     label.textContent = "空间展开";
+    label.style.fontSize = `${HIERARCHY_HEADER_LAYOUT.settingsFontSize}px`;
 
     const title = document.createElementNS(ns, "title");
     control.append(outline, backPage, frontPage, label, title);
@@ -6323,6 +6324,7 @@ function bindHierarchyAnimationControl(svg) {
     label.setAttribute("y", "18");
     label.setAttribute("dominant-baseline", "central");
     label.textContent = "层级动画";
+    label.style.fontSize = `${HIERARCHY_HEADER_LAYOUT.settingsFontSize}px`;
 
     const title = document.createElementNS(ns, "title");
     control.append(outline, track, thumb, label, title);
@@ -6432,6 +6434,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     label.setAttribute("y", "18");
     label.setAttribute("dominant-baseline", "central");
     label.textContent = "虚拟节点";
+    label.style.fontSize = `${HIERARCHY_HEADER_LAYOUT.settingsFontSize}px`;
 
     const title = document.createElementNS(ns, "title");
     control.append(outline, track, thumb, label, title);

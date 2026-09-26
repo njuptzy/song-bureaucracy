@@ -1,10 +1,10 @@
 <template>
   <aside class="hierarchy-relation-editor" aria-label="层级关系校订">
     <header>
-      <button type="button" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">{{ enabled ? '结束关系调整' : '调整上下级' }}</button>
-      <button v-if="enabled" type="button" :aria-expanded="!collapsed" @click="collapsed = !collapsed">{{ collapsed ? '展开面板' : '收起面板' }}</button>
+      <button class="editor-toggle" type="button" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整上下级</button>
     </header>
     <div v-if="enabled && !collapsed" class="editor-body">
+      <div class="panel-heading"><strong>调整上下级关系</strong><button type="button" @click="collapsed = true">收起面板</button></div>
       <p>先选中机构，再拖到新上级。也可选中机构后用下拉框选择上级。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <label v-if="candidates.length">选择要纠正的原关系
@@ -66,6 +66,7 @@
         <button type="button" :disabled="busy || !restoreHash || restoreHash === state?.head" @click="$emit('restore', restoreHash)">恢复所选版本</button>
       </details>
     </div>
+    <button v-if="enabled && collapsed" class="reopen-panel" type="button" @click="collapsed = false">展开校订面板</button>
   </aside>
 </template>
 
@@ -101,12 +102,17 @@ function valueText(value) { return value == null || value === '' ? '未填写' :
 </script>
 
 <style scoped>
-.hierarchy-relation-editor { position: absolute; z-index: 30; left: 16px; bottom: 32px; width: min(330px, calc(100% - 32px)); color: #563905; font-family: inherit; font-size: 14px; line-height: 1.5; }
-header { display: flex; gap: 8px; align-items: center; }
-button, input, textarea, select { font: inherit; color: inherit; border: 1px solid #9e8962; border-radius: 3px; background: #faf7ef; }
-button { cursor: pointer; padding: 5px 9px; } button:disabled { opacity: .5; cursor: default; }
+.hierarchy-relation-editor { position: absolute; z-index: 30; width: 430px; transform-origin: top left; pointer-events: none; color: #563905; font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; font-size: 16px; line-height: 1.5; }
+header { display: flex; justify-content: flex-end; align-items: center; }
+button, input, textarea, select { font: inherit; color: inherit; border: .8px solid #563905; border-radius: 0; background: #faf7ef; }
+button { cursor: pointer; padding: 5px 12px; min-height: 32px; pointer-events: auto; } button:disabled { opacity: .5; cursor: default; }
+.editor-toggle { box-sizing: border-box; width: var(--editor-control-width, 122px); height: var(--editor-control-height, 36px); min-height: 0; font-size: var(--editor-control-font, 16px); padding: 0; background: transparent; }
+.editor-toggle[aria-pressed='true'] { background: #5639051f; border-width: 1.35px; }
+button:not(:disabled):hover { background: #56390514; }
+.panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid #9e896244; }
+.reopen-panel { display: block; margin: 49px 0 0 auto; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #a23a26; outline-offset: 2px; }
-.editor-body { margin-top: 7px; padding: 12px; border: 1px solid #9e8962; border-radius: 4px; background: rgba(250,247,239,.98); box-shadow: 0 3px 14px #56390520; max-height: min(62vh, 600px); overflow: auto; overscroll-behavior: contain; }
+.editor-body { pointer-events: auto; margin-top: 49px; padding: 16px; border: .8px solid #9e8962; background: #faf7ef; max-height: 730px; overflow: auto; overscroll-behavior: contain; }
 p { margin: 7px 0; } label { display: grid; gap: 4px; margin: 8px 0; }
 input, textarea, select { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px; } textarea { resize: vertical; }
 details { margin-top: 10px; padding-top: 8px; border-top: 1px solid #9e896244; } summary { cursor: pointer; }

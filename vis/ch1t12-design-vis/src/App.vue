@@ -34,6 +34,7 @@
     />
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
     <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy'"
+      :style="hierarchyEditorStyle"
       :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal"
       :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
       :entity-options="hierarchyParentOptions" :candidates="hierarchyCandidates"
@@ -78,6 +79,7 @@
 
 <script setup>
 import {fitDesignCanvas} from './utils/design_canvas.js';
+import { HIERARCHY_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
 import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
@@ -188,6 +190,7 @@ const connectSource = ref(null);
 const connectTarget = ref(null);
 const applicationShellRef = ref(null);
 const revisionPanelStyle = ref({});
+const hierarchyEditorStyle = ref({});
 let versionTimer = null;
 let panelResizeObserver = null;
 let activeDetailEntityId = null;
@@ -207,6 +210,15 @@ function updateRevisionPanelGeometry() {
   const height = shell.clientHeight;
   if (!width || !height) return;
   const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
+  const controls = HIERARCHY_HEADER_LAYOUT;
+  hierarchyEditorStyle.value = {
+    left: `${offsetX + (controls.reparentControlX + controls.controlWidth - 430) * scale}px`,
+    top: `${offsetY + controls.settingsY * scale}px`,
+    transform: `scale(${scale})`,
+    '--editor-control-width': `${controls.controlWidth}px`,
+    '--editor-control-height': `${controls.settingsHeight}px`,
+    '--editor-control-font': `${controls.settingsFontSize}px`,
+  };
   revisionPanelStyle.value = {
     display: REVISION_PANEL_BOUNDS.collapsed ? "none" : undefined,
     "--revision-panel-left": `${offsetX + REVISION_PANEL_BOUNDS.x * scale}px`,
