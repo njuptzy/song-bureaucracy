@@ -24,6 +24,8 @@
       :initial-state="canvasState"
       :revision-panel-active="revisionPanelVisible || editMode"
       :edit-mode="editMode"
+      :hierarchy-reparent-enabled="hierarchyReparentEnabled && !revisionBusy"
+      @hierarchy-reparent="handleHierarchyReparent"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
       @selection-change="handleSelectionChange"
@@ -31,6 +33,16 @@
       @global-undo="undoCanvasNavigation"
     />
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
+    <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy'"
+      :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal"
+      :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
+      :entity-options="hierarchyParentOptions" :candidates="hierarchyCandidates"
+      :state="revisionState" :commits="commits"
+      @toggle="toggleHierarchyReparent" @choose-parent="chooseHierarchyParent"
+      @choose-relation="chooseHierarchyRelation" @preview="previewHierarchyReparent"
+      @cancel="clearHierarchyProposal" @commit="commitDraft" @restore="restoreVersion"
+      @workspace-action="workspaceAction" @remove-group="removeGroup" @history="loadHierarchyHistory"
+    />
     <RevisionWorkspace
       v-if="baseData && isEvolutionView"
       :edit-mode="editMode"
@@ -66,11 +78,12 @@
 
 <script setup>
 import {fitDesignCanvas} from './utils/design_canvas.js';
-import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
 import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
 import RevisionWorkspace from "./components/RevisionWorkspace.vue";
+import HierarchyRelationEditor from "./components/HierarchyRelationEditor.vue";
 import { readCanvasState, writeCanvasState } from "./utils/canvas_state";
 import { filterSongData } from "./utils/song_scope";
 import { applyRevisionPreview } from "./utils/revision_patch";
@@ -96,6 +109,74 @@ const revisionBusy = ref(false);
 const editMode = ref(false);
 const selectedFact = ref(null);
 const commits = ref([]);
+const hierarchyReparentEnabled = ref(false);
+const hierarchyProposal = ref(null);
+const hierarchyCandidates = ref([]);
+const hierarchyReparentError = ref("");
+let hierarchyPendingDrop = null;
+const hierarchyParentOptions = computed(() => (data.value?.entities || [])
+  .filter(entity => entity.type === "机构" && entity.id !== canvasState.value?.selectedId)
+  .map(({ id, title }) => ({ id, title })));
+function clearHierarchyProposal() {
+  hierarchyProposal.value = null; hierarchyCandidates.value = [];
+  hierarchyReparentError.value = ""; hierarchyPendingDrop = null;
+}
+async function loadHierarchyHistory() {
+  try { await loadCommits(); } catch (error) { revisionError.value = error.message; }
+}
+async function toggleHierarchyReparent() {
+  hierarchyReparentEnabled.value = !hierarchyReparentEnabled.value;
+  clearHierarchyProposal();
+  if (hierarchyReparentEnabled.value) {
+    try { await refreshRevision(); await loadCommits(); }
+    catch (error) { revisionError.value = error.message; }
+  }
+}
+function handleHierarchyReparent(result) {
+  hierarchyProposal.value = result.proposal || null;
+  hierarchyCandidates.value = (result.candidates || []).map(candidate => ({ ...candidate,
+    oldParentTitle: data.value.entities.find(entity => entity.id === candidate.oldParentId)?.title || candidate.oldParentId,
+  }));
+  hierarchyReparentError.value = result.error || "";
+  hierarchyPendingDrop = result.error ? result : null;
+}
+function chooseHierarchyParent(id) { canvasRef.value?.proposeHierarchyReparent?.(Number(id)); }
+function chooseHierarchyRelation(id) {
+  const pending = hierarchyPendingDrop;
+  if (pending) canvasRef.value?.proposeHierarchyReparent?.(pending.parentId, Number(id), pending.childId);
+}
+async function previewHierarchyReparent({ reason, quotation, citation }) {
+  const proposal = hierarchyProposal.value;
+  if (!proposal || revisionBusy.value) return;
+  if (!reason?.trim()) { hierarchyReparentError.value = "请填写修改理由。"; return; }
+  // 提交前重新检查当前截面，避免面板打开后切换年份造成过期操作。
+  const fresh = canvasRef.value?.proposeHierarchyReparent?.(proposal.parentId, proposal.relationId, proposal.childId);
+  if (!fresh) return;
+  if (JSON.stringify(fresh) !== JSON.stringify(proposal)) {
+    hierarchyReparentError.value = "截面或关系已变化，请重新确认预览。"; return;
+  }
+  try {
+    await runRevisionAction(async () => {
+      await loadEntityDetails(proposal.childId);
+      const existing = data.value.citations?.[`R${proposal.relationId}`] || [];
+      const evidence = quotation?.trim() || citation?.trim()
+        ? [{ mode: "new", quotation: quotation?.trim() || "", citation: citation?.trim() || "" }]
+        : existing.filter(row => row.id != null).map(row => ({ mode: "existing", citation_id: row.id }));
+      if (!evidence.length) throw new Error("原关系没有可复用引用，请填写出处和逐字引文。");
+      const result = await revisionPost("/api/revisions/draft/operations", {
+        label: `${proposal.childTitle}：${proposal.oldParentTitle} → ${proposal.parentTitle}`,
+        reason: reason.trim(), operations: [{ action: "update", target_table: "Relationships",
+          target_id: proposal.relationId, after: { subject_id: proposal.subjectTimepointId }, evidence }],
+      });
+      revisionPreview.value = result.preview;
+      revisionState.value = result.preview.state;
+      applyPreview(result.preview);
+      clearHierarchyProposal();
+    });
+  } catch { /* 显示修订错误，保留表单供核对。 */ }
+}
+watch(() => JSON.stringify([canvasState.value?.viewMode, canvasState.value?.selectedRange,
+  canvasState.value?.intraYearMoment]), clearHierarchyProposal);
 // 全局撤回记录界面导航，不调用修订工作区的数据库撤回接口。
 const navigationHistory = ref([]);
 const canvasRef = ref(null);

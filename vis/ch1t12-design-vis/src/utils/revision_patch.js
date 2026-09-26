@@ -111,6 +111,32 @@ function evolutionEdge(row, points, revisionStatus = "") {
   };
 }
 
+function hierarchyPeriods(row, points) {
+  // Match server.periods_for: keep the two endpoint periods discrete, never
+  // fill the historical gap between them with a synthetic continuous span.
+  const periods = [];
+  for (const id of [row.subject_id, row.object_id]) {
+    const point = points.get(idKey(id))?.row;
+    if (point?.year_start == null || point?.year_end == null) continue;
+    const period = { start: point.year_start, end: point.year_end, time_type: point.time_type || "" };
+    if (!periods.some(item => item.start === period.start && item.end === period.end && item.time_type === period.time_type)) periods.push(period);
+  }
+  return periods;
+}
+
+function hierarchyEdge(row, points, revisionStatus = "") {
+  const relation = relationPayload(row, points, revisionStatus);
+  return {
+    id: row.id,
+    parent: relation.source,
+    child: relation.target,
+    quotation: row.quotation || "",
+    periods: hierarchyPeriods(row, points),
+    states: [{ id: row.id, subject_timepoint_id: row.subject_id, object_timepoint_id: row.object_id }],
+    _revision_status: relation._revision_status,
+  };
+}
+
 function manualDifferenceMap(differences, table) {
   return new Map(
     (differences || [])
@@ -187,6 +213,36 @@ function applyRelationPatch(data, preview, points) {
   const deleted = new Set((patch.delete || []).map(idKey));
   const upserts = new Map((patch.upsert || []).map((row) => [idKey(row.id), row]));
   const manual = manualDifferenceMap(preview?.differences, "Relationships");
+  const patchedPoints = new Set([
+    ...(preview?.patch?.timepoints?.upsert || []).map(row => idKey(row.id)),
+    ...(preview?.patch?.timepoints?.delete || []).map(idKey),
+  ]);
+  // An aggregated parent/child edge can carry several historical facts. Updating
+  // one relation must not remove the other states, nor keep the old parent as a
+  // live "before" edge. The revision differences already retain that evidence.
+  const hierarchyEdges = (data.hierarchyEdges || []).flatMap((edge) => {
+    const states = edge.states || [];
+    if (!states.length) {
+      return deleted.has(idKey(edge.id)) || upserts.has(idKey(edge.id)) ? [] : [edge];
+    }
+    const retained = states.filter((state) => {
+      const key = idKey(state.id ?? edge.id);
+      return !deleted.has(key) && !upserts.has(key);
+    });
+    if (!retained.length) return [];
+    if (retained.length === states.length && !states.some(state =>
+      patchedPoints.has(idKey(state.subject_timepoint_id)) || patchedPoints.has(idKey(state.object_timepoint_id)))) return [edge];
+    const periods = retained.flatMap((state) => hierarchyPeriods({
+      subject_id: state.subject_timepoint_id,
+      object_id: state.object_timepoint_id,
+    }, points));
+    return [{
+      ...edge,
+      id: deleted.has(idKey(edge.id)) || upserts.has(idKey(edge.id)) ? retained[0].id : edge.id,
+      states: retained,
+      periods: periods.length ? periods : (retained.length === states.length ? edge.periods || [] : []),
+    }];
+  });
   const changeRelations = (data.changeRelations || [])
     .filter((row) => !deleted.has(idKey(row.id)) && !upserts.has(idKey(row.id)))
     .map((row) => relationPayload({
@@ -235,6 +291,8 @@ function applyRelationPatch(data, preview, points) {
       evolutionEdges.push(evolutionEdge(row, points, status));
     } else if (row.relation_type === "编制隶属") {
       staffEdges.push(staffEdge(row, points, status));
+    } else if (row.relation_type === "上下级机构") {
+      hierarchyEdges.push(hierarchyEdge(row, points, status));
     }
   }
   for (const difference of preview?.differences || []) {
@@ -265,7 +323,7 @@ function applyRelationPatch(data, preview, points) {
       }
     }
   }
-  return { changeRelations, evolutionEdges, staffEdges };
+  return { changeRelations, evolutionEdges, staffEdges, hierarchyEdges };
 }
 
 function citationKey(row) {

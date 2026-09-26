@@ -3,7 +3,8 @@
     :class="{ loading: loading, 'revision-panel-active': revisionPanelActive, 'edit-mode': editMode }">
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
-    <div ref="svgMountRef" class="svg-mount"></div>
+    <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="startHierarchyReparent" @click.capture="guardReparentClick"></div>
+    <div v-if="reparentDragLabel" class="hierarchy-drag-label" :style="reparentDragStyle">{{ reparentDragLabel }}</div>
     <aside v-if="stepDetailsOpen && stepDetailLines.length && viewMode === 'hierarchy'"
       class="step-change-details" aria-label="本步完整变化" @keydown.esc="stepDetailsOpen = false">
       <header><strong>本步完整变化</strong><button type="button" @click="stepDetailsOpen = false">收起</button></header>
@@ -22,6 +23,7 @@ import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import * as d3 from "d3";
+import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import {
   buildMomentSnapshot,
   buildYearSnapshot,
@@ -192,10 +194,83 @@ const props = defineProps({
   initialState: { type: Object, default: null },
   revisionPanelActive: { type: Boolean, default: false },
   editMode: { type: Boolean, default: false },
+  hierarchyReparentEnabled: { type: Boolean, default: false },
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent"]);
+const reparentDragLabel = ref("");
+const reparentDragStyle = ref({});
+let cancelReparentDrag = null;
+let suppressReparentClickUntil = 0;
+
+function proposeHierarchyReparent(parentId, relationId, childId = selectedId.value) {
+  try {
+    const proposal = buildHierarchyReparentProposal(toRaw(props.data), currentSnapshot.value,
+      Number(childId), Number(parentId), relationId ? { relationId: Number(relationId) } : {});
+    emit("hierarchy-reparent", { proposal });
+    return proposal;
+  } catch (reason) {
+    emit("hierarchy-reparent", { error: reason.message, candidates: reason.candidates || [], childId, parentId });
+  }
+}
+
+function guardReparentClick(event) {
+  if (Date.now() < suppressReparentClickUntil) {
+    event.preventDefault(); event.stopImmediatePropagation();
+  }
+}
+
+function startHierarchyReparent(event) {
+  if (!props.hierarchyReparentEnabled || viewMode.value !== "hierarchy" || event.button !== 0) return;
+  const node = event.target.closest?.(".dynamic-tree-node[data-entity-id]");
+  const id = Number(node?.dataset.entityId);
+  if (!id || id !== selectedId.value || entityMap.get(id)?.type !== "机构") return;
+  if (event.target.closest?.(".node-change-indicator, .composition-detail-button")) return;
+  event.preventDefault(); event.stopPropagation();
+  if (pendingNodeClick) { window.clearTimeout(pendingNodeClick.timer); pendingNodeClick = null; }
+  cancelReparentDrag?.();
+  let moved = false, target = null;
+  const clearTarget = () => { target?.classList.remove("hierarchy-drop-target"); target = null; };
+  const cleanup = () => {
+    clearTarget(); reparentDragLabel.value = "";
+    window.removeEventListener("pointermove", move, true);
+    window.removeEventListener("pointerup", up, true);
+    window.removeEventListener("pointercancel", cancel, true);
+    window.removeEventListener("keydown", key, true);
+    cancelReparentDrag = null;
+  };
+  const move = (e) => {
+    if (e.pointerId !== event.pointerId) return;
+    moved ||= Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) > 5;
+    if (!moved) return;
+    e.preventDefault(); e.stopPropagation();
+    reparentDragLabel.value = `调整上级：${entityMap.get(id)?.title || id}`;
+    reparentDragStyle.value = { left: `${e.clientX + 12}px`, top: `${e.clientY + 12}px` };
+    clearTarget();
+    target = document.elementsFromPoint(e.clientX, e.clientY)
+      .map(el => el.closest?.(".dynamic-tree-node[data-entity-id]"))
+      .find(el => el && svgMountRef.value?.contains(el) && Number(el.dataset.entityId) !== id) || null;
+    target?.classList.add("hierarchy-drop-target");
+  };
+  const up = (e) => {
+    if (e.pointerId !== event.pointerId) return;
+    const parentId = Number(target?.dataset.entityId);
+    cleanup();
+    if (!moved) return;
+    suppressReparentClickUntil = Date.now() + 400;
+    e.preventDefault(); e.stopPropagation();
+    if (parentId) proposeHierarchyReparent(parentId, null, id);
+    else emit("hierarchy-reparent", { error: "请将机构拖到图中的真实上级机构节点上。" });
+  };
+  const cancel = () => { suppressReparentClickUntil = Date.now() + 400; cleanup(); };
+  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); cancel(); } };
+  cancelReparentDrag = cancel;
+  window.addEventListener("pointermove", move, { capture: true, passive: false });
+  window.addEventListener("pointerup", up, true);
+  window.addEventListener("pointercancel", cancel, true);
+  window.addEventListener("keydown", key, true);
+}
 const initialState = props.initialState || {};
 
 const hostRef = ref(null);
@@ -666,7 +741,7 @@ function restoreCanvasState(state) {
   }
 }
 
-defineExpose({ restoreCanvasState });
+defineExpose({ restoreCanvasState, proposeHierarchyReparent });
 
 // 由演变视图一键跳转而来时，挂载期间的状态同步只替换当前记录，不单独入栈，
 // 这样右上角撤回一次即可回到跳转前的演变视图。
@@ -9080,7 +9155,8 @@ function flushTimelineRefresh(rebindStatic = false) {
   refreshTemplate({ rebindStatic });
 }
 
-watch(viewMode, renderTemplate);
+watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
+watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
 watch(() => props.globalUndoAvailable, () => {
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
   if (svg) ensureGlobalUndoControl(svg);
@@ -9101,6 +9177,7 @@ onMounted(async () => {
   startNodeChangeWorker(props.data);
 });
 onUnmounted(() => {
+  cancelReparentDrag?.();
   window.removeEventListener("keydown", onHierarchyKeydown);
   nodeChangeWorker?.terminate();
   focusNavigationWorker?.terminate();
@@ -9120,6 +9197,8 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #a23a26; font: inherit; }
+.svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 4px; }
 .focus-navigation-status {
   position: absolute;
   inset-block-start: 14%;

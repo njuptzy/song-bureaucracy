@@ -1,0 +1,118 @@
+<template>
+  <aside class="hierarchy-relation-editor" aria-label="层级关系校订">
+    <header>
+      <button type="button" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">{{ enabled ? '结束关系调整' : '调整上下级' }}</button>
+      <button v-if="enabled" type="button" :aria-expanded="!collapsed" @click="collapsed = !collapsed">{{ collapsed ? '展开面板' : '收起面板' }}</button>
+    </header>
+    <div v-if="enabled && !collapsed" class="editor-body">
+      <p>先选中机构，再拖到新上级。也可选中机构后用下拉框选择上级。</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <label v-if="candidates.length">选择要纠正的原关系
+        <select :disabled="busy" :value="proposal?.relationId || ''" @change="$emit('choose-relation', Number($event.target.value))">
+          <option value="" disabled>请选择原关系</option>
+          <option v-for="item in candidates" :key="item.relationId" :value="item.relationId">{{ titleOf(item.oldParentId) }} → 当前机构（关系 {{ item.relationId }}）</option>
+        </select>
+      </label>
+      <label>新上级
+        <select :disabled="busy" :value="proposal?.parentId || ''" @change="$emit('choose-parent', Number($event.target.value))">
+          <option value="" disabled>选择机构（将核验存续时间）</option>
+          <option v-for="entity in entityOptions" :key="entity.id" :value="entity.id">{{ entity.title }}</option>
+        </select>
+      </label>
+      <form v-if="proposal" @submit.prevent="preview">
+        <p class="proposal"><strong>{{ proposal.childTitle }}</strong><br>{{ proposal.oldParentTitle }} → {{ proposal.parentTitle }}</p>
+        <p v-if="proposal.originalTime || proposal.newParentTime">原上级纪年：{{ proposal.originalTime || '未注明' }}<br>新上级引用纪年：{{ proposal.newParentTime || '未注明' }}</p>
+        <p>纠正已有关系的上级端点，不是在 {{ proposal.year }} 年新增一次改隶事件。子端时间点保持不变；更换父端可能改变关系生效时间，请结合原文核对。</p>
+        <label>修改理由（必填）<textarea v-model="reason" rows="2" required :disabled="busy" /></label>
+        <details><summary>补充原文证据（可选）</summary>
+          <p>留空沿用原关系的证据。</p>
+          <label>引文<textarea v-model="quotation" rows="3" :disabled="busy" /></label>
+          <label>出处<input v-model="citation" :disabled="busy"></label>
+        </details>
+        <div class="commands"><button type="submit" :disabled="busy || !reason.trim()">保存草稿并预览</button><button type="button" :disabled="busy" @click="$emit('cancel')">取消本次选择</button></div>
+      </form>
+      <details :open="groups.length > 0">
+        <summary>全部草稿（{{ state?.draft?.group_count || 0 }} 组待提交）</summary>
+        <div class="commands">
+          <button type="button" :disabled="busy || !state?.draft?.can_undo" @click="$emit('workspace-action', 'undo')">撤销</button>
+          <button type="button" :disabled="busy || !state?.draft?.can_redo" @click="$emit('workspace-action', 'redo')">重做</button>
+          <button type="button" :disabled="busy || !state?.draft?.total_group_count" @click="$emit('workspace-action', 'discard')">放弃全部草稿</button>
+        </div>
+        <p v-if="!groups.length">暂无草稿。</p>
+        <ol>
+          <li v-for="group in groups" :key="group.group_id" :class="{ inactive: group.position > state.draft.cursor }">
+            <strong>{{ group.label }}</strong><span v-if="group.position > state.draft.cursor">（已撤销）</span>
+            <p>{{ group.reason }}</p>
+            <details><summary>{{ group.operations?.length || 0 }} 项操作与证据</summary>
+              <div v-for="(operation, index) in group.operations" :key="index" class="operation">
+                <span>{{ operation.automatic ? '自动联动' : '人工修改' }}</span>
+                <strong>{{ operationLabel(operation) }}</strong>
+                <dl><template v-for="change in operationChanges(operation)" :key="change.field"><dt>{{ change.label }}</dt><dd>{{ valueText(change.before) }} → {{ valueText(change.after) }}</dd></template></dl>
+              </div>
+              <blockquote v-for="(evidence, index) in group.evidence || []" :key="index">{{ evidence.quotation }}<cite>{{ evidence.citation }}</cite></blockquote>
+            </details>
+            <button type="button" :disabled="busy" @click="$emit('remove-group', group.group_id)">移除此组</button>
+          </li>
+        </ol>
+        <template v-if="state?.draft?.group_count">
+          <p>提交将包含工作区全部有效草稿，包括其他视图的修改。</p>
+          <label>提交说明<input v-model="commitSummary" :disabled="busy" placeholder="可留空，由草稿生成说明"></label>
+          <button type="button" :disabled="busy" @click="$emit('commit', revisionCommitSummary(commitSummary, state?.draft))">提交全部草稿</button>
+        </template>
+      </details>
+      <details @toggle="onHistoryToggle"><summary>版本历史与恢复</summary>
+        <p>恢复到所选版本，保留历史记录。</p>
+        <label>选择版本<select v-model="restoreHash" :disabled="busy"><option value="">请选择版本</option><option v-for="commit in commits" :key="commit.hash" :value="commit.hash">{{ commit.hash === state?.head ? '当前 · ' : '' }}{{ commit.summary }} · {{ commit.hash.slice(0, 8) }}</option></select></label>
+        <button type="button" :disabled="busy || !restoreHash || restoreHash === state?.head" @click="$emit('restore', restoreHash)">恢复所选版本</button>
+      </details>
+    </div>
+  </aside>
+</template>
+
+<script setup>
+import {computed, ref, watch} from 'vue';
+import {revisionCommitSummary} from '../utils/revision_patch.js';
+const props = defineProps({
+  enabled: Boolean, proposal: {type: Object, default: null}, error: {type: String, default: ''}, busy: Boolean,
+  entityOptions: {type: Array, default: () => []}, candidates: {type: Array, default: () => []},
+  state: {type: Object, default: null}, commits: {type: Array, default: () => []},
+});
+const emit = defineEmits(['toggle', 'choose-relation', 'choose-parent', 'preview', 'cancel', 'commit', 'restore', 'workspace-action', 'remove-group', 'history']);
+const collapsed = ref(false), reason = ref(''), quotation = ref(''), citation = ref('');
+const commitSummary = ref(''), restoreHash = ref('');
+const groups = computed(() => props.state?.draft?.groups || []);
+const titleOf = id => props.entityOptions.find(entity => entity.id === id)?.title || `机构 ${id}`;
+watch(() => props.proposal?.childId, () => { reason.value = ''; quotation.value = ''; citation.value = ''; });
+function preview() {
+  if (!props.busy && props.proposal && reason.value.trim()) emit('preview', {reason: reason.value.trim(), quotation: quotation.value.trim(), citation: citation.value.trim()});
+}
+function onHistoryToggle(event) { if (event.target.open) emit('history'); }
+const fields = {subject_id: '上级时间点', object_id: '下级时间点', relation_type: '关系类型', quotation: '引文', citation: '出处', note: '说明', time: '纪年', event: '事件', event_type: '事件类型', lifecycle_effect: '存废影响', title: '名称', type: '类型', staff_quota: '员额', staff_type: '人员类型', entity_id: '实体', year_start: '起始年', year_end: '结束年', attr_grade: '品级', attr_category: '类别', attr_officer_type: '官吏类别'};
+function operationLabel(operation) {
+  return `${({insert: '新增', update: '修改', delete: '删除'})[operation.action] || operation.action}${({Entities: '实体', Relationships: '关系', Timepoints: '时间点', Citations: '引用', NormalizedTimes: '纪年'})[operation.target_table] || operation.target_table} #${operation.target_id}`;
+}
+function operationChanges(operation) {
+  const before = operation.before || {}, after = operation.after || {};
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(field => !['id', 'target_id', 'target_table', 'timepoint_id'].includes(field) && JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null))
+    .map(field => ({field, label: fields[field] || field, before: before[field], after: after[field]}));
+}
+function valueText(value) { return value == null || value === '' ? '未填写' : typeof value === 'object' ? JSON.stringify(value) : String(value); }
+</script>
+
+<style scoped>
+.hierarchy-relation-editor { position: absolute; z-index: 30; left: 16px; bottom: 32px; width: min(330px, calc(100% - 32px)); color: #563905; font-family: inherit; font-size: 14px; line-height: 1.5; }
+header { display: flex; gap: 8px; align-items: center; }
+button, input, textarea, select { font: inherit; color: inherit; border: 1px solid #9e8962; border-radius: 3px; background: #faf7ef; }
+button { cursor: pointer; padding: 5px 9px; } button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #a23a26; outline-offset: 2px; }
+.editor-body { margin-top: 7px; padding: 12px; border: 1px solid #9e8962; border-radius: 4px; background: rgba(250,247,239,.98); box-shadow: 0 3px 14px #56390520; max-height: min(62vh, 600px); overflow: auto; overscroll-behavior: contain; }
+p { margin: 7px 0; } label { display: grid; gap: 4px; margin: 8px 0; }
+input, textarea, select { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px; } textarea { resize: vertical; }
+details { margin-top: 10px; padding-top: 8px; border-top: 1px solid #9e896244; } summary { cursor: pointer; }
+.commands { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
+.error { color: #a23a26; } .proposal { padding: 8px 0; border-block: 1px solid #9e896244; }
+ol { padding-left: 20px; } li { margin: 10px 0; } .inactive { opacity: .55; }
+.operation strong { display: block; } dl { margin: 5px 0; } dt { font-size: 12px; opacity: .8; } dd { margin: 0 0 6px; overflow-wrap: anywhere; }
+blockquote { margin: 8px 0; padding-left: 8px; border-left: 2px solid #9e8962; } cite { display: block; font-style: normal; }
+</style>

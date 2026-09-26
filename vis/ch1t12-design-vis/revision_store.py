@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -68,6 +69,8 @@ INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属")
 
 def editable_relation_kind(relation_type: str | None) -> str | None:
     """Return the supported editor family without changing relation semantics."""
+    if relation_type == "上下级机构":
+        return "hierarchy"
     if relation_type == "编制隶属":
         return "staff"
     if relation_type == "前后演变" or str(relation_type or "").startswith("演变·"):
@@ -679,14 +682,14 @@ class RevisionStore:
                 current = state["Relationships"].get(token(target_id))
                 if not current or editable_relation_kind(current.get("relation_type")) is None:
                     raise RevisionError(
-                        "当前仅支持修改前后演变、结构演变和编制隶属关系",
+                        "当前仅支持修改上下级机构、前后演变、结构演变和编制隶属关系",
                         code="RELATION_NOT_EDITABLE",
                     )
                 if evidence and evidence[0]["mode"] == "new" and evidence[0]["quotation"]:
                     after.setdefault("quotation", evidence[0]["quotation"])
             else:
                 current = state["Relationships"].get(token(target_id))
-                if not current or editable_relation_kind(current.get("relation_type")) is None:
+                if not current or editable_relation_kind(current.get("relation_type")) not in {"staff", "evolution"}:
                     raise RevisionError(
                         "当前仅支持删除前后演变、结构演变和编制隶属关系",
                         code="RELATION_NOT_EDITABLE",
@@ -964,6 +967,140 @@ class RevisionStore:
             connection.commit()
         return self.state()
 
+    def _hierarchy_errors(self, state: dict, changed_ids: set[str]) -> list[str]:
+        """Validate edited edges in their temporal graph, not the union of history.
+
+        Only cycles involving an edited edge block the revision. For each child,
+        later dated affiliation replaces earlier affiliation; simultaneous parents
+        remain possible. A potential loop involving undated evidence must be
+        dated before accepting the edit; unrelated historical loops are ignored.
+        """
+        changed = {key: state["Relationships"][key] for key in changed_ids
+                   if key in state["Relationships"]
+                   and state["Relationships"][key].get("relation_type") == "上下级机构"}
+        if not changed:
+            return []
+        errors = []
+        for key, row in changed.items():
+            points = [state["Timepoints"].get(token(row.get(field))) for field in ("subject_id", "object_id")]
+            if not all(points):
+                errors.append(f"上下级关系 {key} 的端点不存在")
+                continue
+            entities = [state["Entities"].get(token(point.get("entity_id"))) for point in points]
+            if not all(entity and entity.get("type") == "机构" for entity in entities):
+                errors.append(f"上下级关系 {key} 两端必须都是机构")
+            elif token(points[0]["entity_id"]) == token(points[1]["entity_id"]):
+                errors.append(f"上下级关系 {key} 不能将机构设为自己的上级")
+        if errors:
+            return errors
+        moments, normalized_cache, normalized_points = {}, {}, {}
+        for key, point in state["Timepoints"].items():
+            raw_time = point.get("time") or ""
+            if raw_time not in normalized_cache:
+                normalized_cache[raw_time] = self.normalizer(raw_time)
+            normalized = normalized_cache[raw_time]
+            normalized_points[key] = normalized
+            year = normalized.get("year_start")
+            if year is not None and normalized.get("time_type") in {"exact", "range", "bounded"}:
+                if normalized.get("time_type") == "bounded":
+                    moments[key] = (normalized.get("year_end") or year, 0, 0, 0)
+                else:
+                    month = normalized.get("month") or 0
+                    moments[key] = (year, month, (normalized.get("is_leap_month") or 0) if month else 0,
+                                    (normalized.get("day") or 0) if month else 0)
+        edges, possible_graph, unknown_edges = [], {}, set()
+        for key, row in state["Relationships"].items():
+            if row.get("relation_type") != "上下级机构":
+                continue
+            s, o = token(row.get("subject_id")), token(row.get("object_id"))
+            if s not in state["Timepoints"] or o not in state["Timepoints"]:
+                continue
+            parent = token(state["Timepoints"][s]["entity_id"])
+            child = token(state["Timepoints"][o]["entity_id"])
+            # snapshot.relationEffectiveYear uses whichever endpoints are dated;
+            # a single dated endpoint already supplies the relationship moment.
+            endpoint_moments = [moments[key] for key in (s, o) if key in moments]
+            unknown = not endpoint_moments
+            possible_graph.setdefault(parent, []).append((child, unknown))
+            if unknown:
+                unknown_edges.add(key)
+            if unknown:
+                continue
+            child_event = state["Timepoints"][o].get("event") or ""
+            additive = "附属机构" in child_event and not re.search(r"改隶|转隶|改归", child_event)
+            group = (child, parent if additive else None)
+            edges.append((key, parent, child, max(endpoint_moments), group))
+        if unknown_edges:
+            for key, row in changed.items():
+                parent = token(state["Timepoints"][token(row["subject_id"])]["entity_id"])
+                child = token(state["Timepoints"][token(row["object_id"])]["entity_id"])
+                pending, seen = [(child, key in unknown_edges)], set()
+                while pending:
+                    node, unknown = pending.pop()
+                    if node == parent and unknown:
+                        return [f"上下级关系 {key} 可能形成循环，相关关系时间未明，请先核定时间"]
+                    if (node, unknown) not in seen:
+                        seen.add((node, unknown))
+                        pending.extend((target, unknown or undated) for target, undated in possible_graph.get(node, ()))
+        edited_edges = [edge for edge in edges if edge[0] in changed]
+        if not edited_edges:
+            return []
+        earliest = min(edge[3] for edge in edited_edges)
+        # Entity deactivation can end a path before a later reverse affiliation.
+        lifecycle = {}
+        def chain_depth(key):
+            depth, seen = 0, set()
+            point = state["Timepoints"][key]
+            entity = point.get("entity_id")
+            while point.get("prev_id") is not None:
+                previous = token(point["prev_id"])
+                if previous in seen:
+                    break
+                seen.add(previous)
+                point = state["Timepoints"].get(previous)
+                if not point or point.get("entity_id") != entity:
+                    break
+                depth += 1
+            return depth
+        for key, point in state["Timepoints"].items():
+            effect = point.get("lifecycle_effect")
+            if key in moments and effect in {"activate", "deactivate"}:
+                normalized = normalized_points[key]
+                point_id = point.get("id")
+                order = int(point_id) if str(point_id).isdigit() else 0
+                lifecycle.setdefault(token(point["entity_id"]), []).append((moments[key],
+                    normalized.get("year_end") or normalized.get("year_start"), chain_depth(key), order, effect))
+        boundaries = sorted({edge[3] for edge in edges if edge[3] >= earliest}
+                            | {event[0] for events in lifecycle.values() for event in events if event[0] >= earliest})
+        for cutoff in boundaries:
+            inactive = set()
+            for entity, events in lifecycle.items():
+                past = [event for event in events if event[0] <= cutoff]
+                if past and max(past)[-1] == "deactivate":
+                    inactive.add(entity)
+            latest = {}
+            for _, parent, child, moment, group in edges:
+                if moment <= cutoff:
+                    latest[group] = max(latest.get(group, moment), moment)
+            graph = {}
+            active = []
+            for edge in edges:
+                key, parent, child, moment, group = edge
+                if moment == latest.get(group) and parent not in inactive and child not in inactive:
+                    graph.setdefault(parent, set()).add(child)
+                    if key in changed:
+                        active.append(edge)
+            for key, parent, child, _, _ in active:
+                pending, seen = [child], set()
+                while pending:
+                    node = pending.pop()
+                    if node == parent:
+                        return [f"上下级关系 {key} 在 {cutoff[0]} 年形成层级循环"]
+                    if node not in seen:
+                        seen.add(node)
+                        pending.extend(graph.get(node, ()))
+        return []
+
     def _validate_changed_state(self, state: dict, operations: list[dict]) -> list[str]:
         errors = []
         for operation in operations:
@@ -1004,7 +1141,7 @@ class RevisionStore:
                 continue
             relation_kind = editable_relation_kind(row.get("relation_type"))
             if relation_kind is None:
-                errors.append(f"关系 {relation_id} 不属于可校订的演变或编制关系")
+                errors.append(f"关系 {relation_id} 不属于可校订的层级、演变或编制关系")
                 continue
             source = state["Timepoints"].get(token(row.get("subject_id")))
             target = state["Timepoints"].get(token(row.get("object_id")))
@@ -1020,6 +1157,7 @@ class RevisionStore:
                     errors.append(f"编制关系 {relation_id} 的目标必须是官职")
             elif source_entity and target_entity and source_entity.get("type") != target_entity.get("type"):
                 errors.append(f"关系 {relation_id} 两端实体类型不一致")
+        errors.extend(self._hierarchy_errors(state, changed_relations))
         return errors
 
     def preview(self) -> dict:
@@ -1265,8 +1403,8 @@ class RevisionStore:
             and operation["action"] != "delete"
             and not operation["automatic"]
         ]
-        # 与草稿校验（_validate_changed_state）同一规则：编制隶属须为机构→官职，
-        # 前后演变两端须同类；其余类型不可经版本工作区修改。
+        # 与草稿校验同一规则：编制为机构→官职，层级为机构→机构且无同时段循环。
+        changed_hierarchy_ids = set()
         for relation_id in changed_relation_ids:
             row = connection.execute(
                 """
@@ -1284,8 +1422,20 @@ class RevisionStore:
             if kind == "staff":
                 if row[1] != "机构" or row[2] != "官职":
                     raise RevisionError("编制隶属关系必须由机构指向官职", code="INVALID_RELATION_ENDPOINTS")
+            elif kind == "hierarchy":
+                changed_hierarchy_ids.add(token(relation_id))
+                if row[1] != "机构" or row[2] != "机构":
+                    raise RevisionError("上下级关系两端必须都是机构", code="INVALID_RELATION_ENDPOINTS")
             elif kind != "evolution" or row[0] != "前后演变" or row[1] != row[2]:
                 raise RevisionError("前后演变关系端点类型或方向非法", code="INVALID_RELATION_ENDPOINTS")
+        hierarchy_state = {table: {} for table in SUPPORTED_TABLES}
+        if changed_hierarchy_ids:
+            for table in ("Entities", "Timepoints", "Relationships"):
+                hierarchy_state[table] = {token(row["id"]): dict(row)
+                    for row in connection.execute(f'SELECT * FROM data."{table}"')}
+            errors = self._hierarchy_errors(hierarchy_state, changed_hierarchy_ids)
+            if errors:
+                raise RevisionError(errors[0], code="INVALID_HIERARCHY")
         if self._table_exists(connection, "NormalizedTimes", "data"):
             mismatch = connection.execute(
                 """
