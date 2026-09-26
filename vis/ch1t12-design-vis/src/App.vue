@@ -25,7 +25,9 @@
       :revision-panel-active="revisionPanelVisible || editMode"
       :edit-mode="editMode"
       :hierarchy-reparent-enabled="hierarchyReparentEnabled && !revisionBusy"
+      :hierarchy-reparent-proposal="hierarchyProposal"
       @hierarchy-reparent="handleHierarchyReparent"
+      @hierarchy-drag-state="hierarchyDragging = $event"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
       @selection-change="handleSelectionChange"
@@ -35,7 +37,7 @@
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
     <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy'"
       :style="hierarchyEditorStyle"
-      :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal"
+      :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal" :dragging="hierarchyDragging"
       :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
       :entity-options="hierarchyParentOptions" :candidates="hierarchyCandidates"
       :state="revisionState" :commits="commits"
@@ -112,6 +114,7 @@ const editMode = ref(false);
 const selectedFact = ref(null);
 const commits = ref([]);
 const hierarchyReparentEnabled = ref(false);
+const hierarchyDragging = ref(false);
 const hierarchyProposal = ref(null);
 const hierarchyCandidates = ref([]);
 const hierarchyReparentError = ref("");

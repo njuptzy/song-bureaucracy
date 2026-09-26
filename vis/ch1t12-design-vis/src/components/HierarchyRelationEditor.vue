@@ -3,9 +3,9 @@
     <header>
       <button class="editor-toggle" type="button" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整上下级</button>
     </header>
-    <div v-if="enabled && !collapsed" class="editor-body">
-      <div class="panel-heading"><strong>调整上下级关系</strong><button type="button" @click="collapsed = true">收起面板</button></div>
-      <p>先选中机构，再拖到新上级。也可选中机构后用下拉框选择上级。</p>
+    <div v-if="enabled" v-show="!collapsed && !dragging" class="editor-body">
+      <div class="panel-heading"><strong>调整上下级关系</strong><button type="button" @click="collapsed = true">收起</button></div>
+      <p class="drag-hint">选中机构，拖到新上级。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <label v-if="candidates.length">选择要纠正的原关系
         <select :disabled="busy" :value="proposal?.relationId || ''" @change="$emit('choose-relation', Number($event.target.value))">
@@ -13,16 +13,18 @@
           <option v-for="item in candidates" :key="item.relationId" :value="item.relationId">{{ titleOf(item.oldParentId) }} → 当前机构（关系 {{ item.relationId }}）</option>
         </select>
       </label>
-      <label>新上级
-        <select :disabled="busy" :value="proposal?.parentId || ''" @change="$emit('choose-parent', Number($event.target.value))">
-          <option value="" disabled>选择机构（将核验存续时间）</option>
-          <option v-for="entity in entityOptions" :key="entity.id" :value="entity.id">{{ entity.title }}</option>
-        </select>
-      </label>
+      <details class="manual-parent"><summary>手动选择上级</summary>
+        <label>新上级
+          <select :disabled="busy" :value="proposal?.parentId || ''" @change="$emit('choose-parent', Number($event.target.value))">
+            <option value="" disabled>选择机构（将核验存续时间）</option>
+            <option v-for="entity in entityOptions" :key="entity.id" :value="entity.id">{{ entity.title }}</option>
+          </select>
+        </label>
+      </details>
       <form v-if="proposal" @submit.prevent="preview">
         <p class="proposal"><strong>{{ proposal.childTitle }}</strong><br>{{ proposal.oldParentTitle }} → {{ proposal.parentTitle }}</p>
         <p v-if="proposal.originalTime || proposal.newParentTime">原上级纪年：{{ proposal.originalTime || '未注明' }}<br>新上级引用纪年：{{ proposal.newParentTime || '未注明' }}</p>
-        <p>纠正已有关系的上级端点，不是在 {{ proposal.year }} 年新增一次改隶事件。子端时间点保持不变；更换父端可能改变关系生效时间，请结合原文核对。</p>
+        <p>虚线位置为待确认预览。保留原关系纪年，保存草稿后更新连线；提交后才写入数据库。</p>
         <label>修改理由（必填）<textarea v-model="reason" rows="2" required :disabled="busy" /></label>
         <details><summary>补充原文证据（可选）</summary>
           <p>留空沿用原关系的证据。</p>
@@ -66,7 +68,7 @@
         <button type="button" :disabled="busy || !restoreHash || restoreHash === state?.head" @click="$emit('restore', restoreHash)">恢复所选版本</button>
       </details>
     </div>
-    <button v-if="enabled && collapsed" class="reopen-panel" type="button" @click="collapsed = false">展开校订面板</button>
+    <button v-if="enabled && collapsed && !dragging" class="reopen-panel" type="button" @click="collapsed = false">展开校订面板</button>
   </aside>
 </template>
 
@@ -74,7 +76,7 @@
 import {computed, ref, watch} from 'vue';
 import {revisionCommitSummary} from '../utils/revision_patch.js';
 const props = defineProps({
-  enabled: Boolean, proposal: {type: Object, default: null}, error: {type: String, default: ''}, busy: Boolean,
+  enabled: Boolean, dragging: Boolean, proposal: {type: Object, default: null}, error: {type: String, default: ''}, busy: Boolean,
   entityOptions: {type: Array, default: () => []}, candidates: {type: Array, default: () => []},
   state: {type: Object, default: null}, commits: {type: Array, default: () => []},
 });
@@ -84,6 +86,9 @@ const commitSummary = ref(''), restoreHash = ref('');
 const groups = computed(() => props.state?.draft?.groups || []);
 const titleOf = id => props.entityOptions.find(entity => entity.id === id)?.title || `机构 ${id}`;
 watch(() => props.proposal?.childId, () => { reason.value = ''; quotation.value = ''; citation.value = ''; });
+watch([() => props.dragging, () => props.proposal], ([dragging, proposal]) => {
+  if (!dragging && proposal) collapsed.value = false;
+});
 function preview() {
   if (!props.busy && props.proposal && reason.value.trim()) emit('preview', {reason: reason.value.trim(), quotation: quotation.value.trim(), citation: citation.value.trim()});
 }
@@ -102,17 +107,21 @@ function valueText(value) { return value == null || value === '' ? '未填写' :
 </script>
 
 <style scoped>
-.hierarchy-relation-editor { position: absolute; z-index: 30; width: 430px; transform-origin: top left; pointer-events: none; color: #563905; font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; font-size: 16px; line-height: 1.5; }
+.hierarchy-relation-editor { position: absolute; z-index: 30; width: 430px; transform-origin: top left; pointer-events: none; color: #563905; font-family: 'Songti SC', STSong, SimSun, serif; font-size: 13px; line-height: 1.6; }
 header { display: flex; justify-content: flex-end; align-items: center; }
 button, input, textarea, select { font: inherit; color: inherit; border: .8px solid #563905; border-radius: 0; background: #faf7ef; }
 button { cursor: pointer; padding: 5px 12px; min-height: 32px; pointer-events: auto; } button:disabled { opacity: .5; cursor: default; }
-.editor-toggle { box-sizing: border-box; width: var(--editor-control-width, 122px); height: var(--editor-control-height, 36px); min-height: 0; font-size: var(--editor-control-font, 16px); padding: 0; background: transparent; }
+.editor-toggle { box-sizing: border-box; width: var(--editor-control-width, 122px); height: var(--editor-control-height, 36px); min-height: 0; font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; font-size: var(--editor-control-font, 16px); padding: 0; background: transparent; }
 .editor-toggle[aria-pressed='true'] { background: #5639051f; border-width: 1.35px; }
 button:not(:disabled):hover { background: #56390514; }
-.panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid #9e896244; }
+.panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid #9e896244; }
+.panel-heading strong { font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; font-size: 16px; font-weight: 400; }
+.panel-heading button { border: 0; background: transparent; padding: 3px 0 3px 8px; }
 .reopen-panel { display: block; margin: 49px 0 0 auto; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #a23a26; outline-offset: 2px; }
-.editor-body { pointer-events: auto; margin-top: 49px; padding: 16px; border: .8px solid #9e8962; background: #faf7ef; max-height: 730px; overflow: auto; overscroll-behavior: contain; }
+.editor-body { box-sizing: border-box; width: 340px; pointer-events: auto; margin: 49px 0 0 auto; padding: 12px 14px; border: .8px solid #9e8962; background: #faf7ef; max-height: 620px; overflow: auto; overscroll-behavior: contain; }
+.editor-body strong { font-weight: 400; }
+.drag-hint { margin: 10px 0; }
 p { margin: 7px 0; } label { display: grid; gap: 4px; margin: 8px 0; }
 input, textarea, select { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px; } textarea { resize: vertical; }
 details { margin-top: 10px; padding-top: 8px; border-top: 1px solid #9e896244; } summary { cursor: pointer; }

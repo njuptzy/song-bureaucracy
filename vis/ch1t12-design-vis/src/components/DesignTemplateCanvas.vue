@@ -195,13 +195,16 @@ const props = defineProps({
   revisionPanelActive: { type: Boolean, default: false },
   editMode: { type: Boolean, default: false },
   hierarchyReparentEnabled: { type: Boolean, default: false },
+  hierarchyReparentProposal: { type: Object, default: null },
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state"]);
 const reparentDragLabel = ref("");
 const reparentDragStyle = ref({});
 let cancelReparentDrag = null;
+let reparentPreviewPending = false;
+let reparentPreviewKey = "";
 let suppressReparentClickUntil = 0;
 
 function proposeHierarchyReparent(parentId, relationId, childId = selectedId.value) {
@@ -221,6 +224,10 @@ function guardReparentClick(event) {
   }
 }
 
+function reparentProposalKey(proposal) {
+  return proposal ? `${proposal.childId}:${proposal.parentId}:${proposal.relationId}` : "";
+}
+
 function startHierarchyReparent(event) {
   if (!props.hierarchyReparentEnabled || viewMode.value !== "hierarchy" || event.button !== 0) return;
   const node = event.target.closest?.(".dynamic-tree-node[data-entity-id]");
@@ -230,46 +237,148 @@ function startHierarchyReparent(event) {
   event.preventDefault(); event.stopPropagation();
   if (pendingNodeClick) { window.clearTimeout(pendingNodeClick.timer); pendingNodeClick = null; }
   cancelReparentDrag?.();
-  let moved = false, target = null;
-  const clearTarget = () => { target?.classList.remove("hierarchy-drop-target"); target = null; };
-  const cleanup = () => {
-    clearTarget(); reparentDragLabel.value = "";
+  let moved = false, target = null, frame = null, landingFrame = null, avatar = null;
+  let delta = { x: 0, y: 0 }, lastEvent = event, targetProposal = null;
+  const svg = node.ownerSVGElement;
+  const source = node.classList.contains("inline-design-detail")
+    ? node.querySelector("polygon")?.parentElement || node : node;
+  const rootMatrix = svg.getScreenCTM();
+  const sourceMatrix = source.getScreenCTM();
+  if (!rootMatrix || !sourceMatrix) return;
+  const inverse = rootMatrix.inverse();
+  const matrix = inverse.multiply(sourceMatrix);
+  const origin = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
+  const matrixText = `matrix(${matrix.a} ${matrix.b} ${matrix.c} ${matrix.d} ${matrix.e} ${matrix.f})`;
+  const originalOpacity = source.style.opacity;
+  const proposals = new Map();
+  const clearTarget = () => {
+    target?.classList.remove("hierarchy-drop-target", "hierarchy-drop-invalid");
+    target = null; targetProposal = null;
+  };
+  const placeAvatar = (point) => avatar?.setAttribute("transform", `translate(${point.x} ${point.y}) ${matrixText}`);
+  const detach = () => {
     window.removeEventListener("pointermove", move, true);
     window.removeEventListener("pointerup", up, true);
     window.removeEventListener("pointercancel", cancel, true);
     window.removeEventListener("keydown", key, true);
+    window.removeEventListener("blur", cancel);
+  };
+  const cleanup = () => {
+    reparentPreviewPending = false;
+    reparentPreviewKey = "";
+    detach();
+    if (frame != null) cancelAnimationFrame(frame);
+    if (landingFrame != null) cancelAnimationFrame(landingFrame);
+    avatar?.remove();
+    source.style.opacity = originalOpacity;
+    clearTarget(); reparentDragLabel.value = "";
+    emit("hierarchy-drag-state", false);
     cancelReparentDrag = null;
+  };
+  const draw = () => {
+    frame = null;
+    const e = lastEvent;
+    const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse);
+    delta = { x: point.x - origin.x, y: point.y - origin.y };
+    placeAvatar(delta);
+    const nextTarget = document.elementsFromPoint(e.clientX, e.clientY)
+      .map(el => el.closest?.(".dynamic-tree-node[data-entity-id]"))
+      .find(el => el && svgMountRef.value?.contains(el) && Number(el.dataset.entityId) !== id) || null;
+    if (nextTarget !== target) {
+      clearTarget(); target = nextTarget;
+      if (target) {
+        const parentId = Number(target.dataset.entityId);
+        if (!proposals.has(parentId)) {
+          try { proposals.set(parentId, { proposal: buildHierarchyReparentProposal(toRaw(props.data), currentSnapshot.value, id, parentId) }); }
+          catch (error) { proposals.set(parentId, { error }); }
+        }
+        targetProposal = proposals.get(parentId);
+        target.classList.add(targetProposal.proposal ? "hierarchy-drop-target" : "hierarchy-drop-invalid");
+      }
+    }
+    reparentDragLabel.value = targetProposal?.proposal
+      ? `松开：移至${targetProposal.proposal.parentTitle}`
+      : targetProposal?.error?.message || "拖到新上级，Esc 取消";
+    reparentDragStyle.value = { left: `${Math.min(e.clientX + 18, window.innerWidth - 280)}px`, top: `${Math.min(e.clientY + 18, window.innerHeight - 80)}px` };
+  };
+  const settle = (destination, accepted) => {
+    reparentPreviewPending = accepted;
+    reparentPreviewKey = accepted ? reparentProposalKey(targetProposal?.proposal) : "";
+    detach();
+    if (frame != null) { cancelAnimationFrame(frame); frame = null; }
+    reparentDragLabel.value = "";
+    const from = { ...delta }, start = performance.now();
+    const duration = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 240;
+    const tick = (now) => {
+      const progress = duration ? Math.min(1, (now - start) / duration) : 1;
+      const eased = 1 - (1 - progress) ** 3;
+      placeAvatar({ x: from.x + (destination.x - from.x) * eased, y: from.y + (destination.y - from.y) * eased });
+      if (progress < 1) landingFrame = requestAnimationFrame(tick);
+      else if (accepted) {
+        landingFrame = null;
+        avatar?.classList.add("hierarchy-drop-preview");
+        // 保留待确认的位置预览，取消或保存草稿后由真实布局接管。
+        emit("hierarchy-drag-state", false);
+      } else cleanup();
+    };
+    landingFrame = requestAnimationFrame(tick);
   };
   const move = (e) => {
     if (e.pointerId !== event.pointerId) return;
     moved ||= Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) > 5;
     if (!moved) return;
     e.preventDefault(); e.stopPropagation();
-    reparentDragLabel.value = `调整上级：${entityMap.get(id)?.title || id}`;
-    reparentDragStyle.value = { left: `${e.clientX + 12}px`, top: `${e.clientY + 12}px` };
-    clearTarget();
-    target = document.elementsFromPoint(e.clientX, e.clientY)
-      .map(el => el.closest?.(".dynamic-tree-node[data-entity-id]"))
-      .find(el => el && svgMountRef.value?.contains(el) && Number(el.dataset.entityId) !== id) || null;
-    target?.classList.add("hierarchy-drop-target");
+    if (!avatar) {
+      emit("hierarchy-drag-state", true);
+      avatar = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      avatar.classList.add("hierarchy-drag-avatar");
+      avatar.setAttribute("aria-hidden", "true");
+      const clone = source.cloneNode(true);
+      clone.removeAttribute("transform"); clone.style.visibility = "visible"; clone.style.opacity = "1";
+      for (const element of [clone, ...clone.querySelectorAll("*")]) {
+        element.removeAttribute("id"); element.removeAttribute("data-entity-id");
+        element.removeAttribute("tabindex"); element.style.pointerEvents = "none";
+      }
+      clone.querySelectorAll(".node-change-indicator").forEach(el => el.remove());
+      avatar.appendChild(clone); svg.appendChild(avatar);
+      source.style.opacity = "0.25";
+    }
+    lastEvent = e;
+    if (frame == null) frame = requestAnimationFrame(draw);
   };
   const up = (e) => {
     if (e.pointerId !== event.pointerId) return;
+    if (!moved) { cleanup(); return; }
+    lastEvent = e;
+    if (frame != null) { cancelAnimationFrame(frame); frame = null; }
+    draw();
     const parentId = Number(target?.dataset.entityId);
-    cleanup();
-    if (!moved) return;
     suppressReparentClickUntil = Date.now() + 400;
     e.preventDefault(); e.stopPropagation();
-    if (parentId) proposeHierarchyReparent(parentId, null, id);
-    else emit("hierarchy-reparent", { error: "请将机构拖到图中的真实上级机构节点上。" });
+    const proposal = parentId ? proposeHierarchyReparent(parentId, null, id) : null;
+    if (proposal) {
+      const bounds = target.getBoundingClientRect();
+      const sourceBounds = source.getBoundingClientRect();
+      const destination = new DOMPoint(bounds.x + bounds.width / 2 - sourceBounds.x - sourceBounds.width / 2,
+        bounds.bottom + 8 - sourceBounds.y).matrixTransform(new DOMMatrix([inverse.a, inverse.b, inverse.c, inverse.d, 0, 0]));
+      settle(destination, true);
+    } else {
+      if (!parentId) emit("hierarchy-reparent", { error: "未放到上级机构，节点已退回原位。" });
+      settle({ x: 0, y: 0 }, false);
+    }
   };
-  const cancel = () => { suppressReparentClickUntil = Date.now() + 400; cleanup(); };
+  const cancel = (e) => {
+    if (e?.type === "pointercancel" && e.pointerId !== event.pointerId) return;
+    suppressReparentClickUntil = Date.now() + 400;
+    if (avatar) settle({ x: 0, y: 0 }, false); else cleanup();
+  };
   const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); cancel(); } };
-  cancelReparentDrag = cancel;
+  cancelReparentDrag = cleanup;
   window.addEventListener("pointermove", move, { capture: true, passive: false });
   window.addEventListener("pointerup", up, true);
   window.addEventListener("pointercancel", cancel, true);
   window.addEventListener("keydown", key, true);
+  window.addEventListener("blur", cancel);
 }
 const initialState = props.initialState || {};
 
@@ -9131,6 +9240,7 @@ async function renderTemplate() {
 }
 
 function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) {
+  cancelReparentDrag?.();
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
   if (!svg) {
     renderTemplate();
@@ -9191,6 +9301,9 @@ function flushTimelineRefresh(rebindStatic = false) {
 
 watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
 watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
+watch(() => props.hierarchyReparentProposal, (proposal) => {
+  if (reparentPreviewPending && reparentProposalKey(proposal) !== reparentPreviewKey) cancelReparentDrag?.();
+});
 watch(() => props.globalUndoAvailable, () => {
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
   if (svg) ensureGlobalUndoControl(svg);
@@ -9231,8 +9344,11 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #a23a26; font: inherit; }
-.svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 4px; }
+.hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; max-width: 260px; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #9e8962; font: 13px/1.5 "Songti SC", SimSun, serif; }
+.svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 5px; filter: drop-shadow(0 2px 3px #56390533); }
+.svg-mount :deep(.hierarchy-drop-invalid) { outline: 1px dashed #9e8962; outline-offset: 5px; }
+.svg-mount :deep(.hierarchy-drag-avatar) { pointer-events: none; filter: drop-shadow(0 4px 5px #56390540); }
+.svg-mount :deep(.hierarchy-drop-preview) { outline: 1px dashed #a23a26; outline-offset: 3px; }
 .focus-navigation-status {
   position: absolute;
   inset-block-start: 14%;
