@@ -1505,6 +1505,16 @@ function hierarchyLevels(rootId, maxDepth) {
   return levels;
 }
 
+function revealManualBranch(nodeData) {
+  if (!stepVisibleEntityIds) return;
+  // 自动只展开变化；用户明确展开的分支允许浏览完整成员，但不清除变化标记。
+  const ids = nodeData.isVirtual ? nodeData.memberEntityIds || []
+    : [...childrenFor(nodeData.id).map(edge => edge.child),
+      ...(currentGhostPlan?.childGhosts?.get(nodeData.id) || []).map(ghost => ghost.id)];
+  for (const id of ids) stepVisibleEntityIds.add(id);
+  stepRevealBase = null;
+}
+
 function hierarchyTreeData(rootId, depth = 0, visiting = new Set()) {
   const entity = entityMap.get(rootId);
   if (!entity || visiting.has(rootId)) return null;
@@ -3493,6 +3503,7 @@ function renderDynamicHierarchy(svg) {
         );
         if (!wasExpanded) lastExpandedSubordinateGroupId = node.data.id;
         if (!wasExpanded) {
+          revealManualBranch(node.data);
           renderSubordinateGroupCandidate();
           return;
         }
@@ -3510,10 +3521,12 @@ function renderDynamicHierarchy(svg) {
         );
         if (!spaceAwareExpansion.value) lastExpandedHierarchyId = null;
         if (!wasExpanded) {
+          revealManualBranch(node.data);
           renderInstitutionGroupCandidate();
           return;
         }
       } else if (collapsedHierarchyIds.has(node.data.id)) {
+        revealManualBranch(node.data);
         collapsedHierarchyIds.delete(node.data.id);
       } else {
         collapsedHierarchyIds.add(node.data.id);
@@ -3566,6 +3579,7 @@ function renderDynamicHierarchy(svg) {
               );
               lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
             } else {
+              revealManualBranch(node.data);
               const fallbackPath = hierarchyExpansionPath(node);
               expandedHierarchyPath = mergeExpansionPaths(
                 expandedHierarchyPath,

@@ -8,6 +8,26 @@ import { nodeChangeIndicatorLayout, nodeChangeIndicatorItems } from './node_chan
 
 // Execute the actual canvas orchestration with small data/DOM-independent doubles.
 const canvas = readFileSync(new URL("../components/DesignTemplateCanvas.vue", import.meta.url), "utf8");
+test('变化模式允许手动展开其它分支，仅放行该分支且保留变化标记', () => {
+  const changes = {childrenAdded: [2]};
+  const context = loadFunctions(['revealManualBranch'], {
+    stepVisibleEntityIds: new Set([1, 2]), stepRevealBase: {},
+    currentGhostPlan: {childGhosts: new Map([[3, [{id: 6}]]])},
+    stepReveal: {value: {changes}},
+    childrenFor: id => id === 3 ? [{child: 4}, {child: 5}] : [],
+  });
+  context.revealManualBranch({id: 'group', isVirtual: true, memberEntityIds: [3, 4, 5]});
+  assert.deepEqual([...context.stepVisibleEntityIds], [1, 2, 3, 4, 5]);
+  assert.equal(context.stepVisibleEntityIds.has(99), false);
+  assert.equal(context.stepReveal.value.changes, changes);
+  context.stepVisibleEntityIds = new Set([1, 2, 3]);
+  context.revealManualBranch({id: 3});
+  assert.deepEqual([...context.stepVisibleEntityIds], [1, 2, 3, 4, 5, 6]);
+  assert.equal(context.stepReveal.value.changes, changes);
+  context.stepVisibleEntityIds = null;
+  context.revealManualBranch({id: 3});
+  assert.equal(context.stepVisibleEntityIds, null);
+});
 test('动画几何和目标DOM都指向编制卡，而非同编号隐藏基础节点', () => {
   const base = {dataset: {entityId: '3'}, getCTM: () => ({e: 10})};
   const card = {dataset: {entityId: '3'}, getCTM: () => ({e: 90})};
