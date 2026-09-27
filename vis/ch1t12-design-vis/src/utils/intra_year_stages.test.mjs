@@ -362,3 +362,27 @@ test("改名按同一机构比较：原下级不算改隶，旧名不算撤、�
   assert.deepEqual(back.childrenRemoved, [4]);
   assert.equal(back.descendantChanges.some((item) => item.id === 3), false);
 });
+
+test("观察范围外的改名不算入本步变化", () => {
+  const point = (id, year, event, extra = {}) => ({ id, year_start: year, year_end: year, time_type: "exact", event, prev_id: null, ...extra });
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 7, title: "内班院左班都知", type: "官职" },
+      { id: 8, title: "黄门院左班都知", type: "官职" },
+    ],
+    timepoints: {
+      1: [point(10, 960, "沿置", { lifecycle_effect: "activate" })],
+      7: [point(70, 960, "置", { lifecycle_effect: "activate" }), point(71, 994, "改名", { prev_id: 70 })],
+      8: [point(80, 994, "由内班院左班都知改名", { event_type: "rename", lifecycle_effect: "activate" })],
+    },
+    hierarchyEdges: [],
+    staffEdges: [],
+    evolutionEdges: [{ id: 90, source: 7, target: 8, states: [{ id: 90, subject_timepoint_id: 71, object_timepoint_id: 80 }] }],
+  };
+  const before = buildMomentSnapshot(data, 993.9);
+  const after = buildMomentSnapshot(data, 994.9);
+  assert.deepEqual([...after.renamedFrom], [[8, 7]]);
+  const change = diffFocusFacts(focusFacts(before, 1, []), focusFacts(after, 1, []));
+  assert.equal(change.renamed, undefined);
+});

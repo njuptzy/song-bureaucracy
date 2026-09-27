@@ -8133,7 +8133,12 @@ function revealStepChanges(changes) {
     && snapshot.entityIds.has(id)
     && !collectiveEntityIds.has(id)
     && !seatEntityIds.has(id);
-  const anchor = entityMap.get(observedEntityId());
+  // 观察的机构此刻已改名：展开、定位都落到新名（同一机构）上。
+  const observed = entityMap.get(observedEntityId());
+  const renamedTo = observed && !snapshot.entityIds.has(observed.id)
+    ? [...(snapshot.renamedFrom || [])].find(([, from]) => from === observed.id)?.[0]
+    : null;
+  const anchor = renamedTo != null ? entityMap.get(renamedTo) : observed;
   const anchorPresent = anchor && snapshot.entityIds.has(anchor.id);
   const staffChanged = changes.staffAdded.length || changes.staffRemoved.length || changes.staffChanged.length;
   // 每个变化对象都累积展开路径，不只取第一个后继。跨类别仍由完整明细保留。

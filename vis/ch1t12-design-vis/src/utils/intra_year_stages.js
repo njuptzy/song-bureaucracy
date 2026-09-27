@@ -133,10 +133,12 @@ export function focusSignature(snapshot, focusId, lineageIds = []) {
   ]);
 }
 
-// 本段发生的改名：新名此刻存续、旧名此刻不在，且上一段恰好相反。
+// 本段发生的改名：新名此刻存续、旧名此刻不在，且上一段恰好相反。只取观察范围内的。
 function renamePairs(previous, next) {
   const pairs = [];
+  const inScope = (id) => previous.scopeIds?.has(id) || next.scopeIds?.has(id);
   for (const [to, from] of next.renamedFrom || []) {
+    if (!inScope(from) && !inScope(to)) continue;
     if (previous.entityIds?.has(from) && !previous.entityIds?.has(to)
       && next.entityIds?.has(to) && !next.entityIds?.has(from)) pairs.push({ from, to });
   }
