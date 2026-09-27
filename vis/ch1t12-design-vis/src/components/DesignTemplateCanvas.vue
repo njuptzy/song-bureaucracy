@@ -8230,7 +8230,9 @@ const PARENT_STATUS_MARKS = {
     tip: (title) => `${title}：自身设撤记载表明此时仍存续，但原上级已不存在，辞典未载此期隶属`,
   },
 };
-const PARENT_STATUS_MARK_OFFSET = 9; // 小字基线距节点底边
+// 小字基线距节点底边。节点底边线宽 2（外扩 1）；底边到下一层连线横段约 11.6，
+// 8px 字配 2px 描边：字顶离开底边线，字底不碰连线。
+const PARENT_STATUS_MARK_OFFSET = 9.5;
 const PARENT_STATUS_MARK_CLEARANCE = 13; // 指向该节点的箭头终点须落在小字之下
 
 function parentStatusMark(entityId) {
@@ -8249,13 +8251,12 @@ function appendParentStatusMark(nodeGroup, bounds, nodeData, kind) {
     y: bounds.y + bounds.height + PARENT_STATUS_MARK_OFFSET,
     "text-anchor": "middle",
   });
-  mark.style.fontSize = "9px";
+  mark.style.fontSize = "8px";
   mark.style.fill = "#918069";
   mark.style.visibility = "visible";
-  // 节点底部到下一层连线只有约 12 个单位，小字会压在变化虚线框上；
-  // 以纸色描边留白，盖住字下的虚线，不再挪动布局。
+  // 小字会压在变化虚线框（底边外 4）上；以纸色描边留白盖住字下的虚线，不挪动布局。
   mark.style.stroke = "#f5f3ec";
-  mark.style.strokeWidth = "3px";
+  mark.style.strokeWidth = "2px";
   mark.style.strokeLinejoin = "round";
   mark.style.paintOrder = "stroke";
   mark.textContent = spec.text;
