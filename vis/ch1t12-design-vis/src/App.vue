@@ -215,12 +215,13 @@ function updateRevisionPanelGeometry() {
   const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
   const controls = HIERARCHY_HEADER_LAYOUT;
   hierarchyEditorStyle.value = {
-    left: `${offsetX + (controls.reparentControlX + controls.controlWidth - 430) * scale}px`,
+    right: `${width - offsetX - (controls.reparentControlX + controls.controlWidth) * scale}px`,
     top: `${offsetY + controls.settingsY * scale}px`,
-    transform: `scale(${scale})`,
-    '--editor-control-width': `${controls.controlWidth}px`,
-    '--editor-control-height': `${controls.settingsHeight}px`,
-    '--editor-control-font': `${controls.settingsFontSize}px`,
+    '--editor-control-width': `${controls.controlWidth * scale}px`,
+    '--editor-control-height': `${controls.settingsHeight * scale}px`,
+    '--editor-control-font': `${controls.settingsFontSize * scale}px`,
+    '--editor-panel-top': `${85 * scale}px`,
+    '--editor-panel-max-height': `${Math.max(120, height - offsetY - 116 * scale - 20)}px`,
   };
   revisionPanelStyle.value = {
     display: REVISION_PANEL_BOUNDS.collapsed ? "none" : undefined,
