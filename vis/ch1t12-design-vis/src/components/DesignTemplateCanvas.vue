@@ -1215,10 +1215,7 @@ function fitVerticalBarLabel(label, fullTitle, rect) {
   const width = Number(rect.getAttribute("width"));
   const height = Number(rect.getAttribute("height"));
   if (![x, y, width, height].every(Number.isFinite)) return;
-  const maxGlyphs = 12;
-  const displayTitle = fullTitle.length > maxGlyphs
-    ? `${fullTitle.slice(0, maxGlyphs - 1)}…`
-    : fullTitle;
+  const glyphs = [...String(fullTitle || "")];
   label.replaceChildren();
   label.removeAttribute("transform");
   label.removeAttribute("text-anchor");
@@ -1226,19 +1223,21 @@ function fitVerticalBarLabel(label, fullTitle, rect) {
   label.style.writingMode = "horizontal-tb";
   label.style.textOrientation = "mixed";
   label.setAttribute("text-anchor", "middle");
-  // 长名称在加宽的书脊内按传统顺序分成右、左两列，避免靠增加高度换字号。
-  const columns = displayTitle.length > 6
-    ? [
-      displayTitle.slice(0, Math.ceil(displayTitle.length / 2)),
-      displayTitle.slice(Math.ceil(displayTitle.length / 2)),
-    ]
-    : [displayTitle];
-  const longestColumn = Math.max(...columns.map((column) => column.length));
+  // 官职名完整显示：六字以内单列；更长的按传统顺序分成右起若干列，列数取字号最大
+  // 的方案（受书脊正文高度与宽度共同约束），不截断。
   const bodyHeight = height - 34;
-  const fontSize = Math.min(
-    INLINE_COMPOSITION.titleFontSize,
-    bodyHeight / Math.max(1, longestColumn)
-  );
+  const usableWidth = width * 0.9;
+  const sizeFor = (count) => {
+    const longest = Math.max(...splitVerticalColumns(glyphs, count).map((column) => column.length), 1);
+    return Math.min(INLINE_COMPOSITION.titleFontSize, bodyHeight / longest, usableWidth / (count * 1.08));
+  };
+  let columnCount = 1;
+  if (glyphs.length > 6) {
+    columnCount = 2;
+    for (let count = 3; count <= 4; count += 1) if (sizeFor(count) > sizeFor(columnCount)) columnCount = count;
+  }
+  const columns = splitVerticalColumns(glyphs, columnCount).map((column) => column.join(""));
+  const fontSize = sizeFor(columnCount);
   label.style.fontSize = `${fontSize}px`;
   const centerX = x + width / 2;
   const top = y + 7;
@@ -1962,24 +1961,32 @@ function elementBounds(element) {
   }
 }
 
-// 长名分右、左两列：优先在最靠近中点的顿号等标点之后断开，标点不落在列首。
-const NODE_LABEL_BREAK_AFTER = new Set(["、", "，", "；"]);
-function splitNodeLabelColumns(title) {
-  const middle = Math.ceil(title.length / 2);
-  let split = middle;
-  let best = Infinity;
-  title.forEach((glyph, index) => {
-    const candidate = index + 1;
-    if (!NODE_LABEL_BREAK_AFTER.has(glyph) || candidate >= title.length) return;
-    // 断点离中点太远会让一列过长，超过总长三分之二就不用。
-    if (Math.max(candidate, title.length - candidate) > Math.ceil(title.length * 2 / 3)) return;
-    if (Math.abs(candidate - middle) < best) {
-      best = Math.abs(candidate - middle);
-      split = candidate;
+// 竖排长名分成若干列（按传统顺序从右往左）：各断点优先落在目标位置附近的顿号等
+// 标点之后，标点不落在列首；附近没有标点时均分。
+const VERTICAL_LABEL_BREAK_AFTER = new Set(["、", "，", "；"]);
+function splitVerticalColumns(glyphs, count) {
+  const length = glyphs.length;
+  if (count <= 1 || length <= 1) return [glyphs];
+  const window = Math.max(1, Math.floor(length / (3 * count)));
+  const breaks = [];
+  let previous = 0;
+  for (let index = 1; index < count; index += 1) {
+    const target = Math.round(length * index / count);
+    let split = target;
+    let best = Infinity;
+    for (let candidate = target - window; candidate <= target + window; candidate += 1) {
+      if (candidate <= previous || candidate >= length) continue;
+      if (VERTICAL_LABEL_BREAK_AFTER.has(glyphs[candidate - 1]) && Math.abs(candidate - target) < best) {
+        best = Math.abs(candidate - target);
+        split = candidate;
+      }
     }
-  });
-  while (split < title.length && NODE_LABEL_BREAK_AFTER.has(title[split])) split += 1;
-  return [title.slice(0, split), title.slice(split)];
+    while (split < length && VERTICAL_LABEL_BREAK_AFTER.has(glyphs[split])) split += 1;
+    split = Math.max(previous + 1, Math.min(split, length - (count - index)));
+    breaks.push(split);
+    previous = split;
+  }
+  return [0, ...breaks].map((from, index) => glyphs.slice(from, breaks[index] ?? length));
 }
 
 // 机构名总是完整显示：放得下时用原字号单列；稍长时单列缩小字号；再长则按传统
@@ -1998,7 +2005,7 @@ function fitDynamicNodeLabel(label, fullTitle, polygonBounds) {
     if (singleSize < NODE_LABEL_FONT_SIZE) label.style.fontSize = `${singleSize}px`;
     else label.style.removeProperty("font-size");
   } else {
-    const columns = splitNodeLabelColumns(title);
+    const columns = splitVerticalColumns(title, 2);
     const perColumn = Math.max(...columns.map((column) => column.length));
     const size = Math.min(availableLength / perColumn, availableWidth / 2);
     label.style.fontSize = `${size}px`;
