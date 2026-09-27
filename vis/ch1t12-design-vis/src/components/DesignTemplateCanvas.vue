@@ -23,9 +23,7 @@
       </header>
       <div v-if="compareYear != null" class="compare-months">
         <button v-for="option in compareOptions" :key="option.key" type="button"
-          :class="{ changed: option.changeLabels.length }"
-          :title="`${option.label}${option.key === 'start' || option.moment == null ? '' : '末'}${option.changeLabels.length ? `：观察机构变化 ${option.changeLabels.join('、')}` : ''}`"
-          @click="compareToMoment(option)">{{ option.short }}</button>
+          @click="compareToMoment(option)">{{ option.label }}</button>
       </div>
       <p v-else class="compare-hint">{{ YEAR_MIN }}–{{ YEAR_MAX }}</p>
     </div>
@@ -52,7 +50,7 @@ import {
 } from "../utils/snapshot";
 import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
-import { compareMonthOptions, momentText } from "../utils/compare_moments.js";
+import { compareStageOptions, momentText } from "../utils/compare_moments.js";
 import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
@@ -6982,7 +6980,7 @@ const compareYear = computed(() => {
 const compareOptions = computed(() => {
   const year = compareYear.value;
   if (year == null || comparePicker.value == null) return [];
-  return compareMonthOptions(year, intraYearStagesFor(year));
+  return compareStageOptions(year, intraYearStagesFor(year));
 });
 const compareCurrentText = computed(() => {
   if (comparePicker.value == null) return "";
@@ -7022,7 +7020,7 @@ function onSvgMountPointerDown(event) {
 function compareToMoment(option) {
   const year = compareYear.value;
   if (year == null || viewMode.value !== "hierarchy") return;
-  const target = momentText(year, option.moment, option.changeLabels.at(-1));
+  const target = momentText(year, option.moment, option.label);
   const reveal = prepareStepReveal(`较${compareCurrentText.value}（比较至${target}）`);
   closeComparePicker();
   if (singleSelectedYear() === year) {
@@ -9633,20 +9631,9 @@ onUnmounted(() => {
 .compare-picker input::-webkit-inner-spin-button, .compare-picker input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .compare-picker .compare-close { margin-inline-start: auto; border: none; padding: 0 2px; cursor: pointer; }
 .compare-hint { margin: 4px 0 0; color: #918069; }
-.compare-months { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 6px; }
-.compare-months button { position: relative; height: 18px; padding: 0; cursor: pointer; }
+.compare-months { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.compare-months button { height: 18px; padding: 0 5px; cursor: pointer; white-space: nowrap; }
 .compare-months button:hover { background: #a5a68d33; }
-.compare-months button.changed { border-color: #563905; }
-.compare-months button.changed::after {
-  content: "";
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: #a23a26;
-}
 .compare-picker :is(button, input):focus-visible { outline: 1px solid #a23a26; outline-offset: 0; }
 .sr-only {
   position: absolute;
