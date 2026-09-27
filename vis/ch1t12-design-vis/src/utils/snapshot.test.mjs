@@ -965,3 +965,48 @@ test("有明确始置记载时，早于始置的关系证据不能证明实体�
   assert.equal(buildYearSnapshot(data, 988).entityIds.has(2), false);
   assert.equal(buildYearSnapshot(data, 990).entityIds.has(2), true);
 });
+
+test("上级缺席期间设立的下级不随上级连带隐去，标上级未载", () => {
+  // 三司 983 年分为三部、1003 年复合；三司都磨勘司 989 年设立，无撤销记载。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "三司都磨勘司", type: "机构" },
+      { id: 3, title: "三司推勘院", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        timepoint(11, 983, "分为三部", { prev_id: 10, lifecycle_effect: "deactivate" }),
+        timepoint(12, 1003, "三部重合为三司", { prev_id: 11, lifecycle_effect: "activate" }),
+      ],
+      2: [timepoint(20, 989, "始置", { event_type: "establish", lifecycle_effect: "activate" })],
+      3: [timepoint(30, 975, "始置", { event_type: "establish", lifecycle_effect: "activate" })],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+      { id: 41, parent: 1, child: 3, periods: [], states: [{ id: 41, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  const during = buildYearSnapshot(data, 995);
+  assert.equal(during.entityIds.has(2), true);
+  assert.equal(during.unparentedIds.has(2), true);
+  // 上级在时设立、无撤销记载的下级，上级缺席时仍连带隐去。
+  assert.equal(during.entityIds.has(3), false);
+  const restored = buildYearSnapshot(data, 1005);
+  assert.equal(restored.unparentedIds.has(2), false);
+  assert.equal(restored.hierarchyEdges.some((edge) => edge.child === 2 && edge.parent === 1), true);
+  assert.equal(buildYearSnapshot(data, 985).entityIds.has(2), false);
+  // 上级复设后下级已挂回；上级再次罢废时按常规连带隐去，不再豁免。
+  // 截面索引按数据对象缓存，改数据须用新对象。
+  const later = {
+    ...data,
+    timepoints: {
+      ...data.timepoints,
+      1: [...data.timepoints[1], timepoint(13, 1082, "罢三司", { prev_id: 12, lifecycle_effect: "deactivate" })],
+    },
+  };
+  assert.equal(buildYearSnapshot(later, 1090).entityIds.has(2), false);
+});
