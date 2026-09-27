@@ -471,6 +471,7 @@ const hierarchyAnimationEnabled = ref(false);
 const svgCache = new Map();
 const hierarchyTemplateCache = new WeakMap();
 const yearSnapshotCache = new Map();
+let yearSnapshotDataIdentity = null;
 // 年内分段：选中单一年份时，可按月日查看该年内某一时刻的截面；null 表示年末。
 const intraYearMoment = ref(null);
 const intraYearStagesCache = new Map();
@@ -683,6 +684,14 @@ function applyHierarchyExpansion(saved) {
 }
 
 function yearSnapshot(year) {
+  // 草稿切换必须在首次读取时失效，不能等 post watcher 再清缓存。
+  // 否则清除拖动预览会读到旧上级，并让 computed 缓住错误快照。
+  const data = toRaw(props.data);
+  const identity = navigationDataIdentity(data);
+  if (yearSnapshotDataIdentity !== identity) {
+    yearSnapshotCache.clear();
+    yearSnapshotDataIdentity = identity;
+  }
   if (yearSnapshotCache.has(year)) {
     const cached = yearSnapshotCache.get(year);
     yearSnapshotCache.delete(year);
@@ -690,7 +699,7 @@ function yearSnapshot(year) {
     return cached;
   }
   // 传原始对象：数据挂在深层响应式 ref 上，经代理遍历数千时间点会慢数倍。
-  const snapshot = buildYearSnapshot(toRaw(props.data), year);
+  const snapshot = buildYearSnapshot(data, year);
   yearSnapshotCache.set(year, snapshot);
   if (yearSnapshotCache.size > 16) {
     yearSnapshotCache.delete(yearSnapshotCache.keys().next().value);
