@@ -5,6 +5,7 @@ import test from "node:test";
 import { buildSubordinateGroupNodes, subordinateGroupId } from './subordinate_groups.js';
 import { navigationDataIdentity, inheritNavigationDataIdentity } from './navigation_data_identity.js';
 import { nodeChangeIndicatorLayout, nodeChangeIndicatorItems } from './node_change_indicator.js';
+import { placeMovedRootsBesideOrigin } from './institution_order.js';
 
 // Execute the actual canvas orchestration with small data/DOM-independent doubles.
 const canvas = readFileSync(new URL("../components/DesignTemplateCanvas.vue", import.meta.url), "utf8");
@@ -248,7 +249,7 @@ test("步进只显示变化节点和祖先路径，退出变化浏览后恢复�
   ]);
   const context = loadFunctions(['hierarchyTreeData', 'settleStepReveal'], {
     entityMap, childrenFor: id => (id === 1 ? [2, 3, 4] : id === 2 ? [5] : id === 3 ? [6] : []).map(child => ({child})),
-    compareInstitutionIds: (a, b) => a - b, expandedHierarchyPath: [1, 2],
+    compareInstitutionIds: (a, b) => a - b, placeMovedRootsBesideOrigin, expandedHierarchyPath: [1, 2],
     currentGhostPlan: null, stepVisibleEntityIds: new Set([1, 2, 5]),
     showVirtualNodes: {value: true}, buildSubordinateGroupNodes,
     expandedSubordinateGroupIds: [subordinateGroupId(1, '财税贸易与专务')],
@@ -279,7 +280,7 @@ test("观察机构与原上级同一步撤销时，根虚影仍标本步撤而�
 test("制度组只剩观察虚影时保留展开状态，不退回其他活节点的分组", () => {
   const entityMap = new Map([[1, { id: 1, group: "观察组" }], [2, { id: 2, group: "其他组" }]]);
   const context = loadFunctions(["categoryForestData"], {
-    hierarchyRootEntities: () => [entityMap.get(2)], compareInstitutionIds: (a, b) => a - b,
+    hierarchyRootEntities: () => [entityMap.get(2)], compareInstitutionIds: (a, b) => a - b, placeMovedRootsBesideOrigin,
     currentGhostPlan: { rootGhosts: new Map([[1, "已撤"]]) }, entityMap,
     entityCategory: () => "中央机构", entityInstitutionGroup: (entity) => entity.group,
     institutionGroupId: (_, group) => group,
@@ -351,7 +352,7 @@ test('变化揭示在根层过滤无关兄弟，保留有关同级后继和观�
   const entityMap = new Map([1, 2, 3, 4].map(id => [id, {id}]));
   const context = loadFunctions(['categoryForestData'], {
     hierarchyRootEntities: () => [2, 3, 4].map(id => entityMap.get(id)),
-    compareInstitutionIds: (a, b) => a - b,
+    compareInstitutionIds: (a, b) => a - b, placeMovedRootsBesideOrigin,
     currentGhostPlan: {rootGhosts: new Map([[1, '撤']])}, entityMap,
     entityCategory: () => '中央机构', entityInstitutionGroup: () => '同组', institutionGroupId: () => '同组',
     expandedInstitutionGroupIds: ['同组'], collapsedHierarchyIds: new Set(),

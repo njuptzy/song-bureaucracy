@@ -161,6 +161,7 @@ import {
 import {
   compareInstitutionIdsBySourceOrder,
   compareInstitutionsBySourceOrder,
+  placeMovedRootsBesideOrigin,
 } from "../utils/institution_order";
 import { renderEvolutionOverlay } from "../renderers/evolution_renderer";
 import { renderTimetreeOverlay } from "../renderers/timetree_renderer";
@@ -1868,7 +1869,11 @@ function categoryForestData(category) {
   const ghostRoots = [...(currentGhostPlan?.rootGhosts || new Map())]
     .filter(([id]) => !orderedRoots.includes(id) && entityMap.get(id) && entityCategory(entityMap.get(id)) === category);
   const ghostRootTag = new Map(ghostRoots);
-  const rootsWithGhosts = [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds);
+  const rootsWithGhosts = placeMovedRootsBesideOrigin(
+    [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds),
+    currentGhostPlan,
+    (id) => (currentSnapshot.value?.hierarchyEdges || []).filter((edge) => edge.child === id).map((edge) => edge.parent),
+  );
   const availableGroupIds = new Set(rootsWithGhosts.map((entityId) => {
     const entity = entityMap.get(entityId);
     return institutionGroupId(category, entityInstitutionGroup(entity, category));
