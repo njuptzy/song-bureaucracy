@@ -3034,6 +3034,11 @@ function renderDynamicHierarchy(svg) {
   // 下属虚拟分组只是矮横框：它与上级、与组内机构之间都按真实层级
   // 相同的净空紧贴排布，不再各占一整层层高。
   const realLayerClearance = depthGap - templatePolygonBounds.height;
+  // 移出虚影指向新位置的箭头需要专用通道：虚影所在层整体下移，
+  // 腾出的空间只走箭头，层级连线仍贴近上级，二者不再重叠。
+  const moveArrowLanes = ghostMoveLanes(hierarchyNodes);
+  ghostIdsWithMoveArrow = new Set(moveArrowLanes.pairs.map(({ ghost }) => ghost.data.id));
+  const moveLaneExtra = (node) => moveArrowLanes.extraByDepth.get(node.depth) || 0;
   const layerYCache = new Map();
   const hierarchyLayerY = (node) => {
     if (layerYCache.has(node)) return layerYCache.get(node);
@@ -3048,8 +3053,8 @@ function renderDynamicHierarchy(svg) {
         nodeVerticalOffsets(node.parent).bottom,
         nodeVerticalOffsets(node).top,
         realLayerClearance,
-      );
-    } else y = hierarchyLayerY(node.parent) + depthGap;
+      ) + moveLaneExtra(node);
+    } else y = hierarchyLayerY(node.parent) + depthGap + moveLaneExtra(node);
     layerYCache.set(node, y);
     return y;
   };
@@ -3105,9 +3110,11 @@ function renderDynamicHierarchy(svg) {
     if (!node.children?.length || node.data.isLayoutRoot) return [];
     const source = nodeLayout.get(node);
     const targets = node.children.map((child) => nodeLayout.get(child));
+    // 目标层为箭头通道下移过时，连线总线仍按原间距贴近上级。
+    const laneExtra = moveArrowLanes.extraByDepth.get(node.depth + 1) || 0;
     if (node.data.isVirtual) {
       const busY = virtualBusY(
-        source.bottom, Math.min(...targets.map((target) => target.top)), node.depth,
+        source.bottom, Math.min(...targets.map((target) => target.top)) - laneExtra, node.depth,
       );
       const [left, right] = virtualBusRange(source.x, targets.map((target) => target.x));
       return [
@@ -3117,7 +3124,7 @@ function renderDynamicHierarchy(svg) {
       ];
     }
     return targets.map((target, index) => {
-      const middleY = (source.bottom + target.top) / 2;
+      const middleY = (source.bottom + target.top - laneExtra) / 2;
       return {
         points: [
           [source.x, source.bottom], [source.x, middleY],
@@ -3903,7 +3910,7 @@ function renderDynamicHierarchy(svg) {
   }
 
   ensureGhostMoveArrowhead(svg);
-  appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout);
+  appendGhostMoveArrows(layer, moveArrowLanes, nodeLayout);
   for (const expandedDetailNode of expandedDetailNodes) {
     renderInlineDetailCard(
       svg,
@@ -8160,8 +8167,24 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   tag.textContent = nodeData.ghostTag;
   nodeGroup.appendChild(tag);
   if (nodeData.ghostTag !== "移出") return;
-  // 移出：虚影本身淡化后不易察觉，标签改为朱红底白字并写明去向。
-  tag.textContent = `移出→${ghostDestinationText(nodeData.ghostOf)}`;
+  // 移出：虚影本身淡化后不易察觉，标签改为朱红底白字；去向由箭头指出，
+  // 新位置不在画布上（画不出箭头）时才在下方补一行去向。完整去向见悬停提示。
+  const destination = ghostDestinationText(nodeData.ghostOf, Infinity);
+  const tip = svgElement("title");
+  tip.textContent = `${nodeData.title}：移出至${destination}`;
+  nodeGroup.appendChild(tip);
+  if (!ghostIdsWithMoveArrow.has(nodeData.id)) {
+    const line = svgElement("text", {
+      class: "cls-39",
+      x: bounds.x + bounds.width / 2,
+      y: bounds.y + bounds.height + gap + 21,
+      "text-anchor": "middle",
+    });
+    line.style.fontSize = "8px";
+    line.style.fill = "#a23a26";
+    line.textContent = `→${ghostDestinationText(nodeData.ghostOf, 3)}`;
+    nodeGroup.appendChild(line);
+  }
   tag.style.fill = NODE_CHANGE_PAPER;
   tag.style.opacity = "1";
   nodeGroup.appendChild(tag);
@@ -8183,43 +8206,81 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
 }
 
 // 移出机构的去向：当前截面中的上级；没有上级即成为独立机构。
-function ghostDestinationText(entityId) {
+function ghostDestinationText(entityId, maxLength = 6) {
   const parents = (currentSnapshot.value?.hierarchyEdges || [])
     .filter((edge) => edge.child === entityId)
     .map((edge) => titleOf(edge.parent))
     .filter(Boolean);
   if (!parents.length) return "独立";
   const text = parents.join("、");
-  return text.length > 6 ? `${text.slice(0, 6)}…` : text;
+  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
-// 移出机构：从原位置虚影画朱红虚线箭头指向它的新位置。
-function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
+const MOVE_LANE_GAP = 6;
+let ghostIdsWithMoveArrow = new Set(); // 本次绘制中画出指向箭头的移出虚影（布局节点 id）
+const MOVE_LANE_MARGIN = 10;
+
+// 移出虚影与其新位置（同一画布中的真实节点）配对，按虚影所在层分组。
+// 每层需要的额外高度 = 箭头条数 × 通道间距 + 上下留白。
+function ghostMoveLanes(hierarchyNodes) {
   const liveById = new Map();
   for (const node of hierarchyNodes) {
-    if (!node.data.isGhost && !node.data.isVirtual) liveById.set(node.data.id, node);
+    if (!node.data.isGhost && !node.data.isVirtual && !node.data.isLayoutRoot) liveById.set(node.data.id, node);
   }
+  const pairs = [];
   for (const node of hierarchyNodes) {
     if (!node.data.isGhost || node.data.ghostTag !== "移出") continue;
     const live = liveById.get(node.data.ghostOf);
-    const from = nodeLayout.get(node);
-    const to = live && nodeLayout.get(live);
+    if (live) pairs.push({ ghost: node, live });
+  }
+  const extraByDepth = new Map();
+  const countByDepth = new Map();
+  for (const { ghost } of pairs) countByDepth.set(ghost.depth, (countByDepth.get(ghost.depth) || 0) + 1);
+  for (const [depth, count] of countByDepth) extraByDepth.set(depth, count * MOVE_LANE_GAP + MOVE_LANE_MARGIN * 2);
+  return { pairs, extraByDepth };
+}
+
+// 移出机构：从原位置虚影沿专用通道画朱红虚线直角箭头指向新位置。
+// 横向跨度短的走靠近虚影的通道、长的走外侧，嵌套的箭头互不交叉；
+// 起点偏在虚影顶部右侧、终点偏在新位置底部左侧，避开层级连线的竖线。
+function appendGhostMoveArrows(layer, { pairs }, nodeLayout) {
+  const byDepth = new Map();
+  for (const pair of pairs) {
+    const from = nodeLayout.get(pair.ghost);
+    const to = nodeLayout.get(pair.live);
     if (!from || !to) continue;
-    const startY = to.y < from.y ? from.top : from.bottom;
-    const endY = to.y < from.y ? to.bottom + 3 : to.top - 3;
-    const midY = (startY + endY) / 2;
-    const path = svgElement("path", {
-      class: "step-ghost-move-arrow",
-      d: `M${from.x},${startY} C${from.x},${midY} ${to.x},${midY} ${to.x},${endY}`,
-      fill: "none",
-      stroke: "#a23a26",
-      "stroke-width": 1.2,
-      "stroke-dasharray": "4 3",
-      "stroke-opacity": 0.75,
-      "marker-end": "url(#step-ghost-move-arrowhead)",
+    if (!byDepth.has(pair.ghost.depth)) byDepth.set(pair.ghost.depth, []);
+    byDepth.get(pair.ghost.depth).push({ ...pair, from, to });
+  }
+  const arrivals = new Map();
+  for (const items of byDepth.values()) for (const item of items) {
+    arrivals.set(item.live, [...(arrivals.get(item.live) || []), item]);
+  }
+  for (const items of arrivals.values()) {
+    items.sort((a, b) => a.from.x - b.from.x);
+    items.forEach((item, index) => { item.endX = item.to.x - 9 - (items.length - 1 - index) * 3; });
+  }
+  for (const items of byDepth.values()) {
+    items.sort((a, b) => Math.abs(a.endX - a.from.x) - Math.abs(b.endX - b.from.x));
+    const laneBase = Math.min(...items.map((item) => item.from.top)) - MOVE_LANE_MARGIN;
+    items.forEach((item, index) => {
+      const laneY = laneBase - index * MOVE_LANE_GAP;
+      const startX = item.from.x + 9;
+      const upward = item.to.bottom < laneY;
+      const endY = upward ? item.to.bottom + 2 : item.to.top - 2;
+      const path = svgElement("path", {
+        class: "step-ghost-move-arrow",
+        d: `M${startX},${item.from.top} V${laneY} H${item.endX} V${endY}`,
+        fill: "none",
+        stroke: "#a23a26",
+        "stroke-width": 1.1,
+        "stroke-dasharray": "4 2.5",
+        "stroke-linejoin": "round",
+        "marker-end": "url(#step-ghost-move-arrowhead)",
+      });
+      path.style.pointerEvents = "none";
+      layer.appendChild(path);
     });
-    path.style.pointerEvents = "none";
-    layer.appendChild(path);
   }
 }
 
