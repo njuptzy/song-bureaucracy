@@ -845,3 +845,38 @@ test("实例不继承统称的层级边，按自身证据作为独立节点保�
   assert.equal(affiliated.entityIds.has(3), true);
   assert.equal(affiliated.hierarchyEdges.length, 0);
 });
+
+test("自身有明确起止的下级在上级罢废后仍在存续区间内保留，并标为上级未载", () => {
+  // 三司勾院：980 年设，986 年撤；三司 983 年分为三部。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "三司勾院", type: "机构" },
+      { id: 3, title: "三司推勘院", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "始置"), timepoint(11, 983, "废罢", { prev_id: 10 })],
+      2: [
+        timepoint(20, 980, "三部勾院合而为一", { lifecycle_effect: "activate" }),
+        timepoint(21, 986, "复分为三部勾院", { prev_id: 20, lifecycle_effect: "deactivate" }),
+      ],
+      3: [timepoint(30, 975, "始置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+      { id: 41, parent: 1, child: 3, periods: [], states: [{ id: 41, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  const during = buildYearSnapshot(data, 984);
+  assert.equal(during.entityIds.has(1), false);
+  assert.equal(during.entityIds.has(2), true);
+  assert.equal(during.unparentedIds.has(2), true);
+  // 没有自身撤销记载的下级仍随上级连带隐去。
+  assert.equal(during.entityIds.has(3), false);
+  // 到自身撤销时刻即退出。
+  assert.equal(buildYearSnapshot(data, 986).entityIds.has(2), false);
+  // 上级存续时不标上级未载。
+  assert.equal(buildYearSnapshot(data, 981).unparentedIds.has(2), false);
+});

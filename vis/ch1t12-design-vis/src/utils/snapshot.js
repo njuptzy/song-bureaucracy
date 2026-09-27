@@ -454,6 +454,9 @@ export function buildMomentSnapshot(data, moment) {
     hierarchyStateIndex, staffStateIndex, historicalChildren,
   } = snapshotIndex(data);
   const currentTimepointByEntity = new Map();
+  // 自身存续有明确起止（明确设立之后、其后有明确撤销）的实体：上级消失时不连带隐去。
+  // 例如三司勾院 980 年设、986 年撤，983 年三司分为三部后它仍存续。
+  const boundedEntityIds = new Set();
   for (const [entityId, entity] of entityById) {
     const local = localStates.get(entityId);
     const intervalIndex = upperBound(local.boundaries, year);
@@ -476,6 +479,7 @@ export function buildMomentSnapshot(data, moment) {
       let exists = null;
       let currentState = null;
       let explicitlyDeactivated = false;
+      let activatedAt = null; // 最近一次明确设立的生效时刻；明确撤销后清空
       for (const evidence of evidenceTimeline) {
         if (evidence.kind === "relation") {
           // 关系只能补足“尚无明确存废结论”的存在证据。实体已经由自身时间点
@@ -490,12 +494,14 @@ export function buildMomentSnapshot(data, moment) {
         if (effect === "activate") {
           exists = true;
           explicitlyDeactivated = false;
+          activatedAt = evidence.effectiveYear;
         }
         else if (effect === "deactivate") {
           // “分为四库”既可能表示原机构拆分终止，也可能表示仍存的上级下设四库。
           // 同一时间点若确实是上下级关系的父端，结构化关系证明后者成立。
           exists = subdivisionKeepsParent(timepoint, entity, hierarchyParentTimepointIds, timepointById);
           explicitlyDeactivated = !exists;
+          if (!exists) activatedAt = null;
         }
         else if (effect === "ignore") {
           currentState = timepoint;
@@ -506,7 +512,14 @@ export function buildMomentSnapshot(data, moment) {
         else if (exists == null && timepoint.time_type !== "bounded") exists = true;
         currentState = timepoint;
       }
-      state = { exists, currentState };
+      // 有界：其后（晚于当前时刻、不早于该次设立）还有自身的明确撤销。
+      const bounded = activatedAt != null && local.evidence.some((item) => (
+        item.kind === "timepoint"
+        && item.effectiveYear > year
+        && item.effectiveYear >= activatedAt
+        && effects.get(item.timepoint) === "deactivate"
+      ));
+      state = { exists, currentState, bounded };
       local.states.set(intervalIndex, state);
     }
     let { exists, currentState } = state;
@@ -514,6 +527,7 @@ export function buildMomentSnapshot(data, moment) {
     if (exists && temporaryIntervals
       && !temporaryIntervals.some((interval) => interval.start <= calendarYear && calendarYear <= interval.end)) exists = false;
     if (exists) currentTimepointByEntity.set(entityId, currentState);
+    if (exists && state.bounded) boundedEntityIds.add(entityId);
   }
 
   const evolutionDeactivations = evolutionDeactivationYears(transitions, year);
@@ -545,13 +559,18 @@ export function buildMomentSnapshot(data, moment) {
   });
   const historicalChildIds = new Set(historicalChildren);
   for (const childId of releasedChildIds) historicalChildIds.delete(childId);
+  const hierarchyAssignments = latestHierarchyStates
+    .filter((edge) => !releasedChildIds.has(edge.child))
+    .map((edge) => ({ parentId: edge.parent, childId: edge.child }));
   const detachedEntityIds = detachedHierarchyEntityIds(
-    latestHierarchyStates
-      .filter((edge) => !releasedChildIds.has(edge.child))
-      .map((edge) => ({ parentId: edge.parent, childId: edge.child })),
-    entityIds,
-    historicalChildIds,
+    hierarchyAssignments, entityIds, historicalChildIds, boundedEntityIds,
   );
+  // 因有界存续而保留、但此刻已无存续上级的实体：视图标“上级未载”。
+  const unparentedIds = new Set();
+  if (boundedEntityIds.size) {
+    const withoutExempt = detachedHierarchyEntityIds(hierarchyAssignments, entityIds, historicalChildIds);
+    for (const id of withoutExempt) if (!detachedEntityIds.has(id)) unparentedIds.add(id);
+  }
   for (const entityId of detachedEntityIds) {
     entityIds.delete(entityId);
     currentTimepointByEntity.delete(entityId);
@@ -568,6 +587,6 @@ export function buildMomentSnapshot(data, moment) {
     // 只按官职实体取最新状态会把其他机构的同期编制错误覆盖掉。
     // 同一机构内该官职的员额变化仍按时间取最新状态。
   );
-  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges,
+  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges, unparentedIds,
     relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };
 }

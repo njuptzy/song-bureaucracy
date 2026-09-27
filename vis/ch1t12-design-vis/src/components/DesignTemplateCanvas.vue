@@ -3664,6 +3664,10 @@ function renderDynamicHierarchy(svg) {
         nodeGroup.appendChild(bar);
       }
     }
+    if (hitBounds && !node.data.isGhost && !node.data.isVirtual
+      && currentSnapshot.value?.unparentedIds?.has(node.data.id)) {
+      appendUnparentedMark(nodeGroup, hitBounds, node.data);
+    }
     if (node.data.isGhost) {
       // 撤去的对象仍可核对详情，不因此清除本步变化或伪造当前编制。
       styleGhostNode(nodeGroup, hitBounds, node.data);
@@ -8213,6 +8217,26 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   const frame = nodeGroup.querySelector(".step-ghost-frame");
   frame?.setAttribute("stroke-opacity", "0.9");
   frame?.setAttribute("stroke-width", "1.4");
+}
+
+// 自身存续有明确起止、但此刻原上级已不存在的机构（如 983–986 年的三司勾院）：
+// 不随上级连带撤销，作为独立节点显示，并在下方注明“上级未载”。
+function appendUnparentedMark(nodeGroup, bounds, nodeData) {
+  const mark = svgElement("text", {
+    class: "cls-39 unparented-mark",
+    x: bounds.x + bounds.width / 2,
+    // 紧贴节点底部，落在节点与下一层总线之间的空隙内。
+    y: bounds.y + bounds.height + 9,
+    "text-anchor": "middle",
+  });
+  mark.style.fontSize = "9px";
+  mark.style.fill = "#918069";
+  mark.style.visibility = "visible";
+  mark.textContent = "上级未载";
+  const tip = svgElement("title");
+  tip.textContent = `${nodeData.title}：自身设撤记载表明此时仍存续，但原上级已不存在，辞典未载此期隶属`;
+  mark.appendChild(tip);
+  nodeGroup.appendChild(mark);
 }
 
 // 移出机构的去向：当前截面中的上级；没有上级即成为独立机构。

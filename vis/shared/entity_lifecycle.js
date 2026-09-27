@@ -255,7 +255,9 @@ export function classifyExistenceEffect(timepoint, entity = {}) {
  * assignments 必须已经按年份筛成各下级的最新关系状态；historicalChildIds
  * 则包含数据库全部历史上下级关系中的下级实体。
  */
-export function detachedHierarchyEntityIds(assignments, activeEntityIds, historicalChildIds = null) {
+// exemptIds：自身存续有明确起止的实体（设立之后、下一次明确撤销之前），上级消失时不连带隐去。
+export function detachedHierarchyEntityIds(assignments, activeEntityIds, historicalChildIds = null, exemptIds = null) {
+  const exempt = exemptIds instanceof Set ? exemptIds : new Set(exemptIds || []);
   const visible = new Set(activeEntityIds || []);
   const parentsByChild = new Map();
   for (const assignment of assignments || []) {
@@ -274,7 +276,7 @@ export function detachedHierarchyEntityIds(assignments, activeEntityIds, histori
   while (changed) {
     changed = false;
     for (const [childId, parentIds] of parentsByChild) {
-      if (!visible.has(childId)) continue;
+      if (!visible.has(childId) || exempt.has(childId)) continue;
       if ([...parentIds].some((parentId) => visible.has(parentId))) continue;
       visible.delete(childId);
       hidden.add(childId);
