@@ -27,14 +27,18 @@ function harness({ invalid = false } = {}) {
       setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute() {},
       querySelectorAll() { return []; }, cloneNode() { return node(id); },
       appendChild(child) { this.children.push(child); }, remove() { this.removed = true; },
-      getScreenCTM() { return new Matrix([2, 0, 0, 2, 100, 60]); },
+      getScreenCTM() {
+        const translation = this.attributes.transform?.match(/^translate\(([-\d.]+) ([-\d.]+)\)/);
+        return new Matrix([2, 0, 0, 2, 100 + 2 * Number(translation?.[1] || 0), 60 + 2 * Number(translation?.[2] || 0)]);
+      },
       getBoundingClientRect() { return id === 1 ? { x: 120, y: 100, width: 40, height: 20, bottom: 120 } : { x: 300, y: 160, width: 80, height: 30, bottom: 190 }; },
     };
   };
   const source = node(1), target = node(2), svg = node(0);
   source.ownerSVGElement = svg;
   source.style.opacity = '0.8';
-  const listeners = new Map(), frames = new Map(), emitted = [];
+  const listeners = new Map(), frames = new Map(), emitted = [], previews = [];
+  const capturedLayout = new Map([['1', { matrix: source.getScreenCTM() }], ['2', { matrix: target.getScreenCTM() }]]);
   let frameId = 0, now = 0, hit = target;
   const sandbox = {
     props: { hierarchyReparentEnabled: true, data: {} }, viewMode: { value: 'hierarchy' }, selectedId: { value: 1 },
@@ -43,6 +47,12 @@ function harness({ invalid = false } = {}) {
     pendingNodeClick: null, cancelReparentDrag: null, suppressReparentClickUntil: 0, reparentPreviewPending: false,
     reparentDragLabel: { value: '' }, reparentDragStyle: { value: {} },
     emit: (...args) => emitted.push(args),
+    captureReparentLayout: root => { assert.equal(root, svg); return capturedLayout; },
+    applyReparentLayout: (proposal, before) => {
+      assert.equal(svg.children[0].removed, true, 'the temporary avatar must be removed before real layout rendering');
+      assert.equal(source.style.opacity, '0.8');
+      previews.push({ proposal, before });
+    },
     buildHierarchyReparentProposal: () => { if (invalid) throw new Error('非法上级'); return { childId: 1, parentId: 2, parentTitle: '新上级' }; },
     DOMPoint: Point, DOMMatrix: Matrix, performance: { now: () => now },
     requestAnimationFrame: callback => { frames.set(++frameId, callback); return frameId; }, cancelAnimationFrame: id => frames.delete(id),
@@ -57,10 +67,10 @@ function harness({ invalid = false } = {}) {
   const dispatch = (type, value) => listeners.get(type)?.(value);
   const flush = time => { now = time; const scheduled = [...frames.values()]; frames.clear(); scheduled.forEach(fn => fn(now)); };
   sandbox.startHierarchyReparent(event());
-  return { sandbox, source, target, svg, frames, listeners, emitted, event, dispatch, flush, setHit: value => { hit = value; } };
+  return { sandbox, source, target, svg, frames, listeners, emitted, previews, capturedLayout, event, dispatch, flush, setHit: value => { hit = value; } };
 }
 
-test('release flushes the latest hit test and lands beneath the parent in SVG coordinates', () => {
+test('release flushes the latest hit test and transfers the dragged position to the real tree preview', () => {
   const h = harness();
   h.setHit(null);
   h.dispatch('pointermove', h.event(200, 150)); h.flush(16);
@@ -69,15 +79,19 @@ test('release flushes the latest hit test and lands beneath the parent in SVG co
   assert.equal(h.emitted.find(([name]) => name === 'hierarchy-reparent')[1].proposal.parentId, 2);
   h.flush(300);
   const avatar = h.svg.children[0];
-  assert.equal(avatar.attributes.transform, 'translate(100 49) matrix(1 0 0 1 0 0)');
-  assert.notEqual(avatar.removed, true);
-  assert.equal(h.source.style.opacity, '0.25');
+  assert.equal(avatar.attributes.transform, 'translate(95 35) matrix(1 0 0 1 0 0)');
+  assert.equal(avatar.removed, true);
+  assert.equal(h.source.style.opacity, '0.8');
+  assert.equal(h.previews.length, 1);
+  assert.equal(h.previews[0].proposal.parentId, 2);
+  assert.equal(h.previews[0].before, h.capturedLayout);
+  assert.equal(h.previews[0].before.get('1').matrix.e, 290);
+  assert.equal(h.previews[0].before.get('1').matrix.f, 130);
+  assert.equal(h.previews[0].before.get('2').matrix.e, 100);
   assert.equal(h.listeners.size, 0);
   assert.equal(h.frames.size, 0);
   assert.equal(h.emitted.at(-1)[1], false);
-  h.sandbox.cancelReparentDrag();
-  assert.equal(avatar.removed, true);
-  assert.equal(h.source.style.opacity, '0.8');
+  assert.equal(h.sandbox.cancelReparentDrag, null);
 });
 
 test('invalid target emits its reason and animates back to the original position', () => {
@@ -89,6 +103,8 @@ test('invalid target emits its reason and animates back to the original position
   assert.equal(h.svg.children[0].attributes.transform, 'translate(0 0) matrix(1 0 0 1 0 0)');
   assert.equal(h.target.classList.contains('hierarchy-drop-invalid'), false);
   assert.equal(h.frames.size, 0);
+  assert.equal(h.previews.length, 0);
+  assert.equal(h.svg.children[0].removed, true);
 });
 
 test('external cancellation clears pending frames, listeners, avatar and feedback', () => {
@@ -122,4 +138,95 @@ test('cancelling another pointer does not interrupt the active drag', () => {
   h.dispatch('pointercancel', { ...h.event(320, 180), type: 'pointercancel' }); h.flush(300);
   assert.equal(h.listeners.size, 0);
   assert.equal(h.svg.children[0].removed, true);
+});
+
+function previewHarness() {
+  const edges = [{ id: 10, parent: 3, child: 1 }, { id: 11, parent: 1, child: 4 }];
+  const visible = new Set([1, 3]);
+  const calls = { renders: 0, cancelled: 0, restored: [], animations: [], marked: [], emitted: [] };
+  const svg = { querySelectorAll: selector => [{ classList: { add: value => calls.marked.push({ selector, value }) } }] };
+  const sandbox = {
+    props: { data: { hierarchyEdges: edges } }, currentSnapshot: { value: { hierarchyEdges: edges } },
+    computed: getter => ({ get value() { return getter(); } }),
+    emit: (...args) => calls.emitted.push(args),
+    reparentLayoutProposal: { value: null }, reparentLayoutBase: null, cancelReparentLayoutMotion: null,
+    svgMountRef: { value: { querySelector: () => svg } }, viewMode: { value: 'hierarchy' },
+    spaceAwareExpansion: { value: false }, stepVisibleEntityIds: visible,
+    expandedHierarchyPath: [3], expandedInstitutionGroupIds: ['old-group'], expandedSubordinateGroupIds: [],
+    hierarchyPanX: 25, hierarchyPanY: 40, hierarchyPanTransitionOverride: null, reduceMotionQuery: { matches: false },
+    entityMap: new Map([[2, { id: 2 }], [5, { id: 5 }]]),
+    captureReparentLayout: () => new Map(),
+    captureHierarchyExpansion: () => ({
+      expandedHierarchyPath: [...sandbox.expandedHierarchyPath],
+      expandedInstitutionGroupIds: [...sandbox.expandedInstitutionGroupIds],
+      expandedSubordinateGroupIds: [...sandbox.expandedSubordinateGroupIds],
+    }),
+    focusHierarchyContext: entity => {
+      sandbox.expandedHierarchyPath = [entity.id];
+      sandbox.expandedInstitutionGroupIds = [`group-${entity.id}`];
+    },
+    hierarchySubtreeIds: () => [4],
+    restoreExpansionKeepingPan: saved => {
+      calls.restored.push(saved);
+      Object.assign(sandbox, saved);
+    },
+    refreshTemplate: () => { calls.renders++; },
+    animateReparentLayout: (root, before, options) => {
+      assert.equal(root, svg);
+      calls.animations.push({ before, options });
+      return () => { calls.cancelled++; };
+    },
+  };
+  vm.createContext(sandbox);
+  const start = component.indexOf('const reparentPreviewEdges =');
+  const end = component.indexOf('function currentIntraYearStages()', start);
+  vm.runInContext(component.slice(start, end) + '\nglobalThis.previewEdges = () => reparentPreviewEdges.value;', sandbox);
+  return { sandbox, calls, edges, visible };
+}
+
+test('tree preview rewires only the selected edge, preserves descendants, and restores the baseline after repeated proposals', () => {
+  const h = previewHarness();
+  const before = new Map([['1', { matrix: { e: 290, f: 130 } }]]);
+  h.sandbox.applyReparentLayout({ relationId: 10, parentId: 2, childId: 1 }, before);
+  const preview = h.sandbox.previewEdges();
+  assert.equal(preview[0].parent, 2);
+  assert.equal(h.edges[0].parent, 3, 'preview must not mutate source data');
+  assert.equal(preview[1], h.edges[1], 'the moved node retains its own subtree edge');
+  assert.equal(h.calls.animations[0].before, before);
+  assert.deepEqual([...h.calls.animations[0].options.movingIds], [1, 4]);
+  h.calls.animations[0].options.onFinish();
+  assert.deepEqual(h.calls.emitted.at(-1), ['hierarchy-drag-state', false]);
+  assert.deepEqual([...h.sandbox.stepVisibleEntityIds].sort(), [1, 2, 3, 4]);
+  assert.equal(h.sandbox.spaceAwareExpansion.value, true);
+  h.sandbox.applyReparentLayout({ relationId: 10, parentId: 5, childId: 1 });
+  assert.equal(h.calls.cancelled, 1);
+  assert.equal(h.sandbox.previewEdges()[0].parent, 5);
+  h.sandbox.clearReparentLayout();
+  assert.equal(h.calls.cancelled, 2);
+  assert.equal(h.sandbox.previewEdges(), h.edges);
+  assert.equal(h.sandbox.stepVisibleEntityIds, h.visible);
+  assert.deepEqual([...h.sandbox.expandedHierarchyPath], [3]);
+  assert.equal(h.sandbox.spaceAwareExpansion.value, false);
+  assert.equal(h.sandbox.hierarchyPanX, 25);
+  assert.equal(h.sandbox.hierarchyPanY, 40);
+  assert.equal(h.sandbox.reparentLayoutBase, null);
+  assert.equal(h.sandbox.cancelReparentLayoutMotion, null);
+  assert.equal(h.calls.renders, 3);
+  h.sandbox.clearReparentLayout();
+  assert.equal(h.calls.renders, 3, 'clearing an already cleared preview is a no-op');
+});
+
+test('saving a preview as a draft retains its expanded layout when the temporary preview clears', () => {
+  const h = previewHarness();
+  h.sandbox.applyReparentLayout({ relationId: 10, parentId: 2, childId: 1 });
+  const draftEdges = h.sandbox.previewEdges();
+  h.sandbox.currentSnapshot.value = { hierarchyEdges: draftEdges };
+  const expandedVisible = h.sandbox.stepVisibleEntityIds;
+  h.sandbox.clearReparentLayout();
+  assert.equal(h.sandbox.previewEdges(), draftEdges);
+  assert.equal(h.sandbox.previewEdges()[0].parent, 2);
+  assert.equal(h.calls.restored.length, 0);
+  assert.equal(h.sandbox.stepVisibleEntityIds, expandedVisible);
+  assert.equal(h.sandbox.spaceAwareExpansion.value, true);
+  assert.equal(h.calls.cancelled, 1);
 });

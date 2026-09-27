@@ -24,6 +24,7 @@ import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import * as d3 from "d3";
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
+import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
 import {
   buildMomentSnapshot,
   buildYearSnapshot,
@@ -203,8 +204,9 @@ const emit = defineEmits(["state-change", "selection-change", "detail-entity-cha
 const reparentDragLabel = ref("");
 const reparentDragStyle = ref({});
 let cancelReparentDrag = null;
-let reparentPreviewPending = false;
-let reparentPreviewKey = "";
+const reparentLayoutProposal = ref(null);
+let reparentLayoutBase = null;
+let cancelReparentLayoutMotion = null;
 let suppressReparentClickUntil = 0;
 
 function proposeHierarchyReparent(parentId, relationId, childId = selectedId.value) {
@@ -264,8 +266,6 @@ function startHierarchyReparent(event) {
     window.removeEventListener("blur", cancel);
   };
   const cleanup = () => {
-    reparentPreviewPending = false;
-    reparentPreviewKey = "";
     detach();
     if (frame != null) cancelAnimationFrame(frame);
     if (landingFrame != null) cancelAnimationFrame(landingFrame);
@@ -301,9 +301,7 @@ function startHierarchyReparent(event) {
       : targetProposal?.error?.message || "拖到新上级，Esc 取消";
     reparentDragStyle.value = { left: `${Math.min(e.clientX + 18, window.innerWidth - 280)}px`, top: `${Math.min(e.clientY + 18, window.innerHeight - 80)}px` };
   };
-  const settle = (destination, accepted) => {
-    reparentPreviewPending = accepted;
-    reparentPreviewKey = accepted ? reparentProposalKey(targetProposal?.proposal) : "";
+  const settle = (destination) => {
     detach();
     if (frame != null) { cancelAnimationFrame(frame); frame = null; }
     reparentDragLabel.value = "";
@@ -314,12 +312,7 @@ function startHierarchyReparent(event) {
       const eased = 1 - (1 - progress) ** 3;
       placeAvatar({ x: from.x + (destination.x - from.x) * eased, y: from.y + (destination.y - from.y) * eased });
       if (progress < 1) landingFrame = requestAnimationFrame(tick);
-      else if (accepted) {
-        landingFrame = null;
-        avatar?.classList.add("hierarchy-drop-preview");
-        // 保留待确认的位置预览，取消或保存草稿后由真实布局接管。
-        emit("hierarchy-drag-state", false);
-      } else cleanup();
+      else cleanup();
     };
     landingFrame = requestAnimationFrame(tick);
   };
@@ -357,11 +350,11 @@ function startHierarchyReparent(event) {
     e.preventDefault(); e.stopPropagation();
     const proposal = parentId ? proposeHierarchyReparent(parentId, null, id) : null;
     if (proposal) {
-      const bounds = target.getBoundingClientRect();
-      const sourceBounds = source.getBoundingClientRect();
-      const destination = new DOMPoint(bounds.x + bounds.width / 2 - sourceBounds.x - sourceBounds.width / 2,
-        bounds.bottom + 8 - sourceBounds.y).matrixTransform(new DOMMatrix([inverse.a, inverse.b, inverse.c, inverse.d, 0, 0]));
-      settle(destination, true);
+      const before = captureReparentLayout(svg);
+      const dragged = before.get(String(id));
+      if (dragged && avatar?.getScreenCTM()) dragged.matrix = avatar.getScreenCTM();
+      cleanup();
+      applyReparentLayout(proposal, before);
     } else {
       if (!parentId) emit("hierarchy-reparent", { error: "未放到上级机构，节点已退回原位。" });
       settle({ x: 0, y: 0 }, false);
@@ -723,6 +716,57 @@ const currentSnapshot = computed(() => {
     ? buildMomentSnapshot(toRaw(props.data), moment)
     : yearSnapshot(selectedRange.value[0]);
 });
+const reparentPreviewEdges = computed(() => {
+  const edges = currentSnapshot.value?.hierarchyEdges || props.data.hierarchyEdges || [];
+  const proposal = reparentLayoutProposal.value;
+  return proposal ? edges.map(edge => Number(edge.id) === proposal.relationId
+    ? { ...edge, parent: proposal.parentId } : edge) : edges;
+});
+
+function applyReparentLayout(proposal, before = null) {
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  if (!svg || viewMode.value !== "hierarchy") return;
+  cancelReparentLayoutMotion?.();
+  const previous = before || captureReparentLayout(svg);
+  if (!reparentLayoutBase) reparentLayoutBase = {
+    expansion: captureHierarchyExpansion(), space: spaceAwareExpansion.value,
+    visible: stepVisibleEntityIds,
+  };
+  reparentLayoutProposal.value = proposal;
+  // 预览走正式树布局：为新增下级及其整棵子树分配槽位，空间不足则滚动。
+  spaceAwareExpansion.value = true;
+  const expanded = captureHierarchyExpansion();
+  focusHierarchyContext(entityMap.get(proposal.parentId), true, { expandSelf: true });
+  expandedHierarchyPath = [...new Set([...expanded.expandedHierarchyPath, ...expandedHierarchyPath])];
+  expandedInstitutionGroupIds = [...new Set([...expanded.expandedInstitutionGroupIds, ...expandedInstitutionGroupIds])];
+  expandedSubordinateGroupIds = [...new Set([...expanded.expandedSubordinateGroupIds, ...expandedSubordinateGroupIds])];
+  if (stepVisibleEntityIds) stepVisibleEntityIds = new Set([...stepVisibleEntityIds, proposal.childId, proposal.parentId,
+    ...hierarchySubtreeIds(proposal.childId)]);
+  hierarchyPanTransitionOverride = { x: hierarchyPanX, y: hierarchyPanY };
+  try { refreshTemplate(); } finally { hierarchyPanTransitionOverride = null; }
+  svg.querySelectorAll(`.dynamic-tree-node[data-entity-id="${proposal.childId}"]`).forEach(node => node.classList.add("hierarchy-drop-preview"));
+  emit("hierarchy-drag-state", true);
+  cancelReparentLayoutMotion = animateReparentLayout(svg, previous, {
+    childId: proposal.childId, reducedMotion: Boolean(reduceMotionQuery?.matches),
+    movingIds: [proposal.childId, ...hierarchySubtreeIds(proposal.childId)],
+    onFinish: () => emit("hierarchy-drag-state", false),
+  });
+}
+
+function clearReparentLayout() {
+  if (!reparentLayoutProposal.value) return;
+  cancelReparentLayoutMotion?.(); cancelReparentLayoutMotion = null;
+  const proposal = reparentLayoutProposal.value;
+  const saved = reparentLayoutBase;
+  reparentLayoutProposal.value = null; reparentLayoutBase = null;
+  const savedAsDraft = currentSnapshot.value?.hierarchyEdges.some(edge => Number(edge.id) === proposal.relationId && edge.parent === proposal.parentId);
+  if (saved && !savedAsDraft) {
+    restoreExpansionKeepingPan(saved.expansion);
+    spaceAwareExpansion.value = saved.space;
+    stepVisibleEntityIds = saved.visible;
+  }
+  refreshTemplate();
+}
 
 function currentIntraYearStages() {
   const year = singleSelectedYear();
@@ -1288,7 +1332,7 @@ function hierarchyEdgesForView() {
 }
 
 function hierarchyEdgeIndexForView() {
-  const sourceEdges = currentSnapshot.value?.hierarchyEdges || props.data.hierarchyEdges || [];
+  const sourceEdges = reparentPreviewEdges.value;
   if (
     hierarchyEdgeIndexCache.sourceEdges !== sourceEdges
     || hierarchyEdgeIndexCache.collectiveIds !== collectiveEntityIds
@@ -2244,6 +2288,8 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
   const card = templateGroup.cloneNode(true);
   card.classList.add("inline-design-detail", "dynamic-tree-node");
   card.dataset.entityId = String(entity.id);
+  card.dataset.layoutId = String(entity.id);
+  if (reparentLayoutProposal.value?.childId === entity.id) card.classList.add("hierarchy-drop-preview");
   card.setAttribute("transform", `translate(${layout.x - 763.56} ${layout.y - 196.11})`);
 
   const titleLabel = findTextAt(card, 763.56, 196.11, 2);
@@ -3457,6 +3503,8 @@ function renderDynamicHierarchy(svg) {
       ? document.createElementNS("http://www.w3.org/2000/svg", "g")
       : templateGroup.cloneNode(true);
     nodeGroup.classList.add("dynamic-tree-node");
+    nodeGroup.dataset.layoutId = String(node.data.id);
+    if (reparentLayoutProposal.value?.childId === node.data.id) nodeGroup.classList.add("hierarchy-drop-preview");
     nodeGroup.setAttribute("role", "button");
     nodeGroup.setAttribute("tabindex", "0");
     if (!node.data.isVirtual && !node.data.isGhost) nodeGroup.dataset.entityId = String(node.data.id);
@@ -9241,6 +9289,8 @@ async function renderTemplate() {
 
 function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) {
   cancelReparentDrag?.();
+  cancelReparentLayoutMotion?.(); cancelReparentLayoutMotion = null;
+  emit("hierarchy-drag-state", false);
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
   if (!svg) {
     renderTemplate();
@@ -9302,7 +9352,8 @@ function flushTimelineRefresh(rebindStatic = false) {
 watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
 watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
 watch(() => props.hierarchyReparentProposal, (proposal) => {
-  if (reparentPreviewPending && reparentProposalKey(proposal) !== reparentPreviewKey) cancelReparentDrag?.();
+  if (!proposal) clearReparentLayout();
+  else if (reparentProposalKey(proposal) !== reparentProposalKey(reparentLayoutProposal.value)) applyReparentLayout(proposal);
 });
 watch(() => props.globalUndoAvailable, () => {
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
@@ -9324,6 +9375,7 @@ onMounted(async () => {
   startNodeChangeWorker(props.data);
 });
 onUnmounted(() => {
+  cancelReparentLayoutMotion?.();
   cancelReparentDrag?.();
   window.removeEventListener("keydown", onHierarchyKeydown);
   nodeChangeWorker?.terminate();

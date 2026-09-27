@@ -24,7 +24,7 @@
       <form v-if="proposal" @submit.prevent="preview">
         <p class="proposal"><strong>{{ proposal.childTitle }}</strong><br>{{ proposal.oldParentTitle }} → {{ proposal.parentTitle }}</p>
         <p v-if="proposal.originalTime || proposal.newParentTime">原上级纪年：{{ proposal.originalTime || '未注明' }}<br>新上级引用纪年：{{ proposal.newParentTime || '未注明' }}</p>
-        <p>虚线位置为待确认预览。保留原关系纪年，保存草稿后更新连线；提交后才写入数据库。</p>
+        <p>虚线节点及连线为待确认预览。保留原关系纪年；保存草稿记录修改，提交后才写入数据库。</p>
         <label>修改理由（必填）<textarea v-model="reason" rows="2" required :disabled="busy" /></label>
         <details><summary>补充原文证据（可选）</summary>
           <p>留空沿用原关系的证据。</p>
