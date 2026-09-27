@@ -1962,14 +1962,57 @@ function elementBounds(element) {
   }
 }
 
+// 长名分右、左两列：优先在最靠近中点的顿号等标点之后断开，标点不落在列首。
+const NODE_LABEL_BREAK_AFTER = new Set(["、", "，", "；"]);
+function splitNodeLabelColumns(title) {
+  const middle = Math.ceil(title.length / 2);
+  let split = middle;
+  let best = Infinity;
+  title.forEach((glyph, index) => {
+    const candidate = index + 1;
+    if (!NODE_LABEL_BREAK_AFTER.has(glyph) || candidate >= title.length) return;
+    // 断点离中点太远会让一列过长，超过总长三分之二就不用。
+    if (Math.max(candidate, title.length - candidate) > Math.ceil(title.length * 2 / 3)) return;
+    if (Math.abs(candidate - middle) < best) {
+      best = Math.abs(candidate - middle);
+      split = candidate;
+    }
+  });
+  while (split < title.length && NODE_LABEL_BREAK_AFTER.has(title[split])) split += 1;
+  return [title.slice(0, split), title.slice(split)];
+}
+
+// 机构名总是完整显示：放得下时用原字号单列；稍长时单列缩小字号；再长则按传统
+// 顺序分右、左两列，字号取节点高、宽都放得下的较小值。
+const NODE_LABEL_FONT_SIZE = 17.14;
+const NODE_LABEL_MIN_SINGLE_COLUMN_SIZE = 12;
 function fitDynamicNodeLabel(label, fullTitle, polygonBounds) {
   if (!label || !polygonBounds) return;
+  const title = [...String(fullTitle || "")];
   const availableLength = polygonBounds.height - 4;
-  const maxGlyphs = Math.max(1, Math.floor(availableLength / 17.14));
-  const displayTitle = fullTitle.length > maxGlyphs
-    ? `${fullTitle.slice(0, maxGlyphs - 1)}…`
-    : fullTitle;
-  setText(label, displayTitle);
+  const availableWidth = polygonBounds.width - 4;
+  const singleSize = Math.min(NODE_LABEL_FONT_SIZE, availableLength / Math.max(1, title.length));
+  label.replaceChildren();
+  if (singleSize >= NODE_LABEL_MIN_SINGLE_COLUMN_SIZE) {
+    label.textContent = title.join("");
+    if (singleSize < NODE_LABEL_FONT_SIZE) label.style.fontSize = `${singleSize}px`;
+    else label.style.removeProperty("font-size");
+  } else {
+    const columns = splitNodeLabelColumns(title);
+    const perColumn = Math.max(...columns.map((column) => column.length));
+    const size = Math.min(availableLength / perColumn, availableWidth / 2);
+    label.style.fontSize = `${size}px`;
+    // 两列顶端对齐（竖排的行首在上）：各列从同一高度起排。
+    const top = -(perColumn * size) / 2;
+    columns.forEach((column, index) => {
+      const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+      tspan.setAttribute("x", String((index === 0 ? 1 : -1) * size / 2));
+      tspan.setAttribute("y", String(top));
+      tspan.setAttribute("text-anchor", "start");
+      tspan.textContent = column.join("");
+      label.appendChild(tspan);
+    });
+  }
   label.setAttribute("text-anchor", "middle");
   label.setAttribute("dominant-baseline", "central");
   label.setAttribute(
@@ -8350,7 +8393,7 @@ function stepRenamedFrom(entityId) {
 // 注记压在变化框底边与下行连线上，垫一块纸色底衬盖住线条，免得小字被穿过。
 function appendRenameMark(nodeGroup, bounds, nodeData, fromId, line = 0) {
   const fromTitle = titleOf(fromId);
-  const shown = fromTitle.length > 4 ? `${fromTitle.slice(0, 4)}…` : fromTitle;
+  const shown = fromTitle;
   const group = svgElement("g", { class: "rename-mark" });
   group.style.visibility = "visible";
   const centerX = bounds.x + bounds.width / 2;
