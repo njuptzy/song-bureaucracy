@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildMomentSnapshot,
   buildYearSnapshot,
   classifyExistenceEffect,
   hierarchyEdgesWithoutCollectives,
@@ -1009,4 +1010,93 @@ test("上级缺席期间设立的下级不随上级连带隐去，标上级未�
     },
   };
   assert.equal(buildYearSnapshot(later, 1090).entityIds.has(2), false);
+});
+
+test("上级改名期间原下级挂到新名之下，旧名复称后挂回", () => {
+  // 淳化四年十月三司改为总计司，五年十二月复为三司；开拆司无撤销记载。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "总计司", type: "机构" },
+      { id: 3, title: "三司开拆司", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        timepoint(11, 993, "改为总计司", { prev_id: 10 }),
+        timepoint(12, 994, "总计司复为三司", { prev_id: 11, event_type: "restore", lifecycle_effect: "activate", month: 12 }),
+      ],
+      2: [
+        timepoint(20, 993, "由三司改名", { event_type: "rename", lifecycle_effect: "activate" }),
+        timepoint(21, 994, "复为三司", { prev_id: 20, lifecycle_effect: "deactivate", month: 12 }),
+      ],
+      3: [timepoint(30, 960, "宋初已置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 3, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [
+      { source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] },
+      { source: 2, target: 1, states: [{ subject_timepoint_id: 21, object_timepoint_id: 12 }] },
+    ],
+  };
+  const renamed = buildMomentSnapshot(data, 994.5);
+  assert.equal(renamed.entityIds.has(1), false);
+  assert.equal(renamed.entityIds.has(3), true);
+  assert.equal(renamed.unparentedIds.has(3), false);
+  assert.deepEqual(
+    renamed.hierarchyEdges.filter((edge) => edge.child === 3).map((edge) => [edge.parent, edge.carriedFrom]),
+    [[2, 1]],
+  );
+  const restored = buildYearSnapshot(data, 995);
+  assert.deepEqual(restored.hierarchyEdges.filter((edge) => edge.child === 3).map((edge) => edge.parent), [1]);
+});
+
+test("一对一演变不是改名时下级不转挂，旧名改名后又复置则不再沿用旧改名", () => {
+  // 三司职事归户部（并入，不是改名）：下级随三司罢废。
+  const merged = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "尚书省户部", type: "机构" },
+      { id: 3, title: "三司开拆司", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }), timepoint(11, 1082, "罢三司", { prev_id: 10, lifecycle_effect: "deactivate" })],
+      2: [timepoint(20, 1082, "三司职事归户部", { event_type: "duty_transfer", lifecycle_effect: "activate" })],
+      3: [timepoint(30, 960, "宋初已置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 3, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [{ source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] }],
+  };
+  assert.equal(buildYearSnapshot(merged, 1090).entityIds.has(3), false);
+
+  // 国子监 989 年改国子学、994 年复为国子监；1129 年并入礼部而退出时不能再挂到国子学。
+  const school = {
+    entities: [
+      { id: 1, title: "国子监", type: "机构" },
+      { id: 2, title: "国子学", type: "机构" },
+      { id: 3, title: "国子监书库", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        timepoint(11, 989, "改为国子学", { prev_id: 10 }),
+        timepoint(12, 994, "复为国子监", { prev_id: 11, event_type: "restore", lifecycle_effect: "activate" }),
+        timepoint(13, 1129, "并入礼部", { prev_id: 12, lifecycle_effect: "deactivate" }),
+      ],
+      2: [timepoint(20, 989, "由国子监改名", { event_type: "rename", lifecycle_effect: "activate" })],
+      3: [timepoint(30, 960, "宋初已置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 3, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [{ source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] }],
+  };
+  assert.equal(buildYearSnapshot(school, 990).hierarchyEdges.some((edge) => edge.parent === 2 && edge.child === 3), true);
+  assert.equal(buildYearSnapshot(school, 1130).entityIds.has(3), false);
 });

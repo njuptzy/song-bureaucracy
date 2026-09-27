@@ -14,7 +14,7 @@ export const NODE_CHANGE_PAYLOAD_KEYS = [
 ];
 
 // 变化点算法版本；算法改动时递增，使浏览器中缓存的旧结果失效。
-export const NODE_CHANGE_ALGORITHM_VERSION = 7; // 5：有界存续不连带隐去；6：始置前的关系证据不作数；7：上级缺席期间设立者不连带隐去
+export const NODE_CHANGE_ALGORITHM_VERSION = 8; // 5：有界存续不连带隐去；6：始置前的关系证据不作数；7：上级缺席期间设立者不连带隐去；8：下级随上级改名转挂
 
 // 数据指纹（FNV-1a 32 位 + 长度），用于判断缓存的变化点是否仍对应当前数据。
 export function hashText(text) {

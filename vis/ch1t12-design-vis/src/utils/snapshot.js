@@ -345,6 +345,45 @@ export function splitOutChildIds({
   return released;
 }
 
+/**
+ * 有纪年的一对一改名：前后演变的后继端时间点为“改名”，且同一时刻旧名只有这一条
+ * 出边、新名只有这一条入边。并入、职事转移、拆分等一对一演变不在此列，否则会把
+ * 随旧机构罢废的下级长期挂到接收机构之下（如元丰改制三司职事归户部）。
+ * 返回 Map：旧名实体 → 按时刻升序的 [{ target, moment }]。
+ */
+export function renameTransitions(evolutionEdges, timepointById) {
+  const items = [];
+  for (const edge of evolutionEdges || []) {
+    for (const state of edge.states || []) {
+      const moment = relationEffectiveYear(state, timepointById);
+      if (moment == null) continue;
+      items.push({
+        source: edge.source,
+        target: edge.target,
+        moment,
+        renamed: timepointById.get(state.object_timepoint_id)?.event_type === "rename",
+      });
+    }
+  }
+  const outgoing = new Map();
+  const incoming = new Map();
+  const bump = (counts, key) => counts.set(key, (counts.get(key) || 0) + 1);
+  for (const item of items) {
+    bump(outgoing, `${item.source}@${item.moment}`);
+    bump(incoming, `${item.target}@${item.moment}`);
+  }
+  const result = new Map();
+  for (const item of items) {
+    if (!item.renamed) continue;
+    if (outgoing.get(`${item.source}@${item.moment}`) !== 1) continue;
+    if (incoming.get(`${item.target}@${item.moment}`) !== 1) continue;
+    if (!result.has(item.source)) result.set(item.source, []);
+    result.get(item.source).push({ target: item.target, moment: item.moment });
+  }
+  for (const list of result.values()) list.sort((a, b) => a.moment - b.moment);
+  return result;
+}
+
 export function buildYearSnapshot(data, year) {
   return buildMomentSnapshot(data, year + YEAR_END_FRACTION);
 }
@@ -440,6 +479,7 @@ function snapshotIndex(data) {
     // Generic official titles may be staffed by several institutions at once.
     staffStateIndex: indexRelationStates(data.staffEdges || [], timepointById, edge => `staff:${edge.org}:${edge.official}`),
     historicalChildren: expandHistoricalHierarchyChildIds(new Set(hierarchyEdgesForSnapshot.map(edge => edge.child)), memberships),
+    renames: renameTransitions(data.evolutionEdges, timepointById),
   };
   snapshotIndexCache.set(data, index);
   return index;
@@ -565,7 +605,7 @@ export function buildMomentSnapshot(data, moment) {
   const {
     hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
     memberships, transitions, relationEvents, localStates, effects,
-    hierarchyStateIndex, staffStateIndex, historicalChildren,
+    hierarchyStateIndex, staffStateIndex, historicalChildren, renames,
   } = snapshotIndex(data);
   // 上级在某时刻是否明确不存在：其最近一次（不晚于该时刻的）设撤记载为撤销，
   // 或此前没有任何设撤记载而之后才设立。只有普通记载的上级按存在处理。
@@ -599,21 +639,44 @@ export function buildMomentSnapshot(data, moment) {
     entityIds,
     { includeInactiveEndpoints: true },
   );
+  const lastActivation = (entityId) => Math.max(-Infinity, ...(timepointsByEntity.get(entityId) || [])
+    .filter((timepoint) => isDated(timepoint) && effectiveYear(timepoint) <= year
+      && effects.get(timepoint) === "activate")
+    .map(effectiveYear));
   const releasedChildIds = splitOutChildIds({
     latestHierarchyStates,
     entityIds,
     transitions,
     moment: year,
-    lastActivation: (entityId) => Math.max(-Infinity, ...(timepointsByEntity.get(entityId) || [])
-      .filter((timepoint) => isDated(timepoint) && effectiveYear(timepoint) <= year
-        && effects.get(timepoint) === "activate")
-      .map(effectiveYear)),
+    lastActivation,
   });
   const historicalChildIds = new Set(historicalChildren);
   for (const childId of releasedChildIds) historicalChildIds.delete(childId);
   const hierarchyAssignments = latestHierarchyStates
     .filter((edge) => !releasedChildIds.has(edge.child))
     .map((edge) => ({ parentId: edge.parent, childId: edge.child }));
+  // 上级因改名退出（如淳化四年十月三司改为总计司）：同一机构只是换了名称，原下级在
+  // 新名存续期间挂到新名之下，不随旧名连带隐去。须满足：隶属在改名前已生效；改名是
+  // 旧名最近一次退出的原因（其后旧名未再恢复）。新名再改名时沿链继续找仍存续的一端。
+  const carriedEdges = [];
+  for (const edge of latestHierarchyStates) {
+    if (releasedChildIds.has(edge.child) || entityIds.has(edge.parent) || !entityIds.has(edge.child)) continue;
+    const stateMoment = edge.effective_moment ?? edge.effective_year ?? -Infinity;
+    let current = edge.parent;
+    let target = null;
+    const seen = new Set([current]);
+    while (target == null) {
+      const rename = (renames.get(current) || []).filter((item) => item.moment <= year).at(-1);
+      if (!rename || rename.moment < stateMoment || rename.moment <= lastActivation(current)
+        || seen.has(rename.target)) break;
+      seen.add(rename.target);
+      if (entityIds.has(rename.target)) target = rename.target;
+      else current = rename.target;
+    }
+    if (target == null || target === edge.child) continue;
+    hierarchyAssignments.push({ parentId: target, childId: edge.child });
+    carriedEdges.push({ ...edge, parent: target, carriedFrom: edge.parent });
+  }
   const parentsOf = new Map();
   for (const { parentId, childId } of hierarchyAssignments) {
     if (!parentsOf.has(childId)) parentsOf.set(childId, []);
@@ -665,7 +728,8 @@ export function buildMomentSnapshot(data, moment) {
   // Endpoint presence is the only difference from the already selected latest
   // states. Filtering after pair deduplication is equivalent: duplicates have
   // identical endpoints, so all of them either survive or disappear together.
-  const hierarchyEdges = latestHierarchyStates.filter(edge => entityIds.has(edge.parent) && entityIds.has(edge.child));
+  const hierarchyEdges = [...latestHierarchyStates, ...carriedEdges]
+    .filter(edge => entityIds.has(edge.parent) && entityIds.has(edge.child));
   // 由上级拆分释放、此刻没有上级的实体（如 983 年三司分出的盐铁、度支、户部）：
   // 原文明确其独立，视图标“独立”，与原文缺载上级的“上级未载”区分。
   const childrenWithParent = new Set(hierarchyEdges.map((edge) => edge.child));
