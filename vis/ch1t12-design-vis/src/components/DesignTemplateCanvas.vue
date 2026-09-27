@@ -3968,6 +3968,12 @@ function renderDynamicHierarchy(svg) {
       expandedDetailNode.data
     );
   }
+  // 编制书页等后画的卡片会盖住节点底边；改名注记连同所属节点的平移移到最上层。
+  for (const mark of layer.querySelectorAll(".dynamic-tree-node > .rename-mark")) {
+    const transform = mark.parentNode.getAttribute("transform");
+    if (transform) mark.setAttribute("transform", transform);
+    layer.appendChild(mark);
+  }
   svg.appendChild(viewport);
 }
 
@@ -8321,31 +8327,49 @@ function stepRenamedFrom(entityId) {
   return (stepReveal.value?.changes?.renamed || []).find((item) => item.to === entityId)?.from ?? null;
 }
 
-// 改名：同一机构换了名称，不留旧名虚影、不画下级移出线，只在新名节点下注出旧名。
+// 改名：同一机构换了名称，不留旧名虚影、不画下级移出线，只在新名节点底边注出旧名。
+// 注记压在变化框底边与下行连线上，垫一块纸色底衬盖住线条，免得小字被穿过。
 function appendRenameMark(nodeGroup, bounds, nodeData, fromId, line = 0) {
   const fromTitle = titleOf(fromId);
-  const mark = svgElement("text", {
-    class: "cls-39 parent-status-mark rename-mark",
-    x: bounds.x + bounds.width / 2,
-    y: bounds.y + bounds.height + PARENT_STATUS_MARK_OFFSET + line * 9,
+  const shown = fromTitle.length > 4 ? `${fromTitle.slice(0, 4)}…` : fromTitle;
+  const group = svgElement("g", { class: "rename-mark" });
+  group.style.visibility = "visible";
+  const centerX = bounds.x + bounds.width / 2;
+  // 底衬中线对齐变化框底边（节点底边外 4）；与“上级未载”同时出现时顺延一行。
+  const centerY = bounds.y + bounds.height + 4 + line * 11;
+  const text = svgElement("text", {
+    class: "cls-39",
+    x: centerX,
+    y: centerY,
     "text-anchor": "middle",
+    "dominant-baseline": "central",
   });
-  mark.style.fontSize = "8px";
-  mark.style.visibility = "visible";
-  mark.style.stroke = "#f5f3ec";
-  mark.style.strokeWidth = "2px";
-  mark.style.strokeLinejoin = "round";
-  mark.style.paintOrder = "stroke";
-  const oldName = svgElement("tspan", { "text-decoration": "line-through" });
-  oldName.style.fill = "#918069";
-  oldName.textContent = fromTitle.length > 4 ? `${fromTitle.slice(0, 4)}…` : fromTitle;
+  text.style.fontSize = "8px";
+  const oldName = svgElement("tspan");
+  oldName.style.fill = "#6f5a44";
+  oldName.textContent = `原${shown}`;
   const tag = svgElement("tspan", { dx: "2" });
   tag.style.fill = "#a0432e";
   tag.textContent = "改名";
+  text.append(oldName, tag);
+  const backing = svgElement("rect", { rx: 2, ry: 2 });
+  backing.style.fill = "#f5f3ec";
+  backing.style.stroke = "#a0432e";
+  backing.style.strokeWidth = "0.6px";
   const tip = svgElement("title");
   tip.textContent = `${nodeData.title}：由${fromTitle}改名而来，为同一机构；原下级随之留在本机构下`;
-  mark.append(oldName, tag, tip);
-  nodeGroup.appendChild(mark);
+  group.append(backing, text, tip);
+  nodeGroup.appendChild(group);
+  // 字宽随字体而定，挂进文档后按实际大小铺底衬；取不到尺寸时按每字 8 估算。
+  let width = (shown.length + 3) * 8;
+  try {
+    const box = text.getBBox();
+    if (box.width) width = box.width;
+  } catch { /* 未渲染时用估算值 */ }
+  backing.setAttribute("x", String(centerX - width / 2 - 2.5));
+  backing.setAttribute("y", String(centerY - 6));
+  backing.setAttribute("width", String(width + 5));
+  backing.setAttribute("height", "12");
 }
 
 // 移出机构的去向：当前截面中的上级；没有上级即成为独立机构。
