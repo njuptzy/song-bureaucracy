@@ -194,15 +194,6 @@ def _event_relationship_refs(event: dict) -> set[int]:
     return result
 
 
-def _dict_section(fields: dict, keys, *, limit: int | None = SECTION_LEN) -> str:
-    for k in keys:
-        v = fields.get(k)
-        if isinstance(v, str) and v.strip():
-            value = v.strip()
-            return value if limit is None else value[:limit]
-    return ""
-
-
 def _normalized_time_payload(raw_time: str) -> dict:
     normalized = normalize_time(raw_time or "")
     return {
@@ -286,67 +277,108 @@ def _build_change_relations(
     return relations
 
 
+# 辞典分栏：字段名写法不一（“职掌”“职能”“简称与别称”……），还有合写字段
+# （“职源与沿革、职掌”“职掌与编制”）。按字段名中的关键词归栏，合写字段归入它覆盖的
+# 每一栏，并记下与哪一栏合写；无法归栏的字段原样保留，不丢原文。
+DICTIONARY_SECTION_RULES = (
+    ("origin", "职源与沿革", ("职源", "沿革", "改革")),
+    ("duty", "职掌", ("职掌", "职能", "职责")),
+    ("rank", "品位", ("品位", "官品", "品阶", "品秩", "位遇", "序位")),
+    ("composition", "编制", ("编制", "官额", "吏额")),
+    ("aliases", "简称与别名", ("简称", "别名", "别称", "省称", "旧称", "旧名", "通称", "合称", "追称")),
+    ("children", "下级机构", ("下级机构", "所辖机构", "所属机构")),
+    ("office", "衙署", ("衙署", "办公地点")),
+)
+
+
+def _parse_dictionary_fields(raw) -> dict:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def dictionary_sections(fields: dict) -> dict:
+    """返回 {sections: {栏: 原文}, merged: {栏: {key, with}}, extra: [(字段名, 原文)]}。
+
+    同一栏有多个单独字段（如“简称”“别称”）时逐条以“字段名：原文”合并；
+    只有合写字段时，该字段归入其覆盖的第一栏，其余栏记为与第一栏合写。
+    """
+    single = {section: [] for section, _, _ in DICTIONARY_SECTION_RULES}
+    combined = []
+    extra = []
+    for key, value in fields.items():
+        if not isinstance(value, str) or not value.strip() or str(key).startswith("_"):
+            continue
+        covered = [section for section, _, words in DICTIONARY_SECTION_RULES if any(word in key for word in words)]
+        if not covered:
+            extra.append((key, value.strip()))
+        elif len(covered) == 1:
+            single[covered[0]].append((key, value.strip()))
+        else:
+            combined.append((key, value.strip(), covered))
+    sections = {}
+    merged = {}
+    for section, items in single.items():
+        if len(items) == 1:
+            sections[section] = items[0][1]
+        elif items:
+            sections[section] = "\n".join(f"{key}：{value}" for key, value in items)
+    for key, value, covered in combined:
+        missing = [section for section in covered if section not in sections]
+        if not missing:
+            continue
+        primary = missing[0]
+        sections[primary] = value
+        for section in missing[1:]:
+            sections[section] = value
+            merged[section] = {"key": key, "with": primary}
+    return {"sections": sections, "merged": merged, "extra": extra}
+
+
 def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) -> dict:
-    fields = {}
-    raw = row["fields"]
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                fields = parsed
-        except (ValueError, TypeError):
-            fields = {}
+    parsed = dictionary_sections(_parse_dictionary_fields(row["fields"]))
     text = (row["text"] or "").strip()
     full_catalog = row["catalog"] or ""
-    section_limit = None if full_sections else SECTION_LEN
-    return {
+    limit = None if full_sections else SECTION_LEN
+    clip = (lambda value: value) if limit is None else (lambda value: value[:limit])
+    payload = {
         "page": row["page"],
         "imagePages": entry_pages(row["title"], row["page"]),
         "catalog": full_catalog.split("/")[-1],
         "summary": text[:SUMMARY_LEN],
         "text": text,
-        "origin": _dict_section(fields, ("职源与沿革", "职源", "沿革"), limit=section_limit),
-        "aliases": _dict_section(fields, ("简称与别名", "简称", "别称"), limit=section_limit),
-        "duty": _dict_section(fields, ("职掌", "职责", "职掌与编制"), limit=section_limit),
-        "rank": _dict_section(fields, ("品位", "官品", "品阶", "品秩", "位遇", "序位"), limit=section_limit),
-        "children": _dict_section(fields, ("下级机构", "所辖机构", "所属机构"), limit=section_limit),
-        "office": _dict_section(fields, ("衙署", "办公地点"), limit=section_limit),
-        "composition": _dict_section(fields, ("编制", "官额", "吏额"), limit=section_limit),
     }
+    for section, _, _ in DICTIONARY_SECTION_RULES:
+        payload[section] = clip(parsed["sections"].get(section, ""))
+    if parsed["merged"]:
+        payload["mergedSections"] = parsed["merged"]
+    if parsed["extra"]:
+        payload["extraSections"] = [[key, clip(value)] for key, value in parsed["extra"]]
+    return payload
 
 
 def _dictionary_full_original(row: sqlite3.Row) -> str:
-    """返回辞典行的完整原文内容，不使用详情摘要的截断上限。"""
-    fields = {}
-    if row["fields"]:
-        try:
-            parsed = json.loads(row["fields"])
-            if isinstance(parsed, dict):
-                fields = parsed
-        except (ValueError, TypeError):
-            fields = {}
-    sections = [
-        ("职源与沿革", ("职源与沿革", "职源", "沿革")),
-        ("职掌", ("职掌", "职责", "职掌与编制")),
-        ("品位", ("品位", "官品", "品阶", "品秩", "位遇", "序位")),
-        ("编制", ("编制", "官额", "吏额")),
-        ("简称与别名", ("简称与别名", "简称", "别称")),
-        ("下级机构", ("下级机构", "所辖机构", "所属机构")),
-        ("衙署", ("衙署", "办公地点")),
-    ]
+    """返回辞典行的完整原文内容，不使用详情摘要的截断上限。合写字段只出现一次。"""
+    parsed = dictionary_sections(_parse_dictionary_fields(row["fields"]))
     parts = []
     head = (row["text"] or "").strip()
     if head:
         parts.append(head)
-    for label, keys in sections:
-        value = ""
-        for key in keys:
-            candidate = fields.get(key)
-            if isinstance(candidate, str) and candidate.strip():
-                value = candidate.strip()
-                break
-        if value:
-            parts.append(f"{label}：{value}")
+    for section, label, _ in DICTIONARY_SECTION_RULES:
+        value = parsed["sections"].get(section)
+        if not value or section in parsed["merged"]:
+            continue
+        merged_labels = [
+            other_label for other, other_label, _ in DICTIONARY_SECTION_RULES
+            if parsed["merged"].get(other, {}).get("with") == section
+        ]
+        parts.append(f"{'、'.join([label, *merged_labels])}：{value}")
+    for key, value in parsed["extra"]:
+        parts.append(f"{key}：{value}")
     return "\n".join(parts)
 
 

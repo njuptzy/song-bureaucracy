@@ -128,6 +128,7 @@ import {
 import {
   entityDictionaryOriginal,
   entrySourceLabel,
+  mergedSectionNote,
   resolveEntityDictionary,
 } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
@@ -1716,20 +1717,25 @@ function inlineDetailValues(entity) {
   // 事件摘要是抽取结果而非辞典原文：只在完全没有词条时放进沿革栏并注明，
   // 绝不填进“职掌”。
   const eventOrigin = !hasDictionary && events ? `（无辞典原文，以下为抽取的事件摘要）${events}` : "";
+  // 词条正文（释义，常含设置与沿革，如“①官司名，隶三司。太平兴国五年……”）
+  // 没有单列字段，放在沿革栏开头；合写栏只注明见哪一栏，不重复贴同一段原文。
+  const lead = String(dictionary.text || "").trim();
+  const dictionaryOrigin = [lead, dictionary.origin].filter(Boolean).join("\n");
+  const merged = (key) => mergedSectionNote(dictionary, key);
   return {
     source: source || "当前实体未匹配到辞典词条。",
-    origin: currentTimepoint.detail_origin || dictionary.origin
+    origin: currentTimepoint.detail_origin || dictionaryOrigin
       || (viaOrigin ? `${viaPrefix}${viaOrigin}` : "")
       || eventOrigin || "原文未单列职源与沿革。",
-    aliases: dictionary.aliases || "原文未单列简称与别名。",
-    duty: currentTimepoint.detail_duty || dictionary.duty
+    aliases: merged("aliases") || dictionary.aliases || "原文未单列简称与别名。",
+    duty: currentTimepoint.detail_duty || merged("duty") || dictionary.duty
       || (viaEntry?.duty ? `${viaPrefix}${viaEntry.duty}` : "")
-      || dictionary.text || "原文未载明确职掌。",
+      || "原文未载明确职掌。",
     children: children.length
       ? children.map((edge) => titleOf(edge.child)).join("、")
-      : dictionary.children || "当前年份未载明确下级机构。",
-    office: currentTimepoint.detail_office || dictionary.office || "原文未单列衙署。",
-    composition: currentTimepoint.detail_composition || dictionary.composition
+      : merged("children") || dictionary.children || "当前年份未载明确下级机构。",
+    office: currentTimepoint.detail_office || merged("office") || dictionary.office || "原文未单列衙署。",
+    composition: currentTimepoint.detail_composition || merged("composition") || dictionary.composition
       || (staff.length ? staff.map(quotaText).join("；") : "当前年份未载明确编制。"),
   };
 }

@@ -76,3 +76,21 @@ test("来源记录未匹配到词条时不猜测，只保留来源标注", async
   assert.deepEqual(resolved.unmatchedSources, [{ title: "某条", page: "9" }]);
   assert.equal(entityDictionaryOriginal(resolved), "");
 });
+
+test("合写字段在原文中只出现一次，额外字段原样保留", async () => {
+  const { dictionaryEntryText, mergedSectionNote } = await import("./dictionary_entry.js");
+  const dictionary = {
+    text: "官司名，隶三司。",
+    origin: "参“勾院”条。",
+    duty: "参“勾院”条。",
+    mergedSections: { duty: { key: "职源与沿革、职掌", with: "origin" } },
+    extraSections: [["reason", "说明。"]],
+  };
+  assert.equal(dictionaryEntryText(dictionary), [
+    "官司名，隶三司。",
+    "职源与沿革、职掌：参“勾院”条。",
+    "reason：说明。",
+  ].join("\n"));
+  assert.equal(mergedSectionNote(dictionary, "duty"), "见“职源与沿革”栏（原文“职源与沿革、职掌”合写）。");
+  assert.equal(mergedSectionNote(dictionary, "origin"), "");
+});

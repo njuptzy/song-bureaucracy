@@ -8,15 +8,34 @@ const ORIGINAL_SECTION_ORDER = [
   ["office", "衙署"],
 ];
 
+const SECTION_LABEL = new Map(ORIGINAL_SECTION_ORDER);
+
+// 合写字段（如“职源与沿革、职掌”）服务端会填进它覆盖的每一栏，并在 mergedSections
+// 记下与哪一栏合写；原文只出现一次，标题写出合写的全部栏名。
 export function dictionaryEntryText(dictionary = {}) {
   const parts = [];
   const head = String(dictionary.text || "").trim();
   if (head) parts.push(head);
+  const merged = dictionary.mergedSections || {};
   for (const [key, label] of ORIGINAL_SECTION_ORDER) {
     const value = String(dictionary[key] || "").trim();
-    if (value) parts.push(`${label}：${value}`);
+    if (!value || merged[key]) continue;
+    const labels = [label, ...ORIGINAL_SECTION_ORDER
+      .filter(([other]) => merged[other]?.with === key)
+      .map(([, otherLabel]) => otherLabel)];
+    parts.push(`${labels.join("、")}：${value}`);
+  }
+  for (const [name, value] of dictionary.extraSections || []) {
+    if (String(value || "").trim()) parts.push(`${name}：${String(value).trim()}`);
   }
   return parts.join("\n");
+}
+
+// 某一栏是否与前面的栏合写：返回“见‘职源与沿革’栏（原文合写）”，否则为空。
+export function mergedSectionNote(dictionary = {}, key) {
+  const merged = dictionary.mergedSections?.[key];
+  if (!merged) return "";
+  return `见“${SECTION_LABEL.get(merged.with) || merged.with}”栏（原文“${merged.key}”合写）。`;
 }
 
 // 出处只解析明确写出的词条名，例如《宋代官制辞典》第369页“布库”条 → 布库；不据引文内容推断词条。
