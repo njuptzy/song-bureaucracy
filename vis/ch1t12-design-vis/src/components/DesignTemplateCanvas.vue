@@ -8205,7 +8205,9 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
     const from = nodeLayout.get(node);
     const to = live && nodeLayout.get(live);
     if (!from || !to) continue;
-    const startY = to.y < from.y ? from.top : from.bottom;
+    // 一律从虚影底部出发：目标在上层时连到其底部，同层或下层连到其顶部。
+    // 曲线纵向跨过整行节点而呈斜向，不会贴在层间总线上与层级连线混在一起。
+    const startY = from.bottom;
     const endY = to.y < from.y ? to.bottom + 3 : to.top - 3;
     const midY = (startY + endY) / 2;
     const path = svgElement("path", {
