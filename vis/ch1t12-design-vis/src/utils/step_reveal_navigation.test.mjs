@@ -5,7 +5,7 @@ import test from 'node:test';
 import {focusFacts, diffFocusFacts} from './intra_year_stages.js';
 
 const canvas = readFileSync(new URL('../components/DesignTemplateCanvas.vue', import.meta.url), 'utf8');
-const source = canvas.slice(canvas.indexOf('function prepareStepReveal()'), canvas.indexOf('// 观察机构此时不存在：'));
+const source = canvas.slice(canvas.indexOf('function prepareStepReveal('), canvas.indexOf('// 观察机构此时不存在：'));
 const snapshot = (children) => ({
   entityIds: new Set([1, ...children]),
   hierarchyEdges: children.map(child => ({parent: 1, child})), staffEdges: [],

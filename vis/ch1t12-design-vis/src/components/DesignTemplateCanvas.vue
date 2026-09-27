@@ -3,14 +3,32 @@
     :class="{ loading: loading, 'revision-panel-active': revisionPanelActive, 'edit-mode': editMode }">
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
-    <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="startHierarchyReparent" @click.capture="guardReparentClick"></div>
+    <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
     <div v-if="reparentDragLabel" class="hierarchy-drag-label" :style="reparentDragStyle">{{ reparentDragLabel }}</div>
     <aside v-if="stepDetailsOpen && stepDetailLines.length && viewMode === 'hierarchy'"
       class="step-change-details" aria-label="本步完整变化" @keydown.esc="stepDetailsOpen = false">
-      <header><strong>本步完整变化</strong><button type="button" @click="stepDetailsOpen = false">收起</button></header>
+      <header><strong>完整变化{{ stepReveal?.prefix ? ` · ${stepReveal.prefix}` : "" }}</strong><button type="button" @click="stepDetailsOpen = false">收起</button></header>
       <p>图中展开当前类别的相关节点；跨类别、已撤编制等变化一并列在下方。</p>
       <ul><li v-for="(line, index) in stepDetailLines" :key="index">{{ line }}</li></ul>
     </aside>
+    <div v-if="comparePicker && viewMode === 'hierarchy'" class="compare-picker" role="dialog" aria-label="选择比较截面"
+      :style="{ left: `${comparePicker.left}px`, top: `${comparePicker.top}px` }"
+      @keydown.esc.stop="closeComparePicker" @pointerdown.stop @click.stop>
+      <header>
+        <span>{{ compareCurrentText }} →</span>
+        <input v-model="compareYearInput" type="number" inputmode="numeric" :min="YEAR_MIN" :max="YEAR_MAX"
+          aria-label="比较年份" title="回车比较该年年末"
+          @keydown.enter.prevent="compareOptions.length && compareToMoment(compareOptions.at(-1))" />年
+        <button type="button" class="compare-close" aria-label="关闭" @click="closeComparePicker">×</button>
+      </header>
+      <div v-if="compareYear != null" class="compare-months">
+        <button v-for="option in compareOptions" :key="option.key" type="button"
+          :class="{ changed: option.changeLabels.length }"
+          :title="`${option.label}${option.key === 'start' || option.moment == null ? '' : '末'}${option.changeLabels.length ? `：观察机构变化 ${option.changeLabels.join('、')}` : ''}`"
+          @click="compareToMoment(option)">{{ option.short }}</button>
+      </div>
+      <p v-else class="compare-hint">{{ YEAR_MIN }}–{{ YEAR_MAX }}</p>
+    </div>
     <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
     <span v-if="focusNavigationStatus.startsWith('正在') || focusNavigationStatus.includes('失败')"
       class="focus-navigation-status" role="status">{{ focusNavigationStatus }}</span>
@@ -34,6 +52,7 @@ import {
 } from "../utils/snapshot";
 import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
+import { compareMonthOptions, momentText } from "../utils/compare_moments.js";
 import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
@@ -6952,6 +6971,71 @@ function stepHierarchyStage(step) {
   return false;
 }
 
+// 任意两截面比较：以当前画面为前一截面，跳到指定年份的某月末（或年初/年末），
+// 差异与 ＋/− 步进同样展开和标记。
+const comparePicker = ref(null); // { left, top }
+const compareYearInput = ref("");
+const compareYear = computed(() => {
+  const year = Number(String(compareYearInput.value).trim());
+  return Number.isInteger(year) && year >= YEAR_MIN && year <= YEAR_MAX ? year : null;
+});
+const compareOptions = computed(() => {
+  const year = compareYear.value;
+  if (year == null || comparePicker.value == null) return [];
+  return compareMonthOptions(year, intraYearStagesFor(year));
+});
+const compareCurrentText = computed(() => {
+  if (comparePicker.value == null) return "";
+  const year = singleSelectedYear();
+  if (year == null) return "";
+  const moment = activeIntraYearMoment();
+  const stage = moment == null ? null : stageContaining(currentIntraYearStages(), moment);
+  return momentText(year, moment, stage?.label);
+});
+
+function openComparePicker(anchorElement) {
+  const host = hostRef.value?.getBoundingClientRect();
+  const box = anchorElement?.getBoundingClientRect();
+  if (!host || !box) return;
+  const year = singleSelectedYear();
+  if (!compareYearInput.value && year != null) compareYearInput.value = String(Math.min(YEAR_MAX, year + 1));
+  comparePicker.value = {
+    left: Math.max(8, Math.min(host.width - 220, box.left - host.left)),
+    top: box.bottom - host.top + 6,
+  };
+  nextTick(() => {
+    const input = hostRef.value?.querySelector(".compare-picker input");
+    input?.focus();
+    input?.select();
+  });
+}
+
+function closeComparePicker() {
+  comparePicker.value = null;
+}
+
+function onSvgMountPointerDown(event) {
+  if (comparePicker.value && !event.target?.closest?.(".intra-year-compare")) closeComparePicker();
+  startHierarchyReparent(event);
+}
+
+function compareToMoment(option) {
+  const year = compareYear.value;
+  if (year == null || viewMode.value !== "hierarchy") return;
+  const target = momentText(year, option.moment, option.changeLabels.at(-1));
+  const reveal = prepareStepReveal(`较${compareCurrentText.value}（比较至${target}）`);
+  closeComparePicker();
+  if (singleSelectedYear() === year) {
+    intraYearMoment.value = option.moment;
+    reveal();
+    refreshTemplate();
+    return;
+  }
+  intraYearMoment.value = option.moment;
+  commitTimelineRange([year, year], { beforeRender: reveal });
+  prefetchStepNeighbors(year);
+}
+
 function stepHierarchyYear(step) {
   if (stepHierarchyStage(step)) return true;
   const year = currentCanvasYear();
@@ -7784,7 +7868,7 @@ function restoreExpansionKeepingPan(saved) {
 
 // 必须在改动年份/月日前捕获基准。后退也按刚离开的画面计算，
 // 不能复用目标分段相对其历史前一段的差异。
-function prepareStepReveal() {
+function prepareStepReveal(prefix = "较上一步") {
   const entityId = observedEntityId();
   const snapshot = currentSnapshot.value;
   const previousFacts = snapshot && entityId != null ? observedFactsAt(snapshot, entityId) : null;
@@ -7793,7 +7877,7 @@ function prepareStepReveal() {
     const next = currentSnapshot.value;
     const info = previousFacts && next ? {
       changes: diffFocusFacts(previousFacts, observedFactsAt(next, entityId)),
-      prefix: "较上一步",
+      prefix,
     } : null;
     applyStepReveal(info);
   };
@@ -8201,15 +8285,53 @@ function renderIntraYearStages(svg) {
   const stages = currentIntraYearStages();
   // 没有年内分段的年份，若按 ＋/− 走到这里且观察机构有变化，也只显示“较上一年”说明。
   const changeInfo = stepReveal.value || currentStageChangeInfo();
-  if (!stages.length && !changeInfo) return;
+  const canCompare = singleSelectedYear() != null && entityMap.get(observedEntityId())?.type === "机构";
+  if (!stages.length && !changeInfo && !canCompare) return;
   const activeStage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
   const active = activeStage?.moment;
   const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
   svg.appendChild(layer);
   let x = 0;
+  if (canCompare) {
+    const chip = svgElement("g", {
+      class: "intra-year-compare",
+      role: "button",
+      tabindex: 0,
+      "aria-haspopup": "dialog",
+      "aria-label": "与指定年份月份的截面比较",
+    });
+    const surface = svgElement("rect", {
+      x: 0, y: INTRA_YEAR_STAGE_Y - 7.5, height: 15, rx: 7.5,
+      fill: NODE_CHANGE_PAPER, stroke: "#563905", "stroke-opacity": 0.45, "stroke-width": 0.8,
+    });
+    chip.appendChild(surface);
+    const label = appendNodeChangeText(chip, {
+      x: 8, y: INTRA_YEAR_STAGE_Y + 0.5, text: "比较…", size: 10, fill: "#563905",
+    });
+    layer.appendChild(chip);
+    const right = textRight(label, 40) + 8;
+    surface.setAttribute("width", String(right));
+    chip.style.cursor = "pointer";
+    const title = svgElement("title");
+    title.textContent = "以当前画面为前一截面，选择年份和月份比较";
+    chip.appendChild(title);
+    const open = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (comparePicker.value) closeComparePicker();
+      else openComparePicker(chip);
+    };
+    d3.select(chip)
+      .on("mousedown", (event) => event.preventDefault())
+      .on("click", open)
+      .on("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") open(event);
+      });
+    x = right + 10;
+  }
   if (stages.length) {
-    const hint = appendNodeChangeText(layer, { x: 0, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
-    x = textRight(hint, 22) + 8;
+    const hint = appendNodeChangeText(layer, { x, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
+    x = textRight(hint, x + 22) + 8;
   }
   const chips = [];
   stages.forEach((stage, index) => {
@@ -9491,6 +9613,41 @@ onUnmounted(() => {
 .step-change-details button:focus-visible { outline: 2px solid #a23a26; outline-offset: 3px; }
 .step-change-details ul { padding-inline-start: 24px; }
 .step-change-details li + li { margin-block-start: 8px; }
+.compare-picker {
+  position: absolute;
+  z-index: 13;
+  width: 212px;
+  padding: 6px 8px 8px;
+  box-sizing: border-box;
+  border: .8px solid #563905;
+  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
+  color: #563905;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.compare-picker header { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+.compare-picker :is(button, input) { font: inherit; color: inherit; border: .8px solid #56390573; border-radius: 0; background: transparent; }
+.compare-picker input { width: 3.4em; padding: 0 3px; -moz-appearance: textfield; }
+.compare-picker input::-webkit-inner-spin-button, .compare-picker input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.compare-picker .compare-close { margin-inline-start: auto; border: none; padding: 0 2px; cursor: pointer; }
+.compare-hint { margin: 4px 0 0; color: #918069; }
+.compare-months { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 6px; }
+.compare-months button { position: relative; height: 18px; padding: 0; cursor: pointer; }
+.compare-months button:hover { background: #a5a68d33; }
+.compare-months button.changed { border-color: #563905; }
+.compare-months button.changed::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #a23a26;
+}
+.compare-picker :is(button, input):focus-visible { outline: 1px solid #a23a26; outline-offset: 0; }
 .sr-only {
   position: absolute;
   width: 1px;
