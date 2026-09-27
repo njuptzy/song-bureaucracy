@@ -279,6 +279,80 @@ class RevisionStoreTest(unittest.TestCase):
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
+    def fresh_store(self, setup_sql: list[tuple[str, tuple]]):
+        """独立的测试库：先写入额外数据，再建校订存储，避免触发外部改动锁定。"""
+        database = self.root / f"extra-{len(list(self.root.iterdir()))}.db"
+        make_database(database)
+        with sqlite3.connect(database) as connection:
+            for sql, params in setup_sql:
+                connection.execute(sql, params)
+        return database, REVISION.RevisionStore(database, normalize_time)
+
+    def test_merge_entity_moves_timepoints_links_chain_and_retargets_references(self):
+        database, store = self.fresh_store([
+            ("INSERT INTO BuildRecords VALUES (2,'Entities',2,'#1 甲司','1','甲司条列乙司')", ()),
+            ("INSERT INTO Citations VALUES (1002,'Entities',2,'《测试志》卷二','乙司','',0)", ()),
+        ])
+        store.add_group({
+            "label": "合并重复实体",
+            "operations": [{
+                "action": "merge",
+                "target_table": "Entities",
+                "target_id": 2,
+                "after": {"into": 1},
+                "evidence": [{"mode": "new", "citation": "《测试志》卷三", "quotation": "乙司即甲司"}],
+            }],
+        })
+        self.assertTrue(store.preview()["validation"]["valid"])
+        commit_hash = store.commit("合并乙司入甲司")["commit"]["hash"]
+        with sqlite3.connect(database) as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM Entities WHERE id=2").fetchone())
+            self.assertEqual(connection.execute("SELECT entity_id,prev_id FROM Timepoints WHERE id=20").fetchone(), (1, 11))
+            self.assertEqual(connection.execute("SELECT succ_id FROM Timepoints WHERE id=11").fetchone()[0], 20)
+            self.assertEqual(connection.execute("SELECT target_id FROM BuildRecords WHERE id=2").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT target_id FROM Citations WHERE id=1002").fetchone()[0], 1)
+            self.assertEqual(connection.execute(
+                "SELECT count(*) FROM Citations WHERE target_table='Entities' AND target_id=1 AND quotation='乙司即甲司'"
+            ).fetchone()[0], 1)
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        # 撤回合并提交后恢复原状。
+        store.delete_commit(commit_hash)
+        with sqlite3.connect(database) as connection:
+            self.assertEqual(connection.execute("SELECT title FROM Entities WHERE id=2").fetchone()[0], "乙司")
+            self.assertEqual(connection.execute("SELECT entity_id,prev_id FROM Timepoints WHERE id=20").fetchone(), (2, None))
+            self.assertIsNone(connection.execute("SELECT succ_id FROM Timepoints WHERE id=11").fetchone()[0])
+            self.assertEqual(connection.execute("SELECT target_id FROM BuildRecords WHERE id=2").fetchone()[0], 2)
+
+    def test_merge_entity_rejects_self_and_cross_type(self):
+        evidence = [{"mode": "new", "citation": "《测试志》", "quotation": "测试"}]
+        # 合并到自身；机构并入官职。
+        for source, into in ((1, 1), (2, 3)):
+            with self.assertRaises(REVISION.RevisionError) as context:
+                self.store.add_group({"operations": [{
+                    "action": "merge", "target_table": "Entities", "target_id": source,
+                    "after": {"into": into}, "evidence": evidence,
+                }]})
+            self.assertEqual(context.exception.code, "INVALID_MERGE")
+        # 实体不支持直接改字段。
+        with self.assertRaises(REVISION.RevisionError) as context:
+            self.store.add_group({"operations": [{
+                "action": "update", "target_table": "Entities", "target_id": 1,
+                "after": {"title": "改名"}, "evidence": evidence,
+            }]})
+        self.assertEqual(context.exception.code, "INVALID_ACTION")
+
+    def test_hierarchy_relation_can_be_deleted(self):
+        database, store = self.fresh_store([
+            ("INSERT INTO Relationships VALUES (102,20,11,'上下级机构',NULL,NULL,'乙司下辖甲司')", ()),
+        ])
+        store.add_group({"operations": [{
+            "action": "delete", "target_table": "Relationships", "target_id": 102,
+            "evidence": [{"mode": "new", "citation": "《测试志》卷四", "quotation": "甲司不隶乙司"}],
+        }]})
+        store.commit("删除误建的上下级关系")
+        with sqlite3.connect(database) as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM Relationships WHERE id=102").fetchone())
+
     def test_delete_commit_rejects_baseline_middle_history_and_nonempty_draft(self):
         baseline = self.store.state()["baseline"]
         with self.assertRaises(REVISION.RevisionError) as baseline_error:

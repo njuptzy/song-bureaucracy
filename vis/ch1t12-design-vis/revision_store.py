@@ -22,6 +22,8 @@ except ModuleNotFoundError:
     from vis.backend.timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
 
 EDITABLE_FIELDS = {
+    # 实体本身不直接改字段，只支持把重复实体合并进另一个实体（action=merge）。
+    "Entities": set(),
     "TimelineEvents": TIMELINE_FIELDS,
     "Timepoints": {
         "time", "event", "event_type", "lifecycle_effect", "attr_category",
@@ -37,9 +39,12 @@ EVENT_TYPES = {
     "record",
 }
 LIFECYCLE_EFFECTS = {"activate", "preserve", "deactivate", "ignore"}
-SUPPORTED_TABLES = ("Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents")
+SUPPORTED_TABLES = (
+    "Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents", "BuildRecords",
+)
 ROW_KEYS = {
     "TimelineEvents": "id",
+    "BuildRecords": "id",
     "Entities": "id",
     "Timepoints": "id",
     "Relationships": "id",
@@ -452,6 +457,12 @@ class RevisionStore:
     def _ensure_editable(self, table: str, action: str, after: dict | None) -> None:
         if table not in EDITABLE_FIELDS:
             raise RevisionError("第一阶段只能修改时间点和前后演变关系", code="TABLE_NOT_EDITABLE")
+        if table == "Entities":
+            if action != "merge":
+                raise RevisionError("实体只支持合并操作（merge）", code="INVALID_ACTION")
+            if not isinstance(after, dict) or after.get("into") is None:
+                raise RevisionError("合并操作须在 after.into 指定并入的实体", code="MISSING_AFTER")
+            return
         if action not in {"insert", "update", "delete"}:
             raise RevisionError("操作类型必须是 insert、update 或 delete", code="INVALID_ACTION")
         if action != "delete" and not isinstance(after, dict):
@@ -537,7 +548,9 @@ class RevisionStore:
             target_id = f"tmp:{uuid.uuid4().hex}"
 
         operations: list[dict] = []
-        if table == "TimelineEvents":
+        if table == "Entities":
+            operations.extend(self._expand_entity_merge(state, group_id, target_id, after_input["into"], reason))
+        elif table == "TimelineEvents":
             if action != "update":
                 raise RevisionError("统一事件目前通过字段校订更新，新增来自数据转换", code="INVALID_ACTION")
             current = state[table].get(token(target_id))
@@ -689,9 +702,9 @@ class RevisionStore:
                     after.setdefault("quotation", evidence[0]["quotation"])
             else:
                 current = state["Relationships"].get(token(target_id))
-                if not current or editable_relation_kind(current.get("relation_type")) not in {"staff", "evolution"}:
+                if not current or editable_relation_kind(current.get("relation_type")) is None:
                     raise RevisionError(
-                        "当前仅支持删除前后演变、结构演变和编制隶属关系",
+                        "当前仅支持删除上下级机构、前后演变、结构演变和编制隶属关系",
                         code="RELATION_NOT_EDITABLE",
                     )
                 for citation_row in list(state["Citations"].values()):
@@ -710,14 +723,16 @@ class RevisionStore:
             ))
 
         manual = next((operation for operation in operations if not operation["automatic"]), None)
-        if manual and manual["action"] != "delete":
+        # 合并的人工操作是删除来源实体；证据挂到并入后的目标实体上，库中可查。
+        merge_into = after_input.get("into") if table == "Entities" and action == "merge" else None
+        if manual and (manual["action"] != "delete" or merge_into is not None):
             for item in evidence:
                 if item["mode"] != "new":
                     continue
                 citation_id = f"tmp:{uuid.uuid4().hex}"
                 citation_after = {
                     "target_table": self._citation_target(table),
-                    "target_id": target_id,
+                    "target_id": merge_into if merge_into is not None else target_id,
                     "citation": item["citation"],
                     "quotation": item["quotation"],
                     "note": item["note"],
@@ -728,6 +743,72 @@ class RevisionStore:
                     target_id=citation_id, after=citation_after, automatic=True, reason=reason,
                 ))
         return operations
+
+    def _expand_entity_merge(self, state: dict, group_id: str, source_id, into_id, reason: str) -> list[dict]:
+        """把重复实体 source 并入 into：时间点改属 into 并接到其时间点链末尾，指向 source 的
+        引文、构建记录、统一事件改指 into，最后删除 source。关系挂在时间点上，随时间点一起转移。"""
+        source = state["Entities"].get(token(source_id))
+        into = state["Entities"].get(token(into_id))
+        if source is None or into is None:
+            raise RevisionError("合并的实体不存在", code="ROW_NOT_FOUND", status=404)
+        if token(source_id) == token(into_id):
+            raise RevisionError("不能把实体合并到自身", code="INVALID_MERGE")
+        if source.get("type") != into.get("type"):
+            raise RevisionError("只能合并同类型的实体（机构并入机构、官职并入官职）", code="INVALID_MERGE")
+        operations: list[dict] = []
+
+        def auto(table, target, after):
+            operations.append(self._new_operation(
+                state, group_id=group_id, action="update", table=table,
+                target_id=target, after=after, automatic=True, reason=reason,
+            ))
+
+        def points_of(entity_id):
+            return [row for row in state["Timepoints"].values() if token(row.get("entity_id")) == token(entity_id)]
+
+        moving = points_of(source_id)
+        into_points = points_of(into_id)
+        # 两条链首尾相接：into 链尾（取年份最晚者）→ source 链首，保持各自原有次序。
+        into_tail = max(
+            (row for row in into_points if row.get("succ_id") is None),
+            key=lambda row: (self._point_year(state, row), row.get("id")),
+            default=None,
+        )
+        source_head = min(
+            (row for row in moving if row.get("prev_id") is None),
+            key=lambda row: (self._point_year(state, row), row.get("id")),
+            default=None,
+        )
+        for row in moving:
+            auto("Timepoints", row["id"], {"entity_id": into["id"]})
+        if into_tail is not None and source_head is not None:
+            auto("Timepoints", into_tail["id"], {"succ_id": source_head["id"]})
+            auto("Timepoints", source_head["id"], {"prev_id": into_tail["id"]})
+        for row in list(state["Citations"].values()):
+            if row.get("target_table") == "Entities" and token(row.get("target_id")) == token(source_id):
+                auto("Citations", row["id"], {"target_id": into["id"]})
+        for row in list(state.get("BuildRecords", {}).values()):
+            if row.get("target_table") == "Entities" and token(row.get("target_id")) == token(source_id):
+                auto("BuildRecords", row["id"], {"target_id": into["id"]})
+        for row in list(state.get("TimelineEvents", {}).values()):
+            changes = {
+                field: into["id"]
+                for field in ("entity_id", "source_entity_id", "target_entity_id")
+                if token(row.get(field)) == token(source_id)
+            }
+            if changes:
+                auto("TimelineEvents", row["id"], changes)
+        operations.append(self._new_operation(
+            state, group_id=group_id, action="delete", table="Entities",
+            target_id=source_id, after=None, automatic=False, reason=reason,
+        ))
+        return operations
+
+    @staticmethod
+    def _point_year(state: dict, row: dict) -> int:
+        normalized = state.get("NormalizedTimes", {}).get(token(row.get("id"))) or {}
+        year = normalized.get("year_start")
+        return int(year) if isinstance(year, int) else -10**6
 
     def _normalize_evidence(self, state: dict, request: list, operation_request: dict) -> list[dict]:
         if not isinstance(request, list) or not request:

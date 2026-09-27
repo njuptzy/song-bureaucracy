@@ -162,15 +162,14 @@ class HierarchyReparentTests(unittest.TestCase):
             self.store.commit("非法草稿不能绕过正式校验")
         self.assertEqual(self.row("Relationships", 200)[1], 10)
 
-    def test_hierarchy_insert_delete_remain_out_of_scope(self):
-        for action in ("insert", "delete"):
-            payload = self.payload(50)
-            operation = payload["operations"][0]
-            operation["action"] = action
-            if action == "insert":
-                operation["after"].update(object_id=20, relation_type="上下级机构")
-            with self.subTest(action=action), self.assertRaises(REVISION.RevisionError):
-                self.store.add_group(payload)
+    def test_hierarchy_insert_remains_out_of_scope(self):
+        # 删除误建的上下级关系已允许（合并重复实体时需要）；新增仍不在校订范围内。
+        payload = self.payload(50)
+        operation = payload["operations"][0]
+        operation["action"] = "insert"
+        operation["after"].update(object_id=20, relation_type="上下级机构")
+        with self.assertRaises(REVISION.RevisionError):
+            self.store.add_group(payload)
 
 
 if __name__ == "__main__":
