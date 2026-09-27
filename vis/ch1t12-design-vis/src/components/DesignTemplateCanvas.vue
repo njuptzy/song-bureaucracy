@@ -97,7 +97,6 @@ import {
 } from "../utils/hierarchy_animation";
 import {
   resolveHierarchyContext,
-  resolveVisibleSelection,
 } from "../utils/hierarchy_navigation";
 import {
   clampCompositionScroll,
@@ -1743,18 +1742,9 @@ function selectedEntity() {
     }
     return evolutionSelection || null;
   }
-  const selected = entityMap.get(selectedId.value);
-  if (selected && ghostDetailSelection.value?.id === selected.id
-    && ghostDetailSelection.value.moment === currentSnapshot.value?.moment) return selected;
-  const activeEntityIds = currentSnapshot.value?.entityIds || null;
-  const keepsTransitionContext = selected?.id === changeTrackEntityId.value;
-  if (keepsTransitionContext) return selected;
-  const fallback = selected && (!activeEntityIds || activeEntityIds.has(selected.id))
-    ? null
-    : categoryFocus(selectedCategory.value);
-  const resolved = resolveVisibleSelection(selected, activeEntityIds, fallback);
-  if (resolved?.id !== selectedId.value) selectedId.value = resolved?.id ?? null;
-  return resolved;
+  // 详情选择与当前截面的存续/可见性独立：被撤或暂时不在图中的
+  // 实体仍可查原文，读取详情不能顺带改选某个类别根机构。
+  return entityMap.get(selectedId.value) || null;
 }
 
 function graphFocusEntity() {
@@ -7638,6 +7628,7 @@ function setObservedNode(nodeData) {
   } else {
     nodeChangeGroupFocus.value = null;
     intraYearAnchorId.value = nodeData.isGhost ? nodeData.ghostOf : nodeData.id;
+    selectedId.value = intraYearAnchorId.value;
     // 换了观察对象，原先的年内时刻未必还有意义，回到该年年末。
     if (!nodeData.isGhost) intraYearMoment.value = null;
     else {

@@ -96,7 +96,7 @@ test('双击撤销虚影取消单击重绘，以真实实体编号观察并保�
   assert.equal(context.pendingNodeClick, null);
 });
 
-test('点击当前撤销虚影保留该实体详情，换时刻后不沿用旧历史选择', () => {
+test('选中撤销实体后切换时刻或清除虚影标记，详情仍保留选中对象', () => {
   const ghost = {id: 7, title: '三司盐铁勾院'};
   const fallback = {id: 1, title: '中书门下'};
   const context = loadFunctions(['selectedEntity'], {
@@ -111,7 +111,24 @@ test('点击当前撤销虚影保留该实体详情，换时刻后不沿用旧�
   assert.equal(context.selectedEntity(), ghost);
   assert.equal(context.selectedId.value, 7);
   context.currentSnapshot.value = {moment: 973, entityIds: new Set([1])};
+  context.ghostDetailSelection.value = null;
+  assert.equal(context.selectedEntity(), ghost);
+  assert.equal(context.selectedId.value, 7);
+  context.selectedId.value = 1;
   assert.equal(context.selectedEntity(), fallback);
+  context.selectedId.value = null;
+  assert.equal(context.selectedEntity(), null);
+});
+
+test('双击真实机构同时切换观察对象和详情对象', () => {
+  const context = loadFunctions(['setObservedNode'], {
+    settleStepReveal() {}, nodeChangeGroupFocus: {value:null},
+    intraYearAnchorId: {value:1}, selectedId: {value:1},
+    intraYearMoment: {value:983.2}, pinnedNodeChange: {value:null}, refreshTemplate() {},
+  });
+  context.setObservedNode({id:406});
+  assert.equal(context.intraYearAnchorId.value,406);
+  assert.equal(context.selectedId.value,406);
 });
 
 test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局占位", () => {
