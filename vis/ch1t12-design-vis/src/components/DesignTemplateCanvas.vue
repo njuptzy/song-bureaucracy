@@ -161,8 +161,8 @@ import {
 import {
   compareInstitutionIdsBySourceOrder,
   compareInstitutionsBySourceOrder,
-  placeMovedRootsBesideOrigin,
 } from "../utils/institution_order";
+import { orderForMoveEdges } from "../utils/diff_layout_order.js";
 import { renderEvolutionOverlay } from "../renderers/evolution_renderer";
 import { renderTimetreeOverlay } from "../renderers/timetree_renderer";
 import {
@@ -1869,11 +1869,7 @@ function categoryForestData(category) {
   const ghostRoots = [...(currentGhostPlan?.rootGhosts || new Map())]
     .filter(([id]) => !orderedRoots.includes(id) && entityMap.get(id) && entityCategory(entityMap.get(id)) === category);
   const ghostRootTag = new Map(ghostRoots);
-  const rootsWithGhosts = placeMovedRootsBesideOrigin(
-    [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds),
-    currentGhostPlan,
-    (id) => (currentSnapshot.value?.hierarchyEdges || []).filter((edge) => edge.child === id).map((edge) => edge.parent),
-  );
+  const rootsWithGhosts = [...orderedRoots, ...ghostRootTag.keys()].sort(compareInstitutionIds);
   const availableGroupIds = new Set(rootsWithGhosts.map((entityId) => {
     const entity = entityMap.get(entityId);
     return institutionGroupId(category, entityInstitutionGroup(entity, category));
@@ -2803,8 +2799,15 @@ function renderDynamicHierarchy(svg) {
 
   currentGhostPlan = stepGhostPlan();
   addObservedAbsentGhost(currentGhostPlan, currentSnapshot.value);
-  const data = categoryForestData(selectedCategory.value);
-  if (!data) return;
+  const forest = categoryForestData(selectedCategory.value);
+  if (!forest) return;
+  // 比较两截面时按移出边重排兄弟，缩短并理顺移出箭头（无移出边时原样返回）。
+  const orderStart = performance.now();
+  const diffOrder = orderForMoveEdges(forest);
+  // 供验收统计读取（交叉数、总长、偏移、耗时），不参与绘制。
+  svg.__diffOrderStats = diffOrder.stats && { ...diffOrder.stats, ms: performance.now() - orderStart };
+  const data = diffOrder.root;
+  ghostIdsWithMoveArrow = new Set(diffOrder.edges.map(({ ghost }) => ghost.id));
   const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
   const yearLabel = formatTimelineSelectionHeader({
     selectionActive: timelineSelectionActive.value,
@@ -8168,8 +8171,24 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   tag.textContent = nodeData.ghostTag;
   nodeGroup.appendChild(tag);
   if (nodeData.ghostTag !== "移出") return;
-  // 移出：虚影本身淡化后不易察觉，标签改为朱红底白字并写明去向。
-  tag.textContent = `移出→${ghostDestinationText(nodeData.ghostOf)}`;
+  // 移出：虚影本身淡化后不易察觉，标签改为朱红底白字。去向优先由移出箭头表达：
+  // 有箭头时只写“移出”，避免并排标签相互重叠；画不出箭头（新位置不在画布）
+  // 时才在下方补一行去向。完整去向见悬停提示。
+  const tip = svgElement("title");
+  tip.textContent = `${nodeData.title}：移出至${ghostDestinationText(nodeData.ghostOf, Infinity)}`;
+  nodeGroup.appendChild(tip);
+  if (!ghostIdsWithMoveArrow.has(nodeData.id)) {
+    const line = svgElement("text", {
+      class: "cls-39",
+      x: bounds.x + bounds.width / 2,
+      y: bounds.y + bounds.height + gap + 21,
+      "text-anchor": "middle",
+    });
+    line.style.fontSize = "8px";
+    line.style.fill = "#a23a26";
+    line.textContent = `→${ghostDestinationText(nodeData.ghostOf, 3)}`;
+    nodeGroup.appendChild(line);
+  }
   tag.style.fill = NODE_CHANGE_PAPER;
   tag.style.opacity = "1";
   nodeGroup.appendChild(tag);
@@ -8191,14 +8210,14 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
 }
 
 // 移出机构的去向：当前截面中的上级；没有上级即成为独立机构。
-function ghostDestinationText(entityId) {
+function ghostDestinationText(entityId, maxLength = 6) {
   const parents = (currentSnapshot.value?.hierarchyEdges || [])
     .filter((edge) => edge.child === entityId)
     .map((edge) => titleOf(edge.parent))
     .filter(Boolean);
   if (!parents.length) return "独立";
   const text = parents.join("、");
-  return text.length > 6 ? `${text.slice(0, 6)}…` : text;
+  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
 // 移出机构：从原位置虚影画朱红虚线箭头指向它的新位置。
@@ -8207,18 +8226,29 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
   for (const node of hierarchyNodes) {
     if (!node.data.isGhost && !node.data.isVirtual) liveById.set(node.data.id, node);
   }
+  const arrows = [];
   for (const node of hierarchyNodes) {
     if (!node.data.isGhost || node.data.ghostTag !== "移出") continue;
     const live = liveById.get(node.data.ghostOf);
     const from = nodeLayout.get(node);
     const to = live && nodeLayout.get(live);
-    if (!from || !to) continue;
+    if (from && to) arrows.push({ node, live, from, to });
+  }
+  // 同一目标有多条入边时，终点沿目标边按起点左右次序错开，避免箭头叠成一点。
+  const inbound = new Map();
+  for (const arrow of arrows) inbound.set(arrow.live, [...(inbound.get(arrow.live) || []), arrow]);
+  for (const items of inbound.values()) {
+    items.sort((a, b) => a.from.x - b.from.x);
+    const spread = Math.min(4, 24 / Math.max(1, items.length - 1));
+    items.forEach((item, index) => { item.endX = item.to.x + (index - (items.length - 1) / 2) * spread; });
+  }
+  for (const { node, live, from, to, endX } of arrows) {
     // 一律从虚影底部出发：目标在上层时连到其底部，同层或下层连到其顶部。
     // 曲线纵向跨过整行节点而呈斜向，不会贴在层间总线上与层级连线混在一起。
     const startY = from.bottom;
     const endY = to.y < from.y ? to.bottom + 3 : to.top - 3;
     const midY = (startY + endY) / 2;
-    const d = `M${from.x},${startY} C${from.x},${midY} ${to.x},${midY} ${to.x},${endY}`;
+    const d = `M${from.x},${startY} C${from.x},${midY} ${endX},${midY} ${endX},${endY}`;
     const group = svgElement("g", {
       class: "step-ghost-move",
       role: "button",
@@ -8270,6 +8300,8 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
   }
   applyMoveArrowFocus(layer);
 }
+
+let ghostIdsWithMoveArrow = new Set(); // 本次绘制中有移出箭头的虚影（布局 id）
 
 // 选中的移出箭头（虚影的布局 id）：只保留该箭头、虚影与新位置，其余淡化。
 let focusedMoveLayoutId = null;
