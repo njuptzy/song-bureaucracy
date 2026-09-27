@@ -136,6 +136,8 @@ test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局�
     timelineSelectionActive: { value: true }, selectedRange: { value: [984, 984] },
     observedEntityId: () => 1,
     intraYearAnchorId: { value: 1 },
+    // 5 为观察对象 1 此刻改名后的新名。
+    isRenamedObserved: (id) => id === 5,
     entityNodeChangeSummary: (id, year) => ({ id, year, future: { year: 993 } }),
   });
   assert.equal(context.nodeStructuralChangeSummary({ data: { isGhost: true, ghostOf: 2 } }), null);
@@ -143,6 +145,8 @@ test("只有观察对象虚影获得圆圈，普通撤销虚影不增加布局�
   assert.equal(context.nodeStructuralChangeSummary({ data: { id: 2 } }), null);
   assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1, isVirtual: true } }), null);
   assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1 } }).future.year, 993);
+  // 改名后身代观察对象获得圆圈，变化仍按观察对象计算。
+  assert.equal(context.nodeStructuralChangeSummary({ data: { id: 5 } }).id, 1);
   context.intraYearAnchorId.value = null;
   assert.equal(context.nodeStructuralChangeSummary({ data: { id: 1 } }), null, "单击选中不能冒充双击观察");
 });
@@ -151,7 +155,7 @@ test('后台待定时只给双击焦点及其虚影预留双圈空间，返回�
   let result = null;
   const context = loadFunctions(['nodeStructuralChangeSummary', 'hierarchyChangeIndicatorGeometry'], {
     timelineSelectionActive: {value: true}, selectedRange: {value: [984, 984]},
-    observedEntityId: () => 1, intraYearAnchorId: {value: 1},
+    observedEntityId: () => 1, intraYearAnchorId: {value: 1}, isRenamedObserved: () => false,
     entityNodeChangeSummary: () => result, nodeChangeIndicatorLayout, nodeChangeIndicatorItems,
   });
   const real = {data: {id: 1}}, ghost = {data: {isGhost: true, ghostOf: 1}};
