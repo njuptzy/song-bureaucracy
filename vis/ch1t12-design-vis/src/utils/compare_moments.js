@@ -1,6 +1,6 @@
 // 任意两截面比较：输入年份后只列出该年真实存在的截面。
 // 观察机构该年有年内分段时，按分段列出（年初与各次变化的原文日期），
-// 最后一段即年末；没有分段时该年只有一个截面，即年末。
+// 最后一段即年末；没有分段时该年只有一个截面（年初即年末），记为“全年”。
 
 import { YEAR_END_FRACTION } from "./snapshot.js";
 
@@ -9,7 +9,8 @@ import { YEAR_END_FRACTION } from "./snapshot.js";
  * @returns {Array<{key, label, moment:number|null}>} moment 为 null 表示年末。
  */
 export function compareStageOptions(year, stages = []) {
-  if (!stages.length) return [{ key: "end", label: "年末", moment: null }];
+  // 无年内变化：只记年份的事件都在年初生效，年初与年末是同一截面。
+  if (!stages.length) return [{ key: "year", label: "全年", title: "该年观察机构无年内变化，年初至年末相同", moment: null }];
   return stages.map((stage, index) => {
     const isLast = index === stages.length - 1;
     return {

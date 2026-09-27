@@ -4,8 +4,10 @@ import test from "node:test";
 import { compareStageOptions, momentText } from "./compare_moments.js";
 import { intraYearFraction } from "./snapshot.js";
 
-test("没有年内分段的年份只有年末一个截面", () => {
-  assert.deepEqual(compareStageOptions(1000, []), [{ key: "end", label: "年末", moment: null }]);
+test("没有年内分段的年份年初即年末，只有“全年”一个截面", () => {
+  assert.deepEqual(compareStageOptions(1000, []), [
+    { key: "year", label: "全年", title: "该年观察机构无年内变化，年初至年末相同", moment: null },
+  ]);
 });
 
 test("有年内分段时只列真实分段，最后一段记为年末", () => {

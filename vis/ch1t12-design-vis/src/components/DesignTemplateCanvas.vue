@@ -22,7 +22,7 @@
         <button type="button" class="compare-close" aria-label="关闭" @click="closeComparePicker">×</button>
       </header>
       <div v-if="compareYear != null" class="compare-months">
-        <button v-for="option in compareOptions" :key="option.key" type="button"
+        <button v-for="option in compareOptions" :key="option.key" type="button" :title="option.title"
           @click="compareToMoment(option)">{{ option.label }}</button>
       </div>
       <p v-else class="compare-hint">{{ YEAR_MIN }}–{{ YEAR_MAX }}</p>
@@ -6986,8 +6986,10 @@ const compareCurrentText = computed(() => {
   if (comparePicker.value == null) return "";
   const year = singleSelectedYear();
   if (year == null) return "";
+  const stages = currentIntraYearStages();
+  if (!stages.length) return `${year}年`; // 无年内变化：年初即年末
   const moment = activeIntraYearMoment();
-  const stage = moment == null ? null : stageContaining(currentIntraYearStages(), moment);
+  const stage = moment == null ? null : stageContaining(stages, moment);
   return momentText(year, moment, stage?.label);
 });
 
@@ -7020,7 +7022,7 @@ function onSvgMountPointerDown(event) {
 function compareToMoment(option) {
   const year = compareYear.value;
   if (year == null || viewMode.value !== "hierarchy") return;
-  const target = momentText(year, option.moment, option.label);
+  const target = option.key === "year" ? `${year}年` : momentText(year, option.moment, option.label);
   const reveal = prepareStepReveal(`较${compareCurrentText.value}（比较至${target}）`);
   closeComparePicker();
   if (singleSelectedYear() === year) {
