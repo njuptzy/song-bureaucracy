@@ -353,6 +353,31 @@ class RevisionStoreTest(unittest.TestCase):
         with sqlite3.connect(database) as connection:
             self.assertIsNone(connection.execute("SELECT 1 FROM Relationships WHERE id=102").fetchone())
 
+    def test_deleting_relation_deactivates_its_timeline_event(self):
+        from vis.backend.timeline_contract import SCHEMA
+        database = self.root / "events.db"
+        make_database(database)
+        with sqlite3.connect(database) as connection:
+            connection.executescript(SCHEMA)
+            for key, relation in (("R100", True), ("R999", False)):
+                connection.execute(
+                    "INSERT INTO TimelineEvents(source_key,entity_id,event_type,time_type,review_status,"
+                    "source_record_ids,event_evidence_ids) VALUES (?,1,'observed','unknown','pending','[]','[]')",
+                    (key,),
+                )
+        store = REVISION.RevisionStore(database, normalize_time)
+        store.add_group({"operations": [{
+            "action": "delete", "target_table": "Relationships", "target_id": 100,
+            "evidence": [{"mode": "new", "citation": "《测试志》卷五", "quotation": "甲司未改为乙司"}],
+        }]})
+        store.commit("删除误建的演变关系")
+        with sqlite3.connect(database) as connection:
+            # 本次删除的 R100 与此前遗留的悬空 R999 都失效。
+            self.assertEqual(
+                connection.execute("SELECT source_key, active FROM TimelineEvents ORDER BY source_key").fetchall(),
+                [("R100", 0), ("R999", 0)],
+            )
+
     def test_delete_commit_rejects_baseline_middle_history_and_nonempty_draft(self):
         baseline = self.store.state()["baseline"]
         with self.assertRaises(REVISION.RevisionError) as baseline_error:

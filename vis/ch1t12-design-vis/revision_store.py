@@ -804,6 +804,22 @@ class RevisionStore:
         ))
         return operations
 
+    def _orphan_relation_event_fixes(self, state: dict, group_id: str, reason: str) -> list[dict]:
+        operations = []
+        relation_ids = set(state["Relationships"])
+        for row in list(state.get("TimelineEvents", {}).values()):
+            key = str(row.get("source_key") or "")
+            if not row.get("active") or not key.startswith("R") or not key[1:].isdigit():
+                continue
+            if key[1:] in relation_ids:
+                continue
+            operations.append(self._new_operation(
+                state, group_id=group_id, action="update", table="TimelineEvents",
+                target_id=row["id"], after={"active": 0}, automatic=True,
+                reason=reason or "来源关系已删除，统一事件随之失效",
+            ))
+        return operations
+
     @staticmethod
     def _point_year(state: dict, row: dict) -> int:
         normalized = state.get("NormalizedTimes", {}).get(token(row.get("id"))) or {}
@@ -893,6 +909,9 @@ class RevisionStore:
                 all_operations.extend(
                     self._expand_manual_operation(state, group_id, request, reason, evidence)
                 )
+            # 删除关系后，由它生成的统一事件（source_key 为 R<关系号>）一并失效；
+            # 顺带修复此前删除关系时遗留的悬空事件。
+            all_operations.extend(self._orphan_relation_event_fixes(state, group_id, reason))
             errors = self._validate_changed_state(state, all_operations)
             if errors:
                 raise RevisionError(errors[0], code="DRAFT_VALIDATION_FAILED")
