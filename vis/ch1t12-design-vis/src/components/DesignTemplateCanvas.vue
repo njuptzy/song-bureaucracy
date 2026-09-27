@@ -109,7 +109,11 @@ import {
   resolveHierarchyReturnContexts,
   staffEdgesForEvolutionTimepoint,
 } from "../utils/evolution_context";
-import { dictionaryEntryText } from "../utils/dictionary_entry";
+import {
+  entityDictionaryOriginal,
+  entrySourceLabel,
+  resolveEntityDictionary,
+} from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
 import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
 import { primaryChangeKind } from "../utils/node_change_marks";
@@ -1649,8 +1653,18 @@ const DETAIL_PANEL_SECTION_KEYS = [
   ...DETAIL_PANEL_EXTRA_KEYS,
 ];
 
+function entityDictionary(entity) {
+  return resolveEntityDictionary(props.data, entity || {});
+}
+
 function inlineDetailValues(entity) {
-  const dictionary = props.data.dictionary[entity.title] || {};
+  const resolvedDictionary = entityDictionary(entity);
+  const via = resolvedDictionary.via;
+  // 借用来源词条时只取“职源与沿革/职掌”并标明出处；别名、编制、衙署等属于来源词条
+  // 自身，不能挪给本实体。
+  const dictionary = via ? {} : (resolvedDictionary.entry || {});
+  const viaEntry = via ? resolvedDictionary.entry : null;
+  const viaPrefix = via ? `据“${via.title}”条：` : "";
   const timepoints = activeTimepoints(entity.id);
   const detailTimepoints = (props.data.timepoints[String(entity.id)] || [])
     .filter((timepoint) => Object.keys(timepoint).some((key) => key.startsWith("detail_")))
@@ -1666,17 +1680,34 @@ function inlineDetailValues(entity) {
   const events = timepoints
     .map((item) => `${item.time || "时间未明"}：${item.event || item.quotation || "未载事件"}`)
     .join("；");
-  const page = dictionary.page || "";
+  const page = String(dictionary.page || "");
+  const viaSources = resolvedDictionary.sourceEntries.map((entry) => (
+    `本实体无独立词条，见${entrySourceLabel(entry)}${entry.catalog ? `（${entry.catalog}）` : ""}`
+  ));
+  const unmatchedSources = resolvedDictionary.unmatchedSources.map((item) => (
+    `构建记录标注来源为“${item.title}”${item.page ? `（第${item.page}页）` : ""}，未匹配到辞典词条`
+  ));
   const source = [
     page ? (page.startsWith("《") ? page : `《宋代官制辞典》第${page}页`) : "",
     dictionary.catalog || "",
+    ...viaSources,
+    ...(viaSources.length ? [] : unmatchedSources),
     currentTimepoint.detail_source || dictionary.source || "",
   ].filter(Boolean).join("；");
+  const hasDictionary = Boolean(resolvedDictionary.entry);
+  const viaOrigin = viaEntry?.origin || viaEntry?.text || "";
+  // 事件摘要是抽取结果而非辞典原文：只在完全没有词条时放进沿革栏并注明，
+  // 绝不填进“职掌”。
+  const eventOrigin = !hasDictionary && events ? `（无辞典原文，以下为抽取的事件摘要）${events}` : "";
   return {
-    source: source || "当前实体未匹配到独立辞典词条。",
-    origin: currentTimepoint.detail_origin || dictionary.origin || events || "原文未单列职源与沿革。",
+    source: source || "当前实体未匹配到辞典词条。",
+    origin: currentTimepoint.detail_origin || dictionary.origin
+      || (viaOrigin ? `${viaPrefix}${viaOrigin}` : "")
+      || eventOrigin || "原文未单列职源与沿革。",
     aliases: dictionary.aliases || "原文未单列简称与别名。",
-    duty: currentTimepoint.detail_duty || dictionary.duty || events || dictionary.text || "当前年份未载明确职掌。",
+    duty: currentTimepoint.detail_duty || dictionary.duty
+      || (viaEntry?.duty ? `${viaPrefix}${viaEntry.duty}` : "")
+      || dictionary.text || "原文未载明确职掌。",
     children: children.length
       ? children.map((edge) => titleOf(edge.child)).join("、")
       : dictionary.children || "当前年份未载明确下级机构。",
@@ -5392,7 +5423,7 @@ function relationEndpointDictionaryOriginal(relation) {
   )];
   const entries = entityIds.map((entityId) => {
     const entity = entityMap.get(entityId);
-    const original = dictionaryEntryText(props.data.dictionary?.[entity?.title] || {});
+    const original = entityDictionaryOriginal(entityDictionary(entity));
     return original ? `【${entity?.title || `#${entityId}`}】\n${original}` : "";
   }).filter(Boolean);
   return entries.join("\n\n") || "关系端点未匹配到辞典原文词条。";
@@ -5477,7 +5508,9 @@ function evolutionDetailPayload(svg) {
       props.data,
       compositeEvent.evidenceKeys || [],
     );
-    const dictionaryOriginal = dictionaryEntryText(props.data.dictionary?.[subject.title] || {});
+    const dictionaryOriginal = entityDictionaryOriginal(entityDictionary(
+      entityMap.get(subject.entityId ?? compositeEvent.entityId) || { title: subject.title },
+    ));
     return {
       title: detailHeader.title,
       year: detailHeader.year,
@@ -5591,7 +5624,7 @@ function evolutionDetailPayload(svg) {
         ],
       };
     }
-    const dictionaryOriginal = dictionaryEntryText(props.data.dictionary?.[entity?.title] || {});
+    const dictionaryOriginal = entityDictionaryOriginal(entityDictionary(entity));
     const evidence = evidenceLines(`T${event.id}`, event.quotation);
     const citationRows = (props.data.citations?.[`T${event.id}`] || [])
       .filter((citation) => citation.id != null && citation.quotation);
@@ -5696,8 +5729,9 @@ function evolutionDetailPayload(svg) {
     relation.sourceEntityId === entity.id || relation.targetEntityId === entity.id
   ));
   const timepoints = props.data.timepoints[String(entity.id)] || [];
-  const dictionary = props.data.dictionary?.[entity.title] || {};
-  const dictionaryOriginal = dictionaryEntryText(dictionary);
+  const resolvedDictionary = entityDictionary(entity);
+  const dictionary = resolvedDictionary.via ? {} : (resolvedDictionary.entry || {});
+  const dictionaryOriginal = entityDictionaryOriginal(resolvedDictionary);
   const segmentLabel = lane?.segments?.length
     ? lane.segments.map((segment) => `${segment.startYear}—${segment.endYear}`).join("；")
     : "当前算法未确认宋代存续段。";
@@ -5744,8 +5778,20 @@ function evolutionDetailPayload(svg) {
           ? `${lane.anomalies.length} 项时间链异常；各链按断开的轨道展示，不自动补线。`
           : "未发现多链头、悬空链接或环。",
       },
-      { label: "职源与沿革：", value: dictionary.origin || dictionary.text || "原文未单列职源与沿革。" },
-      { label: "出处：", value: dictionary.source || dictionary.catalog || dictionary.page || "当前实体未匹配到独立出处。" },
+      {
+        label: "职源与沿革：",
+        value: dictionary.origin || dictionary.text
+          || (resolvedDictionary.via && (resolvedDictionary.entry.origin || resolvedDictionary.entry.text)
+            ? `据“${resolvedDictionary.via.title}”条：${resolvedDictionary.entry.origin || resolvedDictionary.entry.text}`
+            : "")
+          || "原文未单列职源与沿革。",
+      },
+      {
+        label: "出处：",
+        value: dictionary.source || dictionary.catalog || dictionary.page
+          || (resolvedDictionary.via ? `本实体无独立词条，见${entrySourceLabel(resolvedDictionary.entry)}` : "")
+          || "当前实体未匹配到辞典词条。",
+      },
     ],
   };
 }

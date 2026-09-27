@@ -26,3 +26,48 @@ export function citationEntryTitle(citation) {
   const match = CITATION_ENTRY.exec(String(citation || ""));
   return match ? match[2].trim() : "";
 }
+
+function pageLabel(page) {
+  const text = String(page ?? "").trim();
+  return text ? `第${text}页` : "";
+}
+
+// 实体的辞典词条：先按同名词条；没有同名词条时，只沿该实体 BuildRecords
+// 精确匹配出的来源词条（服务端 entityDictionarySources），不按名称猜测。
+export function resolveEntityDictionary(data = {}, entity = {}) {
+  const direct = data.dictionary?.[entity?.title];
+  if (direct) return { entry: direct, via: null, sourceEntries: [], unmatchedSources: [] };
+  const records = data.entityDictionarySources?.[String(entity?.id)] || [];
+  const sourceEntries = [];
+  const seen = new Set();
+  records.forEach((record) => (record.entries || []).forEach((entry) => {
+    const key = `${entry.id ?? ""}|${entry.title ?? ""}|${entry.page ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    sourceEntries.push(entry);
+  }));
+  const unmatchedSources = records
+    .filter((record) => !(record.entries || []).length && record.sourceEntry)
+    .map((record) => ({ title: record.sourceEntry, page: record.sourcePage || "" }));
+  const entry = sourceEntries[0] || null;
+  return {
+    entry,
+    via: entry ? { title: entry.title || "", page: entry.page ?? "" } : null,
+    sourceEntries,
+    unmatchedSources,
+  };
+}
+
+export function entrySourceLabel(entry = {}) {
+  const page = pageLabel(entry.page);
+  return `《宋代官制辞典》${page}“${entry.title || "未题名词条"}”条`;
+}
+
+// 详情面板“词条原文”：同名词条直接给原文；借来源词条时逐条标明出自哪一条。
+export function entityDictionaryOriginal(resolved = {}) {
+  if (!resolved.via) return resolved.entry ? dictionaryEntryText(resolved.entry) : "";
+  return resolved.sourceEntries.map((entry) => {
+    const text = String(entry.originalText || dictionaryEntryText(entry)).trim();
+    return text ? `【本实体无独立词条，见${entrySourceLabel(entry)}】\n${text}` : "";
+  }).filter(Boolean).join("\n\n");
+}

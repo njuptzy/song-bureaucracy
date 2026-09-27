@@ -921,8 +921,14 @@ def build_entity_details(entity_id: int) -> dict:
             f'SELECT title, catalog, page, text, fields FROM "{DICT_TABLE}" WHERE title = ? ORDER BY rowid LIMIT 1',
             (entity["title"],),
         ).fetchone()
+        # 没有同名词条的实体（如只在“勾院”条中出现的“盐铁、户部勾院”），
+        # 沿实体自己的 BuildRecords 找到真实来源词条，不按名称猜测。
+        entity_sources = [] if dictionary_row else _build_record_sources(
+            entries, dictionary, "Entities", entity_id, full_sections=True
+        )
         return {
             "entityId": entity_id,
+            "entityDictionarySources": {str(entity_id): entity_sources},
             "dictionary": {
                 entity["title"]: _dictionary_row_payload(
                     dictionary_row, full_sections=True
@@ -948,7 +954,19 @@ def _relationship_source_records(
     dictionary: sqlite3.Connection,
     relation_id: int,
 ) -> list[dict]:
-    """沿 BuildRecords 还原一条关系的辞典来源。
+    """沿 BuildRecords 还原一条关系的辞典来源。"""
+    return _build_record_sources(entries, dictionary, "Relationships", relation_id)
+
+
+def _build_record_sources(
+    entries: sqlite3.Connection,
+    dictionary: sqlite3.Connection,
+    target_table: str,
+    target_id: int,
+    *,
+    full_sections: bool = False,
+) -> list[dict]:
+    """沿 BuildRecords 还原一条记录的辞典来源词条。
 
     优先用「词条名 + 页码」精确匹配；只有标题唯一时才允许
     仅按标题回退。汇总标记或无法匹配的来源原样返回，不猜测词条。
@@ -957,10 +975,10 @@ def _relationship_source_records(
         """
         SELECT source_entry, source_page, decision
         FROM BuildRecords
-        WHERE target_table = 'Relationships' AND target_id = ?
+        WHERE target_table = ? AND target_id = ?
         ORDER BY id
         """,
-        (relation_id,),
+        (target_table, target_id),
     ))
     records = []
     seen_records = set()
@@ -1030,7 +1048,7 @@ def _relationship_source_records(
 
         entries_payload = []
         for row in matched_rows:
-            payload = _dictionary_row_payload(row)
+            payload = _dictionary_row_payload(row, full_sections=full_sections)
             payload["id"] = row["id"]
             payload["title"] = row["title"]
             payload["originalText"] = _dictionary_full_original(row)

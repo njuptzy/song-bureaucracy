@@ -399,6 +399,10 @@ function mergeEntityDetails(target, details) {
     timelineRelations,
     citations: { ...(target.citations || {}), ...(details.citations || {}) },
     dictionary: { ...(target.dictionary || {}), ...(details.dictionary || {}) },
+    entityDictionarySources: {
+      ...(target.entityDictionarySources || {}),
+      ...(details.entityDictionarySources || {}),
+    },
   });
 }
 

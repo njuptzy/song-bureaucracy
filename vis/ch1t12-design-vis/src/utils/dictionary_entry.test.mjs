@@ -35,3 +35,44 @@ test("出处里的词条名按原样解析，不做推断", () => {
   assert.equal(citationEntryTitle(""), "");
   assert.equal(citationEntryTitle(null), "");
 });
+
+test("有同名词条时直接使用，不读取来源词条", async () => {
+  const { resolveEntityDictionary } = await import("./dictionary_entry.js");
+  const direct = { text: "三司子司名。" };
+  const resolved = resolveEntityDictionary({
+    dictionary: { 勾院: direct },
+    entityDictionarySources: { 549: [{ entries: [{ title: "别的" }] }] },
+  }, { id: 549, title: "勾院" });
+  assert.equal(resolved.entry, direct);
+  assert.equal(resolved.via, null);
+});
+
+test("无同名词条时沿构建记录来源词条取原文并标明出处", async () => {
+  const { resolveEntityDictionary, entityDictionaryOriginal } = await import("./dictionary_entry.js");
+  const data = {
+    dictionary: {},
+    entityDictionarySources: {
+      550: [{
+        sourceEntry: "勾院",
+        sourcePage: "135",
+        entries: [{ id: 1067, title: "勾院", page: "135", origin: "开宝五年合并。", originalText: "三司子司名。\n职源与沿革：开宝五年合并。" }],
+      }],
+    },
+  };
+  const resolved = resolveEntityDictionary(data, { id: 550, title: "盐铁、户部勾院" });
+  assert.deepEqual(resolved.via, { title: "勾院", page: "135" });
+  assert.equal(resolved.entry.origin, "开宝五年合并。");
+  const original = entityDictionaryOriginal(resolved);
+  assert.match(original, /本实体无独立词条，见《宋代官制辞典》第135页“勾院”条/);
+  assert.match(original, /开宝五年合并/);
+});
+
+test("来源记录未匹配到词条时不猜测，只保留来源标注", async () => {
+  const { resolveEntityDictionary, entityDictionaryOriginal } = await import("./dictionary_entry.js");
+  const resolved = resolveEntityDictionary({
+    entityDictionarySources: { 7: [{ sourceEntry: "某条", sourcePage: "9", entries: [] }] },
+  }, { id: 7, title: "某机构" });
+  assert.equal(resolved.entry, null);
+  assert.deepEqual(resolved.unmatchedSources, [{ title: "某条", page: "9" }]);
+  assert.equal(entityDictionaryOriginal(resolved), "");
+});
