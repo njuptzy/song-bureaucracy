@@ -417,10 +417,11 @@ function snapshotIndex(data) {
   }
   // 演变是发生过的关系事实，不等于连续隶属期。保留每次关系时刻，
   // 让端点均继续存续的合并/职掌移交等也能参与焦点变化比较。
+  // 统称与实例仅供分组和关系展开，不是制度事件，不能单独触发变化导航。
+  // 保留其快照结构参与计算；若确实改变层级或编制，仍由结构差异报告。
   const relationEvents = [];
   for (const [collection, sourceKey, targetKey, relationType] of [
     ['evolutionEdges', 'source', 'target', '前后演变'],
-    ['collectiveInstanceEdges', 'collective', 'instance', '统称与实例'],
   ]) {
     for (const [edgeIndex, edge] of (data[collection] || []).entries()) {
       const states = edge.states?.length ? edge.states : (edge.periods || []).map(period => ({effective_year: period.start}));
