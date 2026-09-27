@@ -3496,6 +3496,7 @@ function renderDynamicHierarchy(svg) {
       .filter((event) => (
         !event.target.closest?.(".dynamic-tree-node")
         && !event.target.closest?.(".dynamic-tree-scroll-control")
+        && !event.target.closest?.(".step-ghost-move")
       ))
       .on("start", () => {
         dragSurface.style.cursor = "grabbing";
@@ -7880,6 +7881,7 @@ function prepareStepReveal(prefix = "较上一步") {
 
 function applyStepReveal(info = currentStepChangeInfo()) {
   ghostDetailSelection.value = null;
+  focusedMoveLayoutId = null;
   if (!stepRevealBase) stepRevealBase = captureHierarchyExpansion();
   // 每一步只展示变化及其连接路径，不能把用户原先展开的
   // 无变化分支或上一步的自动展开混入本步。原展开态仅留作退出步进时恢复。
@@ -7937,6 +7939,7 @@ function revealObservedGhost() {
 // 手动操作后不再恢复到揭示前的状态，也撤掉本步标记。
 function settleStepReveal() {
   ghostDetailSelection.value = null;
+  focusedMoveLayoutId = null;
   stepRevealBase = null;
   stepVisibleEntityIds = null;
   stepReveal.value = null;
@@ -8210,19 +8213,77 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
     const startY = from.bottom;
     const endY = to.y < from.y ? to.bottom + 3 : to.top - 3;
     const midY = (startY + endY) / 2;
-    const path = svgElement("path", {
+    const d = `M${from.x},${startY} C${from.x},${midY} ${to.x},${midY} ${to.x},${endY}`;
+    const group = svgElement("g", {
+      class: "step-ghost-move",
+      role: "button",
+      tabindex: 0,
+      "data-ghost-layout-id": String(node.data.id),
+      "data-live-layout-id": String(live.data.id),
+      "aria-label": `${node.data.title}：移出至${ghostDestinationText(node.data.ghostOf, Infinity)}`,
+    });
+    group.appendChild(svgElement("path", {
       class: "step-ghost-move-arrow",
-      d: `M${from.x},${startY} C${from.x},${midY} ${to.x},${midY} ${to.x},${endY}`,
+      d,
       fill: "none",
       stroke: "#a23a26",
       "stroke-width": 1.2,
       "stroke-dasharray": "4 3",
       "stroke-opacity": 0.75,
       "marker-end": "url(#step-ghost-move-arrowhead)",
-    });
-    path.style.pointerEvents = "none";
-    layer.appendChild(path);
+    }));
+    // 虚线很细，另加一条透明宽线作为悬停与点击的命中区域。
+    group.appendChild(svgElement("path", {
+      class: "step-ghost-move-hit",
+      d,
+      fill: "none",
+      stroke: "transparent",
+      "stroke-width": 10,
+      "pointer-events": "stroke",
+    }));
+    const title = svgElement("title");
+    title.textContent = `${node.data.title}：移出至${ghostDestinationText(node.data.ghostOf, Infinity)}（点击突出显示，再次点击取消）`;
+    group.appendChild(title);
+    const toggle = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      focusedMoveLayoutId = focusedMoveLayoutId === String(node.data.id) ? null : String(node.data.id);
+      applyMoveArrowFocus(layer);
+    };
+    d3.select(group)
+      .on("pointerdown.move-arrow", (event) => event.stopPropagation())
+      .on("mousedown.move-arrow", (event) => event.preventDefault())
+      .on("click.move-arrow", toggle)
+      .on("dblclick.move-arrow", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      })
+      .on("keydown.move-arrow", (event) => {
+        if (event.key === "Enter" || event.key === " ") toggle(event);
+      });
+    layer.appendChild(group);
   }
+  applyMoveArrowFocus(layer);
+}
+
+// 选中的移出箭头（虚影的布局 id）：只保留该箭头、虚影与新位置，其余淡化。
+let focusedMoveLayoutId = null;
+function applyMoveArrowFocus(layer) {
+  for (const element of layer.querySelectorAll(".is-move-focus")) element.classList.remove("is-move-focus");
+  const group = focusedMoveLayoutId == null
+    ? null
+    : [...layer.querySelectorAll(".step-ghost-move")].find((item) => item.dataset.ghostLayoutId === focusedMoveLayoutId);
+  if (!group) {
+    focusedMoveLayoutId = null;
+    layer.classList.remove("has-focused-move");
+    return;
+  }
+  const keep = new Set([group.dataset.ghostLayoutId, group.dataset.liveLayoutId]);
+  group.classList.add("is-move-focus");
+  for (const element of layer.children) {
+    if (keep.has(element.dataset?.layoutId)) element.classList.add("is-move-focus");
+  }
+  layer.classList.add("has-focused-move");
 }
 
 function ensureGhostMoveArrowhead(svg) {
@@ -9692,6 +9753,16 @@ onUnmounted(() => {
 .step-change-details button:focus-visible { outline: 2px solid #a23a26; outline-offset: 3px; }
 .step-change-details ul { padding-inline-start: 24px; }
 .step-change-details li + li { margin-block-start: 8px; }
+.svg-mount :deep(.step-ghost-move) { cursor: pointer; outline: none; }
+.svg-mount :deep(.step-ghost-move-arrow) { transition: stroke-width .12s, stroke-opacity .12s; }
+.svg-mount :deep(.step-ghost-move:is(:hover, :focus-visible, .is-move-focus) .step-ghost-move-arrow) {
+  stroke-width: 2.2;
+  stroke-opacity: 1;
+}
+.svg-mount :deep(.dynamic-tree-layer.has-focused-move > :not(.is-move-focus)) {
+  opacity: .16;
+  transition: opacity .15s;
+}
 .compare-picker {
   position: absolute;
   z-index: 13;
