@@ -880,3 +880,31 @@ test("自身有明确起止的下级在上级罢废后仍在存续区间内保�
   // 上级存续时不标上级未载。
   assert.equal(buildYearSnapshot(data, 981).unparentedIds.has(2), false);
 });
+
+test("随有界存续上级一同保留的下级不标上级未载", () => {
+  const data = {
+    entities: [
+      { id: 1, title: "殿中省", type: "机构" },
+      { id: 2, title: "尚食局", type: "机构" },
+      { id: 3, title: "太官局", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 1000, "始置"), timepoint(11, 1100, "废罢", { prev_id: 10 })],
+      2: [
+        timepoint(20, 1050, "始置", { lifecycle_effect: "activate" }),
+        timepoint(21, 1125, "废罢", { prev_id: 20, lifecycle_effect: "deactivate" }),
+      ],
+      3: [timepoint(30, 1050, "始置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+      { id: 41, parent: 2, child: 3, periods: [], states: [{ id: 41, subject_timepoint_id: 20, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  const snapshot = buildYearSnapshot(data, 1110);
+  assert.equal(snapshot.entityIds.has(2), true);
+  assert.equal(snapshot.entityIds.has(3), true);
+  assert.deepEqual([...snapshot.unparentedIds], [2]);
+});

@@ -565,11 +565,22 @@ export function buildMomentSnapshot(data, moment) {
   const detachedEntityIds = detachedHierarchyEntityIds(
     hierarchyAssignments, entityIds, historicalChildIds, boundedEntityIds,
   );
-  // 因有界存续而保留、但此刻已无存续上级的实体：视图标“上级未载”。
+  // 因有界存续而保留、且此刻没有任何存续上级的实体：视图标“上级未载”。
+  // 随其一同保留的下级（如尚食局下的太官局）有可见上级，不在此列。
   const unparentedIds = new Set();
   if (boundedEntityIds.size) {
     const withoutExempt = detachedHierarchyEntityIds(hierarchyAssignments, entityIds, historicalChildIds);
-    for (const id of withoutExempt) if (!detachedEntityIds.has(id)) unparentedIds.add(id);
+    const parentsOf = new Map();
+    for (const { parentId, childId } of hierarchyAssignments) {
+      if (!parentsOf.has(childId)) parentsOf.set(childId, []);
+      parentsOf.get(childId).push(parentId);
+    }
+    for (const id of withoutExempt) {
+      if (detachedEntityIds.has(id)) continue;
+      const hasVisibleParent = (parentsOf.get(id) || [])
+        .some((parentId) => entityIds.has(parentId) && !detachedEntityIds.has(parentId));
+      if (!hasVisibleParent) unparentedIds.add(id);
+    }
   }
   for (const entityId of detachedEntityIds) {
     entityIds.delete(entityId);
