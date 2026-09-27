@@ -94,3 +94,36 @@ test("合写字段在原文中只出现一次，额外字段原样保留", async
   assert.equal(mergedSectionNote(dictionary, "duty"), "见“职源与沿革”栏（原文“职源与沿革、职掌”合写）。");
   assert.equal(mergedSectionNote(dictionary, "origin"), "");
 });
+
+test("来源词条只摘出提到本实体的句子，并按栏目归类", async () => {
+  const { sourceMentions, mentionNames } = await import("./dictionary_entry.js");
+  assert.deepEqual(mentionNames("三司都主辖支收司", "三司").slice(0, 2), ["三司都主辖支收司", "都主辖支收司"]);
+  // 去掉与来源词条名相同的前缀，可短到 2 字。
+  assert.ok(mentionNames("枢密院揭贴房", "枢密院兵房").includes("揭贴房"));
+  // 被来源词条名本身包含的写法不算提及。
+  assert.ok(!mentionNames("户部凭由司", "三部凭由司").includes("部凭由司"));
+  const sansi = {
+    text: "官署名。中央最高财政机构。",
+    origin: "唐天祐三年三月，始有盐铁、度支、户部三司之名。",
+    duty: "总掌全国财政收支之大计。",
+    composition: "三司吏额一千多人。景德元年裁定897人：三部勾院一百人，都磨勘司三十四人，都主辖支收司二十三人，拘收司四十人。三司子司有：勾院、都磨勘司、都主辖支收司、拘收司等。",
+  };
+  const mentions = sourceMentions(sansi, "三司都主辖支收司");
+  assert.deepEqual(mentions.origin, []);
+  assert.deepEqual(mentions.duty, []);
+  // 两处提及分属两句，各成一段；每段都是完整句子，不带省略号。
+  assert.deepEqual(mentions.composition, [
+    "景德元年裁定897人：三部勾院一百人，都磨勘司三十四人，都主辖支收司二十三人，拘收司四十人。",
+    "三司子司有：勾院、都磨勘司、都主辖支收司、拘收司等。",
+  ]);
+  // 同一句内相邻的提及合并为一段，不重复摘录。
+  const dense = sourceMentions({ composition: "甲都主辖支收司一，乙都主辖支收司二，丙。" }, "都主辖支收司");
+  assert.deepEqual(dense.composition, ["甲都主辖支收司一，乙都主辖支收司二，丙。"]);
+  // 整句摘录，不因句子长而截断。
+  const long = `${"前文".repeat(40)}，都主辖支收司二十三人，${"后文".repeat(40)}。`;
+  assert.deepEqual(sourceMentions({ composition: long }, "都主辖支收司").composition, [long]);
+  const gouyuan = { origin: "①宋初，三部各置勾院。②开宝五年（972）十二月，盐铁、户部二勾院合并为盐铁、户部勾院，度支勾院仍为一院。③太平兴国五年，三部勾院合而为一。" };
+  assert.deepEqual(sourceMentions(gouyuan, "盐铁、户部勾院").origin, ["②开宝五年（972）十二月，盐铁、户部二勾院合并为盐铁、户部勾院，度支勾院仍为一院。"]);
+  // 去前缀至少保留 4 字：“部勾院”不能误中“《三部勾院》”。
+  assert.deepEqual(sourceMentions({ duty: "纠察三司钱谷（《宋史·职官志》2《三部勾院》）。" }, "盐铁、户部勾院").duty, []);
+});

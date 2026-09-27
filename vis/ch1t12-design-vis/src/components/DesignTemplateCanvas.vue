@@ -130,6 +130,7 @@ import {
   entrySourceLabel,
   mergedSectionNote,
   resolveEntityDictionary,
+  sourceMentions,
 } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
 import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
@@ -1678,11 +1679,18 @@ function entityDictionary(entity) {
 function inlineDetailValues(entity) {
   const resolvedDictionary = entityDictionary(entity);
   const via = resolvedDictionary.via;
-  // 借用来源词条时只取“职源与沿革/职掌”并标明出处；别名、编制、衙署等属于来源词条
-  // 自身，不能挪给本实体。
+  // 没有独立词条时借用来源词条：只摘出其中提到本实体的句子，按所在栏目放置并标明
+  // 出处；来源词条讲的往往是别的机构（如“三司”条之于三司都主辖支收司），不能把它
+  // 整段沿革、职掌挪给本实体。
   const dictionary = via ? {} : (resolvedDictionary.entry || {});
-  const viaEntry = via ? resolvedDictionary.entry : null;
-  const viaPrefix = via ? `据“${via.title}”条：` : "";
+  const mentions = { origin: [], duty: [], composition: [], other: [] };
+  for (const entry of via ? resolvedDictionary.sourceEntries : []) {
+    const found = sourceMentions(entry, entity.title);
+    for (const key of Object.keys(mentions)) {
+      mentions[key].push(...found[key].map((text) => `据“${entry.title}”条：${text}`));
+    }
+  }
+  const mentionText = (...keys) => keys.flatMap((key) => mentions[key]).join("\n");
   const timepoints = activeTimepoints(entity.id);
   const detailTimepoints = (props.data.timepoints[String(entity.id)] || [])
     .filter((timepoint) => Object.keys(timepoint).some((key) => key.startsWith("detail_")))
@@ -1702,6 +1710,9 @@ function inlineDetailValues(entity) {
   const viaSources = resolvedDictionary.sourceEntries.map((entry) => (
     `本实体无独立词条，见${entrySourceLabel(entry)}${entry.catalog ? `（${entry.catalog}）` : ""}`
   ));
+  const buildBasis = via && resolvedDictionary.decisions.length
+    ? [`构建依据：${resolvedDictionary.decisions.join("；")}`]
+    : [];
   const unmatchedSources = resolvedDictionary.unmatchedSources.map((item) => (
     `构建记录标注来源为“${item.title}”${item.page ? `（第${item.page}页）` : ""}，未匹配到辞典词条`
   ));
@@ -1709,11 +1720,11 @@ function inlineDetailValues(entity) {
     page ? (page.startsWith("《") ? page : `《宋代官制辞典》第${page}页`) : "",
     dictionary.catalog || "",
     ...viaSources,
+    ...buildBasis,
     ...(viaSources.length ? [] : unmatchedSources),
     currentTimepoint.detail_source || dictionary.source || "",
   ].filter(Boolean).join("；");
   const hasDictionary = Boolean(resolvedDictionary.entry);
-  const viaOrigin = viaEntry?.origin || viaEntry?.text || "";
   // 事件摘要是抽取结果而非辞典原文：只在完全没有词条时放进沿革栏并注明，
   // 绝不填进“职掌”。
   const eventOrigin = !hasDictionary && events ? `（无辞典原文，以下为抽取的事件摘要）${events}` : "";
@@ -1725,17 +1736,18 @@ function inlineDetailValues(entity) {
   return {
     source: source || "当前实体未匹配到辞典词条。",
     origin: currentTimepoint.detail_origin || dictionaryOrigin
-      || (viaOrigin ? `${viaPrefix}${viaOrigin}` : "")
+      || mentionText("other", "origin")
       || eventOrigin || "原文未单列职源与沿革。",
     aliases: merged("aliases") || dictionary.aliases || "原文未单列简称与别名。",
     duty: currentTimepoint.detail_duty || merged("duty") || dictionary.duty
-      || (viaEntry?.duty ? `${viaPrefix}${viaEntry.duty}` : "")
+      || mentionText("duty")
       || "原文未载明确职掌。",
     children: children.length
       ? children.map((edge) => titleOf(edge.child)).join("、")
       : merged("children") || dictionary.children || "当前年份未载明确下级机构。",
     office: currentTimepoint.detail_office || merged("office") || dictionary.office || "原文未单列衙署。",
     composition: currentTimepoint.detail_composition || merged("composition") || dictionary.composition
+      || mentionText("composition")
       || (staff.length ? staff.map(quotaText).join("；") : "当前年份未载明确编制。"),
   };
 }
@@ -5808,10 +5820,13 @@ function evolutionDetailPayload(svg) {
       },
       {
         label: "职源与沿革：",
+        // 借用来源词条时只摘提到本实体的句子，不挪用来源词条讲别的机构的整段沿革。
         value: dictionary.origin || dictionary.text
-          || (resolvedDictionary.via && (resolvedDictionary.entry.origin || resolvedDictionary.entry.text)
-            ? `据“${resolvedDictionary.via.title}”条：${resolvedDictionary.entry.origin || resolvedDictionary.entry.text}`
-            : "")
+          || resolvedDictionary.sourceEntries.flatMap((entry) => {
+            const found = sourceMentions(entry, entity.title);
+            return [...found.other, ...found.origin, ...found.duty, ...found.composition]
+              .map((text) => `据“${entry.title}”条：${text}`);
+          }).join("\n")
           || "原文未单列职源与沿革。",
       },
       {

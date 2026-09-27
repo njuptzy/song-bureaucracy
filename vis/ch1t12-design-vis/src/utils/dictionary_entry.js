@@ -55,7 +55,7 @@ function pageLabel(page) {
 // 精确匹配出的来源词条（服务端 entityDictionarySources），不按名称猜测。
 export function resolveEntityDictionary(data = {}, entity = {}) {
   const direct = data.dictionary?.[entity?.title];
-  if (direct) return { entry: direct, via: null, sourceEntries: [], unmatchedSources: [] };
+  if (direct) return { entry: direct, via: null, sourceEntries: [], unmatchedSources: [], decisions: [] };
   const records = data.entityDictionarySources?.[String(entity?.id)] || [];
   const sourceEntries = [];
   const seen = new Set();
@@ -69,11 +69,14 @@ export function resolveEntityDictionary(data = {}, entity = {}) {
     .filter((record) => !(record.entries || []).length && record.sourceEntry)
     .map((record) => ({ title: record.sourceEntry, page: record.sourcePage || "" }));
   const entry = sourceEntries[0] || null;
+  // 构建记录写下的建实体依据（如“三司编制明确列子司三司都主辖支收司”）。
+  const decisions = [...new Set(records.map((record) => String(record.decision || "").trim()).filter(Boolean))];
   return {
     entry,
     via: entry ? { title: entry.title || "", page: entry.page ?? "" } : null,
     sourceEntries,
     unmatchedSources,
+    decisions,
   };
 }
 
@@ -89,4 +92,58 @@ export function entityDictionaryOriginal(resolved = {}) {
     const text = String(entry.originalText || dictionaryEntryText(entry)).trim();
     return text ? `【本实体无独立词条，见${entrySourceLabel(entry)}】\n${text}` : "";
   }).filter(Boolean).join("\n\n");
+}
+
+// 原文中本实体的写法：先用全名；再去掉与来源词条名相同的前缀（如“枢密院揭贴房”在
+// “枢密院兵房”条中写作“揭贴房”），至少保留 2 字；再逐字去掉前缀，至少保留 4 字
+// （如“三司都主辖支收司”在“三司”条中写作“都主辖支收司”）。太短会误中别的名称
+// （“盐铁、户部勾院”削成“部勾院”会误中“《三部勾院》”）；被来源词条名本身包含的
+// 写法也不算（“户部凭由司”削成“部凭由司”只是命中了“三部凭由司”这个条目名）。
+const MIN_MENTION_LENGTH = 4;
+const MIN_PREFIX_STRIPPED_LENGTH = 2;
+export function mentionNames(title = "", sourceTitle = "") {
+  const name = String(title).trim();
+  const source = String(sourceTitle).trim();
+  if (!name) return [];
+  const names = [name];
+  let common = 0;
+  while (common < name.length && common < source.length && name[common] === source[common]) common += 1;
+  if (common >= 2 && name.length - common >= MIN_PREFIX_STRIPPED_LENGTH) names.push(name.slice(common));
+  for (let start = 1; name.length - start >= MIN_MENTION_LENGTH; start += 1) names.push(name.slice(start));
+  return [...new Set(names)].filter((candidate) => candidate === name || !source.includes(candidate));
+}
+
+const SENTENCE_END = /[。；]/;
+
+// 从来源词条中摘出提到本实体的整句（句首到句号或分号，不截断），按所在栏目归类
+// （本机构无独立词条时使用）。不把来源词条讲别的机构的整段沿革、职掌挪给本机构。
+export function sourceMentions(entry = {}, title = "") {
+  const result = { origin: [], duty: [], composition: [], other: [] };
+  const names = mentionNames(title, entry.title);
+  const fields = [
+    ["other", String(entry.text || "")],
+    ["origin", String(entry.origin || "")],
+    ["duty", String(entry.duty || "")],
+    ["composition", String(entry.composition || "")],
+    ["other", String(entry.aliases || "")],
+    ["other", String(entry.children || "")],
+    ["other", String(entry.office || "")],
+  ];
+  for (const [bucket, text] of fields) {
+    if (!text) continue;
+    const name = names.find((candidate) => text.includes(candidate));
+    if (!name) continue;
+    // 同一句中的多处提及只摘一次。
+    const sentences = [];
+    for (let index = text.indexOf(name); index >= 0; index = text.indexOf(name, index + name.length)) {
+      let start = index;
+      while (start > 0 && !SENTENCE_END.test(text[start - 1])) start -= 1;
+      let end = index + name.length;
+      while (end < text.length && !SENTENCE_END.test(text[end])) end += 1;
+      if (end < text.length) end += 1;
+      if (sentences.at(-1)?.start !== start) sentences.push({ start, end });
+    }
+    for (const { start, end } of sentences) result[bucket].push(text.slice(start, end).trim());
+  }
+  return result;
 }
