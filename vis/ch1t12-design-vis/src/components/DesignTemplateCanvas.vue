@@ -2855,7 +2855,9 @@ function renderDynamicHierarchy(svg) {
   const compositionGeometries = new Map();
   for (const node of root.descendants()) {
     if (node.data.isVirtual || node.data.isLayoutRoot) continue;
-    const id = node.data.ghostOf ?? node.data.id;
+    // 虚影只标示原位置，编制变化在实体当前所在位置展开，不在虚影旁重复。
+    if (node.data.isGhost) continue;
+    const id = node.data.id;
     if (id === expandedDetailId.value || stepCompositionOfficials(id).size) {
       compositionGeometries.set(node.data.id, inlineCompositionGeometry(id));
     }
@@ -3900,6 +3902,8 @@ function renderDynamicHierarchy(svg) {
     });
   }
 
+  ensureGhostMoveArrowhead(svg);
+  appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout);
   for (const expandedDetailNode of expandedDetailNodes) {
     renderInlineDetailCard(
       svg,
@@ -8155,6 +8159,88 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   tag.style.fill = "#a23a26";
   tag.textContent = nodeData.ghostTag;
   nodeGroup.appendChild(tag);
+  if (nodeData.ghostTag !== "移出") return;
+  // 移出：虚影本身淡化后不易察觉，标签改为朱红底白字并写明去向。
+  tag.textContent = `移出→${ghostDestinationText(nodeData.ghostOf)}`;
+  tag.style.fill = NODE_CHANGE_PAPER;
+  tag.style.opacity = "1";
+  nodeGroup.appendChild(tag);
+  const box = tag.getBBox?.();
+  const width = box?.width ? box.width + 8 : tag.textContent.length * 9 + 8;
+  const pill = svgElement("rect", {
+    class: "step-ghost-move-tag",
+    x: bounds.x + bounds.width / 2 - width / 2,
+    y: bounds.y + bounds.height + gap + 2,
+    width,
+    height: 11,
+    rx: 2,
+    fill: "#a23a26",
+  });
+  nodeGroup.insertBefore(pill, tag);
+  const frame = nodeGroup.querySelector(".step-ghost-frame");
+  frame?.setAttribute("stroke-opacity", "0.9");
+  frame?.setAttribute("stroke-width", "1.4");
+}
+
+// 移出机构的去向：当前截面中的上级；没有上级即成为独立机构。
+function ghostDestinationText(entityId) {
+  const parents = (currentSnapshot.value?.hierarchyEdges || [])
+    .filter((edge) => edge.child === entityId)
+    .map((edge) => titleOf(edge.parent))
+    .filter(Boolean);
+  if (!parents.length) return "独立";
+  const text = parents.join("、");
+  return text.length > 6 ? `${text.slice(0, 6)}…` : text;
+}
+
+// 移出机构：从原位置虚影画朱红虚线箭头指向它的新位置。
+function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
+  const liveById = new Map();
+  for (const node of hierarchyNodes) {
+    if (!node.data.isGhost && !node.data.isVirtual) liveById.set(node.data.id, node);
+  }
+  for (const node of hierarchyNodes) {
+    if (!node.data.isGhost || node.data.ghostTag !== "移出") continue;
+    const live = liveById.get(node.data.ghostOf);
+    const from = nodeLayout.get(node);
+    const to = live && nodeLayout.get(live);
+    if (!from || !to) continue;
+    const startY = to.y < from.y ? from.top : from.bottom;
+    const endY = to.y < from.y ? to.bottom + 3 : to.top - 3;
+    const midY = (startY + endY) / 2;
+    const path = svgElement("path", {
+      class: "step-ghost-move-arrow",
+      d: `M${from.x},${startY} C${from.x},${midY} ${to.x},${midY} ${to.x},${endY}`,
+      fill: "none",
+      stroke: "#a23a26",
+      "stroke-width": 1.2,
+      "stroke-dasharray": "4 3",
+      "stroke-opacity": 0.75,
+      "marker-end": "url(#step-ghost-move-arrowhead)",
+    });
+    path.style.pointerEvents = "none";
+    layer.appendChild(path);
+  }
+}
+
+function ensureGhostMoveArrowhead(svg) {
+  if (svg.querySelector("#step-ghost-move-arrowhead")) return;
+  let defs = svg.querySelector("defs");
+  if (!defs) {
+    defs = svgElement("defs");
+    svg.insertBefore(defs, svg.firstChild);
+  }
+  const marker = svgElement("marker", {
+    id: "step-ghost-move-arrowhead",
+    viewBox: "0 0 8 8",
+    refX: 6,
+    refY: 4,
+    markerWidth: 6,
+    markerHeight: 6,
+    orient: "auto-start-reverse",
+  });
+  marker.appendChild(svgElement("path", { d: "M0,0 L8,4 L0,8 Z", fill: "#a23a26" }));
+  defs.appendChild(marker);
 }
 
 // 本步变化的机构：朱红虚线框（观察对象为实线框）。
