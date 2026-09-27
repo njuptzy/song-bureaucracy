@@ -2079,13 +2079,20 @@ function appendNodeChangeIndicator(
     itemGroup.append(surface, glyph, title);
     marker.appendChild(itemGroup);
   });
-  // 左圈跳到最近过去的变化年份，右圈跳到最近未来的；点在两圈之间按有的那一侧。
+  // 左圈跳到最近过去的变化年份，右圈跳到最近未来的。透明点击区比圆圈大一圈，
+  // 点在圆圈外（边缘、两圈之间）时按离哪个圆心近判定，不能一律当作“过去”，
+  // 否则点“+N”边缘会跳回过去的变化。
   const activate = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const kind = event.target?.closest?.(".node-change-indicator-item")?.classList.contains("is-future")
-      ? "future"
-      : event.target?.closest?.(".node-change-indicator-item") ? "past" : null;
+    const item = event.target?.closest?.(".node-change-indicator-item");
+    let kind = item ? (item.classList.contains("is-future") ? "future" : "past") : null;
+    if (!kind && Number.isFinite(event.clientX) && layout.items.length) {
+      const [pointerX] = d3.pointer(event, marker);
+      kind = layout.items.reduce((best, candidate) => (
+        Math.abs(candidate.centerX - pointerX) < Math.abs(best.centerX - pointerX) ? candidate : best
+      )).kind;
+    }
     const target = (kind && summary[kind]) || summary.past || summary.future;
     const nodeData = node.data.isGhost ? { id: node.data.ghostOf, title: node.data.title } : node.data;
     if (target) jumpToNodeChange(nodeData, target);
