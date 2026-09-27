@@ -590,6 +590,11 @@ export function buildMomentSnapshot(data, moment) {
   // states. Filtering after pair deduplication is equivalent: duplicates have
   // identical endpoints, so all of them either survive or disappear together.
   const hierarchyEdges = latestHierarchyStates.filter(edge => entityIds.has(edge.parent) && entityIds.has(edge.child));
+  // 由上级拆分释放、此刻没有上级的实体（如 983 年三司分出的盐铁、度支、户部）：
+  // 原文明确其独立，视图标“独立”，与原文缺载上级的“上级未载”区分。
+  const childrenWithParent = new Set(hierarchyEdges.map((edge) => edge.child));
+  const independentIds = new Set([...releasedChildIds]
+    .filter((id) => entityIds.has(id) && !childrenWithParent.has(id)));
   const staffEdges = selectRelationStates(
     staffStateIndex,
     year,
@@ -598,6 +603,6 @@ export function buildMomentSnapshot(data, moment) {
     // 只按官职实体取最新状态会把其他机构的同期编制错误覆盖掉。
     // 同一机构内该官职的员额变化仍按时间取最新状态。
   );
-  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges, unparentedIds,
+  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges, unparentedIds, independentIds,
     relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };
 }

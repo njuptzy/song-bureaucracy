@@ -908,3 +908,35 @@ test("随有界存续上级一同保留的下级不标上级未载", () => {
   assert.equal(snapshot.entityIds.has(3), true);
   assert.deepEqual([...snapshot.unparentedIds], [2]);
 });
+
+test("由上级拆分而独立的机构标为独立，不标上级未载", () => {
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "度支", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "始置", { lifecycle_effect: "activate" }),
+        timepoint(11, 983, "分为盐铁、度支、户部三部", { prev_id: 10, lifecycle_effect: "deactivate" }),
+      ],
+      2: [
+        timepoint(20, 960, "始置"),
+        timepoint(21, 983, "由三司分出，独立治事", { prev_id: 20 }),
+      ],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [
+      { source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 21 }] },
+    ],
+  };
+  const before = buildYearSnapshot(data, 982);
+  assert.equal(before.independentIds.has(2), false);
+  const after = buildYearSnapshot(data, 985);
+  assert.equal(after.entityIds.has(2), true);
+  assert.equal(after.independentIds.has(2), true);
+  assert.equal(after.unparentedIds.has(2), false);
+});

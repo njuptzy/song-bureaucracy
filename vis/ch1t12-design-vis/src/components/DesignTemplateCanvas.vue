@@ -3664,10 +3664,8 @@ function renderDynamicHierarchy(svg) {
         nodeGroup.appendChild(bar);
       }
     }
-    if (hitBounds && !node.data.isGhost && !node.data.isVirtual
-      && currentSnapshot.value?.unparentedIds?.has(node.data.id)) {
-      appendUnparentedMark(nodeGroup, hitBounds, node.data);
-    }
+    const parentStatus = !node.data.isGhost && !node.data.isVirtual ? parentStatusMark(node.data.id) : null;
+    if (hitBounds && parentStatus) appendParentStatusMark(nodeGroup, hitBounds, node.data, parentStatus);
     if (node.data.isGhost) {
       // 撤去的对象仍可核对详情，不因此清除本步变化或伪造当前编制。
       styleGhostNode(nodeGroup, hitBounds, node.data);
@@ -8219,22 +8217,50 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   frame?.setAttribute("stroke-width", "1.4");
 }
 
-// 自身存续有明确起止、但此刻原上级已不存在的机构（如 983–986 年的三司勾院）：
-// 不随上级连带撤销，作为独立节点显示，并在下方注明“上级未载”。
-function appendUnparentedMark(nodeGroup, bounds, nodeData) {
+// 没有上级的机构在下方注明原因，二者要区分：
+// - 独立：由上级拆分而出、原文明确独立（如 983 年三司分出的盐铁、度支、户部）；
+// - 上级未载：自身存续有明确起止，但原上级已不存在、辞典未载此期隶属（如 983–986 年的三司勾院）。
+const PARENT_STATUS_MARKS = {
+  independent: {
+    text: "独立",
+    tip: (title) => `${title}：由原上级拆分而出，原文明确此时独立`,
+  },
+  unparented: {
+    text: "上级未载",
+    tip: (title) => `${title}：自身设撤记载表明此时仍存续，但原上级已不存在，辞典未载此期隶属`,
+  },
+};
+const PARENT_STATUS_MARK_OFFSET = 9; // 小字基线距节点底边
+const PARENT_STATUS_MARK_CLEARANCE = 13; // 指向该节点的箭头终点须落在小字之下
+
+function parentStatusMark(entityId) {
+  const snapshot = currentSnapshot.value;
+  if (snapshot?.independentIds?.has(entityId)) return "independent";
+  if (snapshot?.unparentedIds?.has(entityId)) return "unparented";
+  return null;
+}
+
+function appendParentStatusMark(nodeGroup, bounds, nodeData, kind) {
+  const spec = PARENT_STATUS_MARKS[kind];
   const mark = svgElement("text", {
-    class: "cls-39 unparented-mark",
+    class: `cls-39 parent-status-mark ${kind === "unparented" ? "unparented-mark" : "independent-mark"}`,
     x: bounds.x + bounds.width / 2,
     // 紧贴节点底部，落在节点与下一层总线之间的空隙内。
-    y: bounds.y + bounds.height + 9,
+    y: bounds.y + bounds.height + PARENT_STATUS_MARK_OFFSET,
     "text-anchor": "middle",
   });
   mark.style.fontSize = "9px";
   mark.style.fill = "#918069";
   mark.style.visibility = "visible";
-  mark.textContent = "上级未载";
+  // 节点底部到下一层连线只有约 12 个单位，小字会压在变化虚线框上；
+  // 以纸色描边留白，盖住字下的虚线，不再挪动布局。
+  mark.style.stroke = "#f5f3ec";
+  mark.style.strokeWidth = "3px";
+  mark.style.strokeLinejoin = "round";
+  mark.style.paintOrder = "stroke";
+  mark.textContent = spec.text;
   const tip = svgElement("title");
-  tip.textContent = `${nodeData.title}：自身设撤记载表明此时仍存续，但原上级已不存在，辞典未载此期隶属`;
+  tip.textContent = spec.tip(nodeData.title);
   mark.appendChild(tip);
   nodeGroup.appendChild(mark);
 }
@@ -8276,7 +8302,10 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
     // 一律从虚影底部出发：目标在上层时连到其底部，同层或下层连到其顶部。
     // 曲线纵向跨过整行节点而呈斜向，不会贴在层间总线上与层级连线混在一起。
     const startY = from.bottom;
-    const endY = to.y < from.y ? to.bottom + 3 : to.top - 3;
+    // 目标在上层时连到其底部；底部若有“独立/上级未载”小字，终点落到小字之下，不压字。
+    const endY = to.y < from.y
+      ? to.bottom + (parentStatusMark(live.data.id) ? PARENT_STATUS_MARK_CLEARANCE : 3)
+      : to.top - 3;
     const midY = (startY + endY) / 2;
     const d = `M${from.x},${startY} C${from.x},${midY} ${endX},${midY} ${endX},${endY}`;
     const group = svgElement("g", {
