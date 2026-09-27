@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { diffFocusFacts, focusFacts, focusSignature, intraYearCandidateYears, intraYearStages, supplementIntraYearSummary } from "./intra_year_stages.js";
-import { intraYearFraction, timepointMoment } from "./snapshot.js";
+import { buildMomentSnapshot, intraYearFraction, timepointMoment } from "./snapshot.js";
 
 test('未来承接对象及其编制不进入当前范围，关系发生时再纳入且不误报新设', () => {
   const before = { entityIds: new Set([1, 2, 3, 4]),
@@ -304,4 +304,61 @@ test("圆圈不补当年或画布范围外的分段，空候选保持无入口",
   assert.equal(supplementIntraYearSummary(data, 1, 984, null, { stagesForYear, yearMax: 990 }).future, null);
   assert.equal(supplementIntraYearSummary(data, null, 984, null, { stagesForYear }).future, null);
   assert.deepEqual(calls, []);
+});
+
+test("改名按同一机构比较：原下级不算改隶，旧名不算撤、新名不算新出现", () => {
+  // 淳化四年十月三司改为总计司，五年十二月复为三司；开拆司为三司下级；左计司为总计司新设。
+  const point = (id, year, event, extra = {}) => ({ id, year_start: year, year_end: year, time_type: "exact", event, prev_id: null, ...extra });
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "总计司", type: "机构" },
+      { id: 3, title: "三司开拆司", type: "机构" },
+      { id: 4, title: "左计司", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        point(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        point(11, 993, "改为总计司", { prev_id: 10, month: 10 }),
+        point(12, 994, "总计司复为三司", { prev_id: 11, event_type: "rename", lifecycle_effect: "activate", month: 12 }),
+      ],
+      2: [
+        point(20, 993, "由三司改名", { event_type: "rename", lifecycle_effect: "activate", month: 10 }),
+        point(21, 994, "复为三司", { prev_id: 20, event_type: "rename", lifecycle_effect: "deactivate", month: 12 }),
+      ],
+      3: [point(30, 960, "宋初已置")],
+      4: [
+        point(40, 993, "置左计司", { event_type: "establish", lifecycle_effect: "activate", month: 10 }),
+        point(41, 994, "罢", { prev_id: 40, event_type: "abolish", lifecycle_effect: "deactivate", month: 12 }),
+      ],
+    },
+    hierarchyEdges: [
+      { id: 50, parent: 1, child: 3, periods: [], states: [{ id: 50, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+      { id: 51, parent: 2, child: 4, periods: [], states: [{ id: 51, subject_timepoint_id: 20, object_timepoint_id: 40 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [
+      { id: 60, source: 1, target: 2, states: [{ id: 60, subject_timepoint_id: 11, object_timepoint_id: 20 }] },
+      { id: 61, source: 2, target: 1, states: [{ id: 61, subject_timepoint_id: 21, object_timepoint_id: 12 }] },
+    ],
+  };
+  const before = buildMomentSnapshot(data, 993.5);
+  const renamed = buildMomentSnapshot(data, 994.5);
+  const restored = buildMomentSnapshot(data, 995.5);
+  for (const focus of [1, 2]) {
+    const change = diffFocusFacts(focusFacts(before, focus, [3 - focus]), focusFacts(renamed, focus, [3 - focus]));
+    assert.deepEqual(change.renamed, [{ from: 1, to: 2 }], `观察 ${focus}`);
+    assert.deepEqual(change.appeared, [], `观察 ${focus}`);
+    assert.deepEqual(change.disappeared, [], `观察 ${focus}`);
+    assert.deepEqual(change.childrenRemoved, [], `观察 ${focus}`);
+    assert.deepEqual(change.relationChanges, [], `观察 ${focus}`);
+    // 开拆司留在同一机构下，不报改隶；真正的变化（新设左计司）照常报告。
+    assert.equal(change.descendantChanges.some((item) => item.id === 3), false, `观察 ${focus}`);
+    assert.equal(change.descendantChanges.some((item) => item.id === 2), false, `观察 ${focus}`);
+    assert.deepEqual(change.childrenAdded, [4], `观察 ${focus}`);
+  }
+  const back = diffFocusFacts(focusFacts(renamed, 1, [2]), focusFacts(restored, 1, [2]));
+  assert.deepEqual(back.renamed, [{ from: 2, to: 1 }]);
+  assert.deepEqual(back.childrenRemoved, [4]);
+  assert.equal(back.descendantChanges.some((item) => item.id === 3), false);
 });

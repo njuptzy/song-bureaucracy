@@ -115,7 +115,7 @@ export function focusFacts(snapshot, focusId, lineageIds = []) {
   const relationEvents = globalRelationEvents.filter((event) => scopeIds.has(event.source) || scopeIds.has(event.target));
   return { focusId, presence, children, staff, descendantParents, descendantStaff,
     entityIds: snapshot.entityIds, hierarchyParents, globalStaff, globalStaffTypes, globalStaffMetadata,
-    scopeIds, relationEvents, globalRelationEvents };
+    scopeIds, relationEvents, globalRelationEvents, renamedFrom: snapshot.renamedFrom || new Map() };
 }
 
 export function focusSignature(snapshot, focusId, lineageIds = []) {
@@ -133,20 +133,100 @@ export function focusSignature(snapshot, focusId, lineageIds = []) {
   ]);
 }
 
+// 本段发生的改名：新名此刻存续、旧名此刻不在，且上一段恰好相反。
+function renamePairs(previous, next) {
+  const pairs = [];
+  for (const [to, from] of next.renamedFrom || []) {
+    if (previous.entityIds?.has(from) && !previous.entityIds?.has(to)
+      && next.entityIds?.has(to) && !next.entityIds?.has(from)) pairs.push({ from, to });
+  }
+  return pairs;
+}
+
+// 改名是同一机构换了名称：把上一段事实中的旧名换成新名再比较，原下级不算改隶、
+// 旧名不算撤、新名不算新出现。观察对象恰是改名一方时，下级与编制取另一方的。
+function withRenamesApplied(previous, next, pairs) {
+  const rename = new Map(pairs.map(({ from, to }) => [from, to]));
+  const id = (value) => rename.get(value) ?? value;
+  const ids = (values) => values == null ? values : [...new Set(values.map(id))].sort((a, b) => a - b);
+  // 上一段新名本不存在，旧名的条目覆盖新名键下的条目。
+  const remapKeys = (map, value = (item) => item) => {
+    if (!map) return map;
+    const result = new Map();
+    for (const [key, item] of map) if (!rename.has(key)) result.set(key, value(item));
+    for (const [key, item] of map) if (rename.has(key)) result.set(id(key), value(item));
+    return result;
+  };
+  const childrenOf = (facts, parentId) => [...(facts.hierarchyParents || [])]
+    .filter(([, parents]) => parents.includes(parentId)).map(([child]) => child).sort((a, b) => a - b);
+  // 整棵下属树（取全局层级），供观察范围在改名前尚未包含旧名时补齐。
+  const subtreeOf = (facts, rootId) => {
+    const result = new Map();
+    const pending = [rootId];
+    while (pending.length) {
+      for (const child of childrenOf(facts, pending.pop())) {
+        if (result.has(child) || child === rootId) continue;
+        result.set(child, facts.hierarchyParents.get(child) || []);
+        pending.push(child);
+      }
+    }
+    return result;
+  };
+  const translated = {
+    ...previous,
+    presence: remapKeys(previous.presence, ids),
+    children: previous.children,
+    staff: previous.staff,
+    descendantParents: remapKeys(previous.descendantParents, ids),
+    descendantStaff: remapKeys(previous.descendantStaff),
+    entityIds: previous.entityIds && new Set([...previous.entityIds].map(id)),
+    hierarchyParents: remapKeys(previous.hierarchyParents, ids),
+    globalStaff: remapKeys(previous.globalStaff),
+    globalStaffTypes: remapKeys(previous.globalStaffTypes),
+    globalStaffMetadata: remapKeys(previous.globalStaffMetadata),
+    scopeIds: previous.scopeIds && new Set([...previous.scopeIds].map(id)),
+  };
+  let adjustedNext = next;
+  for (const { from, to } of pairs) {
+    // 旧名的存续与下属树按新名计入上一段（观察新名时，改名前旧名可能不在观察范围）。
+    if (translated.presence?.has(to)) translated.presence.set(to, ids(previous.hierarchyParents?.get(from) || []));
+    for (const [child, parents] of subtreeOf(translated, to)) {
+      if (child !== translated.focusId && !translated.descendantParents.has(child)) translated.descendantParents.set(child, parents);
+    }
+    if (previous.focusId === to) {
+      // 观察新名：上一段它还不在，下级与编制取旧名的。
+      translated.children = childrenOf(translated, to);
+      translated.staff = translated.globalStaff?.get(to) || new Map();
+    }
+    if (next.focusId === from) {
+      // 观察旧名：这一段它已改名，下级与编制取新名的；新名本身不算新增下属。
+      if (next.descendantParents?.has(to)) translated.descendantParents.set(to, next.descendantParents.get(to));
+      adjustedNext = { ...adjustedNext, children: childrenOf(next, to), staff: next.globalStaff?.get(to) || new Map() };
+      translated.children = previous.children;
+      translated.staff = previous.staff;
+    }
+  }
+  return { previous: translated, next: adjustedNext };
+}
+
 /**
  * 两段之间的变化，供点击后说明“这一段变了什么”。
  * @returns {{appeared:number[], disappeared:number[], disappearedFrom:Array<{id, from}>,
  *   reparented:Array<{id, from, to}>,
  *   childrenAdded:number[], childrenRemoved:number[],
- *   staffAdded:Array<{official, quota}>, staffRemoved:Array<{official, quota}>, staffChanged:Array<{official, from, to}>}}
+ *   staffAdded:Array<{official, quota}>, staffRemoved:Array<{official, quota}>, staffChanged:Array<{official, from, to}>,
+ *   renamed:Array<{from, to}>}}
  */
 export function diffFocusFacts(previous, next) {
+  const renamed = renamePairs(previous, next);
+  if (renamed.length) ({ previous, next } = withRenamesApplied(previous, next, renamed));
   const result = {
     appeared: [], disappeared: [], disappearedFrom: [], reparented: [],
     childrenAdded: [], childrenRemoved: [],
     staffAdded: [], staffRemoved: [], staffChanged: [],
     descendantChanges: [], descendantStaffChanges: [],
     relationChanges: [],
+    ...(renamed.length ? { renamed } : {}),
   };
   const presenceIds = new Set([...previous.presence.keys(), ...next.presence.keys()]);
   for (const id of presenceIds) {
@@ -233,7 +313,9 @@ export function diffFocusFacts(previous, next) {
     .filter((event) => scopeIds.has(event.source) || scopeIds.has(event.target)).map((event) => [event.key, event]));
   const beforeRelations = relatedEvents(previous);
   const afterRelations = relatedEvents(next);
-  for (const [key, event] of afterRelations) if (!beforeRelations.has(key)) result.relationChanges.push({ ...event, kind: "added" });
+  // 改名本身的前后演变已由 renamed 表达，不再作为关系变化重复标注。
+  const isRename = (event) => renamed.some(({ from, to }) => event.source === from && event.target === to);
+  for (const [key, event] of afterRelations) if (!beforeRelations.has(key) && !isRename(event)) result.relationChanges.push({ ...event, kind: "added" });
   for (const [key, event] of beforeRelations) if (!afterRelations.has(key)) result.relationChanges.push({ ...event, kind: "removed" });
   return result;
 }

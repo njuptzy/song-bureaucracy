@@ -3701,6 +3701,8 @@ function renderDynamicHierarchy(svg) {
     }
     const parentStatus = !node.data.isGhost && !node.data.isVirtual ? parentStatusMark(node.data.id) : null;
     if (hitBounds && parentStatus) appendParentStatusMark(nodeGroup, hitBounds, node.data, parentStatus);
+    const renamedFromId = !node.data.isGhost && !node.data.isVirtual ? stepRenamedFrom(node.data.id) : null;
+    if (hitBounds && renamedFromId != null) appendRenameMark(nodeGroup, hitBounds, node.data, renamedFromId, parentStatus ? 1 : 0);
     if (node.data.isGhost) {
       // 撤去的对象仍可核对详情，不因此清除本步变化或伪造当前编制。
       styleGhostNode(nodeGroup, hitBounds, node.data);
@@ -8008,6 +8010,7 @@ function stepRevealMarks() {
   const changes = stepReveal.value?.changes;
   if (!changes) return marks;
   for (const id of changes.appeared) marks.set(id, "新出现");
+  for (const { from, to } of changes.renamed || []) marks.set(to, `改名：${titleOf(from)} → ${titleOf(to)}`);
   for (const id of changes.childrenAdded) marks.set(id, "新增下级");
   for (const item of changes.reparented) marks.set(item.id, item.to.length ? "改隶" : "独立");
   for (const item of changes.descendantChanges || []) {
@@ -8036,7 +8039,9 @@ function stepGhostPlan() {
     if (!plan.childGhosts.has(parentId)) plan.childGhosts.set(parentId, []);
     if (!plan.childGhosts.get(parentId).some((item) => item.id === id)) plan.childGhosts.get(parentId).push({ id, tag });
   };
-  const anchorId = observedEntityId();
+  // 观察的机构本步改名：它的下级虚影留在新名之下。
+  const anchorId = (changes.renamed || []).find((item) => item.from === observedEntityId())?.to
+    ?? observedEntityId();
   for (const item of changes.descendantChanges || []) {
     for (const parent of item.from.filter((id) => item.inScopeAfter === false || !item.to.includes(id))) {
       add(parent, item.id, item.existsAfter ? "移出" : "撤");
@@ -8063,6 +8068,9 @@ function observedGhostPlacement(snapshot) {
 }
 
 function addObservedAbsentGhost(plan, snapshot) {
+  // 观察的旧名此刻已改名：同一机构以新名在图中，不再另留旧名虚影。
+  const renamedFrom = snapshot?.renamedFrom;
+  if (renamedFrom?.size && [...renamedFrom.values()].includes(observedEntityId())) return;
   const placement = observedGhostPlacement(snapshot);
   if (!placement) return;
   const { id: anchorId, parent } = placement;
@@ -8115,6 +8123,7 @@ function revealStepChanges(changes) {
   const subgroups = new Set(expandedSubordinateGroupIds);
   const targets = new Set([
     ...(anchorPresent ? [anchor.id] : []), ...changes.appeared,
+    ...(changes.renamed || []).map((item) => item.to),
     ...changes.reparented.flatMap((item) => [item.id, ...item.from, ...item.to]),
     ...changes.childrenAdded, ...changes.childrenRemoved,
     ...changes.disappearedFrom.flatMap((item) => item.from.length ? item.from : [item.id]),
@@ -8304,6 +8313,38 @@ function appendParentStatusMark(nodeGroup, bounds, nodeData, kind) {
   const tip = svgElement("title");
   tip.textContent = spec.tip(nodeData.title);
   mark.appendChild(tip);
+  nodeGroup.appendChild(mark);
+}
+
+// 本步由改名而来的机构：返回旧名实体 id。
+function stepRenamedFrom(entityId) {
+  return (stepReveal.value?.changes?.renamed || []).find((item) => item.to === entityId)?.from ?? null;
+}
+
+// 改名：同一机构换了名称，不留旧名虚影、不画下级移出线，只在新名节点下注出旧名。
+function appendRenameMark(nodeGroup, bounds, nodeData, fromId, line = 0) {
+  const fromTitle = titleOf(fromId);
+  const mark = svgElement("text", {
+    class: "cls-39 parent-status-mark rename-mark",
+    x: bounds.x + bounds.width / 2,
+    y: bounds.y + bounds.height + PARENT_STATUS_MARK_OFFSET + line * 9,
+    "text-anchor": "middle",
+  });
+  mark.style.fontSize = "8px";
+  mark.style.visibility = "visible";
+  mark.style.stroke = "#f5f3ec";
+  mark.style.strokeWidth = "2px";
+  mark.style.strokeLinejoin = "round";
+  mark.style.paintOrder = "stroke";
+  const oldName = svgElement("tspan", { "text-decoration": "line-through" });
+  oldName.style.fill = "#918069";
+  oldName.textContent = fromTitle.length > 4 ? `${fromTitle.slice(0, 4)}…` : fromTitle;
+  const tag = svgElement("tspan", { dx: "2" });
+  tag.style.fill = "#a0432e";
+  tag.textContent = "改名";
+  const tip = svgElement("title");
+  tip.textContent = `${nodeData.title}：由${fromTitle}改名而来，为同一机构；原下级随之留在本机构下`;
+  mark.append(oldName, tag, tip);
   nodeGroup.appendChild(mark);
 }
 
@@ -8521,6 +8562,7 @@ function intraYearChangeLines(changes) {
   const quota = (value) => (value == null || value === "" ? "" : `（${value}人）`);
   const names = (ids) => nodeChangeNames(ids, Infinity);
   const parts = [];
+  for (const { from, to } of changes.renamed || []) parts.push(`改名：${titleOf(from)} → ${titleOf(to)}`);
   if (changes.appeared.length) parts.push(`出现：${names(changes.appeared)}`);
   if (changes.disappeared.length) parts.push(`消失：${names(changes.disappeared)}`);
   for (const { id, from, to } of changes.reparented) {
