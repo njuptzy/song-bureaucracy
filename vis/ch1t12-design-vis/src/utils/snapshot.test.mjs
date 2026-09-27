@@ -940,3 +940,28 @@ test("由上级拆分而独立的机构标为独立，不标上级未载", () =>
   assert.equal(after.independentIds.has(2), true);
   assert.equal(after.unparentedIds.has(2), false);
 });
+
+test("有明确始置记载时，早于始置的关系证据不能证明实体已存在", () => {
+  // 三司都磨勘司：端拱二年（989）始置；隶属关系一端挂在三司“宋初”，另一端无纪年。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "三司都磨勘司", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "沿五代之制", { lifecycle_effect: "activate" })],
+      2: [
+        { id: 20, year_start: null, year_end: null, time_type: "undated", event: "三司子司", prev_id: null },
+        timepoint(21, 989, "始置三司都磨勘司", { event_type: "establish", lifecycle_effect: "activate" }),
+      ],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  assert.equal(buildYearSnapshot(data, 960).entityIds.has(2), false);
+  assert.equal(buildYearSnapshot(data, 988).entityIds.has(2), false);
+  assert.equal(buildYearSnapshot(data, 990).entityIds.has(2), true);
+});

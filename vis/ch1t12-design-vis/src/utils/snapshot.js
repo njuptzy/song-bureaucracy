@@ -465,7 +465,17 @@ export function buildMomentSnapshot(data, moment) {
       const hierarchyParentTimepointIds = new Set(local.parents.filter(item => item.moment <= year).map(item => item.id));
       // Preserve sorting of the eligible subset: chain order can override dates,
       // so sorting the full history once and slicing it would alter semantics.
-      const evidenceTimeline = local.evidence.filter(item => item.effectiveYear <= year).sort((a, b) => (
+      // 关系可借另一端的纪年证明实体在场；但实体有明确“始置”记载、且此前没有自身
+      // 纪年记录时，早于始置的关系证据不能证明它已存在（如三司都磨勘司端拱二年始置，
+      // 却因隶属关系挂在三司“宋初”而被判 960 年即存在）。
+      const firstEstablish = Math.min(...local.evidence
+        .filter((item) => item.kind === "timepoint" && item.timepoint?.event_type === "establish"
+          && effects.get(item.timepoint) === "activate")
+        .map((item) => item.effectiveYear));
+      const guardBeforeEstablish = Number.isFinite(firstEstablish)
+        && !local.evidence.some((item) => item.kind === "timepoint" && item.effectiveYear < firstEstablish);
+      const evidenceTimeline = local.evidence.filter(item => item.effectiveYear <= year
+        && !(guardBeforeEstablish && item.kind === "relation" && item.effectiveYear < firstEstablish)).sort((a, b) => (
         // 关系证据挂在实体自身的时间点上；若链已明确先后，就不能让一个宽泛
         // “熙宁间”关系按区间上界排到其后继的明确废罢事件之后，造成旧机构复活。
         compareKnownChainOrder(a.timepoint, b.timepoint, timepointById)
