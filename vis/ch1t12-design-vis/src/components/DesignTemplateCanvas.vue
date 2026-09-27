@@ -1985,7 +1985,8 @@ function nodeStructuralChangeSummary(node) {
   const year = selectedRange.value[0];
   // 只给双击设定的观察实体预留、绘制圆圈；单击选中和虚拟分组不获得入口。
   const anchorId = intraYearAnchorId.value;
-  const entityId = node.data.isGhost ? node.data.ghostOf : node.data.id;
+  const nodeEntityId = node.data.isGhost ? node.data.ghostOf : node.data.id;
+  const entityId = !node.data.isGhost && isRenamedObserved(nodeEntityId) ? observedEntityId() : nodeEntityId;
   if (anchorId == null || node.data.isVirtual || observedEntityId() !== anchorId || entityId !== anchorId) return null;
   return entityNodeChangeSummary(entityId, year) || { pending: true, total: 0 };
 }
@@ -2110,7 +2111,10 @@ function appendNodeChangeIndicator(
       )).kind;
     }
     const target = (kind && summary[kind]) || summary.past || summary.future;
-    const nodeData = node.data.isGhost ? { id: node.data.ghostOf, title: node.data.title } : node.data;
+    // 虚影与改名后身都代表观察对象本身，跳转时仍以观察对象为锚。
+    const nodeData = node.data.isGhost ? { id: node.data.ghostOf, title: node.data.title }
+      : isRenamedObserved(node.data.id) ? { id: observedEntityId(), title: titleOf(observedEntityId()) }
+        : node.data;
     if (target) jumpToNodeChange(nodeData, target);
   };
   marker.style.cursor = "pointer";
@@ -2738,7 +2742,9 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
     const spine = titleLabel?.parentElement;
     if (spine) styleGhostNode(spine, INLINE_TITLE_POLYGON_BOUNDS, nodeData);
   }
-  if (entity.id === observedEntityId()) appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
+  if (entity.id === observedEntityId() || (!nodeData?.isGhost && isRenamedObserved(entity.id))) {
+    appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
+  }
   else {
     const mark = stepRevealMarks().get(entity.id)
       || (stepCompositionOfficials(entity.id).size ? '编制变化' : null);
@@ -3670,7 +3676,9 @@ function renderDynamicHierarchy(svg) {
       hitArea.setAttribute("aria-hidden", "true");
       nodeGroup.insertBefore(hitArea, nodeGroup.firstChild);
     }
-    if (hitBounds && node.data.id === observedNodeId()) appendObservedNodeFrame(nodeGroup, hitBounds);
+    if (hitBounds && (node.data.id === observedNodeId() || (!node.data.isGhost && isRenamedObserved(node.data.id)))) {
+      appendObservedNodeFrame(nodeGroup, hitBounds);
+    }
     else if (hitBounds && stepMarks.has(node.data.id)) appendStepChangeFrame(nodeGroup, hitBounds, stepMarks.get(node.data.id));
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (compositionFor(node)) {
@@ -7720,6 +7728,12 @@ function observedEntityId() {
 
 function observedNodeId() {
   return nodeChangeGroupFocus.value?.id ?? observedEntityId();
+}
+
+// 观察的机构此刻已改名：新名节点就是它（同一机构），代它显示观察框与年度圆圈。
+function isRenamedObserved(entityId) {
+  const observedId = observedEntityId();
+  return observedId != null && currentSnapshot.value?.renamedFrom?.get(entityId) === observedId;
 }
 
 // 虚拟分组各年的成员变化（按分组 id 缓存，逐年变化表更新时清空）。
