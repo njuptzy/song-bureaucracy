@@ -128,6 +128,7 @@ import {
 import {
   entityDictionaryOriginal,
   entrySourceLabel,
+  mentionNames,
   mergedSectionNote,
   resolveEntityDictionary,
   sourceMentions,
@@ -1056,6 +1057,7 @@ function wrapEvidenceText(
   highlightTerms = [],
   charsPerLine = 28,
   lineHeight = 18,
+  { className = "detail-evidence-highlight", tooltip = "该片段是当前关系的逐字原文证据" } = {},
 ) {
   if (!element) return 0;
   const content = String(text || "暂无资料").replace(/\r\n?/g, "\n").trim();
@@ -1101,9 +1103,9 @@ function wrapEvidenceText(
       }
       tspan.textContent = segment.text;
       if (segment.highlighted) {
-        tspan.classList.add("detail-evidence-highlight");
+        tspan.classList.add(className);
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-        title.textContent = "该片段是当前关系的逐字原文证据";
+        title.textContent = tooltip;
         tspan.appendChild(title);
       }
       element.appendChild(tspan);
@@ -1675,6 +1677,20 @@ const DETAIL_PANEL_SECTION_KEYS = [
 function entityDictionary(entity) {
   return resolveEntityDictionary(props.data, entity || {});
 }
+
+// 详情栏原文中本实体名称的高亮词：全名；借用来源词条时再加 sourceMentions 用的
+// 同一组省称（如“三司”条里的“主辖支收司”），与摘句逻辑一致。
+function entityNameHighlightTerms(entity) {
+  if (!entity?.title) return [];
+  const resolvedDictionary = entityDictionary(entity);
+  const sources = resolvedDictionary.via ? resolvedDictionary.sourceEntries : [];
+  return [...new Set([
+    entity.title,
+    ...sources.flatMap((entry) => mentionNames(entity.title, entry.title)),
+  ])];
+}
+
+const ENTITY_NAME_HIGHLIGHT = { className: "detail-name-highlight", tooltip: "本实体名称" };
 
 function inlineDetailValues(entity) {
   const resolvedDictionary = entityDictionary(entity);
@@ -6313,6 +6329,7 @@ function updateDetails(svg) {
     return;
   }
   const values = inlineDetailValues(entity);
+  const nameTerms = entityNameHighlightTerms(entity);
   const staff = displayStaffFor(entity.id);
   const children = childrenFor(entity.id);
   DETAIL_PANEL_EXTRA_KEYS.forEach((key) => {
@@ -6351,6 +6368,8 @@ function updateDetails(svg) {
         ...(index < staff.length - 1 ? [{ text: "；" }] : []),
       ]);
       lines = renderLinkedTokens(content, tokens, values.composition);
+    } else if (field.key !== "source") {
+      lines = wrapEvidenceText(content, values[field.key], nameTerms, 28, 18, ENTITY_NAME_HIGHLIGHT);
     } else {
       lines = wrapText(content, values[field.key], 28, 18, Infinity);
     }
