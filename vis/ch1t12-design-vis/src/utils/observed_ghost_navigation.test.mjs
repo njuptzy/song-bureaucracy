@@ -309,6 +309,8 @@ test("同年右圈使用精确月份，不回到该年首个变化", () => {
     singleSelectedYear: () => 993, observedEntityId: () => 1,
     activeIntraYearMoment: () => context.intraYearMoment.value,
     intraYearStagesFor: () => { throw new Error("不应重新选择年度首段"); },
+    // 本步区间只用于查原文依据；此处无分段，不计算区间。
+    currentIntraYearStages: () => [],
     applyStepReveal: () => { reveals += 1; }, refreshTemplate: () => {},
   });
   context.jumpToNodeChange({ id: 1 }, target);

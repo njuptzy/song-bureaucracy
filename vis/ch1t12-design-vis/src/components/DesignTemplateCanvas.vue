@@ -53,6 +53,7 @@ import {
 } from "../utils/snapshot";
 import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
+import { stepChangeEntityIds, stepEvidenceItems } from "../utils/step_evidence.js";
 import { compareStageOptions, momentText } from "../utils/compare_moments.js";
 import {
   buildInstitutionGroupNodes,
@@ -1188,6 +1189,61 @@ function appendDictionaryScanAction(layer, labelY, entry) {
     if (event.key === "Enter" || event.key === " ") activate(event);
   });
   layer.appendChild(action);
+}
+
+// 本步变化的原文依据：记载取自画布数据，原文与出处按实体从详情接口取回并缓存
+// （只读，不并入数据，免得每次取回都重算全部截面）。
+const stepEvidenceDetails = new Map();
+function loadStepEvidenceDetails(entityIds) {
+  for (const entityId of entityIds) {
+    if (stepEvidenceDetails.has(entityId)) continue;
+    stepEvidenceDetails.set(entityId, null);
+    fetch(`/api/details/entity/${entityId}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((details) => {
+        if (!details) return;
+        stepEvidenceDetails.set(entityId, details);
+        if (stepReveal.value) refreshTemplate();
+      })
+      .catch(() => stepEvidenceDetails.delete(entityId));
+  }
+}
+
+// 整条词条被当作引文时会很长，只留开头，完整原文见上方词条。
+const STEP_QUOTE_LIMIT = 90;
+function clipQuote(text) {
+  return text.length > STEP_QUOTE_LIMIT ? `${text.slice(0, STEP_QUOTE_LIMIT)}……` : text;
+}
+
+function stepEvidenceText(info) {
+  if (!info?.changes || !Number.isFinite(info.fromMoment) || !Number.isFinite(info.toMoment)) return "";
+  const ids = stepChangeEntityIds(info.changes, observedEntityId());
+  const items = stepEvidenceItems(props.data, ids, info.fromMoment, info.toMoment);
+  if (!items.length) return "";
+  loadStepEvidenceDetails([...new Set(items.flatMap((item) => item.entityIds))]);
+  const shownQuotes = new Set();
+  const blocks = items.map((item) => {
+    const details = item.entityIds.map((id) => stepEvidenceDetails.get(id)).filter(Boolean);
+    const loading = details.length < item.entityIds.filter((id) => stepEvidenceDetails.has(id)).length && !details.length;
+    const id = item.key.slice(1);
+    const citations = details.flatMap((entry) => entry.citations?.[item.key] || []);
+    const fallback = details.map((entry) => (item.kind === "timepoint"
+      ? entry.timepointQuotations?.[id] : entry.relationQuotations?.[id])).find(Boolean);
+    const quotes = [...new Map((citations.length ? citations : fallback ? [{ quotation: fallback, citation: "" }] : [])
+      .map((citation) => [String(citation.quotation || "").trim(), citation])).values()]
+      .filter((citation) => citation.quotation);
+    const head = `◆ ${item.label}${item.time ? ` · ${item.time}` : ""}${item.event ? `：${item.event}` : ""}`;
+    const fresh = quotes.filter((citation) => !shownQuotes.has(String(citation.quotation).trim()));
+    if (!quotes.length) return `${head}${loading || !details.length ? "（原文加载中）" : "（未录原文）"}`;
+    // 原文都已在前面列出的，只在标题行后注明，不再逐句重复。
+    if (!fresh.length) return `${head}（原文同上）`;
+    return [head, ...fresh.map((citation) => {
+      const text = String(citation.quotation).trim();
+      shownQuotes.add(text);
+      return `　“${clipQuote(text)}”${citation.citation ? `（${citation.citation}）` : ""}`;
+    })].join("\n");
+  });
+  return blocks.join("\n");
 }
 
 function renderLinkedTokens(element, tokens, emptyText, charsPerLine = 28, lineHeight = 18) {
@@ -6466,6 +6522,22 @@ function updateDetails(svg) {
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
   svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
   const scanEntry = entityDictionary(entity).entry;
+  // 查看变化时，先列出引起本步变化的记载及其原文。
+  const evidenceText = stepEvidenceText(stepReveal.value);
+  const evidenceLabel = svg.querySelector("[data-detail-section-label='extra-3']");
+  const evidenceContent = svg.querySelector("[data-detail-section-content='extra-3']");
+  if (evidenceText && evidenceLabel && evidenceContent) {
+    evidenceLabel.style.display = "";
+    evidenceContent.style.display = "";
+    evidenceLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
+    setText(evidenceLabel, `本步变化原文（${stepReveal.value.prefix || "较上一步"}）：`);
+    evidenceLabel.style.fill = "#9a3f35";
+    cursorY += 25;
+    evidenceContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
+    evidenceContent.style.fill = "#351704";
+    const evidenceLines = wrapText(evidenceContent, evidenceText, 28, 18, Infinity);
+    cursorY += Math.max(1, evidenceLines) * 18 + 13;
+  }
   for (const field of INLINE_DETAIL_FIELDS) {
     const label = svg.querySelector(`[data-detail-section-label='${field.key}']`);
     const content = svg.querySelector(`[data-detail-section-content='${field.key}']`);
@@ -8017,14 +8089,29 @@ function essentialStepChanges(changes) {
 }
 
 // 当前所在年内分段相对上一段（首段相对上年末）的变化；该年无分段时为空。
+// 本步区间 (上一时刻, 本时刻]：年内分段取前一段起点，首段取上年末。用于找变化的原文依据。
+function stageInterval(stages, stage, year) {
+  const index = stages.indexOf(stage);
+  const from = index > 0 ? stages[index - 1].moment : year - 1 + YEAR_END_FRACTION;
+  return { fromMoment: from, toMoment: currentSnapshot.value?.moment ?? stage.moment };
+}
+
 function currentStageChangeInfo() {
   const step = navigationStep.value;
+  const stages = currentIntraYearStages();
   if (step?.entityId === observedEntityId() && step.moment === activeIntraYearMoment()) {
-    return { changes: step.changes, prefix: `${step.year}年${step.label} · 较上一时刻` };
+    const stage = stages.find((item) => item.moment === step.moment);
+    return {
+      changes: step.changes, prefix: `${step.year}年${step.label} · 较上一时刻`,
+      ...(stage ? stageInterval(stages, stage, step.year) : {}),
+    };
   }
-  const stage = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity);
+  const stage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
   return stage?.changes
-    ? { changes: essentialStepChanges(stage.changes), prefix: stage.isYearStart ? "较上年末" : "较上一段" }
+    ? {
+      changes: essentialStepChanges(stage.changes), prefix: stage.isYearStart ? "较上年末" : "较上一段",
+      ...stageInterval(stages, stage, singleSelectedYear()),
+    }
     : null;
 }
 
@@ -8041,6 +8128,8 @@ function currentStepChangeInfo() {
       diffFocusFacts(observedFactsAt(yearSnapshot(year - 1), entityId), observedFactsAt(yearSnapshot(year), entityId)),
     ),
     prefix: "较上一年",
+    fromMoment: year - 1 + YEAR_END_FRACTION,
+    toMoment: year + YEAR_END_FRACTION,
   };
 }
 
@@ -8063,6 +8152,8 @@ function prepareStepReveal(prefix = "较上一步") {
     const info = previousFacts && next ? {
       changes: diffFocusFacts(previousFacts, observedFactsAt(next, entityId)),
       prefix,
+      fromMoment: snapshot.moment,
+      toMoment: next.moment,
     } : null;
     applyStepReveal(info);
   };
