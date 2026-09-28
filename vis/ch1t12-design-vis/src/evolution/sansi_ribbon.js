@@ -9,7 +9,7 @@
 import * as d3 from "d3";
 import "./sansi_evolution.css";
 import {
-  START, END, WIDTH, LEFT, RIGHT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, CARDS, STRIPS, COLLECTIVE_ALIASES,
+  START, END, LEFT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, CARDS, STRIPS, COLLECTIVE_ALIASES,
   escapeHtml, textWidth, shortDate, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
   bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
 } from "./common.js";
@@ -210,17 +210,40 @@ function staffChanges(model, org) {
 // ── 绘制
 function render(raw) {
   const model = prepareBase(raw);
-  const { x, invert } = buildTimeScale(model);
+  // 按窗口宽度排版，整张图不超出屏幕左右
+  const width = Math.max(1100, Math.floor(document.getElementById("chart-scroll").clientWidth));
+  const right = 150;
+  const { x, invert } = buildTimeScale(model, width, right);
   const { bands, itemByOrg, laneBand, bottom } = layout(model, x);
   const axisY = bottom + 118;
   const height = axisY + 96;
-  svg.attr("width", WIDTH).attr("height", height).attr("viewBox", `0 0 ${WIDTH} ${height}`);
+  svg.attr("width", width).attr("height", height).attr("viewBox", `0 0 ${width} ${height}`);
   svg.selectAll("*").remove();
 
   const defs = svg.append("defs");
   const phaseGradient = defs.append("linearGradient").attr("id", "phase-fill-r").attr("x1", 0).attr("x2", 0).attr("y1", 0).attr("y2", 1);
   phaseGradient.append("stop").attr("offset", 0).attr("stop-color", "#d6a35c");
   phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
+  const glow = defs.append("linearGradient").attr("id", "band-glow").attr("x1", 0).attr("x2", 1);
+  glow.append("stop").attr("offset", 0).attr("stop-color", "#fff3ea").attr("stop-opacity", 0);
+  glow.append("stop").attr("offset", 0.5).attr("stop-color", "#fff3ea").attr("stop-opacity", 0.2);
+  glow.append("stop").attr("offset", 1).attr("stop-color", "#fff3ea").attr("stop-opacity", 0);
+  let softLineCount = 0;
+  // 带内分隔：柔和的浅色细光，起头渐显、结束（并入或撤销）渐隐
+  const softLine = (layer, x0, x1, y, { fadeIn = true, fadeOut = false } = {}) => {
+    const length = x1 - x0;
+    if (length < 2) return;
+    const id = `soft-line-${softLineCount += 1}`;
+    const gradient = defs.append("linearGradient").attr("id", id).attr("gradientUnits", "userSpaceOnUse")
+      .attr("x1", x0).attr("x2", x1).attr("y1", 0).attr("y2", 0);
+    const fade = Math.min(0.45, 34 / length);
+    gradient.append("stop").attr("offset", 0).attr("stop-color", "#fff1e8").attr("stop-opacity", fadeIn ? 0 : 0.55);
+    gradient.append("stop").attr("offset", fade).attr("stop-color", "#fff1e8").attr("stop-opacity", 0.55);
+    gradient.append("stop").attr("offset", 1 - fade).attr("stop-color", "#fff1e8").attr("stop-opacity", 0.55);
+    gradient.append("stop").attr("offset", 1).attr("stop-color", "#fff1e8").attr("stop-opacity", fadeOut ? 0 : 0.55);
+    layer.append("rect").attr("x", x0).attr("y", y - 0.7).attr("width", length).attr("height", 1.4)
+      .attr("fill", `url(#${id})`).style("pointer-events", "none");
+  };
   const hatch = defs.append("pattern").attr("id", "dual-parent-r").attr("width", 6).attr("height", 6)
     .attr("patternUnits", "userSpaceOnUse").attr("patternTransform", "rotate(45)");
   hatch.append("rect").attr("width", 2).attr("height", 6).attr("fill", GOLD).attr("opacity", 0.9);
@@ -264,6 +287,7 @@ function render(raw) {
     .attr("height", phaseH).attr("fill", "#a8864f");
 
   const trunk = bands[0];
+  const titleSpans = new Map();
 
   // ── 第二层：自三司分出的各条色带（示例中研究生处分出管理处、培养处……）
   const spineX = LEFT - 16;
@@ -429,6 +453,9 @@ function render(raw) {
 
   function drawBandTitle(band, title, x0, x1) {
     const size = band.trunk ? 20 : band.lanes.length ? 13 : 11;
+    const spans = titleSpans.get(band) || [];
+    for (let px = x0 + 8; px < x1 - textWidth(title, size) - 6; px += 620) spans.push([px, px + textWidth(title, size)]);
+    titleSpans.set(band, spans);
     const y = band.y + band.titleH / 2 + size * 0.36;
     const fontFamily = band.lanes.length ? "FZQingKeBenYueSongS, Songti SC, serif" : null;
     const width = textWidth(title, size);
@@ -480,12 +507,14 @@ function render(raw) {
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
       const lineY = item.y - 0.6;
-      // 结束方式：并入同带别行——末段画成收窄的浅色水流弯进目标行；撤销——竖线封口
+      const continues = previous && Math.abs(previous.end - interval.start) < EPS;
+      // 结束方式：并入同带别行——末段画成收窄的浅色水流弯进目标行；撤销——渐隐；贯穿到带尾的一直亮着
       const mergeTarget = mergeOut.get(`${org.id}:${interval.end.toFixed(3)}`);
       const flowLen = 40;
       const solidEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1;
-      linkLayer.append("line").attr("x1", x0).attr("x2", solidEnd).attr("y1", lineY).attr("y2", lineY)
-        .attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
+      const endsInside = band.spans.some((span) => interval.end < span.end - 0.01);
+      const startsInside = band.spans.some((span) => interval.start > span.start + 0.01);
+      softLine(linkLayer, x0, solidEnd, lineY, { fadeIn: startsInside && !continues, fadeOut: endsInside || Boolean(mergeTarget) });
       if (mergeTarget) {
         const sy0 = item.y;
         const sy1 = item.y + STRIPE;
@@ -496,11 +525,6 @@ function render(raw) {
         linkLayer.append("path")
           .attr("d", `M${a},${sy0} C${a + flowLen * 0.55},${sy0} ${b - flowLen * 0.45},${ty0} ${b},${ty0} L${b},${ty1} C${b - flowLen * 0.45},${ty1} ${a + flowLen * 0.55},${sy1} ${a},${sy1} Z`)
           .attr("fill", COLOR.flow);
-      } else if (interval.exit?.kind === "撤" && interval.end < END - 0.5
-        && !model.links.some((link) => link.source === org.id && Math.abs(link.moment - interval.end) < 0.02)
-        && !band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.end - interval.end) < 0.01))) {
-        linkLayer.append("line").attr("x1", x1).attr("x2", x1).attr("y1", item.y - 0.6).attr("y2", item.y + STRIPE + 0.6)
-          .attr("stroke", COLOR.divider).attr("stroke-width", 1.4);
       }
       itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y - 0.5).attr("width", x1 - x0).attr("height", ROW)
         .attr("fill", "transparent").datum({ org, band, item });
@@ -508,7 +532,6 @@ function render(raw) {
         itemLayer.append("rect").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", STRIPE)
           .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
       }
-      const continues = previous && Math.abs(previous.end - interval.start) < EPS;
       const labelSize = 7.8;
       const labelY = item.y + STRIPE / 2 + 2.8;
       if (!continues && x1 - x0 > textWidth(org.title, labelSize) + 6) {
@@ -544,6 +567,28 @@ function render(raw) {
     });
   }
 
+  // 带内下级有增减的时刻，在色带上泛一片浅色过渡（参考图中的光带）
+  for (const band of bands.filter((item) => !item.braid && item.items.length)) {
+    const moments = [];
+    for (const item of band.items) for (const interval of item.org.intervals) {
+      for (const moment of [interval.start, interval.end]) {
+        if (band.spans.some((span) => moment > span.start + 0.01 && moment < span.end - 0.01)
+          && !band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - moment) < 0.01 || Math.abs(span.end - moment) < 0.01))) {
+          moments.push(x(moment));
+        }
+      }
+    }
+    const merged = [];
+    for (const px of moments.sort((a, b) => a - b)) {
+      if (merged.length && px - merged.at(-1).x1 < 24) merged.at(-1).x1 = px;
+      else merged.push({ x0: px, x1: px });
+    }
+    for (const { x0, x1 } of merged) {
+      itemLayer.append("rect").attr("x", x0 - 46).attr("y", band.y).attr("width", x1 - x0 + 92).attr("height", band.h)
+        .attr("fill", "url(#band-glow)").style("pointer-events", "none");
+    }
+  }
+
   // 分出处写明缘由：同一时刻一齐分出的写共同的记载（如“1014 列入户部五案”）
   for (const sprout of sprouts.values()) {
     const texts = sprout.items.map((item) => item.org.events.find((event) => Math.abs(event.moment - sprout.moment) < 0.02)?.event)
@@ -556,7 +601,14 @@ function render(raw) {
     const label = `${shortDate(sprout.moment)} ${common.length > 14 ? `${common.slice(0, 13)}…` : common}`;
     // 写在本带标题行、分叉起点右侧（左侧常被带首名称占去）
     const band = sprout.band;
-    textLayer.append("text").attr("class", "band-label").attr("x", sprout.x0 - 16)
+    // 标题行避让：不压带名，也不与已写的缘由重叠
+    const lx = sprout.x0 - 16;
+    const lw = textWidth(label, 7.5);
+    const taken = (titleSpans.get(band) || []);
+    if (taken.some(([a, b]) => lx < b + 6 && lx + lw > a - 6)) continue;
+    taken.push([lx, lx + lw]);
+    titleSpans.set(band, taken);
+    textLayer.append("text").attr("class", "band-label").attr("x", lx)
       .attr("y", band.y + band.titleH + band.stripH - 3).attr("font-size", 7.5).attr("opacity", 0.85).text(label);
   }
 
@@ -657,7 +709,7 @@ function render(raw) {
       const px = x(note.moment);
       const text = note.text.length > 16 ? `${note.text.slice(0, 15)}…` : note.text;
       const width = textWidth(note.date, 9) + textWidth(text, 9) + 14;
-      const alignEnd = px + width > x(END) + RIGHT - 10;
+      const alignEnd = px + width > x(END) + right - 10;
       const left = alignEnd ? px - width : px;
       const line = occupied.findIndex((spans) => spans.every(([a, b]) => left + width <= a || left >= b));
       if (line < 0) continue;
@@ -703,8 +755,12 @@ function render(raw) {
     textLayer.append("text").attr("class", "note note-exit").attr("x", destX + 3).attr("y", destY + 3.5).attr("font-size", 10)
       .attr("font-weight", "bold").text(dest);
     const names = entries.map((entry) => entry.org.title).join("、");
-    textLayer.append("text").attr("class", "note").attr("x", destX + 3 + textWidth(dest, 10) + 6).attr("y", destY + 3.5).attr("font-size", 9)
-      .text(names.length > 26 ? `${names.slice(0, 25)}…` : names);
+    const namesX = destX + 3 + textWidth(dest, 10) + 6;
+    const room = Math.max(0, Math.floor((width - 6 - namesX) / 9));
+    if (room >= 3) {
+      textLayer.append("text").attr("class", "note").attr("x", namesX).attr("y", destY + 3.5).attr("font-size", 9)
+        .text(names.length > room ? `${names.slice(0, room - 1)}…` : names);
+    }
   }
   textLayer.append("text").attr("class", "note note-exit").attr("x", x(1082.3846) + 8).attr("y", trunk.y + trunk.titleH / 2 + 4)
     .attr("font-size", 12).attr("font-weight", "bold").text("→ 罢三司，职归尚书省户部");
@@ -817,7 +873,18 @@ bindPageControls();
 renderLegend();
 fetch("./data/sansi-evolution.json", { cache: "no-store" })
   .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
-  .then(render)
+  .then((data) => {
+    render(data);
+    let timer = null;
+    let lastWidth = document.getElementById("chart-scroll").clientWidth;
+    window.addEventListener("resize", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const widthNow = document.getElementById("chart-scroll").clientWidth;
+        if (Math.abs(widthNow - lastWidth) > 4) { lastWidth = widthNow; render(data); }
+      }, 150);
+    });
+  })
   .catch((error) => {
     console.error(error);
     document.getElementById("chart-scroll").innerHTML = `<p style="padding:24px">数据加载失败：${escapeHtml(error.message)}</p>`;

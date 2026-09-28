@@ -101,7 +101,7 @@ export function unionIntervals(intervals) {
 }
 
 // ── 时间比例尺：变化越密的年份越宽；年内按变化时刻等距与线性各半。
-export function buildTimeScale(data) {
+export function buildTimeScale(data, width = WIDTH, right = RIGHT) {
   const moments = new Set();
   const add = (moment) => { if (moment != null && moment >= START && moment < END) moments.add(+moment.toFixed(6)); };
   for (const org of data.orgs) for (const interval of org.intervals) { add(interval.start); add(interval.end); }
@@ -116,7 +116,7 @@ export function buildTimeScale(data) {
     if (year === 994) weight += 3;
     weights.push(weight);
   }
-  const unit = (WIDTH - LEFT - RIGHT) / d3.sum(weights);
+  const unit = (width - LEFT - right) / d3.sum(weights);
   const offsets = d3.cumsum([0, ...weights]);
   const knotsByYear = new Map();
   for (const [year, list] of byYear) {
