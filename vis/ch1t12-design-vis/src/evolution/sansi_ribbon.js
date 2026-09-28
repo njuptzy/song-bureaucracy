@@ -467,7 +467,7 @@ function render(raw) {
     }
   }
 
-  // ── 带内下级（第二层）：一条实心细带即一个下级机构，名称写在带内；后设者由细带自上级标题下弯出
+  // ── 带内下级（第二层）：一条实心细带即一个下级机构，名称写在带内；后设者在本行由尖长出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
   const sprouts = new Map();
   // 同一色带内的并入（如秋税案并入两税案）：并入者末段画成收窄的水流弯进目标行
@@ -509,14 +509,14 @@ function render(raw) {
       } else if (tip) {
         g.append("path").attr("d", `M${bodyEnd},${y0} L${x1},${(y0 + y1) / 2} L${bodyEnd},${y1} Z`).attr("fill", COLOR.strip);
       }
-      // 后设的下级：细带自上级标题下弯出（成束展开）
+      // 后设的下级：在自己这一行由尖渐宽长出，不跨越别的细带
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
       const withLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - interval.start) < 0.01));
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
-        const xo = x0 - 34;
-        const yo = band.y + band.titleH + band.stripH - 1;
+        const xo = x0 - 22;
+        const mid = (y0 + y1) / 2;
         g.append("path")
-          .attr("d", `M${xo},${yo} C${xo + 16},${yo} ${x0 - 14},${y0} ${x0},${y0} L${x0},${y1} C${x0 - 14},${y1} ${xo + 16},${yo + 1.6} ${xo},${yo + 1.6} Z`)
+          .attr("d", `M${xo},${mid} C${xo + 10},${mid} ${x0 - 8},${y0} ${x0},${y0} L${x0},${y1} C${x0 - 8},${y1} ${xo + 10},${mid} ${xo},${mid} Z`)
           .attr("fill", COLOR.strip);
         const key = `${band.key}|${interval.start.toFixed(3)}`;
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
@@ -823,7 +823,7 @@ function renderLegend() {
   const items = [
     [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/>`, "机构色带（第一层：自身；换名、断开、终止）"],
     [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><rect x='3' y='4' width='27' height='6' fill='${COLOR.strip}'/>`, "带内细带：一条即一个下级机构（第二层）"],
-    [`<rect width='30' height='14' fill='${COLOR.institution}'/><path d='M2,2 C8,2 8,8 14,8 L30,8 L30,13 L14,13 C9,13 7,4 2,3.6 Z' fill='${COLOR.strip}'/>`, "下级设立：细带自上级分出"],
+    [`<rect width='30' height='14' fill='${COLOR.institution}'/><path d='M2,7 C8,7 10,4 14,4 L30,4 L30,10 L14,10 C10,10 8,7 2,7 Z' fill='${COLOR.strip}'/>`, "下级设立：细带由尖长出"],
     [`<rect width='30' height='14' fill='${COLOR.institution}'/><rect x='2' y='2' width='26' height='4.5' fill='${COLOR.strip}'/><rect x='2' y='8' width='12' height='4.5' fill='${COLOR.strip}'/><path d='M14,8 C20,8 20,4 26,4 L26,6 C22,6 20,12.5 14,12.5 Z' fill='${COLOR.strip}'/>`, "并入：收窄流进另一条"],
     [`<rect width='30' height='14' fill='${COLOR.institution}'/><path d='M2,4 L20,4 L27,7 L20,10 L2,10 Z' fill='${COLOR.strip}'/>`, "撤销：收尖"],
     [`<path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.institution}'/>`, "分股、合股（勾院、凭由）"],
