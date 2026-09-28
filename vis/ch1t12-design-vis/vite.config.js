@@ -10,6 +10,14 @@ export default defineConfig({
   define: {
     __APP_BUILD_ID__: JSON.stringify(buildId),
   },
+  build: {
+    rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        sansiEvolution: fileURLToPath(new URL("./sansi-evolution.html", import.meta.url)),
+      },
+    },
+  },
   server: {
     proxy: {
       "/api": "http://127.0.0.1:8650",
