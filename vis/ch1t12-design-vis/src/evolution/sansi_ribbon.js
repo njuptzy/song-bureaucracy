@@ -23,6 +23,7 @@ const COLOR = {
   memberDeep: "rgba(255, 236, 226, 0.16)",
   link: "rgba(255, 228, 214, 0.6)",
   divider: "rgba(255, 238, 228, 0.42)",
+  flow: "rgba(255, 232, 220, 0.34)",      // 带内并入的水流
   staff: GOLD,
 };
 const ROW = 9;          // 带内一行
@@ -462,18 +463,14 @@ function render(raw) {
   // ── 带内下级（第二层）：同一色带内以细分隔线分行，名称为白色小字；后设者由分隔线弯出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
   const sprouts = new Map();
-  // 同一色带内的并入（如秋税案并入两税案）：并入者上方的分隔线在并入时刻收掉，两行合成一行
-  const mergeOut = new Set();
-  const mergeIn = new Map();
+  // 同一色带内的并入（如秋税案并入两税案）：并入者末段画成收窄的水流弯进目标行
+  const mergeOut = new Map();
   for (const link of model.links) {
     const source = itemByOrg.get(link.source);
     const target = itemByOrg.get(link.target);
     if (!source || !target || source.band !== target.band || source.band.braid || source === target) continue;
     // 同一行前后相接（夏税案→两税案）是延续，分隔线照常连着；只有从别的行并入的才收掉
-    if (source.row0 !== target.row0) mergeOut.add(`${link.source}:${link.moment.toFixed(3)}`);
-    const key = `${link.target}:${link.moment.toFixed(3)}`;
-    if (!mergeIn.has(key)) mergeIn.set(key, [target]);
-    mergeIn.get(key).push(source);
+    if (source.row0 !== target.row0) mergeOut.set(`${link.source}:${link.moment.toFixed(3)}`, target);
   }
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
@@ -483,17 +480,27 @@ function render(raw) {
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
       const lineY = item.y - 0.6;
-      const fadesOut = mergeOut.has(`${org.id}:${interval.end.toFixed(3)}`);
-      const solidEnd = fadesOut ? Math.max(x0, x1 - 28) : x1;
+      // 结束方式：并入同带别行——末段画成收窄的浅色水流弯进目标行；撤销——竖线封口
+      const mergeTarget = mergeOut.get(`${org.id}:${interval.end.toFixed(3)}`);
+      const flowLen = 40;
+      const solidEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1;
       linkLayer.append("line").attr("x1", x0).attr("x2", solidEnd).attr("y1", lineY).attr("y2", lineY)
         .attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
-      if (fadesOut) {
-        for (let step = 0; step < 4; step += 1) {
-          const a = solidEnd + (x1 - solidEnd) * step / 4;
-          const b = solidEnd + (x1 - solidEnd) * (step + 1) / 4;
-          linkLayer.append("line").attr("x1", a).attr("x2", b).attr("y1", lineY).attr("y2", lineY)
-            .attr("stroke", COLOR.divider).attr("stroke-width", 0.8).attr("stroke-opacity", 0.8 - step * 0.2);
-        }
+      if (mergeTarget) {
+        const sy0 = item.y;
+        const sy1 = item.y + STRIPE;
+        const ty0 = mergeTarget.y + STRIPE * 0.3;
+        const ty1 = mergeTarget.y + STRIPE * 0.7;
+        const a = solidEnd;
+        const b = x1 + 6;
+        linkLayer.append("path")
+          .attr("d", `M${a},${sy0} C${a + flowLen * 0.55},${sy0} ${b - flowLen * 0.45},${ty0} ${b},${ty0} L${b},${ty1} C${b - flowLen * 0.45},${ty1} ${a + flowLen * 0.55},${sy1} ${a},${sy1} Z`)
+          .attr("fill", COLOR.flow);
+      } else if (interval.exit?.kind === "撤" && interval.end < END - 0.5
+        && !model.links.some((link) => link.source === org.id && Math.abs(link.moment - interval.end) < 0.02)
+        && !band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.end - interval.end) < 0.01))) {
+        linkLayer.append("line").attr("x1", x1).attr("x2", x1).attr("y1", item.y - 0.6).attr("y2", item.y + STRIPE + 0.6)
+          .attr("stroke", COLOR.divider).attr("stroke-width", 1.4);
       }
       itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y - 0.5).attr("width", x1 - x0).attr("height", ROW)
         .attr("fill", "transparent").datum({ org, band, item });
@@ -503,11 +510,7 @@ function render(raw) {
       }
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
       const labelSize = 7.8;
-      // 由同带几行并成的，名称写在合并后区域的正中
-      const merged = mergeIn.get(`${org.id}:${interval.start.toFixed(3)}`);
-      const labelY = merged
-        ? (d3.min(merged, (entry) => entry.y) + d3.max(merged, (entry) => entry.y) + STRIPE) / 2 + 2.8
-        : item.y + STRIPE / 2 + 2.8;
+      const labelY = item.y + STRIPE / 2 + 2.8;
       if (!continues && x1 - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", labelY)
           .attr("font-size", labelSize).attr("opacity", 0.92).text(org.title);
@@ -611,6 +614,22 @@ function render(raw) {
         for (const change of staffChanges(model, org)) {
           notes.push({ moment: change.moment, date: shortDate(change.moment), text: change.parts.join("、"), kind: "staff" });
         }
+      }
+    }
+    if (band.lanes.length && !band.trunk) {
+      // 机构带：记带内下级的并案（如“1001 由夏税案、秋税案合并……”），同一时刻只记一条
+      const seenMoments = new Set();
+      for (const link of model.links) {
+        const target = itemByOrg.get(link.target);
+        const source = itemByOrg.get(link.source);
+        if (!target || !source || target.band !== band || source.band !== band || !link.event) continue;
+        const key = link.moment.toFixed(3);
+        if (seenMoments.has(key)) continue;
+        seenMoments.add(key);
+        const others = model.links.filter((other) => Math.abs(other.moment - link.moment) < 0.005
+          && itemByOrg.get(other.target)?.band === band && itemByOrg.get(other.source)?.band === band);
+        const targets = [...new Set(others.map((other) => other.targetTitle))];
+        notes.push({ moment: link.moment, date: shortDate(link.moment), text: `并案，成${targets.join("、")}`, kind: "self" });
       }
     }
     if (!band.lanes.length) {
