@@ -1,0 +1,586 @@
+// 宋代三司机构设置沿革图（色带版）：按“研究生院机构设置沿革”图的形式。
+// 一条色带一个机构，色带之间留空；三层变化各有位置：
+//   第一层 机构自身——色带本身（换名、断开、终止），带下 ▲ 注记；
+//   第二层 下属机构——自三司分叉出的各条色带，及色带内部的细带（下级），下级后设时自带内分出；
+//   第三层 官职编制——三司带内的长官、副贰细条，各机构带下 ◆ 注记编制增减。
+// 下属过多的几类（勾院、凭由理欠、直属诸司、库务）各合为一条组带，名称加〔〕以别于机构。
+
+import * as d3 from "d3";
+import "./sansi_evolution.css";
+import {
+  START, END, WIDTH, LEFT, RIGHT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, CARDS, STRIPS, COLLECTIVE_ALIASES,
+  escapeHtml, textWidth, shortDate, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
+  bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
+} from "./common.js";
+
+const COLOR = {
+  trunk: "#6c1a15",
+  institution: "#8a2a21",
+  successor: "#a24a3e",   // 同一色带内的改置（左计司、右计司）
+  group: "#94463a",
+  member: "rgba(255, 236, 226, 0.26)",
+  memberDeep: "rgba(255, 236, 226, 0.16)",
+  link: "rgba(255, 228, 214, 0.6)",
+  staff: GOLD,
+};
+const ROW = 9;          // 带内一行
+const STRIPE = 7.2;     // 带内细带厚
+const BAND_GAP = 12;
+const NOTE_LINE = 12;
+
+// items：带内成员。rows 指定所占行（[起, 止]，合并者跨多行）；不指定的自动排行。
+const BANDS = [
+  { key: "三司", lanes: ["三司", "总计司"], trunk: true },
+  { key: "盐铁", lanes: ["盐铁", "左计司"], items: [] },
+  { key: "度支", lanes: ["度支"], items: [["发运案"], ["百官案"], ["药蜜库"], ["骑案"], ["斛斗案"]] },
+  { key: "户部", lanes: ["户部", "右计司"], items: [["衣料案"], ["两税案"], ["修造案"], ["曲案"], ["衣粮案"], ["上供案"]] },
+  {
+    key: "勾院", label: "勾院", items: [
+      ["三司盐铁勾院", [0, 0]], ["左计勾院", [0, 0]], ["三司户部勾院", [1, 1]], ["右计勾院", [2, 2]], ["三司度支勾院", [2, 2]],
+      ["盐铁、户部勾院", [0, 1]], ["三司勾院", [0, 2]], ["三司都勾院", [0, 2]],
+    ],
+  },
+  { key: "开拆司", lanes: ["三司开拆司"], items: [["发放司"], ["勾凿司"], ["催驱司"], ["受事司"], ["帐籍司"]] },
+  {
+    key: "磨勘", label: "磨勘·凭由·理欠", items: [
+      ["盐铁凭由司", [0, 0]], ["度支凭由司", [1, 1]], ["户部凭由司", [2, 2]], ["三司都凭由司", [0, 2]], ["三司都理欠、凭由司", [0, 2]],
+      ["征欠司", [3, 3]], ["蠲纳司", [3, 3]], ["三司都理欠司", [3, 3]],
+      ["三司都磨勘司", [4, 4]], ["主辖支收司", [5, 5]], ["拘收司", [6, 6]],
+      ["勾簿司", [7, 7]], ["三司承受御宝凭由司", [7, 7]],
+      ["提举三司帐司、勾院磨勘司", [8, 8]], ["印司", [9, 9]], ["知杂司", [10, 10]],
+    ],
+  },
+  { key: "诸司", label: "直属诸司", items: [["三司衙司"], ["三司使厅"], ["三司推勘院"], ["课利司"], ["行在三司"], ["金耀门书库"], ["三司河渠司"]] },
+  {
+    key: "库务", label: "所领库务", items: [
+      ["左藏库"], ["左藏钱库"], ["左藏金银库"], ["左藏丝绵库"], ["左藏生色匹帛、杂色匹帛库"], ["左藏南库"],
+      ["粮料院", [6, 6]], ["马军粮料院", [6, 6]], ["步军粮料院", [7, 7]],
+      ["东、西八作司"], ["东八作司"], ["西八作司"], ["祗候库"], ["布库"], ["在京斗秤务"], ["西染院"], ["作坊物料库"],
+      ["京西河洛抽税竹木务"], ["事材场"], ["东西退材场"], ["东水碾磨务"], ["西水碾磨务"], ["大通门水磨务"], ["弓弩院"],
+    ],
+  },
+  { key: "市易", lanes: ["都提举市易司"], items: [["诸路州军市易务"], ["在京市易东务上界"], ["抵当所"]] },
+];
+
+const SELF_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "duty_transfer", "reorganize", "incorporate"]);
+
+const svg = d3.select("#chart");
+
+// ── 布局
+function layout(model, x) {
+  const bands = [];
+  const itemByOrg = new Map();
+  let y = 104;
+  const stripLanes = buildStrips(model);
+  for (const spec of BANDS) {
+    const lanes = (spec.lanes || []).map((title) => model.orgByTitle.get(title)).filter(Boolean);
+    const band = { ...spec, lanes, items: [] };
+    // 带内成员排行：先放指定行的，再把其余的按时间与名称宽度自动排
+    const rows = [];
+    const reserve = (row, extent) => { (rows[row] ||= []).push(extent); };
+    const extentOf = (org) => org.intervals.map((interval) => {
+      const x0 = x(interval.start);
+      return [x0 - 2, Math.max(x(interval.end), x0 + textWidth(org.title, 7.5) + 8) + 4];
+    });
+    for (const [title, fixed] of spec.items || []) {
+      const org = model.orgByTitle.get(title);
+      if (!org || !fixed) continue;
+      const item = { org, row0: fixed[0], row1: fixed[1] };
+      for (let row = fixed[0]; row <= fixed[1]; row += 1) extentOf(org).forEach((extent) => reserve(row, extent));
+      band.items.push(item);
+    }
+    for (const [title, fixed] of spec.items || []) {
+      const org = model.orgByTitle.get(title);
+      if (!org || fixed) continue;
+      const extents = extentOf(org);
+      let row = 0;
+      while ((rows[row] || []).some(([a, b]) => extents.some(([c, d]) => c < b && d > a))) row += 1;
+      extents.forEach((extent) => reserve(row, extent));
+      band.items.push({ org, row0: row, row1: row });
+    }
+    const rowCount = rows.length;
+    band.titleH = spec.trunk ? 30 : spec.lanes ? 17 : 14;
+    band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0;
+    band.y = y;
+    band.rowsTop = y + band.titleH + band.stripH;
+    band.h = band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
+    band.noteTop = y + band.h + 4;
+    band.stripLanes = spec.trunk ? stripLanes : null;
+    for (const item of band.items) {
+      item.band = band;
+      item.y = band.rowsTop + item.row0 * ROW + 0.8;
+      item.h = (item.row1 - item.row0) * ROW + STRIPE;
+      itemByOrg.set(item.org.id, item);
+    }
+    const memberOrgs = band.items.map((item) => item.org);
+    band.spans = unionIntervals((lanes.length ? lanes : memberOrgs).flatMap((org) => org.intervals));
+    bands.push(band);
+    y = band.noteTop + NOTE_LINE * 2 + BAND_GAP;
+  }
+  const laneBand = new Map(bands.flatMap((band) => band.lanes.map((org) => [org.id, band])));
+  return { bands, itemByOrg, laneBand, bottom: y };
+}
+
+function buildStrips(model) {
+  const lanes = [];
+  for (const strip of STRIPS) {
+    const segments = [];
+    for (const group of strip.groups) {
+      const intervals = [];
+      for (const [orgTitle, officialTitle] of group.members) {
+        const org = model.orgByTitle.get(orgTitle);
+        const item = (model.staffByOrg.get(org?.id) || []).find((staff) => staff.title === officialTitle);
+        for (const interval of item?.intervals || []) intervals.push({ ...interval, orgTitle, officialTitle });
+      }
+      for (const merged of unionIntervals(intervals)) segments.push({ ...merged, name: group.name, strip: strip.label });
+    }
+    const rows = [];
+    for (const segment of segments.sort((a, b) => a.start - b.start)) {
+      let index = rows.findIndex((row) => row.every((other) => segment.start >= other.end - EPS || segment.end <= other.start + EPS));
+      if (index < 0) { rows.push([]); index = rows.length - 1; }
+      rows[index].push(segment);
+      segment.row = index;
+    }
+    lanes.push({ label: strip.label, rows: rows.length, segments });
+  }
+  return lanes;
+}
+
+// 编制变化的简称：去掉“三司”与本机构名前缀
+function staffShortName(title, orgTitle) {
+  return title.replace(/^三司/, "").replace(orgTitle, "") || title;
+}
+
+function staffChanges(model, org) {
+  const boundaries = new Set(org.intervals.flatMap((interval) => [interval.start.toFixed(4), interval.end.toFixed(4)]));
+  const byMoment = new Map();
+  for (const item of model.staffByOrg.get(org.id) || []) {
+    item.intervals.forEach((interval, index) => {
+      const previous = item.intervals[index - 1];
+      const joined = previous && Math.abs(previous.end - interval.start) < EPS;
+      const push = (moment, text) => {
+        if (moment >= END - 0.5 || boundaries.has(moment.toFixed(4))) return;
+        const key = moment.toFixed(4);
+        if (!byMoment.has(key)) byMoment.set(key, { moment, parts: [] });
+        byMoment.get(key).parts.push(text);
+      };
+      const name = staffShortName(item.title, org.title);
+      if (joined) {
+        if (previous.quota !== interval.quota && interval.quota !== "" && previous.quota !== "") push(interval.start, `${name}${previous.quota}→${interval.quota}员`);
+      } else push(interval.start, `置${name}`);
+      const next = item.intervals[index + 1];
+      if (!next || Math.abs(next.start - interval.end) > EPS) push(interval.end, `罢${name}`);
+    });
+  }
+  return [...byMoment.values()].sort((a, b) => a.moment - b.moment);
+}
+
+// ── 绘制
+function render(raw) {
+  const model = prepareBase(raw);
+  const { x, invert } = buildTimeScale(model);
+  const { bands, itemByOrg, laneBand, bottom } = layout(model, x);
+  const axisY = bottom + 118;
+  const height = axisY + 96;
+  svg.attr("width", WIDTH).attr("height", height).attr("viewBox", `0 0 ${WIDTH} ${height}`);
+  svg.selectAll("*").remove();
+
+  const defs = svg.append("defs");
+  const phaseGradient = defs.append("linearGradient").attr("id", "phase-fill-r").attr("x1", 0).attr("x2", 0).attr("y1", 0).attr("y2", 1);
+  phaseGradient.append("stop").attr("offset", 0).attr("stop-color", "#d6a35c");
+  phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
+  const hatch = defs.append("pattern").attr("id", "dual-parent-r").attr("width", 6).attr("height", 6)
+    .attr("patternUnits", "userSpaceOnUse").attr("patternTransform", "rotate(45)");
+  hatch.append("rect").attr("width", 2).attr("height", 6).attr("fill", GOLD).attr("opacity", 0.9);
+
+  const root = svg.append("g");
+  const gridLayer = root.append("g");
+  const branchLayer = root.append("g");
+  const bandLayer = root.append("g");
+  const itemLayer = root.append("g");
+  const linkLayer = root.append("g").style("pointer-events", "none");
+  const textLayer = root.append("g").style("pointer-events", "none");
+  const overlay = root.append("g").style("pointer-events", "none");
+
+  // 分期表头
+  const phaseTop = 20;
+  const phaseH = 58;
+  PHASES.forEach((phase, index) => {
+    const x0 = x(phase.from);
+    const x1 = x(phase.to);
+    const width = x1 - x0;
+    gridLayer.append("rect").attr("x", x0).attr("y", phaseTop).attr("width", Math.max(1, width)).attr("height", phaseH)
+      .attr("fill", "url(#phase-fill-r)").attr("opacity", index % 2 ? 0.86 : 1);
+    if (width > textWidth(phase.name, 22) + 20) {
+      gridLayer.append("text").attr("class", "phase-name").attr("x", (x0 + x1) / 2).attr("y", phaseTop + 30)
+        .attr("text-anchor", "middle").attr("font-size", 22).attr("letter-spacing", 4).text(phase.name);
+      if (phase.sub && width > textWidth(phase.sub, 11) + 16) {
+        gridLayer.append("text").attr("class", "phase-sub").attr("x", (x0 + x1) / 2).attr("y", phaseTop + 48)
+          .attr("text-anchor", "middle").attr("font-size", 11).text(phase.sub);
+      }
+    } else {
+      gridLayer.append("text").attr("class", "phase-name").attr("x", (x0 + x1) / 2).attr("y", phaseTop + 8)
+        .attr("font-size", Math.min(10, Math.max(8, width - 6))).attr("writing-mode", "vertical-rl").text(phase.name);
+    }
+    if (index > 0) {
+      gridLayer.append("line").attr("x1", x0).attr("x2", x0).attr("y1", phaseTop).attr("y2", axisY)
+        .attr("stroke", GOLD).attr("stroke-dasharray", "2 4").attr("opacity", 0.6);
+    }
+  });
+  const lastPhase = PHASES.at(-1);
+  gridLayer.append("rect").attr("x", x(lastPhase.to)).attr("y", phaseTop).attr("width", x(END) - x(lastPhase.to))
+    .attr("height", phaseH).attr("fill", "#a8864f");
+
+  const trunk = bands[0];
+
+  // ── 第二层：自三司分出的各条色带（示例中研究生处分出管理处、培养处……）
+  const spineX = LEFT - 16;
+  const trunkMid = trunk.y + trunk.titleH / 2;
+  const lastMid = bands.at(-1).y + bands.at(-1).h / 2;
+  branchLayer.append("path").attr("d", `M${LEFT},${trunkMid} C${spineX},${trunkMid} ${spineX},${trunkMid + 10} ${spineX},${trunkMid + 20} L${spineX},${lastMid - 10}`)
+    .attr("fill", "none").attr("stroke", COLOR.trunk).attr("stroke-width", 4).attr("opacity", 0.85);
+  for (const band of bands.slice(1)) {
+    const mid = band.y + Math.min(band.h, 20) / 2;
+    const start = band.spans[0]?.start ?? START;
+    if (start <= START + 0.5) {
+      branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid} ${spineX + 4},${mid} ${LEFT + 2},${mid}`)
+        .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 4).attr("opacity", 0.85);
+    } else {
+      // 后设的：自主干引一道细线到设立处，再弯入色带起点
+      const px = x(start);
+      branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid - 4} ${spineX + 6},${band.y - 6} ${spineX + 20},${band.y - 6} L${px - 24},${band.y - 6} C${px - 8},${band.y - 6} ${px - 8},${mid} ${px + 2},${mid}`)
+        .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 1.4)
+        .attr("stroke-dasharray", "4 3").attr("opacity", 0.75);
+    }
+  }
+
+  // ── 色带本体（第一层：机构自身）
+  const bandFill = (band, org) => band.trunk ? COLOR.trunk
+    : !band.lanes.length ? COLOR.group
+      : org && band.lanes.indexOf(org) > 0 ? COLOR.successor : COLOR.institution;
+  for (const band of bands) {
+    const sources = band.lanes.length ? band.lanes : null;
+    if (sources) {
+      for (const org of sources) {
+        org.intervals.forEach((interval, index) => {
+          const previous = org.intervals[index - 1];
+          const x0 = x(interval.start);
+          const x1 = Math.max(x0 + 2, x(interval.end));
+          const g = bandLayer.append("g").attr("class", "band").datum({ org, band });
+          const fill = bandFill(band, org);
+          let paint = fill;
+          if (interval.exit?.kind === "移出") {
+            const id = `fade-r-${org.id}-${index}`;
+            const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
+            gradient.append("stop").attr("offset", Math.max(0, 1 - 40 / Math.max(1, x1 - x0))).attr("stop-color", fill);
+            gradient.append("stop").attr("offset", 1).attr("stop-color", fill).attr("stop-opacity", 0.05);
+            paint = `url(#${id})`;
+          }
+          g.append("rect").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.h)
+            .attr("rx", 3).attr("fill", paint);
+          if (interval.parents.length > 1) {
+            g.append("rect").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.titleH)
+              .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.5);
+          }
+          const continues = previous && Math.abs(previous.end - interval.start) < EPS;
+          if (!continues) drawBandTitle(band, org.title, x0, x1);
+        });
+      }
+    } else {
+      for (const span of band.spans) {
+        const x0 = x(span.start);
+        const x1 = Math.max(x0 + 2, x(span.end));
+        bandLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.h)
+          .attr("rx", 3).attr("fill", COLOR.group).datum({ band });
+        drawBandTitle(band, `〔${band.label}〕`, x0, x1);
+      }
+    }
+  }
+
+  function drawBandTitle(band, title, x0, x1) {
+    const size = band.trunk ? 20 : band.lanes.length ? 13 : 11;
+    const y = band.y + band.titleH / 2 + size * 0.36;
+    const fontFamily = band.lanes.length ? "FZQingKeBenYueSongS, Songti SC, serif" : null;
+    const width = textWidth(title, size);
+    if (x1 - x0 < width + 10) return;
+    for (let px = x0 + 8; px < x1 - width - 6; px += 620) {
+      textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", y).attr("font-size", size)
+        .attr("letter-spacing", band.trunk ? 6 : 2).attr("opacity", px === x0 + 8 ? 1 : 0.7)
+        .style("font-family", fontFamily).text(title);
+    }
+  }
+
+  // 三司带内：长官、副贰（第三层）
+  if (trunk.stripLanes) {
+    let laneTop = trunk.y + trunk.titleH;
+    for (const lane of trunk.stripLanes) {
+      textLayer.append("text").attr("class", "note").attr("x", LEFT - 22).attr("y", laneTop + 8).attr("text-anchor", "end")
+        .attr("font-size", 9.5).text(lane.label);
+      for (const segment of lane.segments) {
+        const x0 = x(segment.start);
+        const x1 = Math.max(x0 + 2, x(Math.min(segment.end, 1082.3846)));
+        const y = laneTop + segment.row * 10.5;
+        itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", y).attr("width", x1 - x0).attr("height", 9)
+          .attr("rx", 1.5).attr("fill", STRIP_FILL[lane.label]).datum({ strip: segment });
+        if (x1 - x0 > textWidth(segment.name, 8) + 6) {
+          textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", y + 7.2).attr("font-size", 8).text(segment.name);
+        }
+      }
+      laneTop += lane.rows * 10.5;
+    }
+  }
+
+  // ── 带内细带（第二层：下级）
+  const memberIds = new Set(itemByOrg.keys());
+  const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
+  for (const item of itemByOrg.values()) {
+    const { org, band } = item;
+    const nested = org.intervals.some((interval) => interval.parents.some((id) => memberIds.has(id) && itemByOrg.get(id).band === band));
+    org.intervals.forEach((interval, index) => {
+      const previous = org.intervals[index - 1];
+      const x0 = x(interval.start);
+      const x1 = Math.max(x0 + 2, x(interval.end));
+      itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", item.h)
+        .attr("rx", 1.5).attr("fill", nested ? COLOR.memberDeep : COLOR.member).datum({ org, band, item });
+      if (interval.parents.length > 1) {
+        itemLayer.append("rect").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", item.h)
+          .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.45).style("pointer-events", "none");
+      }
+      const continues = previous && Math.abs(previous.end - interval.start) < EPS;
+      const labelSize = 7.5;
+      if (!continues && x1 - x0 > textWidth(org.title, labelSize) * 0.9 + 4) {
+        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", item.y + item.h / 2 + 2.7)
+          .attr("font-size", labelSize).attr("opacity", 0.95).text(org.title);
+      }
+      for (let px = x0 + 620; px < x1 - textWidth(org.title, labelSize) - 20; px += 620) {
+        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", item.y + item.h / 2 + 2.7)
+          .attr("font-size", labelSize).attr("opacity", 0.55).text(org.title);
+      }
+      // 后设的下级：自本带标题行分出
+      const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
+      if (bandSpan && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
+        const y0 = band.y + band.titleH + band.stripH - 2;
+        const y1 = item.y + item.h / 2;
+        linkLayer.append("path").attr("d", `M${x0 - 20},${y0} C${x0 - 6},${y0} ${x0 - 8},${y1} ${x0 + 2},${y1}`)
+          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", Math.min(item.h, 5));
+      }
+    });
+  }
+
+  // ── 分合曲线（带内与带间）
+  const placeOf = (orgId, moment, side) => {
+    const item = itemByOrg.get(orgId);
+    if (item) return { y: item.y + item.h / 2, h: item.h };
+    const band = laneBand.get(orgId);
+    if (band) return { y: band.y + band.titleH / 2, h: band.titleH * 0.6 };
+    return null;
+  };
+  const aliasIds = (title) => (COLLECTIVE_ALIASES[title] || []).map((alias) => model.orgByTitle.get(alias)?.id).filter(Boolean);
+  const drawn = new Set();
+  const isKnown = (id) => itemByOrg.has(id) || laneBand.has(id);
+  for (const link of model.links) {
+    const sources = isKnown(link.source) ? [link.source] : aliasIds(link.sourceTitle);
+    const targets = isKnown(link.target) ? [link.target] : aliasIds(link.targetTitle);
+    for (const source of sources) for (const target of targets) {
+      const a = placeOf(source);
+      const b = placeOf(target);
+      if (!a || !b || Math.abs(a.y - b.y) < 0.5) continue;
+      const key = `${source}:${target}:${link.moment.toFixed(4)}`;
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+      const mx = x(link.moment);
+      const span = Math.min(24, 8 + Math.abs(b.y - a.y) * 0.3);
+      linkLayer.append("path").attr("d", `M${mx - span},${a.y} C${mx - 2},${a.y} ${mx + 2},${b.y} ${mx + span},${b.y}`)
+        .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", Math.max(1.4, Math.min(a.h, b.h) * 0.7)).attr("stroke-linecap", "round");
+    }
+  }
+
+  // ── 注记：每条色带下两行。▲ 机构自身与下级变化，◆ 编制变化。
+  for (const band of bands) {
+    const notes = [];
+    for (const org of band.lanes) {
+      for (const event of org.events) {
+        const selfChange = SELF_TYPES.has(event.type) || /改为|复为|罢|改名/.test(event.event);
+        if (!selfChange || event.event.startsWith("所属") || event.type === "staffing_change") continue;
+        notes.push({ moment: event.moment, date: shortDate(event.moment, event.month, event.leap), text: event.event, kind: "self" });
+      }
+      if (band.trunk) {
+        for (const event of org.events.filter((item) => item.type === "staffing_change" && !item.event.startsWith("所属"))) {
+          notes.push({ moment: event.moment, date: shortDate(event.moment, event.month, event.leap), text: event.event, kind: "staff" });
+        }
+      } else {
+        for (const change of staffChanges(model, org)) {
+          notes.push({ moment: change.moment, date: shortDate(change.moment), text: change.parts.join("、"), kind: "staff" });
+        }
+      }
+    }
+    if (!band.lanes.length) {
+      // 组带：记带内的分合
+      const seen = new Set();
+      for (const link of model.links) {
+        const ids = [link.source, link.target, ...aliasIds(link.sourceTitle), ...aliasIds(link.targetTitle)];
+        if (!ids.some((id) => itemByOrg.get(id)?.band === band)) continue;
+        const key = `${link.moment.toFixed(3)}:${link.event}`;
+        if (seen.has(key) || !link.event) continue;
+        seen.add(key);
+        notes.push({ moment: link.moment, date: shortDate(link.moment), text: link.event, kind: "self" });
+      }
+    }
+    placeNotes(band, notes);
+  }
+
+  function placeNotes(band, notes) {
+    const occupied = [[], []];
+    const dedup = new Set();
+    for (const note of notes.sort((a, b) => a.moment - b.moment || (a.kind === "self" ? -1 : 1))) {
+      const key = `${note.moment.toFixed(3)}:${note.text}`;
+      if (dedup.has(key)) continue;
+      dedup.add(key);
+      const px = x(note.moment);
+      const text = note.text.length > 16 ? `${note.text.slice(0, 15)}…` : note.text;
+      const width = textWidth(note.date, 9) + textWidth(text, 9) + 14;
+      const alignEnd = px + width > x(END) + RIGHT - 10;
+      const left = alignEnd ? px - width : px;
+      const line = occupied.findIndex((spans) => spans.every(([a, b]) => left + width <= a || left >= b));
+      if (line < 0) continue;
+      occupied[line].push([left - 2, left + width + 4]);
+      const ty = band.noteTop + 9 + line * NOTE_LINE;
+      const color = note.kind === "staff" ? COLOR.staff : COLOR.institution;
+      if (note.kind === "staff") {
+        textLayer.append("path").attr("d", `M${px},${band.noteTop - 3} l3,3 l-3,3 l-3,-3 Z`).attr("fill", color);
+      } else {
+        textLayer.append("path").attr("d", `M${px - 3},${band.noteTop + 2} L${px + 3},${band.noteTop + 2} L${px},${band.noteTop - 3} Z`).attr("fill", color);
+      }
+      const t = textLayer.append("text").attr("class", "annotation").attr("x", alignEnd ? left : px + 5).attr("y", ty).attr("font-size", 9);
+      t.append("tspan").attr("fill", color).text(`${note.date} `);
+      t.append("tspan").attr("fill", note.kind === "staff" ? "#8a6a3c" : "#3a2a22").text(text);
+    }
+  }
+
+  // ── 改隶他司：自色带下缘分流而出，汇到去向名下
+  const exits = [];
+  for (const band of bands) {
+    const orgs = [...band.lanes, ...band.items.map((item) => item.org)];
+    for (const org of orgs) for (const interval of org.intervals) {
+      if (interval.exit?.kind !== "移出" || !interval.exit.to.length) continue;
+      if (interval.exit.to.every((to) => itemByOrg.has(to.id) || laneBand.has(to.id))) continue;
+      exits.push({ band, org, interval, dest: exitText(interval.exit) });
+    }
+  }
+  const exitRows = new Map();
+  for (const [, entries] of d3.groups(exits, (entry) => `${entry.band.key}|${entry.interval.end.toFixed(3)}|${entry.dest}`)) {
+    const { band, interval, dest } = entries[0];
+    const mx = x(interval.end);
+    const destX = mx + 30;
+    // 同一色带、同一时刻的几路去向上下错开
+    const rowKey = `${band.key}|${interval.end.toFixed(2)}`;
+    const row = exitRows.get(rowKey) || 0;
+    exitRows.set(rowKey, row + 1);
+    const destY = band.y + band.h + 30 + row * 13;
+    for (const entry of entries) {
+      const from = placeOf(entry.org.id);
+      linkLayer.append("path").attr("d", `M${mx - 10},${from.y} C${mx + 12},${from.y} ${destX - 20},${destY} ${destX},${destY}`)
+        .attr("fill", "none").attr("stroke", COLOR.group).attr("stroke-opacity", 0.55).attr("stroke-width", Math.max(1.4, Math.min(from.h, 5)));
+    }
+    textLayer.append("text").attr("class", "note note-exit").attr("x", destX + 3).attr("y", destY + 3.5).attr("font-size", 10)
+      .attr("font-weight", "bold").text(dest);
+    const names = entries.map((entry) => entry.org.title).join("、");
+    textLayer.append("text").attr("class", "note").attr("x", destX + 3 + textWidth(dest, 10) + 6).attr("y", destY + 3.5).attr("font-size", 9)
+      .text(names.length > 26 ? `${names.slice(0, 25)}…` : names);
+  }
+  textLayer.append("text").attr("class", "note note-exit").attr("x", x(1082.3846) + 8).attr("y", trunk.y + trunk.titleH / 2 + 4)
+    .attr("font-size", 12).attr("font-weight", "bold").text("→ 罢三司，职归尚书省户部");
+
+  // ── 底部时间轴、节点与史料卡片
+  const axis = root.append("g");
+  axis.append("line").attr("x1", LEFT - 10).attr("x2", x(END)).attr("y1", axisY).attr("y2", axisY).attr("stroke", COLOR.trunk).attr("stroke-width", 2);
+  for (let year = 960; year < END; year += 10) {
+    axis.append("line").attr("x1", x(year)).attr("x2", x(year)).attr("y1", axisY - 4).attr("y2", axisY).attr("stroke", COLOR.trunk);
+    axis.append("text").attr("class", "axis-year").attr("x", x(year)).attr("y", axisY - 8).attr("text-anchor", "middle").attr("font-size", 10).text(year);
+  }
+  const milestoneSpans = [[], []];
+  for (const milestone of MILESTONES) {
+    const px = x(milestone.moment);
+    const width = Math.max(textWidth(milestone.date, 14), textWidth(milestone.text, 11)) + 12;
+    let line = milestoneSpans.findIndex((spans) => spans.every(([a, b]) => px + width <= a || px - 4 >= b));
+    if (line < 0) line = 1;
+    milestoneSpans[line].push([px - 4, px + width]);
+    const y = axisY + 12 + line * 42;
+    axis.append("circle").attr("cx", px).attr("cy", axisY).attr("r", 4.5).attr("fill", COLOR.trunk);
+    axis.append("line").attr("x1", px).attr("x2", px).attr("y1", axisY).attr("y2", y + 2).attr("stroke", COLOR.trunk).attr("opacity", 0.5);
+    axis.append("rect").attr("x", px).attr("y", y + 20).attr("width", textWidth(milestone.text, 11) + 10).attr("height", 17).attr("fill", GOLD).attr("opacity", 0.18);
+    axis.append("text").attr("class", "milestone-date").attr("x", px + 3).attr("y", y + 15).attr("font-size", 14).text(milestone.date);
+    axis.append("text").attr("class", "milestone-text").attr("x", px + 5).attr("y", y + 32).attr("font-size", 11).text(milestone.text);
+  }
+  let cardRight = -Infinity;
+  for (const card of CARDS) {
+    const cx = Math.max(x(card.at), cardRight + 24);
+    const cardW = Math.max(...card.lines.map((line) => textWidth(line, 11.5))) + 24;
+    const cardH = 22 + card.lines.length * 18 + 8;
+    const cy = axisY - cardH - 26;
+    cardRight = cx + cardW;
+    const anchorX = x(card.anchor);
+    axis.append("path").attr("d", `M${anchorX},${axisY - 2} L${anchorX},${cy + cardH + 10} L${cx + 20},${cy + cardH + 10} L${cx + 20},${cy + cardH}`)
+      .attr("fill", "none").attr("stroke", COLOR.trunk).attr("stroke-width", 0.8).attr("opacity", 0.6);
+    axis.append("rect").attr("x", cx).attr("y", cy).attr("width", cardW).attr("height", cardH).attr("fill", "#fffaf1").attr("stroke", "#cdb99b");
+    axis.append("rect").attr("x", cx).attr("y", cy).attr("width", cardW).attr("height", 20).attr("fill", "#efe4d0");
+    axis.append("text").attr("class", "card-title").attr("x", cx + 10).attr("y", cy + 14).attr("font-size", 11.5).text(card.title);
+    card.lines.forEach((line, index) => {
+      axis.append("text").attr("class", "card-text").attr("x", cx + 12).attr("y", cy + 38 + index * 18).attr("font-size", 11.5).text(line);
+    });
+  }
+
+  // ── 交互
+  const cursor = overlay.append("g").style("display", "none");
+  cursor.append("line").attr("class", "cursor-line").attr("y1", phaseTop + phaseH).attr("y2", axisY);
+  const cursorLabel = cursor.append("text").attr("class", "cursor-label").attr("font-size", 11).attr("y", phaseTop + phaseH + 13);
+  svg.on("mousemove.cursor", (event) => {
+    const [px, py] = d3.pointer(event, svg.node());
+    if (px < LEFT || px > x(END) || py < phaseTop || py > axisY) { cursor.style("display", "none"); return; }
+    cursor.style("display", null).attr("transform", `translate(${px},0)`);
+    cursorLabel.attr("x", 5).text(`${Math.floor(invert(px))}年`);
+  }).on("mouseleave.cursor", () => cursor.style("display", "none"));
+
+  const hitOf = (datum, event) => {
+    const moment = invert(d3.pointer(event, svg.node())[0]);
+    if (datum.strip) return { html: stripHtml(datum.strip) };
+    if (datum.org) {
+      const hit = orgAt([datum.org], moment);
+      return hit ? { html: bandHtml(model, hit, moment), org: datum.org } : null;
+    }
+    // 组带：列出此刻带内成员
+    const members = datum.band.items.map((item) => orgAt([item.org], moment)).filter(Boolean).map((hit) => hit.org.title);
+    return { html: `<h3>〔${escapeHtml(datum.band.label)}〕</h3><div class="muted">${Math.floor(moment)}年在任：</div><div>${escapeHtml(members.join("、") || "无")}</div>` };
+  };
+  root.selectAll(".band")
+    .style("cursor", "pointer")
+    .on("mouseenter mousemove", (event, datum) => {
+      const hit = hitOf(datum, event);
+      if (hit) showTooltip(event, hit.html); else hideTooltip();
+    })
+    .on("mouseleave", hideTooltip)
+    .on("click", (event, datum) => { const hit = hitOf(datum, event); if (hit?.org) openDrawer(model, hit.org); });
+}
+
+function renderLegend() {
+  const items = [
+    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/>`, "机构色带（第一层：自身；换名、断开、终止）"],
+    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><rect x='2' y='6' width='26' height='4' fill='${COLOR.member}'/>`, "带内细带：其下级（第二层）"],
+    [`<rect width='30' height='12' rx='2' fill='${COLOR.group}'/>`, "〔组带〕同类下级合为一条"],
+    [`<path d='M0,8 C10,8 12,2 30,2' stroke='${COLOR.institution}' stroke-width='3' fill='none'/>`, "自上级分出"],
+    [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化注记"],
+    [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化注记（第三层）"],
+    [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "长官、副贰"],
+  ];
+  document.getElementById("legend").innerHTML = items.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");
+}
+
+bindPageControls();
+renderLegend();
+fetch("./data/sansi-evolution.json", { cache: "no-store" })
+  .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
+  .then(render)
+  .catch((error) => {
+    console.error(error);
+    document.getElementById("chart-scroll").innerHTML = `<p style="padding:24px">数据加载失败：${escapeHtml(error.message)}</p>`;
+  });
