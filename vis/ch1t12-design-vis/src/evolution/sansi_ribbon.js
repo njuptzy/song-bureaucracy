@@ -33,6 +33,11 @@ const STRIPE = 8.6;     // 带内细带厚（一条细带即一个下级机构�
 const BAND_GAP = 12;
 const BODY = "#e9d3c6";  // 三司色带的“身”：所属各带都嵌在其中（色带色与纸色之间的浅色）
 // 字号分层：一级（三司）> 二级（直属机构、三部）> 三级（带内下级）
+const STAFF_ROW = 9;     // 各机构带内编制细带的一行
+const STAFF_STRIPE = 7.6;
+const STAFF_FILL = { ...STRIP_FILL, 属官: "#e2bd8e" };
+// 三部使、副使等已移到各部自己的色带内，三司带只留三司本身的长官、副贰
+const TRUNK_ONLY = new Set(["三司", "总计司"]);
 const FONT = { level1: 26, level2: 15, group: 12, braidMerged: 12, braid: 9, level3: 8 };
 const NOTE_LINE = 12;
 
@@ -130,7 +135,9 @@ function layout(model, x) {
     }
     const rowCount = spec.braid ? 0 : rows.length;
     band.titleH = spec.braid ? 0 : spec.trunk ? 34 : spec.lanes ? 20 : 15;
-    band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0;
+    band.staffLanes = spec.trunk || !lanes.length ? null : buildStaffLanes(model, lanes);
+    band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4
+      : band.staffLanes?.length ? d3.sum(band.staffLanes, (lane) => lane.rows) * STAFF_ROW + 3 : 0;
     band.y = y;
     band.rowsTop = y + band.titleH + band.stripH;
     band.strand = spec.strand || STRAND;
@@ -159,11 +166,52 @@ function layout(model, x) {
   return { bands, itemByOrg, laneBand, bottom: y };
 }
 
+// 各机构自身的编制：按长官、副贰、属官分行，同名（含权、权发遣）并为一条细带
+function staffRole(name) {
+  if (/副使|^同/.test(name)) return "副贰";
+  if (/使$|^都?提举|^判/.test(name)) return "长官";
+  return "属官";
+}
+
+function buildStaffLanes(model, orgs) {
+  const groups = new Map();
+  for (const org of orgs) {
+    for (const item of model.staffByOrg.get(org.id) || []) {
+      // 权、权发遣与正官并为一条；名称去掉本机构名（“、”不计），剩不下两字的保留全称
+      const full = item.title.replace(/^(权发遣|权)/, "").replace(/公事$/, "").replace(/、/g, "");
+      const short = full.replace(org.title.replace(/、/g, ""), "").replace(/三司/g, "");
+      // 如“权发遣三司户部公事”：去掉权发遣后只剩机构名，实为代行本部长官
+      const acting = !short && /^权发遣/.test(item.title) && staffRole(full) === "属官";
+      const name = acting ? item.title.replace(/公事$/, "").replace(/三司/g, "") : short.length < 2 ? full : short;
+      const role = acting ? "长官" : staffRole(full);
+      const key = `${role}|${name}`;
+      if (!groups.has(key)) groups.set(key, { role, name, intervals: [] });
+      for (const interval of item.intervals) groups.get(key).intervals.push({ ...interval, orgTitle: org.title, officialTitle: item.title });
+    }
+  }
+  const lanes = [];
+  for (const role of ["长官", "副贰", "属官"]) {
+    const segments = [...groups.values()].filter((group) => group.role === role)
+      .flatMap((group) => unionIntervals(group.intervals).map((merged) => ({ ...merged, name: group.name, strip: `${orgs[0].title}·${role}` })));
+    if (!segments.length) continue;
+    const rows = [];
+    for (const segment of segments.sort((a, b) => a.start - b.start || b.end - a.end)) {
+      let index = rows.findIndex((row) => row.every((other) => segment.start >= other.end - EPS || segment.end <= other.start + EPS));
+      if (index < 0) { rows.push([]); index = rows.length - 1; }
+      rows[index].push(segment);
+      segment.row = index;
+    }
+    lanes.push({ label: role, rows: rows.length, segments });
+  }
+  return lanes;
+}
+
 function buildStrips(model) {
   const lanes = [];
   for (const strip of STRIPS) {
     const segments = [];
     for (const group of strip.groups) {
+      if (!group.members.every(([orgTitle]) => TRUNK_ONLY.has(orgTitle))) continue;
       const intervals = [];
       for (const [orgTitle, officialTitle] of group.members) {
         const org = model.orgByTitle.get(orgTitle);
@@ -498,6 +546,28 @@ function render(raw) {
     }
   }
 
+  // 各机构带内：自身的长官、副贰、属官（第三层，编制）
+  for (const band of bands) {
+    if (!band.staffLanes?.length) continue;
+    let laneTop = band.y + band.titleH;
+    for (const lane of band.staffLanes) {
+      textLayer.append("text").attr("class", "note").attr("x", LEFT - 22).attr("y", laneTop + 6.5).attr("text-anchor", "end")
+        .attr("font-size", 8).text(lane.label);
+      for (const segment of lane.segments) {
+        const x0 = x(segment.start);
+        const x1 = Math.max(x0 + 2, x(Math.min(segment.end, 1082.3846)));
+        const y = laneTop + segment.row * STAFF_ROW;
+        itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", y).attr("width", x1 - x0).attr("height", STAFF_STRIPE)
+          .attr("rx", 1.2).attr("fill", STAFF_FILL[lane.label]).attr("opacity", 0.9).datum({ strip: segment });
+        for (let px = x0 + 3; px < x1 - textWidth(segment.name, 7) - 3; px += 620) {
+          textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", y + 6).attr("font-size", 7)
+            .attr("opacity", px === x0 + 3 ? 1 : 0.7).text(segment.name);
+        }
+      }
+      laneTop += lane.rows * STAFF_ROW;
+    }
+  }
+
   // ── 带内下级（第二层）：一条实心细带即一个下级机构，名称写在带内；后设者在本行由尖长出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
   const sprouts = new Map();
@@ -655,7 +725,7 @@ function render(raw) {
     taken.push([lx, lx + lw]);
     titleSpans.set(band, taken);
     textLayer.append("text").attr("class", "band-label").attr("x", lx)
-      .attr("y", band.y + band.titleH + band.stripH - 3).attr("font-size", 7.5).attr("opacity", 0.85).text(label);
+      .attr("y", band.y + band.titleH + (band.trunk ? band.stripH : 0) - 3).attr("font-size", 7.5).attr("opacity", 0.85).text(label);
   }
 
   // ── 分合曲线（带内与带间）
@@ -913,6 +983,7 @@ function renderLegend() {
     [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化注记"],
     [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化注记（第三层）"],
     [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "长官、副贰"],
+    [`<rect width='30' height='10' rx='2' fill='${STAFF_FILL.属官}'/>`, "属官（判官、推官、巡官等）"],
   ];
   document.getElementById("legend").innerHTML = items.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");
 }
