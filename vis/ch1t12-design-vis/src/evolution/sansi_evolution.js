@@ -59,80 +59,45 @@ const CARDS = [
   },
 ];
 
-// 分区与行。band：一条色带（同行多个实体须前后相接，如三司、总计司）；
-// pack：细线，自动排行；braid：分合频繁的一组，按槽位上下排列，由演变曲线相连。
-const SECTIONS = [
-  {
-    label: "三司", rows: [
-      { kind: "band", titles: ["三司", "总计司"], h: 44, color: "trunk", annotate: true },
-      { kind: "strips" },
-    ],
-  },
-  {
-    label: "三部", rows: [
-      { kind: "band", titles: ["盐铁", "左计司"], h: 26, color: "bu", annotate: true },
-      { kind: "band", titles: ["度支"], h: 26, color: "bu", annotate: true },
-      { kind: "pack", titles: ["发运案", "百官案", "骑案", "斛斗案", "药蜜库"], h: 6 },
-      { kind: "band", titles: ["户部", "右计司"], h: 26, color: "bu", annotate: true },
-      { kind: "pack", titles: ["衣料案", "两税案", "修造案", "曲案", "衣粮案", "上供案"], h: 6 },
-    ],
-  },
-  {
-    label: "勾院", rows: [
-      {
-        kind: "braid", h: 11, color: "head", slots: {
-          "三司盐铁勾院": 0, "盐铁、户部勾院": 0.5, "左计勾院": 0.5,
-          "三司户部勾院": 1, "三司勾院": 1, "三司都勾院": 1, "右计勾院": 1.5,
-          "三司度支勾院": 2,
-        },
-      },
-    ],
-  },
-  {
-    label: "开拆司", rows: [
-      { kind: "band", titles: ["三司开拆司"], h: 15, color: "head" },
-      { kind: "pack", titles: ["发放司", "勾凿司", "催驱司", "受事司", "帐籍司"], h: 6 },
-    ],
-  },
-  {
-    label: "磨勘\n凭由\n理欠", rows: [
-      {
-        kind: "braid", h: 9, color: "head", slots: {
-          "盐铁凭由司": 0, "度支凭由司": 1, "三司都凭由司": 1, "三司都理欠、凭由司": 1,
-          "户部凭由司": 2, "征欠司": 3, "蠲纳司": 3, "三司都理欠司": 3,
-        },
-      },
-      { kind: "band", titles: ["三司都磨勘司"], h: 13, color: "head" },
-      { kind: "pack", titles: ["主辖支收司", "拘收司"], h: 6 },
-      { kind: "band", titles: ["提举三司帐司、勾院磨勘司"], h: 11, color: "head" },
-      { kind: "pack", titles: ["印司", "知杂司", "勾簿司", "三司承受御宝凭由司"], h: 6 },
-    ],
-  },
-  {
-    label: "直属\n诸司", rows: [
-      { kind: "pack", titles: ["三司衙司", "三司使厅", "三司推勘院", "课利司", "行在三司", "金耀门书库", "三司河渠司"], h: 8 },
-    ],
-  },
-  {
-    label: "库务", rows: [
-      { kind: "band", titles: ["左藏库"], h: 13, color: "head" },
-      { kind: "pack", titles: ["左藏钱库", "左藏金银库", "左藏丝绵库", "左藏生色匹帛、杂色匹帛库", "左藏南库"], h: 5 },
-      { kind: "braid", h: 8, color: "leaf", slots: { "马军粮料院": 0, "粮料院": 0.5, "步军粮料院": 1 } },
-      { kind: "band", titles: ["东、西八作司"], h: 11, color: "head" },
-      { kind: "pack", titles: ["东八作司", "西八作司"], h: 5 },
-      {
-        kind: "pack", h: 8, titles: ["祗候库", "布库", "在京斗秤务", "西染院", "作坊物料库", "京西河洛抽税竹木务",
-          "事材场", "东西退材场", "东水碾磨务", "西水碾磨务", "大通门水磨务", "弓弩院"],
-      },
-    ],
-  },
-  {
-    label: "市易", rows: [
-      { kind: "band", titles: ["都提举市易司"], h: 13, color: "head" },
-      { kind: "pack", titles: ["诸路州军市易务", "在京市易东务上界", "抵当所"], h: 5 },
-    ],
-  },
-];
+// 层级树：每个节点占一行（同一行的实体须前后相接，如三司与总计司、盐铁与左计司），
+// 有 children 的节点是“块”——块的底色随时间把在任的下级全部包住，层级即由包含关系表达。
+// group 为三司之下的分组，标在左侧。
+const leaf = (titles, h = 6, extra = {}) => ({ titles: [].concat(titles), h, ...extra });
+const TREE = {
+  titles: ["三司", "总计司"], h: 40, strips: true, children: [
+    { titles: ["盐铁", "左计司"], h: 20, group: "三部", children: [leaf("盐铁凭由司"), leaf(["三司盐铁勾院", "左计勾院"])] },
+    {
+      titles: ["度支"], h: 20, group: "三部", children: [
+        leaf("度支凭由司"), leaf("发运案"),
+        { titles: ["百官案"], h: 6, children: [leaf("药蜜库", 5)] },
+        leaf("骑案"), leaf("斛斗案"), leaf("三司度支勾院"),
+      ],
+    },
+    {
+      titles: ["户部", "右计司"], h: 20, group: "三部", children: [
+        leaf("户部凭由司"),
+        ...["衣料案", "两税案", "修造案", "曲案", "衣粮案", "上供案"].map((title) => leaf(title)),
+        leaf(["三司户部勾院", "右计勾院"]),
+      ],
+    },
+    leaf("盐铁、户部勾院", 8, { group: "勾院" }),
+    leaf(["三司勾院", "三司都勾院"], 11, { group: "勾院" }),
+    { titles: ["三司开拆司"], h: 13, group: "子司", children: ["发放司", "勾凿司", "催驱司", "受事司", "帐籍司"].map((title) => leaf(title)) },
+    { titles: ["三司都磨勘司"], h: 13, group: "子司", children: [leaf("主辖支收司"), leaf("拘收司")] },
+    leaf(["三司都凭由司", "三司都理欠、凭由司"], 9, { group: "子司" }),
+    leaf(["征欠司", "蠲纳司", "三司都理欠司"], 9, { group: "子司" }),
+    { titles: ["提举三司帐司、勾院磨勘司"], h: 12, group: "子司", children: [leaf("印司"), leaf("知杂司")] },
+    ...[["勾簿司", "三司承受御宝凭由司"], "三司衙司", "三司使厅", "三司推勘院", "课利司", ["行在三司", "金耀门书库"], "三司河渠司"]
+      .map((titles) => leaf(titles, 7, { group: "子司" })),
+    { titles: ["左藏库"], h: 13, group: "库务", children: ["左藏钱库", "左藏金银库", "左藏丝绵库", "左藏生色匹帛、杂色匹帛库", "左藏南库"].map((title) => leaf(title, 5)) },
+    leaf(["粮料院", "马军粮料院"], 7, { group: "库务" }),
+    leaf("步军粮料院", 7, { group: "库务" }),
+    { titles: ["东、西八作司"], h: 11, group: "库务", children: [leaf("东八作司", 5), leaf("西八作司", 5)] },
+    ...["祗候库", "布库", "在京斗秤务", "西染院", "作坊物料库", "京西河洛抽税竹木务", "事材场", "东西退材场",
+      "东水碾磨务", "西水碾磨务", "大通门水磨务", "弓弩院"].map((title) => leaf(title, 7, { group: "库务" })),
+    { titles: ["都提举市易司"], h: 12, group: "市易", children: ["诸路州军市易务", "在京市易东务上界", "抵当所"].map((title) => leaf(title, 5)) },
+  ],
+};
 
 // 长官、副贰细条：同名官职跨机构合并（三部使、三部副使）。
 const STRIPS = [
@@ -257,77 +222,93 @@ function unionIntervals(intervals) {
   return merged;
 }
 
-// ── 布局
+// ── 布局：按层级树自上而下排行，记下每个块包住的下级行。
+const LABEL_SPACE = 10;
+
 function layout(model, x) {
-  const placed = new Map();      // org id -> { y, h, color, row }
-  const lanes = [];              // 每条可绘制的行
-  const sectionBoxes = [];
-  const usedTitles = new Set();
-  let y = 118;
-  const labelSize = 11;
-
-  const packInto = (items, h, color) => {
-    const rows = [];
-    const rowHeight = h + labelSize + 4;
-    for (const org of items) {
-      const extents = org.intervals.map((interval) => {
-        const x0 = x(interval.start);
-        const labelEnd = x0 + textWidth(org.title, labelSize - 1) + 6;
-        const exitNote = interval.exit ? textWidth(exitText(interval.exit), 9.5) + 14 : 0;
-        return [x0 - 3, Math.max(x(interval.end) + exitNote, labelEnd) + 8];
-      });
-      let rowIndex = rows.findIndex((row) => extents.every(([a, b]) => row.every(([c, d]) => b <= c || a >= d)));
-      if (rowIndex < 0) { rows.push([]); rowIndex = rows.length - 1; }
-      rows[rowIndex].push(...extents);
-      placed.set(org.id, { y: y + rowIndex * rowHeight + labelSize + 2, h, color, kind: "leaf" });
-    }
-    y += Math.max(1, rows.length) * rowHeight + 2;
-  };
-
-  for (const section of SECTIONS) {
+  const placed = new Map();
+  const lanes = [];
+  const groups = [];
+  const used = new Set();
+  let stripInfo = null;
+  let y = 156;
+  const visit = (node, depth, parent) => {
+    const orgs = node.titles.map((title) => model.orgByTitle.get(title)).filter(Boolean);
+    orgs.forEach((org) => used.add(org.id));
+    const isBlock = Boolean(node.children?.length);
+    const labelAbove = node.h < 12;
     const top = y;
-    for (const row of section.rows) {
-      if (row.kind === "band") {
-        const orgs = row.titles.map((title) => model.orgByTitle.get(title)).filter(Boolean);
-        orgs.forEach((org) => usedTitles.add(org.title));
-        for (const org of orgs) placed.set(org.id, { y, h: row.h, color: row.color, kind: "band", annotate: row.annotate });
-        lanes.push({ kind: "band", y, h: row.h, orgs, annotate: row.annotate });
-        y += row.h + (row.annotate ? 36 : 6);
-      } else if (row.kind === "pack") {
-        const orgs = row.titles.map((title) => model.orgByTitle.get(title)).filter(Boolean);
-        orgs.forEach((org) => usedTitles.add(org.title));
-        packInto(orgs, row.h, "leaf");
-      } else if (row.kind === "braid") {
-        const spacing = row.h + 13;
-        const slots = Object.entries(row.slots);
-        const maxSlot = d3.max(slots, ([, slot]) => slot);
-        for (const [title, slot] of slots) {
-          const org = model.orgByTitle.get(title);
-          if (!org) continue;
-          usedTitles.add(title);
-          placed.set(org.id, { y: y + 12 + slot * spacing, h: row.h, color: row.color, kind: "braid" });
+    if (labelAbove) y += LABEL_SPACE;
+    const lane = { node, orgs, depth, isBlock, labelAbove, top, y, h: node.h, parent, children: [], group: node.group };
+    lanes.push(lane);
+    parent?.children.push(lane);
+    for (const org of orgs) placed.set(org.id, { y: lane.y, h: lane.h, lane });
+    y += node.h + 3;
+    if (node.strips) {
+      stripInfo = buildStrips(model, x, y + 3);
+      y = stripInfo.bottom + 6;
+    }
+    lane.headerBottom = y;
+    if (isBlock) {
+      let group = null;
+      for (const child of node.children) {
+        if (depth === 0 && child.group !== group) {
+          if (group !== null) y += 12;
+          groups.push({ label: child.group, top: y, bottom: y });
+          group = child.group;
         }
-        y += 12 + maxSlot * spacing + row.h + 8;
-      } else if (row.kind === "strips") {
-        const stripTop = y;
-        const stripLanes = buildStrips(model, x, y);
-        lanes.push({ kind: "strips", y: stripTop, strips: stripLanes });
-        y = stripLanes.bottom + 8;
+        visit(child, depth + 1, lane);
+        if (depth === 0) groups.at(-1).bottom = y;
+      }
+      y += depth === 0 ? 10 : 5;
+    }
+    lane.bottom = y;
+  };
+  visit(TREE, 0, null);
+  const rest = model.orgs.filter((org) => !used.has(org.id));
+  if (rest.length) console.warn("未排入层级树的机构：", rest.map((org) => org.title));
+  return { placed, lanes, groups, stripInfo, trunk: lanes[0], bodyBottom: y + 6 };
+}
+
+const laneActiveAt = (lane, moment) => lane.orgs.some((org) => org.intervals.some((interval) => interval.start <= moment + EPS && moment < interval.end - EPS));
+const laneIntervals = (lane) => unionIntervals(lane.orgs.flatMap((org) => org.intervals));
+const descendantsOf = (lane) => lane.children.flatMap((child) => [child, ...descendantsOf(child)]);
+
+// 块的轮廓：块在任期间，底边随下级增设向下展开（只扩不缩），转折处用曲线过渡。
+function blockEnvelopes(lane, x) {
+  const descendants = descendantsOf(lane);
+  const pad = lane.depth === 0 ? 8 : 4;
+  const minBottom = lane.headerBottom + (lane.depth === 0 ? 2 : 1);
+  return laneIntervals(lane).map(({ start, end }) => {
+    const cuts = new Set([start, end]);
+    for (const child of descendants) {
+      for (const org of child.orgs) for (const interval of org.intervals) {
+        for (const moment of [interval.start, interval.end]) if (moment > start + EPS && moment < end - EPS) cuts.add(moment);
       }
     }
-    sectionBoxes.push({ label: section.label, top, bottom: y });
-    y += 14;
-  }
-  // 未配置的机构兜底放在最后。
-  const rest = model.orgs.filter((org) => !usedTitles.has(org.title));
-  if (rest.length) {
-    console.warn("未配置行的机构：", rest.map((org) => org.title));
-    const top = y;
-    packInto(rest, 6, "leaf");
-    sectionBoxes.push({ label: "其他", top, bottom: y });
-    y += 14;
-  }
-  return { placed, lanes, sectionBoxes, bodyBottom: y };
+    const moments = [...cuts].sort((a, b) => a - b);
+    const segments = [];
+    for (let index = 0; index + 1 < moments.length; index += 1) {
+      const a = moments[index];
+      const b = moments[index + 1];
+      const mid = (a + b) / 2;
+      const bottoms = descendants.filter((child) => laneActiveAt(child, mid)).map((child) => child.y + child.h + pad);
+      // 只扩不缩：下级增设时块向下展开，下级中途撤并不回缩，避免轮廓忽上忽下。
+      const bottom = Math.max(minBottom, segments.at(-1)?.bottom ?? minBottom, ...bottoms);
+      const last = segments.at(-1);
+      if (last && Math.abs(last.bottom - bottom) < 0.5) last.b = b;
+      else segments.push({ a, b, bottom });
+    }
+    const points = [];
+    segments.forEach((segment, index) => {
+      const xa = x(segment.a);
+      const xb = x(segment.b);
+      const ease = Math.min(7, (xb - xa) / 3);
+      points.push([index === 0 ? xa : xa + ease, segment.bottom]);
+      points.push([index === segments.length - 1 ? xb : xb - ease, segment.bottom]);
+    });
+    return { start, end, top: lane.top - 2, points };
+  });
 }
 
 function buildStrips(model, x, top) {
@@ -371,7 +352,7 @@ function exitText(exit) {
 function render(raw) {
   const model = prepare(raw);
   const { x, invert } = buildTimeScale(model);
-  const { placed, lanes, sectionBoxes, bodyBottom } = layout(model, x);
+  const { placed, lanes, groups, stripInfo, trunk, bodyBottom } = layout(model, x);
   const axisY = bodyBottom + 118;
   const height = axisY + 96;
   svg.attr("width", WIDTH).attr("height", height).attr("viewBox", `0 0 ${WIDTH} ${height}`);
@@ -387,7 +368,9 @@ function render(raw) {
 
   const root = svg.append("g");
   const gridLayer = root.append("g");
+  // 分合曲线压在块底色之下，穿过其他块时自然淡化，不抢层级。
   const linkLayer = root.append("g");
+  const envelopeLayer = root.append("g");
   const bandLayer = root.append("g");
   const noteLayer = root.append("g");
   const overlay = root.append("g");
@@ -426,31 +409,60 @@ function render(raw) {
   gridLayer.append("text").attr("class", "phase-name").attr("x", x(lastPhase.to) + 6).attr("y", phaseTop + 8)
     .attr("writing-mode", "vertical-rl").attr("font-size", 11).text("罢归户部");
 
-  // 分区标签
-  for (const box of sectionBoxes) {
-    gridLayer.append("line").attr("x1", LEFT - 14).attr("x2", LEFT - 14).attr("y1", box.top).attr("y2", box.bottom - 4)
+  // 左侧分组
+  for (const group of groups) {
+    gridLayer.append("line").attr("x1", LEFT - 14).attr("x2", LEFT - 14).attr("y1", group.top).attr("y2", group.bottom - 2)
       .attr("stroke", COLORS.trunk).attr("stroke-width", 2);
-    const lines = box.label.split("\n");
-    const size = lines.length > 1 ? 14 : 17;
-    const mid = (box.top + box.bottom) / 2;
-    const text = gridLayer.append("text").attr("class", "section-label").attr("font-size", size)
-      .attr("text-anchor", "middle");
-    lines.forEach((line, index) => {
-      text.append("tspan").attr("x", LEFT - 60).attr("y", mid + (index - (lines.length - 1) / 2) * (size + 6) + size / 3)
-        .attr("letter-spacing", 2).text(line);
+    const size = 15;
+    const chars = [...group.label];
+    const mid = (group.top + group.bottom) / 2;
+    const text = gridLayer.append("text").attr("class", "section-label").attr("font-size", size).attr("text-anchor", "middle");
+    chars.forEach((ch, index) => {
+      text.append("tspan").attr("x", LEFT - 40).attr("y", mid + (index - (chars.length - 1) / 2) * (size + 3) + size / 3).text(ch);
     });
   }
 
-  // 编制变化、演变、事件都要按机构查，先建索引。
-  const staffByOrg = model.staffByOrg;
+  // ── 块的底色：外层先画，内层叠在上面，层层包含。
+  const blockFill = ["rgba(118, 29, 24, 0.07)", "rgba(140, 42, 34, 0.14)", "rgba(159, 61, 49, 0.18)"];
+  const blockStroke = ["rgba(118, 29, 24, 0.28)", "rgba(140, 42, 34, 0.32)", "rgba(159, 61, 49, 0.3)"];
+  for (const lane of lanes.filter((item) => item.isBlock).sort((a, b) => a.depth - b.depth)) {
+    for (const envelope of blockEnvelopes(lane, x)) {
+      const area = d3.area().x((point) => point[0]).y0(envelope.top).y1((point) => point[1]).curve(d3.curveMonotoneX);
+      envelopeLayer.append("path").attr("d", area(envelope.points))
+        .attr("fill", blockFill[Math.min(lane.depth, 2)]).attr("stroke", blockStroke[Math.min(lane.depth, 2)]).attr("stroke-width", 0.8);
+    }
+  }
+
+  // ── 下级自上级分出：块内后设的下级，从上级色带下缘引出一道弧线（示例中的分叉）。
+  const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
+  for (const lane of lanes.filter((item) => item.isBlock && item.depth > 0)) {
+    const headerSpans = laneIntervals(lane);
+    for (const child of lane.children) {
+      for (const org of child.orgs) for (const interval of org.intervals) {
+        const span = headerSpans.find((item) => item.start < interval.start - 0.01 && interval.start < item.end);
+        const previous = org.intervals.find((other) => Math.abs(other.end - interval.start) < EPS);
+        if (!span || previous || linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) continue;
+        const px = x(interval.start);
+        const y0 = lane.y + lane.h;
+        const y1 = child.y + child.h / 2;
+        envelopeLayer.append("path")
+          .attr("d", `M${px - 22},${y0 - 1} C${px - 8},${y0} ${px - 10},${y1} ${px + 2},${y1}`)
+          .attr("fill", "none").attr("stroke", COLORS.leaf).attr("stroke-width", Math.max(1.5, child.h * 0.8)).attr("stroke-opacity", 0.55);
+      }
+    }
+  }
 
   // ── 色带
-  const bandInfo = [];
+  const laneColor = (lane) => lane.depth === 0 ? COLORS.trunk
+    : lane.isBlock && lane.depth === 1 && lane.h >= 18 ? COLORS.bu
+      : lane.isBlock || lane.h >= 9 ? COLORS.head : COLORS.leaf;
+  const staffByOrg = model.staffByOrg;
   for (const org of model.orgs) {
     const place = placed.get(org.id);
     if (!place) continue;
-    const color = COLORS[place.color] || COLORS.leaf;
-    const isThin = place.kind === "leaf" || place.h < 10;
+    const lane = place.lane;
+    const color = laneColor(lane);
+    const inside = !lane.labelAbove;
     org.intervals.forEach((interval, index) => {
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
@@ -465,46 +477,29 @@ function render(raw) {
         fill = `url(#${id})`;
       }
       g.append("rect").attr("x", x0).attr("y", place.y).attr("width", x1 - x0).attr("height", place.h)
-        .attr("rx", Math.min(3, place.h / 2)).attr("fill", fill);
-      if (org.title === "左计司" || org.title === "右计司") g.select("rect").attr("opacity", 0.78);
+        .attr("rx", Math.min(3, place.h / 2)).attr("fill", fill)
+        .attr("opacity", org.title === "左计司" || org.title === "右计司" ? 0.72 : 1);
       if (interval.parents.length > 1) {
         g.append("rect").attr("x", x0).attr("y", place.y).attr("width", x1 - x0).attr("height", place.h)
           .attr("fill", "url(#dual-parent)").attr("opacity", 0.9);
       }
-      // 名称
-      const labelSize = place.kind === "braid" ? 9 : isThin ? 10 : Math.min(17, Math.max(10, place.h * 0.55));
-      const label = org.title;
-      const fitsInside = (place.kind === "braid" ? place.h >= 9 : !isThin) && x1 - x0 > textWidth(label, labelSize) + (place.kind === "braid" ? 8 : 12);
+      // 名称：块首写在色带内，细线写在线上方；同一机构前后相接（只是隶属变了）不重写。
       const previous = org.intervals[index - 1];
-      // 同一机构前后相接（只是隶属变了）不重复写名称。
-      const continuesSameRow = previous && Math.abs(previous.end - interval.start) < EPS;
-      if (!continuesSameRow) {
-        if (fitsInside) {
-          noteLayer.append("text").attr("class", "band-label").attr("x", x0 + (place.kind === "braid" ? 4 : 8)).attr("y", place.y + place.h / 2 + labelSize * 0.36)
-            .attr("font-size", labelSize).attr("letter-spacing", place.h > 30 ? 3 : 1)
-            .style("font-family", place.h > 20 ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(label);
-        } else if (isThin || x1 - x0 > 18 || !continuesSameRow) {
-          const wide = x1 - x0 > textWidth(label, 9.5) * 0.9;
-          if (place.kind !== "braid" && wide) {
-            noteLayer.append("text").attr("class", "leaf-label").attr("x", x0 + 1).attr("y", place.y - 3)
-              .attr("font-size", isThin ? 10 : 9.5).text(label);
-          }
-        }
+      const continues = previous && Math.abs(previous.end - interval.start) < EPS;
+      const size = inside ? Math.min(17, Math.max(10, place.h * 0.55)) : 9.5;
+      const labelY = inside ? place.y + place.h / 2 + size * 0.36 : place.y - 3;
+      const cls = inside ? "band-label" : "leaf-label";
+      if (!continues && x1 - x0 > textWidth(org.title, size) * (inside ? 1 : 0.6) + (inside ? 12 : 0)) {
+        noteLayer.append("text").attr("class", cls).attr("x", x0 + (inside ? 8 : 1)).attr("y", labelY).attr("font-size", size)
+          .attr("letter-spacing", place.h > 30 ? 4 : 1)
+          .style("font-family", place.h >= 18 ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(org.title);
       }
-      // 长线中途重写名称，横向滚动时也认得出是哪一条。
-      if (place.kind !== "braid") {
-        const repeatSize = isThin ? 9 : 10;
-        for (let rx = x0 + 640; rx < x1 - textWidth(label, repeatSize) - 40; rx += 640) {
-          noteLayer.append("text").attr("class", isThin ? "leaf-label" : "band-label").attr("opacity", isThin ? 0.55 : 0.8)
-            .attr("x", rx).attr("y", isThin ? place.y - 3 : place.y + place.h / 2 + repeatSize * 0.36)
-            .attr("font-size", repeatSize).text(label);
-        }
+      for (let rx = x0 + 640; rx < x1 - textWidth(org.title, 9) - 40; rx += 640) {
+        noteLayer.append("text").attr("class", cls).attr("opacity", inside ? 0.8 : 0.5).attr("x", rx).attr("y", inside ? place.y + place.h / 2 + 3.5 : labelY)
+          .attr("font-size", inside ? Math.min(12, size) : 9).text(org.title);
       }
       // 结束方式
-      // 随上级一并移出（新上级仍在图中）的，由上级注明去向，本身不再注。
-      const withParent = interval.exit?.kind === "移出" && interval.exit.to.length
-        && interval.exit.to.every((to) => placed.has(to.id));
-      // 去向未载的只渐隐，不写注（详见悬停提示）。
+      const withParent = interval.exit?.kind === "移出" && interval.exit.to.length && interval.exit.to.every((to) => placed.has(to.id));
       const note = withParent || (interval.exit?.kind === "移出" && !interval.exit.to.length) ? "" : exitText(interval.exit);
       if (note) {
         noteLayer.append("text").attr("class", "note note-exit").attr("x", x1 + 4).attr("y", place.y + place.h / 2 + 3.5)
@@ -513,51 +508,45 @@ function render(raw) {
         bandLayer.append("line").attr("x1", x1).attr("x2", x1).attr("y1", place.y - 2).attr("y2", place.y + place.h + 2)
           .attr("stroke", color).attr("stroke-width", 1.4);
       }
-      bandInfo.push({ org, interval, place, x0, x1 });
     });
 
-    // 隶属改变（系统内改隶、分隶开始/结束）：带上小圆点
+    // 在三司系统内改隶（不含三司、总计司之间的改名）：小圆点
+    const renameTitles = new Set(["三司", "总计司"]);
     org.intervals.forEach((interval, index) => {
       const previous = org.intervals[index - 1];
-      if (!previous || Math.abs(previous.end - interval.start) > EPS) return;
-      const sameRow = true;
-      if (!sameRow) return;
-      const renamed = (org.title === "三司" || org.title === "总计司");
-      if (renamed) return;
-      const onlyRename = previous.parents.length === interval.parents.length
-        && previous.parents.every((id) => ["三司", "总计司"].includes(model.orgById.get(id)?.title))
-        && interval.parents.every((id) => ["三司", "总计司"].includes(model.orgById.get(id)?.title));
+      if (!previous || Math.abs(previous.end - interval.start) > EPS || renameTitles.has(org.title)) return;
+      const onlyRename = [...previous.parents, ...interval.parents].every((id) => renameTitles.has(model.orgById.get(id)?.title))
+        && previous.parents.length === interval.parents.length;
       if (onlyRename) return;
       noteLayer.append("circle").attr("cx", x(interval.start)).attr("cy", place.y + place.h / 2).attr("r", Math.max(2, place.h / 2.6))
         .attr("fill", "#fff").attr("stroke", COLORS.gold).attr("stroke-width", 1.2);
     });
 
     // 编制变化：色带下缘小三角
-    const orgBoundaries = new Set(org.intervals.flatMap((interval) => [interval.start.toFixed(5), interval.end.toFixed(5)]));
+    const boundaries = new Set(org.intervals.flatMap((interval) => [interval.start.toFixed(5), interval.end.toFixed(5)]));
     const changes = new Map();
     for (const item of staffByOrg.get(org.id) || []) {
-      item.intervals.forEach((interval) => {
+      for (const interval of item.intervals) {
         for (const [moment, sign] of [[interval.start, "+"], [interval.end, "-"]]) {
-          if (moment >= END - 0.5 || orgBoundaries.has(moment.toFixed(5))) continue;
+          if (moment >= END - 0.5 || boundaries.has(moment.toFixed(5))) continue;
           const key = moment.toFixed(5);
           if (!changes.has(key)) changes.set(key, { moment, items: [] });
           changes.get(key).items.push({ sign, item, interval });
         }
-      });
+      }
     }
     for (const change of changes.values()) {
       const cx = x(change.moment);
       const baseY = place.y + place.h;
       noteLayer.append("path").attr("d", `M${cx - 3.2},${baseY + 5.5} L${cx + 3.2},${baseY + 5.5} L${cx},${baseY + 0.8} Z`)
-        .attr("fill", COLORS.gold).attr("class", "staff-tick").style("pointer-events", "all").style("cursor", "help")
+        .attr("fill", COLORS.gold).style("pointer-events", "all").style("cursor", "help")
         .datum({ org, change })
         .on("mouseenter", (event, datum) => showTooltip(event, staffChangeHtml(datum.org, datum.change)))
         .on("mousemove", moveTooltip).on("mouseleave", hideTooltip);
     }
   }
 
-  // ── 演变曲线
-  const rendered = (id) => placed.has(id);
+  // ── 分合曲线（前后演变）
   const aliasIds = (title) => (COLLECTIVE_ALIASES[title] || []).map((alias) => model.orgByTitle.get(alias)?.id).filter(Boolean);
   const externalNotes = new Map();
   const atBoundary = (orgId, moment, side) => model.orgById.get(orgId)?.intervals
@@ -570,88 +559,85 @@ function render(raw) {
   };
   const drawnPairs = new Set();
   for (const link of model.links) {
-    const sources = rendered(link.source) ? [link.source] : aliasIds(link.sourceTitle);
-    const targets = rendered(link.target) ? [link.target] : aliasIds(link.targetTitle);
+    const sources = placed.has(link.source) ? [link.source] : aliasIds(link.sourceTitle);
+    const targets = placed.has(link.target) ? [link.target] : aliasIds(link.targetTitle);
     if (!sources.length && !targets.length) continue;
     if (!sources.length) { targets.forEach((id) => addExternal(id, link.moment, "start", link.sourceTitle)); continue; }
     if (!targets.length) { sources.forEach((id) => addExternal(id, link.moment, "end", link.targetTitle)); continue; }
     for (const source of sources) for (const target of targets) {
       const a = placed.get(source);
       const b = placed.get(target);
-      if (a.y === b.y) continue; // 同行前后相接（改名）不画曲线
+      if (a.y === b.y) continue;
       const key = `${source}:${target}:${link.moment.toFixed(4)}`;
       if (drawnPairs.has(key)) continue;
       drawnPairs.add(key);
       const mx = x(link.moment);
       const ya = a.y + a.h / 2;
       const yb = b.y + b.h / 2;
-      const span = Math.min(26, 6 + Math.abs(yb - ya) * 0.35);
-      const width = Math.max(1.4, Math.min(a.h, b.h) * 0.62);
+      // 相邻行之间画成色带汇合；跨过其他块的只用细虚线示意来由。
+      const far = Math.abs(yb - ya) > 60;
+      const span = far ? Math.min(60, 14 + Math.abs(yb - ya) * 0.15) : Math.min(28, 8 + Math.abs(yb - ya) * 0.35);
       linkLayer.append("path")
-        .attr("d", `M${mx - span},${ya} C${mx},${ya} ${mx},${yb} ${mx + span},${yb}`)
-        .attr("fill", "none").attr("stroke", COLORS[b.color] || COLORS.leaf).attr("stroke-width", width)
-        .attr("stroke-opacity", 0.5).attr("stroke-linecap", "round")
+        .attr("d", `M${mx - span},${ya} C${mx - 2},${ya} ${mx + 2},${yb} ${mx + span},${yb}`)
+        .attr("fill", "none").attr("stroke", laneColor(b.lane))
+        .attr("stroke-width", far ? 1.1 : Math.max(1.6, Math.min(a.h, b.h, 10) * 0.7))
+        .attr("stroke-dasharray", far ? "3 3" : null)
+        .attr("stroke-opacity", far ? 0.6 : 0.6).attr("stroke-linecap", "round")
         .append("title").text(`${link.time}：${link.sourceTitle} → ${link.targetTitle}（${link.event}）`);
     }
   }
   for (const note of externalNotes.values()) {
     const place = placed.get(note.orgId);
     const names = [...note.texts].join("、");
-    const text = note.side === "start" ? `由${names}` : `→ ${names}`;
     const px = x(note.moment);
     if (note.side === "start") {
-      noteLayer.append("text").attr("class", "note").attr("x", px - 4).attr("y", place.y + place.h / 2 + 3.5)
+      const text = `由${names}`;
+      noteLayer.append("text").attr("class", "note").attr("x", px - 4).attr("y", place.y + place.h / 2 + 3.2)
         .attr("text-anchor", "end").attr("font-size", 9).text(text.length > 18 ? `${text.slice(0, 17)}…` : text);
     } else {
       noteLayer.append("text").attr("class", "note note-exit").attr("x", px + 5).attr("y", place.y + place.h / 2 + 3.2)
-        .attr("font-size", 9).text(text);
+        .attr("font-size", 9).text(`→ ${names}`);
     }
   }
 
-  // ── 长官、副贰细条
-  const stripLane = lanes.find((lane) => lane.kind === "strips");
-  if (stripLane) {
-    for (const lane of stripLane.strips.lanes) {
-      noteLayer.append("text").attr("class", "note").attr("x", LEFT - 4).attr("y", lane.y + 8.5).attr("text-anchor", "end")
-        .attr("font-size", 10).text(lane.label);
-      for (const segment of lane.segments) {
-        const x0 = x(segment.start);
-        const x1 = Math.max(x0 + 2, x(segment.end));
-        const g = bandLayer.append("g").attr("class", "band").datum({ strip: segment });
-        g.append("rect").attr("x", x0).attr("y", segment.y).attr("width", x1 - x0).attr("height", segment.h)
-          .attr("rx", 2).attr("fill", lane.label === "长官" ? COLORS.strip : "#d49a6a");
-        const label = segment.name.replace(/（.*?）/, "");
-        if (x1 - x0 > textWidth(label, 9) + 8) {
-          noteLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", segment.y + 8).attr("font-size", 9).text(label);
-        }
+  // ── 长官、副贰细条（在三司块内、三司色带之下）
+  for (const lane of stripInfo?.lanes || []) {
+    noteLayer.append("text").attr("class", "note").attr("x", LEFT - 4).attr("y", lane.y + 8.5).attr("text-anchor", "end")
+      .attr("font-size", 10).text(lane.label);
+    for (const segment of lane.segments) {
+      const x0 = x(segment.start);
+      const x1 = Math.max(x0 + 2, x(segment.end));
+      const g = bandLayer.append("g").attr("class", "band").datum({ strip: segment });
+      g.append("rect").attr("x", x0).attr("y", segment.y).attr("width", x1 - x0).attr("height", segment.h)
+        .attr("rx", 2).attr("fill", lane.label === "长官" ? COLORS.strip : "#d49a6a");
+      const label = segment.name.replace(/（.*?）/, "");
+      if (x1 - x0 > textWidth(label, 9) + 8) {
+        noteLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", segment.y + 8).attr("font-size", 9).text(label);
       }
     }
   }
 
-  // ── 主要色带的记事（示例中的“1984.12 设立……”）
+  // ── 三司记事：写在三司色带上方（示例中的“1984.12 设立……”）
   const annotateTypes = new Set(["establish", "abolish", "rename", "merge", "split", "restore", "staffing_change", "reorganize"]);
-  for (const lane of lanes.filter((item) => item.kind === "band" && item.annotate)) {
-    const occupied = [[], []];
-    const events = lane.orgs.flatMap((org) => org.events.map((event) => ({ ...event, org })))
-      .filter((event) => (annotateTypes.has(event.type) || event.effect !== "preserve") && !event.event.startsWith("所属"))
-      .sort((a, b) => a.moment - b.moment);
-    for (const event of events) {
-      const px = x(event.moment);
-      const text = event.event.length > 15 ? `${event.event.slice(0, 14)}…` : event.event;
-      const date = shortDate(event.moment, event.month, event.leap);
-      const width = textWidth(date, 9.5) + textWidth(text, 9.5) + 10;
-      const alignEnd = px + width > x(END) + RIGHT - 16;
-      const left = alignEnd ? px - width - 4 : px;
-      const line = occupied.findIndex((spans) => spans.every(([a, b]) => left + width <= a || left >= b));
-      if (line < 0) continue;
-      occupied[line].push([left - 2, left + width + 6]);
-      const ty = lane.y + lane.h + 12 + line * 12;
-      noteLayer.append("path").attr("d", `M${px - 3},${lane.y + lane.h + 5} L${px + 3},${lane.y + lane.h + 5} L${px},${lane.y + lane.h + 1} Z`)
-        .attr("fill", COLORS.bu);
-      const t = noteLayer.append("text").attr("class", "annotation").attr("x", alignEnd ? left : px + 5).attr("y", ty).attr("font-size", 9.5);
-      t.append("tspan").attr("class", "date").text(`${date} `);
-      t.append("tspan").text(text);
-    }
+  const occupied = [[], []];
+  const trunkEvents = trunk.orgs.flatMap((org) => org.events)
+    .filter((event) => (annotateTypes.has(event.type) || event.effect !== "preserve") && !event.event.startsWith("所属"))
+    .sort((a, b) => a.moment - b.moment);
+  for (const event of trunkEvents) {
+    const px = x(event.moment);
+    const text = event.event.length > 15 ? `${event.event.slice(0, 14)}…` : event.event;
+    const date = shortDate(event.moment, event.month, event.leap);
+    const width = textWidth(date, 9.5) + textWidth(text, 9.5) + 10;
+    const alignEnd = px + width > x(END) + RIGHT - 16;
+    const left = alignEnd ? px - width - 4 : px;
+    const line = occupied.findIndex((spans) => spans.every(([a, b]) => left + width <= a || left >= b));
+    if (line < 0) continue;
+    occupied[line].push([left - 2, left + width + 6]);
+    const ty = trunk.y - 8 - line * 12;
+    noteLayer.append("path").attr("d", `M${px - 3},${trunk.y - 5} L${px + 3},${trunk.y - 5} L${px},${trunk.y - 1} Z`).attr("fill", COLORS.bu);
+    const t = noteLayer.append("text").attr("class", "annotation").attr("x", alignEnd ? left : px + 5).attr("y", ty).attr("font-size", 9.5);
+    t.append("tspan").attr("class", "date").text(`${date} `);
+    t.append("tspan").text(text);
   }
 
   // ── 底部时间轴、节点与史料卡片
@@ -810,8 +796,9 @@ document.getElementById("fit-width").addEventListener("change", (event) => {
 
 function renderLegend() {
   const items = [
-    ["<rect width='26' height='10' rx='2' fill='#8c2a22'/>", "机构存续（色带越粗层级越高）"],
-    ["<path d='M0,9 C13,9 13,1 26,1' stroke='#b5604e' stroke-width='4' stroke-opacity='.55' fill='none'/>", "分合、改置"],
+    ["<rect x='-2' y='-3' width='30' height='16' fill='rgba(140,42,34,.16)' stroke='rgba(140,42,34,.35)'/><rect width='26' height='4' fill='#8c2a22'/><rect y='7' width='18' height='3' fill='#b5604e'/>", "上级（色带）连同底色块包含其下级"],
+    ["<path d='M0,1 C8,1 6,9 14,9 L26,9' stroke='#b5604e' stroke-width='3' stroke-opacity='.6' fill='none'/>", "下级自上级分出"],
+    ["<path d='M0,9 C13,9 13,1 26,1' stroke='#b5604e' stroke-width='4' stroke-opacity='.55' fill='none'/>", "分合、改置（虚线为跨块）"],
     ["<defs><linearGradient id='lg-fade'><stop offset='.3' stop-color='#9f3d31'/><stop offset='1' stop-color='#9f3d31' stop-opacity='.05'/></linearGradient></defs><rect width='26' height='10' fill='url(#lg-fade)'/>", "改隶出三司系统"],
     ["<rect width='26' height='10' fill='#9f3d31'/><line x1='26' x2='26' y1='-2' y2='12' stroke='#9f3d31' stroke-width='1.5'/>", "撤销"],
     ["<rect width='26' height='10' fill='#9f3d31'/><rect width='26' height='10' fill='url(#dual-parent)'/>", "分隶两个上级"],
