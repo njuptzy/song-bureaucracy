@@ -1778,9 +1778,15 @@ function inlineDetailValues(entity) {
   const unmatchedSources = resolvedDictionary.unmatchedSources.map((item) => (
     `构建记录标注来源为“${item.title}”${item.page ? `（第${item.page}页）` : ""}，未匹配到辞典词条`
   ));
+  // 有同名词条时写明条目名，如“《宋代官制辞典》第369页“药蜜库”条（九、太府寺门）”，
+  // 只写页码和门类容易被读成没有这一条。
+  const ownEntry = via ? null : resolvedDictionary.entry;
+  const ownEntryLabel = ownEntry && page && !page.startsWith("《")
+    ? `${entrySourceLabel(ownEntry)}${dictionary.catalog ? `（${dictionary.catalog}）` : ""}`
+    : "";
   const source = [
-    page ? (page.startsWith("《") ? page : `《宋代官制辞典》第${page}页`) : "",
-    dictionary.catalog || "",
+    ownEntryLabel || (page ? (page.startsWith("《") ? page : `《宋代官制辞典》第${page}页`) : ""),
+    ownEntryLabel ? "" : dictionary.catalog || "",
     ...viaSources,
     ...buildBasis,
     ...(viaSources.length ? [] : unmatchedSources),
