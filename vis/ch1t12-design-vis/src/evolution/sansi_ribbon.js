@@ -30,8 +30,10 @@ const ROW = 10;         // 带内一行
 const STRAND = 11;      // 辫带一股的厚度
 const STRAND_GAP = 6;   // 辫带分开时股间的空
 const STRIPE = 8.6;     // 带内细带厚（一条细带即一个下级机构）
-const BAND_GAP = 12;
-const BODY = "#e9d3c6";  // 三司色带的“身”：所属各带都嵌在其中（色带色与纸色之间的浅色）
+// 三司是一整块：所属各带直接叠在三司色里，带与带之间只留一道细缝；各带的注记写在带内底部
+const SEAM = 2;
+const NOTE_H = 12 * 2 + 3;  // 两行注记（NOTE_LINE）
+const NOTE_INK = { self: "#f7e9df", selfDate: "#f2c39c", staff: "#f0d6a8", staffDate: "#e9b35f" };
 // 字号分层：一级（三司）> 二级（直属机构、三部）> 三级（带内下级）
 const STAFF_ROW = 9;     // 各机构带内编制细带的一行
 const STAFF_STRIPE = 7.6;
@@ -145,7 +147,8 @@ function layout(model, x) {
     band.unit = spec.unit || 1;
     band.h = spec.braid ? spec.braid * band.strand + (spec.braid / band.unit - 1) * STRAND_GAP
       : band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
-    band.noteTop = y + band.h + 4;
+    band.noteTop = y + band.h + 1;
+    band.fullH = band.h + NOTE_H + 1;
     band.stripLanes = spec.trunk ? stripLanes : null;
     for (const item of band.items) {
       item.band = band;
@@ -161,7 +164,7 @@ function layout(model, x) {
     const memberOrgs = band.items.map((item) => item.org);
     band.spans = unionIntervals((lanes.length ? lanes : memberOrgs).flatMap((org) => org.intervals));
     bands.push(band);
-    y = band.noteTop + NOTE_LINE * 2 + BAND_GAP;
+    y = band.y + band.fullH + SEAM;
   }
   const laneBand = new Map(bands.flatMap((band) => band.lanes.map((org) => [org.id, band])));
   return { bands, itemByOrg, laneBand, bottom: y };
@@ -316,7 +319,7 @@ function render(raw) {
   const right = 150;
   const { x, invert } = buildTimeScale(model, width, right);
   const { bands, itemByOrg, laneBand, bottom } = layout(model, x);
-  const axisY = bottom + 118;
+  const axisY = bottom + 150;
   const height = axisY + 96;
   svg.attr("width", width).attr("height", height).attr("viewBox", `0 0 ${width} ${height}`);
   svg.selectAll("*").remove();
@@ -327,8 +330,8 @@ function render(raw) {
   phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
   // 辫带新股起头：自纸色渐入色带色（盖在股的起头一段上）
   const braidFade = defs.append("linearGradient").attr("id", "braid-fade-in").attr("x1", 0).attr("x2", 1);
-  braidFade.append("stop").attr("offset", 0).attr("stop-color", BODY).attr("stop-opacity", 1);
-  braidFade.append("stop").attr("offset", 1).attr("stop-color", BODY).attr("stop-opacity", 0);
+  braidFade.append("stop").attr("offset", 0).attr("stop-color", COLOR.trunk).attr("stop-opacity", 1);
+  braidFade.append("stop").attr("offset", 1).attr("stop-color", COLOR.trunk).attr("stop-opacity", 0);
   for (const [id, from, to] of [["strip-fade-in", 0, 1], ["strip-fade-out", 1, 0]]) {
     const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
     gradient.append("stop").attr("offset", 0).attr("stop-color", "#ffe2d6").attr("stop-opacity", 0.2 * from);
@@ -379,15 +382,13 @@ function render(raw) {
   const trunk = bands[0];
   const titleSpans = new Map();
 
-  // ── 三司之“身”：自三司带下缘延伸到最后一条所属色带，各带都嵌在里面
+  // ── 三司整块：三司色铺满自三司带到最后一条所属色带，各带直接叠在上面（某机构尚未设立或已撤的时段露出三司色）
   {
     const last = bands.at(-1);
-    // 留出最后一条色带下方改隶去向那一两行
-    const bodyBottom = last.noteTop + NOTE_LINE * 2 + 38;
     const x0 = x(START);
     const x1 = x(1082.3846);
-    branchLayer.append("rect").attr("x", x0).attr("y", trunk.y).attr("width", x1 - x0).attr("height", bodyBottom - trunk.y)
-      .attr("rx", 4).attr("fill", BODY);
+    branchLayer.append("rect").attr("x", x0).attr("y", trunk.y).attr("width", x1 - x0).attr("height", last.y + last.fullH - trunk.y)
+      .attr("rx", 4).attr("fill", COLOR.trunk);
   }
 
   // ── 后设的色带在设立年份渐显出现
@@ -400,7 +401,7 @@ function render(raw) {
       const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
       gradient.append("stop").attr("offset", 0).attr("stop-color", color).attr("stop-opacity", 0);
       gradient.append("stop").attr("offset", 1).attr("stop-color", color).attr("stop-opacity", 0.9);
-      branchLayer.append("rect").attr("x", px - 36).attr("y", band.y).attr("width", 36).attr("height", band.h).attr("fill", `url(#${id})`);
+      branchLayer.append("rect").attr("x", px - 36).attr("y", band.y).attr("width", 36).attr("height", band.fullH).attr("fill", `url(#${id})`);
     }
   }
 
@@ -426,7 +427,7 @@ function render(raw) {
             gradient.append("stop").attr("offset", 1).attr("stop-color", fill).attr("stop-opacity", 0.05);
             paint = `url(#${id})`;
           }
-          g.append("rect").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.h)
+          g.append("rect").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.fullH)
             .attr("rx", 3).attr("fill", paint);
           if (interval.parents.length > 1) {
             g.append("rect").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.titleH)
@@ -442,7 +443,7 @@ function render(raw) {
       for (const span of band.spans) {
         const x0 = x(span.start);
         const x1 = Math.max(x0 + 2, x(span.end));
-        bandLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.h)
+        bandLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.fullH)
           .attr("rx", 3).attr("fill", COLOR.group).datum({ band });
         drawBandTitle(band, `〔${band.label}〕`, x0, x1);
       }
@@ -562,7 +563,7 @@ function render(raw) {
     if (x1 - x0 < width + 10) {
       // 色带太短放不下名称的（如提举三司帐司、勾院磨勘司，1072—1080），写在色带左侧
       textLayer.append("text").attr("class", "note").attr("x", x0 - 8).attr("y", y).attr("text-anchor", "end")
-        .attr("font-size", Math.min(size, 12)).attr("fill", COLOR.institution).attr("font-weight", "bold")
+        .attr("font-size", Math.min(size, 12)).style("fill", NOTE_INK.self).attr("font-weight", "bold")
         .style("font-family", fontFamily).text(title);
       spans.push([x0 - 8 - textWidth(title, Math.min(size, 12)), x0 - 8]);
       return;
@@ -601,7 +602,7 @@ function render(raw) {
       const bandStart = x(band.spans[0]?.start ?? START);
       const labelX = bandStart > LEFT + 40 ? bandStart - 40 : LEFT - 22;
       textLayer.append("text").attr("class", "note").attr("x", labelX).attr("y", laneTop + 6.5).attr("text-anchor", "end")
-        .attr("font-size", 8).text(lane.label);
+        .attr("font-size", 8).style("fill", labelX > LEFT ? NOTE_INK.self : null).text(lane.label);
       for (const segment of lane.segments) {
         const x0 = x(segment.start);
         const x1 = Math.max(x0 + 2, x(Math.min(segment.end, 1082.3846)));
@@ -880,13 +881,14 @@ function render(raw) {
       const px = x(note.moment);
       const text = note.text.length > 16 ? `${note.text.slice(0, 15)}…` : note.text;
       const width = textWidth(note.date, 9) + textWidth(text, 9) + 14;
-      const alignEnd = px + width > x(END) + right - 10;
+      // 注记写在三司色块之内：靠右端放不下的改为向左写
+      const alignEnd = px + width > x(1082.3846) - 4;
       const left = alignEnd ? px - width : px;
       const line = occupied.findIndex((spans) => spans.every(([a, b]) => left + width <= a || left >= b));
       if (line < 0) continue;
       occupied[line].push([left - 2, left + width + 4]);
       const ty = band.noteTop + 9 + line * NOTE_LINE;
-      const color = note.kind === "staff" ? COLOR.staff : COLOR.institution;
+      const color = note.kind === "staff" ? NOTE_INK.staffDate : NOTE_INK.selfDate;
       if (note.kind === "staff") {
         textLayer.append("path").attr("d", `M${px},${band.noteTop - 3} l3,3 l-3,3 l-3,-3 Z`).attr("fill", color);
       } else {
@@ -894,7 +896,7 @@ function render(raw) {
       }
       const t = textLayer.append("text").attr("class", "annotation").attr("x", alignEnd ? left : px + 5).attr("y", ty).attr("font-size", 9);
       t.append("tspan").attr("fill", color).text(`${note.date} `);
-      t.append("tspan").attr("fill", note.kind === "staff" ? "#8a6a3c" : "#3a2a22").text(text);
+      t.append("tspan").attr("fill", note.kind === "staff" ? NOTE_INK.staff : NOTE_INK.self).text(text);
     }
   }
 
@@ -943,7 +945,7 @@ function render(raw) {
     while (taken.some((span) => span.row === row && destX < span.b + 8 && spanEnd > span.a - 8)) row += 1;
     taken.push({ row, a: destX, b: spanEnd });
     exitRows.set(band.key, taken);
-    const destY = band.y + band.h + 40 + row * 13;
+    const destY = band.y + band.fullH + 14 + row * 13;
     for (const entry of entries) {
       const from = placeOf(entry.org.id);
       linkLayer.append("path").attr("d", `M${mx - 10},${from.y} C${mx + 12},${from.y} ${destX - 20},${destY} ${destX},${destY}`)
