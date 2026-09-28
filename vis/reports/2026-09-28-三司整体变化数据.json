@@ -1,0 +1,6317 @@
+{
+ "orgs": [
+  {
+   "id": 406,
+   "title": "三司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 407,
+   "title": "盐铁",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 408,
+   "title": "度支",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 409,
+   "title": "户部",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 418,
+   "title": "三司开拆司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1075,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "熙宁八年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1075.9375,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 423,
+   "title": "三司衙司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 430,
+   "title": "三司使厅",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 514,
+   "title": "发运案",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 515,
+   "title": "百官案",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 518,
+   "title": "骑案",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 537,
+   "title": "斛斗案",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 541,
+   "title": "衣料案",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 543,
+   "title": "三司盐铁勾院",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 972.9230769230769,
+     "startLabel": "宋初",
+     "endLabel": "开宝五年十二月",
+     "parents": [
+      {
+       "id": 407,
+       "title": "盐铁"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 986.6153846153846,
+     "end": 992.5396634615385,
+     "startLabel": "雍熙三年八月",
+     "endLabel": "淳化三年七月一日",
+     "parents": [
+      {
+       "id": 407,
+       "title": "盐铁"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "parents": [
+      {
+       "id": 407,
+       "title": "盐铁"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "parents": [
+      {
+       "id": 407,
+       "title": "盐铁"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "parents": [
+      {
+       "id": 407,
+       "title": "盐铁"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 545,
+   "title": "三司度支勾院",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 980.7692307692307,
+     "startLabel": "宋初",
+     "endLabel": "太平兴国五年十月",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 986.6153846153846,
+     "end": 992.5396634615385,
+     "startLabel": "雍熙三年八月",
+     "endLabel": "淳化三年七月一日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 547,
+   "title": "三司户部勾院",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 972.9230769230769,
+     "startLabel": "宋初",
+     "endLabel": "开宝五年十二月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 986.6153846153846,
+     "end": 992.5396634615385,
+     "startLabel": "雍熙三年八月",
+     "endLabel": "淳化三年七月一日",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 565,
+   "title": "发放司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1075,
+     "startLabel": "宋初",
+     "endLabel": "熙宁八年",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1075.9375,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 566,
+   "title": "勾凿司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1075,
+     "startLabel": "宋初",
+     "endLabel": "熙宁八年",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1075.9375,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 567,
+   "title": "催驱司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1072.859375,
+     "startLabel": "宋初",
+     "endLabel": "熙宁五年十一月十一日",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1072.859375,
+     "end": 1075,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "熙宁八年",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      },
+      {
+       "id": 615,
+       "title": "提举三司帐司、勾院磨勘司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1075,
+     "end": 1075.9375,
+     "startLabel": "熙宁八年",
+     "endLabel": "熙宁八年十二月十二日",
+     "parents": [
+      {
+       "id": 615,
+       "title": "提举三司帐司、勾院磨勘司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1075.9375,
+     "end": 1080,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰三年",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      },
+      {
+       "id": 615,
+       "title": "提举三司帐司、勾院磨勘司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1080,
+     "end": 1082.3846153846155,
+     "startLabel": "元丰三年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 568,
+   "title": "受事司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1075,
+     "startLabel": "宋初",
+     "endLabel": "熙宁八年",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1075.9375,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 583,
+   "title": "盐铁凭由司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 991,
+     "startLabel": "宋初",
+     "endLabel": "淳化二年",
+     "parents": [
+      {
+       "id": 407,
+       "title": "盐铁"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 584,
+   "title": "度支凭由司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 991,
+     "startLabel": "宋初",
+     "endLabel": "淳化二年",
+     "parents": [
+      {
+       "id": 408,
+       "title": "度支"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 585,
+   "title": "户部凭由司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 991,
+     "startLabel": "宋初",
+     "endLabel": "淳化二年",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 605,
+   "title": "粮料院",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 980.1105769230769,
+     "startLabel": "宋初",
+     "endLabel": "太平兴国五年正月二十八日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3190,
+   "title": "祗候库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 608,
+        "title": "太府寺"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3201,
+   "title": "左藏库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 608,
+        "title": "太府寺"
+       },
+       {
+        "id": 1368,
+        "title": "尚书省户部"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3260,
+   "title": "布库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 608,
+        "title": "太府寺"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3264,
+   "title": "药蜜库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 515,
+       "title": "百官案"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1070.2475961538462,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "熙宁三年三月十四日",
+     "parents": [
+      {
+       "id": 515,
+       "title": "百官案"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3273,
+   "title": "在京斗秤务",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      },
+      {
+       "id": 608,
+       "title": "太府寺"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      },
+      {
+       "id": 608,
+       "title": "太府寺"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1014,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "大中祥符七年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      },
+      {
+       "id": 608,
+       "title": "太府寺"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1014,
+     "end": 1070.936298076923,
+     "startLabel": "大中祥符七年",
+     "endLabel": "熙宁三年十二月十一日",
+     "parents": [
+      {
+       "id": 539,
+       "title": "两税案"
+      },
+      {
+       "id": 608,
+       "title": "太府寺"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3274,
+        "title": "文思院"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3334,
+   "title": "东、西八作司",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1005.7872596153846,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 227,
+        "title": "都大提举在京诸司库务司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3687,
+   "title": "西染院",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1005.7872596153846,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1005.7872596153846,
+     "end": 1079.1790865384614,
+     "startLabel": "景德二年十月十五日",
+     "endLabel": "元丰二年二月二十一日",
+     "parents": [
+      {
+       "id": 227,
+       "title": "都大提举在京诸司库务司"
+      },
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1079.1790865384614,
+     "end": 1082,
+     "startLabel": "元丰二年二月二十一日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 1998,
+        "title": "少府监"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3701,
+   "title": "作坊物料库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1005.7872596153846,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 227,
+        "title": "都大提举在京诸司库务司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3838,
+   "title": "京西河洛抽税竹木务",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1005.7872596153846,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1005.7872596153846,
+     "end": 1079.1790865384614,
+     "startLabel": "景德二年十月十五日",
+     "endLabel": "元丰二年二月二十一日",
+     "parents": [
+      {
+       "id": 227,
+       "title": "都大提举在京诸司库务司"
+      },
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1079.1790865384614,
+     "end": 1082,
+     "startLabel": "元丰二年二月二十一日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 1999,
+        "title": "将作监"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3114,
+   "title": "东水碾磨务",
+   "intervals": [
+    {
+     "start": 970,
+     "end": 993.7884615384615,
+     "startLabel": "开宝三年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3115,
+   "title": "西水碾磨务",
+   "intervals": [
+    {
+     "start": 970,
+     "end": 993.7884615384615,
+     "startLabel": "开宝三年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 550,
+   "title": "盐铁、户部勾院",
+   "intervals": [
+    {
+     "start": 972.9230769230769,
+     "end": 980.7692307692307,
+     "startLabel": "开宝五年十二月",
+     "endLabel": "太平兴国五年十月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 600,
+   "title": "三司推勘院",
+   "intervals": [
+    {
+     "start": 975.8581730769231,
+     "end": 993.7884615384615,
+     "startLabel": "开宝八年十一月十日",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3810,
+   "title": "弓弩院",
+   "intervals": [
+    {
+     "start": 976,
+     "end": 993.7884615384615,
+     "startLabel": "开宝九年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1077,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "熙宁以后（具体年月未载）",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3561,
+   "title": "东八作司",
+   "intervals": [
+    {
+     "start": 977,
+     "end": 1005.7872596153846,
+     "startLabel": "太平兴国二年",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 3334,
+       "title": "东、西八作司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3334,
+        "title": "东、西八作司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3562,
+   "title": "西八作司",
+   "intervals": [
+    {
+     "start": 977,
+     "end": 1005.7872596153846,
+     "startLabel": "太平兴国二年",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 3334,
+       "title": "东、西八作司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3334,
+        "title": "东、西八作司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 424,
+   "title": "行在三司",
+   "intervals": [
+    {
+     "start": 979,
+     "end": 980,
+     "startLabel": "太平兴国四年",
+     "endLabel": "980年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 603,
+   "title": "马军粮料院",
+   "intervals": [
+    {
+     "start": 980.1105769230769,
+     "end": 983,
+     "startLabel": "太平兴国五年正月二十八日",
+     "endLabel": "太平兴国八年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 604,
+   "title": "步军粮料院",
+   "intervals": [
+    {
+     "start": 980.1105769230769,
+     "end": 983,
+     "startLabel": "太平兴国五年正月二十八日",
+     "endLabel": "太平兴国八年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 411,
+   "title": "三司勾院",
+   "intervals": [
+    {
+     "start": 980.7692307692307,
+     "end": 986.6153846153846,
+     "startLabel": "太平兴国五年十月",
+     "endLabel": "雍熙三年八月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1003.5576923076923,
+     "end": 1074,
+     "startLabel": "咸平六年七月十六日",
+     "endLabel": "熙宁七年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3782,
+   "title": "事材场",
+   "intervals": [
+    {
+     "start": 982,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国七年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1005.7872596153846,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1005.7872596153846,
+     "end": 1079.1790865384614,
+     "startLabel": "景德二年十月十五日",
+     "endLabel": "元丰二年二月二十一日",
+     "parents": [
+      {
+       "id": 227,
+       "title": "都大提举在京诸司库务司"
+      },
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 1079.1790865384614,
+     "end": 1082,
+     "startLabel": "元丰二年二月二十一日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 1999,
+        "title": "将作监"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3844,
+   "title": "东西退材场",
+   "intervals": [
+    {
+     "start": 982,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国七年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1005.7872596153846,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "景德二年十月十五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 227,
+        "title": "都大提举在京诸司库务司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 575,
+   "title": "征欠司",
+   "intervals": [
+    {
+     "start": 985,
+     "end": 993.7884615384615,
+     "startLabel": "雍熙二年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 996.5769230769231,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "至道二年闰七月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3010,
+   "title": "课利司",
+   "intervals": [
+    {
+     "start": 987,
+     "end": 993.7884615384615,
+     "startLabel": "雍熙四年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 412,
+   "title": "三司都磨勘司",
+   "intervals": [
+    {
+     "start": 989.9278846153846,
+     "end": 993.7884615384615,
+     "startLabel": "端拱二年十二月四日",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3116,
+   "title": "大通门水磨务",
+   "intervals": [
+    {
+     "start": 990,
+     "end": 993.7884615384615,
+     "startLabel": "淳化元年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 416,
+   "title": "三司都凭由司",
+   "intervals": [
+    {
+     "start": 991,
+     "end": 993.7884615384615,
+     "startLabel": "淳化二年",
+     "endLabel": "淳化四年十月十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": null
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 996.5769230769231,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "至道二年闰七月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 551,
+   "title": "三司都勾院",
+   "intervals": [
+    {
+     "start": 992.5396634615385,
+     "end": 993.3846153846154,
+     "startLabel": "淳化三年七月一日",
+     "endLabel": "淳化四年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 996.8016826923077,
+     "end": 997.8521634615385,
+     "startLabel": "至道二年十月二十七日",
+     "endLabel": "至道三年十一月五日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1074,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁七年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 573,
+   "title": "主辖支收司",
+   "intervals": [
+    {
+     "start": 992.8461538461538,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化三年十一月",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 412,
+       "title": "三司都磨勘司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 569,
+   "title": "帐籍司",
+   "intervals": [
+    {
+     "start": 993,
+     "end": 1075,
+     "startLabel": "淳化四年",
+     "endLabel": "熙宁八年",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    },
+    {
+     "start": 1075.9375,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 418,
+       "title": "三司开拆司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3203,
+   "title": "左藏钱库",
+   "intervals": [
+    {
+     "start": 993,
+     "end": 1082,
+     "startLabel": "淳化四年",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3201,
+       "title": "左藏库"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3201,
+        "title": "左藏库"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3204,
+   "title": "左藏金银库",
+   "intervals": [
+    {
+     "start": 993,
+     "end": 1082,
+     "startLabel": "淳化四年",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3201,
+       "title": "左藏库"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3201,
+        "title": "左藏库"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3205,
+   "title": "左藏丝绵库",
+   "intervals": [
+    {
+     "start": 993,
+     "end": 1082,
+     "startLabel": "淳化四年",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3201,
+       "title": "左藏库"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3201,
+        "title": "左藏库"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3206,
+   "title": "左藏生色匹帛、杂色匹帛库",
+   "intervals": [
+    {
+     "start": 993,
+     "end": 1082,
+     "startLabel": "淳化四年",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3201,
+       "title": "左藏库"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3201,
+        "title": "左藏库"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 410,
+   "title": "总计司",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 427,
+   "title": "左计司",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 428,
+   "title": "右计司",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 410,
+       "title": "总计司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 552,
+   "title": "左计勾院",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 427,
+       "title": "左计司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 553,
+   "title": "右计勾院",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "parents": [
+      {
+       "id": 428,
+       "title": "右计司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 582,
+   "title": "三司都理欠、凭由司",
+   "intervals": [
+    {
+     "start": 996.5769230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "至道二年闰七月",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 579,
+   "title": "勾簿司",
+   "intervals": [
+    {
+     "start": 998,
+     "end": 1007,
+     "startLabel": "咸平元年",
+     "endLabel": "景德四年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 539,
+   "title": "两税案",
+   "intervals": [
+    {
+     "start": 1001,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平四年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 574,
+   "title": "拘收司",
+   "intervals": [
+    {
+     "start": 1001.6153846153846,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平四年八月",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 412,
+       "title": "三司都磨勘司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 621,
+   "title": "金耀门书库",
+   "intervals": [
+    {
+     "start": 1006,
+     "end": 1082.3846153846155,
+     "startLabel": "景德三年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 523,
+   "title": "修造案",
+   "intervals": [
+    {
+     "start": 1014,
+     "end": 1082.3846153846155,
+     "startLabel": "大中祥符七年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 525,
+   "title": "曲案",
+   "intervals": [
+    {
+     "start": 1014,
+     "end": 1082.3846153846155,
+     "startLabel": "大中祥符七年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 526,
+   "title": "衣粮案",
+   "intervals": [
+    {
+     "start": 1014,
+     "end": 1082.3846153846155,
+     "startLabel": "大中祥符七年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 529,
+   "title": "上供案",
+   "intervals": [
+    {
+     "start": 1014,
+     "end": 1082.3846153846155,
+     "startLabel": "大中祥符七年",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 409,
+       "title": "户部"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3207,
+   "title": "左藏南库",
+   "intervals": [
+    {
+     "start": 1015.953125,
+     "end": 1082,
+     "startLabel": "大中祥符八年十二月二十五日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3201,
+       "title": "左藏库"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3201,
+        "title": "左藏库"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 588,
+   "title": "三司承受御宝凭由司",
+   "intervals": [
+    {
+     "start": 1019.0769230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "天禧三年正月",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 576,
+   "title": "蠲纳司",
+   "intervals": [
+    {
+     "start": 1022,
+     "end": 1025.4927884615386,
+     "startLabel": "真宗朝",
+     "endLabel": "天圣三年六月二十六日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 415,
+   "title": "三司都理欠司",
+   "intervals": [
+    {
+     "start": 1025.4927884615386,
+     "end": 1082.3846153846155,
+     "startLabel": "天圣三年六月二十六日",
+     "endLabel": "元丰五年五月",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 417,
+   "title": "三司河渠司",
+   "intervals": [
+    {
+     "start": 1051.4122596153845,
+     "end": 1058.8725961538462,
+     "startLabel": "皇祐三年五月二十三日",
+     "endLabel": "嘉祐三年十一月二十二日",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 615,
+   "title": "提举三司帐司、勾院磨勘司",
+   "intervals": [
+    {
+     "start": 1072.859375,
+     "end": 1080,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "元丰三年",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 616,
+   "title": "印司",
+   "intervals": [
+    {
+     "start": 1072.859375,
+     "end": 1080,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "元丰三年",
+     "parents": [
+      {
+       "id": 615,
+       "title": "提举三司帐司、勾院磨勘司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 617,
+   "title": "知杂司",
+   "intervals": [
+    {
+     "start": 1072.859375,
+     "end": 1080,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "元丰三年",
+     "parents": [
+      {
+       "id": 615,
+       "title": "提举三司帐司、勾院磨勘司"
+      }
+     ],
+     "exit": {
+      "kind": "撤",
+      "to": []
+     }
+    }
+   ]
+  },
+  {
+   "id": 3280,
+   "title": "都提举市易司",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 406,
+       "title": "三司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 608,
+        "title": "太府寺"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3292,
+   "title": "诸路州军市易务",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3280,
+       "title": "都提举市易司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3280,
+        "title": "都提举市易司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3296,
+   "title": "在京市易东务上界",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3280,
+       "title": "都提举市易司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 3280,
+        "title": "都提举市易司"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3314,
+   "title": "抵当所",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "parents": [
+      {
+       "id": 3280,
+       "title": "都提举市易司"
+      }
+     ],
+     "exit": {
+      "kind": "移出",
+      "to": [
+       {
+        "id": 608,
+        "title": "太府寺"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "staff": [
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 429,
+   "officialTitle": "三司使",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 983.2391826923077,
+     "startLabel": "宋初",
+     "endLabel": "太平兴国八年三月七日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 993.4098557692307,
+     "end": 993.7884615384615,
+     "startLabel": "淳化四年五月二十一日",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 436,
+   "officialTitle": "判三司事",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 982.1538461538462,
+     "startLabel": "宋初",
+     "endLabel": "太平兴国七年二月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 438,
+   "officialTitle": "提点三司公事",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 439,
+   "officialTitle": "都提举三司公事",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 623,
+   "officialTitle": "三司军将",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "衙职"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "衙职"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 625,
+   "officialTitle": "三司孔目官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "吏"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 626,
+   "officialTitle": "三司都勾押官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 3,
+     "staffType": "吏"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 3,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 627,
+   "officialTitle": "三司勾覆官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 3,
+     "staffType": "吏"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 3,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 6965,
+   "officialTitle": "大将",
+   "intervals": [
+    {
+     "start": 973,
+     "end": 993.7884615384615,
+     "startLabel": "宋初至太祖开宝六年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": ""
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": ""
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 445,
+   "officialTitle": "三司副使",
+   "intervals": [
+    {
+     "start": 976.953125,
+     "end": 982.1622596153846,
+     "startLabel": "太平兴国元年十二月二十五日",
+     "endLabel": "太平兴国七年二月七日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 437,
+   "officialTitle": "同判三司事",
+   "intervals": [
+    {
+     "start": 982.1622596153846,
+     "end": 983.2391826923077,
+     "startLabel": "太平兴国七年二月七日",
+     "endLabel": "太平兴国八年三月七日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 442,
+   "officialTitle": "权三司使公事",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 444,
+   "officialTitle": "权发遣三司使公事",
+   "intervals": [
+    {
+     "start": 1026.9290865384614,
+     "end": 1027,
+     "startLabel": "天圣四年十二月五日",
+     "endLabel": "天圣五年",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 601,
+   "officialTitle": "三司勾当公事",
+   "intervals": [
+    {
+     "start": 1041.0853365384614,
+     "end": 1056,
+     "startLabel": "庆历元年正月七日",
+     "endLabel": "至和间",
+     "quota": 2,
+     "staffType": "官"
+    },
+    {
+     "start": 1069.6923076923076,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁二年九月",
+     "endLabel": "元丰五年五月",
+     "quota": 2,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 443,
+   "officialTitle": "权三司使",
+   "intervals": [
+    {
+     "start": 1043,
+     "end": 1082.3846153846155,
+     "startLabel": "庆历三年",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 592,
+   "officialTitle": "管勾三司推勘官",
+   "intervals": [
+    {
+     "start": 1069.6923076923076,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁二年九月",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 406,
+   "orgTitle": "三司",
+   "official": 624,
+   "officialTitle": "三司大将",
+   "intervals": [
+    {
+     "start": 1074.2415865384614,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁七年三月九日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "衙职"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 464,
+   "officialTitle": "三司盐铁判官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1014,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "大中祥符七年",
+     "quota": 2,
+     "staffType": "官"
+    },
+    {
+     "start": 1014,
+     "end": 1082.3846153846155,
+     "startLabel": "大中祥符七年",
+     "endLabel": "元丰五年五月",
+     "quota": 3,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 492,
+   "officialTitle": "三司盐铁推官",
+   "intervals": [
+    {
+     "start": 966,
+     "end": 993.7884615384615,
+     "startLabel": "乾德四年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 496,
+   "officialTitle": "盐铁胄案推官",
+   "intervals": [
+    {
+     "start": 978,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 498,
+   "officialTitle": "三司盐铁巡官",
+   "intervals": [
+    {
+     "start": 978.9567307692307,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年十二月二十八日",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 501,
+   "officialTitle": "盐铁末盐案巡官",
+   "intervals": [
+    {
+     "start": 978.9567307692307,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年十二月二十八日",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 449,
+   "officialTitle": "盐铁使",
+   "intervals": [
+    {
+     "start": 983.2391826923077,
+     "end": 993.4098557692307,
+     "startLabel": "太平兴国八年三月七日",
+     "endLabel": "淳化四年五月二十一日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1003.4963942307693,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "咸平六年六月二十九日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 453,
+   "officialTitle": "三司盐铁副使",
+   "intervals": [
+    {
+     "start": 983.2391826923077,
+     "end": 988,
+     "startLabel": "太平兴国八年三月七日",
+     "endLabel": "端拱元年",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 992,
+     "end": 993.7884615384615,
+     "startLabel": "淳化三年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 997.3076923076923,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "至道三年四月",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 1003,
+     "end": 1003.4615384615385,
+     "startLabel": "咸平年间",
+     "endLabel": "咸平六年六月",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 1003.4615384615385,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平六年六月",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 456,
+   "officialTitle": "权三司盐铁副使",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 460,
+   "officialTitle": "权发遣三司盐铁副使公事",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 487,
+   "officialTitle": "权三司盐铁判官",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 407,
+   "orgTitle": "盐铁",
+   "official": 484,
+   "officialTitle": "权发遣三司盐铁判官公事",
+   "intervals": [
+    {
+     "start": 1043.3990384615386,
+     "end": 1082.3846153846155,
+     "startLabel": "庆历三年五月十二日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 465,
+   "officialTitle": "三司度支判官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 493,
+   "officialTitle": "三司度支推官",
+   "intervals": [
+    {
+     "start": 966,
+     "end": 993.7884615384615,
+     "startLabel": "乾德四年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 499,
+   "officialTitle": "三司度支巡官",
+   "intervals": [
+    {
+     "start": 978.9567307692307,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年十二月二十八日",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 450,
+   "officialTitle": "度支使",
+   "intervals": [
+    {
+     "start": 983.2391826923077,
+     "end": 993.4098557692307,
+     "startLabel": "太平兴国八年三月七日",
+     "endLabel": "淳化四年五月二十一日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1003.4963942307693,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "咸平六年六月二十九日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 454,
+   "officialTitle": "三司度支副使",
+   "intervals": [
+    {
+     "start": 983.2391826923077,
+     "end": 988,
+     "startLabel": "太平兴国八年三月七日",
+     "endLabel": "端拱元年",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 995,
+     "end": 997.3076923076923,
+     "startLabel": "至道元年",
+     "endLabel": "至道三年四月",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 1003,
+     "end": 1082,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰新制",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 457,
+   "officialTitle": "权三司度支副使",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 461,
+   "officialTitle": "权发遣三司度支副使公事",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 488,
+   "officialTitle": "权三司度支判官",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 408,
+   "orgTitle": "度支",
+   "official": 485,
+   "officialTitle": "权发遣三司度支判官公事",
+   "intervals": [
+    {
+     "start": 1043.3990384615386,
+     "end": 1082,
+     "startLabel": "庆历三年五月十二日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 466,
+   "officialTitle": "三司户部判官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1003,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "咸平年间",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 494,
+   "officialTitle": "三司户部推官",
+   "intervals": [
+    {
+     "start": 966,
+     "end": 993.7884615384615,
+     "startLabel": "乾德四年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 495,
+   "officialTitle": "户部税案推官",
+   "intervals": [
+    {
+     "start": 978,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 500,
+   "officialTitle": "三司户部巡官",
+   "intervals": [
+    {
+     "start": 978.9567307692307,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年十二月二十八日",
+     "endLabel": "淳化四年十月十六日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 502,
+   "officialTitle": "户部曲案巡官",
+   "intervals": [
+    {
+     "start": 978.9567307692307,
+     "end": 993.7884615384615,
+     "startLabel": "太平兴国三年十二月二十八日",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 451,
+   "officialTitle": "户部使",
+   "intervals": [
+    {
+     "start": 983.2391826923077,
+     "end": 993.4098557692307,
+     "startLabel": "太平兴国八年三月七日",
+     "endLabel": "淳化四年五月二十一日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1003.4963942307693,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "咸平六年六月二十九日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 455,
+   "officialTitle": "三司户部副使",
+   "intervals": [
+    {
+     "start": 983.2391826923077,
+     "end": 988,
+     "startLabel": "太平兴国八年三月七日",
+     "endLabel": "端拱元年",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 995,
+     "end": 997.3076923076923,
+     "startLabel": "至道元年",
+     "endLabel": "至道三年四月",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 458,
+   "officialTitle": "权三司户部副使",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 462,
+   "officialTitle": "权发遣三司户部副使公事",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 490,
+   "officialTitle": "权三司户部判官",
+   "intervals": [
+    {
+     "start": 1003,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平年间",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 409,
+   "orgTitle": "户部",
+   "official": 486,
+   "officialTitle": "权发遣三司户部公事",
+   "intervals": [
+    {
+     "start": 1043.3990384615386,
+     "end": 1082.3846153846155,
+     "startLabel": "庆历三年五月十二日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 410,
+   "orgTitle": "总计司",
+   "official": 432,
+   "officialTitle": "三司总计度使",
+   "intervals": [
+    {
+     "start": 993.8377403846154,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年闰十月二十五日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 410,
+   "orgTitle": "总计司",
+   "official": 468,
+   "officialTitle": "总计度司判官",
+   "intervals": [
+    {
+     "start": 994,
+     "end": 994.9519230769231,
+     "startLabel": "淳化五年",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 411,
+   "orgTitle": "三司勾院",
+   "official": 556,
+   "officialTitle": "勾覆官",
+   "intervals": [
+    {
+     "start": 980.7692307692307,
+     "end": 986.6153846153846,
+     "startLabel": "太平兴国五年十月",
+     "endLabel": "雍熙三年八月",
+     "quota": 3,
+     "staffType": "吏"
+    },
+    {
+     "start": 1003.5576923076923,
+     "end": 1074,
+     "startLabel": "咸平六年七月十六日",
+     "endLabel": "熙宁七年",
+     "quota": 3,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 411,
+   "orgTitle": "三司勾院",
+   "official": 557,
+   "officialTitle": "判三司勾院公事",
+   "intervals": [
+    {
+     "start": 980.7692307692307,
+     "end": 986.6153846153846,
+     "startLabel": "太平兴国五年十月",
+     "endLabel": "雍熙三年八月",
+     "quota": 2,
+     "staffType": "官"
+    },
+    {
+     "start": 1003.5576923076923,
+     "end": 1074,
+     "startLabel": "咸平六年七月十六日",
+     "endLabel": "熙宁七年",
+     "quota": 2,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 412,
+   "orgTitle": "三司都磨勘司",
+   "official": 559,
+   "officialTitle": "判三司都磨勘司公事",
+   "intervals": [
+    {
+     "start": 992.8461538461538,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化三年十一月",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 415,
+   "orgTitle": "三司都理欠司",
+   "official": 577,
+   "officialTitle": "判三司都理欠、凭由司",
+   "intervals": [
+    {
+     "start": 1025.4927884615386,
+     "end": 1082.3846153846155,
+     "startLabel": "天圣三年六月二十六日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 417,
+   "orgTitle": "三司河渠司",
+   "official": 589,
+   "officialTitle": "都大提举河渠司",
+   "intervals": [
+    {
+     "start": 1051.4122596153845,
+     "end": 1058.8725961538462,
+     "startLabel": "皇祐三年五月二十三日",
+     "endLabel": "嘉祐三年十一月二十二日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 417,
+   "orgTitle": "三司河渠司",
+   "official": 590,
+   "officialTitle": "勾当河渠司公事",
+   "intervals": [
+    {
+     "start": 1051.4122596153845,
+     "end": 1058.8725961538462,
+     "startLabel": "皇祐三年五月二十三日",
+     "endLabel": "嘉祐三年十一月二十二日",
+     "quota": 2,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 418,
+   "orgTitle": "三司开拆司",
+   "official": 560,
+   "officialTitle": "三司开拆司推官",
+   "intervals": [
+    {
+     "start": 978.9230769230769,
+     "end": 987.8461538461538,
+     "startLabel": "太平兴国三年十二月",
+     "endLabel": "雍熙四年十一月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 418,
+   "orgTitle": "三司开拆司",
+   "official": 564,
+   "officialTitle": "判三司开拆司公事",
+   "intervals": [
+    {
+     "start": 987.8461538461538,
+     "end": 997,
+     "startLabel": "雍熙四年十一月",
+     "endLabel": "至道间",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 997,
+     "end": 998,
+     "startLabel": "至道间",
+     "endLabel": "咸平元年",
+     "quota": 2,
+     "staffType": "官"
+    },
+    {
+     "start": 998,
+     "end": 1075,
+     "startLabel": "咸平元年",
+     "endLabel": "熙宁八年",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 1075.9375,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年十二月十二日",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 423,
+   "orgTitle": "三司衙司",
+   "official": 159,
+   "officialTitle": "前行",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1082.3846153846155,
+     "startLabel": "宋初",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 423,
+   "orgTitle": "三司衙司",
+   "official": 160,
+   "officialTitle": "后行",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1082.3846153846155,
+     "startLabel": "宋初",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 423,
+   "orgTitle": "三司衙司",
+   "official": 570,
+   "officialTitle": "三司衙司管辖官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1082.3846153846155,
+     "startLabel": "宋初",
+     "endLabel": "元丰五年五月",
+     "quota": 2,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 423,
+   "orgTitle": "三司衙司",
+   "official": 571,
+   "officialTitle": "都押衙",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1082.3846153846155,
+     "startLabel": "宋初",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 423,
+   "orgTitle": "三司衙司",
+   "official": 572,
+   "officialTitle": "衙佐",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1082.3846153846155,
+     "startLabel": "宋初",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 424,
+   "orgTitle": "行在三司",
+   "official": 441,
+   "officialTitle": "判行在三司公事",
+   "intervals": [
+    {
+     "start": 979.3076923076923,
+     "end": 980,
+     "startLabel": "太平兴国四年四月",
+     "endLabel": "980年",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 427,
+   "orgTitle": "左计司",
+   "official": 433,
+   "officialTitle": "三司左计使",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 427,
+   "orgTitle": "左计司",
+   "official": 470,
+   "officialTitle": "左计司判官",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 427,
+   "orgTitle": "左计司",
+   "official": 472,
+   "officialTitle": "左、右计司十道判官",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 428,
+   "orgTitle": "右计司",
+   "official": 434,
+   "officialTitle": "三司右计使",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 428,
+   "orgTitle": "右计司",
+   "official": 471,
+   "officialTitle": "右计司判官",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 428,
+   "orgTitle": "右计司",
+   "official": 472,
+   "officialTitle": "左、右计司十道判官",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 523,
+   "orgTitle": "修造案",
+   "official": 542,
+   "officialTitle": "勾当修造案公事",
+   "intervals": [
+    {
+     "start": 1057.796875,
+     "end": 1058.8725961538462,
+     "startLabel": "嘉祐二年十月二十三日",
+     "endLabel": "嘉祐三年十一月二十二日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 543,
+   "orgTitle": "三司盐铁勾院",
+   "official": 544,
+   "officialTitle": "判三司盐铁勾院公事",
+   "intervals": [
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 543,
+   "orgTitle": "三司盐铁勾院",
+   "official": 556,
+   "officialTitle": "勾覆官",
+   "intervals": [
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "quota": 1,
+     "staffType": "吏"
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "quota": 1,
+     "staffType": "吏"
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "quota": 1,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 545,
+   "orgTitle": "三司度支勾院",
+   "official": 546,
+   "officialTitle": "判三司度支勾院公事",
+   "intervals": [
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 545,
+   "orgTitle": "三司度支勾院",
+   "official": 556,
+   "officialTitle": "勾覆官",
+   "intervals": [
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "quota": 1,
+     "staffType": "吏"
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "quota": 1,
+     "staffType": "吏"
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "quota": 1,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 547,
+   "orgTitle": "三司户部勾院",
+   "official": 548,
+   "officialTitle": "判三司户部勾院公事",
+   "intervals": [
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "quota": 1,
+     "staffType": "官"
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 547,
+   "orgTitle": "三司户部勾院",
+   "official": 556,
+   "officialTitle": "勾覆官",
+   "intervals": [
+    {
+     "start": 993.3846153846154,
+     "end": 993.7692307692307,
+     "startLabel": "淳化四年五月",
+     "endLabel": "淳化四年十月",
+     "quota": 1,
+     "staffType": "吏"
+    },
+    {
+     "start": 994.953125,
+     "end": 996.8016826923077,
+     "startLabel": "淳化五年十二月二十五日",
+     "endLabel": "至道二年十月二十七日",
+     "quota": 1,
+     "staffType": "吏"
+    },
+    {
+     "start": 997.8521634615385,
+     "end": 1003.5576923076923,
+     "startLabel": "至道三年十一月五日",
+     "endLabel": "咸平六年七月十六日",
+     "quota": 1,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 551,
+   "orgTitle": "三司都勾院",
+   "official": 556,
+   "officialTitle": "勾覆官",
+   "intervals": [
+    {
+     "start": 992.5396634615385,
+     "end": 993.3846153846154,
+     "startLabel": "淳化三年七月一日",
+     "endLabel": "淳化四年五月",
+     "quota": 3,
+     "staffType": "吏"
+    },
+    {
+     "start": 996.8016826923077,
+     "end": 997.8521634615385,
+     "startLabel": "至道二年十月二十七日",
+     "endLabel": "至道三年十一月五日",
+     "quota": 3,
+     "staffType": "吏"
+    },
+    {
+     "start": 1074,
+     "end": 1075,
+     "startLabel": "熙宁七年",
+     "endLabel": "熙宁八年",
+     "quota": 3,
+     "staffType": "吏"
+    },
+    {
+     "start": 1075,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁八年",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 551,
+   "orgTitle": "三司都勾院",
+   "official": 558,
+   "officialTitle": "判三司都勾院",
+   "intervals": [
+    {
+     "start": 992.5396634615385,
+     "end": 993.3846153846154,
+     "startLabel": "淳化三年七月一日",
+     "endLabel": "淳化四年五月",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 996.8016826923077,
+     "end": 997.8521634615385,
+     "startLabel": "至道二年十月二十七日",
+     "endLabel": "至道三年十一月五日",
+     "quota": "",
+     "staffType": "官"
+    },
+    {
+     "start": 1074,
+     "end": 1082.3846153846155,
+     "startLabel": "熙宁七年",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 552,
+   "orgTitle": "左计勾院",
+   "official": 562,
+   "officialTitle": "判左计勾院公事",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 553,
+   "orgTitle": "右计勾院",
+   "official": 563,
+   "officialTitle": "判右计勾院公事",
+   "intervals": [
+    {
+     "start": 993.7884615384615,
+     "end": 994.9519230769231,
+     "startLabel": "淳化四年十月十六日",
+     "endLabel": "淳化五年十二月二十四日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 573,
+   "orgTitle": "主辖支收司",
+   "official": 559,
+   "officialTitle": "判三司都磨勘司公事",
+   "intervals": [
+    {
+     "start": 992.8461538461538,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化三年十一月",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 574,
+   "orgTitle": "拘收司",
+   "official": 559,
+   "officialTitle": "判三司都磨勘司公事",
+   "intervals": [
+    {
+     "start": 1001.6153846153846,
+     "end": 1082.3846153846155,
+     "startLabel": "咸平四年八月",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 579,
+   "orgTitle": "勾簿司",
+   "official": 577,
+   "officialTitle": "判三司都理欠、凭由司",
+   "intervals": [
+    {
+     "start": 998,
+     "end": 1007,
+     "startLabel": "咸平元年",
+     "endLabel": "景德四年",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 582,
+   "orgTitle": "三司都理欠、凭由司",
+   "official": 577,
+   "officialTitle": "判三司都理欠、凭由司",
+   "intervals": [
+    {
+     "start": 996.5769230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "至道二年闰七月",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 582,
+   "orgTitle": "三司都理欠、凭由司",
+   "official": 578,
+   "officialTitle": "权管勾三司都理欠、凭由司公事",
+   "intervals": [
+    {
+     "start": 996.5769230769231,
+     "end": 1082.3846153846155,
+     "startLabel": "至道二年闰七月",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 600,
+   "orgTitle": "三司推勘院",
+   "official": 591,
+   "officialTitle": "知三司推勘院事",
+   "intervals": [
+    {
+     "start": 975.8581730769231,
+     "end": 1082.3846153846155,
+     "startLabel": "开宝八年十一月十日",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 603,
+   "orgTitle": "马军粮料院",
+   "official": 596,
+   "officialTitle": "勾当马军粮料院公事",
+   "intervals": [
+    {
+     "start": 980.1105769230769,
+     "end": 983,
+     "startLabel": "太平兴国五年正月二十八日",
+     "endLabel": "太平兴国八年",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 604,
+   "orgTitle": "步军粮料院",
+   "official": 597,
+   "officialTitle": "勾当步军粮料院公事",
+   "intervals": [
+    {
+     "start": 980.1105769230769,
+     "end": 983,
+     "startLabel": "太平兴国五年正月二十八日",
+     "endLabel": "太平兴国八年",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 605,
+   "orgTitle": "粮料院",
+   "official": 593,
+   "officialTitle": "在京都粮料使",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 980.1105769230769,
+     "startLabel": "宋初",
+     "endLabel": "太平兴国五年正月二十八日",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 605,
+   "orgTitle": "粮料院",
+   "official": 6965,
+   "officialTitle": "大将",
+   "intervals": [
+    {
+     "start": 973,
+     "end": 980.1105769230769,
+     "startLabel": "宋初至太祖开宝六年",
+     "endLabel": "太平兴国五年正月二十八日",
+     "quota": "",
+     "staffType": ""
+    }
+   ]
+  },
+  {
+   "org": 615,
+   "orgTitle": "提举三司帐司、勾院磨勘司",
+   "official": 614,
+   "officialTitle": "提举三司帐司、勾院磨勘司",
+   "intervals": [
+    {
+     "start": 1072.859375,
+     "end": 1080,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "元丰三年",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 615,
+   "orgTitle": "提举三司帐司、勾院磨勘司",
+   "official": 618,
+   "officialTitle": "同提举三司帐司、勾院磨勘司",
+   "intervals": [
+    {
+     "start": 1072.859375,
+     "end": 1080,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "元丰三年",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 615,
+   "orgTitle": "提举三司帐司、勾院磨勘司",
+   "official": 619,
+   "officialTitle": "权发遣提举三司帐司勾院磨勘司",
+   "intervals": [
+    {
+     "start": 1072.859375,
+     "end": 1080,
+     "startLabel": "熙宁五年十一月十一日",
+     "endLabel": "元丰三年",
+     "quota": "",
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 621,
+   "orgTitle": "金耀门书库",
+   "official": 622,
+   "officialTitle": "监金耀门书库",
+   "intervals": [
+    {
+     "start": 1006,
+     "end": 1082.3846153846155,
+     "startLabel": "景德三年",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "官"
+    }
+   ]
+  },
+  {
+   "org": 3010,
+   "orgTitle": "课利司",
+   "official": 3011,
+   "officialTitle": "寺务司官",
+   "intervals": [
+    {
+     "start": 987,
+     "end": 1082.3846153846155,
+     "startLabel": "雍熙四年",
+     "endLabel": "元丰五年五月",
+     "quota": "",
+     "staffType": "兼领官"
+    }
+   ]
+  },
+  {
+   "org": 3114,
+   "orgTitle": "东水碾磨务",
+   "official": 658,
+   "officialTitle": "监官",
+   "intervals": [
+    {
+     "start": 970,
+     "end": 1082.3846153846155,
+     "startLabel": "开宝三年",
+     "endLabel": "元丰五年五月",
+     "quota": 2,
+     "staffType": "使臣或内侍"
+    }
+   ]
+  },
+  {
+   "org": 3115,
+   "orgTitle": "西水碾磨务",
+   "official": 658,
+   "officialTitle": "监官",
+   "intervals": [
+    {
+     "start": 970,
+     "end": 1082.3846153846155,
+     "startLabel": "开宝三年",
+     "endLabel": "元丰五年五月",
+     "quota": 2,
+     "staffType": "使臣或内侍"
+    }
+   ]
+  },
+  {
+   "org": 3116,
+   "orgTitle": "大通门水磨务",
+   "official": 658,
+   "officialTitle": "监官",
+   "intervals": [
+    {
+     "start": 990,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化元年",
+     "endLabel": "元丰五年五月",
+     "quota": 1,
+     "staffType": "监官"
+    }
+   ]
+  },
+  {
+   "org": 3116,
+   "orgTitle": "大通门水磨务",
+   "official": 3118,
+   "officialTitle": "磨匠",
+   "intervals": [
+    {
+     "start": 990,
+     "end": 1082.3846153846155,
+     "startLabel": "淳化元年",
+     "endLabel": "元丰五年五月",
+     "quota": 29,
+     "staffType": "磨匠"
+    }
+   ]
+  },
+  {
+   "org": 3190,
+   "orgTitle": "祗候库",
+   "official": 3252,
+   "officialTitle": "监祗候库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1082,
+     "startLabel": "宋初",
+     "endLabel": "元丰新制",
+     "quota": 3,
+     "staffType": "监官"
+    }
+   ]
+  },
+  {
+   "org": 3201,
+   "orgTitle": "左藏库",
+   "official": 3209,
+   "officialTitle": "监左藏库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1076,
+     "startLabel": "宋初",
+     "endLabel": "熙宁九年",
+     "quota": 4,
+     "staffType": "监官"
+    },
+    {
+     "start": 1076,
+     "end": 1082,
+     "startLabel": "熙宁九年",
+     "endLabel": "元丰新制",
+     "quota": 5,
+     "staffType": "监官"
+    }
+   ]
+  },
+  {
+   "org": 3260,
+   "orgTitle": "布库",
+   "official": 3261,
+   "officialTitle": "监布库",
+   "intervals": [
+    {
+     "start": 1077.2307692307693,
+     "end": 1082,
+     "startLabel": "熙宁十年三月",
+     "endLabel": "元丰新制",
+     "quota": 2,
+     "staffType": "监官"
+    }
+   ]
+  },
+  {
+   "org": 3260,
+   "orgTitle": "布库",
+   "official": 3262,
+   "officialTitle": "布库监门官",
+   "intervals": [
+    {
+     "start": 1077.2307692307693,
+     "end": 1082,
+     "startLabel": "熙宁十年三月",
+     "endLabel": "元丰新制",
+     "quota": 1,
+     "staffType": "内侍"
+    }
+   ]
+  },
+  {
+   "org": 3264,
+   "orgTitle": "药蜜库",
+   "official": 3265,
+   "officialTitle": "监药蜜库",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 993.7884615384615,
+     "startLabel": "宋初",
+     "endLabel": "淳化四年十月十六日",
+     "quota": 3,
+     "staffType": "监官"
+    },
+    {
+     "start": 994.9519230769231,
+     "end": 1070.2475961538462,
+     "startLabel": "淳化五年十二月二十四日",
+     "endLabel": "熙宁三年三月十四日",
+     "quota": 3,
+     "staffType": "监官"
+    }
+   ]
+  },
+  {
+   "org": 3273,
+   "orgTitle": "在京斗秤务",
+   "official": 332,
+   "officialTitle": "专知官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1070.936298076923,
+     "startLabel": "宋初",
+     "endLabel": "熙宁三年十二月十一日",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 3273,
+   "orgTitle": "在京斗秤务",
+   "official": 3169,
+   "officialTitle": "监斗秤务官",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1070.936298076923,
+     "startLabel": "宋初",
+     "endLabel": "熙宁三年十二月十一日",
+     "quota": 2,
+     "staffType": "三班院使臣"
+    }
+   ]
+  },
+  {
+   "org": 3273,
+   "orgTitle": "在京斗秤务",
+   "official": 3275,
+   "officialTitle": "都料",
+   "intervals": [
+    {
+     "start": 960,
+     "end": 1070.936298076923,
+     "startLabel": "宋初",
+     "endLabel": "熙宁三年十二月十一日",
+     "quota": "",
+     "staffType": "吏"
+    }
+   ]
+  },
+  {
+   "org": 3280,
+   "orgTitle": "都提举市易司",
+   "official": 3293,
+   "officialTitle": "都提举市易司公事",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "quota": 1,
+     "staffType": "都提举官"
+    }
+   ]
+  },
+  {
+   "org": 3280,
+   "orgTitle": "都提举市易司",
+   "official": 3294,
+   "officialTitle": "同都提举市易司公事",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "quota": 1,
+     "staffType": "同都提举官"
+    }
+   ]
+  },
+  {
+   "org": 3280,
+   "orgTitle": "都提举市易司",
+   "official": 3295,
+   "officialTitle": "勾当都提举市易司公事",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "勾当公事官"
+    }
+   ]
+  },
+  {
+   "org": 3296,
+   "orgTitle": "在京市易东务上界",
+   "official": 3288,
+   "officialTitle": "监在京市易务",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "监官"
+    }
+   ]
+  },
+  {
+   "org": 3296,
+   "orgTitle": "在京市易东务上界",
+   "official": 3289,
+   "officialTitle": "提举在京市易务",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "提举官"
+    }
+   ]
+  },
+  {
+   "org": 3296,
+   "orgTitle": "在京市易东务上界",
+   "official": 3290,
+   "officialTitle": "勾当在京市易务公事",
+   "intervals": [
+    {
+     "start": 1073.7716346153845,
+     "end": 1082,
+     "startLabel": "熙宁六年十月二日",
+     "endLabel": "元丰新制",
+     "quota": "",
+     "staffType": "勾当官"
+    }
+   ]
+  },
+  {
+   "org": 3561,
+   "orgTitle": "东八作司",
+   "official": 3832,
+   "officialTitle": "勾当东八作司公事",
+   "intervals": [
+    {
+     "start": 977,
+     "end": 1005.7872596153846,
+     "startLabel": "太平兴国二年",
+     "endLabel": "景德二年十月十五日",
+     "quota": "",
+     "staffType": "勾当官"
+    }
+   ]
+  },
+  {
+   "org": 3562,
+   "orgTitle": "西八作司",
+   "official": 3833,
+   "officialTitle": "勾当西八作司公事",
+   "intervals": [
+    {
+     "start": 977,
+     "end": 1005.7872596153846,
+     "startLabel": "太平兴国二年",
+     "endLabel": "景德二年十月十五日",
+     "quota": "",
+     "staffType": "勾当官"
+    }
+   ]
+  }
+ ],
+ "meta": {
+  "source": "data/database/song_bureaucracy_entries_ch1t12.db（经 /data/song-bureaucracy-core.json 与 snapshot.js 逐时刻截面计算）",
+  "scope": "三司、总计司、盐铁、度支、户部、左计司、右计司及各时期挂在其下的全部机构；统称不计",
+  "generated": "2026-09-28",
+  "momentNote": "moment = 年 + 年内位置（timepointMoment），只载年份的记在该年年初"
+ },
+ "changeMoments": [
+  {
+   "moment": 966,
+   "label": "北宋乾德四年",
+   "orgCount": 32,
+   "staffCount": 26,
+   "counts": {
+    "编增": 3
+   }
+  },
+  {
+   "moment": 970,
+   "label": "北宋开宝三年",
+   "orgCount": 34,
+   "staffCount": 28,
+   "counts": {
+    "设": 2
+   }
+  },
+  {
+   "moment": 972.9230769230769,
+   "label": "北宋开宝五年十二月",
+   "orgCount": 33,
+   "staffCount": 28,
+   "counts": {
+    "撤": 2,
+    "设": 1
+   }
+  },
+  {
+   "moment": 973,
+   "label": "宋初至北宋太祖开宝六年",
+   "orgCount": 33,
+   "staffCount": 30,
+   "counts": {
+    "编增": 2
+   }
+  },
+  {
+   "moment": 975.8581730769231,
+   "label": "北宋开宝八年十一月十日",
+   "orgCount": 34,
+   "staffCount": 31,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 976,
+   "label": "北宋开宝九年",
+   "orgCount": 35,
+   "staffCount": 31,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 976.953125,
+   "label": "北宋太平兴国元年十二月二十五日",
+   "orgCount": 35,
+   "staffCount": 32,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 977,
+   "label": "北宋太平兴国二年",
+   "orgCount": 37,
+   "staffCount": 34,
+   "counts": {
+    "设": 2
+   }
+  },
+  {
+   "moment": 978,
+   "label": "北宋太平兴国三年",
+   "orgCount": 37,
+   "staffCount": 36,
+   "counts": {
+    "编增": 2
+   }
+  },
+  {
+   "moment": 978.9230769230769,
+   "label": "北宋太平兴国三年十二月",
+   "orgCount": 37,
+   "staffCount": 37,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 978.9567307692307,
+   "label": "北宋太平兴国三年十二月二十八日",
+   "orgCount": 37,
+   "staffCount": 42,
+   "counts": {
+    "编增": 5
+   }
+  },
+  {
+   "moment": 979,
+   "label": "北宋太平兴国四年",
+   "orgCount": 38,
+   "staffCount": 42,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 979.3076923076923,
+   "label": "北宋太平兴国四年四月",
+   "orgCount": 38,
+   "staffCount": 43,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 980,
+   "label": null,
+   "orgCount": 37,
+   "staffCount": 42,
+   "counts": {
+    "撤": 1
+   }
+  },
+  {
+   "moment": 980.1105769230769,
+   "label": "北宋太平兴国五年正月二十八日",
+   "orgCount": 38,
+   "staffCount": 42,
+   "counts": {
+    "撤": 1,
+    "设": 2
+   }
+  },
+  {
+   "moment": 980.7692307692307,
+   "label": "北宋太平兴国五年十月",
+   "orgCount": 37,
+   "staffCount": 44,
+   "counts": {
+    "撤": 2,
+    "设": 1
+   }
+  },
+  {
+   "moment": 982,
+   "label": "北宋太平兴国七年",
+   "orgCount": 39,
+   "staffCount": 44,
+   "counts": {
+    "设": 2
+   }
+  },
+  {
+   "moment": 982.1538461538462,
+   "label": "北宋太平兴国七年二月",
+   "orgCount": 39,
+   "staffCount": 43,
+   "counts": {
+    "编减": 1
+   }
+  },
+  {
+   "moment": 982.1622596153846,
+   "label": "北宋太平兴国七年二月七日",
+   "orgCount": 39,
+   "staffCount": 43,
+   "counts": {
+    "编增": 1,
+    "编减": 1
+   }
+  },
+  {
+   "moment": 983,
+   "label": "北宋太平兴国八年",
+   "orgCount": 37,
+   "staffCount": 41,
+   "counts": {
+    "撤": 2
+   }
+  },
+  {
+   "moment": 983.2391826923077,
+   "label": "北宋太平兴国八年三月七日",
+   "orgCount": 37,
+   "staffCount": 45,
+   "counts": {
+    "编增": 6,
+    "编减": 2
+   }
+  },
+  {
+   "moment": 985,
+   "label": "北宋雍熙二年",
+   "orgCount": 38,
+   "staffCount": 45,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 986.6153846153846,
+   "label": "北宋雍熙三年八月",
+   "orgCount": 40,
+   "staffCount": 43,
+   "counts": {
+    "撤": 1,
+    "设": 3
+   }
+  },
+  {
+   "moment": 987,
+   "label": "北宋雍熙四年",
+   "orgCount": 41,
+   "staffCount": 44,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 987.8461538461538,
+   "label": "北宋雍熙四年十一月",
+   "orgCount": 41,
+   "staffCount": 44,
+   "counts": {
+    "编增": 1,
+    "编减": 1
+   }
+  },
+  {
+   "moment": 988,
+   "label": "北宋端拱元年",
+   "orgCount": 41,
+   "staffCount": 41,
+   "counts": {
+    "编减": 3
+   }
+  },
+  {
+   "moment": 989.9278846153846,
+   "label": "北宋端拱二年十二月四日",
+   "orgCount": 42,
+   "staffCount": 41,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 990,
+   "label": "北宋淳化元年",
+   "orgCount": 43,
+   "staffCount": 43,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 991,
+   "label": "北宋淳化二年",
+   "orgCount": 41,
+   "staffCount": 43,
+   "counts": {
+    "撤": 3,
+    "设": 1
+   }
+  },
+  {
+   "moment": 992,
+   "label": "北宋淳化三年",
+   "orgCount": 41,
+   "staffCount": 44,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 992.5396634615385,
+   "label": "北宋淳化三年七月一日",
+   "orgCount": 39,
+   "staffCount": 46,
+   "counts": {
+    "撤": 3,
+    "设": 1
+   }
+  },
+  {
+   "moment": 992.8461538461538,
+   "label": "北宋淳化三年十一月",
+   "orgCount": 40,
+   "staffCount": 48,
+   "counts": {
+    "编增": 1,
+    "设": 1
+   }
+  },
+  {
+   "moment": 993,
+   "label": "北宋淳化四年",
+   "orgCount": 45,
+   "staffCount": 48,
+   "counts": {
+    "设": 5
+   }
+  },
+  {
+   "moment": 993.3846153846154,
+   "label": "北宋淳化四年五月",
+   "orgCount": 47,
+   "staffCount": 52,
+   "counts": {
+    "撤": 1,
+    "设": 3
+   }
+  },
+  {
+   "moment": 993.4098557692307,
+   "label": "北宋淳化四年五月二十一日",
+   "orgCount": 47,
+   "staffCount": 50,
+   "counts": {
+    "编增": 1,
+    "编减": 3
+   }
+  },
+  {
+   "moment": 993.7692307692307,
+   "label": "北宋淳化四年十月",
+   "orgCount": 44,
+   "staffCount": 44,
+   "counts": {
+    "撤": 3
+   }
+  },
+  {
+   "moment": 993.7884615384615,
+   "label": "北宋淳化四年十月十六日",
+   "orgCount": 39,
+   "staffCount": 29,
+   "counts": {
+    "改隶": 22,
+    "撤": 10,
+    "设": 5
+   }
+  },
+  {
+   "moment": 993.8377403846154,
+   "label": "北宋淳化四年闰十月二十五日",
+   "orgCount": 39,
+   "staffCount": 30,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 994,
+   "label": "北宋淳化五年",
+   "orgCount": 39,
+   "staffCount": 31,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 994.9519230769231,
+   "label": "北宋淳化五年十二月二十四日",
+   "orgCount": 44,
+   "staffCount": 46,
+   "counts": {
+    "改隶": 22,
+    "撤": 5,
+    "设": 10
+   }
+  },
+  {
+   "moment": 994.953125,
+   "label": "北宋淳化五年十二月二十五日",
+   "orgCount": 47,
+   "staffCount": 52,
+   "counts": {
+    "设": 3
+   }
+  },
+  {
+   "moment": 995,
+   "label": "北宋至道元年",
+   "orgCount": 47,
+   "staffCount": 54,
+   "counts": {
+    "编增": 2
+   }
+  },
+  {
+   "moment": 996.5769230769231,
+   "label": "北宋至道二年闰七月",
+   "orgCount": 46,
+   "staffCount": 56,
+   "counts": {
+    "撤": 2,
+    "设": 1
+   }
+  },
+  {
+   "moment": 996.8016826923077,
+   "label": "北宋至道二年十月二十七日",
+   "orgCount": 44,
+   "staffCount": 52,
+   "counts": {
+    "撤": 3,
+    "设": 1
+   }
+  },
+  {
+   "moment": 997,
+   "label": "北宋至道间",
+   "orgCount": 44,
+   "staffCount": 52,
+   "counts": {
+    "编变": 1
+   }
+  },
+  {
+   "moment": 997.3076923076923,
+   "label": "北宋至道三年四月",
+   "orgCount": 44,
+   "staffCount": 49,
+   "counts": {
+    "编减": 3
+   }
+  },
+  {
+   "moment": 997.8521634615385,
+   "label": "北宋至道三年十一月五日",
+   "orgCount": 46,
+   "staffCount": 53,
+   "counts": {
+    "撤": 1,
+    "设": 3
+   }
+  },
+  {
+   "moment": 998,
+   "label": "北宋咸平元年",
+   "orgCount": 47,
+   "staffCount": 54,
+   "counts": {
+    "设": 1,
+    "编变": 1
+   }
+  },
+  {
+   "moment": 1001,
+   "label": "北宋咸平四年",
+   "orgCount": 48,
+   "staffCount": 54,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1001.6153846153846,
+   "label": "北宋咸平四年八月",
+   "orgCount": 49,
+   "staffCount": 55,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1003,
+   "label": "北宋咸平年间",
+   "orgCount": 49,
+   "staffCount": 69,
+   "counts": {
+    "编增": 14,
+    "编变": 1
+   }
+  },
+  {
+   "moment": 1003.4615384615385,
+   "label": "北宋咸平六年六月",
+   "orgCount": 49,
+   "staffCount": 69,
+   "counts": {
+    "编变": 1
+   }
+  },
+  {
+   "moment": 1003.4963942307693,
+   "label": "北宋咸平六年六月二十九日",
+   "orgCount": 49,
+   "staffCount": 66,
+   "counts": {
+    "编减": 3
+   }
+  },
+  {
+   "moment": 1003.5576923076923,
+   "label": "北宋咸平六年七月十六日",
+   "orgCount": 47,
+   "staffCount": 62,
+   "counts": {
+    "撤": 3,
+    "设": 1
+   }
+  },
+  {
+   "moment": 1005.7872596153846,
+   "label": "北宋景德二年十月十五日",
+   "orgCount": 42,
+   "staffCount": 60,
+   "counts": {
+    "改隶": 3,
+    "撤": 5
+   }
+  },
+  {
+   "moment": 1006,
+   "label": "北宋景德三年",
+   "orgCount": 43,
+   "staffCount": 61,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1007,
+   "label": "北宋景德四年",
+   "orgCount": 42,
+   "staffCount": 60,
+   "counts": {
+    "撤": 1
+   }
+  },
+  {
+   "moment": 1014,
+   "label": "北宋大中祥符七年",
+   "orgCount": 46,
+   "staffCount": 60,
+   "counts": {
+    "改隶": 1,
+    "设": 4,
+    "编变": 1
+   }
+  },
+  {
+   "moment": 1015.953125,
+   "label": "北宋大中祥符八年十二月二十五日",
+   "orgCount": 47,
+   "staffCount": 60,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1019.0769230769231,
+   "label": "北宋天禧三年正月",
+   "orgCount": 48,
+   "staffCount": 60,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1022,
+   "label": "北宋真宗朝",
+   "orgCount": 49,
+   "staffCount": 60,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1025.4927884615386,
+   "label": "北宋天圣三年六月二十六日",
+   "orgCount": 49,
+   "staffCount": 61,
+   "counts": {
+    "撤": 1,
+    "设": 1
+   }
+  },
+  {
+   "moment": 1026.9290865384614,
+   "label": "北宋天圣四年十二月五日",
+   "orgCount": 49,
+   "staffCount": 62,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 1027,
+   "label": "北宋天圣五年",
+   "orgCount": 49,
+   "staffCount": 61,
+   "counts": {
+    "编减": 1
+   }
+  },
+  {
+   "moment": 1041.0853365384614,
+   "label": "北宋庆历元年正月七日",
+   "orgCount": 49,
+   "staffCount": 62,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 1043,
+   "label": "北宋庆历三年",
+   "orgCount": 49,
+   "staffCount": 63,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 1043.3990384615386,
+   "label": "北宋庆历三年五月十二日",
+   "orgCount": 49,
+   "staffCount": 66,
+   "counts": {
+    "编增": 3
+   }
+  },
+  {
+   "moment": 1051.4122596153845,
+   "label": "北宋皇祐三年五月二十三日",
+   "orgCount": 50,
+   "staffCount": 68,
+   "counts": {
+    "设": 1
+   }
+  },
+  {
+   "moment": 1056,
+   "label": "北宋至和间",
+   "orgCount": 50,
+   "staffCount": 67,
+   "counts": {
+    "编减": 1
+   }
+  },
+  {
+   "moment": 1057.796875,
+   "label": "北宋嘉祐二年十月二十三日",
+   "orgCount": 50,
+   "staffCount": 68,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 1058.8725961538462,
+   "label": "北宋嘉祐三年十一月二十二日",
+   "orgCount": 49,
+   "staffCount": 65,
+   "counts": {
+    "撤": 1,
+    "编减": 1
+   }
+  },
+  {
+   "moment": 1069.6923076923076,
+   "label": "北宋熙宁二年九月",
+   "orgCount": 49,
+   "staffCount": 67,
+   "counts": {
+    "编增": 2
+   }
+  },
+  {
+   "moment": 1070.2475961538462,
+   "label": "北宋熙宁三年三月十四日",
+   "orgCount": 48,
+   "staffCount": 66,
+   "counts": {
+    "撤": 1
+   }
+  },
+  {
+   "moment": 1070.936298076923,
+   "label": "北宋熙宁三年十二月十一日",
+   "orgCount": 47,
+   "staffCount": 63,
+   "counts": {
+    "撤": 1
+   }
+  },
+  {
+   "moment": 1072.859375,
+   "label": "北宋熙宁五年十一月十一日",
+   "orgCount": 50,
+   "staffCount": 66,
+   "counts": {
+    "改隶": 1,
+    "设": 3
+   }
+  },
+  {
+   "moment": 1073.7716346153845,
+   "label": "北宋熙宁六年十月二日",
+   "orgCount": 54,
+   "staffCount": 72,
+   "counts": {
+    "设": 4
+   }
+  },
+  {
+   "moment": 1074,
+   "label": "北宋熙宁七年",
+   "orgCount": 54,
+   "staffCount": 72,
+   "counts": {
+    "撤": 1,
+    "设": 1
+   }
+  },
+  {
+   "moment": 1074.2415865384614,
+   "label": "北宋熙宁七年三月九日",
+   "orgCount": 54,
+   "staffCount": 73,
+   "counts": {
+    "编增": 1
+   }
+  },
+  {
+   "moment": 1075,
+   "label": "北宋熙宁八年",
+   "orgCount": 49,
+   "staffCount": 72,
+   "counts": {
+    "改隶": 1,
+    "撤": 5,
+    "编变": 1
+   }
+  },
+  {
+   "moment": 1075.9375,
+   "label": "北宋熙宁八年十二月十二日",
+   "orgCount": 54,
+   "staffCount": 73,
+   "counts": {
+    "改隶": 1,
+    "设": 5
+   }
+  },
+  {
+   "moment": 1076,
+   "label": "北宋熙宁九年",
+   "orgCount": 54,
+   "staffCount": 73,
+   "counts": {
+    "编变": 1
+   }
+  },
+  {
+   "moment": 1077,
+   "label": "北宋熙宁以后（具体年月未载）",
+   "orgCount": 53,
+   "staffCount": 73,
+   "counts": {
+    "撤": 1
+   }
+  },
+  {
+   "moment": 1077.2307692307693,
+   "label": "北宋熙宁十年三月",
+   "orgCount": 53,
+   "staffCount": 75,
+   "counts": {
+    "编增": 2
+   }
+  },
+  {
+   "moment": 1079.1790865384614,
+   "label": "北宋元丰二年二月二十一日",
+   "orgCount": 53,
+   "staffCount": 75,
+   "counts": {
+    "改隶": 3
+   }
+  },
+  {
+   "moment": 1080,
+   "label": "北宋元丰三年",
+   "orgCount": 50,
+   "staffCount": 72,
+   "counts": {
+    "改隶": 1,
+    "撤": 3
+   }
+  },
+  {
+   "moment": 1082,
+   "label": "北宋元丰新制",
+   "orgCount": 30,
+   "staffCount": 54,
+   "counts": {
+    "撤": 20
+   }
+  },
+  {
+   "moment": 1082.3846153846155,
+   "label": "北宋元丰五年五月",
+   "orgCount": 0,
+   "staffCount": 0,
+   "counts": {
+    "撤": 30
+   }
+  }
+ ]
+}
