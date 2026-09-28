@@ -17,6 +17,7 @@ import {
 const COLOR = {
   trunk: "#6c1a15",
   institution: "#8a2a21",
+  braid: "#a8402f",       // 辫带各股：叠在三司深色上，比一般色带略亮以便看清分合
   successor: "#a24a3e",   // 同一色带内的改置（左计司、右计司）
   group: "#94463a",
   member: "rgba(255, 236, 226, 0.26)",
@@ -507,7 +508,7 @@ function render(raw) {
           fadeIns.push({ x: xa, y: y0, h: y1 - y0, w: fade });
         }
       });
-      bandLayer.append("path").attr("class", "band").attr("d", area.defined((point) => point[3])(points)).attr("fill", COLOR.institution)
+      bandLayer.append("path").attr("class", "band").attr("d", area.defined((point) => point[3])(points)).attr("fill", COLOR.braid)
         .datum({ braid: band, slot, segments });
     }
     for (const fade of fadeIns) {
