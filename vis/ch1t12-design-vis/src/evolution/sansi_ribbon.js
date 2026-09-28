@@ -31,6 +31,9 @@ const STRAND = 11;      // 辫带一股的厚度
 const STRAND_GAP = 6;   // 辫带分开时股间的空
 const STRIPE = 8.6;     // 带内细带厚（一条细带即一个下级机构）
 const BAND_GAP = 12;
+const BODY = "#e9d3c6";  // 三司色带的“身”：所属各带都嵌在其中（色带色与纸色之间的浅色）
+// 字号分层：一级（三司）> 二级（直属机构、三部）> 三级（带内下级）
+const FONT = { level1: 26, level2: 15, group: 12, braidMerged: 12, braid: 9, level3: 8 };
 const NOTE_LINE = 12;
 
 // items：带内成员。rows 指定所占行（[起, 止]，合并者跨多行）；不指定的自动排行。
@@ -126,7 +129,7 @@ function layout(model, x) {
       band.items.push({ org, row0: row, row1: row });
     }
     const rowCount = spec.braid ? 0 : rows.length;
-    band.titleH = spec.braid ? 0 : spec.trunk ? 30 : spec.lanes ? 17 : 14;
+    band.titleH = spec.braid ? 0 : spec.trunk ? 34 : spec.lanes ? 20 : 15;
     band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0;
     band.y = y;
     band.rowsTop = y + band.titleH + band.stripH;
@@ -229,8 +232,8 @@ function render(raw) {
   phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
   // 辫带新股起头：自纸色渐入色带色（盖在股的起头一段上）
   const braidFade = defs.append("linearGradient").attr("id", "braid-fade-in").attr("x1", 0).attr("x2", 1);
-  braidFade.append("stop").attr("offset", 0).attr("stop-color", "#f5f0e6").attr("stop-opacity", 1);
-  braidFade.append("stop").attr("offset", 1).attr("stop-color", "#f5f0e6").attr("stop-opacity", 0);
+  braidFade.append("stop").attr("offset", 0).attr("stop-color", BODY).attr("stop-opacity", 1);
+  braidFade.append("stop").attr("offset", 1).attr("stop-color", BODY).attr("stop-opacity", 0);
   for (const [id, from, to] of [["strip-fade-in", 0, 1], ["strip-fade-out", 1, 0]]) {
     const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
     gradient.append("stop").attr("offset", 0).attr("stop-color", "#ffe2d6").attr("stop-opacity", 0.2 * from);
@@ -280,6 +283,16 @@ function render(raw) {
 
   const trunk = bands[0];
   const titleSpans = new Map();
+
+  // ── 三司之“身”：自三司带下缘延伸到最后一条所属色带，各带都嵌在里面
+  {
+    const last = bands.at(-1);
+    const bodyBottom = last.noteTop + NOTE_LINE * 2 + 4;
+    const x0 = x(START);
+    const x1 = x(1082.3846);
+    branchLayer.append("rect").attr("x", x0).attr("y", trunk.y).attr("width", x1 - x0).attr("height", bodyBottom - trunk.y)
+      .attr("rx", 4).attr("fill", BODY);
+  }
 
   // ── 后设的色带在设立年份渐显出现
   for (const band of bands.slice(1)) {
@@ -422,7 +435,7 @@ function render(raw) {
     }
     for (const run of runs) {
       const merged = (run.item.row1 - run.item.row0 + 1) * band.strand > STRAND + 1;
-      const size = merged ? 10.5 : 9;
+      const size = merged ? FONT.braidMerged : FONT.braid;
       const title = run.item.org.title;
       const width = textWidth(title, size);
       const x0 = x(run.a) + 18;
@@ -440,7 +453,10 @@ function render(raw) {
   }
 
   function drawBandTitle(band, title, x0, x1) {
-    const size = band.trunk ? 20 : band.lanes.length ? 13 : 11;
+    let size = band.trunk ? FONT.level1 : band.lanes.length ? FONT.level2 : FONT.group;
+    // 放不下时先缩字号（如三司带里短暂的总计司），但不小于下一层的字号
+    const floor = band.trunk ? FONT.level2 + 2 : FONT.level3 + 3;
+    while (size > floor && x1 - x0 < textWidth(title, size) + (band.trunk ? 6 * title.length : 0) + 10) size -= 1;
     const spans = titleSpans.get(band) || [];
     for (let px = x0 + 8; px < x1 - textWidth(title, size) - 6; px += 620) spans.push([px, px + textWidth(title, size)]);
     titleSpans.set(band, spans);
@@ -592,7 +608,7 @@ function render(raw) {
         itemLayer.append("rect").attr("x", x0).attr("y", y0).attr("width", Math.max(1, bodyEnd - x0)).attr("height", STRIPE)
           .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
       }
-      const labelSize = 8;
+      const labelSize = FONT.level3;
       const labelY = ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1)) / 2 + labelSize * 0.36;
       if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
