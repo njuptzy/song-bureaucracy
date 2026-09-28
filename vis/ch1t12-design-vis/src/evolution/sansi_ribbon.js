@@ -455,6 +455,7 @@ function render(raw) {
 
   // ── 带内下级（第二层）：同一色带内以细分隔线分行，名称为白色小字；后设者由分隔线弯出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
+  const sprouts = new Map();
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
     if (band.braid) continue;
@@ -482,12 +483,40 @@ function render(raw) {
           .attr("font-size", labelSize).attr("opacity", 0.5).text(org.title);
       }
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
-      if (bandSpan && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
+      // 随本机构恢复（如户部 994 年复置，衣料案同时恢复）不算后设
+      const withLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - interval.start) < 0.01));
+      if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
         const y0 = band.y + band.titleH + band.stripH - 1;
         linkLayer.append("path").attr("d", `M${x0 - 22},${y0} C${x0 - 8},${y0} ${x0 - 8},${lineY} ${x0},${lineY}`)
           .attr("fill", "none").attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
+        const key = `${band.key}|${interval.start.toFixed(3)}`;
+        if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
+        sprouts.get(key).items.push(item);
+      }
+      // 前身不在图上的：起点左侧注明来由（如两税案“由夏税案、秋税案合并”）
+      if (!continues) {
+        const sources = model.links.filter((link) => link.target === org.id && Math.abs(link.moment - interval.start) < 0.02
+          && !itemByOrg.has(link.source) && !laneBand.has(link.source) && !(COLLECTIVE_ALIASES[link.sourceTitle]));
+        if (sources.length) {
+          const verb = sources.some((link) => link.kind === "merge") ? "合并" : "改置";
+          const text = `由${[...new Set(sources.map((link) => link.sourceTitle))].join("、")}${verb}`;
+          textLayer.append("text").attr("class", "band-label").attr("x", x0 - 5).attr("y", item.y + STRIPE / 2 + 2.8)
+            .attr("text-anchor", "end").attr("font-size", 7.5).attr("opacity", 0.8).text(text);
+        }
       }
     });
+  }
+
+  // 分出处写明缘由：同一时刻一齐分出的写共同的记载（如“1014 列入户部五案”）
+  for (const sprout of sprouts.values()) {
+    const texts = sprout.items.map((item) => item.org.events.find((event) => Math.abs(event.moment - sprout.moment) < 0.02)?.event)
+      .filter(Boolean);
+    const common = texts.length && texts.every((text) => text === texts[0]) ? texts[0] : texts[0];
+    if (!common) continue;
+    const first = sprout.items.reduce((a, b) => (a.y < b.y ? a : b));
+    const label = `${shortDate(sprout.moment)} ${common.length > 14 ? `${common.slice(0, 13)}…` : common}`;
+    textLayer.append("text").attr("class", "band-label").attr("x", sprout.x0 - 26).attr("y", first.y + STRIPE / 2 + 2.8)
+      .attr("text-anchor", "end").attr("font-size", 7.5).attr("opacity", 0.85).text(label);
   }
 
   // ── 分合曲线（带内与带间）
@@ -516,6 +545,7 @@ function render(raw) {
       const bandA = itemByOrg.get(source)?.band || laneBand.get(source);
       const bandB = itemByOrg.get(target)?.band || laneBand.get(target);
       if (bandA === bandB && bandA?.braid) continue; // 辫带的分合由形状本身表达
+      if (bandA === bandB && (laneBand.has(source) || laneBand.has(target))) continue; // 同一色带内换名，不是分合
       if (bandA === bandB) {
         // 同一色带内：以分隔线弯过去
         const span = Math.min(22, 8 + Math.abs(b.y - a.y) * 0.3);
