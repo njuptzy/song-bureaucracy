@@ -462,6 +462,19 @@ function render(raw) {
   // ── 带内下级（第二层）：同一色带内以细分隔线分行，名称为白色小字；后设者由分隔线弯出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
   const sprouts = new Map();
+  // 同一色带内的并入（如秋税案并入两税案）：并入者上方的分隔线在并入时刻收掉，两行合成一行
+  const mergeOut = new Set();
+  const mergeIn = new Map();
+  for (const link of model.links) {
+    const source = itemByOrg.get(link.source);
+    const target = itemByOrg.get(link.target);
+    if (!source || !target || source.band !== target.band || source.band.braid || source === target) continue;
+    // 同一行前后相接（夏税案→两税案）是延续，分隔线照常连着；只有从别的行并入的才收掉
+    if (source.row0 !== target.row0) mergeOut.add(`${link.source}:${link.moment.toFixed(3)}`);
+    const key = `${link.target}:${link.moment.toFixed(3)}`;
+    if (!mergeIn.has(key)) mergeIn.set(key, [target]);
+    mergeIn.get(key).push(source);
+  }
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
     if (band.braid) continue;
@@ -470,8 +483,18 @@ function render(raw) {
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
       const lineY = item.y - 0.6;
-      linkLayer.append("line").attr("x1", x0).attr("x2", x1).attr("y1", lineY).attr("y2", lineY)
+      const fadesOut = mergeOut.has(`${org.id}:${interval.end.toFixed(3)}`);
+      const solidEnd = fadesOut ? Math.max(x0, x1 - 28) : x1;
+      linkLayer.append("line").attr("x1", x0).attr("x2", solidEnd).attr("y1", lineY).attr("y2", lineY)
         .attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
+      if (fadesOut) {
+        for (let step = 0; step < 4; step += 1) {
+          const a = solidEnd + (x1 - solidEnd) * step / 4;
+          const b = solidEnd + (x1 - solidEnd) * (step + 1) / 4;
+          linkLayer.append("line").attr("x1", a).attr("x2", b).attr("y1", lineY).attr("y2", lineY)
+            .attr("stroke", COLOR.divider).attr("stroke-width", 0.8).attr("stroke-opacity", 0.8 - step * 0.2);
+        }
+      }
       itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y - 0.5).attr("width", x1 - x0).attr("height", ROW)
         .attr("fill", "transparent").datum({ org, band, item });
       if (interval.parents.length > 1) {
@@ -480,8 +503,13 @@ function render(raw) {
       }
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
       const labelSize = 7.8;
+      // 由同带几行并成的，名称写在合并后区域的正中
+      const merged = mergeIn.get(`${org.id}:${interval.start.toFixed(3)}`);
+      const labelY = merged
+        ? (d3.min(merged, (entry) => entry.y) + d3.max(merged, (entry) => entry.y) + STRIPE) / 2 + 2.8
+        : item.y + STRIPE / 2 + 2.8;
       if (!continues && x1 - x0 > textWidth(org.title, labelSize) + 6) {
-        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", item.y + STRIPE / 2 + 2.8)
+        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", labelY)
           .attr("font-size", labelSize).attr("opacity", 0.92).text(org.title);
       }
       for (let px = x0 + 620; px < x1 - textWidth(org.title, labelSize) - 20; px += 620) {
@@ -557,10 +585,8 @@ function render(raw) {
       if (bandA === bandB && bandA?.braid) continue; // 辫带的分合由形状本身表达
       if (bandA === bandB && (laneBand.has(source) || laneBand.has(target))) continue; // 同一色带内换名，不是分合
       if (bandA === bandB) {
-        // 同一色带内：以分隔线弯过去
-        const span = Math.min(22, 8 + Math.abs(b.y - a.y) * 0.3);
-        linkLayer.append("path").attr("d", `M${mx - span},${a.y} C${mx - 2},${a.y} ${mx + 2},${b.y} ${mx + span},${b.y}`)
-          .attr("fill", "none").attr("stroke", COLOR.divider).attr("stroke-width", 1);
+        // 同一色带内：由分隔线收掉来表示（见带内下级），不另画线
+        continue;
       } else {
         // 跨带：不画线，悬停时再显示
         farLinks.push({ source, target, d: `M${mx - 16},${a.y} C${mx + 6},${a.y} ${mx - 6},${b.y} ${mx + 16},${b.y}`, title: `${link.time}：${link.sourceTitle} → ${link.targetTitle}` });
