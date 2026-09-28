@@ -473,13 +473,22 @@ function render(raw) {
   const sprouts = new Map();
   // 同一色带内的并入（如秋税案并入两税案）：并入者末段画成收窄的水流弯进目标行
   const mergeOut = new Map();
+  const absorbs = new Map();
   for (const link of model.links) {
     const source = itemByOrg.get(link.source);
     const target = itemByOrg.get(link.target);
     if (!source || !target || source.band !== target.band || source.band.braid || source === target) continue;
-    // 同一行前后相接（夏税案→两税案）是延续，分隔线照常连着；只有从别的行并入的才收掉
-    if (source.row0 !== target.row0) mergeOut.set(`${link.source}:${link.moment.toFixed(3)}`, target);
+    // 同一行前后相接（夏税案→两税案）是延续；只有从别的行并入的才算合并
+    if (source.row0 === target.row0) continue;
+    const adjacent = source.row0 === target.row1 + 1 || source.row1 === target.row0 - 1;
+    mergeOut.set(`${link.source}:${link.moment.toFixed(3)}`, { target, adjacent });
+    // 相邻并入：并入之后目标细带把来源那一行也占上，两条并成一条粗带
+    if (adjacent) {
+      if (!absorbs.has(link.target)) absorbs.set(link.target, []);
+      absorbs.get(link.target).push({ moment: link.moment, row0: source.row0, row1: source.row1 });
+    }
   }
+  const rowsY = (band, row0, row1) => ({ y0: band.rowsTop + row0 * ROW + 0.8, y1: band.rowsTop + row1 * ROW + 0.8 + STRIPE });
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
     if (band.braid) continue;
@@ -492,14 +501,43 @@ function render(raw) {
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
       const hasSuccessor = model.links.some((link) => link.source === org.id && Math.abs(link.moment - interval.end) < 0.02);
       const endsWithLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.end - interval.end) < 0.01));
-      const mergeTarget = mergeOut.get(`${org.id}:${interval.end.toFixed(3)}`);
-      // 结束方式：并入——收窄流进目标细带；撤销——收尖；延续或随本机构终止——平头
+      const merge = mergeOut.get(`${org.id}:${interval.end.toFixed(3)}`);
+      const mergeTarget = merge && !merge.adjacent ? merge.target : null;
+      // 结束方式：相邻并入——平头接进并成的粗带，两带间的缝收拢；隔行并入——收窄流进目标；撤销——收尖；延续或随本机构终止——平头
       const flowLen = 36;
-      const tip = !mergeTarget && !hasSuccessor && !endsWithLane && interval.end < END - 0.5 ? Math.min(10, (x1 - x0) / 3) : 0;
+      const tip = !merge && !hasSuccessor && !endsWithLane && interval.end < END - 0.5 ? Math.min(10, (x1 - x0) / 3) : 0;
       const bodyEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1 - tip;
       const g = itemLayer.append("g").attr("class", "band").datum({ org, band, item });
-      g.append("rect").attr("x", x0).attr("y", y0).attr("width", Math.max(1, bodyEnd - x0)).attr("height", STRIPE)
-        .attr("fill", COLOR.strip);
+      // 本段内的占行：并入发生后把来源行也占上
+      const cuts = [interval.start, ...(absorbs.get(org.id) || []).map((entry) => entry.moment)
+        .filter((moment) => moment > interval.start + EPS && moment < interval.end - EPS), interval.end].sort((a, b) => a - b);
+      let firstRows = null;
+      for (let index = 0; index + 1 < cuts.length; index += 1) {
+        const a = cuts[index];
+        const b = cuts[index + 1];
+        const taken = (absorbs.get(org.id) || []).filter((entry) => entry.moment <= a + EPS);
+        const row0 = Math.min(item.row0, ...taken.map((entry) => entry.row0));
+        const row1 = Math.max(item.row1, ...taken.map((entry) => entry.row1));
+        const rows = rowsY(band, row0, row1);
+        firstRows ||= rows;
+        const sx0 = x(a);
+        const sx1 = index + 2 === cuts.length ? bodyEnd : x(b);
+        g.append("rect").attr("x", sx0).attr("y", rows.y0).attr("width", Math.max(1, sx1 - sx0)).attr("height", rows.y1 - rows.y0)
+          .attr("fill", COLOR.strip);
+        // 中途并入后变粗的一段（如修造案并竹木案），在粗带起点重写名称
+        if (index > 0 && sx1 - sx0 > textWidth(org.title, 8) + 8) {
+          textLayer.append("text").attr("class", "band-label").attr("x", sx0 + 3).attr("y", (rows.y0 + rows.y1) / 2 + 8 * 0.36)
+            .attr("font-size", 8).text(org.title);
+        }
+      }
+      if (merge?.adjacent) {
+        // 两带之间的缝在并入处收拢
+        const target = merge.target;
+        const gapTop = target.y < y0 ? target.y + STRIPE : y1;
+        const gapBottom = target.y < y0 ? y0 : target.y;
+        g.append("path").attr("d", `M${x1 - 18},${(gapTop + gapBottom) / 2} L${x1},${gapTop - 0.3} L${x1},${gapBottom + 0.3} Z`)
+          .attr("fill", COLOR.strip);
+      }
       if (mergeTarget) {
         const ty0 = mergeTarget.y + STRIPE * 0.2;
         const ty1 = mergeTarget.y + STRIPE * 0.8;
@@ -540,7 +578,7 @@ function render(raw) {
           .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
       }
       const labelSize = 8;
-      const labelY = (y0 + y1) / 2 + labelSize * 0.36;
+      const labelY = ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1)) / 2 + labelSize * 0.36;
       if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
           .attr("font-size", labelSize).text(undated ? `${org.title}（时间未载）` : org.title);
