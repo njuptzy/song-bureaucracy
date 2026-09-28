@@ -9,8 +9,8 @@
 import * as d3 from "d3";
 import "./sansi_evolution.css";
 import {
-  START, END, LEFT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, CARDS, STRIPS, COLLECTIVE_ALIASES,
-  escapeHtml, textWidth, shortDate, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
+  START, END, LEFT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, STRIPS, COLLECTIVE_ALIASES,
+  escapeHtml, textWidth, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
   bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
 } from "./common.js";
 
@@ -33,7 +33,8 @@ const STRAND_GAP = 6;   // 辫带分开时股间的空
 const STRIPE = 8.6;     // 带内细带厚（一条细带即一个下级机构）
 // 三司是一整块：所属各带直接叠在三司色里，带与带之间只留一道细缝；各带的注记写在带内底部
 const SEAM = 2;
-const NOTE_H = 12 * 2 + 3;  // 两行注记（NOTE_LINE）
+// 图上只写必要的文字（机构名、编制名与员额、去向）；设撤缘由等记载只在悬停、点击时显示
+const NOTE_H = 3;
 const NOTE_INK = { self: "#f7e9df", selfDate: "#f2c39c", staff: "#f0d6a8", staffDate: "#e9b35f" };
 // 字号分层：一级（三司）> 二级（直属机构、三部）> 三级（带内下级）
 const STAFF_ROW = 9;     // 各机构带内编制细带的一行
@@ -42,7 +43,6 @@ const STAFF_FILL = { ...STRIP_FILL, 属官: "#e2bd8e" };
 // 三部使、副使等已移到各部自己的色带内，三司带只留三司本身的长官、副贰
 const TRUNK_ONLY = new Set(["三司", "总计司"]);
 const FONT = { level1: 26, level2: 15, group: 12, braidMerged: 12, braid: 9, level3: 8 };
-const NOTE_LINE = 12;
 
 // items：带内成员。rows 指定所占行（[起, 止]，合并者跨多行）；不指定的自动排行。
 const BANDS = [
@@ -101,7 +101,6 @@ const BANDS = [
   },
 ];
 
-const SELF_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "duty_transfer", "reorganize", "incorporate"]);
 
 const svg = d3.select("#chart");
 // 机构版页面（<body data-staff="off">）不画编制：不要编制细带、员额与 ◆ 注记
@@ -285,35 +284,6 @@ function buildStrips(model) {
   return lanes;
 }
 
-// 编制变化的简称：去掉“三司”与本机构名前缀
-function staffShortName(title, orgTitle) {
-  return title.replace(/^三司/, "").replace(orgTitle, "") || title;
-}
-
-function staffChanges(model, org) {
-  const boundaries = new Set(org.intervals.flatMap((interval) => [interval.start.toFixed(4), interval.end.toFixed(4)]));
-  const byMoment = new Map();
-  for (const item of model.staffByOrg.get(org.id) || []) {
-    item.intervals.forEach((interval, index) => {
-      const previous = item.intervals[index - 1];
-      const joined = previous && Math.abs(previous.end - interval.start) < EPS;
-      const push = (moment, text) => {
-        if (moment >= END - 0.5 || boundaries.has(moment.toFixed(4))) return;
-        const key = moment.toFixed(4);
-        if (!byMoment.has(key)) byMoment.set(key, { moment, parts: [] });
-        byMoment.get(key).parts.push(text);
-      };
-      const name = staffShortName(item.title, org.title);
-      if (joined) {
-        if (previous.quota !== interval.quota && interval.quota !== "" && previous.quota !== "") push(interval.start, `${name}${previous.quota}→${interval.quota}员`);
-      } else push(interval.start, `置${name}`);
-      const next = item.intervals[index + 1];
-      if (!next || Math.abs(next.start - interval.end) > EPS) push(interval.end, `罢${name}`);
-    });
-  }
-  return [...byMoment.values()].sort((a, b) => a.moment - b.moment);
-}
-
 // ── 绘制
 function render(raw) {
   const model = prepareBase(raw);
@@ -322,7 +292,7 @@ function render(raw) {
   const right = 150;
   const { x, invert } = buildTimeScale(model, width, right);
   const { bands, itemByOrg, laneBand, bottom } = layout(model, x);
-  const axisY = bottom + 150;
+  const axisY = bottom + 64;
   const height = axisY + 96;
   svg.attr("width", width).attr("height", height).attr("viewBox", `0 0 ${width} ${height}`);
   svg.selectAll("*").remove();
@@ -534,7 +504,7 @@ function render(raw) {
       const x0 = x(run.a) + 18;
       const x1 = x(run.b) - 14;
       if (x1 - x0 < width + 4) continue;
-      for (let px = x0; px < x1 - width; px += 620) {
+      for (let px = x0; px < x1 - width; px = Infinity) {
         const segment = run.segs.find((item) => x(item.b) > px + width) || run.segs[0];
         const pos = segment.slots.get(run.item.row0);
         const posEnd = segment.slots.get(run.item.row1);
@@ -551,7 +521,7 @@ function render(raw) {
     const floor = band.trunk ? FONT.level2 + 2 : FONT.level3 + 3;
     while (size > floor && x1 - x0 < textWidth(title, size) + (band.trunk ? 6 * title.length : 0) + 10) size -= 1;
     const spans = titleSpans.get(band) || [];
-    for (let px = x0 + 8; px < x1 - textWidth(title, size) - 6; px += 620) spans.push([px, px + textWidth(title, size)]);
+    for (let px = x0 + 8; px < x1 - textWidth(title, size) - 6; px = Infinity) spans.push([px, px + textWidth(title, size)]);
     titleSpans.set(band, spans);
     const y = band.y + band.titleH / 2 + size * 0.36;
     const fontFamily = band.lanes.length ? "FZQingKeBenYueSongS, Songti SC, serif" : null;
@@ -564,7 +534,7 @@ function render(raw) {
       spans.push([x0 - 8 - textWidth(title, Math.min(size, 12)), x0 - 8]);
       return;
     }
-    for (let px = x0 + 8; px < x1 - width - 6; px += 620) {
+    for (let px = x0 + 8; px < x1 - width - 6; px = Infinity) {
       textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", y).attr("font-size", size)
         .attr("letter-spacing", band.trunk ? 6 : 2).attr("opacity", px === x0 + 8 ? 1 : 0.7)
         .style("font-family", fontFamily).text(title);
@@ -748,69 +718,12 @@ function render(raw) {
         sprouts.get(key).items.push(item);
       }
       const labelSize = FONT.level3;
-      // 同时另隶他司（如在京斗秤务与太府寺分隶）：细带下缘一道金色虚线标出这段，带内写明与谁分隶
-      const otherParents = interval.parents.length > 1
-        ? interval.parents.map((id, i) => [id, interval.parentTitles?.[i]]).filter(([id]) => !itemByOrg.has(id) && !laneBand.has(id)).map(([, title]) => title)
-        : [];
-      if (otherParents.length) {
-        itemLayer.append("line").attr("x1", x0).attr("x2", bodyEnd).attr("y1", y1 - 0.6).attr("y2", y1 - 0.6)
-          .attr("stroke", GOLD).attr("stroke-width", 1.2).attr("stroke-dasharray", "4 3").style("pointer-events", "none");
-        const text = `与${otherParents.join("、")}分隶`;
-        // 前一段已写过同样的分隶就不再重复
-        const sameBefore = continues && previous.parentTitles?.some((title) => otherParents.includes(title));
-        const tx = continues ? x0 + 3 : x0 + 3 + textWidth(org.title, labelSize) + 8;
-        if (!sameBefore && tx + textWidth(text, 7.5) < bodyEnd - 4) {
-          textLayer.append("text").attr("class", "band-label").attr("x", tx).attr("y", (y0 + y1) / 2 + 7.5 * 0.36)
-            .attr("font-size", 7.5).attr("opacity", 0.8).style("fill", "#f3d49a").text(text);
-        }
-      }
       const labelY = ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1)) / 2 + labelSize * 0.36;
       if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
           .attr("font-size", labelSize).text(undated ? `${org.title}（时间未载）` : org.title);
       }
-      for (let px = x0 + 620; px < bodyEnd - textWidth(org.title, labelSize) - 20; px += 620) {
-        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", labelY)
-          .attr("font-size", labelSize).attr("opacity", 0.6).text(org.title);
-      }
-      // 前身不在图上的：起点左侧注明来由（如两税案“由夏税案、秋税案合并”）
-      if (!continues) {
-        const sources = model.links.filter((link) => link.target === org.id && Math.abs(link.moment - interval.start) < 0.02
-          && !itemByOrg.has(link.source) && !laneBand.has(link.source) && !(COLLECTIVE_ALIASES[link.sourceTitle]));
-        if (sources.length) {
-          const verb = sources.some((link) => link.kind === "merge") ? "合并" : "改置";
-          const text = `由${[...new Set(sources.map((link) => link.sourceTitle))].join("、")}${verb}`;
-          textLayer.append("text").attr("class", "band-label").attr("x", x0 - 5).attr("y", labelY)
-            .attr("text-anchor", "end").attr("font-size", 7.5).attr("opacity", 0.8).text(text);
-        }
-      }
     });
-  }
-
-  // 分出处写明缘由：同一时刻一齐分出的写共同的记载（如“1014 列入户部五案”）
-  for (const sprout of sprouts.values()) {
-    const texts = sprout.items.map((item) => item.org.events.find((event) => Math.abs(event.moment - sprout.moment) < 0.02)?.event)
-      .filter(Boolean);
-    // 下级自身在分出时刻无记载的，取本带机构（上级）同时刻的记载，如户部“乾德五年 三部各领八案”
-    const laneText = sprout.band.lanes.flatMap((lane) => lane.events)
-      .find((event) => Math.abs(event.moment - sprout.moment) < 0.02)?.event;
-    const common = texts[0] || laneText;
-    if (!common) continue;
-    const label = `${shortDate(sprout.moment)} ${common.length > 14 ? `${common.slice(0, 13)}…` : common}`;
-    // 写在本带标题行、分叉起点右侧（左侧常被带首名称占去）
-    const band = sprout.band;
-    // 标题行避让：不压带名，也不与已写的缘由重叠
-    let lx = sprout.x0 - 16;
-    const lw = textWidth(label, 7.5);
-    const taken = (titleSpans.get(band) || []);
-    // 与带名相撞时挪到带名之后；仍与其他缘由相撞则不写（悬停可看）
-    const hit = taken.find(([a, b]) => lx < b + 6 && lx + lw > a - 6);
-    if (hit) lx = hit[1] + 12;
-    if (taken.some(([a, b]) => lx < b + 6 && lx + lw > a - 6)) continue;
-    taken.push([lx, lx + lw]);
-    titleSpans.set(band, taken);
-    textLayer.append("text").attr("class", "band-label").attr("x", lx)
-      .attr("y", band.y + band.titleH + (band.trunk ? band.stripH : 0) - 3).attr("font-size", 7.5).attr("opacity", 0.85).text(label);
   }
 
   // ── 分合曲线（带内与带间）
@@ -847,86 +760,6 @@ function render(raw) {
         // 跨带：不画线，悬停时再显示
         farLinks.push({ source, target, d: `M${mx - 16},${a.y} C${mx + 6},${a.y} ${mx - 6},${b.y} ${mx + 16},${b.y}`, title: `${link.time}：${link.sourceTitle} → ${link.targetTitle}` });
       }
-    }
-  }
-
-  // ── 注记：每条色带下两行。▲ 机构自身与下级变化，◆ 编制变化。
-  for (const band of bands) {
-    const notes = [];
-    for (const org of band.lanes) {
-      for (const event of org.events) {
-        const selfChange = SELF_TYPES.has(event.type) || /改为|复为|罢|改名/.test(event.event);
-        if (!selfChange || event.event.startsWith("所属") || event.type === "staffing_change") continue;
-        notes.push({ moment: event.moment, date: shortDate(event.moment, event.month, event.leap), text: event.event, kind: "self" });
-      }
-      if (!SHOW_STAFF) continue;
-      if (band.trunk) {
-        for (const event of org.events.filter((item) => item.type === "staffing_change" && !item.event.startsWith("所属"))) {
-          notes.push({ moment: event.moment, date: shortDate(event.moment, event.month, event.leap), text: event.event, kind: "staff" });
-        }
-      } else {
-        for (const change of staffChanges(model, org)) {
-          notes.push({ moment: change.moment, date: shortDate(change.moment), text: change.parts.join("、"), kind: "staff" });
-        }
-      }
-    }
-    if (band.lanes.length && !band.trunk) {
-      // 机构带：记带内下级的并案（如“1001 由夏税案、秋税案合并……”），同一时刻只记一条
-      const seenMoments = new Set();
-      for (const link of model.links) {
-        const target = itemByOrg.get(link.target);
-        const source = itemByOrg.get(link.source);
-        if (!target || !source || target.band !== band || source.band !== band || !link.event) continue;
-        const key = link.moment.toFixed(3);
-        if (seenMoments.has(key)) continue;
-        seenMoments.add(key);
-        const others = model.links.filter((other) => Math.abs(other.moment - link.moment) < 0.005
-          && itemByOrg.get(other.target)?.band === band && itemByOrg.get(other.source)?.band === band);
-        const targets = [...new Set(others.map((other) => other.targetTitle))];
-        notes.push({ moment: link.moment, date: shortDate(link.moment), text: `并案，成${targets.join("、")}`, kind: "self" });
-      }
-    }
-    if (!band.lanes.length) {
-      // 组带：记带内的分合
-      const seen = new Set();
-      for (const link of model.links) {
-        const ids = [link.source, link.target, ...aliasIds(link.sourceTitle), ...aliasIds(link.targetTitle)];
-        if (!ids.some((id) => itemByOrg.get(id)?.band === band)) continue;
-        const key = `${link.moment.toFixed(3)}:${link.event}`;
-        if (seen.has(key) || !link.event) continue;
-        seen.add(key);
-        notes.push({ moment: link.moment, date: shortDate(link.moment), text: link.event, kind: "self" });
-      }
-    }
-    placeNotes(band, notes);
-  }
-
-  function placeNotes(band, notes) {
-    const occupied = [[], []];
-    const dedup = new Set();
-    for (const note of notes.sort((a, b) => a.moment - b.moment || (a.kind === "self" ? -1 : 1))) {
-      const key = `${note.moment.toFixed(3)}:${note.text}`;
-      if (dedup.has(key)) continue;
-      dedup.add(key);
-      const px = x(note.moment);
-      const text = note.text.length > 16 ? `${note.text.slice(0, 15)}…` : note.text;
-      const width = textWidth(note.date, 9) + textWidth(text, 9) + 14;
-      // 注记写在三司色块之内：靠右端放不下的改为向左写
-      const alignEnd = px + width > x(1082.3846) - 4;
-      const left = alignEnd ? px - width : px;
-      const line = occupied.findIndex((spans) => spans.every(([a, b]) => left + width <= a || left >= b));
-      if (line < 0) continue;
-      occupied[line].push([left - 2, left + width + 4]);
-      const ty = band.noteTop + 9 + line * NOTE_LINE;
-      const color = note.kind === "staff" ? NOTE_INK.staffDate : NOTE_INK.selfDate;
-      if (note.kind === "staff") {
-        textLayer.append("path").attr("d", `M${px},${band.noteTop - 3} l3,3 l-3,3 l-3,-3 Z`).attr("fill", color);
-      } else {
-        textLayer.append("path").attr("d", `M${px - 3},${band.noteTop + 2} L${px + 3},${band.noteTop + 2} L${px},${band.noteTop - 3} Z`).attr("fill", color);
-      }
-      const t = textLayer.append("text").attr("class", "annotation").attr("x", alignEnd ? left : px + 5).attr("y", ty).attr("font-size", 9);
-      t.append("tspan").attr("fill", color).text(`${note.date} `);
-      t.append("tspan").attr("fill", note.kind === "staff" ? NOTE_INK.staff : NOTE_INK.self).text(text);
     }
   }
 
@@ -1032,24 +865,6 @@ function render(raw) {
     axis.append("text").attr("class", "milestone-date").attr("x", px + 3).attr("y", y + 15).attr("font-size", 14).text(milestone.date);
     axis.append("text").attr("class", "milestone-text").attr("x", px + 5).attr("y", y + 32).attr("font-size", 11).text(milestone.text);
   }
-  let cardRight = -Infinity;
-  for (const card of CARDS) {
-    const cx = Math.max(x(card.at), cardRight + 24);
-    const cardW = Math.max(...card.lines.map((line) => textWidth(line, 11.5))) + 24;
-    const cardH = 22 + card.lines.length * 18 + 8;
-    const cy = axisY - cardH - 26;
-    cardRight = cx + cardW;
-    const anchorX = x(card.anchor);
-    axis.append("path").attr("d", `M${anchorX},${axisY - 2} L${anchorX},${cy + cardH + 10} L${cx + 20},${cy + cardH + 10} L${cx + 20},${cy + cardH}`)
-      .attr("fill", "none").attr("stroke", COLOR.trunk).attr("stroke-width", 0.8).attr("opacity", 0.6);
-    axis.append("rect").attr("x", cx).attr("y", cy).attr("width", cardW).attr("height", cardH).attr("fill", "#fffaf1").attr("stroke", "#cdb99b");
-    axis.append("rect").attr("x", cx).attr("y", cy).attr("width", cardW).attr("height", 20).attr("fill", "#efe4d0");
-    axis.append("text").attr("class", "card-title").attr("x", cx + 10).attr("y", cy + 14).attr("font-size", 11.5).text(card.title);
-    card.lines.forEach((line, index) => {
-      axis.append("text").attr("class", "card-text").attr("x", cx + 12).attr("y", cy + 38 + index * 18).attr("font-size", 11.5).text(line);
-    });
-  }
-
   // ── 交互
   const cursor = overlay.append("g").style("display", "none");
   cursor.append("line").attr("class", "cursor-line").attr("y1", phaseTop + phaseH).attr("y2", axisY);
@@ -1109,10 +924,8 @@ function renderLegend() {
     [`<rect width='30' height='14' rx='2' fill='${COLOR.institution}'/><rect x='3' y='5' width='27' height='5' fill='rgba(255,226,214,.35)'/>`, "带内细条为其下级"],
     [`${fade}<rect width='30' height='14' fill='${COLOR.trunk}'/><rect x='0' y='3' width='30' height='8' fill='url(#lg-fade)'/>`, "设立渐显、撤销渐隐"],
     [`<rect width='30' height='14' fill='${COLOR.trunk}'/><path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.braid}'/>`, "并入、分合"],
-    [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化"],
     ...(SHOW_STAFF ? [
       [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "编制（标员额）"],
-      [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化"],
     ] : []),
   ];
   document.getElementById("legend").innerHTML = items.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");
