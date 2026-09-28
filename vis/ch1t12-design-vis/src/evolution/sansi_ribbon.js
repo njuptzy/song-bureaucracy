@@ -509,12 +509,27 @@ function render(raw) {
     }
     for (const run of runs) {
       const merged = (run.item.row1 - run.item.row0 + 1) * band.strand > STRAND + 1;
-      const size = merged ? FONT.braidMerged : FONT.braid;
-      const title = run.item.org.title;
-      const width = textWidth(title, size);
-      const x0 = x(run.a) + 18;
+      const atStart = run.a <= START + EPS;
+      // 图最左端起的股没有汇合弯道，名称可以贴近起点写
+      const x0 = x(run.a) + (atStart ? 6 : 18);
       const x1 = x(run.b) - 14;
-      if (x1 - x0 < width + 4) continue;
+      // 放不下全名时：先去掉“三司”前缀、再缩小字号；仍放不下且在最左端的，写在色带左侧
+      const full = run.item.org.title;
+      // 去掉前缀后不足四字的（三司勾院→勾院）意思会变，不截
+      const short = full.replace(/^三司/, "").length >= 4 ? full.replace(/^三司/, "") : full;
+      const choices = [[full, merged ? FONT.braidMerged : FONT.braid], [full, FONT.braid], [short, FONT.braid], [short, 7.5]];
+      const fit = choices.find(([text, fontSize]) => x1 - x0 >= textWidth(text, fontSize) + 4);
+      if (!fit) {
+        if (atStart) {
+          const pos = run.segs[0].slots.get(run.item.row0);
+          const posEnd = run.segs[0].slots.get(run.item.row1);
+          textLayer.append("text").attr("class", "note").attr("x", x(run.a) - 4).attr("y", (pos.y0 + posEnd.y1) / 2 + 8 * 0.36)
+            .attr("text-anchor", "end").attr("font-size", 8).text(short);
+        }
+        continue;
+      }
+      const [title, size] = fit;
+      const width = textWidth(title, size);
       for (let px = x0; px < x1 - width; px = Infinity) {
         const segment = run.segs.find((item) => x(item.b) > px + width) || run.segs[0];
         const pos = segment.slots.get(run.item.row0);
