@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { stepChangeEntityIds, stepEvidenceItems } from "./step_evidence.js";
+import { stepCarriedStaffItems, stepChangeEntityIds, stepEvidenceItems } from "./step_evidence.js";
 
 const point = (id, year, event, extra = {}) => ({ id, year_start: year, year_end: year, time_type: "exact", time: `${year}年`, event, ...extra });
 
@@ -56,4 +56,19 @@ test("变化涉及的实体包含主体与前后上级、改名两端", () => {
     reparented: [{ id: 5, from: [1], to: [2] }], renamed: [{ from: 1, to: 2 }],
   }, 9);
   assert.deepEqual(ids.sort((a, b) => a - b), [1, 2, 3, 4, 5, 9]);
+});
+
+test("随机构改名而不再列的编制，补列其原始记载", () => {
+  const withStaff = {
+    ...data,
+    entities: [...data.entities, { id: 8, title: "三司孔目官", type: "官职" }],
+    timepoints: { ...data.timepoints, 8: [point(80, 960, "宋初置")] },
+    staffEdges: [{ id: 90, org: 1, official: 8, states: [{ id: 90, subject_timepoint_id: 10, object_timepoint_id: 80 }] }],
+  };
+  const changes = { renamed: [{ from: 1, to: 2 }], staffRemoved: [{ official: 8, quota: null }],
+    descendantStaffChanges: [{ org: 2, official: 8, kind: "removed" }] };
+  const items = stepCarriedStaffItems(withStaff, changes, 2, 993.5, 993.9);
+  assert.deepEqual(items.map((item) => [item.key, item.label, item.event]),
+    [["R90", "三司 → 三司孔目官（编制）", "本步不再列"]]);
+  assert.deepEqual(stepCarriedStaffItems(withStaff, changes, 2, 993.5, 993.9, new Set(["R90"])), []);
 });

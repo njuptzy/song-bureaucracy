@@ -53,7 +53,7 @@ import {
 } from "../utils/snapshot";
 import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
-import { stepChangeEntityIds, stepEvidenceItems } from "../utils/step_evidence.js";
+import { stepCarriedStaffItems, stepChangeEntityIds, stepEvidenceItems } from "../utils/step_evidence.js";
 import { compareStageOptions, momentText } from "../utils/compare_moments.js";
 import {
   buildInstitutionGroupNodes,
@@ -1218,7 +1218,10 @@ function clipQuote(text) {
 function stepEvidenceText(info) {
   if (!info?.changes || !Number.isFinite(info.fromMoment) || !Number.isFinite(info.toMoment)) return "";
   const ids = stepChangeEntityIds(info.changes, observedEntityId());
-  const items = stepEvidenceItems(props.data, ids, info.fromMoment, info.toMoment);
+  const direct = stepEvidenceItems(props.data, ids, info.fromMoment, info.toMoment);
+  const carried = stepCarriedStaffItems(props.data, info.changes, observedEntityId(),
+    info.fromMoment, info.toMoment, new Set(direct.map((item) => item.key)));
+  const items = [...direct, ...carried];
   if (!items.length) return "";
   loadStepEvidenceDetails([...new Set(items.flatMap((item) => item.entityIds))]);
   const shownQuotes = new Set();
@@ -1232,7 +1235,9 @@ function stepEvidenceText(info) {
     const quotes = [...new Map((citations.length ? citations : fallback ? [{ quotation: fallback, citation: "" }] : [])
       .map((citation) => [String(citation.quotation || "").trim(), citation])).values()]
       .filter((citation) => citation.quotation);
-    const head = `◆ ${item.label}${item.time ? ` · ${item.time}` : ""}${item.event ? `：${item.event}` : ""}`;
+    const head = item.carried
+      ? `◆ ${item.label}：${item.event}${item.time ? `（原载${item.time}）` : ""}`
+      : `◆ ${item.label}${item.time ? ` · ${item.time}` : ""}${item.event ? `：${item.event}` : ""}`;
     const fresh = quotes.filter((citation) => !shownQuotes.has(String(citation.quotation).trim()));
     if (!quotes.length) return `${head}${loading || !details.length ? "（原文加载中）" : "（未录原文）"}`;
     // 原文都已在前面列出的，只在标题行后注明，不再逐句重复。
@@ -1243,7 +1248,10 @@ function stepEvidenceText(info) {
       return `　“${clipQuote(text)}”${citation.citation ? `（${citation.citation}）` : ""}`;
     })].join("\n");
   });
-  return blocks.join("\n");
+  if (!carried.length) return blocks.join("\n");
+  return [...blocks.slice(0, direct.length),
+    "〔以下编制本步无直接记载，随所属机构的设撤、改名而增减，列其原始记载〕",
+    ...blocks.slice(direct.length)].join("\n");
 }
 
 function renderLinkedTokens(element, tokens, emptyText, charsPerLine = 28, lineHeight = 18) {

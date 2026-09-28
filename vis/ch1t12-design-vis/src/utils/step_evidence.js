@@ -99,3 +99,66 @@ export function stepChangeEntityIds(changes, observedId = null) {
     ...(changes.renamed || []).flatMap(({ from, to }) => [from, to]),
   ].filter((id) => id != null))];
 }
+
+/**
+ * 本步增减的编制中，关系本身记载早于本步的（如三司宋初即有的吏员，随三司改名总计司而不再列）：
+ * 列出该编制关系的原始记载，并注明它是随所属机构变化而增减。
+ * @param existingKeys 已由 stepEvidenceItems 列出的记载键，避免重复
+ */
+export function stepCarriedStaffItems(data, changes, focusId, fromMoment, toMoment, existingKeys = new Set()) {
+  if (!changes) return [];
+  const high = Math.max(fromMoment, toMoment);
+  const titles = new Map((data?.entities || []).map((entity) => [entity.id, entity.title]));
+  const timepointById = new Map();
+  for (const timepoints of Object.values(data?.timepoints || {})) {
+    for (const timepoint of timepoints) timepointById.set(timepoint.id, timepoint);
+  }
+  // 改名两端视为同一机构：总计司下“不再列”的编制，记载挂在三司名下。
+  const aliases = (org) => {
+    const ids = new Set([org]);
+    for (const { from, to } of changes.renamed || []) {
+      if (from === org) ids.add(to);
+      if (to === org) ids.add(from);
+    }
+    return ids;
+  };
+  const verb = { added: "本步列入", removed: "本步不再列", changed: "本步员额变化" };
+  const staffChanges = [
+    ...(changes.staffAdded || []).map(({ official }) => ({ org: focusId, official, kind: "added" })),
+    ...(changes.staffRemoved || []).map(({ official }) => ({ org: focusId, official, kind: "removed" })),
+    ...(changes.staffChanged || []).map(({ official }) => ({ org: focusId, official, kind: "changed" })),
+    ...(changes.descendantStaffChanges || []).map(({ org, official, kind }) => ({ org, official, kind })),
+  ];
+  const items = [];
+  const seen = new Set();
+  for (const { org, official, kind } of staffChanges) {
+    if (org == null || official == null) continue;
+    const orgIds = aliases(org);
+    const edges = (data?.staffEdges || []).filter((edge) => edge.official === official && orgIds.has(edge.org));
+    if (edges.some((edge) => (edge.states || []).some((state) => existingKeys.has(`R${state.id ?? edge.id}`)))) continue;
+    const candidates = edges.flatMap((edge) => (edge.states || []).map((state) => {
+      const moments = [state.subject_timepoint_id, state.object_timepoint_id]
+        .map((id) => timepointMoment(timepointById.get(id))).filter((moment) => moment != null);
+      return { edge, state, moment: moments.length ? Math.max(...moments) : -Infinity };
+    }));
+    if (!candidates.length) continue;
+    // 取本步时刻前最近的一条记载；都晚于本步时取最早的。
+    const before = candidates.filter((candidate) => candidate.moment <= high).sort((a, b) => b.moment - a.moment);
+    const { edge, state } = before[0] || candidates.sort((a, b) => a.moment - b.moment)[0];
+    const key = `R${state.id ?? edge.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const point = timepointById.get(state.object_timepoint_id) || timepointById.get(state.subject_timepoint_id);
+    items.push({
+      key,
+      kind: "relation",
+      moment: null,
+      time: point?.time || "",
+      entityIds: [edge.org, edge.official],
+      label: `${titles.get(edge.org) || edge.org} → ${titles.get(edge.official) || edge.official}（编制）`,
+      event: verb[kind] || "",
+      carried: true,
+    });
+  }
+  return items;
+}
