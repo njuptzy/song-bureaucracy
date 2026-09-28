@@ -80,6 +80,7 @@ const BANDS = [
   },
   { key: "都磨勘司", lanes: ["三司都磨勘司"], items: [["主辖支收司"], ["拘收司"]] },
   { key: "帐司", lanes: ["提举三司帐司、勾院磨勘司"], items: [["印司"], ["知杂司"]] },
+  { key: "市易", lanes: ["都提举市易司"], items: [["诸路州军市易务"], ["在京市易东务上界"], ["抵当所"]] },
   {
     key: "诸司", label: "直属诸司", items: [
       ["三司衙司"], ["三司使厅"], ["三司推勘院"], ["课利司"], ["行在三司"], ["金耀门书库"], ["三司河渠司"],
@@ -88,13 +89,13 @@ const BANDS = [
   },
   {
     key: "库务", label: "所领库务", items: [
-      ["左藏库"], ["左藏钱库"], ["左藏金银库"], ["左藏丝绵库"], ["左藏生色匹帛、杂色匹帛库"], ["左藏南库"],
-      ["粮料院", [6, 6]], ["马军粮料院", [6, 6]], ["步军粮料院", [7, 7]],
+      ["左藏库"], ["左藏钱库"], ["左藏金银库"], ["左藏丝绵库"], ["左藏生色匹帛、杂色匹帛库"], ["左藏南库"], ["左藏北库"],
+      // 马、步军粮料院：太平兴国八年合为马步军粮料院（占两行即两带并成一条），端拱后复分
+      ["粮料院", [6, 6]], ["马军粮料院", [6, 6]], ["马步军粮料院", [6, 7]], ["步军粮料院", [7, 7]],
       ["东、西八作司"], ["东八作司"], ["西八作司"], ["祗候库"], ["布库"], ["在京斗秤务"], ["西染院"], ["作坊物料库"],
       ["京西河洛抽税竹木务"], ["事材场"], ["东西退材场"], ["东水碾磨务"], ["西水碾磨务"], ["大通门水磨务"], ["弓弩院"],
     ],
   },
-  { key: "市易", lanes: ["都提举市易司"], items: [["诸路州军市易务"], ["在京市易东务上界"], ["抵当所"]] },
 ];
 
 const SELF_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "duty_transfer", "reorganize", "incorporate"]);
@@ -164,6 +165,52 @@ function layout(model, x) {
   }
   const laneBand = new Map(bands.flatMap((band) => band.lanes.map((org) => [org.id, band])));
   return { bands, itemByOrg, laneBand, bottom: y };
+}
+
+// 编制细带上的员额：逐段合计在任各官的员额（权、权发遣等无定员的不计），员额变了另起一段
+function quotaRuns(segment) {
+  const numeric = segment.parts.filter((part) => /^\d+$/.test(String(part.quota)));
+  if (!numeric.length) return [];
+  const cuts = [...new Set([segment.start, ...segment.parts.flatMap((part) => [part.start, part.end])])]
+    .filter((moment) => moment >= segment.start - EPS && moment < segment.end - EPS).sort((a, b) => a - b);
+  const runs = [];
+  for (const moment of cuts) {
+    const covering = numeric.filter((part) => part.start <= moment + EPS && moment < part.end - EPS);
+    const quota = covering.length ? d3.sum(covering, (part) => Number(part.quota)) : null;
+    if (runs.length && runs.at(-1).quota === quota) continue;
+    runs.push({ start: moment, quota });
+  }
+  return runs;
+}
+
+// 细带名称与员额：首段写“名称 N员”，员额变化处再写“N员”
+function drawStaffLabels(layer, segment, x, y, size, clipEnd) {
+  const runs = quotaRuns(segment);
+  const x0 = x(segment.start);
+  const x1 = clipEnd;
+  // 首段员额：细带起点的员额；起点无定员而紧接着就有的（如权副使在前、副使稍后），也写在名称后
+  const firstKnown = runs.find((run) => run.quota != null);
+  const first = firstKnown && x(firstKnown.start) < x0 + textWidth(`${segment.name} 00员`, size) + 10 ? firstKnown : null;
+  const head = first?.quota != null ? `${segment.name} ${first.quota}员` : segment.name;
+  const headEnd = x0 + 3 + textWidth(head, size);
+  if (x1 - x0 > textWidth(head, size) + 6) {
+    layer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", y).attr("font-size", size).text(head);
+  } else if (x1 - x0 > textWidth(segment.name, size) + 6) {
+    layer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", y).attr("font-size", size).text(segment.name);
+  }
+  let lastEnd = headEnd;
+  runs.forEach((run, index) => {
+    if (run === first || run.start < (first?.start ?? -Infinity)) return;
+    if (run.quota == null) return;
+    const px = x(run.start);
+    const text = `${run.quota}员`;
+    const next = runs[index + 1] ? x(runs[index + 1].start) : x1;
+    if (px < lastEnd + 4 || next - px < textWidth(text, size) + 6) return;
+    layer.append("line").attr("x1", px).attr("x2", px).attr("y1", y - size * 0.9).attr("y2", y + size * 0.25)
+      .attr("stroke", "#fff").attr("stroke-opacity", 0.8).attr("stroke-width", 0.8);
+    layer.append("text").attr("class", "band-label").attr("x", px + 3).attr("y", y).attr("font-size", size).text(text);
+    lastEnd = px + 3 + textWidth(text, size);
+  });
 }
 
 // 各机构自身的编制：按长官、副贰、属官分行，同名（含权、权发遣）并为一条细带
@@ -335,7 +382,8 @@ function render(raw) {
   // ── 三司之“身”：自三司带下缘延伸到最后一条所属色带，各带都嵌在里面
   {
     const last = bands.at(-1);
-    const bodyBottom = last.noteTop + NOTE_LINE * 2 + 4;
+    // 留出最后一条色带下方改隶去向那一两行
+    const bodyBottom = last.noteTop + NOTE_LINE * 2 + 38;
     const x0 = x(START);
     const x1 = x(1082.3846);
     branchLayer.append("rect").attr("x", x0).attr("y", trunk.y).attr("width", x1 - x0).attr("height", bodyBottom - trunk.y)
@@ -538,9 +586,7 @@ function render(raw) {
         const y = laneTop + segment.row * 10.5;
         itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", y).attr("width", x1 - x0).attr("height", 9)
           .attr("rx", 1.5).attr("fill", STRIP_FILL[lane.label]).datum({ strip: segment });
-        if (x1 - x0 > textWidth(segment.name, 8) + 6) {
-          textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", y + 7.2).attr("font-size", 8).text(segment.name);
-        }
+        drawStaffLabels(textLayer, segment, x, y + 7.2, 8, x1);
       }
       laneTop += lane.rows * 10.5;
     }
@@ -551,7 +597,10 @@ function render(raw) {
     if (!band.staffLanes?.length) continue;
     let laneTop = band.y + band.titleH;
     for (const lane of band.staffLanes) {
-      textLayer.append("text").attr("class", "note").attr("x", LEFT - 22).attr("y", laneTop + 6.5).attr("text-anchor", "end")
+      // 后设的机构（色带起点在右）：分行名写在色带起点左侧，不留在最左边
+      const bandStart = x(band.spans[0]?.start ?? START);
+      const labelX = bandStart > LEFT + 40 ? bandStart - 40 : LEFT - 22;
+      textLayer.append("text").attr("class", "note").attr("x", labelX).attr("y", laneTop + 6.5).attr("text-anchor", "end")
         .attr("font-size", 8).text(lane.label);
       for (const segment of lane.segments) {
         const x0 = x(segment.start);
@@ -559,10 +608,7 @@ function render(raw) {
         const y = laneTop + segment.row * STAFF_ROW;
         itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", y).attr("width", x1 - x0).attr("height", STAFF_STRIPE)
           .attr("rx", 1.2).attr("fill", STAFF_FILL[lane.label]).attr("opacity", 0.9).datum({ strip: segment });
-        for (let px = x0 + 3; px < x1 - textWidth(segment.name, 7) - 3; px += 620) {
-          textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", y + 6).attr("font-size", 7)
-            .attr("opacity", px === x0 + 3 ? 1 : 0.7).text(segment.name);
-        }
+        drawStaffLabels(textLayer, segment, x, y + 6, 7, x1);
       }
       laneTop += lane.rows * STAFF_ROW;
     }
@@ -580,6 +626,13 @@ function render(raw) {
     if (!source || !target || source.band !== target.band || source.band.braid || source === target) continue;
     // 同一行前后相接（夏税案→两税案）是延续；只有从别的行并入的才算合并
     if (source.row0 === target.row0) continue;
+    // 并成的机构本就占着来源那一行（马步军粮料院占马军、步军两行）：也是延续
+    if (source.row0 >= target.row0 && source.row1 <= target.row1) continue;
+    // 一分为几（粮料院分为三院、马步军粮料院复分）不是并入：各分支在自己的行上接着走
+    const sameMoment = (l) => Math.abs(l.moment - link.moment) < 0.02;
+    const fanOut = model.links.filter((l) => l.source === link.source && sameMoment(l) && itemByOrg.get(l.target)?.band === source.band).length;
+    const fanIn = model.links.filter((l) => l.target === link.target && sameMoment(l) && itemByOrg.get(l.source)?.band === source.band).length;
+    if (fanOut > 1 && fanIn === 1) continue;
     const adjacent = source.row0 === target.row1 + 1 || source.row1 === target.row0 - 1;
     mergeOut.set(`${link.source}:${link.moment.toFixed(3)}`, { target, adjacent });
     // 相邻并入：并入之后目标细带把来源那一行也占上，两条并成一条粗带
@@ -599,6 +652,8 @@ function render(raw) {
       const y0 = item.y;
       const y1 = item.y + STRIPE;
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
+      const nextInterval = org.intervals[index + 1];
+      const continuesAfter = nextInterval && Math.abs(nextInterval.start - interval.end) < EPS;
       const hasSuccessor = model.links.some((link) => link.source === org.id && Math.abs(link.moment - interval.end) < 0.02);
       const endsWithLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.end - interval.end) < 0.01));
       const merge = mergeOut.get(`${org.id}:${interval.end.toFixed(3)}`);
@@ -607,7 +662,7 @@ function render(raw) {
       const flowLen = 36;
       // 撤销：所属色带仍在而本机构结束（无后继、非并入）——末段渐隐
       const bandGoesOn = band.spans.some((span) => span.start <= interval.start + EPS && interval.end < span.end - 0.01);
-      const fadeOut = !merge && !hasSuccessor && !endsWithLane && bandGoesOn ? Math.min(26, (x1 - x0) / 3) : 0;
+      const fadeOut = !merge && !hasSuccessor && !endsWithLane && !continuesAfter && bandGoesOn ? Math.min(26, (x1 - x0) / 3) : 0;
       const bodyEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1 - fadeOut;
       const g = itemLayer.append("g").attr("class", "band").datum({ org, band, item });
       // 本段内的占行：并入发生后把来源行也占上
@@ -853,16 +908,42 @@ function render(raw) {
       exits.push({ band, org, interval, dest: exitText(interval.exit) });
     }
   }
+  // 元丰改制时改隶的：去向直接写在色带右端外侧，各路细带平着引出、就近汇到去向名下
+  // （细带本身就是机构，不再重复列名）。同一色带的几路去向按细带位置上下排开、互不重叠。
+  const AT_REFORM = 1081.9;
+  const rightX = x(1082.3846) + 12;
+  const rightTaken = [];
+  for (const [, entries] of d3.groups(exits.filter((entry) => entry.interval.end >= AT_REFORM), (entry) => `${entry.band.key}|${entry.dest}`)
+    .sort(([, a], [, b]) => d3.mean(a, (entry) => placeOf(entry.org.id).y) - d3.mean(b, (entry) => placeOf(entry.org.id).y))) {
+    const { dest } = entries[0];
+    let destY = d3.mean(entries, (entry) => placeOf(entry.org.id).y);
+    for (const taken of rightTaken.sort((a, b) => a - b)) if (Math.abs(destY - taken) < 13) destY = taken + 13;
+    rightTaken.push(destY);
+    for (const entry of entries) {
+      const from = placeOf(entry.org.id);
+      const mx = x(entry.interval.end);
+      linkLayer.append("path").attr("d", `M${mx - 4},${from.y} C${rightX - 8},${from.y} ${rightX - 10},${destY} ${rightX - 2},${destY}`)
+        .attr("fill", "none").attr("stroke", COLOR.group).attr("stroke-opacity", 0.55).attr("stroke-width", Math.max(1.2, Math.min(from.h * 0.6, 4)));
+    }
+    const text = dest.replace(/^改隶/, "→ ");
+    const room = Math.floor((width - 4 - rightX) / 10);
+    textLayer.append("text").attr("class", "note note-exit").attr("x", rightX).attr("y", destY + 3.5).attr("font-size", 10)
+      .attr("font-weight", "bold").text(text.length > room ? `${text.slice(0, room - 1)}…` : text);
+  }
   const exitRows = new Map();
-  for (const [, entries] of d3.groups(exits, (entry) => `${entry.band.key}|${entry.interval.end.toFixed(3)}|${entry.dest}`)) {
+  for (const [, entries] of d3.groups(exits.filter((entry) => entry.interval.end < AT_REFORM), (entry) => `${entry.band.key}|${entry.interval.end.toFixed(3)}|${entry.dest}`)) {
     const { band, interval, dest } = entries[0];
     const mx = x(interval.end);
     const destX = mx + 30;
-    // 同一色带、同一时刻的几路去向上下错开
-    const rowKey = `${band.key}|${interval.end.toFixed(2)}`;
-    const row = exitRows.get(rowKey) || 0;
-    exitRows.set(rowKey, row + 1);
-    const destY = band.y + band.h + 30 + row * 13;
+    // 写在两行注记之下；与同一色带已写的去向左右相撞时下移一行
+    const names = entries.map((entry) => entry.org.title).join("、");
+    const spanEnd = Math.min(width - 6, destX + 3 + textWidth(dest, 10) + 6 + textWidth(names, 9));
+    const taken = exitRows.get(band.key) || [];
+    let row = 0;
+    while (taken.some((span) => span.row === row && destX < span.b + 8 && spanEnd > span.a - 8)) row += 1;
+    taken.push({ row, a: destX, b: spanEnd });
+    exitRows.set(band.key, taken);
+    const destY = band.y + band.h + 40 + row * 13;
     for (const entry of entries) {
       const from = placeOf(entry.org.id);
       linkLayer.append("path").attr("d", `M${mx - 10},${from.y} C${mx + 12},${from.y} ${destX - 20},${destY} ${destX},${destY}`)
@@ -870,7 +951,6 @@ function render(raw) {
     }
     textLayer.append("text").attr("class", "note note-exit").attr("x", destX + 3).attr("y", destY + 3.5).attr("font-size", 10)
       .attr("font-weight", "bold").text(dest);
-    const names = entries.map((entry) => entry.org.title).join("、");
     const namesX = destX + 3 + textWidth(dest, 10) + 6;
     const room = Math.max(0, Math.floor((width - 6 - namesX) / 9));
     if (room >= 3) {

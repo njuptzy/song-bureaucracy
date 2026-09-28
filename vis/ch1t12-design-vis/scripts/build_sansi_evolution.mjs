@@ -180,6 +180,22 @@ function eventsOf(id) {
     .sort((a, b) => a.moment - b.moment);
 }
 
+// 截面判为“撤”、但本机构在同一时刻有改隶记载（如弓弩院熙宁后改隶军器监，军器监在截面中
+// 因无设立记载而不在场）：按改隶处理，去向取该时刻所挂的上级。
+const timepointMomentById = new Map(Object.values(data.timepoints).flat()
+  .map((timepoint) => [timepoint.id, timepointMoment(timepoint)]));
+for (const [id, intervals] of orgIntervals) {
+  const last = intervals.at(-1);
+  if (last.exit?.kind !== "撤" || last.end == null) continue;
+  const moved = (data.timepoints[String(id)] || []).some((timepoint) => timepoint.event_type === "affiliation_change"
+    && Math.abs((timepointMoment(timepoint) ?? -1) - last.end) < 0.02);
+  if (!moved) continue;
+  const to = data.hierarchyEdges.filter((edge) => edge.child === id && !roots.includes(edge.parent)
+    && edge.states.some((state) => Math.abs((timepointMomentById.get(state.object_timepoint_id) ?? -1) - last.end) < 0.02))
+    .map((edge) => edge.parent);
+  if (to.length) last.exit = { kind: "移出", to: [...new Set(to)].sort((a, b) => a - b) };
+}
+
 const orgs = [...orgIntervals].map(([id, intervals]) => ({
   id,
   title: titleOf(id),
