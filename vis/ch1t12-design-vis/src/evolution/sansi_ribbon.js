@@ -45,9 +45,11 @@ const BANDS = [
   // 勾院：三部勾院本隶各部，为让分合直接汇成一股，三股相邻编成一条辫带（盐铁、户部相邻，因 972 年二院先合）；
   // 合并时三股靠拢贴成一条粗带（三司直属的盐铁户部勾院、三司勾院、三司都勾院），分开时再张开。
   {
-    key: "勾院", braid: 3, items: [
-      ["三司盐铁勾院", [0, 0]], ["左计勾院", [0, 0]], ["三司户部勾院", [1, 1]], ["三司度支勾院", [2, 2]], ["右计勾院", [2, 2]],
-      ["盐铁、户部勾院", [0, 1]], ["三司勾院", [0, 2]], ["三司都勾院", [0, 2]],
+    // 每股拆成上下两半（半股），使总计司时期户部勾院能一半并入左计、一半并入右计，三股匀成两股
+    key: "勾院", braid: 6, strand: STRAND / 2, items: [
+      ["三司盐铁勾院", [0, 1]], ["三司户部勾院", [2, 3]], ["三司度支勾院", [4, 5]],
+      ["左计勾院", [0, 2]], ["右计勾院", [3, 5]],
+      ["盐铁、户部勾院", [0, 3]], ["三司勾院", [0, 5]], ["三司都勾院", [0, 5]],
     ],
   },
   { key: "开拆司", lanes: ["三司开拆司"], items: [["发放司"], ["勾凿司"], ["催驱司"], ["受事司"], ["帐籍司"]] },
@@ -119,15 +121,16 @@ function layout(model, x) {
     band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0;
     band.y = y;
     band.rowsTop = y + band.titleH + band.stripH;
-    band.h = spec.braid ? spec.braid * STRAND + (spec.braid - 1) * STRAND_GAP
+    band.strand = spec.strand || STRAND;
+    band.h = spec.braid ? spec.braid * band.strand + (spec.braid - 1) * STRAND_GAP * (band.strand / STRAND)
       : band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
     band.noteTop = y + band.h + 4;
     band.stripLanes = spec.trunk ? stripLanes : null;
     for (const item of band.items) {
       item.band = band;
       if (spec.braid) {
-        item.y = band.y + item.row0 * (STRAND + STRAND_GAP);
-        item.h = (item.row1 - item.row0) * (STRAND + STRAND_GAP) + STRAND;
+        item.y = band.y + item.row0 * band.strand;
+        item.h = (item.row1 - item.row0 + 1) * band.strand;
       } else {
         item.y = band.rowsTop + item.row0 * ROW + 0.8;
         item.h = (item.row1 - item.row0) * ROW + STRIPE;
@@ -333,13 +336,14 @@ function render(raw) {
       if (b - a < EPS) continue;
       const mid = (a + b) / 2;
       const groups = band.items.filter((item) => orgAt([item.org], mid)).sort((p, q) => p.row0 - q.row0);
-      const total = d3.sum(groups, (item) => (item.row1 - item.row0 + 1) * STRAND) + Math.max(0, groups.length - 1) * STRAND_GAP;
+      const strand = band.strand;
+      const total = d3.sum(groups, (item) => (item.row1 - item.row0 + 1) * strand) + Math.max(0, groups.length - 1) * STRAND_GAP;
       let cursor = band.y + (band.h - total) / 2;
       const slots = new Map();
       for (const item of groups) {
         for (let slot = item.row0; slot <= item.row1; slot += 1) {
-          slots.set(slot, { y0: cursor, y1: cursor + STRAND, item, last: slot === item.row1 });
-          cursor += STRAND;
+          slots.set(slot, { y0: cursor, y1: cursor + strand, item, last: slot === item.row1 });
+          cursor += strand;
         }
         cursor += STRAND_GAP;
       }
@@ -398,7 +402,8 @@ function render(raw) {
       }
     }
     for (const run of runs) {
-      const size = run.item.row1 > run.item.row0 ? 10.5 : 9;
+      const merged = (run.item.row1 - run.item.row0 + 1) * band.strand > STRAND + 1;
+      const size = merged ? 10.5 : 9;
       const title = run.item.org.title;
       const width = textWidth(title, size);
       const x0 = x(run.a) + 18;
@@ -410,7 +415,7 @@ function render(raw) {
         const posEnd = segment.slots.get(run.item.row1);
         textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", (pos.y0 + posEnd.y1) / 2 + size * 0.36)
           .attr("font-size", size).attr("opacity", px === x0 ? 1 : 0.7)
-          .style("font-family", run.item.row1 > run.item.row0 ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(title);
+          .style("font-family", merged ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(title);
       }
     }
   }
