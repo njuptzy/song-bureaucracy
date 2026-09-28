@@ -69,7 +69,9 @@ def is_temp(value) -> bool:
     return isinstance(value, str) and value.startswith("tmp:")
 
 
-INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属")
+# 上下级机构可新增：用于补辞典明载而原抽取遗漏的隶属（如“分隶”机构在另一上级设立后
+# 的并行隶属）；新增边与改挂一样经过端点类型、自指与时序环校验。
+INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属", "上下级机构")
 
 
 def editable_relation_kind(relation_type: str | None) -> str | None:

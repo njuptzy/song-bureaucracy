@@ -629,7 +629,7 @@ class RevisionStoreTest(unittest.TestCase):
                 "operations": [{
                     "action": "insert",
                     "target_table": "Relationships",
-                    "after": {"subject_id": 10, "object_id": 20, "relation_type": "上下级机构"},
+                    "after": {"subject_id": 10, "object_id": 20, "relation_type": "统称与实例"},
                     "evidence": self._staff_evidence(),
                 }],
             })

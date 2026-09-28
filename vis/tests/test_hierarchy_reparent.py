@@ -162,15 +162,34 @@ class HierarchyReparentTests(unittest.TestCase):
             self.store.commit("非法草稿不能绕过正式校验")
         self.assertEqual(self.row("Relationships", 200)[1], 10)
 
-    def test_hierarchy_insert_remains_out_of_scope(self):
-        # 删除误建的上下级关系已允许（合并重复实体时需要）；新增仍不在校订范围内。
-        payload = self.payload(50)
-        operation = payload["operations"][0]
-        operation["action"] = "insert"
-        operation["after"].update(object_id=20, relation_type="上下级机构")
-        with self.assertRaises(REVISION.RevisionError):
-            self.store.add_group(payload)
+    def insert_payload(self, parent_point, child_point):
+        return {"label": "补并行隶属", "operations": [{
+            "action": "insert", "target_table": "Relationships",
+            "after": {"subject_id": parent_point, "object_id": child_point, "relation_type": "上下级机构"},
+            "evidence": [{"mode": "new", "citation": "《测试辞典》", "quotation": "丙司分隶乙司、丁司"}],
+        }]}
 
+    def test_hierarchy_relation_can_be_inserted(self):
+        # 丙司已隶乙司（201）；再补一条丁司→丙司，两上级并存。
+        self.store.add_group(self.insert_payload(50, 40))
+        self.assertEqual(self.store.preview()["validation"]["errors"], [])
+        self.store.commit("补丙司分隶丁司")
+        with sqlite3.connect(self.db) as conn:
+            rows = conn.execute(
+                "SELECT subject_id, object_id FROM Relationships WHERE relation_type='上下级机构' AND object_id=40"
+            ).fetchall()
+            self.assertEqual(sorted(rows), [(20, 40), (50, 40)])
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM Citations c JOIN Relationships r ON c.target_table='Relationships' AND c.target_id=r.id "
+                "WHERE r.subject_id=50 AND r.object_id=40").fetchone()[0], 1)
+
+    def test_inserted_hierarchy_relation_rejects_cycle_and_self_parent(self):
+        # 甲→乙→丙已存在；新增丙→甲成环，丙→丙自指，均不得进入草稿。
+        for parent_point, child_point in ((40, 10), (40, 40)):
+            with self.subTest(parent=parent_point, child=child_point):
+                with self.assertRaises(REVISION.RevisionError):
+                    self.store.add_group(self.insert_payload(parent_point, child_point))
+                self.assertEqual(self.store.state()["draft"]["group_count"], 0)
 
 if __name__ == "__main__":
     unittest.main()
