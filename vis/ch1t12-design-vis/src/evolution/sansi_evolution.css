@@ -54,6 +54,7 @@ html, body {
 
 .intro {
   margin: 0;
+  max-width: 760px;
   padding-left: 22px;
   border-left: 2px solid var(--trunk);
   font-size: 13px;

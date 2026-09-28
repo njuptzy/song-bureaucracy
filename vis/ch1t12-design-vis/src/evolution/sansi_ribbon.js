@@ -104,6 +104,8 @@ const BANDS = [
 const SELF_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "duty_transfer", "reorganize", "incorporate"]);
 
 const svg = d3.select("#chart");
+// 机构版页面（<body data-staff="off">）不画编制：不要编制细带、员额与 ◆ 注记
+const SHOW_STAFF = document.body.dataset.staff !== "off";
 
 // ── 布局
 function layout(model, x) {
@@ -139,8 +141,8 @@ function layout(model, x) {
     }
     const rowCount = spec.braid ? 0 : rows.length;
     band.titleH = spec.braid ? 0 : spec.trunk ? 34 : spec.lanes ? 20 : 11;
-    band.staffLanes = spec.trunk || !lanes.length ? null : buildStaffLanes(model, lanes);
-    band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4
+    band.staffLanes = !SHOW_STAFF || spec.trunk || !lanes.length ? null : buildStaffLanes(model, lanes);
+    band.stripH = spec.trunk ? (SHOW_STAFF ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0)
       : band.staffLanes?.length ? d3.sum(band.staffLanes, (lane) => lane.rows) * STAFF_ROW + 3 : 0;
     band.y = y;
     band.rowsTop = y + band.titleH + band.stripH;
@@ -150,7 +152,7 @@ function layout(model, x) {
       : band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
     band.noteTop = y + band.h + 1;
     band.fullH = band.h + NOTE_H + 1;
-    band.stripLanes = spec.trunk ? stripLanes : null;
+    band.stripLanes = spec.trunk && SHOW_STAFF ? stripLanes : null;
     for (const item of band.items) {
       item.band = band;
       if (spec.braid) {
@@ -857,6 +859,7 @@ function render(raw) {
         if (!selfChange || event.event.startsWith("所属") || event.type === "staffing_change") continue;
         notes.push({ moment: event.moment, date: shortDate(event.moment, event.month, event.leap), text: event.event, kind: "self" });
       }
+      if (!SHOW_STAFF) continue;
       if (band.trunk) {
         for (const event of org.events.filter((item) => item.type === "staffing_change" && !item.event.startsWith("所属"))) {
           notes.push({ moment: event.moment, date: shortDate(event.moment, event.month, event.leap), text: event.event, kind: "staff" });
@@ -1099,17 +1102,18 @@ function render(raw) {
 }
 
 function renderLegend() {
+  const fade = `<defs><linearGradient id='lg-fade'><stop offset='0' stop-color='${COLOR.institution}' stop-opacity='0'/><stop offset='.3' stop-color='${COLOR.institution}'/><stop offset='.7' stop-color='${COLOR.institution}'/><stop offset='1' stop-color='${COLOR.institution}' stop-opacity='0'/></linearGradient></defs>`;
   const items = [
-    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/>`, "机构色带（第一层：自身；换名、断开、终止）"],
-    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><rect x='3' y='4' width='27' height='6' fill='${COLOR.strip}'/>`, "带内细带：一条即一个下级机构（第二层）"],
-    [`<defs><linearGradient id='lg-in'><stop offset='0' stop-color='#ffe2d6' stop-opacity='0'/><stop offset='.5' stop-color='#ffe2d6' stop-opacity='.2'/></linearGradient></defs><rect width='30' height='14' fill='${COLOR.institution}'/><rect x='2' y='4' width='28' height='6' fill='url(#lg-in)'/>`, "设立：渐显"],
-    [`<rect width='30' height='14' fill='${COLOR.institution}'/><rect x='2' y='2' width='26' height='4.5' fill='${COLOR.strip}'/><rect x='2' y='8' width='12' height='4.5' fill='${COLOR.strip}'/><path d='M14,8 C20,8 20,4 26,4 L26,6 C22,6 20,12.5 14,12.5 Z' fill='${COLOR.strip}'/>`, "并入：两条并成一条"],
-    [`<defs><linearGradient id='lg-out'><stop offset='.5' stop-color='#ffe2d6' stop-opacity='.2'/><stop offset='1' stop-color='#ffe2d6' stop-opacity='0'/></linearGradient></defs><rect width='30' height='14' fill='${COLOR.institution}'/><rect x='0' y='4' width='28' height='6' fill='url(#lg-out)'/>`, "撤销：渐隐"],
-    [`<path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.institution}'/>`, "分股、合股（勾院、凭由）"],
-    [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化注记"],
-    [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化注记（第三层）"],
-    [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "长官、副贰"],
-    [`<rect width='30' height='10' rx='2' fill='${STAFF_FILL.属官}'/>`, "属官（判官、推官、巡官等）"],
+    [`<rect width='30' height='14' rx='2' fill='${COLOR.trunk}'/>`, "三司本身"],
+    [`<rect width='30' height='14' rx='2' fill='${COLOR.trunk}'/><rect x='3' y='3' width='27' height='8' rx='1.5' fill='${COLOR.institution}'/>`, "一条色带即一个机构"],
+    [`<rect width='30' height='14' rx='2' fill='${COLOR.institution}'/><rect x='3' y='5' width='27' height='5' fill='rgba(255,226,214,.35)'/>`, "带内细条为其下级"],
+    [`${fade}<rect width='30' height='14' fill='${COLOR.trunk}'/><rect x='0' y='3' width='30' height='8' fill='url(#lg-fade)'/>`, "设立渐显、撤销渐隐"],
+    [`<rect width='30' height='14' fill='${COLOR.trunk}'/><path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.braid}'/>`, "并入、分合"],
+    [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化"],
+    ...(SHOW_STAFF ? [
+      [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "编制（标员额）"],
+      [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化"],
+    ] : []),
   ];
   document.getElementById("legend").innerHTML = items.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");
 }

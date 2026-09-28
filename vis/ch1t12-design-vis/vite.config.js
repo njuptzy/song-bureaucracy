@@ -17,6 +17,7 @@ export default defineConfig({
         sansiEvolution: fileURLToPath(new URL("./sansi-evolution.html", import.meta.url)),
         sansiNested: fileURLToPath(new URL("./sansi-nested.html", import.meta.url)),
         sansiRibbon: fileURLToPath(new URL("./sansi-ribbon.html", import.meta.url)),
+        sansiInstitutions: fileURLToPath(new URL("./sansi-institutions.html", import.meta.url)),
       },
     },
   },
