@@ -3,8 +3,8 @@
 //   第一层 机构自身——色带本身（换名、断开、终止），带下 ▲ 注记；
 //   第二层 下属机构——自三司分叉出的各条色带，及色带内部的细带（下级），下级后设时自带内分出；
 //   第三层 官职编制——三司带内的长官、副贰细条，各机构带下 ◆ 注记编制增减。
-// 取舍：三部勾院、三部凭由司本隶各部，为让分合直接汇成一股，与合并后的三司直属勾院、都凭由司相邻排在一起。
-// 下属过多的几类（勾院、磨勘凭由理欠、直属诸司、库务）各为一条组带，名称加〔〕以别于机构。
+// 取舍：三部勾院、三部凭由司本隶各部，为让分合直接汇成一股，各与合并后的三司直属机构编成一条辫带。
+// 下属过多的几类（磨勘诸司、直属诸司、库务）各为一条组带，名称加〔〕以别于机构。
 
 import * as d3 from "d3";
 import "./sansi_evolution.css";
@@ -21,11 +21,13 @@ const COLOR = {
   group: "#94463a",
   member: "rgba(255, 236, 226, 0.26)",
   memberDeep: "rgba(255, 236, 226, 0.16)",
-  memberMerged: "rgba(255, 226, 210, 0.42)", // 合并后跨行的一股
   link: "rgba(255, 228, 214, 0.6)",
+  divider: "rgba(255, 238, 228, 0.42)",
   staff: GOLD,
 };
 const ROW = 9;          // 带内一行
+const STRAND = 11;      // 辫带一股的厚度
+const STRAND_GAP = 6;   // 辫带分开时股间的空
 const STRIPE = 7.2;     // 带内细带厚
 const BAND_GAP = 12;
 const NOTE_LINE = 12;
@@ -40,24 +42,28 @@ const BANDS = [
       ["衣料案", [0, 0]], ["两税案", [1, 1]], ["修造案", [2, 2]], ["曲案", [3, 3]], ["衣粮案", [4, 4]], ["上供案", [5, 5]],
     ],
   },
-  // 勾院：三部勾院本隶各部，为让分合直接汇成一股，三股相邻排在此带（盐铁、户部相邻，因 972 年二院先合）；
-  // 合并后直隶三司的勾院跨三行画成一股。
+  // 勾院：三部勾院本隶各部，为让分合直接汇成一股，三股相邻编成一条辫带（盐铁、户部相邻，因 972 年二院先合）；
+  // 合并时三股靠拢贴成一条粗带（三司直属的盐铁户部勾院、三司勾院、三司都勾院），分开时再张开。
   {
-    key: "勾院", label: "勾院", items: [
+    key: "勾院", braid: 3, items: [
       ["三司盐铁勾院", [0, 0]], ["左计勾院", [0, 0]], ["三司户部勾院", [1, 1]], ["三司度支勾院", [2, 2]], ["右计勾院", [2, 2]],
       ["盐铁、户部勾院", [0, 1]], ["三司勾院", [0, 2]], ["三司都勾院", [0, 2]],
     ],
   },
   { key: "开拆司", lanes: ["三司开拆司"], items: [["发放司"], ["勾凿司"], ["催驱司"], ["受事司"], ["帐籍司"]] },
+  // 凭由、理欠：三部凭由司同理编成辫带，991 年汇为三司都凭由司，996 年征欠司再汇入为都理欠凭由司
   {
-    key: "磨勘", label: "磨勘·凭由·理欠", items: [
-      // 三部凭由司本隶各部，与勾院同理排在一起，991 年直接汇成三司都凭由司，996 年征欠司再汇入
+    key: "凭由", braid: 5, items: [
       ["盐铁凭由司", [0, 0]], ["度支凭由司", [1, 1]], ["户部凭由司", [2, 2]],
       ["三司都凭由司", [0, 2]], ["三司都理欠、凭由司", [0, 3]],
       ["征欠司", [3, 3]], ["蠲纳司", [4, 4]], ["三司都理欠司", [4, 4]],
-      ["三司都磨勘司", [5, 5]], ["主辖支收司", [6, 6]], ["拘收司", [7, 7]],
-      ["勾簿司", [8, 8]], ["三司承受御宝凭由司", [8, 8]],
-      ["提举三司帐司、勾院磨勘司", [9, 9]], ["印司", [10, 10]], ["知杂司", [11, 11]],
+    ],
+  },
+  {
+    key: "磨勘", label: "磨勘诸司", items: [
+      ["三司都磨勘司", [0, 0]], ["主辖支收司", [1, 1]], ["拘收司", [2, 2]],
+      ["勾簿司", [3, 3]], ["三司承受御宝凭由司", [3, 3]],
+      ["提举三司帐司、勾院磨勘司", [4, 4]], ["印司", [5, 5]], ["知杂司", [6, 6]],
     ],
   },
   { key: "诸司", label: "直属诸司", items: [["三司衙司"], ["三司使厅"], ["三司推勘院"], ["课利司"], ["行在三司"], ["金耀门书库"], ["三司河渠司"]] },
@@ -108,18 +114,24 @@ function layout(model, x) {
       extents.forEach((extent) => reserve(row, extent));
       band.items.push({ org, row0: row, row1: row });
     }
-    const rowCount = rows.length;
-    band.titleH = spec.trunk ? 30 : spec.lanes ? 17 : 14;
+    const rowCount = spec.braid ? 0 : rows.length;
+    band.titleH = spec.braid ? 0 : spec.trunk ? 30 : spec.lanes ? 17 : 14;
     band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0;
     band.y = y;
     band.rowsTop = y + band.titleH + band.stripH;
-    band.h = band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
+    band.h = spec.braid ? spec.braid * STRAND + (spec.braid - 1) * STRAND_GAP
+      : band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
     band.noteTop = y + band.h + 4;
     band.stripLanes = spec.trunk ? stripLanes : null;
     for (const item of band.items) {
       item.band = band;
-      item.y = band.rowsTop + item.row0 * ROW + 0.8;
-      item.h = (item.row1 - item.row0) * ROW + STRIPE;
+      if (spec.braid) {
+        item.y = band.y + item.row0 * (STRAND + STRAND_GAP);
+        item.h = (item.row1 - item.row0) * (STRAND + STRAND_GAP) + STRAND;
+      } else {
+        item.y = band.rowsTop + item.row0 * ROW + 0.8;
+        item.h = (item.row1 - item.row0) * ROW + STRIPE;
+      }
       itemByOrg.set(item.org.id, item);
     }
     const memberOrgs = band.items.map((item) => item.org);
@@ -296,6 +308,8 @@ function render(raw) {
           if (!continues) drawBandTitle(band, org.title, x0, x1);
         });
       }
+    } else if (band.braid) {
+      drawBraid(band);
     } else {
       for (const span of band.spans) {
         const x0 = x(span.start);
@@ -303,6 +317,85 @@ function render(raw) {
         bandLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.h)
           .attr("rx", 3).attr("fill", COLOR.group).datum({ band });
         drawBandTitle(band, `〔${band.label}〕`, x0, x1);
+      }
+    }
+  }
+
+  // 辫带：逐时段按在任机构把各股排开或贴拢，股的上下边缘平滑弯曲——分合即色带本身的汇与分。
+  function drawBraid(band) {
+    const cuts = new Set();
+    for (const item of band.items) for (const interval of item.org.intervals) { cuts.add(interval.start); cuts.add(interval.end); }
+    const moments = [...cuts].sort((a, b) => a - b);
+    const segments = [];
+    for (let index = 0; index + 1 < moments.length; index += 1) {
+      const a = moments[index];
+      const b = moments[index + 1];
+      if (b - a < EPS) continue;
+      const mid = (a + b) / 2;
+      const groups = band.items.filter((item) => orgAt([item.org], mid)).sort((p, q) => p.row0 - q.row0);
+      const total = d3.sum(groups, (item) => (item.row1 - item.row0 + 1) * STRAND) + Math.max(0, groups.length - 1) * STRAND_GAP;
+      let cursor = band.y + (band.h - total) / 2;
+      const slots = new Map();
+      for (const item of groups) {
+        for (let slot = item.row0; slot <= item.row1; slot += 1) {
+          slots.set(slot, { y0: cursor, y1: cursor + STRAND, item, last: slot === item.row1 });
+          cursor += STRAND;
+        }
+        cursor += STRAND_GAP;
+      }
+      segments.push({ a, b, slots, groups });
+    }
+    const area = d3.area().x((point) => point[0]).y0((point) => point[1]).y1((point) => point[2]).curve(d3.curveMonotoneX);
+    for (let slot = 0; slot < band.braid; slot += 1) {
+      // 不在任的时段厚度为零，停在上一次（或下一次）的中线，使股在该处收拢或长出
+      let lastCenter = null;
+      const firstActive = segments.find((segment) => segment.slots.has(slot));
+      if (!firstActive) continue;
+      lastCenter = (firstActive.slots.get(slot).y0 + firstActive.slots.get(slot).y1) / 2;
+      const points = [];
+      segments.forEach((segment, index) => {
+        const pos = segment.slots.get(slot);
+        let y0;
+        let y1;
+        if (pos) {
+          y0 = pos.y0;
+          y1 = pos.last ? pos.y1 : pos.y1 + 0.8; // 同一股内相邻行略叠，免出缝
+          lastCenter = (pos.y0 + pos.y1) / 2;
+        } else {
+          y0 = lastCenter;
+          y1 = lastCenter;
+        }
+        const xa = x(segment.a);
+        const xb = x(segment.b);
+        const ease = Math.min(18, (xb - xa) / 2.5);
+        points.push([index === 0 ? xa : xa + ease, y0, y1], [index === segments.length - 1 ? xb : xb - ease, y0, y1]);
+      });
+      bandLayer.append("path").attr("class", "band").attr("d", area(points)).attr("fill", COLOR.institution)
+        .datum({ braid: band, slot, segments });
+    }
+    // 名称：每股（或合成的一股）在任一段的起点写一次，长段隔一段再写
+    const runs = [];
+    for (const segment of segments) {
+      for (const item of segment.groups) {
+        const last = runs.findLast((run) => run.item === item);
+        if (last && Math.abs(last.b - segment.a) < EPS) { last.b = segment.b; last.segs.push(segment); }
+        else runs.push({ item, a: segment.a, b: segment.b, segs: [segment] });
+      }
+    }
+    for (const run of runs) {
+      const size = run.item.row1 > run.item.row0 ? 10.5 : 9;
+      const title = run.item.org.title;
+      const width = textWidth(title, size);
+      const x0 = x(run.a) + 18;
+      const x1 = x(run.b) - 14;
+      if (x1 - x0 < width + 4) continue;
+      for (let px = x0; px < x1 - width; px += 620) {
+        const segment = run.segs.find((item) => x(item.b) > px + width) || run.segs[0];
+        const pos = segment.slots.get(run.item.row0);
+        const posEnd = segment.slots.get(run.item.row1);
+        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", (pos.y0 + posEnd.y1) / 2 + size * 0.36)
+          .attr("font-size", size).attr("opacity", px === x0 ? 1 : 0.7)
+          .style("font-family", run.item.row1 > run.item.row0 ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(title);
       }
     }
   }
@@ -340,39 +433,39 @@ function render(raw) {
     }
   }
 
-  // ── 带内细带（第二层：下级）
-  const memberIds = new Set(itemByOrg.keys());
+  // ── 带内下级（第二层）：同一色带内以细分隔线分行，名称为白色小字；后设者由分隔线弯出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
-    const nested = org.intervals.some((interval) => interval.parents.some((id) => memberIds.has(id) && itemByOrg.get(id).band === band));
+    if (band.braid) continue;
     org.intervals.forEach((interval, index) => {
       const previous = org.intervals[index - 1];
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
-      itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", item.h)
-        .attr("rx", 1.5).attr("fill", item.row1 > item.row0 ? COLOR.memberMerged : nested ? COLOR.memberDeep : COLOR.member).datum({ org, band, item });
+      const lineY = item.y - 0.6;
+      linkLayer.append("line").attr("x1", x0).attr("x2", x1).attr("y1", lineY).attr("y2", lineY)
+        .attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
+      itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y - 0.5).attr("width", x1 - x0).attr("height", ROW)
+        .attr("fill", "transparent").datum({ org, band, item });
       if (interval.parents.length > 1) {
-        itemLayer.append("rect").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", item.h)
-          .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.45).style("pointer-events", "none");
+        itemLayer.append("rect").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", STRIPE)
+          .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
       }
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
-      const labelSize = 7.5;
-      if (!continues && x1 - x0 > textWidth(org.title, labelSize) * 0.9 + 4) {
-        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", item.y + item.h / 2 + 2.7)
-          .attr("font-size", labelSize).attr("opacity", 0.95).text(org.title);
+      const labelSize = 7.8;
+      if (!continues && x1 - x0 > textWidth(org.title, labelSize) + 6) {
+        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", item.y + STRIPE / 2 + 2.8)
+          .attr("font-size", labelSize).attr("opacity", 0.92).text(org.title);
       }
       for (let px = x0 + 620; px < x1 - textWidth(org.title, labelSize) - 20; px += 620) {
-        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", item.y + item.h / 2 + 2.7)
-          .attr("font-size", labelSize).attr("opacity", 0.55).text(org.title);
+        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", item.y + STRIPE / 2 + 2.8)
+          .attr("font-size", labelSize).attr("opacity", 0.5).text(org.title);
       }
-      // 后设的下级：自本带标题行分出
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
       if (bandSpan && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
-        const y0 = band.y + band.titleH + band.stripH - 2;
-        const y1 = item.y + item.h / 2;
-        linkLayer.append("path").attr("d", `M${x0 - 20},${y0} C${x0 - 6},${y0} ${x0 - 8},${y1} ${x0 + 2},${y1}`)
-          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", Math.min(item.h, 5));
+        const y0 = band.y + band.titleH + band.stripH - 1;
+        linkLayer.append("path").attr("d", `M${x0 - 22},${y0} C${x0 - 8},${y0} ${x0 - 8},${lineY} ${x0},${lineY}`)
+          .attr("fill", "none").attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
       }
     });
   }
@@ -400,23 +493,16 @@ function render(raw) {
       if (drawn.has(key)) continue;
       drawn.add(key);
       const mx = x(link.moment);
-      const sameBand = a.top === b.top;
-      const adjacent = sameBand || Math.abs(b.top - a.bottom) < 40 || Math.abs(a.top - b.bottom) < 40;
-      if (adjacent && Math.abs(b.y - a.y) < 70) {
-        // 同带或相邻带：直接汇流
-        const span = Math.min(24, 8 + Math.abs(b.y - a.y) * 0.3);
+      const bandA = itemByOrg.get(source)?.band || laneBand.get(source);
+      const bandB = itemByOrg.get(target)?.band || laneBand.get(target);
+      if (bandA === bandB && bandA?.braid) continue; // 辫带的分合由形状本身表达
+      if (bandA === bandB) {
+        // 同一色带内：以分隔线弯过去
+        const span = Math.min(22, 8 + Math.abs(b.y - a.y) * 0.3);
         linkLayer.append("path").attr("d", `M${mx - span},${a.y} C${mx - 2},${a.y} ${mx + 2},${b.y} ${mx + span},${b.y}`)
-          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", Math.max(1.4, Math.min(a.h, b.h) * 0.7)).attr("stroke-linecap", "round");
+          .attr("fill", "none").attr("stroke", COLOR.divider).attr("stroke-width", 1);
       } else {
-        // 跨带：源头末端朝目标方向弯一小钩，目标起端自对侧弯入；中间不画线，悬停时再显示
-        const dir = b.y > a.y ? 1 : -1;
-        const w = Math.max(1.6, Math.min(a.h, b.h, 6) * 0.8);
-        const hookA = Math.min(9, Math.abs((dir > 0 ? a.bottom : a.top) - a.y) - 1);
-        const hookB = Math.min(9, Math.abs((dir > 0 ? b.top : b.bottom) - b.y) - 1);
-        linkLayer.append("path").attr("d", `M${mx - 14},${a.y} C${mx - 3},${a.y} ${mx},${a.y} ${mx},${a.y + dir * hookA}`)
-          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", w).attr("stroke-linecap", "round");
-        linkLayer.append("path").attr("d", `M${mx},${b.y - dir * hookB} C${mx},${b.y} ${mx + 3},${b.y} ${mx + 14},${b.y}`)
-          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", w).attr("stroke-linecap", "round");
+        // 跨带：不画线，悬停时再显示
         farLinks.push({ source, target, d: `M${mx - 16},${a.y} C${mx + 6},${a.y} ${mx - 6},${b.y} ${mx + 16},${b.y}`, title: `${link.time}：${link.sourceTitle} → ${link.targetTitle}` });
       }
     }
@@ -571,6 +657,12 @@ function render(raw) {
   const hitOf = (datum, event) => {
     const moment = invert(d3.pointer(event, svg.node())[0]);
     if (datum.strip) return { html: stripHtml(datum.strip) };
+    if (datum.braid) {
+      const segment = datum.segments.find((item) => item.a <= moment + EPS && moment < item.b - EPS);
+      const item = segment?.slots.get(datum.slot)?.item;
+      const hit = item && orgAt([item.org], moment);
+      return hit ? { html: bandHtml(model, hit, moment), org: item.org } : null;
+    }
     if (datum.org) {
       const hit = orgAt([datum.org], moment);
       return hit ? { html: bandHtml(model, hit, moment), org: datum.org } : null;
@@ -590,7 +682,8 @@ function render(raw) {
   root.selectAll(".band")
     .style("cursor", "pointer")
     .on("mouseenter", (event, datum) => {
-      const ids = datum.org ? [datum.org.id] : datum.band ? [...datum.band.lanes, ...datum.band.items.map((item) => item.org)].map((org) => org.id) : [];
+      const ids = datum.org ? [datum.org.id] : datum.braid ? datum.braid.items.map((item) => item.org.id)
+        : datum.band ? [...datum.band.lanes, ...datum.band.items.map((item) => item.org)].map((org) => org.id) : [];
       showLinksOf(ids);
     })
     .on("mouseenter.tip mousemove", (event, datum) => {
@@ -604,7 +697,8 @@ function render(raw) {
 function renderLegend() {
   const items = [
     [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/>`, "机构色带（第一层：自身；换名、断开、终止）"],
-    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><rect x='2' y='6' width='26' height='4' fill='${COLOR.member}'/>`, "带内细带：其下级（第二层）"],
+    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><line x1='2' x2='28' y1='6.5' y2='6.5' stroke='${COLOR.divider}'/>`, "带内分行：其下级（第二层）"],
+    [`<path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.institution}'/>`, "分股、合股（勾院、凭由）"],
     [`<rect width='30' height='12' rx='2' fill='${COLOR.group}'/>`, "〔组带〕同类下级合为一条"],
     [`<path d='M0,8 C10,8 12,2 30,2' stroke='${COLOR.institution}' stroke-width='3' fill='none'/>`, "自上级分出"],
     [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化注记"],
