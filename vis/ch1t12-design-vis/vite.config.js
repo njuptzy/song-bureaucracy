@@ -15,6 +15,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         sansiEvolution: fileURLToPath(new URL("./sansi-evolution.html", import.meta.url)),
+        sansiNested: fileURLToPath(new URL("./sansi-nested.html", import.meta.url)),
       },
     },
   },
