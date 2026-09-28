@@ -43,7 +43,8 @@ test("有同名词条时直接使用，不读取来源词条", async () => {
     dictionary: { 勾院: direct },
     entityDictionarySources: { 549: [{ entries: [{ title: "别的" }] }] },
   }, { id: 549, title: "勾院" });
-  assert.equal(resolved.entry, direct);
+  // 直接使用同名词条的内容，并补上词头。
+  assert.deepEqual(resolved.entry, { ...direct, title: "勾院" });
   assert.equal(resolved.via, null);
 });
 
@@ -126,4 +127,14 @@ test("来源词条只摘出提到本实体的句子，并按栏目归类", async
   assert.deepEqual(sourceMentions(gouyuan, "盐铁、户部勾院").origin, ["②开宝五年（972）十二月，盐铁、户部二勾院合并为盐铁、户部勾院，度支勾院仍为一院。"]);
   // 去前缀至少保留 4 字：“部勾院”不能误中“《三部勾院》”。
   assert.deepEqual(sourceMentions({ duty: "纠察三司钱谷（《宋史·职官志》2《三部勾院》）。" }, "盐铁、户部勾院").duty, []);
+});
+
+test("单独显示辞典正文时补回词头", async () => {
+  const { resolveEntityDictionary, entityDictionaryOriginal, withHeadword } = await import("./dictionary_entry.js");
+  assert.equal(withHeadword("药蜜库", "监当局名。隶三司百官案。"), "【药蜜库】监当局名。隶三司百官案。");
+  assert.equal(withHeadword("药蜜库", ""), "");
+  // 接口返回的条目以词头为键、条目本身不带 title。
+  const data = { dictionary: { 药蜜库: { text: "监当局名。隶三司百官案。" } }, buildRecords: {} };
+  const resolved = resolveEntityDictionary(data, { id: 1, title: "药蜜库" });
+  assert.ok(entityDictionaryOriginal(resolved).startsWith("【药蜜库】监当局名"));
 });

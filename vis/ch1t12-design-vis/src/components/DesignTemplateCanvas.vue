@@ -127,6 +127,7 @@ import {
 } from "../utils/evolution_context";
 import {
   entityDictionaryOriginal,
+  withHeadword,
   entrySourceLabel,
   mentionNames,
   mergedSectionNote,
@@ -1746,7 +1747,11 @@ function inlineDetailValues(entity) {
   // 词条正文（释义，常含设置与沿革，如“①官司名，隶三司。太平兴国五年……”）
   // 没有单列字段，放在沿革栏开头；合写栏只注明见哪一栏，不重复贴同一段原文。
   const lead = String(dictionary.text || "").trim();
-  const dictionaryOrigin = [lead, dictionary.origin].filter(Boolean).join("\n");
+  // 正文不重复词头，开头补上，读得出说的是哪个机构。
+  const dictionaryOrigin = withHeadword(
+    resolvedDictionary.entry?.title,
+    [lead, dictionary.origin].filter(Boolean).join("\n"),
+  );
   const merged = (key) => mergedSectionNote(dictionary, key);
   return {
     source: source || "当前实体未匹配到辞典词条。",

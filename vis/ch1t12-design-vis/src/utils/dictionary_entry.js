@@ -55,7 +55,11 @@ function pageLabel(page) {
 // 精确匹配出的来源词条（服务端 entityDictionarySources），不按名称猜测。
 export function resolveEntityDictionary(data = {}, entity = {}) {
   const direct = data.dictionary?.[entity?.title];
-  if (direct) return { entry: direct, via: null, sourceEntries: [], unmatchedSources: [], decisions: [] };
+  // 辞典按词头为键存放，条目本身不带词头；补上，供显示正文时标明是哪一条。
+  if (direct) {
+    const entry = direct.title ? direct : { ...direct, title: entity.title };
+    return { entry, via: null, sourceEntries: [], unmatchedSources: [], decisions: [] };
+  }
   const records = data.entityDictionarySources?.[String(entity?.id)] || [];
   const sourceEntries = [];
   const seen = new Set();
@@ -86,8 +90,16 @@ export function entrySourceLabel(entry = {}) {
 }
 
 // 详情面板“词条原文”：同名词条直接给原文；借来源词条时逐条标明出自哪一条。
+// 辞典正文按体例不重复词头（如“药蜜库”条正文只写“监当局名。隶三司百官案……”），
+// 单独显示时须补回词头，否则看不出说的是哪个机构。
+export function withHeadword(title, text) {
+  const body = String(text || "").trim();
+  const headword = String(title || "").trim();
+  return body && headword ? `【${headword}】${body}` : body;
+}
+
 export function entityDictionaryOriginal(resolved = {}) {
-  if (!resolved.via) return resolved.entry ? dictionaryEntryText(resolved.entry) : "";
+  if (!resolved.via) return resolved.entry ? withHeadword(resolved.entry.title, dictionaryEntryText(resolved.entry)) : "";
   return resolved.sourceEntries.map((entry) => {
     const text = String(entry.originalText || dictionaryEntryText(entry)).trim();
     return text ? `【本实体无独立词条，见${entrySourceLabel(entry)}】\n${text}` : "";
