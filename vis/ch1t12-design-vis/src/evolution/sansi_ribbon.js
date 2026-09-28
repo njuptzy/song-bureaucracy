@@ -252,11 +252,11 @@ function render(raw) {
       branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid} ${spineX + 4},${mid} ${LEFT + 2},${mid}`)
         .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 4).attr("opacity", 0.85);
     } else {
-      // 后设的：自主干引一道细线到设立处，再弯入色带起点
+      // 后设的：在起点处自上方弯入（示例中新设机构的起笔）
       const px = x(start);
-      branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid - 4} ${spineX + 6},${band.y - 6} ${spineX + 20},${band.y - 6} L${px - 24},${band.y - 6} C${px - 8},${band.y - 6} ${px - 8},${mid} ${px + 2},${mid}`)
-        .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 1.4)
-        .attr("stroke-dasharray", "4 3").attr("opacity", 0.75);
+      branchLayer.append("path").attr("d", `M${px - 30},${band.y - 10} C${px - 10},${band.y - 10} ${px - 10},${mid} ${px + 4},${mid}`)
+        .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 5)
+        .attr("stroke-linecap", "round").attr("opacity", 0.85);
     }
   }
 
@@ -376,13 +376,14 @@ function render(raw) {
   // ── 分合曲线（带内与带间）
   const placeOf = (orgId, moment, side) => {
     const item = itemByOrg.get(orgId);
-    if (item) return { y: item.y + item.h / 2, h: item.h };
+    if (item) return { y: item.y + item.h / 2, h: item.h, top: item.band.y, bottom: item.band.y + item.band.h };
     const band = laneBand.get(orgId);
-    if (band) return { y: band.y + band.titleH / 2, h: band.titleH * 0.6 };
+    if (band) return { y: band.y + band.titleH / 2, h: band.titleH * 0.6, top: band.y, bottom: band.y + band.h };
     return null;
   };
   const aliasIds = (title) => (COLLECTIVE_ALIASES[title] || []).map((alias) => model.orgByTitle.get(alias)?.id).filter(Boolean);
   const drawn = new Set();
+  const farLinks = [];
   const isKnown = (id) => itemByOrg.has(id) || laneBand.has(id);
   for (const link of model.links) {
     const sources = isKnown(link.source) ? [link.source] : aliasIds(link.sourceTitle);
@@ -395,13 +396,25 @@ function render(raw) {
       if (drawn.has(key)) continue;
       drawn.add(key);
       const mx = x(link.moment);
-      // 相邻行之间画成汇流；跨过其他色带的只用细线示意来去
-      const far = Math.abs(b.y - a.y) > 45;
-      const span = far ? Math.min(40, 12 + Math.abs(b.y - a.y) * 0.12) : Math.min(24, 8 + Math.abs(b.y - a.y) * 0.3);
-      linkLayer.append("path").attr("d", `M${mx - span},${a.y} C${mx - 2},${a.y} ${mx + 2},${b.y} ${mx + span},${b.y}`)
-        .attr("fill", "none").attr("stroke", far ? "#f0c9b6" : COLOR.link)
-        .attr("stroke-opacity", far ? 0.75 : 1)
-        .attr("stroke-width", far ? 1.2 : Math.max(1.4, Math.min(a.h, b.h) * 0.7)).attr("stroke-linecap", "round");
+      const sameBand = a.top === b.top;
+      const adjacent = sameBand || Math.abs(b.top - a.bottom) < 40 || Math.abs(a.top - b.bottom) < 40;
+      if (adjacent && Math.abs(b.y - a.y) < 70) {
+        // 同带或相邻带：直接汇流
+        const span = Math.min(24, 8 + Math.abs(b.y - a.y) * 0.3);
+        linkLayer.append("path").attr("d", `M${mx - span},${a.y} C${mx - 2},${a.y} ${mx + 2},${b.y} ${mx + span},${b.y}`)
+          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", Math.max(1.4, Math.min(a.h, b.h) * 0.7)).attr("stroke-linecap", "round");
+      } else {
+        // 跨带：源头末端朝目标方向弯一小钩，目标起端自对侧弯入；中间不画线，悬停时再显示
+        const dir = b.y > a.y ? 1 : -1;
+        const w = Math.max(1.6, Math.min(a.h, b.h, 6) * 0.8);
+        const hookA = Math.min(9, Math.abs((dir > 0 ? a.bottom : a.top) - a.y) - 1);
+        const hookB = Math.min(9, Math.abs((dir > 0 ? b.top : b.bottom) - b.y) - 1);
+        linkLayer.append("path").attr("d", `M${mx - 14},${a.y} C${mx - 3},${a.y} ${mx},${a.y} ${mx},${a.y + dir * hookA}`)
+          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", w).attr("stroke-linecap", "round");
+        linkLayer.append("path").attr("d", `M${mx},${b.y - dir * hookB} C${mx},${b.y} ${mx + 3},${b.y} ${mx + 14},${b.y}`)
+          .attr("fill", "none").attr("stroke", COLOR.link).attr("stroke-width", w).attr("stroke-linecap", "round");
+        farLinks.push({ source, target, d: `M${mx - 16},${a.y} C${mx + 6},${a.y} ${mx - 6},${b.y} ${mx + 16},${b.y}`, title: `${link.time}：${link.sourceTitle} → ${link.targetTitle}` });
+      }
     }
   }
 
@@ -562,13 +575,25 @@ function render(raw) {
     const members = datum.band.items.map((item) => orgAt([item.org], moment)).filter(Boolean).map((hit) => hit.org.title);
     return { html: `<h3>〔${escapeHtml(datum.band.label)}〕</h3><div class="muted">${Math.floor(moment)}年在任：</div><div>${escapeHtml(members.join("、") || "无")}</div>` };
   };
+  const hoverLinks = overlay.append("g");
+  const showLinksOf = (orgIds) => {
+    hoverLinks.selectAll("*").remove();
+    for (const link of farLinks.filter((item) => orgIds.includes(item.source) || orgIds.includes(item.target))) {
+      hoverLinks.append("path").attr("d", link.d).attr("fill", "none").attr("stroke", GOLD).attr("stroke-width", 2)
+        .attr("stroke-dasharray", "4 3");
+    }
+  };
   root.selectAll(".band")
     .style("cursor", "pointer")
-    .on("mouseenter mousemove", (event, datum) => {
+    .on("mouseenter", (event, datum) => {
+      const ids = datum.org ? [datum.org.id] : datum.band ? [...datum.band.lanes, ...datum.band.items.map((item) => item.org)].map((org) => org.id) : [];
+      showLinksOf(ids);
+    })
+    .on("mouseenter.tip mousemove", (event, datum) => {
       const hit = hitOf(datum, event);
       if (hit) showTooltip(event, hit.html); else hideTooltip();
     })
-    .on("mouseleave", hideTooltip)
+    .on("mouseleave", () => { hideTooltip(); hoverLinks.selectAll("*").remove(); })
     .on("click", (event, datum) => { const hit = hitOf(datum, event); if (hit?.org) openDrawer(model, hit.org); });
 }
 
