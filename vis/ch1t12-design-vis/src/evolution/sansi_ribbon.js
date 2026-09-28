@@ -281,18 +281,9 @@ function render(raw) {
   const trunk = bands[0];
   const titleSpans = new Map();
 
-  // ── 第二层：自三司分出的各条色带（示例中研究生处分出管理处、培养处……）
-  const spineX = LEFT - 16;
-  const trunkMid = trunk.y + trunk.titleH / 2;
-  const lastMid = bands.at(-1).y + bands.at(-1).h / 2;
-  branchLayer.append("path").attr("d", `M${LEFT},${trunkMid} C${spineX},${trunkMid} ${spineX},${trunkMid + 10} ${spineX},${trunkMid + 20} L${spineX},${lastMid - 10}`)
-    .attr("fill", "none").attr("stroke", COLOR.trunk).attr("stroke-width", 4).attr("opacity", 0.85);
+  // ── 后设的色带在设立年份渐显出现
   for (const band of bands.slice(1)) {
-    const mid = band.y + Math.min(band.h, 20) / 2;
     const start = band.spans[0]?.start ?? START;
-    // 每条色带都由左侧主干接入本行（表明隶属三司）；后设的色带在设立年份渐显出现
-    branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid} ${spineX + 4},${mid} ${LEFT + 2},${mid}`)
-      .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 4).attr("opacity", 0.85);
     if (start > START + 0.5) {
       const px = x(start);
       const color = band.lanes.length ? COLOR.institution : COLOR.group;
@@ -903,7 +894,6 @@ function renderLegend() {
     [`<defs><linearGradient id='lg-out'><stop offset='.5' stop-color='#ffe2d6' stop-opacity='.2'/><stop offset='1' stop-color='#ffe2d6' stop-opacity='0'/></linearGradient></defs><rect width='30' height='14' fill='${COLOR.institution}'/><rect x='0' y='4' width='28' height='6' fill='url(#lg-out)'/>`, "撤销：渐隐"],
     [`<path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.institution}'/>`, "分股、合股（勾院、凭由）"],
     [`<rect width='30' height='12' rx='2' fill='${COLOR.group}'/>`, "〔组带〕同类下级合为一条"],
-    [`<path d='M0,8 C10,8 12,2 30,2' stroke='${COLOR.institution}' stroke-width='3' fill='none'/>`, "自上级分出"],
     [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化注记"],
     [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化注记（第三层）"],
     [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "长官、副贰"],
