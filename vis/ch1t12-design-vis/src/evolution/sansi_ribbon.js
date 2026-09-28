@@ -33,8 +33,10 @@ const STRAND_GAP = 6;   // 辫带分开时股间的空
 const STRIPE = 8.6;     // 带内细带厚（一条细带即一个下级机构）
 // 三司是一整块：所属各带直接叠在三司色里，带与带之间只留一道细缝；各带的注记写在带内底部
 const SEAM = 2;
-// 图上只写必要的文字（机构名、编制名与员额、去向）；设撤缘由等记载只在悬停、点击时显示
-const NOTE_H = 3;
+// 图上只写必要的文字：机构名、编制与员额、去向，以及主要机构的关键变化（设撤、改名、分合）一行注记；
+// 其余记载（编制增减、下级设撤缘由等）只在悬停、点击时显示
+const NOTE_H = 15;
+const KEY_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "reorganize"]);
 const NOTE_INK = { self: "#f7e9df", selfDate: "#f2c39c", staff: "#f0d6a8", staffDate: "#e9b35f" };
 // 字号分层：一级（三司）> 二级（直属机构、三部）> 三级（带内下级）
 const STAFF_ROW = 9;     // 各机构带内编制细带的一行
@@ -763,6 +765,50 @@ function render(raw) {
     }
   }
 
+  // ── 关键变化注记：只给主要机构（三司、三部、勾院、开拆司、凭由等有自身色带或辫带的）写设撤、改名、分合，每带一行
+  for (const band of bands) {
+    const notes = [];
+    for (const org of band.lanes) {
+      for (const event of org.events) {
+        if (!KEY_TYPES.has(event.type) || event.event.startsWith("所属")) continue;
+        notes.push({ moment: event.moment, text: event.event });
+      }
+    }
+    if (band.lanes.length && !band.trunk) {
+      // 三部带内的并案只记一次
+      for (const link of model.links) {
+        const target = itemByOrg.get(link.target);
+        const source = itemByOrg.get(link.source);
+        if (target?.band === band && source?.band === band && link.kind === "merge") notes.push({ moment: link.moment, text: "并案" });
+      }
+    }
+    if (band.braid) {
+      for (const link of model.links) {
+        const ids = [link.source, link.target, ...aliasIds(link.sourceTitle), ...aliasIds(link.targetTitle)];
+        if (ids.some((id) => itemByOrg.get(id)?.band === band) && link.event) notes.push({ moment: link.moment, text: link.event });
+      }
+    }
+    const taken = [];
+    const seen = new Set();
+    for (const note of notes.sort((a, b) => a.moment - b.moment)) {
+      const year = String(Math.floor(note.moment + EPS));
+      if (seen.has(year)) continue;
+      const text = note.text.length > 10 ? `${note.text.slice(0, 9)}…` : note.text;
+      const px = x(note.moment);
+      const w = textWidth(year, 9) + textWidth(text, 9) + 12;
+      const alignEnd = px + w > x(1082.3846) - 4;
+      const left = alignEnd ? px - w : px;
+      if (taken.some(([a, b]) => left < b + 6 && left + w > a - 6)) continue;
+      taken.push([left, left + w]);
+      seen.add(year);
+      const ty = band.noteTop + 10;
+      textLayer.append("path").attr("d", `M${px - 3},${band.noteTop + 3} L${px + 3},${band.noteTop + 3} L${px},${band.noteTop - 2} Z`).attr("fill", NOTE_INK.selfDate);
+      const t = textLayer.append("text").attr("class", "annotation").attr("x", alignEnd ? left : px + 5).attr("y", ty).attr("font-size", 9);
+      t.append("tspan").attr("fill", NOTE_INK.selfDate).text(`${year} `);
+      t.append("tspan").attr("fill", NOTE_INK.self).text(text);
+    }
+  }
+
   // ── 改隶他司：自色带下缘分流而出，汇到去向名下
   const exits = [];
   for (const band of bands) {
@@ -924,6 +970,7 @@ function renderLegend() {
     [`<rect width='30' height='14' rx='2' fill='${COLOR.institution}'/><rect x='3' y='5' width='27' height='5' fill='rgba(255,226,214,.35)'/>`, "带内细条为其下级"],
     [`${fade}<rect width='30' height='14' fill='${COLOR.trunk}'/><rect x='0' y='3' width='30' height='8' fill='url(#lg-fade)'/>`, "设立渐显、撤销渐隐"],
     [`<rect width='30' height='14' fill='${COLOR.trunk}'/><path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.braid}'/>`, "并入、分合"],
+    [`<rect width='30' height='14' fill='${COLOR.trunk}'/><path d='M4,10 L10,10 L7,4 Z' fill='${NOTE_INK.selfDate}'/>`, "关键变化（设撤、改名、分合）"],
     ...(SHOW_STAFF ? [
       [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "编制（标员额）"],
     ] : []),
