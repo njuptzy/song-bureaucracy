@@ -519,6 +519,24 @@ function render(raw) {
       const short = full.replace(/^三司/, "").length >= 4 ? full.replace(/^三司/, "") : full;
       const choices = [[full, merged ? FONT.braidMerged : FONT.braid], [full, FONT.braid], [short, FONT.braid], [short, 7.5]];
       const fit = choices.find(([text, fontSize]) => x1 - x0 >= textWidth(text, fontSize) + 4);
+      if (!fit && merged) {
+        // 合并只持续很短（如 992 年三部勾院合为三司都勾院，次年即改）：合股较厚，名称分两行写在合并处正中
+        const half = Math.ceil(full.length / 2);
+        const lines = [full.slice(0, half), full.slice(half)];
+        const lineSize = 8.5;
+        const segment = run.segs.find((item) => item.slots.get(run.item.row0)) || run.segs[0];
+        const pos = segment.slots.get(run.item.row0);
+        const posEnd = segment.slots.get(run.item.row1);
+        const cx = (x(run.a) + x(run.b)) / 2;
+        if (x(run.b) - x(run.a) >= textWidth(lines[0], lineSize) + 2) {
+          const cy = (pos.y0 + posEnd.y1) / 2;
+          lines.forEach((line, index) => {
+            textLayer.append("text").attr("class", "band-label").attr("x", cx).attr("y", cy + (index - 0.5) * (lineSize + 1) + lineSize * 0.36)
+              .attr("text-anchor", "middle").attr("font-size", lineSize).text(line);
+          });
+          continue;
+        }
+      }
       if (!fit) {
         if (atStart) {
           const pos = run.segs[0].slots.get(run.item.row0);
