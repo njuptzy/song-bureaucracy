@@ -203,6 +203,7 @@ const orgs = [...orgIntervals].map(([id, intervals]) => ({
     start: interval.start, end: interval.end ?? END,
     startLabel: momentLabel(interval.start), endLabel: momentLabel(interval.end),
     parents: interval.parents,
+    parentTitles: interval.parents.map(titleOf),
     exit: interval.exit ? { kind: interval.exit.kind, to: interval.exit.to.map((to) => ({ id: to, title: titleOf(to) })) } : null,
   })),
   events: eventsOf(id),

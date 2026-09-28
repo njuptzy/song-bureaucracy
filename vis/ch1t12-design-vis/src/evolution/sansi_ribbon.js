@@ -663,7 +663,7 @@ function render(raw) {
       const flowLen = 36;
       // 撤销：所属色带仍在而本机构结束（无后继、非并入）——末段渐隐
       const bandGoesOn = band.spans.some((span) => span.start <= interval.start + EPS && interval.end < span.end - 0.01);
-      const fadeOut = !merge && !hasSuccessor && !endsWithLane && !continuesAfter && bandGoesOn ? Math.min(26, (x1 - x0) / 3) : 0;
+      const fadeOut = !merge && !hasSuccessor && !endsWithLane && !continuesAfter && interval.exit?.kind !== "移出" && bandGoesOn ? Math.min(26, (x1 - x0) / 3) : 0;
       const bodyEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1 - fadeOut;
       const g = itemLayer.append("g").attr("class", "band").datum({ org, band, item });
       // 本段内的占行：并入发生后把来源行也占上
@@ -730,11 +730,23 @@ function render(raw) {
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
         sprouts.get(key).items.push(item);
       }
-      if (interval.parents.length > 1) {
-        itemLayer.append("rect").attr("x", x0).attr("y", y0).attr("width", Math.max(1, bodyEnd - x0)).attr("height", STRIPE)
-          .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
-      }
       const labelSize = FONT.level3;
+      // 同时另隶他司（如在京斗秤务与太府寺分隶）：细带下缘一道金色虚线标出这段，带内写明与谁分隶
+      const otherParents = interval.parents.length > 1
+        ? interval.parents.map((id, i) => [id, interval.parentTitles?.[i]]).filter(([id]) => !itemByOrg.has(id) && !laneBand.has(id)).map(([, title]) => title)
+        : [];
+      if (otherParents.length) {
+        itemLayer.append("line").attr("x1", x0).attr("x2", bodyEnd).attr("y1", y1 - 0.6).attr("y2", y1 - 0.6)
+          .attr("stroke", GOLD).attr("stroke-width", 1.2).attr("stroke-dasharray", "4 3").style("pointer-events", "none");
+        const text = `与${otherParents.join("、")}分隶`;
+        // 前一段已写过同样的分隶就不再重复
+        const sameBefore = continues && previous.parentTitles?.some((title) => otherParents.includes(title));
+        const tx = continues ? x0 + 3 : x0 + 3 + textWidth(org.title, labelSize) + 8;
+        if (!sameBefore && tx + textWidth(text, 7.5) < bodyEnd - 4) {
+          textLayer.append("text").attr("class", "band-label").attr("x", tx).attr("y", (y0 + y1) / 2 + 7.5 * 0.36)
+            .attr("font-size", 7.5).attr("opacity", 0.8).style("fill", "#f3d49a").text(text);
+        }
+      }
       const labelY = ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1)) / 2 + labelSize * 0.36;
       if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
@@ -932,8 +944,26 @@ function render(raw) {
     textLayer.append("text").attr("class", "note note-exit").attr("x", rightX).attr("y", destY + 3.5).attr("font-size", 10)
       .attr("font-weight", "bold").text(text.length > room ? `${text.slice(0, room - 1)}…` : text);
   }
+  // 中途改隶的下级：细带平头截止，去向就写在本行截止处之后（此后本行空着），不再拉线穿过其他细带
+  const inlineExit = (entry) => {
+    const item = itemByOrg.get(entry.org.id);
+    if (!item || entry.band.braid) return false;
+    const px = x(entry.interval.end);
+    const nextStart = Math.min(x(1082.3846) - 4, ...[...itemByOrg.values()]
+      .filter((other) => other.band === item.band && other !== item && other.row0 <= item.row1 && other.row1 >= item.row0)
+      .flatMap((other) => other.org.intervals.map((interval) => x(interval.start)))
+      .filter((start) => start > px + 1));
+    const text = `→ ${entry.dest.replace(/^改隶/, "改隶")}`;
+    const room = nextStart - px - 8;
+    if (room < textWidth("→ 改隶", 7.5) + 20) return false;
+    const fit = textWidth(text, 7.5) <= room ? text : `${text.slice(0, Math.max(3, Math.floor(room / 7.5) - 1))}…`;
+    const y = item.y + STRIPE / 2 + 7.5 * 0.36;
+    textLayer.append("text").attr("class", "band-label").attr("x", px + 4).attr("y", y).attr("font-size", 7.5)
+      .style("fill", "#f3d49a").text(fit);
+    return true;
+  };
   const exitRows = new Map();
-  for (const [, entries] of d3.groups(exits.filter((entry) => entry.interval.end < AT_REFORM), (entry) => `${entry.band.key}|${entry.interval.end.toFixed(3)}|${entry.dest}`)) {
+  for (const [, entries] of d3.groups(exits.filter((entry) => entry.interval.end < AT_REFORM && !inlineExit(entry)), (entry) => `${entry.band.key}|${entry.interval.end.toFixed(3)}|${entry.dest}`)) {
     const { band, interval, dest } = entries[0];
     const mx = x(interval.end);
     const destX = mx + 30;
