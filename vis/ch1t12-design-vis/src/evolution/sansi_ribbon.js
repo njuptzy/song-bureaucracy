@@ -38,8 +38,14 @@ const BANDS = [
   { key: "盐铁", lanes: ["盐铁", "左计司"], items: [] },
   { key: "度支", lanes: ["度支"], items: [["发运案", [0, 0]], ["百官案", [1, 1]], ["药蜜库", [2, 2]], ["骑案", [3, 3]], ["斛斗案", [4, 4]]] },
   {
+    // 咸平四年并案：前身与并成的案同行或相邻，使并入就在带内汇合
     key: "户部", lanes: ["户部", "右计司"], items: [
-      ["衣料案", [0, 0]], ["两税案", [1, 1]], ["修造案", [2, 2]], ["曲案", [3, 3]], ["衣粮案", [4, 4]], ["上供案", [5, 5]],
+      ["衣料案", [0, 0]],
+      ["夏税案", [1, 1]], ["两税案", [1, 1]], ["秋税案", [2, 2]],
+      ["东上供案", [3, 3]], ["上供案", [3, 3]], ["西上供案", [4, 4]],
+      ["修造案", [5, 5]], ["竹木案", [6, 6]],
+      ["曲案", [7, 7]],
+      ["衣粮案", [8, 8]], ["仓案", [9, 9]],
     ],
   },
   // 勾院：三部勾院本隶各部，为让分合直接汇成一股，三股相邻编成一条辫带（盐铁、户部相邻，因 972 年二院先合）；
@@ -511,12 +517,16 @@ function render(raw) {
   for (const sprout of sprouts.values()) {
     const texts = sprout.items.map((item) => item.org.events.find((event) => Math.abs(event.moment - sprout.moment) < 0.02)?.event)
       .filter(Boolean);
-    const common = texts.length && texts.every((text) => text === texts[0]) ? texts[0] : texts[0];
+    // 下级自身在分出时刻无记载的，取本带机构（上级）同时刻的记载，如户部“乾德五年 三部各领八案”
+    const laneText = sprout.band.lanes.flatMap((lane) => lane.events)
+      .find((event) => Math.abs(event.moment - sprout.moment) < 0.02)?.event;
+    const common = texts[0] || laneText;
     if (!common) continue;
-    const first = sprout.items.reduce((a, b) => (a.y < b.y ? a : b));
     const label = `${shortDate(sprout.moment)} ${common.length > 14 ? `${common.slice(0, 13)}…` : common}`;
-    textLayer.append("text").attr("class", "band-label").attr("x", sprout.x0 - 26).attr("y", first.y + STRIPE / 2 + 2.8)
-      .attr("text-anchor", "end").attr("font-size", 7.5).attr("opacity", 0.85).text(label);
+    // 写在本带标题行、分叉起点右侧（左侧常被带首名称占去）
+    const band = sprout.band;
+    textLayer.append("text").attr("class", "band-label").attr("x", sprout.x0 - 16)
+      .attr("y", band.y + band.titleH + band.stripH - 3).attr("font-size", 7.5).attr("opacity", 0.85).text(label);
   }
 
   // ── 分合曲线（带内与带间）
