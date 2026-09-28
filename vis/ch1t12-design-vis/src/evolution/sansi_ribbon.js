@@ -8,25 +8,33 @@
 
 import * as d3 from "d3";
 import "./sansi_evolution.css";
+import "./sansi_ribbon.css";
 import {
-  START, END, LEFT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, STRIPS, COLLECTIVE_ALIASES,
+  START, END, LEFT, EPS, PHASES, MILESTONES, STRIPS, COLLECTIVE_ALIASES,
   escapeHtml, textWidth, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
   bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
 } from "./common.js";
 
+// 配色与主项目一致（src/styles.css：深褐、橄榄灰、灰绿、灰紫褐、纸色），不用示例图的红金色调
+const PALETTE = {
+  ink: "#351704", ink2: "#563905", olive: "#918069", oliveFill: "#a5a68d", mauve: "#866d6d",
+  taupe: "#756156", paper: "#f5f3ec", paperDeep: "#eceade", accent: "#a0432e",
+};
 const COLOR = {
-  trunk: "#6c1a15",
-  institution: "#8a2a21",
-  braid: "#a8402f",       // 辫带各股：叠在三司深色上，比一般色带略亮以便看清分合
-  successor: "#a24a3e",   // 同一色带内的改置（左计司、右计司）
-  group: "#94463a",
+  trunk: PALETTE.ink2,          // 三司本身
+  institution: PALETTE.olive,   // 单个机构
+  braid: PALETTE.oliveFill,     // 辫带各股：比一般色带亮一档，以便在三司深色上看清分合
+  successor: PALETTE.mauve,     // 同一色带内的改置（左计司、右计司），及下级机构之下再分的
+  group: PALETTE.taupe,
   member: "rgba(255, 236, 226, 0.26)",
   memberDeep: "rgba(255, 236, 226, 0.16)",
   link: "rgba(255, 228, 214, 0.6)",
   flow: "rgba(255, 232, 220, 0.34)",      // 带内并入的水流
-  strip: "rgba(255, 226, 214, 0.2)",      // 带内细带（下级机构），叠在色带上显得略浅
-  staff: GOLD,
+  strip: "rgba(245, 243, 236, 0.26)",     // 带内细带（下级机构），叠在色带上显得略浅
+  staff: PALETTE.taupe,
 };
+const LINE = PALETTE.olive;     // 分期虚线等辅助线
+const RIBBON_STAFF = { 长官: "#d9d7a9", 副贰: "#e8dfcd", 属官: "#f4eedc" };
 const ROW = 10;         // 带内一行
 const STRAND = 11;      // 辫带一股的厚度
 const STRAND_GAP = 6;   // 辫带分开时股间的空
@@ -37,11 +45,11 @@ const SEAM = 2;
 // 其余记载（编制增减、下级设撤缘由等）只在悬停、点击时显示
 const NOTE_H = 15;
 const KEY_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "reorganize"]);
-const NOTE_INK = { self: "#f7e9df", selfDate: "#f2c39c", staff: "#f0d6a8", staffDate: "#e9b35f" };
+const NOTE_INK = { self: PALETTE.paper, selfDate: "#d9d7a9", staff: PALETTE.paperDeep, staffDate: "#d9d7a9" };
 // 字号分层：一级（三司）> 二级（直属机构、三部）> 三级（带内下级）
 const STAFF_ROW = 9;     // 各机构带内编制细带的一行
 const STAFF_STRIPE = 7.6;
-const STAFF_FILL = { ...STRIP_FILL, 属官: "#e2bd8e" };
+const STAFF_FILL = RIBBON_STAFF;
 // 三部使、副使等已移到各部自己的色带内，三司带只留三司本身的长官、副贰
 const TRUNK_ONLY = new Set(["三司", "总计司"]);
 const FONT = { level1: 26, level2: 15, group: 12, braidMerged: 12, braid: 9, level3: 8 };
@@ -191,7 +199,9 @@ function quotaRuns(segment) {
 }
 
 // 细带名称与员额：首段写“名称 N员”，员额变化处再写“N员”
-function drawStaffLabels(layer, segment, x, y, size, clipEnd) {
+function drawStaffLabels(rootLayer, segment, x, y, size, clipEnd) {
+  // 编制细条是浅色，名称与员额用深褐字
+  const layer = rootLayer.append("g").attr("class", "staff-labels");
   const runs = quotaRuns(segment);
   const x0 = x(segment.start);
   const x1 = clipEnd;
@@ -301,20 +311,20 @@ function render(raw) {
 
   const defs = svg.append("defs");
   const phaseGradient = defs.append("linearGradient").attr("id", "phase-fill-r").attr("x1", 0).attr("x2", 0).attr("y1", 0).attr("y2", 1);
-  phaseGradient.append("stop").attr("offset", 0).attr("stop-color", "#d6a35c");
-  phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
+  phaseGradient.append("stop").attr("offset", 0).attr("stop-color", PALETTE.oliveFill);
+  phaseGradient.append("stop").attr("offset", 1).attr("stop-color", PALETTE.olive);
   // 辫带新股起头：自纸色渐入色带色（盖在股的起头一段上）
   const braidFade = defs.append("linearGradient").attr("id", "braid-fade-in").attr("x1", 0).attr("x2", 1);
   braidFade.append("stop").attr("offset", 0).attr("stop-color", COLOR.trunk).attr("stop-opacity", 1);
   braidFade.append("stop").attr("offset", 1).attr("stop-color", COLOR.trunk).attr("stop-opacity", 0);
   for (const [id, from, to] of [["strip-fade-in", 0, 1], ["strip-fade-out", 1, 0]]) {
     const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
-    gradient.append("stop").attr("offset", 0).attr("stop-color", "#ffe2d6").attr("stop-opacity", 0.2 * from);
-    gradient.append("stop").attr("offset", 1).attr("stop-color", "#ffe2d6").attr("stop-opacity", 0.2 * to);
+    gradient.append("stop").attr("offset", 0).attr("stop-color", PALETTE.paper).attr("stop-opacity", 0.26 * from);
+    gradient.append("stop").attr("offset", 1).attr("stop-color", PALETTE.paper).attr("stop-opacity", 0.26 * to);
   }
   const hatch = defs.append("pattern").attr("id", "dual-parent-r").attr("width", 6).attr("height", 6)
     .attr("patternUnits", "userSpaceOnUse").attr("patternTransform", "rotate(45)");
-  hatch.append("rect").attr("width", 2).attr("height", 6).attr("fill", GOLD).attr("opacity", 0.9);
+  hatch.append("rect").attr("width", 2).attr("height", 6).attr("fill", LINE).attr("opacity", 0.9);
 
   const root = svg.append("g");
   const gridLayer = root.append("g");
@@ -347,12 +357,12 @@ function render(raw) {
     }
     if (index > 0) {
       gridLayer.append("line").attr("x1", x0).attr("x2", x0).attr("y1", phaseTop).attr("y2", axisY)
-        .attr("stroke", GOLD).attr("stroke-dasharray", "2 4").attr("opacity", 0.6);
+        .attr("stroke", LINE).attr("stroke-dasharray", "2 4").attr("opacity", 0.6);
     }
   });
   const lastPhase = PHASES.at(-1);
   gridLayer.append("rect").attr("x", x(lastPhase.to)).attr("y", phaseTop).attr("width", x(END) - x(lastPhase.to))
-    .attr("height", phaseH).attr("fill", "#a8864f");
+    .attr("height", phaseH).attr("fill", PALETTE.taupe);
 
   const trunk = bands[0];
   const titleSpans = new Map();
@@ -512,7 +522,7 @@ function render(raw) {
         const posEnd = segment.slots.get(run.item.row1);
         textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", (pos.y0 + posEnd.y1) / 2 + size * 0.36)
           .attr("font-size", size).attr("opacity", px === x0 ? 1 : 0.7)
-          .style("font-family", merged ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(title);
+          .style("font-family", merged ? "FZQingKeBenYueSongS, Songti SC, serif" : null).style("fill", PALETTE.ink).text(title);
       }
     }
   }
@@ -554,7 +564,7 @@ function render(raw) {
         const x1 = Math.max(x0 + 2, x(Math.min(segment.end, 1082.3846)));
         const y = laneTop + segment.row * 10.5;
         itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", y).attr("width", x1 - x0).attr("height", 9)
-          .attr("rx", 1.5).attr("fill", STRIP_FILL[lane.label]).datum({ strip: segment });
+          .attr("rx", 1.5).attr("fill", RIBBON_STAFF[lane.label]).datum({ strip: segment });
         drawStaffLabels(textLayer, segment, x, y + 7.2, 8, x1);
       }
       laneTop += lane.rows * 10.5;
@@ -705,7 +715,7 @@ function render(raw) {
       if (undated) {
         g.selectAll("rect").attr("fill", "none");
         g.append("rect").attr("x", x0 + 0.5).attr("y", y0 + 0.5).attr("width", Math.max(1, bodyEnd - x0 - 1)).attr("height", STRIPE - 1)
-          .attr("fill", fill).attr("fill-opacity", fill === COLOR.strip ? 0.35 : 0.6).attr("stroke", "#f3d6c8").attr("stroke-opacity", 0.7)
+          .attr("fill", fill).attr("fill-opacity", fill === COLOR.strip ? 0.35 : 0.6).attr("stroke", PALETTE.paper).attr("stroke-opacity", 0.7)
           .attr("stroke-dasharray", "3 2").attr("stroke-width", 0.8);
       }
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
@@ -856,7 +866,7 @@ function render(raw) {
     const fit = textWidth(text, 7.5) <= room ? text : `${text.slice(0, Math.max(3, Math.floor(room / 7.5) - 1))}…`;
     const y = item.y + STRIPE / 2 + 7.5 * 0.36;
     textLayer.append("text").attr("class", "band-label").attr("x", px + 4).attr("y", y).attr("font-size", 7.5)
-      .style("fill", "#f3d49a").text(fit);
+      .style("fill", "#e8dfcd").text(fit);
     return true;
   };
   const exitRows = new Map();
@@ -907,7 +917,7 @@ function render(raw) {
     const y = axisY + 12 + line * 42;
     axis.append("circle").attr("cx", px).attr("cy", axisY).attr("r", 4.5).attr("fill", COLOR.trunk);
     axis.append("line").attr("x1", px).attr("x2", px).attr("y1", axisY).attr("y2", y + 2).attr("stroke", COLOR.trunk).attr("opacity", 0.5);
-    axis.append("rect").attr("x", px).attr("y", y + 20).attr("width", textWidth(milestone.text, 11) + 10).attr("height", 17).attr("fill", GOLD).attr("opacity", 0.18);
+    axis.append("rect").attr("x", px).attr("y", y + 20).attr("width", textWidth(milestone.text, 11) + 10).attr("height", 17).attr("fill", LINE).attr("opacity", 0.18);
     axis.append("text").attr("class", "milestone-date").attr("x", px + 3).attr("y", y + 15).attr("font-size", 14).text(milestone.date);
     axis.append("text").attr("class", "milestone-text").attr("x", px + 5).attr("y", y + 32).attr("font-size", 11).text(milestone.text);
   }
@@ -943,7 +953,7 @@ function render(raw) {
   const showLinksOf = (orgIds) => {
     hoverLinks.selectAll("*").remove();
     for (const link of farLinks.filter((item) => orgIds.includes(item.source) || orgIds.includes(item.target))) {
-      hoverLinks.append("path").attr("d", link.d).attr("fill", "none").attr("stroke", GOLD).attr("stroke-width", 2)
+      hoverLinks.append("path").attr("d", link.d).attr("fill", "none").attr("stroke", PALETTE.accent).attr("stroke-width", 2)
         .attr("stroke-dasharray", "4 3");
     }
   };
@@ -972,7 +982,7 @@ function renderLegend() {
     [`<rect width='30' height='14' fill='${COLOR.trunk}'/><path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.braid}'/>`, "并入、分合"],
     [`<rect width='30' height='14' fill='${COLOR.trunk}'/><path d='M4,10 L10,10 L7,4 Z' fill='${NOTE_INK.selfDate}'/>`, "关键变化（设撤、改名、分合）"],
     ...(SHOW_STAFF ? [
-      [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "编制（标员额）"],
+      [`<rect width='30' height='10' rx='2' fill='${RIBBON_STAFF.长官}'/>`, "编制（标员额）"],
     ] : []),
   ];
   document.getElementById("legend").innerHTML = items.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");

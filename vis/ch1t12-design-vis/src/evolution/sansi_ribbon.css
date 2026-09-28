@@ -1,0 +1,39 @@
+/* 色带版：配色与主项目一致（深褐、橄榄灰、灰绿、纸色），覆盖 sansi_evolution.css 中示例图的红金色调 */
+:root {
+  --paper: #f5f3ec;
+  --paper-deep: #eceade;
+  --ink: #351704;
+  --ink-soft: #756156;
+  --trunk: #563905;
+  --bu: #563905;
+  --head: #756156;
+  --leaf: #866d6d;
+  --gold: #918069;
+  --gold-soft: #a5a68d;
+  --line: rgba(86, 57, 5, 0.35);
+}
+
+html, body {
+  background: #f5f3ec url("../assets/latest-timeline/paper.png") center top / cover fixed;
+  color: var(--ink-2, #563905);
+}
+
+.title-block h1 { color: var(--ink); }
+.intro { border-left-color: var(--trunk); color: var(--ink-soft); }
+.legend { color: var(--ink-soft); }
+.tooltip { border-top-color: var(--trunk); }
+.tooltip h3, .drawer h3 { color: var(--ink); }
+.drawer { background: #fbfaf7; }
+.drawer h4 { color: var(--trunk); }
+.drawer blockquote { border-left-color: var(--gold); }
+.band-label { fill: #fffdf8; }
+.staff-labels .band-label { fill: #563905; }
+.note { fill: var(--ink-soft); }
+.note-exit { fill: #563905; }
+.phase-name { fill: #fffdf8; }
+.phase-sub { fill: #f5f3ec; }
+.milestone-date { fill: var(--ink); }
+.milestone-text, .axis-year { fill: var(--ink-soft); }
+.cursor-line { stroke: var(--trunk); }
+.cursor-label { fill: var(--trunk); }
+a { color: #563905; }
