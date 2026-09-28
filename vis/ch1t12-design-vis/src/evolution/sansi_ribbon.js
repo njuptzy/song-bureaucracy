@@ -4,7 +4,7 @@
 //   第二层 下属机构——自三司分叉出的各条色带，及色带内部的细带（下级），下级后设时自带内分出；
 //   第三层 官职编制——三司带内的长官、副贰细条，各机构带下 ◆ 注记编制增减。
 // 取舍：三部勾院、三部凭由司本隶各部，为让分合直接汇成一股，各与合并后的三司直属机构编成一条辫带。
-// 下属过多的几类（直属诸司、库务）各为一条组带，名称加〔〕以别于机构。
+// 三司直属诸司、所领库务不再合成组带：每个都是一条单独的机构色带，直接叠在三司色块上。
 
 import * as d3 from "d3";
 import "./sansi_evolution.css";
@@ -137,7 +137,7 @@ function layout(model, x) {
       band.items.push({ org, row0: row, row1: row });
     }
     const rowCount = spec.braid ? 0 : rows.length;
-    band.titleH = spec.braid ? 0 : spec.trunk ? 34 : spec.lanes ? 20 : 15;
+    band.titleH = spec.braid ? 0 : spec.trunk ? 34 : spec.lanes ? 20 : 11;
     band.staffLanes = spec.trunk || !lanes.length ? null : buildStaffLanes(model, lanes);
     band.stripH = spec.trunk ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4
       : band.staffLanes?.length ? d3.sum(band.staffLanes, (lane) => lane.rows) * STAFF_ROW + 3 : 0;
@@ -439,15 +439,8 @@ function render(raw) {
       }
     } else if (band.braid) {
       drawBraid(band);
-    } else {
-      for (const span of band.spans) {
-        const x0 = x(span.start);
-        const x1 = Math.max(x0 + 2, x(span.end));
-        bandLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.fullH)
-          .attr("rx", 3).attr("fill", COLOR.group).datum({ band });
-        drawBandTitle(band, `〔${band.label}〕`, x0, x1);
-      }
     }
+    // 直属诸司、所领库务：没有带底，各机构直接是三司色块上的一条条机构色带
   }
 
   // 辫带：逐时段按在任机构把各股排开或贴拢，股的上下边缘平滑弯曲——分合即色带本身的汇与分。
@@ -643,9 +636,30 @@ function render(raw) {
     }
   }
   const rowsY = (band, row0, row1) => ({ y0: band.rowsTop + row0 * ROW + 0.8, y1: band.rowsTop + row1 * ROW + 0.8 + STRIPE });
+  // 细带的颜色：机构色带内的下级为浅色细带；直接隶三司的（原诸司、库务）为机构色，其下再分的（左藏诸库等）稍浅
+  const fadeIds = new Map();
+  const fadeOf = (color, dir) => {
+    const key = `${color}|${dir}`;
+    if (!fadeIds.has(key)) {
+      const id = `member-fade-${fadeIds.size}`;
+      const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
+      gradient.append("stop").attr("offset", 0).attr("stop-color", color).attr("stop-opacity", dir === "in" ? 0 : 1);
+      gradient.append("stop").attr("offset", 1).attr("stop-color", color).attr("stop-opacity", dir === "in" ? 1 : 0);
+      fadeIds.set(key, id);
+    }
+    return `url(#${fadeIds.get(key)})`;
+  };
+  const memberFill = (item) => {
+    if (item.band.lanes.length) return COLOR.strip;
+    const underMember = item.org.intervals.some((interval) => interval.parents.some((id) => itemByOrg.has(id)));
+    return underMember ? COLOR.successor : COLOR.institution;
+  };
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
     if (band.braid) continue;
+    const fill = memberFill(item);
+    const fadeInFill = fill === COLOR.strip ? "url(#strip-fade-in)" : fadeOf(fill, "in");
+    const fadeOutFill = fill === COLOR.strip ? "url(#strip-fade-out)" : fadeOf(fill, "out");
     org.intervals.forEach((interval, index) => {
       const previous = org.intervals[index - 1];
       const x0 = x(interval.start);
@@ -681,7 +695,7 @@ function render(raw) {
         const sx0 = x(a);
         const sx1 = index + 2 === cuts.length ? bodyEnd : x(b);
         g.append("rect").attr("x", sx0).attr("y", rows.y0).attr("width", Math.max(1, sx1 - sx0)).attr("height", rows.y1 - rows.y0)
-          .attr("fill", COLOR.strip);
+          .attr("fill", fill);
         // 中途并入后变粗的一段（如修造案并竹木案），在粗带起点重写名称
         if (index > 0 && sx1 - sx0 > textWidth(org.title, 8) + 8) {
           textLayer.append("text").attr("class", "band-label").attr("x", sx0 + 3).attr("y", (rows.y0 + rows.y1) / 2 + 8 * 0.36)
@@ -694,7 +708,7 @@ function render(raw) {
         const gapTop = target.y < y0 ? target.y + STRIPE : y1;
         const gapBottom = target.y < y0 ? y0 : target.y;
         g.append("path").attr("d", `M${x1 - 18},${(gapTop + gapBottom) / 2} L${x1},${gapTop - 0.3} L${x1},${gapBottom + 0.3} Z`)
-          .attr("fill", COLOR.strip);
+          .attr("fill", fill);
       }
       if (mergeTarget) {
         const ty0 = mergeTarget.y + STRIPE * 0.2;
@@ -702,9 +716,9 @@ function render(raw) {
         const b = x1 + 4;
         g.append("path")
           .attr("d", `M${bodyEnd},${y0} C${bodyEnd + flowLen * 0.55},${y0} ${b - flowLen * 0.45},${ty0} ${b},${ty0} L${b},${ty1} C${b - flowLen * 0.45},${ty1} ${bodyEnd + flowLen * 0.55},${y1} ${bodyEnd},${y1} Z`)
-          .attr("fill", COLOR.strip);
+          .attr("fill", fill);
       } else if (fadeOut) {
-        g.append("rect").attr("x", bodyEnd).attr("y", y0).attr("width", x1 - bodyEnd).attr("height", STRIPE).attr("fill", "url(#strip-fade-out)");
+        g.append("rect").attr("x", bodyEnd).attr("y", y0).attr("width", x1 - bodyEnd).attr("height", STRIPE).attr("fill", fadeOutFill);
       }
       // 后设的下级：有设立记载的起头渐显；划入的平头
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
@@ -716,7 +730,7 @@ function render(raw) {
       if (undated) {
         g.selectAll("rect").attr("fill", "none");
         g.append("rect").attr("x", x0 + 0.5).attr("y", y0 + 0.5).attr("width", Math.max(1, bodyEnd - x0 - 1)).attr("height", STRIPE - 1)
-          .attr("fill", COLOR.strip).attr("fill-opacity", 0.35).attr("stroke", "#f3d6c8").attr("stroke-opacity", 0.7)
+          .attr("fill", fill).attr("fill-opacity", fill === COLOR.strip ? 0.35 : 0.6).attr("stroke", "#f3d6c8").attr("stroke-opacity", 0.7)
           .attr("stroke-dasharray", "3 2").attr("stroke-width", 0.8);
       }
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
@@ -724,7 +738,7 @@ function render(raw) {
           // 设立：起头一段由淡到浓显出
           const fadeIn = Math.min(26, (bodyEnd - x0) / 3);
           g.select("rect").attr("x", x0 + fadeIn).attr("width", Math.max(1, +g.select("rect").attr("width") - fadeIn));
-          g.append("rect").attr("x", x0).attr("y", y0).attr("width", fadeIn).attr("height", STRIPE).attr("fill", "url(#strip-fade-in)");
+          g.append("rect").attr("x", x0).attr("y", y0).attr("width", fadeIn).attr("height", STRIPE).attr("fill", fadeInFill);
         }
         const key = `${band.key}|${interval.start.toFixed(3)}`;
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
@@ -1091,7 +1105,6 @@ function renderLegend() {
     [`<rect width='30' height='14' fill='${COLOR.institution}'/><rect x='2' y='2' width='26' height='4.5' fill='${COLOR.strip}'/><rect x='2' y='8' width='12' height='4.5' fill='${COLOR.strip}'/><path d='M14,8 C20,8 20,4 26,4 L26,6 C22,6 20,12.5 14,12.5 Z' fill='${COLOR.strip}'/>`, "并入：两条并成一条"],
     [`<defs><linearGradient id='lg-out'><stop offset='.5' stop-color='#ffe2d6' stop-opacity='.2'/><stop offset='1' stop-color='#ffe2d6' stop-opacity='0'/></linearGradient></defs><rect width='30' height='14' fill='${COLOR.institution}'/><rect x='0' y='4' width='28' height='6' fill='url(#lg-out)'/>`, "撤销：渐隐"],
     [`<path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.institution}'/>`, "分股、合股（勾院、凭由）"],
-    [`<rect width='30' height='12' rx='2' fill='${COLOR.group}'/>`, "〔组带〕同类下级合为一条"],
     [`<path d='M8,10 L14,10 L11,4 Z' fill='${COLOR.institution}'/>`, "机构变化注记"],
     [`<path d='M11,3 l4,4 l-4,4 l-4,-4 Z' fill='${GOLD}'/>`, "编制变化注记（第三层）"],
     [`<rect width='30' height='10' rx='2' fill='${STRIP_FILL.长官}'/>`, "长官、副贰"],
