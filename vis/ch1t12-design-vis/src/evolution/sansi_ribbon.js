@@ -54,7 +54,7 @@ const BANDS = [
   // 合并时三股靠拢贴成一条粗带（三司直属的盐铁户部勾院、三司勾院、三司都勾院），分开时再张开。
   {
     // 每股拆成上下两半（半股），使总计司时期户部勾院能一半并入左计、一半并入右计，三股匀成两股
-    key: "勾院", braid: 6, strand: STRAND / 2, items: [
+    key: "勾院", braid: 6, strand: STRAND / 2, unit: 2, items: [
       ["三司盐铁勾院", [0, 1]], ["三司户部勾院", [2, 3]], ["三司度支勾院", [4, 5]],
       ["左计勾院", [0, 2]], ["右计勾院", [3, 5]],
       ["盐铁、户部勾院", [0, 3]], ["三司勾院", [0, 5]], ["三司都勾院", [0, 5]],
@@ -131,7 +131,8 @@ function layout(model, x) {
     band.y = y;
     band.rowsTop = y + band.titleH + band.stripH;
     band.strand = spec.strand || STRAND;
-    band.h = spec.braid ? spec.braid * band.strand + (spec.braid - 1) * STRAND_GAP * (band.strand / STRAND)
+    band.unit = spec.unit || 1;
+    band.h = spec.braid ? spec.braid * band.strand + (spec.braid / band.unit - 1) * STRAND_GAP
       : band.titleH + band.stripH + rowCount * ROW + (rowCount ? 3 : 0);
     band.noteTop = y + band.h + 4;
     band.stripLanes = spec.trunk ? stripLanes : null;
@@ -226,6 +227,10 @@ function render(raw) {
   const phaseGradient = defs.append("linearGradient").attr("id", "phase-fill-r").attr("x1", 0).attr("x2", 0).attr("y1", 0).attr("y2", 1);
   phaseGradient.append("stop").attr("offset", 0).attr("stop-color", "#d6a35c");
   phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
+  // 辫带新股起头：自纸色渐入色带色（盖在股的起头一段上）
+  const braidFade = defs.append("linearGradient").attr("id", "braid-fade-in").attr("x1", 0).attr("x2", 1);
+  braidFade.append("stop").attr("offset", 0).attr("stop-color", "#f5f0e6").attr("stop-opacity", 1);
+  braidFade.append("stop").attr("offset", 1).attr("stop-color", "#f5f0e6").attr("stop-opacity", 0);
   for (const [id, from, to] of [["strip-fade-in", 0, 1], ["strip-fade-out", 1, 0]]) {
     const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
     gradient.append("stop").attr("offset", 0).attr("stop-color", "#ffe2d6").attr("stop-opacity", 0.2 * from);
@@ -285,15 +290,17 @@ function render(raw) {
   for (const band of bands.slice(1)) {
     const mid = band.y + Math.min(band.h, 20) / 2;
     const start = band.spans[0]?.start ?? START;
-    if (start <= START + 0.5) {
-      branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid} ${spineX + 4},${mid} ${LEFT + 2},${mid}`)
-        .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 4).attr("opacity", 0.85);
-    } else {
-      // 后设的：在起点处自上方弯入（示例中新设机构的起笔）
+    // 每条色带都由左侧主干接入本行（表明隶属三司）；后设的色带在设立年份渐显出现
+    branchLayer.append("path").attr("d", `M${spineX},${mid - 12} C${spineX},${mid} ${spineX + 4},${mid} ${LEFT + 2},${mid}`)
+      .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 4).attr("opacity", 0.85);
+    if (start > START + 0.5) {
       const px = x(start);
-      branchLayer.append("path").attr("d", `M${px - 30},${band.y - 10} C${px - 10},${band.y - 10} ${px - 10},${mid} ${px + 4},${mid}`)
-        .attr("fill", "none").attr("stroke", band.lanes.length ? COLOR.institution : COLOR.group).attr("stroke-width", 5)
-        .attr("stroke-linecap", "round").attr("opacity", 0.85);
+      const color = band.lanes.length ? COLOR.institution : COLOR.group;
+      const id = `band-fade-in-${band.key}`;
+      const gradient = defs.append("linearGradient").attr("id", id).attr("x1", 0).attr("x2", 1);
+      gradient.append("stop").attr("offset", 0).attr("stop-color", color).attr("stop-opacity", 0);
+      gradient.append("stop").attr("offset", 1).attr("stop-color", color).attr("stop-opacity", 0.9);
+      branchLayer.append("rect").attr("x", px - 36).attr("y", band.y).attr("width", 36).attr("height", band.h).attr("fill", `url(#${id})`);
     }
   }
 
@@ -354,16 +361,18 @@ function render(raw) {
       if (b - a < EPS) continue;
       const mid = (a + b) / 2;
       const groups = band.items.filter((item) => orgAt([item.org], mid)).sort((p, q) => p.row0 - q.row0);
+      // 每股有固定的原位；合并的一组以所占各股原位的中线为中心贴拢。别的股出现或消失，已有的股不动。
       const strand = band.strand;
-      const total = d3.sum(groups, (item) => (item.row1 - item.row0 + 1) * strand) + Math.max(0, groups.length - 1) * STRAND_GAP;
-      let cursor = band.y + (band.h - total) / 2;
+      const base = (slot) => band.y + slot * strand + Math.floor(slot / band.unit) * STRAND_GAP + strand / 2;
       const slots = new Map();
       for (const item of groups) {
+        const count = item.row1 - item.row0 + 1;
+        const center = d3.mean(d3.range(item.row0, item.row1 + 1), base);
+        let cursor = center - (count * strand) / 2;
         for (let slot = item.row0; slot <= item.row1; slot += 1) {
           slots.set(slot, { y0: cursor, y1: cursor + strand, item, last: slot === item.row1 });
           cursor += strand;
         }
-        cursor += STRAND_GAP;
       }
       segments.push({ a, b, slots, groups });
     }
@@ -383,32 +392,33 @@ function render(raw) {
       }
     }
     const area = d3.area().x((point) => point[0]).y0((point) => point[1]).y1((point) => point[2]).curve(d3.curveMonotoneX);
+    const fadeIns = [];
     for (let slot = 0; slot < band.braid; slot += 1) {
-      // 不在任的时段厚度为零，停在上一次（或下一次）的中线，使股在该处收拢或长出
-      let lastCenter = null;
-      const firstActive = segments.find((segment) => segment.slots.has(slot));
-      if (!firstActive) continue;
-      lastCenter = (firstActive.slots.get(slot).y0 + firstActive.slots.get(slot).y1) / 2;
+      // 在任的连续各段画成一片，股间分合处平滑弯曲；不在任处断开，新出现的一股起头渐显（不从尖长出）
+      if (!segments.some((segment) => segment.slots.has(slot))) continue;
       const points = [];
       segments.forEach((segment, index) => {
         const pos = segment.slots.get(slot);
-        let y0;
-        let y1;
-        if (pos) {
-          y0 = pos.y0;
-          y1 = pos.last ? pos.y1 : pos.y1 + 0.8; // 同一股内相邻行略叠，免出缝
-          lastCenter = (pos.y0 + pos.y1) / 2;
-        } else {
-          y0 = lastCenter;
-          y1 = lastCenter;
-        }
         const xa = x(segment.a);
         const xb = x(segment.b);
+        if (!pos) { points.push([xa, 0, 0, false]); return; }
+        const before = segments[index - 1]?.slots.has(slot);
+        const after = segments[index + 1]?.slots.has(slot);
         const ease = Math.min(18, (xb - xa) / 2.5);
-        points.push([index === 0 ? xa : xa + ease, y0, y1], [index === segments.length - 1 ? xb : xb - ease, y0, y1]);
+        const y0 = pos.y0;
+        const y1 = pos.last ? pos.y1 : pos.y1 + 0.8; // 同一股内相邻行略叠，免出缝
+        points.push([before ? xa + ease : xa, y0, y1, true], [after ? xb - ease : xb, y0, y1, true]);
+        if (!before && index > 0) {
+          const fade = Math.min(26, (xb - xa) / 2);
+          fadeIns.push({ x: xa, y: y0, h: y1 - y0, w: fade });
+        }
       });
-      bandLayer.append("path").attr("class", "band").attr("d", area(points)).attr("fill", COLOR.institution)
+      bandLayer.append("path").attr("class", "band").attr("d", area.defined((point) => point[3])(points)).attr("fill", COLOR.institution)
         .datum({ braid: band, slot, segments });
+    }
+    for (const fade of fadeIns) {
+      bandLayer.append("rect").attr("x", fade.x).attr("y", fade.y - 0.5).attr("width", fade.w).attr("height", fade.h + 1)
+        .attr("fill", "url(#braid-fade-in)").style("pointer-events", "none");
     }
     // 名称：每股（或合成的一股）在任一段的起点写一次，长段隔一段再写
     const runs = [];
