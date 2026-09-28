@@ -51,7 +51,10 @@ const STAFF_STRIPE = 7.6;
 const STAFF_FILL = { ...STRIP_FILL, 属官: "#e2bd8e" };
 // 三部使、副使等已移到各部自己的色带内，三司带只留三司本身的长官、副贰
 const TRUNK_ONLY = new Set(["三司", "总计司"]);
-const FONT = { level1: 26, level2: 15, group: 12, braidMerged: 12, braid: 9, level3: 8 };
+// 字号严格按层级，不因地方不够而缩小；写不下时由时间比例尺把那段拉宽（见 labelConstraints）
+const FONT = { level1: 26, level2: 15, level3: 8 };
+const LEVEL_FONT_FAMILY = "FZQingKeBenYueSongS, Songti SC, serif";
+const ROW2 = BRANCH ? 19 : 18;  // 三司直属机构（二级）的一行：要容下二级字号
 
 // items：带内成员。rows 指定所占行（[起, 止]，合并者跨多行）；不指定的自动排行。
 const BANDS = [
@@ -84,7 +87,8 @@ const BANDS = [
   // 凭由、理欠：三部凭由司 991 年汇为三司都凭由司；996 年与征欠司并为三司都理欠、凭由司，
   // 此后同一机构 1022 年避讳改名蠲纳司、1025 年改名三司都理欠司（校订 747213bc）
   {
-    key: "凭由", braid: 4, items: [
+    // 征欠司、三司都凭由司等为三司直属（二级），单股也要容下二级字号
+    key: "凭由", braid: 4, strand: 18, items: [
       ["盐铁凭由司", [0, 0]], ["度支凭由司", [1, 1]], ["户部凭由司", [2, 2]],
       ["三司都凭由司", [0, 2]], ["征欠司", [3, 3]],
       ["三司都理欠、凭由司", [0, 3]], ["蠲纳司", [0, 3]], ["三司都理欠司", [0, 3]],
@@ -115,12 +119,70 @@ const svg = d3.select("#chart");
 // 机构版页面（<body data-staff="off">）不画编制：不要编制细带、员额与 ◆ 注记
 const SHOW_STAFF = document.body.dataset.staff !== "off";
 
+// ── 层级：三司（及总计司）一级；三部、左右计与其他直属三司者二级；其下三级（再下仍按三级字号）
+const TRUNK_TITLES = new Set(["三司", "总计司"]);
+const LANE_TITLES = new Set(BANDS.filter((spec) => !spec.trunk).flatMap((spec) => spec.lanes || []));
+function levelOf(model, org, memo = new Map(), seen = new Set()) {
+  if (memo.has(org.id)) return memo.get(org.id);
+  let level;
+  if (TRUNK_TITLES.has(org.title)) level = 1;
+  else if (LANE_TITLES.has(org.title)) level = 2;
+  else {
+    seen.add(org.id);
+    const parentLevels = org.intervals.flatMap((interval) => interval.parents)
+      .map((id) => model.orgById.get(id)).filter((parent) => parent && !seen.has(parent.id))
+      .map((parent) => levelOf(model, parent, memo, seen));
+    level = parentLevels.length ? Math.min(...parentLevels) + 1 : 2;
+  }
+  memo.set(org.id, level);
+  return level;
+}
+const fontOfLevel = (level) => (level <= 1 ? FONT.level1 : level === 2 ? FONT.level2 : FONT.level3);
+
+// 名称要写得下所需的最小宽度：每个机构每段连续存续的起点都写一次名称
+function labelConstraints(model) {
+  const memo = new Map();
+  const constraints = [];
+  const chains = (org) => {
+    const list = [];
+    for (const interval of org.intervals) {
+      const last = list.at(-1);
+      if (last && Math.abs(last.b - interval.end) > EPS && Math.abs(last.b - interval.start) < EPS) last.b = interval.end;
+      else list.push({ a: interval.start, b: interval.end });
+    }
+    return list;
+  };
+  for (const spec of BANDS) {
+    for (const title of spec.lanes || []) {
+      const org = model.orgByTitle.get(title);
+      if (!org) continue;
+      const size = spec.trunk ? FONT.level1 : FONT.level2;
+      const spacing = (spec.trunk ? 6 : 2) * title.length;
+      for (const { a, b } of chains(org)) constraints.push({ a, b, w: textWidth(title, size) + spacing + 18 });
+    }
+    for (const [title] of spec.items || []) {
+      const org = model.orgByTitle.get(title);
+      if (!org) continue;
+      const size = fontOfLevel(levelOf(model, org, memo));
+      const undated = org.events.every((event) => /未载具体年月/.test(event.time || ""));
+      const text = undated ? `${title}（时间未载）` : title;
+      for (const { a, b } of chains(org)) {
+        // 细带在本色带还在时结束的（撤销或改隶），末端有一段渐隐或去向标注，名称要让开
+        const pad = spec.braid ? (a <= START + EPS ? 24 : 36) : b < 1081.9 ? 36 : 10;
+        constraints.push({ a, b, w: textWidth(text, size) + pad });
+      }
+    }
+  }
+  return constraints;
+}
+
 // ── 布局
 function layout(model, x) {
   const bands = [];
   const itemByOrg = new Map();
   let y = 104;
   const stripLanes = buildStrips(model);
+  const levels = new Map();
   for (const spec of BANDS) {
     const lanes = (spec.lanes || []).map((title) => model.orgByTitle.get(title)).filter(Boolean);
     const band = { ...spec, lanes, items: [] };
@@ -129,7 +191,7 @@ function layout(model, x) {
     const reserve = (row, extent) => { (rows[row] ||= []).push(extent); };
     const extentOf = (org) => org.intervals.map((interval) => {
       const x0 = x(interval.start);
-      return [x0 - 2, Math.max(x(interval.end), x0 + textWidth(org.title, 7.5) + 8) + 4];
+      return [x0 - 2, Math.max(x(interval.end), x0 + textWidth(org.title, fontOfLevel(levelOf(model, org, levels))) + 8) + 4];
     });
     for (const [title, fixed] of spec.items || []) {
       const org = model.orgByTitle.get(title);
@@ -148,6 +210,11 @@ function layout(model, x) {
       band.items.push({ org, row0: row, row1: row });
     }
     const rowCount = spec.braid ? 0 : rows.length;
+    // 每行的高：有二级机构的行加高到能容下二级字号
+    const rowH = d3.range(rowCount).map((row) => (band.items.some((item) => item.row0 <= row && row <= item.row1
+      && levelOf(model, item.org, levels) <= 2) ? ROW2 : ROW));
+    band.rowH = rowH;
+    band.rowOff = d3.cumsum([0, ...rowH]);
     band.titleH = spec.braid ? 0 : spec.trunk ? 34 : spec.lanes ? 20 : 11;
     band.staffLanes = !SHOW_STAFF || spec.trunk || !lanes.length ? null : buildStaffLanes(model, lanes);
     band.stripH = spec.trunk ? (SHOW_STAFF ? d3.sum(stripLanes, (lane) => lane.rows * 10.5) + 4 : 0)
@@ -157,9 +224,10 @@ function layout(model, x) {
     const branchGap = BRANCH && rowCount && spec.lanes ? 5 : 0;
     band.rowsTop = y + band.titleH + band.stripH + branchGap;
     band.strand = spec.strand || STRAND;
+    for (const item of band.items) item.level = levelOf(model, item.org, levels);
     band.unit = spec.unit || 1;
     band.h = spec.braid ? spec.braid * band.strand + (spec.braid / band.unit - 1) * STRAND_GAP
-      : band.titleH + band.stripH + branchGap + rowCount * ROW + (rowCount ? 3 : 0);
+      : band.titleH + band.stripH + branchGap + d3.sum(rowH) + (rowCount ? 3 : 0);
     band.noteTop = y + band.h + 1;
     band.fullH = band.h + NOTE_H + 1;
     band.stripLanes = spec.trunk && SHOW_STAFF ? stripLanes : null;
@@ -169,8 +237,9 @@ function layout(model, x) {
         item.y = band.y + item.row0 * band.strand;
         item.h = (item.row1 - item.row0 + 1) * band.strand;
       } else {
-        item.y = band.rowsTop + item.row0 * ROW + 0.8;
-        item.h = (item.row1 - item.row0) * ROW + STRIPE;
+        item.y = band.rowsTop + band.rowOff[item.row0] + 0.8;
+        item.h = band.rowOff[item.row1] + band.rowH[item.row1] - band.rowOff[item.row0] - (ROW - STRIPE);
+        item.stripe = band.rowH[item.row0] - (ROW - STRIPE);
       }
       itemByOrg.set(item.org.id, item);
     }
@@ -299,9 +368,10 @@ function buildStrips(model) {
 function render(raw) {
   const model = prepareBase(raw);
   // 按窗口宽度排版，整张图不超出屏幕左右
-  const width = Math.max(1100, Math.floor(document.getElementById("chart-scroll").clientWidth));
+  const viewWidth = Math.max(1100, Math.floor(document.getElementById("chart-scroll").clientWidth));
   const right = 150;
-  const { x, invert } = buildTimeScale(model, width, right);
+  // 名称按层级字号写不下时比例尺会拉宽那几年；实在排不下整张图才加宽（可横向滚动）
+  const { x, invert, width } = buildTimeScale(model, viewWidth, right, labelConstraints(model));
   const { bands, itemByOrg, laneBand, bottom } = layout(model, x);
   const axisY = bottom + 64;
   const height = axisY + 96;
@@ -508,44 +578,12 @@ function render(raw) {
       }
     }
     for (const run of runs) {
-      const merged = (run.item.row1 - run.item.row0 + 1) * band.strand > STRAND + 1;
       const atStart = run.a <= START + EPS;
       // 图最左端起的股没有汇合弯道，名称可以贴近起点写
       const x0 = x(run.a) + (atStart ? 6 : 18);
       const x1 = x(run.b) - 14;
-      // 放不下全名时：先去掉“三司”前缀、再缩小字号；仍放不下且在最左端的，写在色带左侧
-      const full = run.item.org.title;
-      // 去掉前缀后不足四字的（三司勾院→勾院）意思会变，不截
-      const short = full.replace(/^三司/, "").length >= 4 ? full.replace(/^三司/, "") : full;
-      const choices = [[full, merged ? FONT.braidMerged : FONT.braid], [full, FONT.braid], [short, FONT.braid], [short, 7.5]];
-      const fit = choices.find(([text, fontSize]) => x1 - x0 >= textWidth(text, fontSize) + 4);
-      if (!fit && merged) {
-        // 合并只持续很短（如 992 年三部勾院合为三司都勾院，次年即改）：合股较厚，名称分两行写在合并处正中
-        const half = Math.ceil(full.length / 2);
-        const lines = [full.slice(0, half), full.slice(half)];
-        const lineSize = 8.5;
-        const segment = run.segs.find((item) => item.slots.get(run.item.row0)) || run.segs[0];
-        const pos = segment.slots.get(run.item.row0);
-        const posEnd = segment.slots.get(run.item.row1);
-        const cx = (x(run.a) + x(run.b)) / 2;
-        if (x(run.b) - x(run.a) >= textWidth(lines[0], lineSize) + 2) {
-          const cy = (pos.y0 + posEnd.y1) / 2;
-          lines.forEach((line, index) => {
-            textLayer.append("text").attr("class", "band-label").attr("x", cx).attr("y", cy + (index - 0.5) * (lineSize + 1) + lineSize * 0.36)
-              .attr("text-anchor", "middle").attr("font-size", lineSize).text(line);
-          });
-          continue;
-        }
-      }
-      if (!fit) {
-        if (atStart) {
-          const pos = run.segs[0].slots.get(run.item.row0);
-          const posEnd = run.segs[0].slots.get(run.item.row1);
-          textLayer.append("text").attr("class", "note").attr("x", x(run.a) - 4).attr("y", (pos.y0 + posEnd.y1) / 2 + 8 * 0.36)
-            .attr("text-anchor", "end").attr("font-size", 8).text(short);
-        }
-        continue;
-      }
+      // 字号按层级；写不下的情况已由比例尺拉宽避免
+      const fit = [run.item.org.title, fontOfLevel(run.item.level)];
       const [title, size] = fit;
       const width = textWidth(title, size);
       for (let px = x0; px < x1 - width; px = Infinity) {
@@ -554,16 +592,13 @@ function render(raw) {
         const posEnd = segment.slots.get(run.item.row1);
         textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", (pos.y0 + posEnd.y1) / 2 + size * 0.36)
           .attr("font-size", size).attr("opacity", px === x0 ? 1 : 0.7)
-          .style("font-family", merged ? "FZQingKeBenYueSongS, Songti SC, serif" : null).text(title);
+          .style("font-family", run.item.level <= 2 ? LEVEL_FONT_FAMILY : null).text(title);
       }
     }
   }
 
   function drawBandTitle(band, title, x0, x1) {
-    let size = band.trunk ? FONT.level1 : band.lanes.length ? FONT.level2 : FONT.group;
-    // 放不下时先缩字号（如三司带里短暂的总计司），但不小于下一层的字号
-    const floor = band.trunk ? FONT.level2 + 2 : FONT.level3 + 3;
-    while (size > floor && x1 - x0 < textWidth(title, size) + (band.trunk ? 6 * title.length : 0) + 10) size -= 1;
+    const size = band.trunk ? FONT.level1 : FONT.level2;
     const spans = titleSpans.get(band) || [];
     for (let px = x0 + 8; px < x1 - textWidth(title, size) - 6; px = Infinity) spans.push([px, px + textWidth(title, size)]);
     titleSpans.set(band, spans);
@@ -573,9 +608,9 @@ function render(raw) {
     if (x1 - x0 < width + 10) {
       // 色带太短放不下名称的（如提举三司帐司、勾院磨勘司，1072—1080），写在色带左侧
       textLayer.append("text").attr("class", "note").attr("x", x0 - 8).attr("y", y).attr("text-anchor", "end")
-        .attr("font-size", Math.min(size, 12)).style("fill", NOTE_INK.self).attr("font-weight", "bold")
+        .attr("font-size", size).style("fill", NOTE_INK.self).attr("font-weight", "bold")
         .style("font-family", fontFamily).text(title);
-      spans.push([x0 - 8 - textWidth(title, Math.min(size, 12)), x0 - 8]);
+      spans.push([x0 - 8 - textWidth(title, size), x0 - 8]);
       return;
     }
     for (let px = x0 + 8; px < x1 - width - 6; px = Infinity) {
@@ -652,7 +687,10 @@ function render(raw) {
       absorbs.get(link.target).push({ moment: link.moment, row0: source.row0, row1: source.row1 });
     }
   }
-  const rowsY = (band, row0, row1) => ({ y0: band.rowsTop + row0 * ROW + 0.8, y1: band.rowsTop + row1 * ROW + 0.8 + STRIPE });
+  const rowsY = (band, row0, row1) => ({
+    y0: band.rowsTop + band.rowOff[row0] + 0.8,
+    y1: band.rowsTop + band.rowOff[row1] + 0.8 + band.rowH[row1] - (ROW - STRIPE),
+  });
   // 细带的颜色：机构色带内的下级为浅色细带；直接隶三司的（原诸司、库务）为机构色，其下再分的（左藏诸库等）稍浅
   const fadeIds = new Map();
   const fadeOf = (color, dir) => {
@@ -683,7 +721,7 @@ function render(raw) {
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
       const y0 = item.y;
-      const y1 = item.y + STRIPE;
+      const y1 = item.y + item.stripe;
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
       const nextInterval = org.intervals[index + 1];
       const continuesAfter = nextInterval && Math.abs(nextInterval.start - interval.end) < EPS;
@@ -715,28 +753,28 @@ function render(raw) {
         g.append("rect").attr("x", sx0).attr("y", rows.y0).attr("width", Math.max(1, sx1 - sx0)).attr("height", rows.y1 - rows.y0)
           .attr("fill", fill);
         // 中途并入后变粗的一段（如修造案并竹木案），在粗带起点重写名称
-        if (index > 0 && sx1 - sx0 > textWidth(org.title, 8) + 8) {
-          textLayer.append("text").attr("class", "band-label").attr("x", sx0 + 3).attr("y", (rows.y0 + rows.y1) / 2 + 8 * 0.36)
-            .attr("font-size", 8).text(org.title);
+        if (index > 0 && sx1 - sx0 > textWidth(org.title, fontOfLevel(item.level)) + 8) {
+          textLayer.append("text").attr("class", "band-label").attr("x", sx0 + 3).attr("y", (rows.y0 + rows.y1) / 2 + fontOfLevel(item.level) * 0.36)
+            .attr("font-size", fontOfLevel(item.level)).text(org.title);
         }
       }
       if (merge?.adjacent) {
         // 两带之间的缝在并入处收拢
         const target = merge.target;
-        const gapTop = target.y < y0 ? target.y + STRIPE : y1;
+        const gapTop = target.y < y0 ? target.y + target.stripe : y1;
         const gapBottom = target.y < y0 ? y0 : target.y;
         g.append("path").attr("d", `M${x1 - 18},${(gapTop + gapBottom) / 2} L${x1},${gapTop - 0.3} L${x1},${gapBottom + 0.3} Z`)
           .attr("fill", fill);
       }
       if (mergeTarget) {
-        const ty0 = mergeTarget.y + STRIPE * 0.2;
-        const ty1 = mergeTarget.y + STRIPE * 0.8;
+        const ty0 = mergeTarget.y + mergeTarget.stripe * 0.2;
+        const ty1 = mergeTarget.y + mergeTarget.stripe * 0.8;
         const b = x1 + 4;
         g.append("path")
           .attr("d", `M${bodyEnd},${y0} C${bodyEnd + flowLen * 0.55},${y0} ${b - flowLen * 0.45},${ty0} ${b},${ty0} L${b},${ty1} C${b - flowLen * 0.45},${ty1} ${bodyEnd + flowLen * 0.55},${y1} ${bodyEnd},${y1} Z`)
           .attr("fill", fill);
       } else if (fadeOut) {
-        g.append("rect").attr("x", bodyEnd).attr("y", y0).attr("width", x1 - bodyEnd).attr("height", STRIPE).attr("fill", fadeOutFill);
+        g.append("rect").attr("x", bodyEnd).attr("y", y0).attr("width", x1 - bodyEnd).attr("height", item.stripe).attr("fill", fadeOutFill);
       }
       // 后设的下级：有设立记载的起头渐显；划入的平头
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
@@ -747,7 +785,7 @@ function render(raw) {
       const undated = org.events.every((event) => /未载具体年月/.test(event.time || ""));
       if (undated) {
         g.selectAll("rect").attr("fill", "none");
-        g.append("rect").attr("x", x0 + 0.5).attr("y", y0 + 0.5).attr("width", Math.max(1, bodyEnd - x0 - 1)).attr("height", STRIPE - 1)
+        g.append("rect").attr("x", x0 + 0.5).attr("y", y0 + 0.5).attr("width", Math.max(1, bodyEnd - x0 - 1)).attr("height", item.stripe - 1)
           .attr("fill", fill).attr("fill-opacity", fill === COLOR.strip ? 0.35 : 0.6).attr("stroke", "#f3d6c8").attr("stroke-opacity", 0.7)
           .attr("stroke-dasharray", "3 2").attr("stroke-width", 0.8);
       }
@@ -756,17 +794,18 @@ function render(raw) {
           // 设立：起头一段由淡到浓显出
           const fadeIn = Math.min(26, (bodyEnd - x0) / 3);
           g.select("rect").attr("x", x0 + fadeIn).attr("width", Math.max(1, +g.select("rect").attr("width") - fadeIn));
-          g.append("rect").attr("x", x0).attr("y", y0).attr("width", fadeIn).attr("height", STRIPE).attr("fill", fadeInFill);
+          g.append("rect").attr("x", x0).attr("y", y0).attr("width", fadeIn).attr("height", item.stripe).attr("fill", fadeInFill);
         }
         const key = `${band.key}|${interval.start.toFixed(3)}`;
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
         sprouts.get(key).items.push(item);
       }
-      const labelSize = FONT.level3;
+      const labelSize = fontOfLevel(item.level);
       const labelY = ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1)) / 2 + labelSize * 0.36;
       if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
-          .attr("font-size", labelSize).text(undated ? `${org.title}（时间未载）` : org.title);
+          .attr("font-size", labelSize).style("font-family", item.level <= 2 ? LEVEL_FONT_FAMILY : null)
+          .text(undated ? `${org.title}（时间未载）` : org.title);
       }
     });
   }
@@ -897,7 +936,7 @@ function render(raw) {
     const room = nextStart - px - 8;
     if (room < textWidth("→ 改隶", 7.5) + 20) return false;
     const fit = textWidth(text, 7.5) <= room ? text : `${text.slice(0, Math.max(3, Math.floor(room / 7.5) - 1))}…`;
-    const y = item.y + STRIPE / 2 + 7.5 * 0.36;
+    const y = item.y + item.stripe / 2 + 7.5 * 0.36;
     textLayer.append("text").attr("class", "band-label").attr("x", px + 4).attr("y", y).attr("font-size", 7.5)
       .style("fill", BRANCH ? "#8a6a3c" : "#f3d49a").text(fit);
     return true;
@@ -936,7 +975,11 @@ function render(raw) {
   // ── 底部时间轴、节点与史料卡片
   const axis = root.append("g");
   axis.append("line").attr("x1", LEFT - 10).attr("x2", x(END)).attr("y1", axisY).attr("y2", axisY).attr("stroke", COLOR.trunk).attr("stroke-width", 2);
+  let lastYearX = -Infinity;
   for (let year = 960; year < END; year += 10) {
+    // 时间轴不按时长等比，压缩处的年份标签太挤就跳过
+    if (x(year) - lastYearX < 28) continue;
+    lastYearX = x(year);
     axis.append("line").attr("x1", x(year)).attr("x2", x(year)).attr("y1", axisY - 4).attr("y2", axisY).attr("stroke", COLOR.trunk);
     axis.append("text").attr("class", "axis-year").attr("x", x(year)).attr("y", axisY - 8).attr("text-anchor", "middle").attr("font-size", 10).text(year);
   }

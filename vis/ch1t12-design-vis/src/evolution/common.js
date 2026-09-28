@@ -101,7 +101,7 @@ export function unionIntervals(intervals) {
 }
 
 // ── 时间比例尺：变化越密的年份越宽；年内按变化时刻等距与线性各半。
-export function buildTimeScale(data, width = WIDTH, right = RIGHT) {
+export function buildTimeScale(data, width = WIDTH, right = RIGHT, constraints = []) {
   const moments = new Set();
   const add = (moment) => { if (moment != null && moment >= START && moment < END) moments.add(+moment.toFixed(6)); };
   for (const org of data.orgs) for (const interval of org.intervals) { add(interval.start); add(interval.end); }
@@ -116,29 +116,89 @@ export function buildTimeScale(data, width = WIDTH, right = RIGHT) {
     if (year === 994) weight += 3;
     weights.push(weight);
   }
-  const unit = (width - LEFT - right) / d3.sum(weights);
-  const offsets = d3.cumsum([0, ...weights]);
   const knotsByYear = new Map();
   for (const [year, list] of byYear) {
     const fractions = [...new Set(list.map((moment) => moment - year))].filter((f) => f > EPS && f < 1 - EPS).sort((a, b) => a - b);
     knotsByYear.set(year, [[0, 0], ...fractions.map((f, index) => [f, 0.5 * f + 0.5 * (index + 1) / (fractions.length + 1)]), [1, 1]]);
   }
-  const x = (moment) => {
-    const clamped = Math.max(START, Math.min(END, moment));
-    const year = Math.min(END - 1, Math.floor(clamped + EPS));
-    const fraction = Math.max(0, clamped - year);
+  // 年内位置：按该年变化时刻的节点，等距与线性各半
+  const positionIn = (year, fraction) => {
     const knots = knotsByYear.get(year) || [[0, 0], [1, 1]];
-    let position = fraction;
     for (let index = 1; index < knots.length; index += 1) {
       const [f0, p0] = knots[index - 1];
       const [f1, p1] = knots[index];
-      if (fraction <= f1 + EPS) { position = p0 + (p1 - p0) * ((fraction - f0) / Math.max(f1 - f0, EPS)); break; }
+      if (fraction <= f1 + EPS) return p0 + (p1 - p0) * ((fraction - f0) / Math.max(f1 - f0, EPS));
     }
-    return LEFT + (offsets[year - START] + weights[year - START] * position) * unit;
+    return 1;
   };
+  // 宽度约束 {a, b, w}：a—b 这段至少 w 像素（名称要按层级字号写得下）。时间轴本不按时长等比：
+  // 先按变化疏密分配基础宽度（逐年，年内按变化时刻等距与线性各半），再按各变化时刻切成小段，
+  // 只给写不下的小段加宽、不压缩别处；基础宽度整体缩放使总宽等于可用宽度，压到很小仍放不下时整张图加宽。
+  constraints = constraints.filter((c) => [c.a, c.b, c.w].every(Number.isFinite) && c.b - c.a > 1e-3 && c.w > 0);
+  const cuts = [...new Set([
+    ...d3.range(START, END + 1),
+    ...[...moments],
+    ...constraints.flatMap((c) => [c.a, c.b]).filter((moment) => moment > START && moment < END),
+  ].map((moment) => +moment.toFixed(6)))].sort((a, b) => a - b);
+  const yearPixelShare = (moment) => {
+    const year = Math.min(END - 1, Math.floor(moment + EPS));
+    return { year, position: positionIn(year, Math.max(0, Math.min(1, moment - year))) };
+  };
+  const baseTotal = d3.sum(weights);
+  // 每小段的基础宽度（占总宽的比例）
+  const baseShare = cuts.slice(0, -1).map((moment, index) => {
+    const next = cuts[index + 1];
+    const from = yearPixelShare(moment);
+    const toYear = Math.min(END - 1, Math.floor(next - EPS));
+    const toPosition = positionIn(toYear, Math.max(0, Math.min(1, next - toYear)));
+    return from.year === toYear
+      ? (weights[toYear - START] * (toPosition - from.position)) / baseTotal
+      : (weights[from.year - START] * (1 - from.position)) / baseTotal;
+  });
+  const cutIndex = new Map(cuts.map((moment, index) => [moment.toFixed(6), index]));
+  const spans = constraints.map((c) => ({
+    w: c.w,
+    from: cutIndex.get((+c.a.toFixed(6)).toFixed(6)),
+    to: cutIndex.get((+c.b.toFixed(6)).toFixed(6)),
+  })).filter((c) => c.from != null && c.to != null && c.to > c.from);
+  const available = width - LEFT - right;
+  const allocate = (alpha) => {
+    const pixels = baseShare.map((share) => share * available * alpha);
+    for (let pass = 0; pass < 100; pass += 1) {
+      let changed = false;
+      for (const c of spans) {
+        let have = 0;
+        for (let index = c.from; index < c.to; index += 1) have += pixels[index];
+        if (have >= c.w - 0.3) continue;
+        const factor = c.w / Math.max(have, 1e-6);
+        for (let index = c.from; index < c.to; index += 1) pixels[index] = Math.max(pixels[index] * factor, (c.w - have) / (c.to - c.from) + pixels[index]);
+        changed = true;
+      }
+      if (!changed) break;
+    }
+    return pixels;
+  };
+  let low = 0.01;
+  let high = 1;
+  let pixels = allocate(high);
+  if (d3.sum(pixels) > available + 0.5) {
+    for (let step = 0; step < 30; step += 1) {
+      const mid = (low + high) / 2;
+      if (d3.sum(allocate(mid)) > available) high = mid; else low = mid;
+    }
+    pixels = allocate(low);
+  }
+  const offsets = d3.cumsum([0, ...pixels]);
+  const x = (moment) => {
+    const clamped = Math.max(START, Math.min(END, moment));
+    const index = Math.max(0, Math.min(pixels.length - 1, d3.bisectRight(cuts, clamped + 1e-9) - 1));
+    const span = cuts[index + 1] - cuts[index];
+    return LEFT + offsets[index] + pixels[index] * Math.max(0, Math.min(1, (clamped - cuts[index]) / Math.max(span, 1e-9)));
+  };
+  const totalWidth = Math.max(width, Math.ceil(LEFT + right + d3.sum(pixels)));
   const samples = d3.range(START, END, 0.002).map((moment) => [x(moment), moment]);
   const invert = (px) => samples[Math.max(0, Math.min(samples.length - 1, d3.bisector((sample) => sample[0]).center(samples, px)))][1];
-  return { x, invert };
+  return { x, invert, width: totalWidth };
 }
 
 
