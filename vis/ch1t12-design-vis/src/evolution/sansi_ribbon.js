@@ -41,12 +41,13 @@ const BANDS = [
   {
     // 咸平四年并案：前身与并成的案同行或相邻，使并入就在带内汇合
     key: "户部", lanes: ["户部", "右计司"], items: [
-      ["衣料案", [0, 0]],
-      ["夏税案", [1, 1]], ["两税案", [1, 1]], ["秋税案", [2, 2]],
-      ["东上供案", [3, 3]], ["上供案", [3, 3]], ["西上供案", [4, 4]],
-      ["修造案", [5, 5]], ["竹木案", [6, 6]],
-      ["曲案", [7, 7]],
-      ["衣粮案", [8, 8]], ["仓案", [9, 9]],
+      ["夏税案", [0, 0]], ["两税案", [0, 0]], ["秋税案", [1, 1]],
+      ["东上供案", [2, 2]], ["上供案", [2, 2]], ["西上供案", [3, 3]],
+      ["修造案", [4, 4]], ["竹木案", [5, 5]],
+      ["曲案", [6, 6]],
+      ["衣粮案", [7, 7]], ["仓案", [8, 8]],
+      // 衣料案：辞典另立一条，无纪年，不在二十四案与户部五案之列；放在最下并以虚线标“时间未载”
+      ["衣料案", [9, 9]],
     ],
   },
   // 勾院：三部勾院本隶各部，为让分合直接汇成一股，三股相邻编成一条辫带（盐铁、户部相邻，因 972 年二院先合）；
@@ -512,12 +513,24 @@ function render(raw) {
       // 后设的下级：在自己这一行由尖渐宽长出，不跨越别的细带
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
       const withLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - interval.start) < 0.01));
+      const established = org.events.some((event) => Math.abs(event.moment - interval.start) < 0.02
+        && ["establish", "split", "merge", "restore"].includes(event.type));
+      // 没有任何可定时刻的记载（如衣料案只有“宋代（未载具体年月）”），视为时间未载
+      const undated = org.events.every((event) => /未载具体年月/.test(event.time || ""));
+      if (undated) {
+        g.selectAll("rect").attr("fill", "none");
+        g.append("rect").attr("x", x0 + 0.5).attr("y", y0 + 0.5).attr("width", Math.max(1, bodyEnd - x0 - 1)).attr("height", STRIPE - 1)
+          .attr("fill", COLOR.strip).attr("fill-opacity", 0.35).attr("stroke", "#f3d6c8").attr("stroke-opacity", 0.7)
+          .attr("stroke-dasharray", "3 2").attr("stroke-width", 0.8);
+      }
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
         const xo = x0 - 22;
         const mid = (y0 + y1) / 2;
-        g.append("path")
-          .attr("d", `M${xo},${mid} C${xo + 10},${mid} ${x0 - 8},${y0} ${x0},${y0} L${x0},${y1} C${x0 - 8},${y1} ${xo + 10},${mid} ${xo},${mid} Z`)
-          .attr("fill", COLOR.strip);
+        if (established) {
+          g.append("path")
+            .attr("d", `M${xo},${mid} C${xo + 10},${mid} ${x0 - 8},${y0} ${x0},${y0} L${x0},${y1} C${x0 - 8},${y1} ${xo + 10},${mid} ${xo},${mid} Z`)
+            .attr("fill", COLOR.strip);
+        }
         const key = `${band.key}|${interval.start.toFixed(3)}`;
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
         sprouts.get(key).items.push(item);
@@ -530,7 +543,7 @@ function render(raw) {
       const labelY = (y0 + y1) / 2 + labelSize * 0.36;
       if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
         textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
-          .attr("font-size", labelSize).text(org.title);
+          .attr("font-size", labelSize).text(undated ? `${org.title}（时间未载）` : org.title);
       }
       for (let px = x0 + 620; px < bodyEnd - textWidth(org.title, labelSize) - 20; px += 620) {
         textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", labelY)
