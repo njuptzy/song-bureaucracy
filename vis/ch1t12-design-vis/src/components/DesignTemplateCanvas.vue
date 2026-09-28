@@ -1143,42 +1143,58 @@ function selectLinkedEntity(entityId) {
   refreshTemplate({ rebindControls: viewMode.value !== "composition" });
 }
 
-function renderLinkedTokens(element, tokens, emptyText, charsPerLine = 28, lineHeight = 18) {
+// highlightTerms：在链接文字里同样高亮本实体名称（如编制栏“监药蜜库”中的“药蜜库”）。
+function renderLinkedTokens(element, tokens, emptyText, charsPerLine = 28, lineHeight = 18, highlightTerms = []) {
   if (!element) return 0;
   const normalized = tokens.length ? tokens : [{ text: emptyText }];
   element.replaceChildren();
   let line = 0;
   let lineLength = 0;
   for (const token of normalized) {
-    let remaining = token.text;
-    while (remaining) {
+    const mask = highlightTerms.length ? evidenceHighlightMask(token.text, highlightTerms) : null;
+    let offset = 0;
+    while (offset < token.text.length) {
       const room = charsPerLine - lineLength;
       if (room <= 0) {
         line += 1;
         lineLength = 0;
         continue;
       }
-      const chunk = remaining.slice(0, room);
-      remaining = remaining.slice(chunk.length);
-      const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-      if (lineLength === 0) {
-        tspan.setAttribute("x", "0");
-        tspan.setAttribute("y", String(line * lineHeight));
+      const chunkEnd = Math.min(token.text.length, offset + room);
+      // 同一行内按高亮与否切段，每段一个 tspan。
+      let segmentStart = offset;
+      while (segmentStart < chunkEnd) {
+        const highlighted = Boolean(mask?.[segmentStart]);
+        let segmentEnd = segmentStart + 1;
+        while (segmentEnd < chunkEnd && Boolean(mask?.[segmentEnd]) === highlighted) segmentEnd += 1;
+        const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+        if (lineLength === 0) {
+          tspan.setAttribute("x", "0");
+          tspan.setAttribute("y", String(line * lineHeight));
+        }
+        tspan.textContent = token.text.slice(segmentStart, segmentEnd);
+        if (highlighted) {
+          tspan.classList.add("detail-name-highlight");
+          const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+          title.textContent = "本实体名称";
+          tspan.appendChild(title);
+        }
+        if (token.entityId != null) {
+          tspan.dataset.entityId = String(token.entityId);
+          tspan.style.cursor = "pointer";
+          if (!highlighted) tspan.style.fill = "#866d6d";
+          tspan.style.textDecoration = "underline";
+          d3.select(tspan).on("click.detail-entity-link", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            selectLinkedEntity(token.entityId);
+          });
+        }
+        element.appendChild(tspan);
+        lineLength += segmentEnd - segmentStart;
+        segmentStart = segmentEnd;
       }
-      tspan.textContent = chunk;
-      if (token.entityId != null) {
-        tspan.dataset.entityId = String(token.entityId);
-        tspan.style.cursor = "pointer";
-        tspan.style.fill = "#866d6d";
-        tspan.style.textDecoration = "underline";
-        d3.select(tspan).on("click.detail-entity-link", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          selectLinkedEntity(token.entityId);
-        });
-      }
-      element.appendChild(tspan);
-      lineLength += chunk.length;
+      offset = chunkEnd;
     }
   }
   return line + 1;
@@ -6426,14 +6442,14 @@ function updateDetails(svg) {
         { text: titleOf(edge.child), entityId: edge.child },
         ...(index < children.length - 1 ? [{ text: "、" }] : []),
       ]);
-      lines = renderLinkedTokens(content, tokens, values.children);
+      lines = renderLinkedTokens(content, tokens, values.children, 28, 18, nameTerms);
     } else if (field.key === "composition" && staff.length) {
       const tokens = staff.flatMap((edge, index) => [
         { text: titleOf(edge.official), entityId: edge.official },
         { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}${edge.deferredYear != null ? `；编制关系${edge.deferredText ?? `${edge.deferredYear}年`}始见${edge.deferredShort && edge.deferredSuffix === "始见" ? "" : "，待核"}` : ""}）` },
         ...(index < staff.length - 1 ? [{ text: "；" }] : []),
       ]);
-      lines = renderLinkedTokens(content, tokens, values.composition);
+      lines = renderLinkedTokens(content, tokens, values.composition, 28, 18, nameTerms);
     } else if (field.key !== "source") {
       lines = wrapEvidenceText(content, values[field.key], nameTerms, 28, 18, ENTITY_NAME_HIGHLIGHT);
     } else {
