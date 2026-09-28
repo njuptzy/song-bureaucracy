@@ -22,14 +22,14 @@ const COLOR = {
   member: "rgba(255, 236, 226, 0.26)",
   memberDeep: "rgba(255, 236, 226, 0.16)",
   link: "rgba(255, 228, 214, 0.6)",
-  divider: "rgba(255, 238, 228, 0.42)",
   flow: "rgba(255, 232, 220, 0.34)",      // 带内并入的水流
+  strip: "rgba(255, 226, 214, 0.2)",      // 带内细带（下级机构），叠在色带上显得略浅
   staff: GOLD,
 };
-const ROW = 9;          // 带内一行
+const ROW = 10;         // 带内一行
 const STRAND = 11;      // 辫带一股的厚度
 const STRAND_GAP = 6;   // 辫带分开时股间的空
-const STRIPE = 7.2;     // 带内细带厚
+const STRIPE = 8.6;     // 带内细带厚（一条细带即一个下级机构）
 const BAND_GAP = 12;
 const NOTE_LINE = 12;
 
@@ -224,26 +224,6 @@ function render(raw) {
   const phaseGradient = defs.append("linearGradient").attr("id", "phase-fill-r").attr("x1", 0).attr("x2", 0).attr("y1", 0).attr("y2", 1);
   phaseGradient.append("stop").attr("offset", 0).attr("stop-color", "#d6a35c");
   phaseGradient.append("stop").attr("offset", 1).attr("stop-color", "#c8924a");
-  const glow = defs.append("linearGradient").attr("id", "band-glow").attr("x1", 0).attr("x2", 1);
-  glow.append("stop").attr("offset", 0).attr("stop-color", "#fff3ea").attr("stop-opacity", 0);
-  glow.append("stop").attr("offset", 0.5).attr("stop-color", "#fff3ea").attr("stop-opacity", 0.2);
-  glow.append("stop").attr("offset", 1).attr("stop-color", "#fff3ea").attr("stop-opacity", 0);
-  let softLineCount = 0;
-  // 带内分隔：柔和的浅色细光，起头渐显、结束（并入或撤销）渐隐
-  const softLine = (layer, x0, x1, y, { fadeIn = true, fadeOut = false } = {}) => {
-    const length = x1 - x0;
-    if (length < 2) return;
-    const id = `soft-line-${softLineCount += 1}`;
-    const gradient = defs.append("linearGradient").attr("id", id).attr("gradientUnits", "userSpaceOnUse")
-      .attr("x1", x0).attr("x2", x1).attr("y1", 0).attr("y2", 0);
-    const fade = Math.min(0.45, 34 / length);
-    gradient.append("stop").attr("offset", 0).attr("stop-color", "#fff1e8").attr("stop-opacity", fadeIn ? 0 : 0.55);
-    gradient.append("stop").attr("offset", fade).attr("stop-color", "#fff1e8").attr("stop-opacity", 0.55);
-    gradient.append("stop").attr("offset", 1 - fade).attr("stop-color", "#fff1e8").attr("stop-opacity", 0.55);
-    gradient.append("stop").attr("offset", 1).attr("stop-color", "#fff1e8").attr("stop-opacity", fadeOut ? 0 : 0.55);
-    layer.append("rect").attr("x", x0).attr("y", y - 0.7).attr("width", length).attr("height", 1.4)
-      .attr("fill", `url(#${id})`).style("pointer-events", "none");
-  };
   const hatch = defs.append("pattern").attr("id", "dual-parent-r").attr("width", 6).attr("height", 6)
     .attr("patternUnits", "userSpaceOnUse").attr("patternTransform", "rotate(45)");
   hatch.append("rect").attr("width", 2).attr("height", 6).attr("fill", GOLD).attr("opacity", 0.9);
@@ -487,7 +467,7 @@ function render(raw) {
     }
   }
 
-  // ── 带内下级（第二层）：同一色带内以细分隔线分行，名称为白色小字；后设者由分隔线弯出
+  // ── 带内下级（第二层）：一条实心细带即一个下级机构，名称写在带内；后设者由细带自上级标题下弯出
   const linkTargets = new Set(model.links.map((link) => `${link.target}:${link.moment.toFixed(3)}`));
   const sprouts = new Map();
   // 同一色带内的并入（如秋税案并入两税案）：并入者末段画成收窄的水流弯进目标行
@@ -506,52 +486,55 @@ function render(raw) {
       const previous = org.intervals[index - 1];
       const x0 = x(interval.start);
       const x1 = Math.max(x0 + 2, x(interval.end));
-      const lineY = item.y - 0.6;
+      const y0 = item.y;
+      const y1 = item.y + STRIPE;
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
-      // 结束方式：并入同带别行——末段画成收窄的浅色水流弯进目标行；撤销——渐隐；贯穿到带尾的一直亮着
+      const hasSuccessor = model.links.some((link) => link.source === org.id && Math.abs(link.moment - interval.end) < 0.02);
+      const endsWithLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.end - interval.end) < 0.01));
       const mergeTarget = mergeOut.get(`${org.id}:${interval.end.toFixed(3)}`);
-      const flowLen = 40;
-      const solidEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1;
-      const endsInside = band.spans.some((span) => interval.end < span.end - 0.01);
-      const startsInside = band.spans.some((span) => interval.start > span.start + 0.01);
-      softLine(linkLayer, x0, solidEnd, lineY, { fadeIn: startsInside && !continues, fadeOut: endsInside || Boolean(mergeTarget) });
+      // 结束方式：并入——收窄流进目标细带；撤销——收尖；延续或随本机构终止——平头
+      const flowLen = 36;
+      const tip = !mergeTarget && !hasSuccessor && !endsWithLane && interval.end < END - 0.5 ? Math.min(10, (x1 - x0) / 3) : 0;
+      const bodyEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1 - tip;
+      const g = itemLayer.append("g").attr("class", "band").datum({ org, band, item });
+      g.append("rect").attr("x", x0).attr("y", y0).attr("width", Math.max(1, bodyEnd - x0)).attr("height", STRIPE)
+        .attr("fill", COLOR.strip);
       if (mergeTarget) {
-        const sy0 = item.y;
-        const sy1 = item.y + STRIPE;
-        const ty0 = mergeTarget.y + STRIPE * 0.3;
-        const ty1 = mergeTarget.y + STRIPE * 0.7;
-        const a = solidEnd;
-        const b = x1 + 6;
-        linkLayer.append("path")
-          .attr("d", `M${a},${sy0} C${a + flowLen * 0.55},${sy0} ${b - flowLen * 0.45},${ty0} ${b},${ty0} L${b},${ty1} C${b - flowLen * 0.45},${ty1} ${a + flowLen * 0.55},${sy1} ${a},${sy1} Z`)
-          .attr("fill", COLOR.flow);
+        const ty0 = mergeTarget.y + STRIPE * 0.2;
+        const ty1 = mergeTarget.y + STRIPE * 0.8;
+        const b = x1 + 4;
+        g.append("path")
+          .attr("d", `M${bodyEnd},${y0} C${bodyEnd + flowLen * 0.55},${y0} ${b - flowLen * 0.45},${ty0} ${b},${ty0} L${b},${ty1} C${b - flowLen * 0.45},${ty1} ${bodyEnd + flowLen * 0.55},${y1} ${bodyEnd},${y1} Z`)
+          .attr("fill", COLOR.strip);
+      } else if (tip) {
+        g.append("path").attr("d", `M${bodyEnd},${y0} L${x1},${(y0 + y1) / 2} L${bodyEnd},${y1} Z`).attr("fill", COLOR.strip);
       }
-      itemLayer.append("rect").attr("class", "band").attr("x", x0).attr("y", item.y - 0.5).attr("width", x1 - x0).attr("height", ROW)
-        .attr("fill", "transparent").datum({ org, band, item });
-      if (interval.parents.length > 1) {
-        itemLayer.append("rect").attr("x", x0).attr("y", item.y).attr("width", x1 - x0).attr("height", STRIPE)
-          .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
-      }
-      const labelSize = 7.8;
-      const labelY = item.y + STRIPE / 2 + 2.8;
-      if (!continues && x1 - x0 > textWidth(org.title, labelSize) + 6) {
-        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 4).attr("y", labelY)
-          .attr("font-size", labelSize).attr("opacity", 0.92).text(org.title);
-      }
-      for (let px = x0 + 620; px < x1 - textWidth(org.title, labelSize) - 20; px += 620) {
-        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", item.y + STRIPE / 2 + 2.8)
-          .attr("font-size", labelSize).attr("opacity", 0.5).text(org.title);
-      }
+      // 后设的下级：细带自上级标题下弯出（成束展开）
       const bandSpan = band.spans.find((span) => span.start < interval.start - 0.01 && interval.start < span.end);
-      // 随本机构恢复（如户部 994 年复置，衣料案同时恢复）不算后设
       const withLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - interval.start) < 0.01));
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
-        const y0 = band.y + band.titleH + band.stripH - 1;
-        linkLayer.append("path").attr("d", `M${x0 - 22},${y0} C${x0 - 8},${y0} ${x0 - 8},${lineY} ${x0},${lineY}`)
-          .attr("fill", "none").attr("stroke", COLOR.divider).attr("stroke-width", 0.8);
+        const xo = x0 - 34;
+        const yo = band.y + band.titleH + band.stripH - 1;
+        g.append("path")
+          .attr("d", `M${xo},${yo} C${xo + 16},${yo} ${x0 - 14},${y0} ${x0},${y0} L${x0},${y1} C${x0 - 14},${y1} ${xo + 16},${yo + 1.6} ${xo},${yo + 1.6} Z`)
+          .attr("fill", COLOR.strip);
         const key = `${band.key}|${interval.start.toFixed(3)}`;
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
         sprouts.get(key).items.push(item);
+      }
+      if (interval.parents.length > 1) {
+        itemLayer.append("rect").attr("x", x0).attr("y", y0).attr("width", Math.max(1, bodyEnd - x0)).attr("height", STRIPE)
+          .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.4).style("pointer-events", "none");
+      }
+      const labelSize = 8;
+      const labelY = (y0 + y1) / 2 + labelSize * 0.36;
+      if (!continues && bodyEnd - x0 > textWidth(org.title, labelSize) + 6) {
+        textLayer.append("text").attr("class", "band-label").attr("x", x0 + 3).attr("y", labelY)
+          .attr("font-size", labelSize).text(org.title);
+      }
+      for (let px = x0 + 620; px < bodyEnd - textWidth(org.title, labelSize) - 20; px += 620) {
+        textLayer.append("text").attr("class", "band-label").attr("x", px).attr("y", labelY)
+          .attr("font-size", labelSize).attr("opacity", 0.6).text(org.title);
       }
       // 前身不在图上的：起点左侧注明来由（如两税案“由夏税案、秋税案合并”）
       if (!continues) {
@@ -560,33 +543,11 @@ function render(raw) {
         if (sources.length) {
           const verb = sources.some((link) => link.kind === "merge") ? "合并" : "改置";
           const text = `由${[...new Set(sources.map((link) => link.sourceTitle))].join("、")}${verb}`;
-          textLayer.append("text").attr("class", "band-label").attr("x", x0 - 5).attr("y", item.y + STRIPE / 2 + 2.8)
+          textLayer.append("text").attr("class", "band-label").attr("x", x0 - 5).attr("y", labelY)
             .attr("text-anchor", "end").attr("font-size", 7.5).attr("opacity", 0.8).text(text);
         }
       }
     });
-  }
-
-  // 带内下级有增减的时刻，在色带上泛一片浅色过渡（参考图中的光带）
-  for (const band of bands.filter((item) => !item.braid && item.items.length)) {
-    const moments = [];
-    for (const item of band.items) for (const interval of item.org.intervals) {
-      for (const moment of [interval.start, interval.end]) {
-        if (band.spans.some((span) => moment > span.start + 0.01 && moment < span.end - 0.01)
-          && !band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - moment) < 0.01 || Math.abs(span.end - moment) < 0.01))) {
-          moments.push(x(moment));
-        }
-      }
-    }
-    const merged = [];
-    for (const px of moments.sort((a, b) => a - b)) {
-      if (merged.length && px - merged.at(-1).x1 < 24) merged.at(-1).x1 = px;
-      else merged.push({ x0: px, x1: px });
-    }
-    for (const { x0, x1 } of merged) {
-      itemLayer.append("rect").attr("x", x0 - 46).attr("y", band.y).attr("width", x1 - x0 + 92).attr("height", band.h)
-        .attr("fill", "url(#band-glow)").style("pointer-events", "none");
-    }
   }
 
   // 分出处写明缘由：同一时刻一齐分出的写共同的记载（如“1014 列入户部五案”）
@@ -602,9 +563,12 @@ function render(raw) {
     // 写在本带标题行、分叉起点右侧（左侧常被带首名称占去）
     const band = sprout.band;
     // 标题行避让：不压带名，也不与已写的缘由重叠
-    const lx = sprout.x0 - 16;
+    let lx = sprout.x0 - 16;
     const lw = textWidth(label, 7.5);
     const taken = (titleSpans.get(band) || []);
+    // 与带名相撞时挪到带名之后；仍与其他缘由相撞则不写（悬停可看）
+    const hit = taken.find(([a, b]) => lx < b + 6 && lx + lw > a - 6);
+    if (hit) lx = hit[1] + 12;
     if (taken.some(([a, b]) => lx < b + 6 && lx + lw > a - 6)) continue;
     taken.push([lx, lx + lw]);
     titleSpans.set(band, taken);
@@ -858,7 +822,10 @@ function render(raw) {
 function renderLegend() {
   const items = [
     [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/>`, "机构色带（第一层：自身；换名、断开、终止）"],
-    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><line x1='2' x2='28' y1='6.5' y2='6.5' stroke='${COLOR.divider}'/>`, "带内分行：其下级（第二层）"],
+    [`<rect width='30' height='12' rx='2' fill='${COLOR.institution}'/><rect x='3' y='4' width='27' height='6' fill='${COLOR.strip}'/>`, "带内细带：一条即一个下级机构（第二层）"],
+    [`<rect width='30' height='14' fill='${COLOR.institution}'/><path d='M2,2 C8,2 8,8 14,8 L30,8 L30,13 L14,13 C9,13 7,4 2,3.6 Z' fill='${COLOR.strip}'/>`, "下级设立：细带自上级分出"],
+    [`<rect width='30' height='14' fill='${COLOR.institution}'/><rect x='2' y='2' width='26' height='4.5' fill='${COLOR.strip}'/><rect x='2' y='8' width='12' height='4.5' fill='${COLOR.strip}'/><path d='M14,8 C20,8 20,4 26,4 L26,6 C22,6 20,12.5 14,12.5 Z' fill='${COLOR.strip}'/>`, "并入：收窄流进另一条"],
+    [`<rect width='30' height='14' fill='${COLOR.institution}'/><path d='M2,4 L20,4 L27,7 L20,10 L2,10 Z' fill='${COLOR.strip}'/>`, "撤销：收尖"],
     [`<path d='M0,1 L6,1 C14,1 14,4 30,4 L30,10 C14,10 14,13 6,13 L0,13 L0,9 L6,9 C10,9 10,5 6,5 L0,5 Z' fill='${COLOR.institution}'/>`, "分股、合股（勾院、凭由）"],
     [`<rect width='30' height='12' rx='2' fill='${COLOR.group}'/>`, "〔组带〕同类下级合为一条"],
     [`<path d='M0,8 C10,8 12,2 30,2' stroke='${COLOR.institution}' stroke-width='3' fill='none'/>`, "自上级分出"],
