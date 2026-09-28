@@ -4,6 +4,8 @@
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
     <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
+    <DictionaryPageButtons ref="scanViewerRef" hide-trigger :pages="scanView.pages" :entry-title="scanView.title"
+      :placement-box="scanPlacementBox" />
     <div v-if="reparentDragLabel" class="hierarchy-drag-label" :style="reparentDragStyle">{{ reparentDragLabel }}</div>
     <aside v-if="stepDetailsOpen && stepDetailLines.length && viewMode === 'hierarchy'"
       class="step-change-details" aria-label="本步完整变化" @keydown.esc="stepDetailsOpen = false">
@@ -38,6 +40,7 @@ import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
+import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import * as d3 from "d3";
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
@@ -1142,6 +1145,49 @@ function selectLinkedEntity(entityId) {
     }
   }
   refreshTemplate({ rebindControls: viewMode.value !== "composition" });
+}
+
+// 辞典原书页图：详情栏“出处”一行的“查看原图”入口，与时间轴视图共用同一查看器。
+const scanViewerRef = ref(null);
+const scanView = ref({ pages: [], title: "" });
+function openDictionaryScan(entry) {
+  const pages = (entry?.imagePages || []).filter((page) => Number.isFinite(Number(page)));
+  if (!pages.length) return;
+  scanView.value = { pages, title: entry.title || "" };
+  nextTick(() => scanViewerRef.value?.open(pages[0]));
+}
+// 原图摆在详情栏右侧的图区，上下避开标题栏与时间轴。
+function scanPlacementBox() {
+  const rect = hostRef.value?.getBoundingClientRect();
+  if (!rect) return null;
+  const left = rect.left + rect.width * 0.25;
+  return {
+    left,
+    right: Math.min(rect.right - 16, left + 720),
+    top: rect.top + rect.height * 0.16,
+    bottom: rect.top + rect.height * 0.8,
+  };
+}
+function appendDictionaryScanAction(layer, labelY, entry) {
+  const pages = entry?.imagePages || [];
+  if (!layer || !pages.length) return;
+  const action = svgElement("g", { class: "detail-evidence-action detail-scan-action", role: "button", tabindex: "0" });
+  action.setAttribute("aria-label", `查看《${entry.title || "词条"}》原书第${pages.join("、")}页原图`);
+  const hit = svgElement("rect", { class: "detail-evidence-action-hit", x: 374, y: labelY - 21, width: 73, height: 30 });
+  const surface = svgElement("line", { class: "detail-evidence-action-surface", x1: 387, x2: 447, y1: labelY + 5, y2: labelY + 5 });
+  const text = svgElement("text", { class: "cls-51 detail-evidence-action-text", x: 447, y: labelY, "text-anchor": "end" });
+  text.textContent = "查看原图";
+  action.append(hit, surface, text);
+  const activate = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openDictionaryScan(entry);
+  };
+  action.addEventListener("click", activate);
+  action.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") activate(event);
+  });
+  layer.appendChild(action);
 }
 
 function renderLinkedTokens(element, tokens, emptyText, charsPerLine = 28, lineHeight = 18) {
@@ -6412,6 +6458,8 @@ function updateDetails(svg) {
 
   const detailSlots = layoutDetailHeader(svg, entity.title, selectedRangeLabel());
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
+  svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
+  const scanEntry = entityDictionary(entity).entry;
   for (const field of INLINE_DETAIL_FIELDS) {
     const label = svg.querySelector(`[data-detail-section-label='${field.key}']`);
     const content = svg.querySelector(`[data-detail-section-content='${field.key}']`);
@@ -6420,6 +6468,7 @@ function updateDetails(svg) {
     content.style.display = "";
     label.setAttribute("transform", `translate(100.33 ${cursorY})`);
     setText(label, field.label);
+    if (field.key === "source") appendDictionaryScanAction(label.parentNode, cursorY, scanEntry);
     label.style.cursor = "default";
     label.style.fill = inlineDetailField.value === field.key ? "#866d6d" : "#351704";
     d3.select(label).on("click.detail-field-link", null);

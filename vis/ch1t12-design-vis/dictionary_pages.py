@@ -1,6 +1,7 @@
 """Read-only page scans; printed page numbers are mapped to PDF pages by OCR."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -11,6 +12,14 @@ _lock=threading.Lock()
 
 def entry_pages(title, page):
     return MANIFEST['entries'].get(f'{title}|{page}', [])
+
+def pdftoppm_path():
+    """服务可能由精简 PATH 的进程启动（如桌面应用、launchd），不含 Homebrew 目录；按 PATH 找不到时再试常见安装位置。"""
+    found=shutil.which('pdftoppm')
+    if found: return found
+    for candidate in ('/opt/homebrew/bin/pdftoppm','/usr/local/bin/pdftoppm'):
+        if os.access(candidate, os.X_OK): return candidate
+    raise FileNotFoundError('未找到 pdftoppm（poppler），无法渲染原书页图')
 
 def page_image(page, repo):
     locator=MANIFEST['pages'].get(str(page))
@@ -27,5 +36,5 @@ def page_image(page, repo):
     image=output.with_suffix('.png')
     with _lock:
         if not image.exists():
-            subprocess.run(['pdftoppm','-f',str(locator['index']),'-l',str(locator['index']),'-scale-to','2000','-singlefile','-png',str(pdf),str(output)],check=True,timeout=40,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            subprocess.run([pdftoppm_path(),'-f',str(locator['index']),'-l',str(locator['index']),'-scale-to','2000','-singlefile','-png',str(pdf),str(output)],check=True,timeout=40,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     return image.read_bytes()
