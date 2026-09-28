@@ -345,6 +345,21 @@ function render(raw) {
       }
       segments.push({ a, b, slots, groups });
     }
+    // 前后两段之间只隔几天或半月的空档（如三部勾院“十月”止、左右计勾院“十月十六日”起），
+    // 沿用前一段的形态让色带连着流过去，不画成断开。
+    const SHORT_GAP = 0.05;
+    for (let index = 1; index + 1 < segments.length; index += 1) {
+      const segment = segments[index];
+      if (segment.b - segment.a >= SHORT_GAP) continue;
+      const previous = segments[index - 1];
+      const next = segments[index + 1];
+      const bridged = [...previous.slots.keys()].some((slot) => !segment.slots.has(slot) && next.slots.has(slot));
+      const empty = !segment.groups.length && previous.groups.length && next.groups.length;
+      if (bridged || empty) {
+        segment.slots = new Map(previous.slots);
+        segment.groups = previous.groups;
+      }
+    }
     const area = d3.area().x((point) => point[0]).y0((point) => point[1]).y1((point) => point[2]).curve(d3.curveMonotoneX);
     for (let slot = 0; slot < band.braid; slot += 1) {
       // 不在任的时段厚度为零，停在上一次（或下一次）的中线，使股在该处收拢或长出
