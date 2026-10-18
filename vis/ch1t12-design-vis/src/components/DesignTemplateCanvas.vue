@@ -610,19 +610,31 @@ const TIMELINE_SCALE_END = YEAR_MAX + 1;
 // 1280 年 x=1546.36。210.2/1535.6 是原稿年份文字的左起点，
 // 不是刻度坐标；若误用文字起点，960 年的所有运行标记都会整体偏左。
 // 时间轴上的所有运行数据（年号、事件、范围选择）必须共用这条坐标映射。
-const TIMELINE_X_MIN = HISTORY_GEOMETRY.startX;
-const TIMELINE_X_MAX = HISTORY_GEOMETRY.endX;
+// 时间轴去掉左侧行名与右侧编码信息图例后，框线与层级/编制区域（503.48–1813.32）左右对齐；
+// 刻度两端各留 TIMELINE_AXIS_INSET，原稿静态刻度按 designTimelineX 线性换算到新坐标。
+const TIMELINE_FRAME_LEFT = 503.48;
+const TIMELINE_FRAME_RIGHT = 1813.32;
+const TIMELINE_AXIS_INSET = 24;
+const TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
+const TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
+const designTimelineX = (x) => TIMELINE_X_MIN
+  + (x - HISTORY_GEOMETRY.startX) * (TIMELINE_X_MAX - TIMELINE_X_MIN) / (HISTORY_GEOMETRY.endX - HISTORY_GEOMETRY.startX);
 const yearScale = d3.scaleLinear()
   .domain([YEAR_MIN, TIMELINE_SCALE_END])
   .range([TIMELINE_X_MIN, TIMELINE_X_MAX])
   .clamp(true);
 const TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 
+// 详情框底边原在 877.67；时间轴让出左侧后，详情框下延到时间轴底线 1024。
+const DETAIL_PANEL_DESIGN_BOTTOM = 877.67;
+const DETAIL_PANEL_BOTTOM = 1024;
+const DETAIL_PANEL_EXTENSION = DETAIL_PANEL_BOTTOM - DETAIL_PANEL_DESIGN_BOTTOM;
+const DETAIL_PANEL_VIEWPORT_BOTTOM = 872 + DETAIL_PANEL_EXTENSION;
 const DETAIL_PANEL_BOUNDS = {
   x: 81.77,
   y: 497.57,
   width: 393.72,
-  height: 380.1,
+  height: DETAIL_PANEL_BOTTOM - 497.57,
 };
 // 设计稿正文裁剪框从 y=524.81 开始；原首行基线 536.92 只留约 12px，
 // 大字号标签的字面上沿会被裁掉。统一增加 8px 顶部安全区，所有详情状态
@@ -1433,7 +1445,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const topRightBorder = svg.querySelector(".detail-panel-group")?.__topRightBorder;
   topRightBorder?.setAttribute(
     "points",
-    `229.27 877.67 475.49 877.67 475.49 497.57 ${layout.borderStartX} 497.57`,
+    `229.27 ${DETAIL_PANEL_BOTTOM} 475.49 ${DETAIL_PANEL_BOTTOM} 475.49 497.57 ${layout.borderStartX} 497.57`,
   );
   return {
     ...slots,
@@ -5431,6 +5443,12 @@ function setupDetailPanel(svg) {
   panelGroup.__topRightBorder = [...panelGroup.querySelectorAll("polyline")].find((polyline) => (
     (polyline.getAttribute("points") || "").includes("475.49 497.57 308.55 497.57")
   ));
+  panelGroup.querySelectorAll("polyline").forEach((polyline) => {
+    const points = polyline.getAttribute("points") || "";
+    if (points.includes(String(DETAIL_PANEL_DESIGN_BOTTOM))) {
+      polyline.setAttribute("points", points.replaceAll(String(DETAIL_PANEL_DESIGN_BOTTOM), String(DETAIL_PANEL_BOTTOM)));
+    }
+  });
 
   const defs = svg.querySelector("defs") || svg.insertBefore(
     document.createElementNS("http://www.w3.org/2000/svg", "defs"),
@@ -5443,7 +5461,7 @@ function setupDetailPanel(svg) {
   clipRect.setAttribute("x", "88");
   clipRect.setAttribute("y", "524.81");
   clipRect.setAttribute("width", "371");
-  clipRect.setAttribute("height", "352.41");
+  clipRect.setAttribute("height", String(352.41 + DETAIL_PANEL_EXTENSION));
   clipPath.appendChild(clipRect);
   defs.appendChild(clipPath);
 
@@ -5500,6 +5518,7 @@ function setupDetailPanel(svg) {
     scrollTrack.setAttribute("rx", "0.75");
     scrollTrack.setAttribute("fill", "#563905");
     scrollTrack.setAttribute("opacity", "0.2");
+    scrollTrack.setAttribute("height", String(352.41 + DETAIL_PANEL_EXTENSION));
   }
   if (scrollThumb) {
     scrollThumb.removeAttribute("class");
@@ -5516,7 +5535,7 @@ function setupDetailPanel(svg) {
   scrollHitArea.setAttribute("x", String(DETAIL_PANEL_BOUNDS.x));
   scrollHitArea.setAttribute("y", "524.81");
   scrollHitArea.setAttribute("width", String(DETAIL_PANEL_BOUNDS.width));
-  scrollHitArea.setAttribute("height", "352.41");
+  scrollHitArea.setAttribute("height", String(352.41 + DETAIL_PANEL_EXTENSION));
   scrollHitArea.setAttribute("fill", "transparent");
   scrollHitArea.setAttribute("pointer-events", "all");
   scrollHitArea.style.cursor = "default";
@@ -5525,7 +5544,7 @@ function setupDetailPanel(svg) {
 
   const updateScroll = () => {
     const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
-    const viewportBottom = 872;
+    const viewportBottom = DETAIL_PANEL_VIEWPORT_BOTTOM;
     const maxScroll = Math.max(0, contentBottom - viewportBottom);
     detailPanelScrollOffset = Math.max(0, Math.min(maxScroll, detailPanelScrollOffset));
     scrollContent.setAttribute("transform", `translate(0 ${-detailPanelScrollOffset})`);
@@ -5567,8 +5586,8 @@ function setupDetailPanel(svg) {
         })
         .on("drag", (event) => {
           const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
-          const maxScroll = Math.max(0, contentBottom - 872);
-          const trackHeight = Number(scrollTrack?.getAttribute("height") || 352.41);
+          const maxScroll = Math.max(0, contentBottom - DETAIL_PANEL_VIEWPORT_BOTTOM);
+          const trackHeight = Number(scrollTrack?.getAttribute("height") || 352.41 + DETAIL_PANEL_EXTENSION);
           const thumbHeight = Number(scrollThumb.getAttribute("height"));
           const thumbTravel = Math.max(1, trackHeight - thumbHeight);
           detailPanelScrollOffset += event.dy * maxScroll / thumbTravel;
@@ -9827,6 +9846,42 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
   if (oldFrame && svg) playHierarchyTransition(svg, oldFrame, changes);
 }
 
+// 原稿时间轴的静态部分：去掉左侧“重大事件 / 朝代 / 年份”行名与右侧编码信息框，
+// 框线改为与层级区域同宽，仍可见的原稿刻度线换算到新坐标。运行数据层不在此处理。
+function arrangeTimelineFrame(svg) {
+  const runtimeLayers = ".timeline-major-events, .timeline-data-labels, .timeline-range-control, .detail-panel-group, .left-panel-summary, defs";
+  // 原稿文字的位置写在自身 transform 上，getBBox 不含它；统一按屏幕框换回画板坐标。
+  const toDesign = svg.getScreenCTM()?.inverse();
+  if (!toDesign) return;
+  const designBounds = (element) => {
+    const rect = element.getBoundingClientRect();
+    const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
+    const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
+    return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
+  };
+  for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle")) {
+    if (element.closest(runtimeLayers)) continue;
+    if (getComputedStyle(element).display === "none") continue;
+    const bounds = designBounds(element);
+    if (!bounds.width && !bounds.height) continue;
+    // 上沿 896：右上角 ◀ ▶ 控件（y≈889–903）不属于编码信息框，须保留。
+    if (bounds.y < 896 || bounds.y + bounds.height > 1032) continue;
+    if (bounds.x + bounds.width <= 190 || bounds.x >= 1590) {
+      element.style.display = "none";
+      continue;
+    }
+    if (element.tagName.toLowerCase() !== "line") continue;
+    const x1 = Number(element.getAttribute("x1")), x2 = Number(element.getAttribute("x2"));
+    if (Math.abs(x1 - x2) < 0.01) {
+      element.setAttribute("x1", designTimelineX(x1));
+      element.setAttribute("x2", designTimelineX(x2));
+    } else if (Math.abs(x1 - 191.96) < 0.5) {
+      element.setAttribute("x1", TIMELINE_FRAME_LEFT);
+      element.setAttribute("x2", TIMELINE_FRAME_RIGHT);
+    }
+  }
+}
+
 function bindTimelineRange(svg) {
   const templates = bindHierarchyHistory(svg, {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis: true});
   if (!templates) return;
@@ -9913,8 +9968,9 @@ function bindTimelineRange(svg) {
   cancelControl.setAttribute("aria-label", "取消当前时间选择，恢复显示全宋");
   cancelControl.setAttribute("tabindex", "0");
   const cancelHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  // 详情框已下延到 1024，取消按钮留在其下方，与底边留出间距。
   cancelHitArea.setAttribute("x", "94");
-  cancelHitArea.setAttribute("y", "1027");
+  cancelHitArea.setAttribute("y", "1032");
   cancelHitArea.setAttribute("width", "82");
   cancelHitArea.setAttribute("height", "23");
   cancelHitArea.setAttribute("fill", "none");
@@ -9925,7 +9981,7 @@ function bindTimelineRange(svg) {
   const cancelLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
   cancelLabel.setAttribute("class", "cls-39");
   cancelLabel.setAttribute("x", "135");
-  cancelLabel.setAttribute("y", "1039");
+  cancelLabel.setAttribute("y", "1044");
   cancelLabel.setAttribute("text-anchor", "middle");
   cancelLabel.setAttribute("dominant-baseline", "central");
   cancelLabel.textContent = "× 取消选择";
@@ -10101,6 +10157,7 @@ async function renderTemplate() {
     renderLeftPanelSummary(svg);
     ensureHierarchyStepControls(svg);
     bindTimelineRange(svg);
+    arrangeTimelineFrame(svg);
     setupDetailPanel(svg);
     updateDetails(svg);
     renderNodeChangeMarks(svg);
