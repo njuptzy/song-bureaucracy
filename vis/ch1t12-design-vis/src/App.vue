@@ -471,7 +471,7 @@ async function refreshRevision() {
   applyPreview();
 }
 
-async function refreshData(force = false) {
+async function refreshData(force = false, { beforeFirstPaint = null } = {}) {
   try {
     const { version } = await fetchJson("/api/version", "no-store");
     if (!force && version === dataVersion.value) return;
@@ -482,7 +482,10 @@ async function refreshData(force = false) {
     const dataUrl = `/data/song-bureaucracy-core.json?v=${encodeURIComponent(version)}`;
     // 首屏数据是唯一数据源，服务端本身也是 no-store：这里绝不能走 force-cache，
     // 否则浏览器里一旦存在同一 URL 的坏缓存（例如旧响应被写成 HTML），页面会永远加载失败。
-    baseData.value = filterSongData(await fetchJson(dataUrl, "no-store"));
+    const loaded = filterSongData(await fetchJson(dataUrl, "no-store"));
+    // 首屏：等修订草稿预览一并就绪再赋值，画布只渲染一次，不会先画正式库再跳成草稿版。
+    if (beforeFirstPaint) await beforeFirstPaint;
+    baseData.value = loaded;
     dataVersion.value = version;
     loadedDetailEntityIds.clear();
     pendingDetailRequests.clear();
@@ -629,9 +632,19 @@ onMounted(async () => {
   panelResizeObserver = new ResizeObserver(updateRevisionPanelGeometry);
   if (applicationShellRef.value) panelResizeObserver.observe(applicationShellRef.value);
   void warmInitialDesignAssets();
-  await refreshData(true);
+  // 修订草稿与正式数据并行读取；草稿读取失败时照常显示正式库。
+  const revisionReady = Promise.all([
+    revisionRequest("/api/revisions/state"),
+    revisionRequest("/api/revisions/draft/preview"),
+  ]).then(([state, preview]) => {
+    revisionPreview.value = preview;
+    revisionState.value = preview.state || state;
+  }).catch((reason) => {
+    revisionError.value = `版本工作区加载失败：${reason.message}`;
+  });
+  await refreshData(true, { beforeFirstPaint: revisionReady });
   try {
-    await Promise.all([refreshRevision(), loadCommits()]);
+    await loadCommits();
   } catch (reason) {
     revisionError.value = `版本工作区加载失败：${reason.message}`;
   }
