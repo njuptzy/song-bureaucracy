@@ -615,7 +615,7 @@ const TIMELINE_SCALE_END = YEAR_MAX + 1;
 // 时间轴上的所有运行数据（年号、事件、范围选择）必须共用这条坐标映射。
 // 时间轴去掉左侧行名与右侧编码信息图例后，框线与层级/编制区域（503.48–1813.32）左右对齐；
 // 刻度两端各留 TIMELINE_AXIS_INSET，原稿静态刻度按 designTimelineX 线性换算到新坐标。
-const TIMELINE_FRAME_LEFT = 503.48;
+const TIMELINE_FRAME_LEFT = 503.48 - 24; // 随左栏收窄 24 左移
 const TIMELINE_FRAME_RIGHT = 1813.32;
 const TIMELINE_AXIS_INSET = 24;
 const TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
@@ -636,10 +636,15 @@ const detailPanelShift = () => leftColumnShift() + leftCompact("detail");
 const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
+// 左栏比原稿收窄 LEFT_COLUMN_NARROW：详情框右边 475.49 → 451.49，正文每行 28 → 25 字；
+// 层级/编制区与时间轴左边界同步左移，宽度让给主区域。
+const LEFT_COLUMN_NARROW = 24;
+const DETAIL_PANEL_RIGHT = 475.49 - LEFT_COLUMN_NARROW;
+const DETAIL_CHARS_PER_LINE = 25;
 const DETAIL_PANEL_BOUNDS = {
   x: 81.77,
   y: 497.57,
-  width: 393.72,
+  width: 393.72 - LEFT_COLUMN_NARROW,
   height: 1024 - 497.57,
 };
 // 设计稿正文裁剪框从 y=524.81 开始；原首行基线 536.92 只留约 12px，
@@ -651,9 +656,9 @@ const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
 // 语法使用整块空间，不再把中书/门下示例区当成独立静态内容保留。
 // 编制画板使用细长标题栏，区域上沿随 COMPACT_HEADER_LAYOUT.contentShift（-59）上移、底边不变。
 const COMPOSITION_CONTENT_BOUNDS = {
-  x: 503.48,
+  x: 503.48 - 24,
   y: 147.58 - 59,
-  width: 1309.84,
+  width: 1309.84 + 24,
   height: 717.85 + 59,
 };
 
@@ -1195,9 +1200,10 @@ function appendDictionaryScanAction(layer, labelY, entry) {
   if (!layer || !pages.length) return;
   const action = svgElement("g", { class: "detail-evidence-action detail-scan-action", role: "button", tabindex: "0" });
   action.setAttribute("aria-label", `查看《${entry.title || "词条"}》原书第${pages.join("、")}页原图`);
-  const hit = svgElement("rect", { class: "detail-evidence-action-hit", x: 374, y: labelY - 21, width: 73, height: 30 });
-  const surface = svgElement("line", { class: "detail-evidence-action-surface", x1: 387, x2: 447, y1: labelY + 5, y2: labelY + 5 });
-  const text = svgElement("text", { class: "cls-51 detail-evidence-action-text", x: 447, y: labelY, "text-anchor": "end" });
+  const right = 447 - LEFT_COLUMN_NARROW;
+  const hit = svgElement("rect", { class: "detail-evidence-action-hit", x: right - 73, y: labelY - 21, width: 73, height: 30 });
+  const surface = svgElement("line", { class: "detail-evidence-action-surface", x1: right - 60, x2: right, y1: labelY + 5, y2: labelY + 5 });
+  const text = svgElement("text", { class: "cls-51 detail-evidence-action-text", x: right, y: labelY, "text-anchor": "end" });
   text.textContent = "查看原图";
   action.append(hit, surface, text);
   const activate = (event) => {
@@ -1446,13 +1452,14 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     titleWidth: slots.title.getComputedTextLength(),
     yearWidth: slots.year.getComputedTextLength(),
     forceStacked: options.forceStacked === true,
+    panelRight: DETAIL_PANEL_RIGHT,
   });
   slots.year.setAttribute("transform", `translate(${layout.yearX} ${layout.yearY})`);
 
   const topRightBorder = svg.querySelector(".detail-panel-group")?.__topRightBorder;
   topRightBorder?.setAttribute(
     "points",
-    `229.27 ${detailPanelBottom()} 475.49 ${detailPanelBottom()} 475.49 497.57 ${layout.borderStartX} 497.57`,
+    `229.27 ${detailPanelBottom()} ${DETAIL_PANEL_RIGHT} ${detailPanelBottom()} ${DETAIL_PANEL_RIGHT} 497.57 ${layout.borderStartX} 497.57`,
   );
   return {
     ...slots,
@@ -1722,7 +1729,7 @@ const CATEGORY_COLLAPSE = 128 * (1 - CATEGORY_BUTTON_SCALE);
 const leftColumnShift = () => (headerLayout().compact ? contentShift() - CATEGORY_COLLAPSE : 0);
 // 细长标题栏下左栏再压紧各块间距：标题距栏底线 16、按钮距下划线 10、统计距按钮 14、详情距统计 16；
 // 五个分类按钮在左栏全宽（88–468）内等距排开。数值为相对上面整体上移后的额外位移。
-const LEFT_COMPACT = { heading: -15, buttons: -16, stats: -13, detail: -34, rowStep: 18, columnLeft: 88, columnRight: 468 };
+const LEFT_COMPACT = { heading: -15, buttons: -16, stats: -13, detail: -34, rowStep: 18, columnLeft: 88, columnRight: 444 };
 const leftCompact = (key) => (headerLayout().compact ? LEFT_COMPACT[key] : 0);
 const LEFT_PANEL_FONT = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
 let staffPairTypeCache = { identity: null, types: new Map() };
@@ -1802,8 +1809,8 @@ function renderLeftPanelSummary(svg) {
       text(x + width, y, String(row.count), { "font-size": 11, fill: "#756156", "text-anchor": "end", "dominant-baseline": "central" });
     });
   };
-  column({ x: 88, width: 180, title: "类型", rows: summary.kinds.map((kind) => ({ label: kind.label, count: kind.count })) });
-  column({ x: 290, width: 178, title: "制度领域", scope: snapshot ? `${snapshot.year}年` : "全时段", rows: summary.domains.map((domain) => ({ label: domain.name, count: domain.count })) });
+  column({ x: 88, width: 168, title: "类型", rows: summary.kinds.map((kind) => ({ label: kind.label, count: kind.count })) });
+  column({ x: 276, width: 168, title: "制度领域", scope: snapshot ? `${snapshot.year}年` : "全时段", rows: summary.domains.map((domain) => ({ label: domain.name, count: domain.count })) });
   svg.appendChild(layer);
 }
 
@@ -3204,7 +3211,7 @@ function renderDynamicHierarchy(svg) {
     }
   }
   const root = d3.hierarchy(data);
-  const area = { left: 500, right: 1830, top: 130 + contentShift(), bottom: 850 };
+  const area = { left: 500 - LEFT_COLUMN_NARROW, right: 1830, top: 130 + contentShift(), bottom: 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
   const depthGap = 150;
@@ -5492,7 +5499,9 @@ function setupDetailPanel(svg) {
   panelGroup.querySelectorAll("polyline").forEach((polyline) => {
     const points = polyline.getAttribute("points") || "";
     if (points.includes(String(DETAIL_PANEL_DESIGN_BOTTOM))) {
-      polyline.setAttribute("points", points.replaceAll(String(DETAIL_PANEL_DESIGN_BOTTOM), String(detailPanelBottom())));
+      polyline.setAttribute("points", points
+        .replaceAll(String(DETAIL_PANEL_DESIGN_BOTTOM), String(detailPanelBottom()))
+        .replaceAll("475.49", String(DETAIL_PANEL_RIGHT)));
     }
   });
 
@@ -5506,7 +5515,7 @@ function setupDetailPanel(svg) {
   const clipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   clipRect.setAttribute("x", "88");
   clipRect.setAttribute("y", "524.81");
-  clipRect.setAttribute("width", "371");
+  clipRect.setAttribute("width", String(371 - LEFT_COLUMN_NARROW));
   clipRect.setAttribute("height", String(352.41 + detailPanelExtension()));
   clipPath.appendChild(clipRect);
   defs.appendChild(clipPath);
@@ -5559,7 +5568,7 @@ function setupDetailPanel(svg) {
   if (scrollTrack) {
     scrollTrack.removeAttribute("class");
     scrollTrack.classList.add("detail-panel-scroll-track");
-    scrollTrack.setAttribute("x", "465.25");
+    scrollTrack.setAttribute("x", String(465.25 - LEFT_COLUMN_NARROW));
     scrollTrack.setAttribute("width", "1.5");
     scrollTrack.setAttribute("rx", "0.75");
     scrollTrack.setAttribute("fill", "#563905");
@@ -5569,7 +5578,7 @@ function setupDetailPanel(svg) {
   if (scrollThumb) {
     scrollThumb.removeAttribute("class");
     scrollThumb.classList.add("detail-panel-scroll-thumb");
-    scrollThumb.setAttribute("x", "464.25");
+    scrollThumb.setAttribute("x", String(464.25 - LEFT_COLUMN_NARROW));
     scrollThumb.setAttribute("width", "3.5");
     scrollThumb.setAttribute("rx", "1.75");
     scrollThumb.setAttribute("fill", "#563905");
@@ -6248,12 +6257,12 @@ function updateEvolutionDetails(svg, payloadOverride = null) {
       const surface = document.createElementNS("http://www.w3.org/2000/svg", "line");
       surface.classList.add("detail-evidence-action-surface");
       surface.setAttribute("x1", "387");
-      surface.setAttribute("x2", "447");
+      surface.setAttribute("x2", String(447 - LEFT_COLUMN_NARROW));
       surface.setAttribute("y1", String(cursorY + 5));
       surface.setAttribute("y2", String(cursorY + 5));
       const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
       text.setAttribute("class", "cls-51 detail-evidence-action-text");
-      text.setAttribute("x", "447");
+      text.setAttribute("x", String(447 - LEFT_COLUMN_NARROW));
       text.setAttribute("y", String(cursorY));
       text.setAttribute("text-anchor", "end");
       text.textContent = section.evidenceAction.label;
@@ -6283,8 +6292,8 @@ function updateEvolutionDetails(svg, payloadOverride = null) {
         : "#351704";
     content.style.fontWeight = section.reviewTone && section.reviewTone !== "neutral" ? "700" : "";
     const lines = section.highlightTerms?.length
-      ? wrapEvidenceText(content, section.value, section.highlightTerms, 28, 18)
-      : wrapText(content, section.value, 28, 18, Infinity);
+      ? wrapEvidenceText(content, section.value, section.highlightTerms, DETAIL_CHARS_PER_LINE, 18)
+      : wrapText(content, section.value, DETAIL_CHARS_PER_LINE, 18, Infinity);
     cursorY += Math.max(1, lines) * 18 + 13;
   });
   const scrollContent = svg.querySelector(".detail-panel-scroll-content");
@@ -6531,7 +6540,7 @@ function updateGroupChangeDetails(svg, group) {
     const summaryLines = wrapText(
       summaryContent,
       groupTransitionSummaryText(group),
-      28,
+      DETAIL_CHARS_PER_LINE,
       18,
       Infinity,
     );
@@ -6599,7 +6608,7 @@ function updateDetails(svg) {
       wrapText(
         content,
         `${notice.title}在${notice.year}年未确认存续，未生成虚假节点；已返回该年份可确认的最小层级结构。`,
-        28,
+        DETAIL_CHARS_PER_LINE,
         18,
         Infinity,
       );
@@ -6634,7 +6643,7 @@ function updateDetails(svg) {
       wrapText(
         content,
         "所选年份没有可展示的非统称根机构。统称实体仍按规则排除；可切换年份或取消时间选择查看。",
-        28,
+        DETAIL_CHARS_PER_LINE,
         18,
         Infinity
       );
@@ -6685,7 +6694,7 @@ function updateDetails(svg) {
     cursorY += 25;
     evidenceContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
     evidenceContent.style.fill = "#351704";
-    const evidenceLines = wrapText(evidenceContent, evidenceText, 28, 18, Infinity);
+    const evidenceLines = wrapText(evidenceContent, evidenceText, DETAIL_CHARS_PER_LINE, 18, Infinity);
     cursorY += Math.max(1, evidenceLines) * 18 + 13;
   }
   for (const field of INLINE_DETAIL_FIELDS) {
@@ -6717,9 +6726,9 @@ function updateDetails(svg) {
       ]);
       lines = renderLinkedTokens(content, tokens, values.composition);
     } else if (field.key !== "source") {
-      lines = wrapEvidenceText(content, values[field.key], nameTerms, 28, 18, ENTITY_NAME_HIGHLIGHT);
+      lines = wrapEvidenceText(content, values[field.key], nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
     } else {
-      lines = wrapText(content, values[field.key], 28, 18, Infinity);
+      lines = wrapText(content, values[field.key], DETAIL_CHARS_PER_LINE, 18, Infinity);
     }
     cursorY += Math.max(1, lines) * 18 + 13;
   }
@@ -6737,7 +6746,7 @@ function updateDetails(svg) {
       const summaryLines = wrapText(
         summaryContent,
         transitionSummaryText(entity.id),
-        28,
+        DETAIL_CHARS_PER_LINE,
         18,
         Infinity,
       );
