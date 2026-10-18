@@ -1,5 +1,6 @@
 // TimeScape 式存续线布局。对象身份、存续期与优先级由模型负责，本模块不推断史实。
 // 名称、图标与存续线作为一个对象采样；全时期数据不等于把全部对象压入一屏。
+import { TIMESCAPE_SEMANTICS, timescapeSemanticStage, timescapeExcerpt, timescapeEventText, timescapeEventPriority, timescapeExactEvents } from "./timescape_semantics.js";
 
 const MAX_FONT_SIZE = 25;
 const TEXT_ASCENT = 0.98;
@@ -64,7 +65,7 @@ function visibleSegments(object, from, to) {
 }
 
 function markerYears(object, from = -Infinity, to = Infinity) {
-  return [...new Set((object.markerYears || []).filter((year) => year != null)
+  return [...new Set([...(object.markerYears || []), ...timescapeExactEvents(object.semanticEvents, from, to).map(event => event.year)].filter((year) => year != null)
     .map(Number).filter((year) => Number.isFinite(year) && year >= from && year < to))]
     .sort((a, b) => a - b);
 }
@@ -360,6 +361,65 @@ function fillNearestGap(item, geometry, contentHeight) {
   return null;
 }
 
+function addSemanticDetails(items, geometry, { from, to, timeWidth, contentWidth, contentHeight, selectedEventId, measureText }) {
+  const fontSize = TIMESCAPE_SEMANTICS.fontSize;
+  const lineHeight = Math.ceil(fontSize * (TEXT_ASCENT + TEXT_DESCENT)) + 5;
+  const gap = TIMESCAPE_GEOMETRY.markerLabelGap;
+  // Bodies occupy only free space after identity sampling. They never move or
+  // suppress another object's name/lifetime and never enlarge the canvas.
+  const place = (item, texts, anchorX, preferredY, maxWidth) => {
+    for (const text of [...new Set(texts)].filter(Boolean)) {
+      const width = measuredWidth(text, {...item,fontSize}, measureText);
+      if (width > Math.min(maxWidth, contentWidth - 4)) continue;
+      const xs = [anchorX + gap, anchorX - gap - width];
+      const ys = [preferredY, item.y + gap + fontSize * TEXT_ASCENT,
+        preferredY - lineHeight, item.y + gap + fontSize * TEXT_ASCENT + lineHeight,
+        preferredY - lineHeight * 2];
+      for (const y of ys) for (const x of xs) {
+        const box = {x1:x,x2:x+width,y1:y-fontSize*TEXT_ASCENT,y2:y+fontSize*TEXT_DESCENT};
+        const obstacle = {x1:box.x1-2,x2:box.x2+2,y1:box.y1-2,y2:box.y2+2};
+        if (obstacle.x1 < 0 || obstacle.x2 > contentWidth || obstacle.y1 < 0 || obstacle.y2 > contentHeight || geometry.overlaps([obstacle])) continue;
+        geometry.insert([obstacle]);
+        return {text,x,y,box,fontSize};
+      }
+    }
+    return null;
+  };
+  const eventOrder = (a,b) => timescapeEventPriority(b,selectedEventId)-timescapeEventPriority(a,selectedEventId)
+    || Number(a.year || 0)-Number(b.year || 0) || compareKeys(a.id,b.id);
+  const objectOrder = items.slice().sort((a,b) => {
+    const aSelected = (a.semanticEvents || []).some(event => selectedEventId != null && String(event.id) === String(selectedEventId));
+    const bSelected = (b.semanticEvents || []).some(event => selectedEventId != null && String(event.id) === String(selectedEventId));
+    return Number(bSelected)-Number(aSelected) || scoreOf(b)-scoreOf(a) || compareKeys(a.key,b.key);
+  });
+  // Detailed event labels first, so a summary cannot take the selected event's
+  // only free text slot. Same-year events remain in semanticEvents even when
+  // only a subset of their labels fits; no synthetic averaged date is used.
+  for (const item of objectOrder) {
+    if (item.semanticStage !== "events") continue;
+    for (const event of timescapeExactEvents(item.semanticEvents,from,to).slice().sort(eventOrder)) {
+      const fullText = timescapeEventText(event);
+      if (!fullText) continue;
+      const year = Number(event.year), x = (year-from)/(to-from)*timeWidth;
+      const date = String(event.time || `${year}年`);
+      const placement = place(item,[`${date} · ${fullText}`,`${date} · ${timescapeExcerpt(fullText,TIMESCAPE_SEMANTICS.briefCharacters)}`],x,item.labelY,TIMESCAPE_SEMANTICS.annotationWidth);
+      if (!placement) continue;
+      const segment = item.intervals.find(interval => year >= interval.start && year < interval.end);
+      const labelIndex = segment?.labelIndex ?? item.labels.reduce((best,label,index) => Math.abs(label.x-x)<Math.abs(item.labels[best].x-x)?index:best,0);
+      item.annotations.push({...placement,eventId:event.id,year,time:event.time,fullText,labelIndex,anchorX:x});
+    }
+  }
+  for (const item of objectOrder) {
+    if (item.semanticStage === "name") continue;
+    const events = (item.semanticEvents || []).filter(event => timescapeEventText(event)).slice().sort(eventOrder);
+    const event = events.find(event => !item.annotations.some(label => String(label.eventId) === String(event.id))) || events[0];
+    if (!event || item.annotations.some(label => String(label.eventId) === String(event.id))) continue;
+    const fullText = timescapeEventText(event);
+    const placement = place(item,[TIMESCAPE_SEMANTICS.summaryCharacters,24,16].map(length => timescapeExcerpt(fullText,length)),item.labelBox.x2,item.labelY,TIMESCAPE_SEMANTICS.summaryWidth);
+    if (placement) item.summary = {...placement,eventId:event.id,year:event.year,time:event.time,fullText,labelIndex:0};
+  }
+}
+
 /**
  * width 是未缩放绘图区宽度，range 为 [from, to)，segments.end 同为排除式终点。
  * 返回 y 为存续线中心，labelY 为文字基线；横向内容宽度可能因完整标签而超过视口。
@@ -382,6 +442,8 @@ export function layoutTimescape(objects, {
   relatedKeys = [],
   focusKey = null,
   showMarkers = false,
+  semanticZoom = 1,
+  selectedEventId = null,
   fillGaps = true,
   measureText,
 } = {}) {
@@ -389,6 +451,7 @@ export function layoutTimescape(objects, {
   const to = Number(range[1]);
   if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new RangeError("range 必须是递增的有限年份区间");
   const { rowHeight, top, bottom, labelLineGap, markerLabelGap } = TIMESCAPE_GEOMETRY;
+  const semanticStage = timescapeSemanticStage(semanticZoom);
   const pins = new Set(pinnedKeys);
   if (focusKey != null) pins.add(focusKey);
   const related = new Set(relatedKeys);
@@ -455,7 +518,7 @@ export function layoutTimescape(objects, {
       ? top + referenceRow * scaleY + pinnedOrder.get(object.key) * rowHeight
       : rowY[referenceRow];
     const horizontal = horizontalGeometry(object, from, to, timeWidth);
-    const markersVisible = showMarkers || pins.has(object.key);
+    const markersVisible = showMarkers || semanticZoom >= TIMESCAPE_SEMANTICS.markersZoom || pins.has(object.key);
     // Keep even a selected event circle and the route's expanded label obstacle
     // below this object's text. Moving only the route would leave glyphs on text.
     const labelGap = markersVisible ? markerLabelGap : labelLineGap;
@@ -468,6 +531,9 @@ export function layoutTimescape(objects, {
     return [object.key, {
       ...original,
       ...horizontal,
+      semanticStage,
+      summary: null,
+      annotations: [],
       row: referenceRow,
       y,
       referenceY: y,
@@ -519,6 +585,7 @@ export function layoutTimescape(objects, {
       geometry.insert(placement.rectangles);
     }
   }
+  addSemanticDetails(items, geometry, {from,to,timeWidth,contentWidth,contentHeight,selectedEventId,measureText});
   items.sort((a, b) => a.y - b.y || compareKeys(a.key, b.key));
   return {
     items,
