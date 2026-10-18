@@ -4,7 +4,8 @@ import { createProjectTimeline } from './project_timeline.js';
 import { renderDictionaryHtml as dictionaryHtml, renderEvidenceHtml as evidenceHtml } from './timescape_evidence.js';
 import { routeTimescapeRelation } from './timescape_routes.js';
 import { clusterTimescapeMarkers } from './timescape_marks.js';
-import { renderTimescapeContext, hitTestTimescapeContext } from './timescape_context.js';
+import { renderTimescapeGlyphs } from './timescape_glyphs.js';
+import { captureTimescapeScrollAnchor, resolveTimescapeScrollAnchor } from './timescape_viewport.js';
 import { buildTimelineYearTicks } from '../utils/timeline_data.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,8 +22,9 @@ const CATEGORIES = [
 const categoryMap = new Map(CATEGORIES.map(c => [c.key, c]));
 const categoryColors = { '中央机构':'#735632', '内廷机构':'#956e58', '路级机构':'#617864', '州县机构':'#697d87', '军队机构':'#89636b' };
 const state = { range:[960,1280], type:'all', category:'', query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], listLimit:100 };
-let model, core, axis, worker, layout, frame = 0, detailVersion = 0, width = 0, pad = 20, pendingScrollKey = null;
+let model, core, axis, worker, layout, frame = 0, detailVersion = 0, width = 0, pad = 20, pendingScrollKey = null, pendingVerticalScroll = null;
 let objectMap = new Map(), eventMap = new Map(), eventsByKey = new Map(), markersByKey = new Map();
+const duplicateTitles = new Set();
 const evidenceCache = new Map();
 const measure = document.createElement('canvas').getContext('2d');
 const isFiniteYear = (y) => y != null && Number.isFinite(Number(y));
@@ -46,8 +48,16 @@ function setRange(range) {
   a = Math.min(max-span,Math.max(min,a)); b = a+span;
   state.range = [a,b]; schedule();
 }
-function zoom(factor, anchor = .5) {
+function zoom(factor, anchor = .5, verticalAnchor = .5) {
   const [a,b] = state.range, next = (b-a)*factor, center = a+(b-a)*anchor;
+  const before = state.detail;
+  state.detail = Math.max(1,Math.min(12,state.detail/factor));
+  const viewport = $('plot-scroll');
+  pendingVerticalScroll = captureTimescapeScrollAnchor(layout, {
+    scrollTop:viewport.scrollTop,height:viewport.clientHeight,
+    fraction:verticalAnchor,scaleRatio:state.detail/before,
+  });
+  $('detail-level').value=state.detail;
   setRange([center-next*anchor,center+next*(1-anchor)]);
 }
 function showTooltip(event, html) {
@@ -55,7 +65,7 @@ function showTooltip(event, html) {
   t.style.left = `${Math.max(8,Math.min(event.clientX+14,innerWidth-t.offsetWidth-12))}px`;
   t.style.top = `${Math.max(8,Math.min(event.clientY+14,innerHeight-t.offsetHeight-12))}px`;
 }
-function hideTooltip() { $('tooltip').hidden = true; $('context-hover')?.replaceChildren(); }
+function hideTooltip() { $('tooltip').hidden = true; }
 function selectedContext() {
   const pin = new Set(), related = new Set(), relations = [];
   if (state.focus) pin.add(state.focus);
@@ -99,13 +109,13 @@ function render() {
   const focusCategory=active?.getAttribute?.('data-category');
   pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--plot-pad')) || 20;
   width = Math.max(100,$('plot-scroll').clientWidth-pad*2);
-  measure.font = '14px TimelineFZ';
   const context = selectedContext();
   const candidates = model.objects.filter(o => filtered(o) || context.pin.has(o.key));
-  layout = layoutTimescape(candidates.map(o => ({ ...o, title:displayTitle(o),markerYears:(markersByKey.get(o.key)||[]).map(e=>e.year) })), {
+  layout = layoutTimescape(candidates.map(o => ({ ...o, title:rawTitle(o),accessibleTitle:displayTitle(o),contextTitle:o.orgId&&duplicateTitles.has(o.title)?objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核':'',markerYears:(markersByKey.get(o.key)||[]).map(e=>e.year) })), {
     range:state.range,width,height:Math.max(160,$('plot-scroll').clientHeight-24)*state.detail,
     pinnedKeys:[...context.pin],relatedKeys:[...context.related],focusKey:state.focus,
-    measureText:(text) => measure.measureText(text).width+24,
+    showMarkers:state.range[1]-state.range[0]<=80 && state.detail>=2,
+    measureText:(text,o) => {measure.font=`${o.fontSize}px TimelineFZ`;return measure.measureText(text).width;},
   });
   const h = Math.max($('plot-scroll').clientHeight,layout.contentHeight+28);
   const selectedKeys = new Set([...context.pin,...context.related]);
@@ -113,17 +123,16 @@ function render() {
   const hasSelection = Boolean(state.focus || state.event || state.selectedEvents.length || state.eventCategory);
   const itemMap = new Map(layout.items.map(i => [i.key,i]));
   const grid = ticks().map(year => `<line x1="${x(year)}" x2="${x(year)}" y1="19" y2="${h}"/><text x="${x(year)}" y="11" text-anchor="middle">${year}</text>`).join('');
-  const contextLines=renderTimescapeContext(layout.contextItems,{width,colorFor:o=>categoryColors[o.category] || '#756156'});
   const contentWidth=Math.max(width,layout.contentWidth || width)+(context.relations.length?40:0);
-  const clustersByKey=new Map(layout.items.map(o=>[o.key,clusterTimescapeMarkers((markersByKey.get(o.key)||[]).filter(e=>e.year>=state.range[0]&&e.year<state.range[1]&&(!state.eventCategory||e.category===state.eventCategory)),{yearToX:x,selectedId:state.event})]));
-  const labelObstacles=layout.items.map(o=>({x1:o.labelX-4,x2:o.labelX+o.labelWidth+4,y1:o.labelY+4,y2:o.labelY+24}));
-  const markerObstacles=layout.items.flatMap(o=>(clustersByKey.get(o.key)||[]).map(c=>{const radius=c.events.some(e=>e.id===state.event)?8:5;return{x1:c.x-radius,x2:c.x+radius,y1:o.y+20-radius,y2:o.y+20+radius};}));
+  const clustersByKey=new Map(layout.items.map(o=>[o.key,o.showMarkers?clusterTimescapeMarkers((markersByKey.get(o.key)||[]).filter(e=>e.year>=state.range[0]&&e.year<state.range[1]&&(!state.eventCategory||e.category===state.eventCategory)),{yearToX:x,selectedId:state.event}):[]]));
+  const labelObstacles=layout.items.map(o=>({x1:o.labelBox.x1-2,x2:o.labelBox.x2+2,y1:o.labelBox.y1-2,y2:o.labelBox.y2+2}));
+  const markerObstacles=layout.items.flatMap(o=>(clustersByKey.get(o.key)||[]).map(c=>{const radius=c.events.some(e=>e.id===state.event)?8:5;return{x1:c.x-radius,x2:c.x+radius,y1:o.y-radius,y2:o.y+radius};}));
   let unrouted=0;
   // Preserve true endpoint years, and route around labels and other markers.
   const relations = context.relations.flatMap(r => (r.branches || []).filter(branch=>!branch.ambiguousPairMapping && branch.sourceKeys?.length===1 && branch.targetKeys?.length===1).flatMap(branch => (branch.sourceKeys || []).flatMap(source => (branch.targetKeys || []).map(target => {
     const a=itemMap.get(source),b=itemMap.get(target);
     if (!a || !b || !isFiniteYear(branch.sourceYear) || !isFiniteYear(branch.targetYear)) return '';
-    const start={x:Math.max(0,Math.min(width,x(branch.sourceYear))),y:a.y+20},end={x:Math.max(0,Math.min(width,x(branch.targetYear))),y:b.y+20};
+    const start={x:Math.max(0,Math.min(width,x(branch.sourceYear))),y:a.y},end={x:Math.max(0,Math.min(width,x(branch.targetYear))),y:b.y};
     const contains=(rect,p)=>p.x>=rect.x1-1&&p.x<=rect.x2+1&&p.y>=rect.y1-1&&p.y<=rect.y2+1;
     const obstacles=[...labelObstacles,...markerObstacles.filter(rect=>!contains(rect,start)&&!contains(rect,end))];
     const route=routeTimescapeRelation({source:start,target:end,obstacles,width:contentWidth,height:h});
@@ -138,32 +147,19 @@ function render() {
     const clipped=branch.sourceYear<state.range[0]||branch.sourceYear>=state.range[1]||branch.targetYear<state.range[0]||branch.targetYear>=state.range[1];
     return `<path d="${path}"${clipped?' stroke-dasharray="3 4"':''} marker-end="url(#relation-arrow)"><title>${escape(r.label || r.kind || '关系')}${clipped?'（有端点在当前时段外）':''}</title></path>`;
   })))).join('');
-  const lines = layout.items.map(o => {
-    const y=o.y+20,selected=selectedKeys.has(o.key),color=categoryColors[o.category] || '#756156';
-    const intervals=o.intervals || (o.segments || []).map(s=>({...s,x1:x(s.start),x2:x(s.end)}));
-    const segs=intervals.map(s=>{
-      const a=Math.max(0,s.x1),b=Math.min(width,s.x2);
-      if(b<a) return '';
-      const cap=Math.min(12,(b-a)/3),startUncertain=s.uncertainStart&&!s.clippedStart,endUncertain=s.uncertainEnd&&!s.clippedEnd;
-      const stroke=selected?'#a05343':color;
-      return `<path class="life" d="M${a+(startUncertain?cap:0)},${y}H${b-(endUncertain?cap:0)}" stroke="${stroke}"/>${startUncertain?`<path class="life uncertain" d="M${a},${y}H${a+cap}" stroke="${stroke}"/>`:''}${endUncertain?`<path class="life uncertain" d="M${b-cap},${y}H${b}" stroke="${stroke}"/>`:''}${!s.clippedStart&&!startUncertain?`<circle cx="${a}" cy="${y}" r="2.7" fill="${stroke}"/>`:''}${!s.clippedEnd&&!endUncertain?`<circle cx="${b}" cy="${y}" r="2.7" fill="var(--paper)" stroke="${stroke}"/>`:''}`;
-    }).join('');
-    const lx=Math.max(0,Math.min(width-o.labelWidth,o.labelX ?? intervals[0]?.x1 ?? 0)),ly=(o.labelY ?? o.y-7)+20;
-    const label=`<rect class="label-bg" x="${lx-2}" y="${ly-14}" width="${o.labelWidth+4}" height="18" rx="1" fill="var(--paper)"/><image href="${iconFor(o)}" x="${lx}" y="${ly-12}" width="13" height="14"/><text x="${lx+18}" y="${ly}">${escape(o.title)}</text>`;
-    const marks=clustersByKey.get(o.key).map(cluster=>{
+  const glyphs = renderTimescapeGlyphs(layout.items, {iconFor,colorFor:o=>categoryColors[o.category] || '#756156',selectedKeys,hasSelection,markersFor:o=>{
+    const y=o.y;
+    return clustersByKey.get(o.key).map(cluster=>{
       const es=cluster.events,e=cluster.anchor,cx=cluster.x,active=es.some(v=>v.id===state.event);
       return `<g class="ov-marker" data-events="${escape(es.map(v=>v.id).join('|'))}" tabindex="0" role="button" aria-label="${escape(`${labelForTime(e)} ${e.title || e.text}${es.length>1?` 等${es.length}项变化`:''}`)}"><rect x="${cx-6}" y="${y-7}" width="12" height="14" fill="transparent"/><image href="${eventGlyph(e)}" x="${cx-5}" y="${y-5}" width="10" height="10"/>${active?`<circle cx="${cx}" cy="${y}" r="7" fill="none" stroke="#a05343"/>`:''}</g>`;
     }).join('');
-    return `<g class="ov-object${selected?' is-selected':hasSelection?' is-dimmed':''}" data-object="${escape(o.key)}" role="button" tabindex="0" aria-label="${escape(o.title)}">${segs}${label}${marks}<title>${escape(o.title)} · ${o.type==='institution'?'机构':'编制'}${o.roleEvidence?` · ${o.roleEvidence}`:''}</title></g>`;
-  }).join('');
+  }});
   $('plot').setAttribute('width',contentWidth+pad*2);$('plot').setAttribute('height',h);
-  $('plot').innerHTML=`<defs><marker id="relation-arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path d="M0,0L5,2.5L0,5" fill="#a05343"/></marker></defs><g transform="translate(${pad},0)"><g class="ov-grid">${grid}</g><g class="ov-context" stroke-opacity="${layout.contextOpacity}" opacity="${hasSelection ? .5 : 1}">${contextLines}</g><g id="context-hover" class="ov-context-hover"></g><g class="ov-relations">${relations}</g>${lines}</g>`;
-  $('empty').hidden=layout.contextItems.length>0;
-  const lifeCount=layout.contextItems.filter(o=>o.intervals.length).length;
-  const markerOnlyCount=layout.contextItems.filter(o=>!o.intervals.length&&o.markerXs.length).length;
-  $('scene-status').textContent=`全量 ${lifeCount} 条存续线${markerOnlyCount?` · ${markerOnlyCount} 个仅有变化点的对象`:''} · ${layout.items.length} 个展开标签${unrouted?` · ${unrouted} 条连接空间不足，可展开细节查看`:''}`;
+  $('plot').innerHTML=`<defs><marker id="relation-arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path d="M0,0L5,2.5L0,5" fill="#a05343"/></marker></defs><g transform="translate(${pad},0)"><g class="ov-grid">${grid}</g>${glyphs.lines}<g class="ov-relations">${relations}</g>${glyphs.labels}</g>`;
+  $('empty').hidden=layout.items.length>0;
+  $('scene-status').textContent=`${layout.items.length} / ${layout.totalCandidates} 个可定年对象 · 放大查看其他对象${unrouted?` · ${unrouted} 条连接空间不足，可展开细节查看`:''}`;
   $('range-label').textContent=`${Math.floor(state.range[0])}—${Math.ceil(state.range[1])-1} 年`;
-  $('range-label').title='同时展示这一时期内的全部存续区间；拖动底轴可放大时段';
+  $('range-label').title='覆盖完整时期，按重要性显示可读对象；拖动底轴可放大时段';
   $('clear-selection').disabled=!hasSelection && !state.eventCategory;
   renderHistogram(candidates.filter(filtered)); renderList();
   // Read actual geometry rather than assuming a scrollbar width on macOS.
@@ -172,8 +168,9 @@ function render() {
   axis?.update({range:state.range,width});
   $('project-timeline').style.width=`${width}px`;
   syncHorizontalScroll();
+  if(pendingVerticalScroll!=null){$('plot-scroll').scrollTop=typeof pendingVerticalScroll==='number'?pendingVerticalScroll:resolveTimescapeScrollAnchor(pendingVerticalScroll,layout);pendingVerticalScroll=null;}
   if(pendingScrollKey){const item=itemMap.get(pendingScrollKey);if(item)$('plot-scroll').scrollTop=Math.max(0,item.y-$('plot-scroll').clientHeight*.35);pendingScrollKey=null;}
-  if(activeScope&&!active.isConnected){const selector=focusAttribute?`[${focusAttribute}="${CSS.escape(focusValue)}"]${focusCategory?`[data-category="${CSS.escape(focusCategory)}"]`:''}`:null;const replacement=selector?$(activeScope).querySelector(selector):null;(replacement || $('plot-scroll')).focus({preventScroll:true});}
+  if(activeScope&&!active.isConnected){const selector=focusAttribute?`[${focusAttribute}="${CSS.escape(focusValue)}"]${focusCategory?`[data-category="${CSS.escape(focusCategory)}"]`:''}`:null;const replacement=selector?$(activeScope).querySelector(`${selector}[tabindex="0"],button${selector}`):null;(replacement || $('plot-scroll')).focus({preventScroll:true});}
 }
 function syncHorizontalScroll(){
   const offset=$('plot-scroll').scrollLeft;
@@ -284,37 +281,24 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Escape'){hideTooltip();$('details').hidden=true;document.body.classList.remove('has-details','objects-open');$('toggle-objects').setAttribute('aria-expanded','false');schedule();return;}
   if(event.key==='Enter'||event.key===' '){const target=event.target.closest('g[role=button],rect[role=button]');if(target){event.preventDefault();activate(target);}}
 });
-function contextAtPointer(event) {
-  if(!layout)return null;
-  const box=$('plot').getBoundingClientRect();
-  const px=event.clientX-box.left-pad,py=event.clientY-box.top-20;
-  if(px<0||px>width)return null;
-  return hitTestTimescapeContext(layout.contextItems,px,py);
-}
-$('plot').addEventListener('click',event=>{
-  if(event.target.closest('[data-object],[data-events]'))return;
-  const item=contextAtPointer(event);if(item)selectObject(item.key);
-});
 $('plot').addEventListener('pointermove',event=>{
   const marker=event.target.closest('[data-events]'),row=event.target.closest('[data-object]');
-  $('context-hover')?.replaceChildren();
   if(marker){const es=marker.dataset.events.split('|').map(id=>eventMap.get(id)).filter(Boolean);showTooltip(event,es.map(e=>`<strong>${escape(labelForTime(e))}</strong> ${escape(e.title || e.text)}`).join('<br/>'));}
   else {
-    const item=row?null:contextAtPointer(event),o=objectMap.get(row?.dataset.object || item?.key);
+    const o=objectMap.get(row?.dataset.object);
     if(o){
-      if(item)$('context-hover').innerHTML=renderTimescapeContext([item],{width,colorFor:()=> '#a05343'});
       showTooltip(event,`<strong>${escape(displayTitle(o))}</strong><br/>${escape(o.group || o.category || '分类未定')} · 点击查看存续、关系与原文`);
     }else hideTooltip();
   }
 });
 $('plot').addEventListener('pointerleave',hideTooltip);
 $('plot-scroll').addEventListener('wheel',event=>{
-  if(event.ctrlKey||event.metaKey){event.preventDefault();const box=$('plot-scroll').getBoundingClientRect();zoom(Math.exp(event.deltaY*.002),(event.clientX-box.left-pad+$('plot-scroll').scrollLeft)/width);}
+  if(event.ctrlKey||event.metaKey){event.preventDefault();const box=$('plot-scroll').getBoundingClientRect();zoom(Math.exp(event.deltaY*.002),(event.clientX-box.left-pad+$('plot-scroll').scrollLeft)/width,(event.clientY-box.top)/box.height);}
   else if(Math.abs(event.deltaX)>Math.abs(event.deltaY)){event.preventDefault();const d=event.deltaX/width*(state.range[1]-state.range[0]);setRange(state.range.map(y=>y+d));}
 },{passive:false});
 $('plot-scroll').addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const d=(state.range[1]-state.range[0])*.1*(event.key==='ArrowRight'?1:-1);setRange(state.range.map(y=>y+d));}});
 $('plot-scroll').addEventListener('scroll',()=>{hideTooltip();syncHorizontalScroll();},{passive:true});
-$('zoom-in').onclick=()=>zoom(.6);$('zoom-out').onclick=()=>zoom(1/.6);$('fit').onclick=()=>{if(core)setRange([core.meta.yearMin,core.meta.yearMax+1]);};
+$('zoom-in').onclick=()=>zoom(.6);$('zoom-out').onclick=()=>zoom(1/.6);$('fit').onclick=()=>{if(core){state.detail=1;$('detail-level').value=1;pendingVerticalScroll=0;setRange([core.meta.yearMin,core.meta.yearMax+1]);}};
 $('reset').onclick=()=>{if(!core)return;clearSelection();state.type='all';state.category='';state.query='';state.detail=1;$('search').value='';$('category').value='';$('detail-level').value=1;document.querySelectorAll('[data-type]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.type==='all'));$('details').hidden=true;document.body.classList.remove('has-details');setRange([core.meta.yearMin,core.meta.yearMax+1]);};
 $('clear-selection').onclick=clearSelection;
 $('toggle-objects').onclick=()=>{const open=document.body.classList.toggle('objects-open');$('toggle-objects').setAttribute('aria-expanded',String(open));if(open)$('search').focus();};
@@ -341,6 +325,8 @@ async function start() {
     };worker.onerror=event=>reject(new Error(event.message || '存续计算失败'));worker.postMessage(core);
   });worker.terminate();worker=null;
   objectMap=new Map(model.objects.map(o=>[o.key,o]));eventMap=new Map(model.events.map(e=>[String(e.id),{...e,id:String(e.id)}]));model.events=[...eventMap.values()];
+  const titleCounts=new Map();for(const o of model.objects)titleCounts.set(o.title,(titleCounts.get(o.title)||0)+1);
+  for(const [title,count] of titleCounts)if(count>1)duplicateTitles.add(title);
   for(const e of model.events)for(const key of e.objectKeys || []){if(!eventsByKey.has(key))eventsByKey.set(key,[]);eventsByKey.get(key).push(e);}
   const branchesByEvent=new Map();
   for(const relation of model.relations || []){if(!branchesByEvent.has(relation.eventId))branchesByEvent.set(relation.eventId,[]);branchesByEvent.get(relation.eventId).push(...(relation.branches || []));}

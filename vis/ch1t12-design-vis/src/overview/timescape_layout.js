@@ -1,14 +1,25 @@
 // TimeScape 式存续线布局。对象身份、存续期与优先级由模型负责，本模块不推断史实。
-// 全量存续线始终输出；只对详细标签与事件图标按重要性避让。
+// 名称、图标与存续线作为一个对象采样；全时期数据不等于把全部对象压入一屏。
+
+const MAX_FONT_SIZE = 25;
+const TEXT_ASCENT = 0.98;
+const TEXT_DESCENT = 0.28;
+const MARKER_RADIUS = 8; // Selected circle radius 7 plus its visible stroke.
+const LABEL_PADDING = 2;
+const ROUTE_CLEARANCE = LABEL_PADDING + 1; // Overview label padding + router clearance.
+const MARKER_LABEL_GAP = MARKER_RADIUS + ROUTE_CLEARANCE + 1;
+const MAX_LABEL_HEIGHT = MAX_FONT_SIZE * (TEXT_ASCENT + TEXT_DESCENT);
 
 export const TIMESCAPE_GEOMETRY = Object.freeze({
-  rowHeight: 36,
-  labelHeight: 15,
-  labelOffset: 12,
-  top: 28,
-  bottom: 8,
-  linePadding: 8,
-  labelPadding: 4,
+  // A pinned row must clear the preceding event circle as well as its own
+  // largest possible name. These distances come from actual glyph geometry.
+  rowHeight: Math.ceil(MAX_LABEL_HEIGHT + MARKER_LABEL_GAP + MARKER_RADIUS + LABEL_PADDING),
+  top: Math.ceil(MAX_LABEL_HEIGHT + MARKER_LABEL_GAP + LABEL_PADDING),
+  bottom: MARKER_RADIUS,
+  linePadding: MARKER_RADIUS,
+  labelPadding: LABEL_PADDING,
+  labelLineGap: ROUTE_CLEARANCE + 1,
+  markerLabelGap: MARKER_LABEL_GAP,
   recentRows: 20,
 });
 
@@ -25,7 +36,14 @@ function measuredWidth(title, object, measureText) {
   const width = typeof measured === "number" ? measured : measured?.width;
   if (Number.isFinite(width) && width >= 0) return Math.max(1, width);
   // 调用者应传入与画布字体一致的 measureText；无 DOM 时提供保守的中文宽度估计。
-  return Math.max(1, [...title].reduce((sum, char) => sum + (/\p{Script=Han}/u.test(char) ? 16 : 9), 0));
+  return Math.max(1, [...title].reduce((sum, char) => sum + (/\p{Script=Han}/u.test(char) ? 1 : 0.56) * (object.fontSize || 16), 0));
+}
+
+// Online TimeScape's getBaseSize: max(normalizedWeight ** 0.3 * 25, 12).
+// The existing evidence-based priority is unchanged; this maps it to visual size.
+export function timescapeFontSize(priority, minimum, maximum) {
+  const normalized = maximum > minimum ? Math.max(0, Math.min(1, (priority-minimum)/(maximum-minimum))) : 0.5;
+  return Math.round(Math.max(12, Math.pow(normalized, 0.3)*MAX_FONT_SIZE)*10)/10;
 }
 
 function visibleSegments(object, from, to) {
@@ -164,15 +182,6 @@ function mergedIntervals(intervals) {
   return result;
 }
 
-function occupiedX(geometry) {
-  const { linePadding, labelPadding } = TIMESCAPE_GEOMETRY;
-  return mergedIntervals([
-    ...geometry.intervals.map((interval) => ({ start: interval.x1 - linePadding, end: interval.x2 + linePadding })),
-    ...geometry.markerXs.map((x) => ({ start: x - linePadding, end: x + linePadding })),
-    { start: geometry.labelX - labelPadding, end: geometry.labelX + geometry.labelWidth + labelPadding },
-  ]);
-}
-
 function intervalsOverlap(a, b) {
   let i = 0;
   let j = 0;
@@ -184,10 +193,15 @@ function intervalsOverlap(a, b) {
   return false;
 }
 
-function packReferenceRows(objects, from, to, width) {
+function packReferenceRows(objects) {
   const rows = [];
   for (const object of objects) {
-    const intervals = occupiedX(horizontalGeometry(object, from, to, width));
+    // Reference rows reuse non-overlapping real periods; screen-space names are
+    // sampled separately after projection. A long name must not redefine time.
+    const intervals = mergedIntervals([
+      ...object.visibleSegments.map(s => ({start:s.start,end:s.end})),
+      ...object.visibleMarkerYears.map(year => ({start:year,end:year+1e-7})),
+    ]);
     let row = -1;
     for (let candidate = rows.length - 1; candidate >= Math.max(0, rows.length - TIMESCAPE_GEOMETRY.recentRows); candidate -= 1) {
       if (!intervalsOverlap(rows[candidate], intervals)) {
@@ -204,26 +218,20 @@ function packReferenceRows(objects, from, to, width) {
   return rows.length;
 }
 
-function rectanglesFor(item) {
-  const { linePadding, labelHeight, labelOffset, labelPadding } = TIMESCAPE_GEOMETRY;
+export function timescapeLabelObstacles(item) {
+  const { linePadding, labelPadding } = TIMESCAPE_GEOMETRY;
   return [
-    ...item.intervals.map((interval) => ({
-      x1: interval.x1 - linePadding,
-      x2: interval.x2 + linePadding,
-      y1: item.y - linePadding,
-      y2: item.y + linePadding,
-    })),
-    ...item.markerXs.map((x) => ({
+    ...(item.showMarkers ? item.markerXs : []).map((x) => ({
       x1: x - linePadding,
       x2: x + linePadding,
       y1: item.y - linePadding,
       y2: item.y + linePadding,
     })),
     {
-      x1: item.labelX - labelPadding,
-      x2: item.labelX + item.labelWidth + labelPadding,
-      y1: item.y - labelOffset - labelHeight,
-      y2: item.y - labelOffset + labelPadding,
+      x1: item.labelBox.x1 - labelPadding,
+      x2: item.labelBox.x2 + labelPadding,
+      y1: item.labelBox.y1 - labelPadding,
+      y2: item.labelBox.y2 + labelPadding,
     },
   ];
 }
@@ -272,7 +280,7 @@ class GeometryIndex {
  * timeWidth 始终是年份轴宽度；超长标签只增加 contentWidth，不改变年份比例尺。
  * 参考行来自传入对象的完整时间域，改变 range 只裁切 x，不重新分配参考行。
  * markerYears 传入所有精确事件年份，包含存续段外的事件；筛选类别不应改变此数组。
- * contextItems 保留全部候选的真实存续段/变化点，items 是可读标签与事件的前景层。
+ * items 是名称、图标和存续线一起接受的非重叠子集，省略对象仍留在源模型/列表中。
  * pinnedKeys 应包含已选对象及已选事件的全部端点；focusKey 本身自动固定。
  */
 export function layoutTimescape(objects, {
@@ -283,19 +291,20 @@ export function layoutTimescape(objects, {
   pinnedKeys = [],
   relatedKeys = [],
   focusKey = null,
+  showMarkers = false,
   measureText,
 } = {}) {
   const from = Number(range[0]);
   const to = Number(range[1]);
   if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new RangeError("range 必须是递增的有限年份区间");
-  const { rowHeight, top, bottom, labelHeight, labelOffset } = TIMESCAPE_GEOMETRY;
+  const { rowHeight, top, bottom, labelLineGap, markerLabelGap } = TIMESCAPE_GEOMETRY;
   const pins = new Set(pinnedKeys);
   if (focusKey != null) pins.add(focusKey);
   const related = new Set(relatedKeys);
   const seenKeys = new Set();
   const referenceObjects = [];
-  let referenceFrom = Infinity;
-  let referenceTo = -Infinity;
+  const scores = (objects || []).map(scoreOf);
+  const minimumScore = Math.min(...scores), maximumScore = Math.max(...scores);
   for (const object of objects || []) {
     if (object.key == null || seenKeys.has(object.key)) continue;
     seenKeys.add(object.key);
@@ -303,23 +312,25 @@ export function layoutTimescape(objects, {
     const markers = markerYears(object);
     if (!segments.length && !markers.length && !pins.has(object.key)) continue;
     const title = String(object.title || "");
-    for (const segment of segments) {
-      referenceFrom = Math.min(referenceFrom, segment.start);
-      referenceTo = Math.max(referenceTo, segment.end);
-    }
-    for (const year of markers) {
-      referenceFrom = Math.min(referenceFrom, year);
-      referenceTo = Math.max(referenceTo, year + 1);
-    }
+    const fontSize = timescapeFontSize(scoreOf(object), minimumScore, maximumScore);
+    const contextTitle = String(object.contextTitle || '');
+    const textWidth = measuredWidth(title, {...object,fontSize}, measureText);
+    const contextFontSize = 11;
+    const contextWidth = contextTitle ? measuredWidth(contextTitle, {...object,fontSize:contextFontSize}, measureText) : 0;
     referenceObjects.push({
       ...object,
       title,
+      fontSize,
+      iconSize: fontSize,
+      textWidth,
+      contextTitle,
+      contextFontSize,
+      contextWidth,
       visibleSegments: segments,
       visibleMarkerYears: markers,
-      labelWidth: measuredWidth(title, object, measureText),
+      labelWidth: fontSize + 3 + textWidth + (contextTitle ? 6+contextWidth : 0),
     });
   }
-  if (!Number.isFinite(referenceFrom) || referenceTo <= referenceFrom) [referenceFrom, referenceTo] = [from, to];
   const minimumWidth = finiteAtLeast(width, 1, 1000);
   const scaleZoom = finiteAtLeast(zoom, 1, 1);
   const timeWidth = minimumWidth * scaleZoom;
@@ -327,7 +338,7 @@ export function layoutTimescape(objects, {
   const viewportHeight = finiteAtLeast(height, rowHeight, 500);
   const orderedReference = priorityOrder(referenceObjects);
   const distributed = distributedOrder(orderedReference, focusKey, related);
-  const rowCount = packReferenceRows(distributed, referenceFrom, referenceTo, minimumWidth);
+  const rowCount = packReferenceRows(distributed);
   const orderedPins = referenceObjects.filter((object) => pins.has(object.key))
     .sort((a, b) => a.referenceRow - b.referenceRow || compareKeys(a.key, b.key));
   const pinnedRows = orderedPins.map((object) => object.referenceRow);
@@ -338,7 +349,7 @@ export function layoutTimescape(objects, {
     return object.visibleSegments.length || object.visibleMarkerYears.length || pins.has(object.key);
   });
   const candidates = ordered;
-  const scaleY = rowCount > 1 ? ((viewportHeight - top - bottom) * scaleZoom) / (rowCount - 1) : 0;
+  const scaleY = rowCount > 1 ? (Math.max(0, viewportHeight - top - bottom) * scaleZoom) / (rowCount - 1) : 0;
   // 对固定对象行增加恒定间距，而不是按比例反复挤压；增高/缩放后的距离只增不减。
   const rowY = [];
   let pinCursor = 0;
@@ -352,13 +363,21 @@ export function layoutTimescape(objects, {
     const y = pins.has(object.key)
       ? top + referenceRow * scaleY + pinnedOrder.get(object.key) * rowHeight
       : rowY[referenceRow];
+    const horizontal = horizontalGeometry(object, from, to, timeWidth);
+    const markersVisible = showMarkers || pins.has(object.key);
+    // Keep even a selected event circle and the route's expanded label obstacle
+    // below this object's text. Moving only the route would leave glyphs on text.
+    const labelGap = markersVisible ? markerLabelGap : labelLineGap;
+    const labelY = y - labelGap - object.fontSize * TEXT_DESCENT;
     return [object.key, {
       ...original,
-      ...horizontalGeometry(object, from, to, timeWidth),
+      ...horizontal,
       row: referenceRow,
       y,
-      labelY: y - labelOffset,
-      labelHeight,
+      labelY,
+      labelHeight: object.fontSize * (TEXT_ASCENT + TEXT_DESCENT),
+      labelBox: {x1:horizontal.labelX,x2:horizontal.labelX+horizontal.labelWidth,y1:labelY-object.fontSize*TEXT_ASCENT,y2:labelY+object.fontSize*TEXT_DESCENT},
+      showMarkers: markersVisible,
       pinned: pins.has(object.key),
       related: related.has(object.key),
       outOfRange: object.visibleSegments.length === 0 && object.visibleMarkerYears.length === 0,
@@ -370,7 +389,7 @@ export function layoutTimescape(objects, {
   const pinned = ordered.filter((object) => pins.has(object.key));
   for (const object of pinned) {
     const item = positioned.get(object.key);
-    geometry.insert(rectanglesFor(item));
+    geometry.insert(timescapeLabelObstacles(item));
     items.push(item);
   }
   const remainder = ordered.filter((object) => !pins.has(object.key));
@@ -380,8 +399,9 @@ export function layoutTimescape(objects, {
   ];
   for (const object of samplingOrder) {
     const item = positioned.get(object.key);
-    const rectangles = rectanglesFor(item);
-    // 未展开的标签不占位。其存续线仍在 contextItems 中，不能因标签相撞而消失。
+    const rectangles = timescapeLabelObstacles(item);
+    // Only accepted objects reserve screen space, matching the reference's
+    // greedy sampling. Lifelines are quiet supports, not tall label obstacles.
     if (!geometry.overlaps(rectangles)) {
       items.push(item);
       geometry.insert(rectangles);
@@ -390,13 +410,12 @@ export function layoutTimescape(objects, {
   items.sort((a, b) => a.y - b.y || compareKeys(a.key, b.key));
   return {
     items,
-    contextItems: [...positioned.values()].sort((a, b) => a.y - b.y || compareKeys(a.key, b.key)),
-    contextOpacity: Math.max(0.12, Math.min(0.5, scaleY * 0.7 || 0.5)),
+    positionsByKey: positioned,
     contentWidth,
     timeWidth,
     contentHeight: Math.max(viewportHeight, (rowY.at(-1) ?? top) + bottom),
     totalCandidates: candidates.length,
-    unlabelledCount: candidates.length - items.length,
+    omittedCount: candidates.length - items.length,
     rowHeight,
     referenceRowCount: rowCount,
   };

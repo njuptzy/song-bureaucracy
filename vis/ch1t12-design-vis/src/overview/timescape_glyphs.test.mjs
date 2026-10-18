@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { clipTimescapeLine, renderTimescapeGlyphs } from './timescape_glyphs.js';
+
+const object = (overrides = {}) => ({
+  key: 'i:1', title: '三司', accessibleTitle: '三司', labelX: 20, labelY: 45,
+  fontSize: 25, iconSize: 25, textWidth: 50, labelWidth: 78,
+  labelBox: { x1: 20, x2: 98, y1: 22.5, y2: 47.5 }, y: 50,
+  intervals: [{ x1: 20, x2: 120 }], ...overrides,
+});
+
+test('name and icon share the priority size and baseline with no label card', () => {
+  const { lines, labels } = renderTimescapeGlyphs([object()], { iconFor: () => '/assets/institution.svg' });
+  assert.match(labels, /x="20" y="22.5" width="25" height="25"/);
+  assert.match(labels, /<text x="48" y="45" style="font-size:25px">三司<\/text>/);
+  assert.ok(!labels.includes('<rect'));
+  assert.match(lines, /d="M20,50H120"/);
+  assert.ok(!lines.includes('<circle'));
+  assert.ok(!lines.includes('tabindex'));
+  assert.match(labels, /role="button" tabindex="0"/);
+});
+
+test('line clipping merges obstacles and preserves the original temporal gaps', () => {
+  const boxes = [{ x1: 20, x2: 30, y1: 40, y2: 60 }, { x1: 25, x2: 45, y1: 40, y2: 60 }];
+  assert.deepEqual(clipTimescapeLine({ x1: 0, x2: 100 }, 50, boxes), [{ x1: 0, x2: 19 }, { x1: 46, x2: 100 }]);
+  assert.deepEqual(clipTimescapeLine({ x1: 0, x2: 100 }, 80, boxes), [{ x1: 0, x2: 100 }]);
+  const { lines } = renderTimescapeGlyphs([
+    object({ intervals: [{ x1: 0, x2: 40 }, { x1: 70, x2: 100 }] }),
+    object({ key: 'blocker', labelBox: { x1: 20, x2: 30, y1: 40, y2: 60 }, intervals: [] }),
+  ]);
+  assert.match(lines, /d="M0,50H19"/);
+  assert.match(lines, /d="M31,50H40"/);
+  assert.match(lines, /d="M70,50H100"/);
+  assert.ok(!lines.includes('M40,50H70'));
+  assert.ok(!lines.includes('M0,50H100'));
+});
+
+test('uncertain endcaps are dashed and independently avoid names', () => {
+  const { lines } = renderTimescapeGlyphs([
+    object({ intervals: [{ x1: 0, x2: 100, uncertainStart: true, uncertainEnd: true }] }),
+    object({ key: 'blocker', labelBox: { x1: 4, x2: 6, y1: 40, y2: 60 }, intervals: [] }),
+  ]);
+  assert.match(lines, /class="life" d="M12,50H88"/);
+  assert.match(lines, /class="life uncertain" d="M0,50H3"/);
+  assert.match(lines, /class="life uncertain" d="M7,50H12"/);
+  assert.match(lines, /class="life uncertain" d="M88,50H100"/);
+  assert.match(lines, /stroke-dasharray:3 4/);
+});
+
+test('selection raises line emphasis without adding ordinary endpoint dots', () => {
+  const normal = renderTimescapeGlyphs([object()]);
+  assert.match(normal.lines, /stroke-width:1;stroke-opacity:0.3/);
+  const selected = renderTimescapeGlyphs([object()], { selectedKeys: new Set(['i:1']), hasSelection: true });
+  assert.match(selected.lines, /is-selected/);
+  assert.match(selected.lines, /stroke-width:2.1;stroke-opacity:0.9/);
+  assert.equal((selected.lines.match(/<circle/g) || []).length, 2);
+  const dimmed = renderTimescapeGlyphs([object()], { hasSelection: true });
+  assert.match(dimmed.labels, /is-dimmed/);
+});
+
+test('complete name remains accessible and office context stays visually secondary', () => {
+  const { labels } = renderTimescapeGlyphs([object({
+    title: '判官', accessibleTitle: '三司 · 判官', contextTitle: '三司', contextFontSize: 11,
+    fontSize: 18, iconSize: 18, textWidth: 36,
+  })]);
+  assert.match(labels, /aria-label="三司 · 判官"/);
+  assert.match(labels, /<title>三司 · 判官<\/title>/);
+  assert.match(labels, /font-size:18px">判官/);
+  assert.match(labels, /class="ov-object-context" x="83" y="45" style="font-size:11px;opacity:.7">三司/);
+});
+
+test('only supplied glyphs are drawn, and event markers require explicit expansion', () => {
+  const calls = [];
+  const { lines, labels } = renderTimescapeGlyphs([object(), object({ key: 'i:2', showMarkers: true })], {
+    markersFor: item => { calls.push(item.key); return '<g class="event-marker"/>'; },
+  });
+  assert.deepEqual(calls, ['i:2']);
+  assert.equal((lines.match(/data-object=/g) || []).length, 2);
+  assert.equal((labels.match(/data-object=/g) || []).length, 2);
+  assert.ok(!lines.includes('data-context-object'));
+  assert.ok(!labels.includes('i:3'));
+});
+
+test('titles, object keys and asset URLs cannot inject SVG attributes or markup', () => {
+  const { lines, labels } = renderTimescapeGlyphs([object({ key: '\" onclick=\"bad', title: '<script>', accessibleTitle: 'A&B', contextTitle: '<x>' })], {
+    iconFor: () => '/asset.svg?x=" onclick="bad', colorFor: () => '" onload="bad',
+  });
+  assert.match(labels, /data-object="&quot; onclick=&quot;bad"/);
+  assert.match(labels, /&lt;script&gt;/);
+  assert.match(labels, /aria-label="A&amp;B"/);
+  assert.match(labels, /href="\/asset.svg\?x=&quot; onclick=&quot;bad"/);
+  assert.match(lines, /stroke="&quot; onload=&quot;bad"/);
+  assert.ok(!labels.includes('<script>'));
+  assert.ok(!renderTimescapeGlyphs([object()], { iconFor: () => 'javascript:alert(1)' }).labels.includes('<image'));
+});

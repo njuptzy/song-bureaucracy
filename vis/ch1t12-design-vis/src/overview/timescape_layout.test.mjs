@@ -3,8 +3,11 @@ import { describe, it } from "node:test";
 import {
   aggregateTimescapeEvents,
   layoutTimescape,
+  timescapeFontSize,
+  timescapeLabelObstacles,
   TIMESCAPE_GEOMETRY,
 } from "./timescape_layout.js";
+import { routeTimescapeRelation } from "./timescape_routes.js";
 
 const object = (key, overrides = {}) => ({
   key,
@@ -22,17 +25,13 @@ const options = { range: [960, 1280], width: 1000, height: 500, measureText: (te
 const keys = (layout) => new Set(layout.items.map((item) => item.key));
 
 function assertClear(layout) {
-  const { labelHeight, labelOffset, labelPadding, linePadding } = TIMESCAPE_GEOMETRY;
+  const { labelPadding, linePadding } = TIMESCAPE_GEOMETRY;
+  // Names/icons and visible event glyphs must be clear. A quiet lifespan may
+  // pass through another object's row; clipping that line belongs to rendering.
   const rects = layout.items.flatMap((item) => [
-    ...item.intervals.map((interval) => ({
+    ...(item.showMarkers ? item.markerXs : []).map((x) => ({
       key: item.key,
-      x1: interval.x1 - linePadding,
-      x2: interval.x2 + linePadding,
-      y1: item.y - linePadding,
-      y2: item.y + linePadding,
-    })),
-    ...(item.markerXs || []).map((x) => ({
-      key: item.key,
+      kind: "marker",
       x1: x - linePadding,
       x2: x + linePadding,
       y1: item.y - linePadding,
@@ -40,22 +39,26 @@ function assertClear(layout) {
     })),
     {
       key: item.key,
-      x1: item.labelX - labelPadding,
-      x2: item.labelX + item.labelWidth + labelPadding,
-      y1: item.y - labelOffset - labelHeight,
-      y2: item.y - labelOffset + labelPadding,
+      kind: "label",
+      x1: item.labelBox.x1 - labelPadding,
+      x2: item.labelBox.x2 + labelPadding,
+      y1: item.labelBox.y1 - labelPadding,
+      y2: item.labelBox.y2 + labelPadding,
     },
   ]);
   for (let i = 0; i < rects.length; i += 1) {
     for (let j = i + 1; j < rects.length; j += 1) {
       const a = rects[i];
       const b = rects[j];
-      if (a.key === b.key) continue;
+      // Nearby events on one object are clustered by the renderer. Its own
+      // name must still avoid its event glyphs, unlike the old blanket skip.
+      if (a.key === b.key && a.kind === "marker" && b.kind === "marker") continue;
       assert.ok(!(a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2), `overlap: ${a.key} / ${b.key}`);
     }
   }
   for (const item of layout.items) {
-    assert.ok(item.y - labelOffset - labelHeight >= 0);
+    assert.ok(item.labelBox.y1 >= 0);
+    assert.ok(item.labelBox.y2 < item.y, "the object's own text must remain above its lifespan");
     assert.ok(item.y + linePadding <= layout.contentHeight);
     assert.ok(item.labelX >= 0);
     assert.ok(item.labelX + item.labelWidth <= layout.contentWidth);
@@ -63,6 +66,77 @@ function assertClear(layout) {
 }
 
 describe("TimeScape interval layout", () => {
+  it("maps priority monotonically to the reference's readable 12 to 25 px font range", () => {
+    const sizes = [0, 0.1, 0.25, 0.5, 0.75, 1].map(priority => timescapeFontSize(priority, 0, 1));
+    assert.equal(sizes[0], 12);
+    assert.equal(sizes.at(-1), 25);
+    assert.deepEqual(sizes, sizes.slice().sort((a, b) => a - b));
+    assert.ok(sizes.every(size => size >= 12 && size <= 25));
+    assert.equal(timescapeFontSize(-2, 0, 1), 12);
+    assert.equal(timescapeFontSize(2, 0, 1), 25);
+    const tied = timescapeFontSize(0.8, 0.8, 0.8);
+    assert.ok(Number.isFinite(tied) && tied >= 12 && tied <= 25);
+  });
+
+  it("measures each name and affiliation with its actual font size before reserving its box", () => {
+    const measured = [];
+    const result = layoutTimescape([
+      object("high", { title: "尚书省", priority: 1, contextTitle: "中央机构" }),
+      object("low", { title: "小机构", priority: 0 }),
+    ], {
+      ...options,
+      pinnedKeys: ["high", "low"],
+      measureText: (text, candidate) => {
+        measured.push({ text, fontSize: candidate.fontSize });
+        return [...text].length * candidate.fontSize;
+      },
+    });
+    assert.deepEqual(measured, [
+      { text: "尚书省", fontSize: 25 },
+      { text: "中央机构", fontSize: 11 },
+      { text: "小机构", fontSize: 12 },
+    ]);
+    const high = result.items.find(item => item.key === "high");
+    const low = result.items.find(item => item.key === "low");
+    assert.equal(high.textWidth, 75);
+    assert.equal(high.contextWidth, 44);
+    assert.equal(high.labelWidth, 25 + 3 + 75 + 6 + 44);
+    assert.equal(low.labelWidth, 12 + 3 + 36);
+    assert.equal(high.labelBox.x2 - high.labelBox.x1, high.labelWidth);
+    assert.ok(high.labelBox.y2 - high.labelBox.y1 > low.labelBox.y2 - low.labelBox.y1);
+    assertClear(result);
+  });
+
+  it("keeps its own selected event circle clear of every font size and leaves relation endpoints routable", () => {
+    const data = [0, 0.5, 1].map((priority, index) => object(`event:${index}`, {
+      priority, markerYears: [1000], segments: [{ start: 1000, end: 1120 }],
+    }));
+    const result = layoutTimescape(data, { ...options, height: 54, pinnedKeys: data.map(item => item.key) });
+    assert.equal(result.items.length, 3);
+    assert.equal(Math.min(...result.items.map(item => item.fontSize)), 12);
+    assert.equal(Math.max(...result.items.map(item => item.fontSize)), 25);
+    const labelObstacles = result.items.map(item => ({
+      x1: item.labelBox.x1 - 2, x2: item.labelBox.x2 + 2,
+      y1: item.labelBox.y1 - 2, y2: item.labelBox.y2 + 2,
+    }));
+    for (const item of result.items) {
+      assert.ok(item.labelBox.y2 + 3 < item.y - 7, "expanded text obstacle must stay above the selected circle");
+      assert.ok(item.labelBox.y1 - TIMESCAPE_GEOMETRY.labelPadding >= 0, "large first-row names must not be clipped");
+    }
+    for (let index = 1; index < result.items.length; index++) {
+      const previous = result.items[index - 1], next = result.items[index];
+      const route = routeTimescapeRelation({
+        source: { x: previous.markerXs[0], y: previous.y },
+        target: { x: next.markerXs[0], y: next.y },
+        obstacles: labelObstacles, width: result.contentWidth, height: result.contentHeight,
+      });
+      assert.ok(route, "the objects' own names must not reject a valid relation at their first event");
+      assert.deepEqual(route.points[0], { x: previous.markerXs[0], y: previous.y });
+      assert.deepEqual(route.points.at(-1), { x: next.markerXs[0], y: next.y });
+    }
+    assertClear(result);
+  });
+
   it("clips exclusive year intervals and preserves a real abolition/restoration gap", () => {
     const source = Object.freeze(object("restored", {
       segments: Object.freeze([
@@ -106,7 +180,7 @@ describe("TimeScape interval layout", () => {
     const data = Array.from({ length: 90 }, (_, index) => object(`pin:${index}`, { priority: index / 90 }));
     const result = layoutTimescape(data, { ...options, height: 64, pinnedKeys: data.map((item) => item.key) });
     assert.equal(result.items.length, data.length);
-    assert.equal(result.unlabelledCount, 0);
+    assert.equal(result.omittedCount, 0);
     assert.ok(result.contentHeight > 90 * 30);
     assert.ok(result.items.every((item) => item.pinned));
     assertClear(result);
@@ -127,7 +201,7 @@ describe("TimeScape interval layout", () => {
       object("early", { title: "早期机构", segments: [{ start: 960, end: 980 }], markerYears: [1100] }),
       object("late", { title: "后期机构", segments: [{ start: 1100, end: 1120 }] }),
     ];
-    const result = layoutTimescape(data, { ...options, height: 72 });
+    const result = layoutTimescape(data, { ...options, height: 90, showMarkers: true });
     assert.equal(result.items.length, 2);
     assert.notEqual(result.items[0].row, result.items[1].row);
     assert.deepEqual(result.items.find((item) => item.key === "early").markerXs, [437.5]);
@@ -171,7 +245,7 @@ describe("TimeScape interval layout", () => {
     assertClear(focused);
   });
 
-  it("retains every context line while expanding readable labels through height and zoom", () => {
+  it("samples whole objects across the full period and adds readable objects with more space", () => {
     const data = Array.from({ length: 400 }, (_, index) => {
       const start = 960 + (index * 31) % 230;
       return object(`org:${index}`, {
@@ -186,10 +260,26 @@ describe("TimeScape interval layout", () => {
     const taller = layoutTimescape(data, { ...common, height: 500 });
     const zoomed = layoutTimescape(data, { ...common, height: 500, zoom: 2 });
     for (const result of [small, taller, zoomed]) {
-      assert.deepEqual(new Set(result.contextItems.map(item => item.key)), new Set(data.map(item => item.key)));
+      assert.equal(result.totalCandidates, data.length);
+      assert.equal(result.items.length + result.omittedCount, data.length);
+      assert.equal(result.positionsByKey.size, data.length, "unselected positions remain available to preserve a zoom anchor");
+      assert.ok(result.items.every(item => result.positionsByKey.get(item.key) === item));
+      assert.ok(result.items.length < data.length);
       assert.ok(common.pinnedKeys.every(key => keys(result).has(key)));
+      for (const item of result.items) {
+        assert.ok(item.title && item.intervals.length, "accepted objects retain both the name and true lifespan");
+      }
     }
     assert.ok(zoomed.items.length > small.items.length);
+    assert.equal(small.referenceRowCount, taller.referenceRowCount);
+    assert.equal(small.referenceRowCount, zoomed.referenceRowCount);
+    const smallByKey = new Map(small.items.map(item => [item.key, item]));
+    for (const result of [taller, zoomed]) {
+      for (const item of result.items) {
+        const before = smallByKey.get(item.key);
+        if (before) assert.equal(item.row, before.row);
+      }
+    }
     [small, taller, zoomed].forEach(assertClear);
     assert.deepEqual(layoutTimescape(data.slice().reverse(), common), layoutTimescape(data, common));
   });
@@ -209,6 +299,7 @@ describe("TimeScape interval layout", () => {
       if (!before.has(item.key)) continue;
       assert.equal(item.row, before.get(item.key).row);
       assert.equal(item.y, before.get(item.key).y);
+      assert.equal(item.fontSize, before.get(item.key).fontSize);
       checked += 1;
     }
     assert.ok(checked > 5);
@@ -245,10 +336,37 @@ describe("TimeScape interval layout", () => {
       width: 100,
       measureText: () => ({ width: 420 }),
     });
-    assert.equal(result.items[0].labelWidth, 420);
-    assert.ok(result.contentWidth >= 420);
+    assert.equal(result.items[0].textWidth, 420);
+    assert.ok(result.items[0].labelWidth > 420, "icon and its gap belong to the same object box");
+    assert.ok(result.contentWidth >= result.items[0].labelWidth);
     assert.equal(result.timeWidth, 100);
     assert.equal(result.items[0].intervals[0].x2, 100);
+    assertClear(result);
+  });
+
+  it("allows nearby lifelines when their visible names and glyphs do not overlap", () => {
+    const result = layoutTimescape([
+      object("early", { title: "早期", segments: [{ start: 960, end: 1280 }] }),
+      object("late", { title: "后期", segments: [{ start: 1120, end: 1280 }] }),
+    ], { ...options, height: 48 });
+    assert.equal(result.items.length, 2);
+    const [a, b] = result.items;
+    assert.ok(Math.abs(a.y - b.y) < TIMESCAPE_GEOMETRY.linePadding * 2);
+    assert.ok(a.intervals[0].x1 < b.intervals[0].x2 && b.intervals[0].x1 < a.intervals[0].x2);
+    assert.ok(result.items.every(item => timescapeLabelObstacles(item).length === 1), "unmarked lifelines do not reserve tall rectangles");
+    assertClear(result);
+  });
+
+  it("considers early extinct and late established objects without choosing a current year", () => {
+    const result = layoutTimescape([
+      object("early", { segments: [{ start: 960, end: 980 }] }),
+      object("late", { segments: [{ start: 1200, end: 1280 }] }),
+      object("undated", { segments: [] }),
+    ], options);
+    assert.equal(result.totalCandidates, 2);
+    assert.deepEqual(keys(result), new Set(["early", "late"]));
+    assert.deepEqual(result.items.find(item => item.key === "early").intervals.map(s => [s.start, s.end]), [[960, 980]]);
+    assert.deepEqual(result.items.find(item => item.key === "late").intervals.map(s => [s.start, s.end]), [[1200, 1280]]);
     assertClear(result);
   });
 
@@ -263,8 +381,7 @@ describe("TimeScape interval layout", () => {
     const started = performance.now();
     const result = layoutTimescape(data, options);
     assert.equal(result.totalCandidates, 6000);
-    assert.equal(result.unlabelledCount + result.items.length, 6000);
-    assert.equal(result.contextItems.length, 6000);
+    assert.equal(result.omittedCount + result.items.length, 6000);
     assert.ok(performance.now() - started < 5000, "6000-object layout exceeded 5 seconds");
     assertClear(result);
   });
