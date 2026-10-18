@@ -610,6 +610,71 @@ class RevisionStoreTest(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("编制隶属", 1, "官", "甲司置甲官一员"))
 
+    def _new_official_group(self, title="甲司吏", quota=34):
+        evidence = [{"mode": "new", "citation": "《测试志》卷二",
+                     "quotation": f"甲司吏额{quota}人"}]
+        return {
+            "reason": "原文载甲司整体吏额，库中无对应官职",
+            "operations": [
+                {"action": "insert", "target_table": "Entities", "target_id": "tmp:official",
+                 "after": {"title": title, "type": "官职"}, "evidence": evidence},
+                {"action": "insert", "target_table": "Timepoints", "target_id": "tmp:official-point",
+                 "after": {"entity_id": "tmp:official", "time": "1004年", "event": "裁定甲司吏额",
+                           "event_type": "staffing_change"}, "evidence": evidence},
+                {"action": "insert", "target_table": "Relationships",
+                 "after": {"subject_id": 11, "object_id": "tmp:official-point",
+                           "relation_type": "编制隶属", "staff_quota": quota, "staff_type": "吏"},
+                 "evidence": evidence},
+            ],
+        }
+
+    def test_official_entity_can_be_inserted_with_staff_relation_and_committed(self):
+        result = self.store.add_group(self._new_official_group())
+        patch = result["preview"]["patch"]
+        self.assertEqual([row["title"] for row in patch["entities"]["upsert"]], ["甲司吏"])
+        self.assertTrue(result["preview"]["validation"]["valid"])
+        self.store.commit("补甲司吏额")
+        with sqlite3.connect(self.database) as connection:
+            entity_id, entity_type, entity_quotation = connection.execute(
+                "SELECT id,type,quotation FROM Entities WHERE title='甲司吏'"
+            ).fetchone()
+            row = connection.execute(
+                "SELECT r.staff_quota,r.staff_type,t.entity_id FROM Relationships r "
+                "JOIN Timepoints t ON t.id=r.object_id WHERE r.subject_id=11 AND r.relation_type='编制隶属'"
+            ).fetchone()
+            citation = connection.execute(
+                "SELECT citation,quotation FROM Citations WHERE target_table='Entities' AND target_id=?",
+                (entity_id,),
+            ).fetchone()
+        self.assertEqual((entity_type, entity_quotation), ("官职", "甲司吏额34人"))
+        self.assertEqual(row, (34, "吏", entity_id))
+        self.assertEqual(citation, ("《测试志》卷二", "甲司吏额34人"))
+
+    def test_preview_rows_of_rewired_neighbors_keep_normalized_time(self):
+        preview = self.store.add_group({
+            "reason": "在甲司两个时间点之间补记一条",
+            "operations": [{
+                "action": "insert", "target_table": "Timepoints",
+                "after": {"entity_id": 1, "time": "1010年", "event": "甲司补记", "prev_id": 10, "succ_id": 11},
+                "evidence": [{"mode": "new", "citation": "《测试志》卷二", "quotation": "甲司补记"}],
+            }],
+        })["preview"]
+        rows = {row["id"]: row for row in preview["patch"]["timepoints"]["upsert"]}
+        self.assertEqual(rows[10]["year_start"], 1000)
+        self.assertEqual(rows[11]["year_start"], 1020)
+
+    def test_entity_insert_rejects_institution_duplicates_and_extra_fields(self):
+        base = self._new_official_group()
+        for after, message in (
+            ({"title": "丙司", "type": "机构"}, "只能新增官职"),
+            ({"title": "甲官", "type": "官职"}, "已有同名官职"),
+            ({"title": "丁官", "type": "官职", "id": 99}, "不可填写字段"),
+            ({"title": " ", "type": "官职"}, "必须填写名称"),
+        ):
+            request = {**base, "operations": [{**base["operations"][0], "after": after}]}
+            with self.assertRaisesRegex(REVISION.RevisionError, message):
+                self.store.add_group(request)
+
     def test_staff_relation_insert_requires_institution_to_official(self):
         with self.assertRaisesRegex(REVISION.RevisionError, "编制关系.*来源必须是机构"):
             self.store.add_group({

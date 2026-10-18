@@ -225,3 +225,27 @@ test('commit summary defaults to active reasons and excludes undone groups',asyn
  assert.equal(revisionCommitSummary(' 人工填写 ',draft),'人工填写');
  assert.equal(revisionCommitSummary('',{...draft,cursor:0}),'');
 });
+
+test("草稿新增的官职实体并入实体表，编制边能指向它", () => {
+  const preview = {
+    patch: {
+      entities: { upsert: [{ id: "tmp:official", title: "甲司吏", type: "官职", quotation: "甲司吏额34人" }], delete: [] },
+      timepoints: { upsert: [{
+        id: "tmp:point", entity_id: "tmp:official", time: "1004年", year_start: 1004, year_end: 1004,
+      }], delete: [] },
+      relationships: { upsert: [{
+        id: "tmp:relation", subject_id: 10, object_id: "tmp:point",
+        relation_type: "编制隶属", staff_quota: 34, staff_type: "吏",
+      }], delete: [] },
+    },
+    differences: [],
+  };
+  const result = applyRevisionPreview({ ...base, staffEdges: [] }, preview);
+  const official = result.entities.find((entity) => entity.id === "tmp:official");
+  assert.equal(official.title, "甲司吏");
+  assert.equal(official._revision_status, "added");
+  assert.equal(result.entities.length, base.entities.length + 1);
+  const edge = result.staffEdges.find((item) => item.official === "tmp:official");
+  assert.equal(edge?.org, 1);
+  assert.equal(edge?.staff_quota, 34);
+});

@@ -22,7 +22,9 @@ except ModuleNotFoundError:
     from vis.backend.timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
 
 EDITABLE_FIELDS = {
-    # 实体本身不直接改字段，只支持把重复实体合并进另一个实体（action=merge）。
+    # 实体本身不直接改字段，只支持把重复实体合并进另一个实体（action=merge），
+    # 以及新增官职实体（action=insert），用于补原文明载而库中缺失的官职（如
+    # 只写“某司吏额若干人”而未抽出官职的整体吏额）。
     "Entities": set(),
     "TimelineEvents": TIMELINE_FIELDS,
     "Timepoints": {
@@ -72,6 +74,9 @@ def is_temp(value) -> bool:
 # 上下级机构可新增：用于补辞典明载而原抽取遗漏的隶属（如“分隶”机构在另一上级设立后
 # 的并行隶属）；新增边与改挂一样经过端点类型、自指与时序环校验。
 INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属", "上下级机构")
+# 可新增的实体类型：目前只开放官职。机构的新增牵涉层级、分类与辞典条目序，
+# 仍须经抽取管线。
+INSERTABLE_ENTITY_TYPES = ("官职",)
 
 
 def editable_relation_kind(relation_type: str | None) -> str | None:
@@ -460,8 +465,23 @@ class RevisionStore:
         if table not in EDITABLE_FIELDS:
             raise RevisionError("第一阶段只能修改时间点和前后演变关系", code="TABLE_NOT_EDITABLE")
         if table == "Entities":
+            if action == "insert":
+                if not isinstance(after, dict):
+                    raise RevisionError("新增实体缺少 after 字段", code="MISSING_AFTER")
+                if not str(after.get("title") or "").strip():
+                    raise RevisionError("新增实体必须填写名称", code="MISSING_TITLE")
+                if after.get("type") not in INSERTABLE_ENTITY_TYPES:
+                    raise RevisionError(
+                        f"目前只能新增{'、'.join(INSERTABLE_ENTITY_TYPES)}实体", code="ENTITY_TYPE_NOT_INSERTABLE"
+                    )
+                invalid = set(after) - {"title", "type", "quotation"}
+                if invalid:
+                    raise RevisionError(
+                        f"新增实体不可填写字段：{', '.join(sorted(invalid))}", code="FIELD_NOT_EDITABLE"
+                    )
+                return
             if action != "merge":
-                raise RevisionError("实体只支持合并操作（merge）", code="INVALID_ACTION")
+                raise RevisionError("实体只支持合并（merge）与新增官职（insert）", code="INVALID_ACTION")
             if not isinstance(after, dict) or after.get("into") is None:
                 raise RevisionError("合并操作须在 after.into 指定并入的实体", code="MISSING_AFTER")
             return
@@ -550,7 +570,25 @@ class RevisionStore:
             target_id = f"tmp:{uuid.uuid4().hex}"
 
         operations: list[dict] = []
-        if table == "Entities":
+        if table == "Entities" and action == "insert":
+            after = {
+                "title": str(after_input["title"]).strip(),
+                "type": after_input["type"],
+                "quotation": str(after_input.get("quotation") or (evidence[0]["quotation"] if evidence else "")),
+            }
+            duplicate = next((
+                row for row in state["Entities"].values()
+                if row.get("type") == after["type"] and str(row.get("title") or "").strip() == after["title"]
+            ), None)
+            if duplicate is not None:
+                raise RevisionError(
+                    f"已有同名{after['type']}实体（{duplicate['id']}），请直接关联该实体", code="DUPLICATE_ENTITY"
+                )
+            operations.append(self._new_operation(
+                state, group_id=group_id, action="insert", table=table,
+                target_id=target_id, after=after, automatic=False, reason=reason,
+            ))
+        elif table == "Entities":
             operations.extend(self._expand_entity_merge(state, group_id, target_id, after_input["into"], reason))
         elif table == "TimelineEvents":
             if action != "update":
@@ -1270,6 +1308,7 @@ class RevisionStore:
             base_state = self._materialize(connection, [])
             patch = {}
             for table, public_name in (
+                ("Entities", "entities"),
                 ("Timepoints", "timepoints"),
                 ("Relationships", "relationships"),
                 ("Citations", "citations"),
@@ -1281,9 +1320,11 @@ class RevisionStore:
                 upsert = [row for key, row in final_rows.items() if base_rows.get(key) != row]
                 deleted = [base_rows[key][ROW_KEYS[table]] for key in base_rows.keys() - final_rows.keys()]
                 patch[public_name] = {"upsert": upsert, "delete": deleted}
-            normalized = {token(row["timepoint_id"]): row for row in patch["normalized_times"]["upsert"]}
+            # 插入相邻时间点只改写邻居的链指针，邻居的标准化时间并未变化、不在
+            # normalized_times 补丁里；前端按整行替换时间点，所以每个补丁行都要带上
+            # 最终状态里的标准化时间，否则邻居丢失年份，存废判定随之出错。
             for row in patch["timepoints"]["upsert"]:
-                row.update(normalized.get(token(row["id"]), {}))
+                row.update(state["NormalizedTimes"].get(token(row["id"]), {}))
             affected_entities = set()
             affected_years = set()
             for operation in operations:
@@ -1349,7 +1390,11 @@ class RevisionStore:
             return {
                 "patch": patch,
                 "differences": differences,
-                "affected_entity_ids": sorted(value for value in affected_entities if value is not None),
+                # 新增实体在提交前是 tmp: 字符串 ID，与整数 ID 分开排序。
+                "affected_entity_ids": sorted(
+                    (value for value in affected_entities if value is not None),
+                    key=lambda value: (isinstance(value, str), str(value) if isinstance(value, str) else value),
+                ),
                 "affected_years": sorted(affected_years),
                 "validation": {"valid": not errors, "errors": errors},
                 "state": self.state(),

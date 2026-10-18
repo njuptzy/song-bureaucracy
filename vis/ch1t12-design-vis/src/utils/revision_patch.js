@@ -352,6 +352,19 @@ function applyCitationPatch(data, preview) {
 }
 
 /** Apply only the server-provided revision delta; untouched data keeps identity. */
+// 草稿新增的官职实体（提交前 id 为 tmp: 字符串）并入实体表，供编制关系引用。
+function applyEntityPatch(data, preview) {
+  const patch = preview?.patch?.entities;
+  if (!patch?.upsert?.length && !patch?.delete?.length) return data.entities;
+  const removed = new Set((patch.delete || []).map(idKey));
+  const rows = new Map((data.entities || [])
+    .filter((row) => !removed.has(idKey(row.id))).map((row) => [idKey(row.id), row]));
+  for (const row of patch.upsert || []) {
+    rows.set(idKey(row.id), { ...(rows.get(idKey(row.id)) || {}), ...row, _revision_status: "added" });
+  }
+  return [...rows.values()];
+}
+
 export function applyRevisionPreview(data, preview) {
   if (!data || !preview?.patch) return data;
   const buckets = applyTimepointPatch(data, preview);
@@ -368,6 +381,7 @@ export function applyRevisionPreview(data, preview) {
   for(const row of eventPatch?.upsert || [])eventRows.set(idKey(row.id), normalizeTimelineEvent(row));
   return {
     ...withTimepoints,
+    entities: applyEntityPatch(data, preview),
     ...(Array.isArray(data.timelineEvents) || eventPatch?.upsert?.length ? {timelineEvents:[...eventRows.values()]} : {}),
     ...applyRelationPatch(data, preview, points),
     timelineRelations: [...rawRelations.values()],
