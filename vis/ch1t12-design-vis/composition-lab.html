@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><link rel="icon" type="image/svg+xml" href="./favicon.svg" /><title>编制变方算法对比</title></head>
+<body>
+  <header class="lab-head">
+    <a class="lab-brand" href="./" title="返回层级与编制视图">中国古代职官体系 · 宋朝</a>
+    <h1>编制视图 · 变方算法对比</h1>
+    <span class="lab-sub">面积 = 员额人数（本司编制 + 全部下级）</span>
+  </header>
+  <section class="lab-controls" aria-label="对比条件">
+    <label>机构 <input id="focus" list="focus-options" value="三司" autocomplete="off" /></label>
+    <datalist id="focus-options"></datalist>
+    <label>年份 <input id="year" type="number" min="960" max="1279" value="1050" /></label>
+    <label>员额未载按 <select id="missing"><option value="one">1 人</option><option value="median">全图中位数</option></select></label>
+    <span class="lab-presets"><button type="button" data-focus="三司" data-year="1050">三司 1050</button><button type="button" data-focus="尚书省" data-year="1080">尚书省 1080</button><button type="button" data-focus="枢密院" data-year="1080">枢密院 1080</button></span>
+    <span id="status" class="lab-status" role="status">正在读取数据…</span>
+  </section>
+  <p class="lab-key"><span><i class="key-known"></i>员额已载</span><span><i class="key-missing"></i>含员额未载（按占位值计面积）</span><span><i class="key-approx"></i>员额取自说明文字或区间下限</span><span>粗框为焦点的直接下级，细框为更深的下级；悬停任一格，六张图同步高亮同一机构。</span></p>
+  <main id="grid" class="lab-grid"></main>
+  <script type="module" src="./src/lab/composition_lab.js"></script>
+</body>
+</html>
