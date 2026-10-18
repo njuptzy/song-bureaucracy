@@ -25,10 +25,17 @@ const options = { range: [960, 1280], width: 1000, height: 500, measureText: (te
 const keys = (layout) => new Set(layout.items.map((item) => item.key));
 
 function assertClear(layout) {
-  const { labelPadding, linePadding } = TIMESCAPE_GEOMETRY;
-  // Names/icons and visible event glyphs must be clear. A quiet lifespan may
-  // pass through another object's row; clipping that line belongs to rendering.
+  const { labelPadding, linePadding, lifelinePadding } = TIMESCAPE_GEOMETRY;
+  // Verify complete objects: every repeated identity, event and true period.
   const rects = layout.items.flatMap((item) => [
+    ...item.intervals.map(interval => ({
+      key: item.key,
+      kind: "line",
+      x1: interval.x1,
+      x2: interval.x2,
+      y1: item.y - lifelinePadding,
+      y2: item.y + lifelinePadding,
+    })),
     ...(item.showMarkers ? item.markerXs : []).map((x) => ({
       key: item.key,
       kind: "marker",
@@ -37,14 +44,14 @@ function assertClear(layout) {
       y1: item.y - linePadding,
       y2: item.y + linePadding,
     })),
-    {
+    ...item.labels.map(({box}) => ({
       key: item.key,
       kind: "label",
-      x1: item.labelBox.x1 - labelPadding,
-      x2: item.labelBox.x2 + labelPadding,
-      y1: item.labelBox.y1 - labelPadding,
-      y2: item.labelBox.y2 + labelPadding,
-    },
+      x1: box.x1 - labelPadding,
+      x2: box.x2 + labelPadding,
+      y1: box.y1 - labelPadding,
+      y2: box.y2 + labelPadding,
+    })),
   ]);
   for (let i = 0; i < rects.length; i += 1) {
     for (let j = i + 1; j < rects.length; j += 1) {
@@ -52,16 +59,24 @@ function assertClear(layout) {
       const b = rects[j];
       // Nearby events on one object are clustered by the renderer. Its own
       // name must still avoid its event glyphs, unlike the old blanket skip.
-      if (a.key === b.key && a.kind === "marker" && b.kind === "marker") continue;
+      if (a.key === b.key && a.kind !== "label" && b.kind !== "label") continue;
       assert.ok(!(a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2), `overlap: ${a.key} / ${b.key}`);
     }
   }
   for (const item of layout.items) {
-    assert.ok(item.labelBox.y1 >= 0);
-    assert.ok(item.labelBox.y2 < item.y, "the object's own text must remain above its lifespan");
+    assert.ok(item.labels.every(label => label.box.y1 >= 0));
+    assert.ok(item.labels.every(label => label.box.y2 < item.y), "the object's own text must remain above its lifespan");
     assert.ok(item.y + linePadding <= layout.contentHeight);
     assert.ok(item.labelX >= 0);
     assert.ok(item.labelX + item.labelWidth <= layout.contentWidth);
+    for (const label of item.labels) {
+      assert.ok(label.x >= 0 && label.box.x2 <= layout.contentWidth);
+      assert.equal(label.box.x1, label.x);
+      assert.equal(label.y, item.labelY);
+    }
+    assert.equal(item.labelX, item.labels[0].x);
+    assert.equal(item.labelBox, item.labels[0].box);
+    assert.ok(item.intervals.every(interval => Number.isInteger(interval.labelIndex) && item.labels[interval.labelIndex]));
   }
 }
 
@@ -159,6 +174,55 @@ describe("TimeScape interval layout", () => {
     assertClear(result);
   });
 
+  it("labels every separated visible existence period without inventing continuity", () => {
+    const result = layoutTimescape([object("restored", {
+      title: "复设机构", segments: [{start:960,end:980},{start:1200,end:1280}],
+    })], options);
+    const [item] = result.items;
+    assert.equal(item.labels.length, 2);
+    assert.deepEqual(item.intervals.map(interval => interval.labelIndex), [0, 1]);
+    assert.deepEqual(item.intervals.map(interval => [interval.x1, interval.x2]), [[0, 62.5], [750, 1000]]);
+    assert.equal(item.labels[0].x, 2);
+    assert.equal(item.labels[1].x, 752);
+    assertClear(result);
+  });
+
+  it("lets nearby periods share one non-overlapping identity while preserving each real gap", () => {
+    const result = layoutTimescape([object("nearby", {
+      title: "短暂撤复机构", segments: [{start:960,end:961},{start:962,end:964},{start:1200,end:1280}],
+    })], options);
+    const [item] = result.items;
+    assert.equal(item.labels.length, 2);
+    assert.deepEqual(item.intervals.map(interval => interval.labelIndex), [0, 0, 1]);
+    assert.equal(item.intervals.length, 3);
+    assert.ok(item.intervals[0].x2 < item.intervals[1].x1);
+    assertClear(result);
+  });
+
+  it("includes the later period's name in whole-object sampling, not only the first name", () => {
+    const result = layoutTimescape([
+      object("restored", { priority:1, segments:[{start:960,end:980},{start:1200,end:1280}] }),
+      object("late", { priority:0, segments:[{start:1200,end:1280}] }),
+    ], {...options,height:54});
+    assert.equal(result.totalCandidates, 2);
+    assert.deepEqual(keys(result), new Set(["restored"]));
+    assert.equal(result.items[0].labels.length, 2);
+    assertClear(result);
+  });
+
+  it("keeps every pinned restored object and all its distinct names and events clear", () => {
+    const data = Array.from({length:16}, (_,index) => object(`restored:${index}`, {
+      priority:index/16, title:`复设机构${index}`, contextTitle:"所属机构",
+      segments:[{start:960,end:961},{start:962,end:980},{start:1200,end:1280}],
+      markerYears:[960,962,1200],
+    }));
+    const result = layoutTimescape(data, {...options,height:54,pinnedKeys:data.map(item=>item.key)});
+    assert.equal(result.items.length, data.length);
+    assert.ok(result.items.every(item => item.labels.length === 2 && item.showMarkers));
+    assert.ok(result.items.every(item => item.intervals.map(interval=>interval.labelIndex).join() === "0,0,1"));
+    assertClear(result);
+  });
+
   it("reuses a row for disjoint objects but includes the full label in collision geometry", () => {
     const disjoint = layoutTimescape([
       object("a", { title: "甲", segments: [{ start: 960, end: 980 }] }),
@@ -221,6 +285,7 @@ describe("TimeScape interval layout", () => {
     assert.deepEqual(result.items[0].markerXs, [250, 500]);
     assert.equal(result.items[0].outOfRange, false);
     assert.equal(result.items[0].noVisibleLife, true);
+    assert.equal(result.items[0].labels.length, 1);
     assert.deepEqual(result.items[0].markerYears, [1090, 1100, 1100, 1120]);
     assertClear(result);
   });
@@ -344,16 +409,32 @@ describe("TimeScape interval layout", () => {
     assertClear(result);
   });
 
-  it("allows nearby lifelines when their visible names and glyphs do not overlap", () => {
+  it("reserves only a thin stroke for long lifelines, not a label-height horizontal band", () => {
     const result = layoutTimescape([
-      object("early", { title: "早期", segments: [{ start: 960, end: 1280 }] }),
-      object("late", { title: "后期", segments: [{ start: 1120, end: 1280 }] }),
-    ], { ...options, height: 48 });
+      object("early", { title: "早期", priority: 1, segments: [{ start: 960, end: 1160 }] }),
+      object("late", { title: "后期", priority: 0.5, segments: [{ start: 1120, end: 1280 }] }),
+    ], { ...options, height: 60 });
     assert.equal(result.items.length, 2);
     const [a, b] = result.items;
     assert.ok(Math.abs(a.y - b.y) < TIMESCAPE_GEOMETRY.linePadding * 2);
     assert.ok(a.intervals[0].x1 < b.intervals[0].x2 && b.intervals[0].x1 < a.intervals[0].x2);
-    assert.ok(result.items.every(item => timescapeLabelObstacles(item).length === 1), "unmarked lifelines do not reserve tall rectangles");
+    assert.ok(result.items.every(item => timescapeLabelObstacles(item).length === 2), "one name plus one thin true period");
+    for (const item of result.items) {
+      const line = timescapeLabelObstacles(item)[0];
+      assert.equal(line.y2-line.y1, 3);
+    }
+    assertClear(result);
+  });
+
+  it("rejects a complete object when its real line would cut through another accepted name", () => {
+    const result = layoutTimescape([
+      object("higher", { title: "先显示", priority: 1, segments: [{start:1120,end:1280}] }),
+      object("lower", { title: "后来机构", priority: 0, segments: [{start:960,end:1280}] }),
+    ], {...options,height:70});
+    assert.equal(result.totalCandidates, 2);
+    assert.equal(result.items.length, 1);
+    assert.equal(result.items[0].key, "higher");
+    assert.deepEqual(result.items[0].intervals.map(interval => [interval.start,interval.end]), [[1120,1280]]);
     assertClear(result);
   });
 

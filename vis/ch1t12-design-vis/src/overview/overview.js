@@ -5,7 +5,7 @@ import { renderDictionaryHtml as dictionaryHtml, renderEvidenceHtml as evidenceH
 import { routeTimescapeRelation } from './timescape_routes.js';
 import { clusterTimescapeMarkers } from './timescape_marks.js';
 import { renderTimescapeGlyphs } from './timescape_glyphs.js';
-import { captureTimescapeScrollAnchor, resolveTimescapeScrollAnchor } from './timescape_viewport.js';
+import { captureTimescapeScrollAnchor, resolveTimescapeScrollAnchor, visibleTimescapeLabels } from './timescape_viewport.js';
 import { buildTimelineYearTicks } from '../utils/timeline_data.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +24,7 @@ const categoryColors = { '中央机构':'#735632', '内廷机构':'#956e58', '�
 const state = { range:[960,1280], type:'all', category:'', query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], listLimit:100 };
 let model, core, axis, worker, layout, frame = 0, detailVersion = 0, width = 0, pad = 20, pendingScrollKey = null, pendingVerticalScroll = null;
 let objectMap = new Map(), eventMap = new Map(), eventsByKey = new Map(), markersByKey = new Map();
+let viewportGlyphs = [];
 const duplicateTitles = new Set();
 const evidenceCache = new Map();
 const measure = document.createElement('canvas').getContext('2d');
@@ -125,7 +126,7 @@ function render() {
   const grid = ticks().map(year => `<line x1="${x(year)}" x2="${x(year)}" y1="19" y2="${h}"/><text x="${x(year)}" y="11" text-anchor="middle">${year}</text>`).join('');
   const contentWidth=Math.max(width,layout.contentWidth || width)+(context.relations.length?40:0);
   const clustersByKey=new Map(layout.items.map(o=>[o.key,o.showMarkers?clusterTimescapeMarkers((markersByKey.get(o.key)||[]).filter(e=>e.year>=state.range[0]&&e.year<state.range[1]&&(!state.eventCategory||e.category===state.eventCategory)),{yearToX:x,selectedId:state.event}):[]]));
-  const labelObstacles=layout.items.map(o=>({x1:o.labelBox.x1-2,x2:o.labelBox.x2+2,y1:o.labelBox.y1-2,y2:o.labelBox.y2+2}));
+  const labelObstacles=layout.items.flatMap(o=>o.labels.map(({box})=>({x1:box.x1-2,x2:box.x2+2,y1:box.y1-2,y2:box.y2+2})));
   const markerObstacles=layout.items.flatMap(o=>(clustersByKey.get(o.key)||[]).map(c=>{const radius=c.events.some(e=>e.id===state.event)?8:5;return{x1:c.x-radius,x2:c.x+radius,y1:o.y-radius,y2:o.y+radius};}));
   let unrouted=0;
   // Preserve true endpoint years, and route around labels and other markers.
@@ -151,11 +152,14 @@ function render() {
     const y=o.y;
     return clustersByKey.get(o.key).map(cluster=>{
       const es=cluster.events,e=cluster.anchor,cx=cluster.x,active=es.some(v=>v.id===state.event);
-      return `<g class="ov-marker" data-events="${escape(es.map(v=>v.id).join('|'))}" tabindex="0" role="button" aria-label="${escape(`${labelForTime(e)} ${e.title || e.text}${es.length>1?` 等${es.length}项变化`:''}`)}"><rect x="${cx-6}" y="${y-7}" width="12" height="14" fill="transparent"/><image href="${eventGlyph(e)}" x="${cx-5}" y="${y-5}" width="10" height="10"/>${active?`<circle cx="${cx}" cy="${y}" r="7" fill="none" stroke="#a05343"/>`:''}</g>`;
+      const labelIndex=o.intervals.find(interval=>cx>=interval.x1&&cx<=interval.x2)?.labelIndex
+        ?? o.labels.reduce((best,label,index)=>Math.abs(label.x-cx)<Math.abs(o.labels[best].x-cx)?index:best,0);
+      return `<g class="ov-marker" data-object="${escape(o.key)}" data-label-index="${labelIndex}" data-events="${escape(es.map(v=>v.id).join('|'))}" tabindex="0" role="button" aria-label="${escape(`${labelForTime(e)} ${e.title || e.text}${es.length>1?` 等${es.length}项变化`:''}`)}"><rect x="${cx-6}" y="${y-7}" width="12" height="14" fill="transparent"/><image href="${eventGlyph(e)}" x="${cx-5}" y="${y-5}" width="10" height="10"/>${active?`<circle cx="${cx}" cy="${y}" r="7" fill="none" stroke="#a05343"/>`:''}</g>`;
     }).join('');
   }});
   $('plot').setAttribute('width',contentWidth+pad*2);$('plot').setAttribute('height',h);
   $('plot').innerHTML=`<defs><marker id="relation-arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path d="M0,0L5,2.5L0,5" fill="#a05343"/></marker></defs><g transform="translate(${pad},0)"><g class="ov-grid">${grid}</g>${glyphs.lines}<g class="ov-relations">${relations}</g>${glyphs.labels}</g>`;
+  viewportGlyphs=[...$('plot').querySelectorAll('.ov-lifespan[data-label-index],.ov-marker[data-label-index]')];
   $('empty').hidden=layout.items.length>0;
   $('scene-status').textContent=`${layout.items.length} / ${layout.totalCandidates} 个可定年对象 · 放大查看其他对象${unrouted?` · ${unrouted} 条连接空间不足，可展开细节查看`:''}`;
   $('range-label').textContent=`${Math.floor(state.range[0])}—${Math.ceil(state.range[1])-1} 年`;
@@ -170,7 +174,22 @@ function render() {
   syncHorizontalScroll();
   if(pendingVerticalScroll!=null){$('plot-scroll').scrollTop=typeof pendingVerticalScroll==='number'?pendingVerticalScroll:resolveTimescapeScrollAnchor(pendingVerticalScroll,layout);pendingVerticalScroll=null;}
   if(pendingScrollKey){const item=itemMap.get(pendingScrollKey);if(item)$('plot-scroll').scrollTop=Math.max(0,item.y-$('plot-scroll').clientHeight*.35);pendingScrollKey=null;}
+  syncGlyphVisibility();
   if(activeScope&&!active.isConnected){const selector=focusAttribute?`[${focusAttribute}="${CSS.escape(focusValue)}"]${focusCategory?`[data-category="${CSS.escape(focusCategory)}"]`:''}`:null;const replacement=selector?$(activeScope).querySelector(`${selector}[tabindex="0"],button${selector}`):null;(replacement || $('plot-scroll')).focus({preventScroll:true});}
+}
+function syncGlyphVisibility(){
+  if(!layout)return;
+  const viewport=$('plot-scroll');
+  const visible=visibleTimescapeLabels(layout.items,{
+    x1:viewport.scrollLeft-pad,x2:viewport.scrollLeft+viewport.clientWidth-pad,
+    y1:viewport.scrollTop,y2:viewport.scrollTop+viewport.clientHeight,
+  });
+  for(const node of viewportGlyphs){
+    const show=visible.get(node.dataset.object)?.has(Number(node.dataset.labelIndex));
+    node.style.visibility=show?'':'hidden';
+    node.setAttribute('aria-hidden',String(!show));
+    if(node.classList.contains('ov-marker'))node.setAttribute('tabindex',show?'0':'-1');
+  }
 }
 function syncHorizontalScroll(){
   const offset=$('plot-scroll').scrollLeft;
@@ -297,7 +316,7 @@ $('plot-scroll').addEventListener('wheel',event=>{
   else if(Math.abs(event.deltaX)>Math.abs(event.deltaY)){event.preventDefault();const d=event.deltaX/width*(state.range[1]-state.range[0]);setRange(state.range.map(y=>y+d));}
 },{passive:false});
 $('plot-scroll').addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const d=(state.range[1]-state.range[0])*.1*(event.key==='ArrowRight'?1:-1);setRange(state.range.map(y=>y+d));}});
-$('plot-scroll').addEventListener('scroll',()=>{hideTooltip();syncHorizontalScroll();},{passive:true});
+$('plot-scroll').addEventListener('scroll',()=>{hideTooltip();syncHorizontalScroll();syncGlyphVisibility();},{passive:true});
 $('zoom-in').onclick=()=>zoom(.6);$('zoom-out').onclick=()=>zoom(1/.6);$('fit').onclick=()=>{if(core){state.detail=1;$('detail-level').value=1;pendingVerticalScroll=0;setRange([core.meta.yearMin,core.meta.yearMax+1]);}};
 $('reset').onclick=()=>{if(!core)return;clearSelection();state.type='all';state.category='';state.query='';state.detail=1;$('search').value='';$('category').value='';$('detail-level').value=1;document.querySelectorAll('[data-type]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.type==='all'));$('details').hidden=true;document.body.classList.remove('has-details');setRange([core.meta.yearMin,core.meta.yearMax+1]);};
 $('clear-selection').onclick=clearSelection;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clipTimescapeLine, renderTimescapeGlyphs } from './timescape_glyphs.js';
+import { renderTimescapeGlyphs } from './timescape_glyphs.js';
 
 const object = (overrides = {}) => ({
   key: 'i:1', title: '三司', accessibleTitle: '三司', labelX: 20, labelY: 45,
@@ -20,31 +20,69 @@ test('name and icon share the priority size and baseline with no label card', ()
   assert.match(labels, /role="button" tabindex="0"/);
 });
 
-test('line clipping merges obstacles and preserves the original temporal gaps', () => {
-  const boxes = [{ x1: 20, x2: 30, y1: 40, y2: 60 }, { x1: 25, x2: 45, y1: 40, y2: 60 }];
-  assert.deepEqual(clipTimescapeLine({ x1: 0, x2: 100 }, 50, boxes), [{ x1: 0, x2: 19 }, { x1: 46, x2: 100 }]);
-  assert.deepEqual(clipTimescapeLine({ x1: 0, x2: 100 }, 80, boxes), [{ x1: 0, x2: 100 }]);
+test('historical intervals stay continuous and only actual temporal gaps separate them', () => {
   const { lines } = renderTimescapeGlyphs([
     object({ intervals: [{ x1: 0, x2: 40 }, { x1: 70, x2: 100 }] }),
     object({ key: 'blocker', labelBox: { x1: 20, x2: 30, y1: 40, y2: 60 }, intervals: [] }),
   ]);
-  assert.match(lines, /d="M0,50H19"/);
-  assert.match(lines, /d="M31,50H40"/);
+  assert.match(lines, /class="life" d="M0,50H40"/);
   assert.match(lines, /d="M70,50H100"/);
+  assert.equal((lines.match(/class="life"/g) || []).length, 2);
+  assert.equal((lines.match(/ov-lifespan/g) || []).length, 2);
   assert.ok(!lines.includes('M40,50H70'));
   assert.ok(!lines.includes('M0,50H100'));
 });
 
-test('uncertain endcaps are dashed and independently avoid names', () => {
+test('uncertain endcaps change style without dropping any part of the historical interval', () => {
   const { lines } = renderTimescapeGlyphs([
     object({ intervals: [{ x1: 0, x2: 100, uncertainStart: true, uncertainEnd: true }] }),
     object({ key: 'blocker', labelBox: { x1: 4, x2: 6, y1: 40, y2: 60 }, intervals: [] }),
   ]);
   assert.match(lines, /class="life" d="M12,50H88"/);
-  assert.match(lines, /class="life uncertain" d="M0,50H3"/);
-  assert.match(lines, /class="life uncertain" d="M7,50H12"/);
+  assert.match(lines, /class="life uncertain" d="M0,50H12"/);
   assert.match(lines, /class="life uncertain" d="M88,50H100"/);
+  assert.equal((lines.match(/class="life(?: uncertain)?"/g) || []).length, 3);
+  assert.equal((lines.match(/ov-lifespan/g) || []).length, 1);
+  assert.match(lines, /class="ov-life-hit" d="M0,50H100"/);
   assert.match(lines, /stroke-dasharray:3 4/);
+});
+
+test('two separate periods have two complete labels and matching clickable line groups', () => {
+  const { lines, labels } = renderTimescapeGlyphs([object({
+    title: '判官', accessibleTitle: '三司 · 判官', contextTitle: '三司',
+    labels: [{ x: 0, y: 45 }, { x: 200, y: 45 }],
+    intervals: [{ x1: 0, x2: 80, labelIndex: 0 }, { x1: 200, x2: 300, labelIndex: 1 }],
+  })], { iconFor: () => '/assets/functional.svg' });
+  assert.equal((labels.match(/ov-name/g) || []).length, 2);
+  assert.equal((labels.match(/<image/g) || []).length, 2);
+  assert.equal((labels.match(/>判官<\/text>/g) || []).length, 2);
+  assert.equal((labels.match(/>三司<\/text>/g) || []).length, 2);
+  for (const index of [0, 1]) {
+    assert.match(lines, new RegExp(`ov-lifespan" data-object="i:1" data-label-index="${index}"`));
+    assert.match(labels, new RegExp(`ov-name" data-object="i:1" data-label-index="${index}" role="button" tabindex="0"`));
+  }
+  assert.match(labels, /<image[^>]+x="200"/);
+  assert.match(lines, /class="life" d="M0,50H80"/);
+  assert.match(lines, /class="life" d="M200,50H300"/);
+});
+
+test('nearby restored periods can share one label while preserving their true gap', () => {
+  const { lines, labels } = renderTimescapeGlyphs([object({
+    labels: [{ x: 0, y: 45 }],
+    intervals: [{ x1: 0, x2: 40, labelIndex: 0 }, { x1: 45, x2: 100, labelIndex: 0 }],
+  })]);
+  assert.equal((labels.match(/ov-name/g) || []).length, 1);
+  assert.equal((lines.match(/data-label-index="0"/g) || []).length, 2);
+  assert.match(lines, /class="life" d="M0,50H40"/);
+  assert.match(lines, /class="life" d="M45,50H100"/);
+  assert.ok(!lines.includes('M0,50H100'));
+});
+
+test('legacy label fields and intervals without a label index use primary label zero', () => {
+  const { lines, labels } = renderTimescapeGlyphs([object()]);
+  assert.match(lines, /data-object="i:1" data-label-index="0"/);
+  assert.match(labels, /data-object="i:1" data-label-index="0"/);
+  assert.match(labels, /<text x="48" y="45"/);
 });
 
 test('selection raises line emphasis without adding ordinary endpoint dots', () => {
@@ -69,14 +107,18 @@ test('complete name remains accessible and office context stays visually seconda
   assert.match(labels, /class="ov-object-context" x="83" y="45" style="font-size:11px;opacity:.7">三司/);
 });
 
-test('only supplied glyphs are drawn, and event markers require explicit expansion', () => {
+test('only supplied glyphs are drawn and repeated labels do not duplicate event markers', () => {
   const calls = [];
-  const { lines, labels } = renderTimescapeGlyphs([object(), object({ key: 'i:2', showMarkers: true })], {
+  const { lines, labels } = renderTimescapeGlyphs([object(), object({
+    key: 'i:2', showMarkers: true, labels: [{ x: 20, y: 45 }, { x: 200, y: 45 }],
+  })], {
     markersFor: item => { calls.push(item.key); return '<g class="event-marker"/>'; },
   });
   assert.deepEqual(calls, ['i:2']);
   assert.equal((lines.match(/data-object=/g) || []).length, 2);
-  assert.equal((labels.match(/data-object=/g) || []).length, 2);
+  assert.equal((labels.match(/ov-name/g) || []).length, 3);
+  assert.equal((labels.match(/class="event-marker"/g) || []).length, 1);
+  assert.match(labels, /class="ov-object ov-events" data-object="i:2"><g class="event-marker"/);
   assert.ok(!lines.includes('data-context-object'));
   assert.ok(!labels.includes('i:3'));
 });

@@ -17,3 +17,19 @@ export function resolveTimescapeScrollAnchor(anchor, layout) {
     || layout?.items?.find(item => item.key === anchor.key);
   return Math.max(0, item ? item.y - anchor.screenY : anchor.fallback);
 }
+
+// A lifespan may cross the viewport while its name has already scrolled out.
+// Only show that segment's line/markers while its complete identifying label
+// (including icon) is visible. Names themselves remain scrollable and selectable.
+export function visibleTimescapeLabels(items, viewport) {
+  const result = new Map();
+  for (const item of items || []) {
+    const labels = item.labels || [{ box: item.labelBox }];
+    result.set(item.key, new Set(labels.flatMap((label, index) => {
+      const box = label.box;
+      return box && box.x1 >= viewport.x1 && box.x2 <= viewport.x2
+        && box.y1 >= viewport.y1 && box.y2 <= viewport.y2 ? [index] : [];
+    })));
+  }
+  return result;
+}

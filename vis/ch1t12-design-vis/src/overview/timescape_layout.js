@@ -17,6 +17,7 @@ export const TIMESCAPE_GEOMETRY = Object.freeze({
   top: Math.ceil(MAX_LABEL_HEIGHT + MARKER_LABEL_GAP + LABEL_PADDING),
   bottom: MARKER_RADIUS,
   linePadding: MARKER_RADIUS,
+  lifelinePadding: 1.5, // Covers a selected 2.1px stroke, without reserving a tall row.
   labelPadding: LABEL_PADDING,
   labelLineGap: ROUTE_CLEARANCE + 1,
   markerLabelGap: MARKER_LABEL_GAP,
@@ -162,13 +163,24 @@ function horizontalGeometry(object, from, to, width) {
   }));
   // 被固定但在窗口外/未定年的对象只给标签，不虚构存续线。
   const markerXs = (object.visibleMarkerYears || []).map(yearToX);
-  const firstStart = intervals[0]?.x1 ?? markerXs[0] ?? (() => {
+  const fallbackStart = markerXs[0] ?? (() => {
     const datedStarts = (object.segments || []).filter((segment) => segment.start != null)
       .map((segment) => Number(segment.start)).filter(Number.isFinite);
     return datedStarts.length && Math.min(...datedStarts) >= to ? width : 0;
   })();
-  const labelX = Math.max(0, Math.min(firstStart + 2, width - object.labelWidth));
-  return { intervals, markerXs, labelX, labelWidth: object.labelWidth };
+  const labelXs = [];
+  const placeLabel = (start) => {
+    const labelX = Math.max(0, Math.min(start + 2, width - object.labelWidth));
+    const previousIndex = labelXs.length - 1;
+    // Nearby periods may share one complete identity instead of overlapping
+    // duplicate names. The real periods themselves are never joined.
+    if (previousIndex >= 0 && labelX < labelXs[previousIndex] + object.labelWidth + TIMESCAPE_GEOMETRY.labelPadding * 2) return previousIndex;
+    labelXs.push(labelX);
+    return labelXs.length - 1;
+  };
+  for (const interval of intervals) interval.labelIndex = placeLabel(interval.x1);
+  if (!labelXs.length) placeLabel(fallbackStart);
+  return { intervals, markerXs, labelXs, labelX: labelXs[0], labelWidth: object.labelWidth };
 }
 
 function mergedIntervals(intervals) {
@@ -219,20 +231,28 @@ function packReferenceRows(objects) {
 }
 
 export function timescapeLabelObstacles(item) {
-  const { linePadding, labelPadding } = TIMESCAPE_GEOMETRY;
+  const { linePadding, lifelinePadding, labelPadding } = TIMESCAPE_GEOMETRY;
   return [
+    // Preserve the original line instead of clipping a continuous period into
+    // anonymous fragments wherever another object's name crosses it.
+    ...(item.intervals || []).map(interval => ({
+      x1: interval.x1,
+      x2: interval.x2,
+      y1: item.y - lifelinePadding,
+      y2: item.y + lifelinePadding,
+    })),
     ...(item.showMarkers ? item.markerXs : []).map((x) => ({
       x1: x - linePadding,
       x2: x + linePadding,
       y1: item.y - linePadding,
       y2: item.y + linePadding,
     })),
-    {
-      x1: item.labelBox.x1 - labelPadding,
-      x2: item.labelBox.x2 + labelPadding,
-      y1: item.labelBox.y1 - labelPadding,
-      y2: item.labelBox.y2 + labelPadding,
-    },
+    ...(item.labels || [{box:item.labelBox}]).map(({box}) => ({
+      x1: box.x1 - labelPadding,
+      x2: box.x2 + labelPadding,
+      y1: box.y1 - labelPadding,
+      y2: box.y2 + labelPadding,
+    })),
   ];
 }
 
@@ -281,6 +301,8 @@ class GeometryIndex {
  * 参考行来自传入对象的完整时间域，改变 range 只裁切 x，不重新分配参考行。
  * markerYears 传入所有精确事件年份，包含存续段外的事件；筛选类别不应改变此数组。
  * items 是名称、图标和存续线一起接受的非重叠子集，省略对象仍留在源模型/列表中。
+ * labels 的每项为 {x,y,box}，y 是文字基线；interval.labelIndex 指向相应标识。
+ * 独立存续段各有标识，只有相邻标识相碰时才共用，绝不因此合并存续段。
  * pinnedKeys 应包含已选对象及已选事件的全部端点；focusKey 本身自动固定。
  */
 export function layoutTimescape(objects, {
@@ -369,14 +391,20 @@ export function layoutTimescape(objects, {
     // below this object's text. Moving only the route would leave glyphs on text.
     const labelGap = markersVisible ? markerLabelGap : labelLineGap;
     const labelY = y - labelGap - object.fontSize * TEXT_DESCENT;
+    const labels = horizontal.labelXs.map(x => ({
+      x,
+      y: labelY,
+      box: {x1:x,x2:x+horizontal.labelWidth,y1:labelY-object.fontSize*TEXT_ASCENT,y2:labelY+object.fontSize*TEXT_DESCENT},
+    }));
     return [object.key, {
       ...original,
       ...horizontal,
       row: referenceRow,
       y,
       labelY,
+      labels,
       labelHeight: object.fontSize * (TEXT_ASCENT + TEXT_DESCENT),
-      labelBox: {x1:horizontal.labelX,x2:horizontal.labelX+horizontal.labelWidth,y1:labelY-object.fontSize*TEXT_ASCENT,y2:labelY+object.fontSize*TEXT_DESCENT},
+      labelBox: labels[0].box,
       showMarkers: markersVisible,
       pinned: pins.has(object.key),
       related: related.has(object.key),
@@ -400,8 +428,8 @@ export function layoutTimescape(objects, {
   for (const object of samplingOrder) {
     const item = positioned.get(object.key);
     const rectangles = timescapeLabelObstacles(item);
-    // Only accepted objects reserve screen space, matching the reference's
-    // greedy sampling. Lifelines are quiet supports, not tall label obstacles.
+    // Only accepted whole objects reserve screen space. Thin line geometry
+    // prevents text crossings without giving a lifespan a label-height band.
     if (!geometry.overlaps(rectangles)) {
       items.push(item);
       geometry.insert(rectangles);
