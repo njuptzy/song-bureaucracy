@@ -1753,20 +1753,14 @@ function renderLeftPanelSummary(svg) {
     const labelWidth = 74, countWidth = 34, barWidth = width - labelWidth - countWidth - 8;
     rows.forEach((row, index) => {
       const y = 373 + index * 21;
-      let labelX = x;
-      if (row.badge) {
-        layer.appendChild(svgElement("rect", { x, y: y - 7, width: 14, height: 14, rx: 2.2, fill: row.fill }));
-        text(x + 7, y, row.badge, { fill: "#fff", "font-size": 10, "text-anchor": "middle", "dominant-baseline": "central" });
-        labelX += 18;
-      }
-      text(labelX, y, row.label, { "font-size": 12, "dominant-baseline": "central" });
+      text(x, y, row.label, { "font-size": 12, "dominant-baseline": "central" });
       const barX = x + labelWidth + 4;
       layer.appendChild(svgElement("rect", { x: barX, y: y - 5, width: barWidth, height: 10, fill: "#9180691a" }));
       layer.appendChild(svgElement("rect", { x: barX, y: y - 5, width: (barWidth * row.count / max).toFixed(1), height: 10, fill: row.fill }));
       text(x + width, y, String(row.count), { "font-size": 11, fill: "#756156", "text-anchor": "end", "dominant-baseline": "central" });
     });
   };
-  column({ x: 88, width: 180, title: "类型", rows: summary.kinds.map((kind) => ({ badge: kind.text, label: kind.label, fill: kind.fill, count: kind.count })) });
+  column({ x: 88, width: 180, title: "类型", rows: summary.kinds.map((kind) => ({ label: kind.label, fill: kind.fill, count: kind.count })) });
   column({ x: 290, width: 178, title: "制度领域", scope: snapshot ? `${snapshot.year}年` : "全时段", rows: summary.domains.map((domain) => ({ label: domain.name, fill: domain.fill, count: domain.count })) });
   svg.appendChild(layer);
 }
