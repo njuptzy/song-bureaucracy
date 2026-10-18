@@ -185,6 +185,15 @@ export function createProjectTimeline(container, {
       if (Math.abs(x - H.startX) < 0.01) label.setAttribute("text-anchor", "start");
       if (Math.abs(x - H.startX - state.width) < 0.01) label.setAttribute("text-anchor", "end");
     }
+    // 总览不显示原稿左侧的“重大事件 / 朝代 / 年份”行标题及其方块、短线（素材与主界面共用，这里只在挂载时去掉）。
+    for (const node of next.querySelectorAll("text, rect, line")) {
+      const translate = /translate\(\s*([-\d.]+)/.exec(node.getAttribute("transform") || "");
+      const x = node.tagName === "line"
+        ? Math.max(Number(node.getAttribute("x1")), Number(node.getAttribute("x2")))
+        : node.tagName === "text" ? Number(translate?.[1] ?? node.getAttribute("x"))
+          : Number(node.getAttribute("x")) + Number(node.getAttribute("width") || 0);
+      if (Number.isFinite(x) && x < H.startX - 30 && !node.closest(".overview-history-selection")) node.remove();
+    }
     const hadFocus = svg && (document.activeElement === svg || svg.contains(document.activeElement));
     svg = next;
     container.replaceChildren(svg);

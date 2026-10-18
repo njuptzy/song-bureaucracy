@@ -8,17 +8,26 @@
     <nav aria-label="视图导航"><a href="./">层级与编制</a><a href="./?view=evolution">详细演变</a><button id="reset" type="button">重置概览</button></nav>
   </header>
   <section class="ov-tools" aria-label="概览控制">
-    <button id="toggle-objects" class="ov-mobile-search" type="button" aria-expanded="false" aria-controls="object-panel">查找对象</button>
-    <div class="ov-type-controls" role="group" aria-label="显示对象"><button data-type="all" aria-pressed="true">全部对象</button><button data-type="institution" aria-pressed="false">机构</button><button data-type="staff" aria-pressed="false">官职与吏职</button></div>
-    <label>制度领域 <select id="category"><option value="">全部领域</option></select></label>
+    <button id="toggle-objects" class="ov-mobile-search" type="button" aria-expanded="false" aria-controls="object-panel">筛选</button>
     <label class="ov-density">纵向展开 <input id="detail-level" type="range" min="1" max="12" step="0.5" value="1" /></label>
     <div class="ov-zoom" role="group" aria-label="视图缩放"><button id="zoom-out" type="button">缩小</button><button id="zoom-in" type="button">放大</button><button id="fit" type="button">全景</button></div>
     <button id="clear-selection" type="button" disabled>取消选中</button>
   </section>
   <main class="ov-workspace">
-    <aside id="object-panel" class="ov-objects" aria-label="查找机构与编制">
-      <label for="search">查找机构与编制</label><input id="search" type="search" placeholder="例如：三司、孔目官" autocomplete="off" />
-      <p id="object-count" class="ov-muted">正在读取数据</p><div id="object-list" class="ov-object-list"></div><button id="more-objects" type="button" hidden>显示更多对象</button>
+    <aside id="object-panel" class="ov-objects ov-rail" aria-label="书签与数据筛选">
+      <div class="ov-rail-title"><strong>制度沿革总览</strong><span id="object-total">正在读取数据</span></div>
+      <section class="ov-panel" aria-labelledby="bookmarks-head">
+        <h2 id="bookmarks-head" class="ov-panel-head">书签<button id="add-bookmark" type="button" title="保存当前视图">＋</button></h2>
+        <div id="bookmark-list" class="ov-bookmarks"><p class="ov-muted">保存当前的时间范围与纵向展开，点击即可返回。</p></div>
+      </section>
+      <section class="ov-panel ov-filters" aria-labelledby="filters-head">
+        <h2 id="filters-head" class="ov-panel-head">数据筛选<button id="clear-filters" type="button" title="清除全部筛选" hidden>清除</button></h2>
+        <input id="keyword" type="search" placeholder="关键词（名称或记载）" autocomplete="off" />
+        <div class="ov-facet"><h3>显示优先级 <small id="priority-note">拖动选择区间</small></h3><svg id="priority-hist" class="ov-priority" role="img" aria-label="显示优先级分布"></svg></div>
+        <div class="ov-facet"><h3>类型</h3><div id="type-facet" class="ov-bars"></div></div>
+        <div class="ov-facet"><h3>制度领域</h3><div id="category-facet" class="ov-bars"></div></div>
+        <div class="ov-facet"><h3>所属机构 <small>机构本身及其编制</small></h3><div id="org-facet" class="ov-org-list"></div></div>
+      </section>
       <div class="ov-key"><span><i class="key-life"></i>存续</span><span><i class="key-uncertain"></i>端点未定</span><span>断开处表示存续中断</span><span>字号表示展示优先级</span><span id="object-kind-key"></span></div>
     </aside>
     <section class="ov-scene" aria-label="职官存续与变化">
@@ -29,7 +38,18 @@
         <div class="ov-histogram-viewport"><svg id="histogram" role="group" aria-label="按时期分类统计的变化事件"></svg></div><p id="histogram-note" class="ov-muted">统计这一时期内全部筛选对象的变化，不受标签展开数量影响。</p>
       </section>
     </section>
-    <aside id="details" class="ov-details" aria-label="选中对象及史料" hidden><header><h2 id="detail-title">详情</h2><button id="close-details" type="button" aria-label="收起详情">收起</button></header><div id="detail-content"></div></aside>
+    <aside id="details" class="ov-details ov-side" aria-label="查找、选中对象及上下文">
+      <div class="ov-side-search"><input id="search" type="search" placeholder="查找机构与编制，如：三司、孔目官" autocomplete="off" aria-controls="search-results" /><div id="search-results" class="ov-search-results" hidden></div></div>
+      <section class="ov-panel ov-selected" aria-labelledby="detail-title">
+        <h2 class="ov-panel-head"><span id="detail-title">选中对象信息</span><button id="close-details" type="button" aria-label="收起详情">收起</button></h2>
+        <div id="detail-content"><p class="ov-muted">点击主图中的机构或编制，或在上方查找，这里显示其存续、变化记载与原文。</p></div>
+      </section>
+      <section class="ov-panel ov-context" aria-labelledby="context-head">
+        <h2 id="context-head" class="ov-panel-head">上下文信息<small id="context-mode"></small></h2>
+        <div id="context-weights" class="ov-context-weights"></div>
+        <div id="context-list" class="ov-context-list"></div>
+      </section>
+    </aside>
   </main>
   <footer class="ov-footer"><div id="project-timeline"></div></footer>
   <div id="tooltip" class="ov-tooltip" role="tooltip" hidden></div>

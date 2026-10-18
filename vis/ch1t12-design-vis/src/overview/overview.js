@@ -7,6 +7,7 @@ import { clusterTimescapeMarkers } from './timescape_marks.js';
 import { renderTimescapeGlyphs } from './timescape_glyphs.js';
 import { captureTimescapeScrollAnchor, resolveTimescapeScrollAnchor, visibleTimescapeLabels } from './timescape_viewport.js';
 import { buildTimelineYearTicks } from '../utils/timeline_data.js';
+import { KIND_ORDER, contextRows, emptyFilters, facetCounts, filtersActive, histogramBins, kindOf, passesFilters } from './timescape_panels.js';
 
 const $ = (id) => document.getElementById(id);
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
@@ -30,7 +31,10 @@ const CATEGORIES = [
 ];
 const categoryMap = new Map(CATEGORIES.map(c => [c.key, c]));
 const categoryColors = { '中央机构':'#735632', '内廷机构':'#956e58', '路级机构':'#617864', '州县机构':'#697d87', '军队机构':'#89636b' };
-const state = { range:[960,1280], type:'all', category:'', query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], listLimit:100 };
+const BOOKMARK_KEY = 'song-overview-bookmarks';
+const loadBookmarks = () => { try { const value = JSON.parse(localStorage.getItem(BOOKMARK_KEY) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
+const saveBookmarks = () => { try { localStorage.setItem(BOOKMARK_KEY, JSON.stringify(state.bookmarks)); } catch { /* 无痕模式等无法保存时只在本页保留 */ } };
+const state = { range:[960,1280], query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], filters:emptyFilters(), contextWeights:{overview:{},focus:{}}, bookmarks:loadBookmarks(), priorityMax:1 };
 let model, core, axis, worker, layout, frame = 0, detailVersion = 0, width = 0, pad = 20, pendingScrollKey = null, pendingVerticalScroll = null;
 let objectMap = new Map(), eventMap = new Map(), eventsByKey = new Map(), markersByKey = new Map();
 let viewportGlyphs = [];
@@ -47,7 +51,9 @@ const rawTitle = (o) => o?.title || '对象';
 const labelForTime = (e) => e.time || (isFiniteYear(e.year) ? `${Math.floor(e.year)}年` : '年代未明');
 const x = (year) => (year - state.range[0]) / (state.range[1] - state.range[0]) * width;
 const ticks = () => buildTimelineYearTicks(Math.ceil(state.range[0]), Math.floor(state.range[1] - .001), state.range[1] - state.range[0] > 180 ? 50 : state.range[1] - state.range[0] > 70 ? 20 : state.range[1] - state.range[0] > 25 ? 10 : 1);
-const filtered = (o) => (!state.category || o.category === state.category) && (state.type === 'all' || (state.type === 'institution' ? o.type === 'institution' : o.type !== 'institution'));
+const searchTextByKey = new Map();
+const searchText = (o) => searchTextByKey.get(o.key) || String(o.title || '').toLowerCase();
+const filtered = (o) => passesFilters(o, state.filters, { searchText });
 const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); };
 
 function setRange(range) {
@@ -98,14 +104,77 @@ function selectedContext() {
   }
   return { pin, related, relations };
 }
-function renderList() {
-  if (!model) return;
-  const query = state.query.trim().toLowerCase();
-  const results = model.objects.filter(o => filtered(o) && (!query || `${displayTitle(o)} ${o.group || ''}`.toLowerCase().includes(query)))
-    .sort((a,b) => Number(b.key===state.focus)-Number(a.key===state.focus) || (b.priority || 0)-(a.priority || 0) || a.key.localeCompare(b.key));
-  $('object-count').textContent = `${results.length} 个对象 · 机构与编制分别列示`;
-  $('object-list').innerHTML = results.slice(0,state.listLimit).map(o => `<button type="button" data-object="${escape(o.key)}" aria-pressed="${o.key===state.focus}">${badgeHtml(o)}<span>${escape(rawTitle(o))}<small>${escape(o.orgId ? objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核' : o.group || o.category || '分类未定')}${o.segments?.length ? '' : ' · 年代未明'}</small></span></button>`).join('') || '<p class="ov-muted">没有匹配对象，试试其他名称。</p>';
-  $('more-objects').hidden = results.length <= state.listLimit;
+function renderSearchResults() {
+  const box=$('search-results');
+  const query=state.query.trim().toLowerCase();
+  if(!model || !query){box.hidden=true;box.innerHTML='';return;}
+  const results=model.objects.filter(o=>`${displayTitle(o)} ${o.group || ''}`.toLowerCase().includes(query))
+    .sort((a,b)=>(b.priority || 0)-(a.priority || 0) || a.key.localeCompare(b.key)).slice(0,12);
+  box.innerHTML=results.map(o=>`<button type="button" data-object="${escape(o.key)}">${badgeHtml(o)}<span>${escape(rawTitle(o))}<small>${escape(o.orgId ? objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核' : o.group || o.category || '分类未定')}${o.segments?.length ? '' : ' · 年代未明'}</small></span></button>`).join('') || '<p class="ov-muted">没有匹配对象，试试其他名称。</p>';
+  box.hidden=false;
+}
+// 左栏：交叉筛选。每项计数只受其他筛选影响，多项筛选取交集。
+function facetBars(entries, selected, attribute, labelOf, colorOf) {
+  const max=Math.max(1,...entries.map(([,count])=>count));
+  return entries.map(([key,count])=>`<button type="button" data-${attribute}="${escape(key)}" aria-pressed="${selected.has(key)}" aria-label="${escape(labelOf(key).replace(/<span class="ov-kind"[^>]*>[^<]*<\/span>/,'').replace(/<[^>]+>/g,''))} ${count}"><span class="ov-bar-label">${labelOf(key)}</span><span class="ov-bar"><i style="width:${(count/max*100).toFixed(1)}%;background:${colorOf(key)}"></i></span><span class="ov-bar-count">${count}</span></button>`).join('') || '<p class="ov-muted">无</p>';
+}
+function renderPanels() {
+  if(!model)return;
+  const f=state.filters,counts=facetCounts(model.objects,f,{searchText});
+  $('object-total').textContent=filtersActive(f)?`筛选后 ${counts.total} / 共 ${model.objects.length} 个对象`:`共 ${model.objects.length} 个对象`;
+  $('clear-filters').hidden=!filtersActive(f);
+  const withSelected=(entries,selected)=>{const keys=new Set(entries.map(([k])=>k));return [...entries,...[...selected].filter(k=>!keys.has(k)).map(k=>[k,0])];};
+  $('type-facet').innerHTML=facetBars(withSelected(KIND_ORDER.map(k=>[k,counts.kinds.get(k)||0]).filter(([,n])=>n),f.kinds),f.kinds,'kind',
+    k=>`<span class="ov-kind" style="background:${KIND_BADGES[k].fill}" aria-hidden="true">${KIND_BADGES[k].text}</span>${KIND_BADGES[k].label}`,k=>KIND_BADGES[k].fill);
+  $('category-facet').innerHTML=facetBars(withSelected([...counts.categories].sort((a,b)=>b[1]-a[1]),f.categories),f.categories,'category',
+    c=>escape(c),c=>categoryColors[c] || '#918069');
+  const orgs=withSelected([...counts.orgs].sort((a,b)=>b[1]-a[1]).slice(0,40),f.orgs);
+  $('org-facet').innerHTML=orgs.map(([id,count])=>`<button type="button" data-org="${escape(id)}" aria-pressed="${f.orgs.has(id)}"><span>${escape(objectMap.get(`i:${id}`)?.title || `机构 ${id}`)}</span><span class="ov-bar-count">${count}</span></button>`).join('') || '<p class="ov-muted">无</p>';
+  renderPriority(counts.priorities);
+}
+let priorityDrag=null;
+function renderPriority(values) {
+  const svg=$('priority-hist'),w=Math.max(120,svg.clientWidth || 200),h=46,bins=histogramBins(values,{bins:24,min:0,max:state.priorityMax});
+  const max=Math.max(1,...bins.counts),bw=w/bins.counts.length,toX=v=>v/state.priorityMax*w;
+  const range=priorityDrag?.range || state.filters.priority;
+  svg.setAttribute('viewBox',`0 0 ${w} ${h+12}`);
+  svg.innerHTML=bins.counts.map((n,i)=>{const bh=n?Math.max(1.5,Math.sqrt(n/max)*h):0;const mid=bins.lo+(i+.5)*bins.width;const inside=!range || (mid>=range[0]&&mid<=range[1]);return `<rect x="${i*bw+.5}" y="${h-bh}" width="${Math.max(.5,bw-1)}" height="${bh}" fill="#8b6b4a" opacity="${inside?.85:.25}"/>`;}).join('')
+    +(range?`<rect class="ov-brush" x="${toX(range[0])}" y="0" width="${Math.max(1,toX(range[1])-toX(range[0]))}" height="${h}"/>`:'')
+    +`<text x="0" y="${h+10}">低</text><text x="${w}" y="${h+10}" text-anchor="end">高</text><text x="${w}" y="9" text-anchor="end">${max}</text>`;
+  $('priority-note').textContent=state.filters.priority?`${state.filters.priority[0].toFixed(2)}—${state.filters.priority[1].toFixed(2)}，双击清除`:'拖动选择区间';
+}
+// 书签：保存当前时间范围、纵向展开、滚动位置与选中对象，只存在本浏览器。
+function renderBookmarks() {
+  $('bookmark-list').innerHTML=state.bookmarks.length?state.bookmarks.map((b,i)=>`<div class="ov-bookmark"><button type="button" data-bookmark="${i}">${escape(b.label)}</button><button type="button" class="ov-bookmark-remove" data-bookmark-remove="${i}" aria-label="删除书签">×</button></div>`).join('')
+    :'<p class="ov-muted">保存当前的时间范围与纵向展开，点击即可返回。</p>';
+}
+function addBookmark() {
+  const [a,b]=state.range,focus=state.focus?objectMap.get(state.focus):null;
+  state.bookmarks.push({range:[a,b],detail:state.detail,scrollTop:$('plot-scroll').scrollTop,focus:state.focus,
+    label:`${Math.floor(a)}—${Math.ceil(b)-1}年${state.detail>1?` · 展开×${state.detail}`:''}${focus?` · ${rawTitle(focus)}`:''}`});
+  saveBookmarks();renderBookmarks();
+}
+function restoreBookmark(index) {
+  const b=state.bookmarks[index];if(!b)return;
+  state.detail=Number(b.detail) || 1;$('detail-level').value=state.detail;pendingVerticalScroll=Number(b.scrollTop) || 0;
+  if(b.focus && objectMap.has(b.focus))selectObject(b.focus);else clearSelection();
+  pendingScrollKey=null;setRange(b.range);
+}
+// 右栏：上下文信息。未选中时按当前时段与筛选列出对象；选中后列出隶属、演变、同事件相关的对象。
+function renderContext() {
+  if(!model)return;
+  const focus=state.focus?objectMap.get(state.focus):null,mode=focus?'focus':'overview';
+  const result=contextRows({objects:focus?model.objects:model.objects.filter(filtered),focus,range:state.range,eventsByKey,relations:model.relations || [],weights:state.contextWeights[mode]});
+  $('context-mode').textContent=focus?`与“${rawTitle(focus)}”相关`:'当前时段 · 当前筛选';
+  const weights=$('context-weights');
+  if(weights.dataset.mode!==mode){
+    weights.dataset.mode=mode;
+    weights.innerHTML=`<span class="ov-muted">权重</span>`+result.components.map(c=>`<label title="${c.label}的权重"><span>${c.label}</span><input type="range" min="0" max="2" step="0.25" value="${state.contextWeights[mode][c.key] ?? 1}" data-weight="${c.key}" /></label>`).join('');
+  }
+  const columns=`minmax(0,1fr) repeat(${result.components.length},30px)`;
+  const head=`<div class="ov-context-row ov-context-head" style="grid-template-columns:${columns}"><span></span>${result.components.map(c=>`<span>${c.label}</span>`).join('')}</div>`;
+  const rows=result.rows.map(({object,parts})=>`<button type="button" class="ov-context-row" data-object="${escape(object.key)}" style="grid-template-columns:${columns}" title="${escape(displayTitle(object))}"><span class="ov-context-name">${badgeHtml(object)}<span>${escape(rawTitle(object))}</span></span>${result.components.map(c=>`<span class="ov-context-bar"><i style="width:${Math.round((parts[c.key] || 0)*100)}%"></i></span>`).join('')}</button>`).join('');
+  $('context-list').innerHTML=rows?head+rows:`<p class="ov-muted">${focus?'没有找到与之有隶属、演变或同一事件记载的对象。':'当前时段与筛选下没有可定年的对象。'}</p>`;
 }
 function eventGlyph(e) {
   return icon(({ establish:'start',restore:'start',abolish:'end',merge:'merge',incorporate:'merge',split:'split',duty_transfer:'transfer',affiliation_change:'legend-affiliation',rename:'change',reorganize:'change' })[e.kind] || 'record');
@@ -113,7 +182,7 @@ function eventGlyph(e) {
 function render() {
   if (!model) return;
   const active=document.activeElement;
-  const activeScope=['plot','object-list','histogram','event-legend'].find(id=>$(id).contains(active));
+  const activeScope=['plot','context-list','search-results','type-facet','category-facet','org-facet','bookmark-list','histogram','event-legend'].find(id=>$(id)?.contains(active));
   const focusAttribute=['data-events','data-object','data-bin','data-category-filter'].find(attr=>active?.hasAttribute?.(attr));
   const focusValue=focusAttribute?active.getAttribute(focusAttribute):null;
   const focusCategory=active?.getAttribute?.('data-category');
@@ -174,7 +243,7 @@ function render() {
   $('range-label').textContent=`${Math.floor(state.range[0])}—${Math.ceil(state.range[1])-1} 年`;
   $('range-label').title='覆盖完整时期，按重要性显示可读对象；拖动底轴可放大时段';
   $('clear-selection').disabled=!hasSelection && !state.eventCategory;
-  renderHistogram(candidates.filter(filtered)); renderList();
+  renderHistogram(candidates.filter(filtered)); renderPanels(); renderContext();
   // Read actual geometry rather than assuming a scrollbar width on macOS.
   const plotBox=$('plot-scroll').getBoundingClientRect(),footer=$('project-timeline').parentElement;
   footer.style.paddingLeft=`${plotBox.left+pad}px`;footer.style.paddingRight=`${Math.max(0,innerWidth-plotBox.left-pad-width)}px`;
@@ -215,8 +284,8 @@ function filteredEvents(objects) {
     // the distribution. Never invent a nearest/future institution to draw it.
     return (e.entityIds || []).some(id=>{
       const entity=entities.get(id);if(!entity)return false;
-      return (!state.category || entity.category===state.category) &&
-        (state.type==='all' || (state.type==='institution'?entity.type==='机构':entity.type==='官职'));
+      // 归属待定的记载没有对象可供筛选，只在未加筛选时计入。
+      return !filtersActive(state.filters);
     });
   });
 }
@@ -243,10 +312,11 @@ function renderHistogram(objects) {
   $('event-legend').innerHTML=CATEGORIES.map(c=>`<button data-category-filter="${c.key}" aria-pressed="${state.eventCategory===c.key}" type="button"><i style="background:${c.color}"></i>${c.label}</button>`).join('');
 }
 function openDetails(title) {
-  $('detail-title').textContent=title;$('details').hidden=false;document.body.classList.add('has-details');schedule();
+  $('detail-title').textContent=title;document.body.classList.add('has-details');schedule();
 }
+const DEFAULT_DETAIL='<p class="ov-muted">点击主图中的机构或编制，或在上方查找，这里显示其存续、变化记载与原文。</p>';
 function eventList(events) {
-  return `<ul class="ov-event-list">${events.map(e=>`<li><button data-event="${escape(e.id)}" class="${e.id===state.event?'is-selected':''}"><small>${escape(labelForTime(e))} · ${escape(categoryMap.get(e.category)?.label || '变化')}</small>${escape(e.title || e.text || e.kind)}</button></li>`).join('')}</ul>`;
+  return `<ul class="ov-event-list ov-timeline">${events.map(e=>{const c=categoryMap.get(e.category);return `<li><button data-event="${escape(e.id)}" class="${e.id===state.event?'is-selected':''}"><small>${escape(labelForTime(e))}</small><span class="ov-tag" style="background:${c?.color || '#918069'}">${escape(c?.label || '变化')}</span>${escape(e.title || e.text || e.kind)}</button></li>`;}).join('')}</ul>`;
 }
 function showEventList(events,title) {
   detailVersion++;openDetails(title);
@@ -255,14 +325,15 @@ function showEventList(events,title) {
 function selectObject(key) {
   const object=objectMap.get(key);if(!object) return;
   document.body.classList.remove('objects-open');$('toggle-objects').setAttribute('aria-expanded','false');
+  if(state.query){state.query='';$('search').value='';renderSearchResults();}
   state.focus=key;state.event=null;state.selectedEvents=[];state.eventCategory=null;
-  openDetails(rawTitle(object));const token=++detailVersion;
+  openDetails('选中对象信息');const token=++detailVersion;const badge=badgeFor(object);
   const events=(eventsByKey.get(key) || []).slice().sort((a,b)=>(a.year??Infinity)-(b.year??Infinity));
   const periods=(object.segments || []).map(s=>{
     const uncertain=[s.uncertainStart?'起点不确定':'',s.uncertainEnd?'止点不确定':''].filter(Boolean).join('，');
     return `${Math.floor(s.start)}—${Math.ceil(s.end)-1}年${uncertain?`（${uncertain}）`:''}`;
   }).join('、');
-  $('detail-content').innerHTML=`<p class="ov-muted">${escape(object.orgId?`${objectMap.get(`i:${object.orgId}`)?.title || '机构'}的编制`:object.group || object.category || '机构')}</p><p>${periods?`存续区间：${escape(periods)}`:'暂无可定位到年份的存续区间。'}</p><div class="ov-detail-actions"><button data-fit-object="${escape(key)}">查看完整存续</button><a href="./?view=evolution&entity=${object.entityId}">打开详细演变</a></div>${object.roleEvidence?`<details class="ov-source"><summary>显示优先级依据</summary><p>${escape(object.roleEvidence)}</p><p class="ov-muted">由现有记载生成的展示排序，尚未进行历史重要性标注。</p></details>`:''}<h3>变化记载 · ${events.length}</h3>${events.length?eventList(events):'<p class="ov-muted">未记录可分类的独立变化。</p>'}<div id="source-content"><p class="ov-muted">正在读取词条原文…</p></div>`;
+  $('detail-content').innerHTML=`<p class="ov-chip" style="background:${badge.fill}"><span>${badge.text}</span>${escape(rawTitle(object))}</p><p class="ov-muted">${escape(object.orgId?`${objectMap.get(`i:${object.orgId}`)?.title || '机构'}的编制`:object.group || object.category || '机构')}</p><p>${periods?`存续区间：${escape(periods)}`:'暂无可定位到年份的存续区间。'}</p><div class="ov-detail-actions"><button data-fit-object="${escape(key)}">查看完整存续</button><a href="./?view=evolution&entity=${object.entityId}">打开详细演变</a></div>${object.roleEvidence?`<details class="ov-source"><summary>显示优先级依据</summary><p>${escape(object.roleEvidence)}</p><p class="ov-muted">由现有记载生成的展示排序，尚未进行历史重要性标注。</p></details>`:''}<h3>变化记载 · ${events.length}</h3>${events.length?eventList(events):'<p class="ov-muted">未记录可分类的独立变化。</p>'}<div id="source-content"><p class="ov-muted">正在读取词条原文…</p></div>`;
   loadEvidence('entity',object.entityId).then(data=>{if(token===detailVersion && $('source-content')) $('source-content').innerHTML=dictionaryHtml(data);}).catch(error=>{if(token===detailVersion && $('source-content')) $('source-content').textContent=`原文读取失败：${error.message}`;});
   pendingScrollKey=key;schedule();
 }
@@ -270,9 +341,9 @@ function selectEvent(id) {
   const event=eventMap.get(id);if(!event) return;
   state.event=id;state.selectedEvents=[];state.eventCategory=null;
   if(!event.objectKeys?.includes(state.focus)) state.focus=event.objectKeys?.[0] || null;
-  openDetails(event.title || '变化事件');const token=++detailVersion;
+  openDetails('选中变化');const token=++detailVersion;
   const participants=[...new Set(event.objectKeys || [])].map(k=>objectMap.get(k)).filter(Boolean);
-  $('detail-content').innerHTML=`<p class="ov-muted">${escape(labelForTime(event))} · ${escape(categoryMap.get(event.category)?.label || '变化')}${event.timeType!=='exact'?' · 时间有不确定性':''}</p><p>${escape(event.text || event.title)}</p><h3>参与对象 · ${participants.length}</h3><div class="ov-detail-actions">${participants.map(o=>`<button data-object="${escape(o.key)}">${escape(displayTitle(o))}</button>`).join('')}</div><div class="ov-detail-actions">${participants[0]?`<a href="./?view=evolution&entity=${participants[0].entityId}">详细演变与核验</a>`:''}</div><div id="source-content"><p class="ov-muted">正在读取本事件的原文证据…</p></div>`;
+  $('detail-content').innerHTML=`<p class="ov-chip" style="background:${categoryMap.get(event.category)?.color || '#918069'}">${escape(event.title || '变化事件')}</p><p class="ov-muted">${escape(labelForTime(event))} · ${escape(categoryMap.get(event.category)?.label || '变化')}${event.timeType!=='exact'?' · 时间有不确定性':''}</p><p>${escape(event.text || event.title)}</p><h3>参与对象 · ${participants.length}</h3><div class="ov-detail-actions">${participants.map(o=>`<button data-object="${escape(o.key)}">${escape(displayTitle(o))}</button>`).join('')}</div><div class="ov-detail-actions">${participants[0]?`<a href="./?view=evolution&entity=${participants[0].entityId}">详细演变与核验</a>`:''}</div><div id="source-content"><p class="ov-muted">正在读取本事件的原文证据…</p></div>`;
   if(!participants.length)$('source-content').insertAdjacentHTML('beforebegin','<p class="ov-muted">此事件已计入变化分布；所属机构或编制位置尚不明确，因此没有生成存续线。</p>');
   if(model.relations.some(r=>r.eventId===id && r.branches?.some(b=>b.ambiguousPairMapping || b.sourceKeys?.length>1 || b.targetKeys?.length>1)))$('source-content').insertAdjacentHTML('beforebegin','<p class="ov-muted">这条关系未区分具体编制归属，候选对象已高亮，未绘制未经证实的跨机构连接。</p>');
   // Relations carry their own source entries; endpoint entities supply T/R
@@ -290,7 +361,7 @@ async function loadEvidence(type,id) {
   const response=await fetch(`/api/details/${type}/${encodeURIComponent(id)}`);if(!response.ok)throw new Error(`HTTP ${response.status}`);
   const data=await response.json();evidenceCache.set(key,data);return data;
 }
-function clearSelection() { state.focus=null;state.event=null;state.selectedEvents=[];state.eventCategory=null;detailVersion++;$('details').hidden=true;document.body.classList.remove('has-details');hideTooltip();schedule(); }
+function clearSelection() { state.focus=null;state.event=null;state.selectedEvents=[];state.eventCategory=null;detailVersion++;$('detail-title').textContent='选中对象信息';$('detail-content').innerHTML=DEFAULT_DETAIL;document.body.classList.remove('has-details');hideTooltip();schedule(); }
 function activate(target) {
   if(target.dataset.events){const events=[...new Set(target.dataset.events.split('|'))].map(id=>eventMap.get(id)).filter(Boolean);if(events.length===1)selectEvent(events[0].id);else{state.selectedEvents=events.map(e=>e.id);state.event=null;showEventList(events,'邻近变化');schedule();}return;}
   if(target.dataset.event){selectEvent(target.dataset.event);return;}
@@ -307,7 +378,7 @@ function selectBin(index,category) {
 document.addEventListener('click',event=>{const target=event.target.closest('[data-events],[data-event],[data-object],[data-fit-object],[data-bin]');if(target)activate(target);});
 document.addEventListener('keydown',event=>{
   if(['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName))return;
-  if(event.key==='Escape'){hideTooltip();$('details').hidden=true;document.body.classList.remove('has-details','objects-open');$('toggle-objects').setAttribute('aria-expanded','false');schedule();return;}
+  if(event.key==='Escape'){hideTooltip();document.body.classList.remove('objects-open');$('toggle-objects').setAttribute('aria-expanded','false');clearSelection();return;}
   if(event.key==='Enter'||event.key===' '){const target=event.target.closest('g[role=button],rect[role=button]');if(target){event.preventDefault();activate(target);}}
 });
 $('plot').addEventListener('pointermove',event=>{
@@ -328,15 +399,32 @@ $('plot-scroll').addEventListener('wheel',event=>{
 $('plot-scroll').addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const d=(state.range[1]-state.range[0])*.1*(event.key==='ArrowRight'?1:-1);setRange(state.range.map(y=>y+d));}});
 $('plot-scroll').addEventListener('scroll',()=>{hideTooltip();syncHorizontalScroll();syncGlyphVisibility();},{passive:true});
 $('zoom-in').onclick=()=>zoom(.6);$('zoom-out').onclick=()=>zoom(1/.6);$('fit').onclick=()=>{if(core){state.detail=1;$('detail-level').value=1;pendingVerticalScroll=0;setRange([core.meta.yearMin,core.meta.yearMax+1]);}};
-$('reset').onclick=()=>{if(!core)return;clearSelection();state.type='all';state.category='';state.query='';state.detail=1;$('search').value='';$('category').value='';$('detail-level').value=1;document.querySelectorAll('[data-type]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.type==='all'));$('details').hidden=true;document.body.classList.remove('has-details');setRange([core.meta.yearMin,core.meta.yearMax+1]);};
+$('reset').onclick=()=>{if(!core)return;clearSelection();state.filters=emptyFilters();state.query='';state.detail=1;$('search').value='';$('keyword').value='';$('detail-level').value=1;renderSearchResults();setRange([core.meta.yearMin,core.meta.yearMax+1]);};
 $('clear-selection').onclick=clearSelection;
 $('toggle-objects').onclick=()=>{const open=document.body.classList.toggle('objects-open');$('toggle-objects').setAttribute('aria-expanded',String(open));if(open)$('search').focus();};
-$('close-details').onclick=()=>{$('details').hidden=true;document.body.classList.remove('has-details');schedule();};
-$('category').onchange=event=>{state.category=event.target.value;state.selectedEvents=[];schedule();};
+$('close-details').onclick=clearSelection;
 $('detail-level').oninput=event=>{state.detail=Number(event.target.value);schedule();};
-$('search').oninput=event=>{state.query=event.target.value;state.listLimit=100;renderList();};
-$('more-objects').onclick=()=>{state.listLimit+=100;renderList();};
-document.querySelectorAll('[data-type]').forEach(button=>button.onclick=()=>{state.type=button.dataset.type;state.selectedEvents=[];document.querySelectorAll('[data-type]').forEach(b=>b.setAttribute('aria-pressed',b===button));schedule();});
+$('search').oninput=event=>{state.query=event.target.value;renderSearchResults();};
+$('keyword').oninput=event=>{state.filters.keyword=event.target.value;state.selectedEvents=[];schedule();};
+const toggleIn=(set,value)=>{if(set.has(value))set.delete(value);else set.add(value);};
+$('object-panel').addEventListener('click',event=>{
+  const f=state.filters,target=event.target.closest('[data-kind],[data-category],[data-org],[data-bookmark],[data-bookmark-remove]');if(!target)return;
+  if(target.dataset.bookmarkRemove!=null){state.bookmarks.splice(Number(target.dataset.bookmarkRemove),1);saveBookmarks();renderBookmarks();return;}
+  if(target.dataset.bookmark!=null){restoreBookmark(Number(target.dataset.bookmark));return;}
+  if(target.dataset.kind)toggleIn(f.kinds,target.dataset.kind);
+  else if(target.dataset.category)toggleIn(f.categories,target.dataset.category);
+  else if(target.dataset.org)toggleIn(f.orgs,Number(target.dataset.org));
+  state.selectedEvents=[];schedule();
+});
+$('add-bookmark').onclick=addBookmark;
+$('clear-filters').onclick=()=>{state.filters=emptyFilters();$('keyword').value='';schedule();};
+$('context-weights').addEventListener('input',event=>{const key=event.target.dataset.weight;if(!key)return;const mode=state.focus?'focus':'overview';state.contextWeights[mode][key]=Number(event.target.value);renderContext();});
+// 显示优先级直方图：拖动刷选区间，双击清除。
+const priorityValue=event=>{const box=$('priority-hist').getBoundingClientRect();return Math.max(0,Math.min(1,(event.clientX-box.left)/box.width))*state.priorityMax;};
+$('priority-hist').addEventListener('pointerdown',event=>{priorityDrag={start:priorityValue(event),x:event.clientX,range:null};$('priority-hist').setPointerCapture(event.pointerId);});
+$('priority-hist').addEventListener('pointermove',event=>{if(!priorityDrag)return;const v=priorityValue(event);priorityDrag.range=[Math.min(priorityDrag.start,v),Math.max(priorityDrag.start,v)];renderPriority(facetCounts(model.objects,state.filters,{searchText}).priorities);});
+$('priority-hist').addEventListener('pointerup',event=>{if(!priorityDrag)return;const drag=priorityDrag;priorityDrag=null;if(Math.abs(event.clientX-drag.x)>3 && drag.range)state.filters.priority=drag.range;schedule();});
+$('priority-hist').addEventListener('dblclick',()=>{state.filters.priority=null;schedule();});
 $('event-legend').onclick=event=>{const key=event.target.closest('[data-category-filter]')?.dataset.categoryFilter;if(key){state.eventCategory=state.eventCategory===key?null:key;schedule();}};
 $('uncertain-events').onclick=()=>showEventList(state.distribution?.uncertainEvents || [],'时间待定的变化');
 const resizeObserver=new ResizeObserver(schedule);resizeObserver.observe($('plot-scroll'));
@@ -369,9 +457,11 @@ async function start() {
     markersByKey.set(key,markers);
   }
   $('object-kind-key').innerHTML=Object.values(KIND_BADGES).map(b=>`<span class="ov-kind" style="background:${b.fill}" aria-hidden="true">${b.text}</span>${b.label}`).join(' ');
-  $('category').innerHTML='<option value="">全部领域</option>'+[...new Set(model.objects.map(o=>o.category).filter(Boolean))].map(c=>`<option>${escape(c)}</option>`).join('');
+  for(const o of model.objects)searchTextByKey.set(o.key,[displayTitle(o),o.group || '',o.category || '',...(eventsByKey.get(o.key) || []).map(e=>`${e.title || ''} ${e.text || ''}`)].join(' ').toLowerCase());
+  state.priorityMax=Math.max(1e-6,...model.objects.map(o=>Number(o.priority) || 0));
+  renderBookmarks();
   await document.fonts.ready;schedule();
   const entity=new URLSearchParams(location.search).get('entity');if(entity && objectMap.has(`i:${entity}`))selectObject(`i:${entity}`);
 }
-start().catch(error=>{$('scene-status').textContent=error.message;$('object-count').textContent='加载失败，可刷新重试';$('empty').hidden=false;$('empty').textContent=`${error.message}。请刷新页面重试。`;worker?.terminate();worker=null;});
+start().catch(error=>{$('scene-status').textContent=error.message;$('object-total').textContent='加载失败，可刷新重试';$('empty').hidden=false;$('empty').textContent=`${error.message}。请刷新页面重试。`;worker?.terminate();worker=null;});
 window.addEventListener('pagehide',()=>{worker?.terminate();axis?.destroy();resizeObserver.disconnect();if(frame)cancelAnimationFrame(frame);},{once:true});
