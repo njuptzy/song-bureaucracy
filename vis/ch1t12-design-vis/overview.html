@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>宋代机构演变总览</title>
+  </head>
+  <body>
+    <header class="ov-head">
+      <div class="ov-title">
+        <h1>宋代机构演变总览</h1>
+        <span class="ov-range">建隆元年—祥兴二年（960—1279）</span>
+      </div>
+      <p class="ov-intro">
+        行按数据中的上下级关系展开（每个机构挂在其存续年份中最常隶属的上级之下），列为年份。
+        折叠的行汇总整棵下级子树；色深表示变动记载多少，底色表示存续。官职的记载归入其当年所属机构，记为“编制”。
+        右侧一列为年代未明的记载。点击格子查看当年记载，点击机构名展开或收起。
+      </p>
+      <div class="ov-toolbar">
+        <div class="ov-legend" id="legend"></div>
+        <div class="ov-controls">
+          <label>时间轴
+            <select id="time-mode">
+              <option value="density">按变动密度压缩</option>
+              <option value="uniform">等距</option>
+            </select>
+          </label>
+          <label>横向缩放 <input type="range" id="zoom" min="1" max="4" step="0.25" value="1" /></label>
+          <label>排序
+            <select id="sort-mode">
+              <option value="dictionary">辞典顺序</option>
+              <option value="activity">变动多少</option>
+            </select>
+          </label>
+          <span class="ov-buttons">
+            <button type="button" id="expand-auto">按变动展开</button>
+            <button type="button" id="collapse-all">全部收起</button>
+          </span>
+          <label><input type="checkbox" id="show-quiet" /> 显示无变动记载的机构</label>
+          <input type="search" id="search" placeholder="查找机构" list="institution-names" />
+          <datalist id="institution-names"></datalist>
+        </div>
+      </div>
+    </header>
+    <main class="ov-stage" id="stage">
+      <canvas id="canvas"></canvas>
+      <div class="ov-scroller" id="scroller"><div class="ov-spacer" id="spacer"></div></div>
+    </main>
+    <div class="ov-tooltip" id="tooltip" hidden></div>
+    <aside class="ov-drawer" id="drawer" hidden>
+      <button class="ov-drawer-close" id="drawer-close" type="button" aria-label="关闭">×</button>
+      <div id="drawer-body"></div>
+    </aside>
+    <script type="module" src="/src/overview/overview.js"></script>
+  </body>
+</html>
