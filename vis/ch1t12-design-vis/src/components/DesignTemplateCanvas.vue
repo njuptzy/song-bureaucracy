@@ -1281,7 +1281,7 @@ function stepEvidenceText(info) {
     ...blocks.slice(direct.length)].join("\n");
 }
 
-function renderLinkedTokens(element, tokens, emptyText, charsPerLine = 28, lineHeight = 18) {
+function renderLinkedTokens(element, tokens, emptyText, charsPerLine = DETAIL_CHARS_PER_LINE, lineHeight = 18) {
   if (!element) return 0;
   const normalized = tokens.length ? tokens : [{ text: emptyText }];
   element.replaceChildren();
