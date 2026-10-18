@@ -19,7 +19,7 @@ const leaf = (id, title, depth = 1, parentId = 3) => ({
   depth,
   parentId,
   pathKey: `${parentId}/${id}`,
-  staff: [],
+  staff: [{ staff_quota: "1" }],
   staffItems: [],
   staffText: "编制未载",
   children: [],
@@ -31,7 +31,7 @@ const gongyuanStaffTitles = [
   "历程官", "判贡院事", "权知礼部贡举事", "誊录官", "同知礼部贡举事",
   "详定官", "巡捕官", "知礼部贡举事",
 ];
-nested.staff = [{}];
+nested.staff = [{ staff_quota: "1" }];
 nested.staffItems = gongyuanStaffTitles.map((text) => ({
   text,
   kind: "neutral",
@@ -54,7 +54,7 @@ const section = (id, title, columns) => ({
   depth: 0,
   parentId: 1,
   pathKey: `1/${id}`,
-  staff: [],
+  staff: [{ staff_quota: "1" }],
   staffItems: [],
   staffText: "编制未载",
   children: columns,
@@ -63,7 +63,7 @@ const section = (id, title, columns) => ({
 
 const staffed = (node, text) => ({
   ...node,
-  staff: [{}],
+  staff: [{ staff_quota: "1" }],
   staffItems: [{ text, kind: "neutral", staffType: "" }],
   staffText: text,
 });
@@ -83,7 +83,7 @@ const model = {
   selfColumn: {
     id: 1,
     title: "尚书省",
-    staff: [{}],
+    staff: [{ staff_quota: "1" }],
     staffItems: [{ text: "主事六人", kind: "clerk", staffType: "吏" }],
     staffText: "主事六人",
   },
@@ -176,7 +176,7 @@ describe("layoutComposition", () => {
   it("绘制一个总框，焦点标题位于总框内部左栏", () => {
     assert.deepEqual(layout.parentRect, layout.bounds);
     assert.ok(layout.focusLabel.rect.x >= layout.parentRect.x);
-    assert.ok(layout.focusLabel.rect.x + layout.focusLabel.rect.width < layout.blocks[0].rect.x);
+    assert.ok(layout.focusLabel.rect.x + layout.focusLabel.rect.width <= layout.blocks[0].rect.x);
     assert.ok(layout.focusLabel.titlePlateRect.x >= layout.parentRect.x);
     assert.ok(layout.focusLabel.titlePlateRect.y >= layout.parentRect.y);
     assert.equal(layout.blocks.some((block) => block.id === 1), false);
@@ -214,7 +214,7 @@ describe("layoutComposition", () => {
     const direct = li.items.find((item) => item.id === 301);
     const gongyuan = li.items.find((item) => item.id === 5);
     const longNested = gongyuan.children.find((item) => item.id === 52);
-    assert.equal(layout.focusLabel.titleXOffset, COMPOSITION_GEOMETRY.focusTitleXOffset);
+    assert.ok(layout.focusLabel.titleXOffset <= COMPOSITION_GEOMETRY.focusTitleXOffset);
     assert.equal(li.label.titleXOffset, COMPOSITION_GEOMETRY.sectionTitleXOffset);
     // 格宽按员额分配后，编制可能排到标题两侧，标题只会右移、不会越过原稿偏移。
     assert.ok(direct.titleXOffset >= COMPOSITION_GEOMETRY.columnTitleXOffset);
@@ -248,7 +248,7 @@ describe("layoutComposition", () => {
     );
   });
 
-  it("长编制按真实轨数扩宽父栏，不侵入右侧嵌套机构", () => {
+  it("直属人数栏容纳编制，且不侵入右侧嵌套机构", () => {
     const li = layout.blocks.find((block) => block.id === 12);
     const gongyuan = li.items.find((item) => item.id === 5);
     assert.ok(gongyuan.labelRect.width > COMPOSITION_GEOMETRY.branchLabelMin);
@@ -258,7 +258,7 @@ describe("layoutComposition", () => {
     assert.ok(
       childLeft >= gongyuan.labelRect.x
         + gongyuan.labelRect.width
-        + COMPOSITION_GEOMETRY.nestedGap
+
         - 1e-9
     );
   });
@@ -298,7 +298,7 @@ describe("layoutComposition", () => {
     }
   });
 
-  it("宏观横带填满右边界，部门内部行填到部门框内缩 nestPadding 处", () => {
+  it("数量矩形填满各层右边界", () => {
     const parentRight = layout.parentRect.x + layout.parentRect.width - COMPOSITION_GEOMETRY.outerPadding;
     const byOuterY = groupBy(layout.blocks, (block) => block.rect.y);
     for (const blocks of byOuterY.values()) {
@@ -309,14 +309,14 @@ describe("layoutComposition", () => {
       const byY = groupBy(block.items, (item) => item.rect.y);
       for (const items of byY.values()) {
         const right = Math.max(...items.map((item) => item.rect.x + item.rect.width));
-        assert.ok(Math.abs(right - (block.rect.x + block.rect.width - COMPOSITION_GEOMETRY.nestPadding)) < 1e-6);
+        assert.ok(Math.abs(right - (block.rect.x + block.rect.width )) < 1e-6);
       }
     }
   });
 
-  it("部门内机构按有序横条逐行从左到右排列，四边在部门框内缩进 nestPadding", () => {
+  it("部门内机构保持有序横条且不扣除数量面积", () => {
     const hu = layout.blocks.find((block) => block.id === 11);
-    const pad = COMPOSITION_GEOMETRY.nestPadding;
+    const pad = 0;
     const rows = [...new Set(hu.items.map((item) => item.rect.y))].sort((a, b) => a - b);
     assert.ok(Math.abs(rows[0] - (hu.rect.y + pad)) < 1e-6);
     const last = hu.items.filter((item) => item.rect.y === rows.at(-1));
@@ -328,12 +328,12 @@ describe("layoutComposition", () => {
     assert.deepEqual(reading.map((item) => item.id), hu.items.map((item) => item.id));
   });
 
-  it("同一行的机构列之间保留原稿细缝", () => {
+  it("同一行数量矩形紧邻，分隔线不扣除数量面积", () => {
     const hu = layout.blocks.find((block) => block.id === 11);
     for (let index = 1; index < hu.items.length; index += 1) {
       if (hu.items[index].rect.y !== hu.items[index - 1].rect.y) continue;
       const previousRight = hu.items[index - 1].rect.x + hu.items[index - 1].rect.width;
-      assert.ok(Math.abs(hu.items[index].rect.x - previousRight - COMPOSITION_GEOMETRY.columnGap) < 1e-6);
+      assert.ok(Math.abs(hu.items[index].rect.x - previousRight ) < 1e-6);
     }
   });
 
@@ -458,22 +458,24 @@ describe("编制文字自适应", () => {
 });
 
 describe("按员额的有序横条", () => {
-  it("员额未载与无编制记录按 1 人计，下级员额计入上级", () => {
-    assert.deepEqual(ownQuotaOf({ staff: [] }), { value: 1, missingCount: 0, noStaff: true });
-    assert.deepEqual(ownQuotaOf({ staff: [{ staff_quota: "30" }, { staff_quota: "" }, { staff_quota: "二员" }] }), { value: 33, missingCount: 1, noStaff: false });
-    assert.equal(nodeWeight({ staff: [{ staff_quota: "4" }], children: [{ staff: [], children: [] }, { staff: [{ staff_quota: "10" }], children: [] }] }), 15);
+  it("员额未载与无编制记录不计人数，下级已知员额计入上级", () => {
+    assert.deepEqual(ownQuotaOf({ staff: [] }), { value: 0, missingCount: 0, noStaff: true });
+    assert.deepEqual(ownQuotaOf({ staff: [{ staff_quota: "30" }, { staff_quota: "" }, { staff_quota: "二员" }] }), { value: 32, missingCount: 1, noStaff: false });
+    assert.equal(nodeWeight({ staff: [{ staff_quota: "4" }], children: [{ staff: [], children: [] }, { staff: [{ staff_quota: "10" }], children: [] }] }), 14);
   });
 
-  it("只有员额全部未载的机构才标为占位", () => {
+  it("员额全部未载的机构以父内标记替代数量块", () => {
     const full = layoutComposition({
       focus: { id: 1, title: "甲" }, selfColumn: null, focusDirectLeaves: [], looseColumns: [],
       sections: [
         { ...leaf(2, "乙", 0, 1), staff: [{ official: 9, staff_quota: "23" }, { official: 8, staff_quota: "" }], columns: [] },
         { ...leaf(3, "丙", 0, 1), staff: [{ official: 7, staff_quota: "" }], columns: [] },
-        { ...leaf(4, "丁", 0, 1), columns: [] },
+        { ...leaf(4, "丁", 0, 1), staff: [], columns: [] },
       ],
     });
-    assert.deepEqual(full.blocks.map((block) => block.label.quotaMissing), [false, true, true]);
+    assert.deepEqual(full.blocks.map((block) => block.id), [2]);
+    assert.deepEqual(full.markers.map((marker) => marker.id), [3, 4]);
+    assert.deepEqual(full.markers.map((marker) => marker.statusLabel), ["员额未载", "无编制记录"]);
   });
 
   it("保持顺序、每行填满宽度、格面积与权重成正比", () => {
@@ -501,6 +503,61 @@ describe("按员额的有序横条", () => {
     for (const r of rects) {
       assert.ok(r.width >= 25 - 1e-6);
       assert.ok(r.height >= 40 - 1e-6);
+    }
+  });
+});
+
+describe("未载保留在父内且不伪造数量", () => {
+  const known = (id, value, children = []) => ({ ...leaf(id, `机构${id}`), staff: [{ staff_quota: String(value) }], children });
+  const unknown = (id, children = []) => ({ ...leaf(id, `机构${id}`), staff: [{ staff_quota: "" }], children });
+  const build = (sections, self = known(1, 3)) => ({ focus: { id: 1, title: "焦点" }, selfColumn: self, sections });
+  const area = (r) => r.width * r.height;
+
+  it("未知、无记录和已知零有不同标记，中文零也不被当成未知", () => {
+    const result = layoutComposition(build([unknown(2), { ...leaf(3, "无记录"), staff: [] }, known(4, 0), { ...known(5, 0), staff: [{ staff_quota: "零人" }] }]));
+    assert.equal(result.blocks.length, 0);
+    assert.deepEqual(result.markers.map((m) => m.statusLabel), ["员额未载", "无编制记录", "已载 0 人", "已载 0 人"]);
+    assert.ok(result.markers.every((m) => m.rect.width > 0 && m.rect.height > 0));
+  });
+
+  it("自身未载但下级已知仍保留机构框，未知下级标记在原父框内", () => {
+    const result = layoutComposition(build([unknown(2, [known(3, 10), unknown(4, [unknown(5)])])]));
+    const block = result.blocks[0];
+    assert.deepEqual(block.items.map((item) => item.id), [3]);
+    assert.deepEqual(block.markers.map((m) => m.id), [2, 4]);
+    assert.equal(block.markers[1].childrenCount, 1);
+    assert.equal(block.markersViewport.x, block.rect.x);
+    assert.ok(block.markersViewport.y >= block.rect.y);
+    assert.ok(block.markersViewport.y + block.markersViewport.height <= block.rect.y + block.rect.height + 1e-8);
+    assert.match(block.label.quotaSummary, /已载 10 人，另有 3 项员额未载/);
+  });
+
+  it("全未知焦点依然提供全部直接下级入口及滚动视口", () => {
+    const result = layoutComposition(build(Array.from({ length: 90 }, (_, i) => unknown(i + 2)), unknown(1)), { maxHeight: 200 });
+    assert.equal(result.blocks.length, 0);
+    assert.equal(result.markers.length, 90);
+    assert.ok(result.markersContentHeight > result.markersViewport.height);
+    assert.equal(result.focusQuantityRect.width, 0);
+  });
+
+  it("包括焦点直属人数、跨父机构与多层子树，每人数量面积一致", () => {
+    const input = build([
+      known(2, 5, [known(3, 10), unknown(4), known(5, 2, [known(6, 8)])]),
+      unknown(7, [known(8, 20), ...Array.from({ length: 40 }, (_, i) => unknown(i + 20))]),
+      known(9, 1),
+    ]);
+    for (const layoutAlgorithm of ["strip", "squarify-ordered", "squarify-sorted"]) {
+      const result = layoutComposition(input, { layoutAlgorithm });
+      const unit = area(result.focusQuantityRect) / 3;
+      const visit = (item) => {
+        if (item.ownQuota > 0) assert.ok(Math.abs(area(item.labelRect) / item.ownQuota - unit) < 1e-6, `${layoutAlgorithm}: ${item.id}`);
+        (item.children || []).forEach(visit);
+      };
+      for (const block of result.blocks) {
+        visit(block.label);
+        block.items.forEach(visit);
+        assert.equal(area(block.quantityRect), area(block.rect));
+      }
     }
   });
 });

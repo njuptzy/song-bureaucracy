@@ -4502,27 +4502,183 @@ function stampHorizontalText(parent, { rect, text, cls, fontSize, entityId = nul
   return { height: lines.length * lineHeight, width, element };
 }
 
-// 焦点总框以下各层框线统一 1.15px、不铺底色：层级只由框内缩进与标题字号表达，
-// 颜色只留给“员额全部未载”的斜线这一种含义。
+// 机构轮廓沿用原稿；空心圆仅标明存在未量化的编制，不表示人数。
 const COMPOSITION_LEVEL_TINT = "fill: none; stroke-width: 1.15px";
+const compositionMarkerScroll = new Map();
 
-function stampCompositionItem(layer, item, geometry) {
+function enterCompositionInstitution(entityId) {
+  if (!entityMap.has(entityId)) return;
+  compositionFocusId.value = entityId;
+  selectLinkedEntity(entityId);
+}
+
+function stampCompositionMarkers(layer, owner) {
+  const markers = owner.markers || [];
+  if (!markers.length) return;
+  const viewport = owner.markersViewport;
+  if (viewport && (viewport.width <= 0 || viewport.height <= 0)) return;
+  let target = layer;
+  let revealMarker = () => {};
+  if (viewport && viewport.width > 0 && viewport.height > 0) {
+    const clip = svgElement("svg", {
+      class: "composition-markers-viewport",
+      x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height,
+      viewBox: `${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`,
+      overflow: "hidden", tabindex: 0, role: "group",
+      "aria-label": "未量化编制，滚动查看；点击查看详情，箭头进入机构",
+    });
+    layer.appendChild(clip);
+    clip.appendChild(svgElement("rect", {
+      x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height,
+      fill: "#f5f3ec", "fill-opacity": 0.96,
+    }));
+    target = svgElement("g");
+    clip.appendChild(target);
+    const key = owner.id ?? owner.focus?.id;
+    const bottom = Math.max(...markers.map((m) => m.rect.y + m.rect.height));
+    const maxOffset = Math.max(0, bottom - viewport.y - viewport.height);
+    let offset = Math.min(maxOffset, compositionMarkerScroll.get(key) || 0);
+    const thumbHeight = Math.min(viewport.height, Math.max(4, viewport.height * viewport.height / Math.max(viewport.height, bottom - viewport.y)));
+    const thumb = maxOffset ? svgElement("rect", {
+      x: viewport.x + viewport.width - 2, y: viewport.y, width: 1.5,
+      height: thumbHeight, fill: "#756156", "pointer-events": "none",
+    }) : null;
+    if (thumb) clip.appendChild(thumb);
+    const scroll = (next) => {
+      offset = Math.max(0, Math.min(maxOffset, next));
+      compositionMarkerScroll.set(key, offset);
+      target.setAttribute("transform", `translate(0 ${-offset})`);
+      if (thumb) thumb.setAttribute("y", String(viewport.y + (viewport.height - thumbHeight) * offset / maxOffset));
+    };
+    scroll(offset);
+    revealMarker = (rect) => {
+      if (rect.y < viewport.y + offset) scroll(rect.y - viewport.y);
+      else if (rect.y + rect.height > viewport.y + offset + viewport.height) {
+        scroll(rect.y + rect.height - viewport.y - viewport.height);
+      }
+    };
+    clip.addEventListener("wheel", (event) => {
+      if (!maxOffset) return;
+      event.preventDefault();
+      event.stopPropagation();
+      scroll(offset + event.deltaY * (event.deltaMode === 1 ? 18 : 1));
+    }, { passive: false });
+    clip.addEventListener("keydown", (event) => {
+      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      scroll(offset + (event.key === "ArrowDown" ? 18 : -18));
+    });
+  }
+  for (const marker of markers) {
+    const r = marker.rect;
+    const group = svgElement("g", {
+      class: "composition-missing-marker", tabindex: 0, role: "button",
+      "aria-label": `${marker.title}，${marker.statusLabel}，查看详情`,
+    });
+    group.dataset.entityId = String(marker.id);
+    group.style.cursor = "pointer";
+    target.appendChild(group);
+    group.appendChild(svgElement("rect", {
+      x: r.x, y: r.y, width: r.width, height: r.height,
+      class: "composition-item-hit-area",
+    }));
+    group.appendChild(svgElement("circle", {
+      cx: r.x + 5, cy: r.y + r.height / 2, r: 3,
+      fill: "none", stroke: "#563905", "stroke-width": 1,
+    }));
+    const tooltip = svgElement("title");
+    tooltip.textContent = `${marker.title}：${marker.statusLabel}\n${marker.quotaSummary || ""}\n${marker.staffText || ""}\n此标记不表示人数；点击查看详情，右侧箭头或键盘右方向键进入机构（窄框点击直接进入）`;
+    group.appendChild(tooltip);
+    stampHorizontalText(group, {
+      rect: { x: r.x + 12, y: r.y + 2, width: Math.max(0, r.width - 32), height: r.height - 4 },
+      text: `${marker.title} · ${marker.statusLabel}`, cls: "cls-31", fontSize: 10,
+    });
+    const activate = (event) => {
+      event.stopPropagation();
+      if (r.width < 22) enterCompositionInstitution(marker.id);
+      else selectLinkedEntity(marker.id);
+    };
+    group.addEventListener("click", activate);
+    group.addEventListener("focusin", () => revealMarker(r));
+    group.addEventListener("keydown", (event) => {
+      if (event.target === group && event.key === "ArrowRight") {
+        event.preventDefault(); event.stopPropagation(); enterCompositionInstitution(marker.id);
+      }
+      if (event.target === group && ["Enter", " "].includes(event.key)) {
+        event.preventDefault(); activate(event);
+      }
+    });
+    if (r.width >= 22) {
+      const button = svgElement("g", {
+        role: "button", tabindex: 0, class: "composition-marker-enter",
+        "aria-label": `进入${marker.title}的编制视图`,
+      });
+      button.appendChild(svgElement("rect", { x: r.x + r.width - 18, y: r.y, width: 18, height: r.height, fill: "transparent" }));
+      button.appendChild(svgElement("path", {
+        d: `M${r.x + r.width - 12},${r.y + r.height / 2 - 3} l3,3 l-3,3`,
+        fill: "none", stroke: "#563905", "stroke-width": 1.2,
+      }));
+      const title = svgElement("title"); title.textContent = "进入机构编制视图";
+      button.appendChild(title); group.appendChild(button);
+      const enter = (event) => {
+        event.preventDefault(); event.stopPropagation(); enterCompositionInstitution(marker.id);
+      };
+      button.addEventListener("click", enter);
+      button.addEventListener("keydown", (event) => { if (["Enter", " "].includes(event.key)) enter(event); });
+    }
+  }
+}
+
+// 注释避让只裁文字的可用区域，不改变数量矩形的面积。
+function compositionTextRect(rect, exclusions) {
+  let available = { ...rect };
+  for (const blocked of exclusions.filter(Boolean)) {
+    const right = available.x + available.width, bottom = available.y + available.height;
+    if (blocked.x >= right || blocked.x + blocked.width <= available.x
+      || blocked.y >= bottom || blocked.y + blocked.height <= available.y) continue;
+    const candidates = [
+      { ...available, height: Math.max(0, blocked.y - available.y) },
+      { ...available, y: Math.min(bottom, blocked.y + blocked.height), height: Math.max(0, bottom - blocked.y - blocked.height) },
+      { ...available, width: Math.max(0, blocked.x - available.x) },
+      { ...available, x: Math.min(right, blocked.x + blocked.width), width: Math.max(0, right - blocked.x - blocked.width) },
+    ];
+    available = candidates.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  }
+  return available;
+}
+
+// 从外到内安放注释，子机构标记避开祖先注释，数量几何保持原样。
+function prepareCompositionAnnotations(layout) {
+  const focusOverlay = layout.focusQuantityRect?.width === 0 ? layout.focusLabel.labelRect : null;
+  const place = (owner, rect, exclusions) => {
+    if (!owner.markers?.length) return exclusions;
+    const room = compositionTextRect(rect, exclusions);
+    const old = owner.markersViewport;
+    const height = Math.min(room.height, old?.height || 40);
+    const viewport = { x: room.x, y: room.y + room.height - height, width: room.width, height };
+    owner.markersViewport = viewport;
+    owner.markers.forEach((marker, index) => {
+      marker.rect = { x: viewport.x, y: viewport.y + index * 20, width: viewport.width, height: 20 };
+    });
+    return [...exclusions, viewport];
+  };
+  const rootExclusions = place(layout, layout.parentRect, [focusOverlay].filter(Boolean));
+  const visit = (item, exclusions) => {
+    const blocked = place(item, item.rect, exclusions);
+    for (const child of item.children || []) visit(child, blocked);
+  };
+  for (const block of layout.blocks) {
+    const blocked = place(block, block.rect, rootExclusions);
+    for (const item of block.items) visit(item, blocked);
+  }
+}
+
+function stampCompositionItem(layer, item, geometry, exclusions = []) {
   const { rect } = item;
-  const labelRect = item.labelRect || rect;
+  const blocked = [...exclusions, item.markersViewport];
+  const labelRect = compositionTextRect(item.labelRect || rect, blocked);
   const group = svgElement("g", { class: `composition-item composition-${item.kind}` });
   group.style.cursor = "pointer";
-  // 编制面积按员额：本机构员额未载（或无编制记录）时面积只是 1 人占位，名称栏铺淡斜线提示。
-  if (item.quotaMissing) {
-    group.appendChild(svgElement("rect", {
-      class: "composition-quota-missing",
-      x: labelRect.x,
-      y: labelRect.y,
-      width: labelRect.width,
-      height: labelRect.height,
-      fill: "url(#composition-missing-hatch)",
-      "pointer-events": "none",
-    }));
-  }
   if (item.kind === "column") {
     const level = Math.min(4, Math.max(3, Number(item.depth || 1) + 2));
     group.appendChild(svgElement("rect", {
@@ -4559,7 +4715,7 @@ function stampCompositionItem(layer, item, geometry) {
   // 先挂入 SVG，再按原字体实际宽度换行；不把文字测量反馈给布局。
   layer.appendChild(group);
   const tooltip = svgElement("title");
-  tooltip.textContent = `${item.title}\n${item.staffText || ""}`;
+  tooltip.textContent = `${item.title}\n${item.quotaSummary || ""}\n${item.staffText || ""}`;
   group.appendChild(tooltip);
   // 窄格减少文字边距，原本容得下一字的格子仍能逐字换行。
   const paddingX = Math.min(4, Math.max(0, (labelRect.width - titleFontSize - 1) / 2));
@@ -4583,11 +4739,12 @@ function stampCompositionItem(layer, item, geometry) {
   const staffTop = title.height + 5;
   stampHorizontalText(group, {
     rect: { ...textRect, y: textRect.y + staffTop, height: Math.max(0, textRect.height - staffTop) },
-    text: item.staff?.length ? item.staffText : "",
+    text: [item.quotaSummary, item.staff?.length ? item.staffText : ""].filter(Boolean).join("；"),
     cls: `${item.staffClass || "cls-31"} composition-staff-text`,
     fontSize: item.staffFontSize || geometry.staffFontSize,
   });
-  for (const child of item.children || []) stampCompositionItem(layer, child, geometry);
+  for (const child of item.children || []) stampCompositionItem(layer, child, geometry, blocked);
+  stampCompositionMarkers(layer, item);
 }
 
 function renderDynamicComposition(svg) {
@@ -4595,15 +4752,6 @@ function renderDynamicComposition(svg) {
   hideCompositionExamples(svg);
   const layer = svgElement("g", { class: "dynamic-composition-layer" });
   svg.appendChild(layer);
-  if (!svg.querySelector("#composition-missing-hatch")) {
-    const defs = svg.querySelector("defs") || svg.insertBefore(svgElement("defs"), svg.firstChild);
-    const pattern = svgElement("pattern", {
-      id: "composition-missing-hatch", width: 5, height: 5,
-      patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)",
-    });
-    pattern.appendChild(svgElement("line", { x1: 0, y1: 0, x2: 0, y2: 5, stroke: "#756156", "stroke-opacity": 0.62, "stroke-width": 1.1 }));
-    defs.appendChild(pattern);
-  }
   const focus = graphFocusEntity();
   const model = focus && buildCompositionModel({
     focusId: focus.id,
@@ -4622,6 +4770,7 @@ function renderDynamicComposition(svg) {
     maxHeight: COMPOSITION_CONTENT_BOUNDS.height,
   });
   if (!layout) return;
+  prepareCompositionAnnotations(layout);
   const { geometry } = layout;
   const fitted = fitCompositionBlock(layout.bounds, COMPOSITION_CONTENT_BOUNDS);
   if (!fitted) return;
@@ -4638,7 +4787,8 @@ function renderDynamicComposition(svg) {
     width: layout.parentRect.width,
     height: layout.parentRect.height,
   }));
-  stampCompositionItem(content, layout.focusLabel, geometry);
+  const focusOverlay = layout.focusQuantityRect?.width === 0 ? layout.focusLabel.labelRect : null;
+  const rootExclusions = [layout.markersViewport, focusOverlay];
   for (const block of layout.blocks) {
     content.appendChild(svgElement("rect", {
       class: "cls-17 composition-institution-border composition-level-2",
@@ -4648,9 +4798,15 @@ function renderDynamicComposition(svg) {
       height: block.rect.height,
       style: COMPOSITION_LEVEL_TINT,
     }));
-    if (block.label) stampCompositionItem(content, block.label, geometry);
-    for (const item of block.items) stampCompositionItem(content, item, geometry);
+    if (block.label) stampCompositionItem(content, block.label, geometry, [...rootExclusions, block.markersViewport]);
+    for (const item of block.items) stampCompositionItem(content, item, geometry, [...rootExclusions, block.markersViewport]);
+    stampCompositionMarkers(content, block);
   }
+  if (focusOverlay) content.appendChild(svgElement("rect", {
+    ...focusOverlay, fill: "#f5f3ec", "fill-opacity": 0.96,
+  }));
+  stampCompositionItem(content, layout.focusLabel, geometry, [layout.markersViewport]);
+  stampCompositionMarkers(content, layout);
 }
 
 const evolutionTemplateCache = new WeakMap();
@@ -10803,6 +10959,12 @@ onUnmounted(() => {
   fill: transparent;
   stroke: none;
   pointer-events: all;
+}
+
+.svg-mount :deep(.composition-missing-marker:focus-visible),
+.svg-mount :deep(.composition-marker-enter:focus-visible),
+.svg-mount :deep(.composition-markers-viewport:focus-visible) {
+  outline: 1px solid #563905;
 }
 
 .svg-mount :deep(.composition-institution-border) {
