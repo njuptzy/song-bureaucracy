@@ -7,6 +7,7 @@ import { clusterTimescapeMarkers } from './timescape_marks.js';
 import { renderTimescapeGlyphs } from './timescape_glyphs.js';
 import { captureTimescapeScrollAnchor, resolveTimescapeScrollAnchor, visibleTimescapeLabels } from './timescape_viewport.js';
 import { buildTimelineYearTicks } from '../utils/timeline_data.js';
+import { layoutFocusedView } from './timescape_focus.js';
 import { KIND_ORDER, contextRows, emptyFilters, facetCounts, filtersActive, histogramBins, kindOf, passesFilters } from './timescape_panels.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,13 +35,29 @@ const categoryColors = { '中央机构':'#735632', '内廷机构':'#956e58', '�
 const BOOKMARK_KEY = 'song-overview-bookmarks';
 const loadBookmarks = () => { try { const value = JSON.parse(localStorage.getItem(BOOKMARK_KEY) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
 const saveBookmarks = () => { try { localStorage.setItem(BOOKMARK_KEY, JSON.stringify(state.bookmarks)); } catch { /* 无痕模式等无法保存时只在本页保留 */ } };
-const state = { range:[960,1280], query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], filters:emptyFilters(), contextWeights:{overview:{},focus:{}}, bookmarks:loadBookmarks(), priorityMax:1 };
+const state = { range:[960,1280], query:'', detail:1, focus:null, selected:[], view:'global', event:null, eventCategory:null, selectedEvents:[], filters:emptyFilters(), contextWeights:{overview:{},focus:{}}, bookmarks:loadBookmarks(), priorityMax:1 };
 let model, core, axis, worker, layout, frame = 0, detailVersion = 0, width = 0, pad = 20, pendingScrollKey = null, pendingVerticalScroll = null;
 let objectMap = new Map(), eventMap = new Map(), eventsByKey = new Map(), markersByKey = new Map();
 let viewportGlyphs = [];
+// 每个选中对象一种系统色，用于关联色条与聚焦视图的连线。
+const SELECTION_COLORS = ['#a05343','#3f5f7a','#5d7a52','#9a713a','#85558f','#4f7f86'];
+const selectionColor = (key) => SELECTION_COLORS[Math.max(0,state.selected.indexOf(key)) % SELECTION_COLORS.length];
+let globalLayout = null;
 const duplicateTitles = new Set();
 const evidenceCache = new Map();
 const measure = document.createElement('canvas').getContext('2d');
+const widthCache = new Map();
+const measureText = (text,o) => { const key=`${o.fontSize}|${text}`; let w=widthCache.get(key); if(w===undefined){measure.font=`${o.fontSize}px TimelineFZ`;w=measure.measureText(text).width;widthCache.set(key,w);} return w; };
+// 交给布局的候选数组只在筛选或固定集合变化时重建，布局才能复用与时间范围无关的全局参考阶段。
+let candidateCache = { signature: null, objects: null, raw: null };
+function layoutCandidates(pinKeys) {
+  const signature = `${JSON.stringify({ k: state.filters.keyword, p: state.filters.priority, t: [...state.filters.kinds], c: [...state.filters.categories], o: [...state.filters.orgs] })}|${[...pinKeys].sort().join(',')}`;
+  if (candidateCache.signature === signature) return candidateCache;
+  const raw = model.objects.filter(o => filtered(o) || pinKeys.has(o.key));
+  const objects = raw.map(o => ({ ...o, title:rawTitle(o),accessibleTitle:displayTitle(o),contextTitle:o.orgId&&duplicateTitles.has(o.title)?objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核':'',markerYears:(markersByKey.get(o.key)||[]).map(e=>e.year) }));
+  candidateCache = { signature, objects, raw };
+  return candidateCache;
+}
 const isFiniteYear = (y) => y != null && Number.isFinite(Number(y));
 const inRange = (e) => {
   const years=[e.startYear,e.year,e.endYear].filter(isFiniteYear).map(Number);
@@ -55,6 +72,9 @@ const searchTextByKey = new Map();
 const searchText = (o) => searchTextByKey.get(o.key) || String(o.title || '').toLowerCase();
 const filtered = (o) => passesFilters(o, state.filters, { searchText });
 const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); };
+// 连续交互（滚轮缩放、平移、拖选时段、悬停重排）时先只做严格采样，停止 150ms 后再补齐空隙，保证帧率。
+let interacting = false, settleTimer = null;
+const scheduleInteractive = () => { interacting = true; clearTimeout(settleTimer); settleTimer = setTimeout(() => { interacting = false; schedule(); }, 150); schedule(); };
 
 function setRange(range) {
   const min = core?.meta?.yearMin ?? 960, max = (core?.meta?.yearMax ?? 1279) + 1;
@@ -62,7 +82,7 @@ function setRange(range) {
   if (!Number.isFinite(a+b)) return;
   const span = Math.min(max-min, Math.max(3,b-a));
   a = Math.min(max-span,Math.max(min,a)); b = a+span;
-  state.range = [a,b]; schedule();
+  state.range = [a,b]; scheduleInteractive();
 }
 function zoom(factor, anchor = .5, verticalAnchor = .5) {
   const [a,b] = state.range, next = (b-a)*factor, center = a+(b-a)*anchor;
@@ -81,27 +101,45 @@ function showTooltip(event, html) {
   t.style.top = `${Math.max(8,Math.min(event.clientY+14,innerHeight-t.offsetHeight-12))}px`;
 }
 function hideTooltip() { $('tooltip').hidden = true; $('tooltip').classList.remove('is-label'); }
+// 当前生效的选中集合：已选对象 + 悬停对象（TimeScape：悬停即临时选中，移开撤销）。
+function selectedRelatedKeys() {
+  const keys=new Set();
+  for(const k of state.selected)for(const r of (relevanceOf(k) || new Map()).keys())keys.add(r);
+  return keys;
+}
+function effectiveSelection() {
+  const keys=state.selected.filter(k=>objectMap.has(k));
+  if(hoverKey && objectMap.has(hoverKey) && !keys.includes(hoverKey))keys.push(hoverKey);
+  return keys;
+}
+// 关联强度：与右栏“上下文信息”同一套分量与权重，按每个选中对象归一到 0..1。
+const relevanceCache=new Map();
+function relevanceOf(key) {
+  const cacheKey=`${key}|${state.range.join(',')}|${JSON.stringify(state.contextWeights.focus)}`;
+  if(relevanceCache.has(cacheKey))return relevanceCache.get(cacheKey);
+  const focus=objectMap.get(key);
+  const result=contextRows({objects:model.objects,focus,range:state.range,eventsByKey,relations:model.relations || [],weights:state.contextWeights.focus,limit:200});
+  const max=Math.max(1e-9,...result.rows.map(r=>r.score));
+  const map=new Map(result.rows.map(r=>[r.object.key,r.score/max]));
+  if(relevanceCache.size>60)relevanceCache.clear();
+  relevanceCache.set(cacheKey,map);
+  return map;
+}
 function selectedContext() {
   const pin = new Set(), related = new Set(), relations = [];
-  if (state.focus) pin.add(state.focus);
+  const selection = effectiveSelection();
+  state.selected.forEach(k=>{if(objectMap.has(k))pin.add(k);});
   const chosen = state.event ? [eventMap.get(state.event)].filter(Boolean) : state.selectedEvents.map(id => eventMap.get(id)).filter(Boolean);
   chosen.forEach(e => (e.objectKeys || []).forEach(k => { if (objectMap.has(k)) { pin.add(k); related.add(k); } }));
-  if (state.focus && !chosen.length) {
-    const focus = objectMap.get(state.focus);
-    if (focus?.type === 'institution') model.objects.forEach(o => { if (o.orgId === focus.entityId) related.add(o.key); });
-    if (focus?.orgId) related.add(`i:${focus.orgId}`);
-  }
+  const relevance = new Map(selection.map(k=>[k,relevanceOf(k)]));
+  if (!chosen.length) for (const map of relevance.values()) for (const k of map.keys()) related.add(k);
   for (const relation of model.relations || []) {
     const keys = [...(relation.sourceKeys || []),...(relation.targetKeys || [])];
-    // A histogram segment selects a set for inspection. Reveal its objects,
-    // then draw complete branches when an individual event is selected.
     const chosenRelation = state.event && chosen.some(e => e.id === relation.eventId || e.relationIds?.some(id => relation.relationIds?.includes(id)));
-    if (chosenRelation || (state.focus && !chosen.length && keys.includes(state.focus) && inRange(relation))) {
-      relations.push(relation);
-      keys.forEach(k => { if (objectMap.has(k)) { pin.add(k); related.add(k); } });
-    }
+    // 演变连线只画已确认选中的当前对象，悬停与多选只做布局和色条，避免连线过密。
+    if (chosenRelation || (state.focus && !chosen.length && keys.includes(state.focus) && inRange(relation))) relations.push(relation);
   }
-  return { pin, related, relations };
+  return { pin, related, relations, selection, relevance };
 }
 function renderSearchResults() {
   const box=$('search-results');
@@ -117,8 +155,12 @@ function facetBars(entries, selected, attribute, labelOf, colorOf) {
   const max=Math.max(1,...entries.map(([,count])=>count));
   return entries.map(([key,count])=>`<button type="button" data-${attribute}="${escape(key)}" aria-pressed="${selected.has(key)}" aria-label="${escape(labelOf(key).replace(/<span class="ov-kind"[^>]*>[^<]*<\/span>/,'').replace(/<[^>]+>/g,''))} ${count}"><span class="ov-bar-label">${labelOf(key)}</span><span class="ov-bar"><i style="width:${(count/max*100).toFixed(1)}%;background:${colorOf(key)}"></i></span><span class="ov-bar-count">${count}</span></button>`).join('') || '<p class="ov-muted">无</p>';
 }
+let panelSignature=null;
 function renderPanels() {
   if(!model)return;
+  const signature=JSON.stringify({k:state.filters.keyword,p:state.filters.priority,t:[...state.filters.kinds],c:[...state.filters.categories],o:[...state.filters.orgs],w:$('priority-hist').clientWidth});
+  if(signature===panelSignature && !priorityDrag)return;
+  panelSignature=signature;
   const f=state.filters,counts=facetCounts(model.objects,f,{searchText});
   $('object-total').textContent=filtersActive(f)?`筛选后 ${counts.total} / 共 ${model.objects.length} 个对象`:`共 ${model.objects.length} 个对象`;
   $('clear-filters').hidden=!filtersActive(f);
@@ -165,7 +207,7 @@ function renderContext() {
   // 主图悬停时上下文临时切到悬停对象；在列表内悬停不改列表本身。
   const focusKey=(!hoverFromList && hoverKey) || state.focus;
   const focus=focusKey?objectMap.get(focusKey):null,mode=focus?'focus':'overview';
-  const result=contextRows({objects:focus?model.objects:model.objects.filter(filtered),focus,range:state.range,eventsByKey,relations:model.relations || [],weights:state.contextWeights[mode]});
+  const result=contextRows({objects:focus?model.objects:(candidateCache.raw || model.objects.filter(filtered)),focus,range:state.range,eventsByKey,relations:model.relations || [],weights:state.contextWeights[mode]});
   $('context-mode').textContent=focus?`与“${rawTitle(focus)}”相关`:'当前时段 · 当前筛选';
   const weights=$('context-weights');
   if(weights.dataset.mode!==mode){
@@ -180,6 +222,92 @@ function renderContext() {
 function eventGlyph(e) {
   return icon(({ establish:'start',restore:'start',abolish:'end',merge:'merge',incorporate:'merge',split:'split',duty_transfer:'transfer',affiliation_change:'legend-affiliation',rename:'change',reorganize:'change' })[e.kind] || 'record');
 }
+// 聚焦视图（TimeScape 4.1.2 / 5.1.4，受 PivotPaths 启发）：只保留选中对象与其相关对象。
+let focusedLinks=[];
+function associationTimes(focal, key) {
+  const times=[],f=objectMap.get(focal),o=objectMap.get(key);
+  for(const e of eventsByKey.get(focal) || []){
+    if(!(e.objectKeys || []).includes(key))continue;
+    const year=isFiniteYear(e.year)?Number(e.year):isFiniteYear(e.startYear)?Number(e.startYear):null;
+    if(year!=null)times.push({focal,year,label:e.title || e.text || '变化',eventId:e.id});
+  }
+  for(const r of model.relations || []){
+    const ends=[...(r.sourceKeys || []),...(r.targetKeys || [])];
+    if(!ends.includes(focal) || !ends.includes(key))continue;
+    for(const b of r.branches || []){
+      const year=isFiniteYear(b.sourceYear)?Number(b.sourceYear):isFiniteYear(b.targetYear)?Number(b.targetYear):null;
+      if(year!=null)times.push({focal,year,label:r.label || r.kind || '演变',eventId:r.eventId ?? null});
+    }
+  }
+  // 只有隶属、没有共同记载的，连到两者存续重叠的起点。
+  const affiliated=(f?.type==='institution' && o?.orgId===f.entityId) || (o?.type==='institution' && f?.orgId===o.entityId);
+  if(!times.length && affiliated){
+    let start=null;
+    for(const a of f.segments || [])for(const b of o.segments || []){const s=Math.max(a.start,b.start);if(s<Math.min(a.end,b.end) && (start==null||s<start))start=s;}
+    if(start!=null)times.push({focal,year:start,label:'隶属',eventId:null});
+  }
+  return times;
+}
+function renderFocused(context) {
+  pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--plot-pad')) || 20;
+  width = Math.max(100,$('plot-scroll').clientWidth-pad*2);
+  const focals=state.selected.filter(k=>objectMap.has(k));
+  const rowOf=key=>globalLayout?.positionsByKey?.get(key)?.row ?? 0;
+  const relatedMap=new Map();
+  for(const focal of focals){
+    const rel=context.relevance.get(focal) || relevanceOf(focal);
+    [...rel].sort((a,b)=>b[1]-a[1]).slice(0,40).forEach(([key,score])=>{
+      if(focals.includes(key) || !objectMap.has(key))return;
+      if(!relatedMap.has(key))relatedMap.set(key,new Map());
+      relatedMap.get(key).set(focal,score);
+    });
+  }
+  measure.font='13px TimelineFZ';
+  const related=[...relatedMap].map(([key,scores])=>({key,globalRow:rowOf(key),scores,times:focals.flatMap(f=>scores.has(f)?associationTimes(f,key):[]),labelWidth:measure.measureText(rawTitle(objectMap.get(key))).width+20}));
+  const L=layoutFocusedView({focals:focals.map(key=>({key,globalRow:rowOf(key)})),related,range:state.range,width});
+  focusedLinks=L.links;
+  const h=Math.max($('plot-scroll').clientHeight,L.height);
+  const grid=ticks().map(year=>`<line x1="${x(year)}" x2="${x(year)}" y1="19" y2="${h}"/><text x="${x(year)}" y="11" text-anchor="middle">${year}</text>`).join('');
+  const relatedByKey=new Map(L.related.map(r=>[r.key,r]));
+  const links=L.links.map((l,i)=>{
+    const color=selectionColor(l.focal),op=(.35+.55*l.score).toFixed(2);
+    if(l.outside){
+      // 关联时间在视口外：只画相关对象一侧的一小段，示意存在与先后。
+      const dx=l.x2-l.x1,dy=l.y2-l.y1,len=Math.hypot(dx,dy) || 1,k=Math.min(1,22/len);
+      return `<path class="ov-focus-link is-outside" data-link="${i}" d="M${l.x1},${l.y1}L${l.x1+dx*k},${l.y1+dy*k}" stroke="${color}" stroke-opacity="${op}"/>`;
+    }
+    const my=(l.y1+l.y2)/2;
+    return `<path class="ov-focus-link" data-link="${i}" d="M${l.x1},${l.y1}C${l.x1},${my} ${l.x2},${my} ${l.x2},${l.y2}" stroke="${color}" stroke-opacity="${op}"/><circle cx="${l.x2}" cy="${l.y2}" r="2.2" fill="${color}"/>`;
+  }).join('');
+  const focalsSvg=L.focals.map(({key,y})=>{
+    const o=objectMap.get(key),color=selectionColor(key),badge=badgeFor(o);
+    const segs=(o.segments || []).filter(sg=>sg.end>state.range[0]&&sg.start<state.range[1]);
+    const lines=segs.map(sg=>`<path class="life" d="M${x(Math.max(sg.start,state.range[0]))},${y}H${x(Math.min(sg.end,state.range[1]))}" stroke="${color}" stroke-width="3"${sg.uncertainStart||sg.uncertainEnd?' stroke-dasharray="6 4"':''}/>`).join('');
+    const lx=Math.max(0,Math.min(width-200,segs.length?x(Math.max(segs[0].start,state.range[0]))+2:0)),ly=y-14;
+    const markers=(markersByKey.get(key) || []).filter(e=>e.year>=state.range[0]&&e.year<state.range[1]).map(e=>`<g class="ov-marker" data-object="${escape(key)}" data-events="${escape(e.id)}" role="button" tabindex="0" aria-label="${escape(`${labelForTime(e)} ${e.title || e.text}`)}"><rect x="${x(e.year)-6}" y="${y-7}" width="12" height="14" fill="transparent"/><image href="${eventGlyph(e)}" x="${x(e.year)-5}" y="${y-5}" width="10" height="10"/></g>`).join('');
+    return `<g class="ov-object ov-focal is-selected" data-object="${escape(key)}">${lines}<g class="ov-name" data-object="${escape(key)}" role="button" tabindex="0"><g class="ov-kind-mark"><rect x="${lx}" y="${ly-20}" width="22" height="22" rx="3.5" fill="${badge.fill}"/><text x="${lx+11}" y="${ly-9}" text-anchor="middle" dominant-baseline="central" style="font-size:16px">${badge.text}</text></g><text x="${lx+28}" y="${ly}" style="font-size:22px">${escape(rawTitle(o))}</text><rect x="${lx+28}" y="${ly+4}" width="40" height="3" fill="${color}"/></g>${markers}</g>`;
+  }).join('');
+  const relatedSvg=L.related.map(r=>{
+    const o=objectMap.get(r.key),badge=badgeFor(o),scores=relatedMap.get(r.key);
+    let bx=r.x+18;
+    const bars=[...scores].map(([f,v])=>{const w=Math.max(2,(r.labelWidth-20)*v/scores.size),rect=`<rect x="${bx}" y="${r.y+4}" width="${w}" height="2.5" fill="${selectionColor(f)}"/>`;bx+=w+1;return rect;}).join('');
+    return `<g class="ov-object ov-name ov-focus-related" data-object="${escape(r.key)}" role="button" tabindex="0" style="opacity:${(.45+.55*r.score).toFixed(2)}"><title>${escape(displayTitle(o))}</title><g class="ov-kind-mark"><rect x="${r.x}" y="${r.y-12}" width="14" height="14" rx="2.5" fill="${badge.fill}"/><text x="${r.x+7}" y="${r.y-5}" text-anchor="middle" dominant-baseline="central" style="font-size:10px">${badge.text}</text></g><text x="${r.x+18}" y="${r.y}" style="font-size:13px">${escape(rawTitle(o))}</text>${bars}</g>`;
+  }).join('');
+  $('plot').setAttribute('width',width+pad*2);$('plot').setAttribute('height',h);
+  $('plot').innerHTML=`<g transform="translate(${pad},0)"><g class="ov-grid">${grid}</g><g class="ov-focus-links">${links}</g>${focalsSvg}${relatedSvg}</g>`;
+  viewportGlyphs=[];
+  $('empty').hidden=true;
+  $('scene-mode').hidden=false;
+  $('scene-status').textContent=`聚焦视图 · ${focals.length} 个焦点、${L.related.length} 个相关对象 · 双击相关对象切换焦点，双击空白或按 Esc 返回全局`;
+  $('range-label').textContent=`${Math.floor(state.range[0])}—${Math.ceil(state.range[1])-1} 年`;
+  renderPanels(); renderContext();
+  const plotBox=$('plot-scroll').getBoundingClientRect(),footer=$('project-timeline').parentElement;
+  const footerBox=footer.getBoundingClientRect();footer.style.paddingLeft=`${plotBox.left-footerBox.left+pad}px`;footer.style.paddingRight=`${Math.max(0,footerBox.right-plotBox.left-pad-width)}px`;
+  axis?.update({range:state.range,width});
+  $('project-timeline').style.width=`${width}px`;
+  syncHorizontalScroll();
+  if(pendingVerticalScroll!=null){$('plot-scroll').scrollTop=typeof pendingVerticalScroll==='number'?pendingVerticalScroll:0;pendingVerticalScroll=null;}
+}
 function render() {
   if (!model) return;
   const active=document.activeElement;
@@ -190,13 +318,23 @@ function render() {
   pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--plot-pad')) || 20;
   width = Math.max(100,$('plot-scroll').clientWidth-pad*2);
   const context = selectedContext();
-  const candidates = model.objects.filter(o => filtered(o) || context.pin.has(o.key));
-  layout = layoutTimescape(candidates.map(o => ({ ...o, title:rawTitle(o),accessibleTitle:displayTitle(o),contextTitle:o.orgId&&duplicateTitles.has(o.title)?objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核':'',markerYears:(markersByKey.get(o.key)||[]).map(e=>e.year) })), {
+  if (state.view === 'focused' && state.selected.length) { renderFocused(context); return; }
+  if (state.view === 'focused') state.view = 'global';
+  $('scene-mode').hidden = true;
+  const { raw: candidates, objects: candidateObjects } = layoutCandidates(context.pin);
+  const viewport = $('plot-scroll');
+  const centerFraction = layout ? Math.max(0, Math.min(1, (viewport.scrollTop + viewport.clientHeight / 2) / Math.max(1, layout.contentHeight))) : .5;
+  // 全景（纵向未放大）时单体布局插值为 0，悬停只改样式，复用上一次的布局，不重新计算。
+  const layoutSignature = JSON.stringify([state.range, width, $('plot-scroll').clientHeight, state.detail, [...context.pin], state.event, state.selectedEvents, state.eventCategory, state.selected, state.detail > 1.001 ? hoverKey : null, interacting, state.contextWeights.focus, candidateCache.signature]);
+  if (!(layout && layout.signature === layoutSignature)) layout = Object.assign(layoutTimescape(candidateObjects, {
     range:state.range,width,height:Math.max(160,$('plot-scroll').clientHeight-24)*state.detail,
-    pinnedKeys:[...context.pin],relatedKeys:[...context.related],focusKey:state.focus,
+    pinnedKeys:[...context.pin],relatedKeys:[...(state.detail > 1.001 || !hoverKey ? context.related : selectedRelatedKeys())],focusKey:state.focus,
+    // TimeScape 单体布局：按纵向缩放把相关对象插值拉向选中对象（全景下不动）。
+    selections:(state.detail > 1.001 ? context.selection : state.selected).map(key=>({key,relevance:context.relevance.get(key)})).filter(s=>s.relevance),verticalZoom:state.detail,centerFraction,
+    leadKeys:hoverKey?[hoverKey]:[],
     showMarkers:state.range[1]-state.range[0]<=80 && state.detail>=2,
-    measureText:(text,o) => {measure.font=`${o.fontSize}px TimelineFZ`;return measure.measureText(text).width;},
-  });
+    measureText, fillGaps:!interacting,
+  }), { signature: layoutSignature });
   const h = Math.max($('plot-scroll').clientHeight,layout.contentHeight+28);
   const selectedKeys = new Set([...context.pin,...context.related]);
   if(state.eventCategory)model.events.filter(e=>e.category===state.eventCategory && inRange(e)).forEach(e=>e.objectKeys?.forEach(k=>selectedKeys.add(k)));
@@ -227,7 +365,15 @@ function render() {
     const clipped=branch.sourceYear<state.range[0]||branch.sourceYear>=state.range[1]||branch.targetYear<state.range[0]||branch.targetYear>=state.range[1];
     return `<path d="${path}"${clipped?' stroke-dasharray="3 4"':''} marker-end="url(#relation-arrow)"><title>${escape(r.label || r.kind || '关系')}${clipped?'（有端点在当前时段外）':''}</title></path>`;
   })))).join('');
-  const glyphs = renderTimescapeGlyphs(layout.items, {iconFor,badgeFor,colorFor:o=>categoryColors[o.category] || '#756156',selectedKeys,hasSelection,markersFor:o=>{
+  globalLayout = layout;
+  const hoverOnly = hoverKey && !state.selected.includes(hoverKey);
+  const barsFor = o => context.selection.filter(k=>k!==o.key && context.relevance.get(k)?.has(o.key)).map(k=>({color:k===hoverKey&&hoverOnly?'#918069':selectionColor(k),value:context.relevance.get(k).get(o.key)}));
+  const opacityFor = o => {
+    if (!context.selection.length || context.selection.includes(o.key)) return null;
+    const score = Math.max(0,...context.selection.map(k=>context.relevance.get(k)?.get(o.key) || 0));
+    return score>0 ? .4+.6*score : null;
+  };
+  const glyphs = renderTimescapeGlyphs(layout.items, {iconFor,badgeFor,barsFor,opacityFor,colorFor:o=>categoryColors[o.category] || '#756156',selectedKeys,hasSelection:hasSelection || context.selection.length>0,markersFor:o=>{
     const y=o.y;
     return clustersByKey.get(o.key).map(cluster=>{
       const es=cluster.events,e=cluster.anchor,cx=cluster.x,active=es.some(v=>v.id===state.event);
@@ -254,7 +400,6 @@ function render() {
   if(pendingVerticalScroll!=null){$('plot-scroll').scrollTop=typeof pendingVerticalScroll==='number'?pendingVerticalScroll:resolveTimescapeScrollAnchor(pendingVerticalScroll,layout);pendingVerticalScroll=null;}
   if(pendingScrollKey){const item=itemMap.get(pendingScrollKey);if(item)$('plot-scroll').scrollTop=Math.max(0,item.y-$('plot-scroll').clientHeight*.35);pendingScrollKey=null;}
   syncGlyphVisibility();
-  applyHoverStyles();
   if(activeScope&&!active.isConnected){const selector=focusAttribute?`[${focusAttribute}="${CSS.escape(focusValue)}"]${focusCategory?`[data-category="${CSS.escape(focusCategory)}"]`:''}`:null;const replacement=selector?$(activeScope).querySelector(`${selector}[tabindex="0"],button${selector}`):null;(replacement || $('plot-scroll')).focus({preventScroll:true});}
 }
 function syncGlyphVisibility(){
@@ -328,6 +473,7 @@ function selectObject(key) {
   const object=objectMap.get(key);if(!object) return;
   document.body.classList.remove('objects-open');
   if(state.query){state.query='';$('search').value='';renderSearchResults();}
+  if(!state.selected.includes(key))state.selected.push(key);
   state.focus=key;state.event=null;state.selectedEvents=[];state.eventCategory=null;
   hoverKey=null;renderHoverPreview();
   openDetails('选中对象信息');const token=++detailVersion;const badge=badgeFor(object);
@@ -336,7 +482,7 @@ function selectObject(key) {
     const uncertain=[s.uncertainStart?'起点不确定':'',s.uncertainEnd?'止点不确定':''].filter(Boolean).join('，');
     return `${Math.floor(s.start)}—${Math.ceil(s.end)-1}年${uncertain?`（${uncertain}）`:''}`;
   }).join('、');
-  $('detail-content').innerHTML=`<p class="ov-chip" style="background:${badge.fill}"><span>${badge.text}</span>${escape(rawTitle(object))}</p><p class="ov-muted">${escape(object.orgId?`${objectMap.get(`i:${object.orgId}`)?.title || '机构'}的编制`:object.group || object.category || '机构')}</p><p>${periods?`存续区间：${escape(periods)}`:'暂无可定位到年份的存续区间。'}</p><div class="ov-detail-actions"><button data-fit-object="${escape(key)}">查看完整存续</button><a href="./?view=evolution&entity=${object.entityId}">打开详细演变</a></div>${object.roleEvidence?`<details class="ov-source"><summary>显示优先级依据</summary><p>${escape(object.roleEvidence)}</p><p class="ov-muted">由现有记载生成的展示排序，尚未进行历史重要性标注。</p></details>`:''}<h3>变化记载 · ${events.length}</h3>${events.length?eventList(events):'<p class="ov-muted">未记录可分类的独立变化。</p>'}<div id="source-content"><p class="ov-muted">正在读取词条原文…</p></div>`;
+  $('detail-content').innerHTML=`${selectedListHtml()}<p class="ov-chip" style="background:${badge.fill}"><span>${badge.text}</span>${escape(rawTitle(object))}</p><p class="ov-muted">${escape(object.orgId?`${objectMap.get(`i:${object.orgId}`)?.title || '机构'}的编制`:object.group || object.category || '机构')}</p><p>${periods?`存续区间：${escape(periods)}`:'暂无可定位到年份的存续区间。'}</p><div class="ov-detail-actions"><button data-fit-object="${escape(key)}">查看完整存续</button><a href="./?view=evolution&entity=${object.entityId}">打开详细演变</a></div>${object.roleEvidence?`<details class="ov-source"><summary>显示优先级依据</summary><p>${escape(object.roleEvidence)}</p><p class="ov-muted">由现有记载生成的展示排序，尚未进行历史重要性标注。</p></details>`:''}<h3>变化记载 · ${events.length}</h3>${events.length?eventList(events):'<p class="ov-muted">未记录可分类的独立变化。</p>'}<div id="source-content"><p class="ov-muted">正在读取词条原文…</p></div>`;
   loadEvidence('entity',object.entityId).then(data=>{if(token===detailVersion && $('source-content')) $('source-content').innerHTML=dictionaryHtml(data);}).catch(error=>{if(token===detailVersion && $('source-content')) $('source-content').textContent=`原文读取失败：${error.message}`;});
   pendingScrollKey=key;schedule();
 }
@@ -364,10 +510,21 @@ async function loadEvidence(type,id) {
   const response=await fetch(`/api/details/${type}/${encodeURIComponent(id)}`);if(!response.ok)throw new Error(`HTTP ${response.status}`);
   const data=await response.json();evidenceCache.set(key,data);return data;
 }
-function clearSelection() { state.focus=null;state.event=null;state.selectedEvents=[];state.eventCategory=null;detailVersion++;$('detail-title').textContent='选中对象信息';$('detail-content').innerHTML=DEFAULT_DETAIL;document.body.classList.remove('has-details');hideTooltip();schedule(); }
+// 已选对象列表（多选）：色点为该对象的系统色，点名称切换右栏，× 取消选中。
+function selectedListHtml() {
+  if(state.selected.length<2)return '';
+  return `<div class="ov-selected-list"><span class="ov-muted">已选 ${state.selected.length} 个${state.view==='focused'?' · 聚焦视图':''}</span>${state.selected.map(k=>{const o=objectMap.get(k);return o?`<span class="ov-selected-item${k===state.focus?' is-current':''}"><i style="background:${selectionColor(k)}"></i><button type="button" data-object="${escape(k)}">${escape(rawTitle(o))}</button><button type="button" class="ov-unselect" data-unselect="${escape(k)}" aria-label="取消选中">×</button></span>`:'';}).join('')}</div>`;
+}
+function deselect(key) {
+  state.selected=state.selected.filter(k=>k!==key);
+  if(!state.selected.length){clearSelection();return;}
+  if(state.focus===key||!state.selected.includes(state.focus))selectObject(state.selected.at(-1));else{const html=$('detail-content').querySelector('.ov-selected-list');if(html)html.outerHTML=selectedListHtml();schedule();}
+}
+function clearSelection() { state.selected=[];state.view='global';state.focus=null;state.event=null;state.selectedEvents=[];state.eventCategory=null;detailVersion++;$('detail-title').textContent='选中对象信息';$('detail-content').innerHTML=DEFAULT_DETAIL;document.body.classList.remove('has-details');hideTooltip();schedule(); }
 function activate(target) {
   if(target.dataset.events){const events=[...new Set(target.dataset.events.split('|'))].map(id=>eventMap.get(id)).filter(Boolean);if(events.length===1)selectEvent(events[0].id);else{state.selectedEvents=events.map(e=>e.id);state.event=null;showEventList(events,'邻近变化');schedule();}return;}
   if(target.dataset.event){selectEvent(target.dataset.event);return;}
+  if(target.dataset.unselect){deselect(target.dataset.unselect);return;}
   if(target.dataset.object){selectObject(target.dataset.object);return;}
   if(target.dataset.fitObject){const o=objectMap.get(target.dataset.fitObject);if(o?.segments?.length)setRange([Math.min(...o.segments.map(s=>s.start))-2,Math.max(...o.segments.map(s=>s.end))+2]);return;}
   if(target.dataset.bin){selectBin(Number(target.dataset.bin),target.dataset.category);return;}
@@ -378,37 +535,39 @@ function selectBin(index,category) {
   state.selectedEvents=events.map(e=>e.id);state.event=null;state.focus=null;
   showEventList(events,`${bin.labelStart===bin.labelEnd?bin.labelStart:`${bin.labelStart}—${bin.labelEnd}`}年 · ${categoryMap.get(category)?.label || '变化'}`);schedule();$('plot-scroll').scrollTop=0;
 }
-document.addEventListener('click',event=>{const target=event.target.closest('[data-events],[data-event],[data-object],[data-fit-object],[data-bin]');if(target)activate(target);});
+// 主图与聚焦视图中的对象：单击切换选中（可多选），双击进入/退出聚焦视图（TimeScape）。其余位置单击即选中。
+let plotClickTimer=null;
+document.addEventListener('click',event=>{
+  const target=event.target.closest('[data-unselect],[data-events],[data-event],[data-object],[data-fit-object],[data-bin],[data-link]');
+  if(!target)return;
+  if(target.dataset.link!=null){const link=focusedLinks[Number(target.dataset.link)];if(link?.eventId)selectEvent(String(link.eventId));return;}
+  const inPlot=$('plot').contains(target) && target.dataset.object && !target.dataset.events;
+  if(!inPlot){activate(target);return;}
+  const key=target.dataset.object;
+  clearTimeout(plotClickTimer);
+  plotClickTimer=setTimeout(()=>{plotClickTimer=null;if(state.selected.includes(key))deselect(key);else selectObject(key);},240);
+});
+document.addEventListener('dblclick',event=>{
+  if(!$('plot').contains(event.target))return;
+  clearTimeout(plotClickTimer);plotClickTimer=null;
+  const key=event.target.closest('[data-object]')?.dataset.object;
+  if(state.view==='focused'){
+    // 聚焦视图中双击相关对象：以它为新的焦点（PivotPaths 式切换）；双击焦点或空白：回到全局视图。
+    if(key && !state.selected.includes(key)){state.selected=[];selectObject(key);state.view='focused';schedule();return;}
+    state.view='global';schedule();return;
+  }
+  if(!key)return;
+  if(!state.selected.includes(key))selectObject(key);
+  state.view='focused';pendingVerticalScroll=0;schedule();
+});
 document.addEventListener('keydown',event=>{
   if(['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName))return;
-  if(event.key==='Escape'){hideTooltip();document.body.classList.remove('objects-open');clearSelection();return;}
+  if(event.key==='Escape'){hideTooltip();document.body.classList.remove('objects-open');if(state.view==='focused'){state.view='global';schedule();}else clearSelection();return;}
   if(event.key==='Enter'||event.key===' '){const target=event.target.closest('g[role=button],rect[role=button]');if(target){event.preventDefault();activate(target);}}
 });
-// 悬停：参照 TimeScape，把悬停对象临时当作选中——主图中它和相关对象保持，其余变淡，
-// 右栏临时显示它的信息与上下文；不重新布局，移开即恢复。事件图标上方只显示事件名。
-let hoverKey=null,hoverFromList=false;
-function relatedKeysOf(key){
-  const keys=new Set([key]),object=objectMap.get(key);if(!object)return keys;
-  if(object.type==='institution')for(const o of model.objects)if(o.orgId===object.entityId)keys.add(o.key);
-  if(object.orgId!=null)keys.add(`i:${object.orgId}`);
-  for(const relation of model.relations || []){
-    const ends=[...(relation.sourceKeys || []),...(relation.targetKeys || [])];
-    if(ends.includes(key))ends.forEach(k=>keys.add(k));
-  }
-  return keys;
-}
-function applyHoverStyles(){
-  const nodes=$('plot').querySelectorAll('.ov-object[data-object]');
-  if(!hoverKey){nodes.forEach(n=>n.classList.remove('pv-focus','pv-related','pv-dim'));$('plot').classList.remove('is-previewing');return;}
-  const related=relatedKeysOf(hoverKey);
-  $('plot').classList.add('is-previewing');
-  nodes.forEach(n=>{
-    const key=n.dataset.object;
-    n.classList.toggle('pv-focus',key===hoverKey);
-    n.classList.toggle('pv-related',key!==hoverKey && related.has(key));
-    n.classList.toggle('pv-dim',!related.has(key));
-  });
-}
+// 悬停：参照 TimeScape，悬停对象即临时选中——与单击一样参与单体布局、色条与不透明度，
+// 右栏临时显示它的信息与上下文；移开即撤销。为免布局变化后鼠标下的对象来回切换，重排做短暂防抖。
+let hoverKey=null,hoverFromList=false,hoverTimer=null;
 function renderHoverPreview(){
   const preview=$('detail-preview'),real=$('detail-content');
   const object=hoverKey && hoverKey!==state.focus ? objectMap.get(hoverKey) : null;
@@ -419,10 +578,10 @@ function renderHoverPreview(){
   preview.hidden=false;real.hidden=true;
 }
 function setHover(key,{fromList=false}={}){
-  if(key===hoverKey)return;
-  hoverKey=key && objectMap.has(key)?key:null;hoverFromList=Boolean(hoverKey&&fromList);
-  applyHoverStyles();renderHoverPreview();
-  if(!hoverFromList)renderContext();
+  const next=key && objectMap.has(key)?key:null;
+  if(next===hoverKey)return;
+  clearTimeout(hoverTimer);
+  hoverTimer=setTimeout(()=>{hoverKey=next;hoverFromList=Boolean(next&&fromList);renderHoverPreview();if(state.detail>1.001)scheduleInteractive();else schedule();},next?90:160);
 }
 function showEventLabel(marker,events){
   const t=$('tooltip'),box=marker.getBoundingClientRect();
@@ -432,6 +591,8 @@ function showEventLabel(marker,events){
   t.style.top=`${Math.max(8,box.top-t.offsetHeight-6)}px`;
 }
 $('plot').addEventListener('pointermove',event=>{
+  const link=event.target.closest('[data-link]');
+  if(link){const l=focusedLinks[Number(link.dataset.link)];if(l){showTooltip(event,`<strong>${escape(rawTitle(objectMap.get(l.focal)))}—${escape(rawTitle(objectMap.get(l.key)))}</strong><br/>${Math.floor(l.year)}年 · ${escape(l.label)}${l.outside?'（在当前时段外）':''}${l.eventId?'<br/><span class="ov-muted">点击查看这条记载</span>':''}`);}return;}
   const marker=event.target.closest('[data-events]'),row=event.target.closest('[data-object]');
   if(marker){showEventLabel(marker,marker.dataset.events.split('|').map(id=>eventMap.get(id)).filter(Boolean));}
   else{hideTooltip();}

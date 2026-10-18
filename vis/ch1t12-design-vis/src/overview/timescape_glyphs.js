@@ -26,6 +26,8 @@ function safeImageHref(value) {
  */
 export function renderTimescapeGlyphs(items, {
   iconFor = () => '', badgeFor = () => null, colorFor = () => '#756156', selectedKeys = new Set(),
+  // TimeScape：相关对象标上各选中对象的系统色条（长度为关联强度），不透明度表示关联强度。
+  barsFor = () => [], opacityFor = () => null,
   hasSelection = false, markersFor = () => '',
 } = {}) {
   const lines = [], labels = [];
@@ -38,7 +40,9 @@ export function renderTimescapeGlyphs(items, {
     if (!itemLabels.length) continue;
     const availableIndices = new Set(itemLabels.map(label => label.index));
     const selected = selectedKeys.has(item.key);
+    const opacity = opacityFor(item);
     const className = `ov-object${selected ? ' is-selected' : hasSelection ? ' is-dimmed' : ''}`;
+    const groupStyle = opacity != null && finite(opacity) ? ` style="opacity:${Math.max(0, Math.min(1, Number(opacity))).toFixed(3)}"` : '';
     const key = escapeSvg(item.key), title = escapeSvg(item.accessibleTitle || item.title);
     const stroke = escapeSvg(selected ? '#a05343' : colorFor(item));
     const strokeWidth = selected ? 2.1 : 1.2, strokeOpacity = selected ? .9 : .6;
@@ -61,7 +65,7 @@ export function renderTimescapeGlyphs(items, {
           if (!endpoint.hidden) segments.push(`<circle cx="${endpoint.x}" cy="${y}" r="2" fill="${endpoint.start ? stroke : 'var(--paper)'}" stroke="${stroke}" stroke-width="1"/>`);
         }
       }
-      lines.push(`<g class="${className} ov-lifespan" data-object="${key}" data-label-index="${labelIndex}" aria-label="${title}">${segments.join('')}<title>${title}</title></g>`);
+      lines.push(`<g class="${className} ov-lifespan" data-object="${key}" data-label-index="${labelIndex}" aria-label="${title}"${groupStyle}>${segments.join('')}<title>${title}</title></g>`);
     }
     const fontSize = coordinate(item.fontSize), iconSize = finite(item.iconSize) ? coordinate(item.iconSize) : fontSize;
     // 类型标记：给出 badgeFor 时用“色块 + 单字”（机、官、吏），否则退回图片图标。
@@ -77,7 +81,16 @@ export function renderTimescapeGlyphs(items, {
         : href ? `<image href="${href}" x="${labelX}" y="${top}" width="${iconSize}" height="${iconSize}" preserveAspectRatio="xMidYMid meet"/>` : '';
       const contextX = textX + (finite(item.textWidth) ? coordinate(item.textWidth) : 0) + 6;
       const context = item.contextTitle ? `<text class="ov-object-context" x="${contextX}" y="${labelY}" style="font-size:${contextSize}px;opacity:.7">${escapeSvg(item.contextTitle)}</text>` : '';
-      labels.push(`<g class="${className} ov-name" data-object="${key}" data-label-index="${label.index}" role="button" tabindex="0" aria-label="${title}">${image}<text x="${textX}" y="${labelY}" style="font-size:${fontSize}px">${escapeSvg(item.title)}</text>${context}<title>${title}</title></g>`);
+      const textWidth = finite(item.textWidth) ? coordinate(item.textWidth) : fontSize * 2;
+      const bars = (barsFor(item) || []).filter(bar => finite(bar.value) && bar.value > 0);
+      let barX = textX;
+      const barMarkup = bars.map(bar => {
+        const w = Math.max(2, textWidth * Math.min(1, Number(bar.value)) / bars.length);
+        const rect = `<rect class="ov-relevance-bar" x="${barX}" y="${labelY + fontSize * .24 + 1}" width="${w}" height="3" fill="${escapeSvg(bar.color)}"/>`;
+        barX += w + 1;
+        return rect;
+      }).join('');
+      labels.push(`<g class="${className} ov-name" data-object="${key}" data-label-index="${label.index}" role="button" tabindex="0" aria-label="${title}"${groupStyle}>${image}<text x="${textX}" y="${labelY}" style="font-size:${fontSize}px">${escapeSvg(item.title)}</text>${barMarkup}${context}<title>${title}</title></g>`);
     }
     const markers = item.showMarkers ? markersFor(item) : '';
     if (markers) labels.push(`<g class="${className} ov-events" data-object="${key}">${markers}</g>`);

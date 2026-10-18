@@ -25,7 +25,9 @@ export const TIMESCAPE_GEOMETRY = Object.freeze({
   recentRows: 20,
 });
 
-const compareKeys = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
+// 与 localeCompare(b, "en", { numeric: true }) 同序；预建 Collator，避免每次比较重建排序规则（原为布局最大热点）。
+const KEY_COLLATOR = new Intl.Collator("en", { numeric: true });
+const compareKeys = (a, b) => KEY_COLLATOR.compare(String(a), String(b));
 const scoreOf = (object) => Number.isFinite(Number(object.priority)) ? Number(object.priority) : 0;
 const unknownCategory = (value) => !value || /^(unknown|unclassified|未分类|未知|未定|其他)$/i.test(String(value));
 const domainOf = (object) => unknownCategory(object.category) ? null : String(object.category);
@@ -263,9 +265,10 @@ class GeometryIndex {
   }
 
   keys(rectangle) {
+    // 数字键（避免每次查询拼接字符串）；x 方向格数远小于 2^16。
     const keys = [];
     for (let y = Math.floor(rectangle.y1 / 32); y <= Math.floor(rectangle.y2 / 32); y += 1) {
-      for (let x = Math.floor(rectangle.x1 / 128); x <= Math.floor(rectangle.x2 / 128); x += 1) keys.push(`${x}:${y}`);
+      for (let x = Math.floor(rectangle.x1 / 128); x <= Math.floor(rectangle.x2 / 128); x += 1) keys.push(y * 65536 + x);
     }
     return keys;
   }
@@ -321,26 +324,31 @@ function fillNearestGap(item, geometry, contentHeight) {
   if (low > high) return null;
   const offsets = new Set([0, low, high]);
   const epsilon = 1e-7;
-  for (const rectangle of rectangles) {
-    const band = { ...rectangle, y1: rectangle.y1 + low, y2: rectangle.y2 + high };
-    // Only cells in this object's bounded vertical neighborhood are queried.
-    // Every horizontally intersecting obstacle forbids an open offset interval.
-    for (const other of geometry.nearby(band)) {
+  // 每个矩形在整个可移动范围内的邻近障碍只查一次；任何与平移后矩形相交的障碍必在此范围内，
+  // 因此逐个偏移的检查直接用这份列表，判定条件与 geometry.overlaps 相同。
+  const neighbours = rectangles.map((rectangle) => geometry.nearby({ ...rectangle, y1: rectangle.y1 + low, y2: rectangle.y2 + high }));
+  rectangles.forEach((rectangle, index) => {
+    for (const other of neighbours[index]) {
       const forbiddenStart = other.y1 - rectangle.y2;
       const forbiddenEnd = other.y2 - rectangle.y1;
       if (forbiddenStart >= low && forbiddenStart <= high) offsets.add(Math.max(low, forbiddenStart - epsilon));
       if (forbiddenEnd >= low && forbiddenEnd <= high) offsets.add(Math.min(high, forbiddenEnd + epsilon));
     }
-  }
+  });
+  const blocked = (offset) => rectangles.some((rectangle, index) => {
+    const y1 = rectangle.y1 + offset, y2 = rectangle.y2 + offset;
+    for (const other of neighbours[index]) {
+      if (rectangle.x1 < other.x2 && other.x1 < rectangle.x2 && y1 < other.y2 && other.y1 < y2) return true;
+    }
+    return false;
+  });
   const nearestFirst = [...offsets].filter(offset => offset >= low && offset <= high)
     .sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
   for (const offset of nearestFirst) {
+    if (blocked(offset)) continue;
     const shiftedRectangles = rectangles.map(rectangle => ({
       ...rectangle, y1: rectangle.y1 + offset, y2: rectangle.y2 + offset,
     }));
-    // Keep the same exact geometry predicate as strict sampling; boundary
-    // candidates alone are not sufficient under floating-point arithmetic.
-    if (geometry.overlaps(shiftedRectangles)) continue;
     const labels = item.labels.map(label => ({
       ...label,
       y: label.y + offset,
@@ -433,6 +441,89 @@ function addSemanticDetails(items, geometry, { from, to, timeWidth, contentWidth
  * fillGaps 二次补空只平移严格采样落选对象，最多一个对象高度；已接受对象不动。
  * referenceY 保留投影位置，verticalOffset 记录补空位移；x 与真实年份完全不变。
  */
+/**
+ * TimeScape 5.1.3：全局布局与单体布局之间的插值系数。ky 为纵向缩放（>=1），
+ * fullZoom（论文中的 Ky）为完全采用单体布局时的缩放。用 1/ky 抵消放大时行距线性增长，
+ * 把 [1, Ky] 单调映射到 [0, 1]：全景下不动，越放大相关对象越聚拢。
+ */
+export function timescapeBlend(ky, fullZoom) {
+  const k = Number(ky), K = Number(fullZoom);
+  if (!Number.isFinite(k) || k <= 1 || !Number.isFinite(K) || K <= 1) return 0;
+  return Math.min(1, (1 - 1 / k) / (1 - 1 / K));
+}
+
+/**
+ * TimeScape 5.1.2：单体布局。把与 focus 相关的对象沿纵向拉近 focus：
+ * 原在上方的仍在上方、原在下方的仍在下方（侧向保序），用与全局第二步相同的贪心行分配
+ * （同一行内存续区间不重叠），不超出全局布局原有的行范围。关联越强越靠近。
+ * objects 需带 key、referenceRow 与 intervals（全时段存续区间）。返回 Map(key -> 行号)。
+ */
+export function timescapeSingleRows(objects, focusKey, relevance, rowCount) {
+  const byKey = new Map(objects.map((object) => [object.key, object]));
+  const focus = byKey.get(focusKey);
+  const rows = new Map();
+  if (!focus) return rows;
+  const occupied = new Map([[focus.referenceRow, mergedIntervals(focus.intervals || [])]]);
+  const strength = (key) => Number(relevance instanceof Map ? relevance.get(key) : 1) || 0;
+  const related = [...(relevance instanceof Map ? relevance.keys() : relevance || [])]
+    .filter((key) => key !== focusKey && byKey.has(key))
+    .map((key) => byKey.get(key))
+    .sort((a, b) => strength(b.key) - strength(a.key)
+      || Math.abs(a.referenceRow - focus.referenceRow) - Math.abs(b.referenceRow - focus.referenceRow)
+      || compareKeys(a.key, b.key));
+  for (const object of related) {
+    const intervals = mergedIntervals(object.intervals || []);
+    const side = object.referenceRow < focus.referenceRow ? -1 : object.referenceRow > focus.referenceRow ? 1 : 0;
+    let placed = null;
+    // 同行（side=0）先试 focus 所在行，再按原相对位置向外。
+    const steps = side === 0 ? [0] : [];
+    for (let distance = 1; distance < rowCount; distance += 1) steps.push((side || 1) * distance);
+    for (const step of steps) {
+      const row = focus.referenceRow + step;
+      if (row < 0 || row >= rowCount) break;
+      // 只拉近不推远：不越过对象在全局布局中的原位置。
+      if (side !== 0 && Math.abs(step) > Math.abs(object.referenceRow - focus.referenceRow)) break;
+      const used = occupied.get(row) || [];
+      if (!intervalsOverlap(used, intervals)) { placed = row; break; }
+    }
+    if (placed == null) placed = object.referenceRow;
+    occupied.set(placed, mergedIntervals([...(occupied.get(placed) || []), ...intervals]));
+    rows.set(object.key, placed);
+  }
+  return rows;
+}
+
+const smoothStep = (x, beta = 4) => {
+  const v = Math.max(0, Math.min(1, x));
+  return v ** beta / (v ** beta + (1 - v) ** beta || 1);
+};
+
+/**
+ * TimeScape 5.1.3 多选：各选中对象的单体布局按 t_i = F(d_i)/ΣF(d_j) 合成，F(x)=x^β/(x^β+(1-x)^β)，β=4。
+ * 这里 d_i 取选中对象到视口中心的“接近度”（1 为正中），越靠近视口中心的选中对象权重越大；
+ * 对某个选中对象不相关的对象，在该单体布局中保持全局行。返回 Map(key -> 合成后的小数行号)。
+ */
+export function timescapeCombinedRows(objects, selections, { rowCount, centerRow = null, beta = 4 } = {}) {
+  const byKey = new Map(objects.map((object) => [object.key, object]));
+  const singles = selections.map(({ key, relevance }) => ({ key, rows: timescapeSingleRows(objects, key, relevance, rowCount) }))
+    .filter(({ key }) => byKey.has(key));
+  const combined = new Map();
+  if (!singles.length) return combined;
+  const center = Number.isFinite(centerRow) ? centerRow : (rowCount - 1) / 2;
+  const span = Math.max(1, rowCount - 1);
+  const raw = singles.map(({ key }) => smoothStep(1 - Math.min(1, Math.abs(byKey.get(key).referenceRow - center) / span), beta));
+  const total = raw.reduce((a, b) => a + b, 0);
+  const weights = raw.map((value) => (total > 0 ? value / total : 1 / singles.length));
+  const keys = new Set(singles.flatMap(({ rows }) => [...rows.keys()]));
+  for (const key of keys) {
+    const base = byKey.get(key).referenceRow;
+    combined.set(key, singles.reduce((sum, { rows }, index) => sum + weights[index] * (rows.has(key) ? rows.get(key) : base), 0));
+  }
+  return combined;
+}
+
+const referenceCache = new WeakMap();
+
 export function layoutTimescape(objects, {
   range = [960, 1280],
   width = 1000,
@@ -446,6 +537,13 @@ export function layoutTimescape(objects, {
   selectedEventId = null,
   fillGaps = true,
   measureText,
+  // TimeScape 单体布局：[{ key, relevance: Map(key -> 0..1) }]，含悬停的临时选中。
+  selections = [],
+  // 优先采样但不改变纵向位置的对象（例如悬停对象：保证名称不被相关对象挤掉，也不因固定而移动）。
+  leadKeys = [],
+  verticalZoom = 1,
+  fullBlendZoom = null,
+  centerFraction = 0.5,
 } = {}) {
   const from = Number(range[0]);
   const to = Number(range[1]);
@@ -455,11 +553,17 @@ export function layoutTimescape(objects, {
   const pins = new Set(pinnedKeys);
   if (focusKey != null) pins.add(focusKey);
   const related = new Set(relatedKeys);
+  const useSingle = Array.isArray(selections) && selections.length > 0;
+  // 全局参考布局（字号、名称宽度、线性顺序、行分配）与时间范围无关：同一对象数组、同一测量函数、
+  // 同一固定集合与选中排序方式下复用，缩放与平移时只重算投影和采样。
+  const referenceSignature = [measureText, useSingle ? '' : focusKey, useSingle ? '' : [...related].sort().join('|'), [...pins].sort().join('|')];
+  const cachedReference = referenceCache.get(objects);
+  const reuse = cachedReference && cachedReference.signature.every((value, index) => value === referenceSignature[index]);
   const seenKeys = new Set();
-  const referenceObjects = [];
-  const scores = (objects || []).map(scoreOf);
+  const referenceObjects = reuse ? cachedReference.referenceObjects : [];
+  const scores = reuse ? [] : (objects || []).map(scoreOf);
   const minimumScore = Math.min(...scores), maximumScore = Math.max(...scores);
-  for (const object of objects || []) {
+  for (const object of reuse ? [] : objects || []) {
     if (object.key == null || seenKeys.has(object.key)) continue;
     seenKeys.add(object.key);
     const segments = visibleSegments(object, -Infinity, Infinity);
@@ -490,9 +594,22 @@ export function layoutTimescape(objects, {
   const timeWidth = minimumWidth * scaleZoom;
   const contentWidth = referenceObjects.reduce((value, object) => Math.max(value, object.labelWidth + 6), timeWidth);
   const viewportHeight = finiteAtLeast(height, rowHeight, 500);
-  const orderedReference = priorityOrder(referenceObjects);
-  const distributed = distributedOrder(orderedReference, focusKey, related);
-  const rowCount = packReferenceRows(distributed);
+  let orderedReference, rowCount;
+  if (reuse) ({ orderedReference, rowCount } = cachedReference);
+  else {
+    orderedReference = priorityOrder(referenceObjects);
+    // 有单体布局时，全局布局不随选中改变（保持心智地图），相关对象的聚拢交给插值。
+    const distributed = useSingle ? distributedOrder(orderedReference, null, new Set()) : distributedOrder(orderedReference, focusKey, related);
+    rowCount = packReferenceRows(distributed);
+    for (const object of referenceObjects) object.intervals = object.visibleSegments.map((s) => ({ start: s.start, end: s.end }));
+    if (objects && typeof objects === 'object') referenceCache.set(objects, { signature: referenceSignature, referenceObjects, orderedReference, rowCount });
+  }
+  const blendZoom = Number.isFinite(fullBlendZoom) ? fullBlendZoom
+    : Math.max(1.5, Math.min(12, (rowCount * rowHeight * 0.55) / Math.max(rowHeight, viewportHeight / Math.max(1, verticalZoom))));
+  const blend = useSingle ? timescapeBlend(verticalZoom, blendZoom) : 0;
+  const combinedRows = useSingle && blend > 0
+    ? timescapeCombinedRows(referenceObjects, selections, { rowCount, centerRow: centerFraction * Math.max(0, rowCount - 1) })
+    : new Map();
   const orderedPins = referenceObjects.filter((object) => pins.has(object.key))
     .sort((a, b) => a.referenceRow - b.referenceRow || compareKeys(a.key, b.key));
   const pinnedRows = orderedPins.map((object) => object.referenceRow);
@@ -514,9 +631,14 @@ export function layoutTimescape(objects, {
   const positioned = new Map(candidates.map((object) => {
     const { visibleSegments: _visibleSegments, visibleMarkerYears: _visibleMarkerYears, referenceRow, labelWidth: _labelWidth, ...original } = object;
     // 即使两个固定对象在全局参考域共用一行，宽时间窗压缩标签后也仍各有独立空间。
+    const rowYAt = (row) => {
+      const low = Math.max(0, Math.min(rowCount - 1, Math.floor(row))), high = Math.min(rowCount - 1, low + 1), f = row - low;
+      return rowY[low] + (rowY[high] - rowY[low]) * Math.max(0, Math.min(1, f));
+    };
     const y = pins.has(object.key)
       ? top + referenceRow * scaleY + pinnedOrder.get(object.key) * rowHeight
-      : rowY[referenceRow];
+      : combinedRows.has(object.key) ? rowYAt((1 - blend) * referenceRow + blend * combinedRows.get(object.key))
+        : rowY[referenceRow];
     const horizontal = horizontalGeometry(object, from, to, timeWidth);
     const markersVisible = showMarkers || semanticZoom >= TIMESCAPE_SEMANTICS.markersZoom || pins.has(object.key);
     // Keep even a selected event circle and the route's expanded label obstacle
@@ -558,9 +680,11 @@ export function layoutTimescape(objects, {
     items.push(item);
   }
   const remainder = ordered.filter((object) => !pins.has(object.key));
+  const leads = new Set(leadKeys);
   const samplingOrder = [
-    ...remainder.filter((object) => related.has(object.key)),
-    ...remainder.filter((object) => !related.has(object.key)),
+    ...remainder.filter((object) => leads.has(object.key)),
+    ...remainder.filter((object) => !leads.has(object.key) && related.has(object.key)),
+    ...remainder.filter((object) => !leads.has(object.key) && !related.has(object.key)),
   ];
   const rejected = [];
   for (const object of samplingOrder) {
@@ -597,6 +721,8 @@ export function layoutTimescape(objects, {
     omittedCount: candidates.length - items.length,
     rowHeight,
     referenceRowCount: rowCount,
+    blend,
+    blendZoom,
   };
 }
 

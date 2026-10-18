@@ -156,3 +156,17 @@ test('type badge draws a colored square with one escaped character instead of th
   const hostile = renderTimescapeGlyphs([object()], { badgeFor: () => ({ text: '<b>', fill: '" onload="bad' }) }).labels;
   assert.ok(!hostile.includes('<b>') && !hostile.includes('" onload'));
 });
+
+test('relevance bars and opacity encode each selected object association', () => {
+  const { labels, lines } = renderTimescapeGlyphs([object()], {
+    barsFor: () => [{ color: '#a05343', value: 1 }, { color: '#3f5f7a', value: .5 }],
+    opacityFor: () => .6,
+  });
+  assert.equal((labels.match(/class="ov-relevance-bar"/g) || []).length, 2);
+  assert.match(labels, /fill="#a05343"/);
+  assert.match(labels, /style="opacity:0\.600"/);
+  assert.match(lines, /style="opacity:0\.600"/);
+  assert.ok(!renderTimescapeGlyphs([object()]).labels.includes('ov-relevance-bar'));
+  // 不设透明度（null）时不能被当成 0 而隐藏对象。
+  assert.ok(!renderTimescapeGlyphs([object()], { opacityFor: () => null }).labels.includes('opacity:'));
+});

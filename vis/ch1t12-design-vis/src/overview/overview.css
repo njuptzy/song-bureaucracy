@@ -110,13 +110,8 @@ body.has-details{--detail:330px;}
 /* 时间轴只占中间栏，左右栏通到页面底部（同 TimeScape） */
 .ov-scene>.ov-footer{padding-left:var(--plot-pad);padding-right:var(--plot-pad);}
 
-/* 悬停预览（同 TimeScape）：悬停对象与相关对象保持，其余变淡；右栏临时显示悬停对象 */
-#plot.is-previewing .ov-object.pv-dim{opacity:.18;}
-#plot.is-previewing .ov-object.pv-related,#plot.is-previewing .ov-object.pv-focus{opacity:1;}
-#plot .ov-object.pv-focus>text{fill:#833e30;}
+/* 悬停时右栏临时显示悬停对象（同 TimeScape） */
 #plot .ov-object .ov-kind-mark text{fill:#fff;}
-#plot .ov-object.pv-focus .life{stroke:#a05343!important;stroke-opacity:.95!important;stroke-width:2.1!important;}
-#plot .ov-object.pv-related .life{stroke-opacity:.9!important;}
 .ov-detail-preview{flex:1;min-height:0;overflow:auto;padding:8px 14px 14px;font-size:13.5px;line-height:1.75;background:#f3ece066;}
 .ov-detail-preview h3{font-size:15px;font-weight:400;margin:14px 0 6px;}
 .ov-detail-preview p{margin:5px 0;}
@@ -129,3 +124,20 @@ body.has-details{--detail:330px;}
 .ov-panel-head small{font-size:11px;}
 .ov-panel-head button{color:var(--muted);}
 .ov-side-search{border-bottom:0;padding-bottom:4px;}
+
+/* 多选与聚焦视图 */
+.ov-relevance-bar{pointer-events:none;}
+.ov-selected-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:2px 0 8px;font-size:12px;}
+.ov-selected-item{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--rule);border-radius:2px;padding:0 2px 0 5px;}
+.ov-selected-item.is-current{border-color:var(--red);}
+.ov-selected-item i{width:8px;height:8px;border-radius:50%;display:inline-block;}
+.ov-selected-item button{min-height:0;padding:1px 3px;border:0;font-size:12px;}
+.ov-unselect{color:var(--muted);}
+.ov-scene-mode{margin-right:8px;padding:0 6px;border:1px solid var(--red);color:var(--red);border-radius:2px;font-size:11px;}
+.ov-focus-link{fill:none;stroke-width:1.2;cursor:pointer;}
+.ov-focus-link:hover{stroke-width:2.6;}
+.ov-focus-link.is-outside{stroke-width:1.6;}
+.ov-focal .life{fill:none;}
+.ov-focus-related{cursor:pointer;}
+.ov-focus-related:hover text{fill:#833e30;}
+.ov-focus-related .ov-kind-mark text{fill:#fff!important;}

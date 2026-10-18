@@ -678,3 +678,63 @@ describe("TimeScape full-data event aggregation", () => {
     assert.throws(() => aggregateTimescapeEvents([], { binYears: 1.5 }), RangeError);
   });
 });
+
+import { timescapeBlend, timescapeSingleRows, timescapeCombinedRows } from './timescape_layout.js';
+const test = it;
+
+test('TimeScape blend maps vertical zoom [1, Ky] onto [0, 1] through 1/ky', () => {
+  assert.equal(timescapeBlend(1, 4), 0);
+  assert.equal(timescapeBlend(4, 4), 1);
+  assert.equal(timescapeBlend(8, 4), 1);
+  assert.ok(Math.abs(timescapeBlend(2, 4) - (1 - 1 / 2) / (1 - 1 / 4)) < 1e-9);
+  assert.equal(timescapeBlend(3, 1), 0);
+});
+
+test('single layout pulls related objects toward the focus without crossing sides or overlapping in a row', () => {
+  const o = (key, row, start, end) => ({ key, referenceRow: row, intervals: [{ start, end }] });
+  const objects = [o('a', 0, 960, 1000), o('b', 2, 960, 1000), o('f', 5, 1000, 1100), o('c', 9, 1000, 1050), o('d', 8, 1020, 1040), o('x', 4, 960, 1280)];
+  const rows = timescapeSingleRows(objects, 'f', new Map([['a', 1], ['b', .5], ['c', .9], ['d', .2]]), 10);
+  assert.equal(rows.get('a'), 4); // 上方最近一行
+  assert.equal(rows.get('b'), 3); // 同在上方，下一行
+  assert.equal(rows.get('c'), 6); // 原在下方，仍在下方
+  assert.equal(rows.get('d'), 7); // 与 c 在 6 行重叠，顺延
+  assert.ok(!rows.has('x'));     // 不相关对象不动
+  assert.ok([...rows.values()].every((row) => row >= 0 && row < 10));
+});
+
+test('a related object never moves farther than its global row, and multi-selection blends by viewport proximity', () => {
+  const o = (key, row) => ({ key, referenceRow: row, intervals: [{ start: 960, end: 1000 }] });
+  const objects = [o('p', 4), o('f', 5), o('g', 0), o('q', 9)];
+  // p 已紧邻 f，但同一时段 4 行没有被占，保持 4 行。
+  assert.equal(timescapeSingleRows(objects, 'f', new Map([['p', 1]]), 10).get('p'), 4);
+  const combined = timescapeCombinedRows(objects, [
+    { key: 'f', relevance: new Map([['q', 1]]) },
+    { key: 'g', relevance: new Map([['q', 1]]) },
+  ], { rowCount: 10, centerRow: 5 });
+  // 视口中心在 f 处：f 的单体布局（q→6 行）权重高于远处 g 的单体布局（q→1 行），合成结果更靠近 6。
+  assert.ok(combined.get('q') > 3.5 && combined.get('q') < 6, String(combined.get('q')));
+  const atG = timescapeCombinedRows(objects, [
+    { key: 'f', relevance: new Map([['q', 1]]) },
+    { key: 'g', relevance: new Map([['q', 1]]) },
+  ], { rowCount: 10, centerRow: 0 });
+  assert.ok(atG.get('q') < combined.get('q'));
+});
+
+test('selections keep the global layout stable and only move related objects as zoom grows', () => {
+  const objects = Array.from({ length: 30 }, (_, i) => ({ key: `o${i}`, title: `对象${i}`, priority: 1 - i / 40, segments: [{ start: 960 + (i % 5) * 60, end: 1020 + (i % 5) * 60 }] }));
+  const base = { range: [960, 1280], width: 900, height: 600, measureText: (t, o) => t.length * o.fontSize };
+  const plain = layoutTimescape(objects, base);
+  const selections = [{ key: 'o3', relevance: new Map([['o20', 1], ['o25', .6]]) }];
+  const atOverview = layoutTimescape(objects, { ...base, pinnedKeys: ['o3'], relatedKeys: ['o20', 'o25'], selections, verticalZoom: 1 });
+  const zoomed = layoutTimescape(objects, { ...base, height: 600 * 6, pinnedKeys: ['o3'], relatedKeys: ['o20', 'o25'], selections, verticalZoom: 6, fullBlendZoom: 4 });
+  assert.equal(atOverview.blend, 0);
+  assert.equal(zoomed.blend, 1);
+  const rowOf = (layout, key) => layout.positionsByKey.get(key)?.row;
+  // 全局行号与无选中时一致（心智地图不变）。
+  for (const key of ['o3', 'o10', 'o20']) assert.equal(rowOf(atOverview, key), rowOf(plain, key));
+  const focusY = zoomed.positionsByKey.get('o3').y;
+  const relatedGap = Math.abs(zoomed.positionsByKey.get('o20').y - focusY);
+  const plainZoomed = layoutTimescape(objects, { ...base, height: 600 * 6 });
+  const plainGap = Math.abs(plainZoomed.positionsByKey.get('o20').y - plainZoomed.positionsByKey.get('o3').y);
+  assert.ok(relatedGap < plainGap, `${relatedGap} < ${plainGap}`);
+});
