@@ -1,5 +1,5 @@
 // TimeScape 式存续线布局。对象身份、存续期与优先级由模型负责，本模块不推断史实。
-// 参考行与确定性采样顺序不依赖 zoom；放大时只增加几何空间，不重新随机抽样。
+// 全量存续线始终输出；只对详细标签与事件图标按重要性避让。
 
 export const TIMESCAPE_GEOMETRY = Object.freeze({
   rowHeight: 36,
@@ -272,6 +272,7 @@ class GeometryIndex {
  * timeWidth 始终是年份轴宽度；超长标签只增加 contentWidth，不改变年份比例尺。
  * 参考行来自传入对象的完整时间域，改变 range 只裁切 x，不重新分配参考行。
  * markerYears 传入所有精确事件年份，包含存续段外的事件；筛选类别不应改变此数组。
+ * contextItems 保留全部候选的真实存续段/变化点，items 是可读标签与事件的前景层。
  * pinnedKeys 应包含已选对象及已选事件的全部端点；focusKey 本身自动固定。
  */
 export function layoutTimescape(objects, {
@@ -380,19 +381,22 @@ export function layoutTimescape(objects, {
   for (const object of samplingOrder) {
     const item = positioned.get(object.key);
     const rectangles = rectanglesFor(item);
-    if (!geometry.overlaps(rectangles)) items.push(item);
-    // 包括暂时隐藏的高优先级对象：增大空间后它出现时，不会挤掉已有可见对象。
-    // 这是可渐进显示的保守采样，不承诺最大化每一帧的线条数量。
-    geometry.insert(rectangles);
+    // 未展开的标签不占位。其存续线仍在 contextItems 中，不能因标签相撞而消失。
+    if (!geometry.overlaps(rectangles)) {
+      items.push(item);
+      geometry.insert(rectangles);
+    }
   }
   items.sort((a, b) => a.y - b.y || compareKeys(a.key, b.key));
   return {
     items,
+    contextItems: [...positioned.values()].sort((a, b) => a.y - b.y || compareKeys(a.key, b.key)),
+    contextOpacity: Math.max(0.12, Math.min(0.5, scaleY * 0.7 || 0.5)),
     contentWidth,
     timeWidth,
     contentHeight: Math.max(viewportHeight, (rowY.at(-1) ?? top) + bottom),
     totalCandidates: candidates.length,
-    hiddenCount: candidates.length - items.length,
+    unlabelledCount: candidates.length - items.length,
     rowHeight,
     referenceRowCount: rowCount,
   };

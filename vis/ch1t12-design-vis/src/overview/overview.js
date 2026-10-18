@@ -4,7 +4,8 @@ import { createProjectTimeline } from './project_timeline.js';
 import { renderDictionaryHtml as dictionaryHtml, renderEvidenceHtml as evidenceHtml } from './timescape_evidence.js';
 import { routeTimescapeRelation } from './timescape_routes.js';
 import { clusterTimescapeMarkers } from './timescape_marks.js';
-import { formatTimelineHeader, buildTimelineYearTicks } from '../utils/timeline_data.js';
+import { renderTimescapeContext, hitTestTimescapeContext } from './timescape_context.js';
+import { buildTimelineYearTicks } from '../utils/timeline_data.js';
 
 const $ = (id) => document.getElementById(id);
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
@@ -19,7 +20,7 @@ const CATEGORIES = [
 ];
 const categoryMap = new Map(CATEGORIES.map(c => [c.key, c]));
 const categoryColors = { '中央机构':'#735632', '内廷机构':'#956e58', '路级机构':'#617864', '州县机构':'#697d87', '军队机构':'#89636b' };
-const state = { range:[960,1280], year:1080, type:'all', category:'', query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], listLimit:100 };
+const state = { range:[960,1280], type:'all', category:'', query:'', detail:1, focus:null, event:null, eventCategory:null, selectedEvents:[], listLimit:100 };
 let model, core, axis, worker, layout, frame = 0, detailVersion = 0, width = 0, pad = 20, pendingScrollKey = null;
 let objectMap = new Map(), eventMap = new Map(), eventsByKey = new Map(), markersByKey = new Map();
 const evidenceCache = new Map();
@@ -29,7 +30,6 @@ const inRange = (e) => {
   const years=[e.startYear,e.year,e.endYear].filter(isFiniteYear).map(Number);
   return years.length>0 && Math.min(...years)<state.range[1] && Math.max(...years)>=state.range[0];
 };
-const objectInRange = (o) => (o.segments || []).some(s => s.start < state.range[1] && s.end > state.range[0]);
 const displayTitle = (o) => o.orgId ? `${objectMap.get(`i:${o.orgId}`)?.title || '所属机构'} · ${o.title}` : o.title;
 const rawTitle = (o) => o?.title || '对象';
 const labelForTime = (e) => e.time || (isFiniteYear(e.year) ? `${Math.floor(e.year)}年` : '年代未明');
@@ -55,7 +55,7 @@ function showTooltip(event, html) {
   t.style.left = `${Math.max(8,Math.min(event.clientX+14,innerWidth-t.offsetWidth-12))}px`;
   t.style.top = `${Math.max(8,Math.min(event.clientY+14,innerHeight-t.offsetHeight-12))}px`;
 }
-function hideTooltip() { $('tooltip').hidden = true; }
+function hideTooltip() { $('tooltip').hidden = true; $('context-hover')?.replaceChildren(); }
 function selectedContext() {
   const pin = new Set(), related = new Set(), relations = [];
   if (state.focus) pin.add(state.focus);
@@ -113,7 +113,7 @@ function render() {
   const hasSelection = Boolean(state.focus || state.event || state.selectedEvents.length || state.eventCategory);
   const itemMap = new Map(layout.items.map(i => [i.key,i]));
   const grid = ticks().map(year => `<line x1="${x(year)}" x2="${x(year)}" y1="19" y2="${h}"/><text x="${x(year)}" y="11" text-anchor="middle">${year}</text>`).join('');
-  const yearLine=state.year>=state.range[0]&&state.year<state.range[1]?`<line class="ov-year-line" x1="${x(state.year)}" x2="${x(state.year)}" y1="16" y2="${h}"/>`:'';
+  const contextLines=renderTimescapeContext(layout.contextItems,{width,colorFor:o=>categoryColors[o.category] || '#756156'});
   const contentWidth=Math.max(width,layout.contentWidth || width)+(context.relations.length?40:0);
   const clustersByKey=new Map(layout.items.map(o=>[o.key,clusterTimescapeMarkers((markersByKey.get(o.key)||[]).filter(e=>e.year>=state.range[0]&&e.year<state.range[1]&&(!state.eventCategory||e.category===state.eventCategory)),{yearToX:x,selectedId:state.event})]));
   const labelObstacles=layout.items.map(o=>({x1:o.labelX-4,x2:o.labelX+o.labelWidth+4,y1:o.labelY+4,y2:o.labelY+24}));
@@ -157,17 +157,19 @@ function render() {
     return `<g class="ov-object${selected?' is-selected':hasSelection?' is-dimmed':''}" data-object="${escape(o.key)}" role="button" tabindex="0" aria-label="${escape(o.title)}">${segs}${label}${marks}<title>${escape(o.title)} · ${o.type==='institution'?'机构':'编制'}${o.roleEvidence?` · ${o.roleEvidence}`:''}</title></g>`;
   }).join('');
   $('plot').setAttribute('width',contentWidth+pad*2);$('plot').setAttribute('height',h);
-  $('plot').innerHTML=`<defs><marker id="relation-arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path d="M0,0L5,2.5L0,5" fill="#a05343"/></marker></defs><g transform="translate(${pad},0)"><g class="ov-grid">${grid}</g>${yearLine}<g class="ov-relations">${relations}</g>${lines}</g>`;
-  $('empty').hidden=layout.items.length>0;
-  $('scene-status').textContent=`显示 ${layout.items.length} / ${layout.totalCandidates ?? candidates.filter(objectInRange).length} 个对象${hasSelection?' · 已选对象与事件参与者保留':''}${unrouted?` · ${unrouted} 条连接空间不足，可展开细节查看`:''}`;
+  $('plot').innerHTML=`<defs><marker id="relation-arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path d="M0,0L5,2.5L0,5" fill="#a05343"/></marker></defs><g transform="translate(${pad},0)"><g class="ov-grid">${grid}</g><g class="ov-context" stroke-opacity="${layout.contextOpacity}" opacity="${hasSelection ? .5 : 1}">${contextLines}</g><g id="context-hover" class="ov-context-hover"></g><g class="ov-relations">${relations}</g>${lines}</g>`;
+  $('empty').hidden=layout.contextItems.length>0;
+  const lifeCount=layout.contextItems.filter(o=>o.intervals.length).length;
+  const markerOnlyCount=layout.contextItems.filter(o=>!o.intervals.length&&o.markerXs.length).length;
+  $('scene-status').textContent=`全量 ${lifeCount} 条存续线${markerOnlyCount?` · ${markerOnlyCount} 个仅有变化点的对象`:''} · ${layout.items.length} 个展开标签${unrouted?` · ${unrouted} 条连接空间不足，可展开细节查看`:''}`;
   $('range-label').textContent=`${Math.floor(state.range[0])}—${Math.ceil(state.range[1])-1} 年`;
-  $('range-label').title=`当前年份：${formatTimelineHeader(state.year,core.meta.eras,core.meta.emperorReigns)}`;
+  $('range-label').title='同时展示这一时期内的全部存续区间；拖动底轴可放大时段';
   $('clear-selection').disabled=!hasSelection && !state.eventCategory;
   renderHistogram(candidates.filter(filtered)); renderList();
   // Read actual geometry rather than assuming a scrollbar width on macOS.
   const plotBox=$('plot-scroll').getBoundingClientRect(),footer=$('project-timeline').parentElement;
   footer.style.paddingLeft=`${plotBox.left+pad}px`;footer.style.paddingRight=`${Math.max(0,innerWidth-plotBox.left-pad-width)}px`;
-  axis?.update({range:state.range,year:state.year,width});
+  axis?.update({range:state.range,width});
   $('project-timeline').style.width=`${width}px`;
   syncHorizontalScroll();
   if(pendingScrollKey){const item=itemMap.get(pendingScrollKey);if(item)$('plot-scroll').scrollTop=Math.max(0,item.y-$('plot-scroll').clientHeight*.35);pendingScrollKey=null;}
@@ -210,7 +212,7 @@ function renderHistogram(objects) {
     }).join('');
   }).join('')+`<text x="0" y="9">${max} 项</text><line x1="0" x2="${width}" y1="77" y2="77" stroke="#918069" stroke-width=".6"/>`;
   const unbound=events.filter(e=>!e.objectKeys?.length && inRange(e)).length;
-  $('histogram-note').textContent=`每柱 ${binYears} 年 · ${distribution.exactCount ?? distribution.bins.reduce((n,b)=>n+b.total,0)} 项可定年变化 · 含隐藏对象${unbound?`及 ${unbound} 项归属待定记载`:''}`;
+  $('histogram-note').textContent=`每柱 ${binYears} 年 · ${distribution.exactCount ?? distribution.bins.reduce((n,b)=>n+b.total,0)} 项可定年变化 · 全量统计${unbound?`，含 ${unbound} 项归属待定记载`:''}`;
   $('uncertain-events').textContent=`时间待定 ${distribution.uncertainCount || 0}`;
   $('event-legend').innerHTML=CATEGORIES.map(c=>`<button data-category-filter="${c.key}" aria-pressed="${state.eventCategory===c.key}" type="button"><i style="background:${c.color}"></i>${c.label}</button>`).join('');
 }
@@ -244,8 +246,7 @@ function selectEvent(id) {
   if(!event.objectKeys?.includes(state.focus)) state.focus=event.objectKeys?.[0] || null;
   openDetails(event.title || '变化事件');const token=++detailVersion;
   const participants=[...new Set(event.objectKeys || [])].map(k=>objectMap.get(k)).filter(Boolean);
-  const year=isFiniteYear(event.year)?Math.floor(event.year):null;
-  $('detail-content').innerHTML=`<p class="ov-muted">${escape(labelForTime(event))} · ${escape(categoryMap.get(event.category)?.label || '变化')}${event.timeType!=='exact'?' · 时间有不确定性':''}</p><p>${escape(event.text || event.title)}</p><h3>参与对象 · ${participants.length}</h3><div class="ov-detail-actions">${participants.map(o=>`<button data-object="${escape(o.key)}">${escape(displayTitle(o))}</button>`).join('')}</div><div class="ov-detail-actions">${year!=null?`<button data-goto-year="${year}">前往 ${year} 年</button>`:''}${participants[0]?`<a href="./?view=evolution&entity=${participants[0].entityId}">详细演变与核验</a>`:''}</div><div id="source-content"><p class="ov-muted">正在读取本事件的原文证据…</p></div>`;
+  $('detail-content').innerHTML=`<p class="ov-muted">${escape(labelForTime(event))} · ${escape(categoryMap.get(event.category)?.label || '变化')}${event.timeType!=='exact'?' · 时间有不确定性':''}</p><p>${escape(event.text || event.title)}</p><h3>参与对象 · ${participants.length}</h3><div class="ov-detail-actions">${participants.map(o=>`<button data-object="${escape(o.key)}">${escape(displayTitle(o))}</button>`).join('')}</div><div class="ov-detail-actions">${participants[0]?`<a href="./?view=evolution&entity=${participants[0].entityId}">详细演变与核验</a>`:''}</div><div id="source-content"><p class="ov-muted">正在读取本事件的原文证据…</p></div>`;
   if(!participants.length)$('source-content').insertAdjacentHTML('beforebegin','<p class="ov-muted">此事件已计入变化分布；所属机构或编制位置尚不明确，因此没有生成存续线。</p>');
   if(model.relations.some(r=>r.eventId===id && r.branches?.some(b=>b.ambiguousPairMapping || b.sourceKeys?.length>1 || b.targetKeys?.length>1)))$('source-content').insertAdjacentHTML('beforebegin','<p class="ov-muted">这条关系未区分具体编制归属，候选对象已高亮，未绘制未经证实的跨机构连接。</p>');
   // Relations carry their own source entries; endpoint entities supply T/R
@@ -268,7 +269,6 @@ function activate(target) {
   if(target.dataset.events){const events=[...new Set(target.dataset.events.split('|'))].map(id=>eventMap.get(id)).filter(Boolean);if(events.length===1)selectEvent(events[0].id);else{state.selectedEvents=events.map(e=>e.id);state.event=null;showEventList(events,'邻近变化');schedule();}return;}
   if(target.dataset.event){selectEvent(target.dataset.event);return;}
   if(target.dataset.object){selectObject(target.dataset.object);return;}
-  if(target.dataset.gotoYear){state.year=Number(target.dataset.gotoYear);if(state.year<state.range[0]||state.year>=state.range[1])setRange([state.year-10,state.year+11]);schedule();return;}
   if(target.dataset.fitObject){const o=objectMap.get(target.dataset.fitObject);if(o?.segments?.length)setRange([Math.min(...o.segments.map(s=>s.start))-2,Math.max(...o.segments.map(s=>s.end))+2]);return;}
   if(target.dataset.bin){selectBin(Number(target.dataset.bin),target.dataset.category);return;}
 }
@@ -278,16 +278,34 @@ function selectBin(index,category) {
   state.selectedEvents=events.map(e=>e.id);state.event=null;state.focus=null;
   showEventList(events,`${bin.labelStart===bin.labelEnd?bin.labelStart:`${bin.labelStart}—${bin.labelEnd}`}年 · ${categoryMap.get(category)?.label || '变化'}`);schedule();$('plot-scroll').scrollTop=0;
 }
-document.addEventListener('click',event=>{const target=event.target.closest('[data-events],[data-event],[data-object],[data-goto-year],[data-fit-object],[data-bin]');if(target)activate(target);});
+document.addEventListener('click',event=>{const target=event.target.closest('[data-events],[data-event],[data-object],[data-fit-object],[data-bin]');if(target)activate(target);});
 document.addEventListener('keydown',event=>{
   if(['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName))return;
   if(event.key==='Escape'){hideTooltip();$('details').hidden=true;document.body.classList.remove('has-details','objects-open');$('toggle-objects').setAttribute('aria-expanded','false');schedule();return;}
   if(event.key==='Enter'||event.key===' '){const target=event.target.closest('g[role=button],rect[role=button]');if(target){event.preventDefault();activate(target);}}
 });
+function contextAtPointer(event) {
+  if(!layout)return null;
+  const box=$('plot').getBoundingClientRect();
+  const px=event.clientX-box.left-pad,py=event.clientY-box.top-20;
+  if(px<0||px>width)return null;
+  return hitTestTimescapeContext(layout.contextItems,px,py);
+}
+$('plot').addEventListener('click',event=>{
+  if(event.target.closest('[data-object],[data-events]'))return;
+  const item=contextAtPointer(event);if(item)selectObject(item.key);
+});
 $('plot').addEventListener('pointermove',event=>{
   const marker=event.target.closest('[data-events]'),row=event.target.closest('[data-object]');
+  $('context-hover')?.replaceChildren();
   if(marker){const es=marker.dataset.events.split('|').map(id=>eventMap.get(id)).filter(Boolean);showTooltip(event,es.map(e=>`<strong>${escape(labelForTime(e))}</strong> ${escape(e.title || e.text)}`).join('<br/>'));}
-  else if(row){const o=objectMap.get(row.dataset.object);showTooltip(event,`<strong>${escape(displayTitle(o))}</strong><br/>${escape(o.group || o.category || '分类未定')} · 点击查看存续、关系与原文`);}else hideTooltip();
+  else {
+    const item=row?null:contextAtPointer(event),o=objectMap.get(row?.dataset.object || item?.key);
+    if(o){
+      if(item)$('context-hover').innerHTML=renderTimescapeContext([item],{width,colorFor:()=> '#a05343'});
+      showTooltip(event,`<strong>${escape(displayTitle(o))}</strong><br/>${escape(o.group || o.category || '分类未定')} · 点击查看存续、关系与原文`);
+    }else hideTooltip();
+  }
 });
 $('plot').addEventListener('pointerleave',hideTooltip);
 $('plot-scroll').addEventListener('wheel',event=>{
@@ -312,7 +330,7 @@ const resizeObserver=new ResizeObserver(schedule);resizeObserver.observe($('plot
 async function start() {
   const response=await fetch('/data/song-bureaucracy-core.json',{cache:'no-store'});if(!response.ok)throw new Error(`数据读取失败：HTTP ${response.status}`);
   core=await response.json();state.range=[core.meta.yearMin,core.meta.yearMax+1];
-  axis=createProjectTimeline($('project-timeline'),{data:core,onRangeChange:setRange,onYearSelect:year=>{state.year=year;schedule();}});
+  axis=createProjectTimeline($('project-timeline'),{data:core,onRangeChange:setRange});
   axis.ready.catch(error=>{$('scene-status').textContent=`时间轴读取失败：${error.message}`;});
   worker=new Worker(new URL('./timescape.worker.js',import.meta.url),{type:'module'});
   model=await new Promise((resolve,reject)=>{

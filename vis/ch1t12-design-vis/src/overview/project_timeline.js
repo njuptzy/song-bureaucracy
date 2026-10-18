@@ -1,8 +1,6 @@
 import { bindHierarchyHistory } from "../utils/hierarchy_history.js";
 import { HISTORY_GEOMETRY as H } from "../utils/history_geometry.js";
 import {
-  formatTimelineEmperor,
-  formatTimelineRegnalYear,
   normalizeTimelineEras,
   normalizeTimelineEmperorReigns,
   layoutTimelineEraLabels,
@@ -50,6 +48,33 @@ export function projectTimelineBrushRange(startX, endX, range, width) {
   ], range);
 }
 
+/** Shift the whole viewport, retaining its duration even at a domain boundary. */
+export function projectTimelinePanRange(range, offset, domain = [960, 1280]) {
+  const [low, high] = normalizeProjectRange(domain, domain);
+  const [start, end] = normalizeProjectRange(range, [low, high]);
+  const span = end - start;
+  const shift = Number.isFinite(Number(offset)) ? Number(offset) : 0;
+  const nextStart = Math.max(low, Math.min(high - span, start + shift));
+  return [nextStart, nextStart + span];
+}
+
+/** Keyboard actions navigate time intervals; none creates a selected year. */
+export function projectTimelineKeyboardRange(key, range, domain = [960, 1280]) {
+  const normalizedDomain = normalizeProjectRange(domain, domain);
+  const current = normalizeProjectRange(range, normalizedDomain);
+  const span = current[1] - current[0];
+  if (key === "Home") return normalizedDomain;
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    return projectTimelinePanRange(current, Math.max(1, Math.round(span / 10)) * (key === "ArrowRight" ? 1 : -1), normalizedDomain);
+  }
+  if (!["+", "=", "-", "_"].includes(key)) return null;
+  const domainSpan = normalizedDomain[1] - normalizedDomain[0];
+  const nextSpan = Math.min(domainSpan, Math.max(Math.min(3, domainSpan), span * (["+", "="].includes(key) ? 0.7 : 1 / 0.7)));
+  const center = (current[0] + current[1]) / 2;
+  const nextStart = Math.max(normalizedDomain[0], Math.min(normalizedDomain[1] - nextSpan, center - nextSpan / 2));
+  return [nextStart, nextStart + nextSpan];
+}
+
 // Export the label plan for invariant tests; production uses the same shared
 // helpers through bindHierarchyHistory, so the four-year rule stays identical.
 export function projectTimelineLabelPlan(meta, range, width) {
@@ -93,12 +118,11 @@ function adaptOriginalFrame(svg, width) {
 /**
  * width is the shared plot width, excluding the original left labels. The mount
  * must align with the lifespan canvas's plotLeft and leave its label gutter free.
- * A click selects a year; dragging selects a range without moving the year marker.
+ * Dragging selects a time interval. A click never selects an individual year.
  */
 export function createProjectTimeline(container, {
   data,
   onRangeChange = () => {},
-  onYearSelect = () => {},
   labelWidth = PROJECT_TIMELINE_LABEL_WIDTH,
 } = {}) {
   const document = container.ownerDocument;
@@ -108,54 +132,27 @@ export function createProjectTimeline(container, {
   const sourceDomain = [Number(data?.meta?.yearMin ?? 960), lastYear + 1];
   const domain = normalizeProjectRange(sourceDomain, sourceDomain);
   const controller = new AbortController();
-  let state = { range: domain, year: null, width: Math.max(1, container.clientWidth) };
+  let state = { range: domain, width: Math.max(1, container.clientWidth) };
   let source = null;
   let svg = null;
-  let templates = null;
   let drag = null;
   let destroyed = false;
   const originalTouchAction = container.style.touchAction;
   const originalCursor = container.style.cursor;
   container.style.touchAction = "none";
   container.style.cursor = "crosshair";
-  container.setAttribute("aria-label", "项目历史时间轴：单击选择年份，拖动选择时段，双击恢复全宋");
+  container.setAttribute("aria-label", "项目历史时间轴：拖动选择时段，左右键平移时段，加减键缩放时段，Home键或双击恢复全宋");
 
   function drawSelection() {
-    if (!svg || !templates) return;
+    if (!svg) return;
     svg.querySelector(".overview-history-selection")?.remove();
     const layer = svgElement(document, "g", { class: "overview-history-selection", "pointer-events": "none" });
-    const scale = projectTimelineScale(state.range, state.width);
     if (drag?.moved) {
       layer.append(svgElement(document, "rect", {
         x: H.startX + Math.min(drag.startX, drag.endX), y: H.top,
         width: Math.abs(drag.endX - drag.startX), height: H.bottom - H.top,
         fill: "#918069", "fill-opacity": 0.16, stroke: "#563905", "stroke-width": 0.8,
       }));
-    }
-    if (state.year != null && state.year >= state.range[0] && state.year <= state.range[1]) {
-      const x = H.startX + scale.x(state.year);
-      layer.append(svgElement(document, "line", {
-        x1: x, x2: x, y1: H.top, y2: H.bottom,
-        stroke: "#351704", "stroke-width": 0.81, "stroke-dasharray": "2.1 2.1",
-      }));
-      const triangle = templates.originalTriangle.cloneNode(true);
-      triangle.style.removeProperty("display");
-      triangle.setAttribute("transform", `translate(${x - 837.69} 0)`);
-      layer.append(triangle);
-      const labelX = x > H.startX + state.width - 80 ? x - 78 : x + 7;
-      const labels = [
-        `${Math.round(state.year)}年`,
-        formatTimelineEmperor(state.year, data?.meta?.emperorReigns),
-        formatTimelineRegnalYear(state.year, data?.meta?.eras),
-      ];
-      labels.forEach((text, index) => {
-        const label = templates.originalYear.cloneNode(true);
-        label.style.removeProperty("display");
-        label.setAttribute("transform", `translate(${labelX} ${1035.22 + index * 11})`);
-        label.replaceChildren(document.createTextNode(text));
-        if (index) label.style.fontSize = index === 1 ? "9.5px" : "9px";
-        layer.append(label);
-      });
     }
     svg.append(layer);
   }
@@ -170,11 +167,11 @@ export function createProjectTimeline(container, {
     next.setAttribute("height", String(PROJECT_TIMELINE_HEIGHT));
     next.setAttribute("tabindex", "0");
     next.setAttribute("role", "group");
-    next.setAttribute("aria-label", "历史时间轴，左右方向键选择相邻年份");
+    next.setAttribute("aria-label", `历史时间轴，当前时段 ${Math.floor(state.range[0])} 至 ${Math.ceil(state.range[1]) - 1} 年，左右方向键平移时段，加减键缩放，Home键恢复全宋`);
     next.style.cssText = `display:block;overflow:visible;max-width:none;margin-left:-${labelWidth}px`;
     adaptOriginalFrame(next, state.width);
     const scale = projectTimelineScale(state.range, state.width);
-    templates = bindHierarchyHistory(next, {
+    bindHierarchyHistory(next, {
       meta: data?.meta,
       yearScale: year => H.startX + scale.x(year),
       YEAR_MIN: state.range[0], YEAR_MAX: state.range[1],
@@ -203,6 +200,7 @@ export function createProjectTimeline(container, {
     if (event.button !== 0 || event.clientX < container.getBoundingClientRect().left) return;
     const x = plotX(event);
     drag = { pointerId: event.pointerId, startX: x, endX: x, moved: false };
+    svg?.focus({ preventScroll: true });
     container.setPointerCapture?.(event.pointerId);
     event.preventDefault();
   }
@@ -221,19 +219,15 @@ export function createProjectTimeline(container, {
     drawSelection();
     if (finished.moved) {
       onRangeChange(projectTimelineBrushRange(finished.startX, finished.endX, state.range, state.width));
-    } else {
-      onYearSelect(Math.min(lastYear, Math.round(projectTimelineScale(state.range, state.width).year(finished.endX))));
     }
   }
   function cancel() { drag = null; drawSelection(); }
   function reset(event) { if (event.clientX >= container.getBoundingClientRect().left) onRangeChange([...domain]); }
   function keyboard(event) {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const range = projectTimelineKeyboardRange(event.key, state.range, domain);
+    if (!range) return;
     event.preventDefault();
-    const current = state.year ?? Math.round((state.range[0] + state.range[1]) / 2);
-    const year = event.key === "Home" ? state.range[0] : event.key === "End" ? state.range[1]
-      : current + (event.key === "ArrowRight" ? 1 : -1);
-    onYearSelect(Math.min(lastYear, Math.round(Math.max(state.range[0], Math.min(state.range[1], year)))));
+    onRangeChange(range);
   }
   const listeners = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: cancel, dblclick: reset, keydown: keyboard };
   for (const [type, listener] of Object.entries(listeners)) container.addEventListener(type, listener);
@@ -251,7 +245,6 @@ export function createProjectTimeline(container, {
       const previous = state;
       state = {
         range: next.range ? normalizeProjectRange(next.range, domain) : previous.range,
-        year: Object.hasOwn(next, "year") ? next.year : previous.year,
         width: Math.max(1, Number(next.width) || previous.width),
       };
       const changed = state.width !== previous.width || state.range.some((value, index) => value !== previous.range[index]);

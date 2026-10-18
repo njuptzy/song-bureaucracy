@@ -20,7 +20,6 @@ const object = (key, overrides = {}) => ({
 
 const options = { range: [960, 1280], width: 1000, height: 500, measureText: (text) => [...text].length * 15 };
 const keys = (layout) => new Set(layout.items.map((item) => item.key));
-const isSubset = (a, b) => [...a].every((key) => b.has(key));
 
 function assertClear(layout) {
   const { labelHeight, labelOffset, labelPadding, linePadding } = TIMESCAPE_GEOMETRY;
@@ -107,7 +106,7 @@ describe("TimeScape interval layout", () => {
     const data = Array.from({ length: 90 }, (_, index) => object(`pin:${index}`, { priority: index / 90 }));
     const result = layoutTimescape(data, { ...options, height: 64, pinnedKeys: data.map((item) => item.key) });
     assert.equal(result.items.length, data.length);
-    assert.equal(result.hiddenCount, 0);
+    assert.equal(result.unlabelledCount, 0);
     assert.ok(result.contentHeight > 90 * 30);
     assert.ok(result.items.every((item) => item.pinned));
     assertClear(result);
@@ -172,7 +171,7 @@ describe("TimeScape interval layout", () => {
     assertClear(focused);
   });
 
-  it("preserves the visible set while adding detail through height and zoom", () => {
+  it("retains every context line while expanding readable labels through height and zoom", () => {
     const data = Array.from({ length: 400 }, (_, index) => {
       const start = 960 + (index * 31) % 230;
       return object(`org:${index}`, {
@@ -186,8 +185,10 @@ describe("TimeScape interval layout", () => {
     const small = layoutTimescape(data, { ...common, height: 200 });
     const taller = layoutTimescape(data, { ...common, height: 500 });
     const zoomed = layoutTimescape(data, { ...common, height: 500, zoom: 2 });
-    assert.ok(isSubset(keys(small), keys(taller)));
-    assert.ok(isSubset(keys(taller), keys(zoomed)));
+    for (const result of [small, taller, zoomed]) {
+      assert.deepEqual(new Set(result.contextItems.map(item => item.key)), new Set(data.map(item => item.key)));
+      assert.ok(common.pinnedKeys.every(key => keys(result).has(key)));
+    }
     assert.ok(zoomed.items.length > small.items.length);
     [small, taller, zoomed].forEach(assertClear);
     assert.deepEqual(layoutTimescape(data.slice().reverse(), common), layoutTimescape(data, common));
@@ -262,7 +263,8 @@ describe("TimeScape interval layout", () => {
     const started = performance.now();
     const result = layoutTimescape(data, options);
     assert.equal(result.totalCandidates, 6000);
-    assert.equal(result.hiddenCount + result.items.length, 6000);
+    assert.equal(result.unlabelledCount + result.items.length, 6000);
+    assert.equal(result.contextItems.length, 6000);
     assert.ok(performance.now() - started < 5000, "6000-object layout exceeded 5 seconds");
     assertClear(result);
   });

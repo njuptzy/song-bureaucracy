@@ -4,7 +4,10 @@ import {
   normalizeProjectRange,
   projectTimelineScale,
   projectTimelineBrushRange,
+  projectTimelinePanRange,
+  projectTimelineKeyboardRange,
   projectTimelineLabelPlan,
+  createProjectTimeline,
 } from "./project_timeline.js";
 
 test("project axis preserves the shared real-year coordinates at every viewport", () => {
@@ -24,6 +27,65 @@ test("brushing is independent of direction and bounded by the current viewport",
   assert.deepEqual(projectTimelineBrushRange(300, 100, [960, 1000], 400), [970, 990]);
   assert.deepEqual(projectTimelineBrushRange(-100, 900, [960, 1000], 400), [960, 1000]);
   assert.deepEqual(projectTimelineBrushRange(399, 400, [960, 1000], 400), [999, 1000]);
+});
+
+test("panning retains the complete time interval at both dynasty boundaries", () => {
+  assert.deepEqual(projectTimelinePanRange([970, 990], -40), [960, 980]);
+  assert.deepEqual(projectTimelinePanRange([1250, 1270], 100), [1260, 1280]);
+  assert.deepEqual(projectTimelinePanRange([960, 1280], 30), [960, 1280]);
+  assert.deepEqual(projectTimelinePanRange([980, 1000], 10), [990, 1010]);
+  assert.deepEqual(projectTimelinePanRange([980, 1000], NaN), [980, 1000]);
+});
+
+test("axis keyboard navigates intervals and never a selected single year", () => {
+  assert.deepEqual(projectTimelineKeyboardRange("ArrowRight", [980, 1000]), [982, 1002]);
+  assert.deepEqual(projectTimelineKeyboardRange("ArrowLeft", [980, 1000]), [978, 998]);
+  assert.deepEqual(projectTimelineKeyboardRange("Home", [980, 1000]), [960, 1280]);
+  assert.deepEqual(projectTimelineKeyboardRange("+", [980, 1000]), [983, 997]);
+  assert.deepEqual(projectTimelineKeyboardRange("-", [983, 997]), [980, 1000]);
+  assert.deepEqual(projectTimelineKeyboardRange("+", [980, 983]), [980, 983]);
+  assert.deepEqual(projectTimelineKeyboardRange("-", [960, 1280]), [960, 1280]);
+  assert.equal(projectTimelineKeyboardRange("Enter", [980, 1000]), null);
+});
+
+test("axis pointer click leaves the overview unchanged; drag and keys select ranges", async t => {
+  // A minimal event target verifies the controller contract without launching a
+  // browser or rendering SVG. Loading is held until destroy aborts the request.
+  t.mock.method(globalThis, "fetch", (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  }));
+  const listeners = new Map();
+  const ranges = [];
+  const container = {
+    ownerDocument: { defaultView: {} },
+    clientWidth: 400,
+    style: {},
+    setAttribute() {},
+    replaceChildren() {},
+    getBoundingClientRect: () => ({ left: 0, width: 400 }),
+    addEventListener: (type, callback) => listeners.set(type, callback),
+    removeEventListener: type => listeners.delete(type),
+  };
+  const axis = createProjectTimeline(container, { onRangeChange: range => ranges.push(range) });
+  const pointer = clientX => ({ button: 0, clientX, pointerId: 1, preventDefault() {} });
+  try {
+    axis.update({ range: [960, 1000], width: 400 });
+    listeners.get("pointerdown")(pointer(100));
+    listeners.get("pointerup")(pointer(100));
+    assert.deepEqual(ranges, [], "a click must not select a year or narrow the period");
+    listeners.get("pointerdown")(pointer(100));
+    listeners.get("pointermove")(pointer(300));
+    listeners.get("pointerup")(pointer(300));
+    assert.deepEqual(ranges, [[970, 990]]);
+    listeners.get("keydown")({ key: "ArrowRight", preventDefault() {} });
+    assert.deepEqual(ranges.at(-1), [964, 1004]);
+    listeners.get("dblclick")(pointer(200));
+    assert.deepEqual(ranges.at(-1), [960, 1280]);
+  } finally {
+    axis.destroy();
+    await axis.ready;
+  }
+  assert.equal(listeners.size, 0);
 });
 
 test("invalid or zero-width ranges never produce NaN or escape the available years", () => {

@@ -16,6 +16,9 @@ button,input,select{font:inherit;color:inherit;background:transparent;border:1px
 .ov-histogram-viewport{overflow:hidden;}
 .ov-footer{overflow:hidden;}
 .ov-relations path{stroke-linejoin:round;stroke-linecap:round;}
+.ov-context,.ov-context-hover{fill:none;pointer-events:none;}
+.ov-context{stroke-width:.7;}
+.ov-context-hover{stroke-width:2;}
 .ov-mobile-search{display:none;}
 .ov-key img{width:13px;height:15px;object-fit:contain;margin-left:4px;}
 @media(max-width:760px){
