@@ -4613,6 +4613,7 @@ function renderDynamicComposition(svg) {
     titleOf,
   });
   const layout = model && layoutComposition(model, {
+    layoutAlgorithm: "squarify-sorted",
     origin: {
       x: COMPOSITION_CONTENT_BOUNDS.x,
       y: COMPOSITION_CONTENT_BOUNDS.y,

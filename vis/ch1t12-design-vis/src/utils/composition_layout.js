@@ -5,7 +5,7 @@
 // 更深节点嵌套在自己的父列内部。每一行都重新分配列宽并填满可用区域，
 // 因而不会出现“末行只有两列、右侧仍保留整块空白”的错误。
 
-import { parseQuota } from "./composition_treemap.js";
+import { parseQuota, layoutQuotaTreemap } from "./composition_treemap.js";
 
 export const COMPOSITION_GEOMETRY = {
   outerPadding: 3,
@@ -730,6 +730,29 @@ export function orderedHorizontalStrip(items, rect, {
   return rects;
 }
 
+// 复用六种算法对比页的铺排器；只替换同层矩形位置，不改变机构模型和文字样式。
+function layoutCompositionCells(items, rect, options, geometry) {
+  if (!geometry.layoutAlgorithm || geometry.layoutAlgorithm === "strip") {
+    return orderedHorizontalStrip(items, rect, options);
+  }
+  if (!items.length) return [];
+  const tree = { children: items.map((item, index) => ({
+    index, value: Math.max(1e-6, options.weightOf(item)),
+  })) };
+  const root = layoutQuotaTreemap(tree, geometry.layoutAlgorithm, {
+    width: rect.width, height: rect.height,
+    titleBand: 0, gap: options.gap || 0, outer: 0,
+  });
+  const rects = new Array(items.length);
+  for (const node of root.children) {
+    rects[node.data.index] = {
+      x: rect.x + node.x0, y: rect.y + node.y0,
+      width: Math.max(0, node.x1 - node.x0), height: Math.max(0, node.y1 - node.y0),
+    };
+  }
+  return rects;
+}
+
 // 格子最小宽度：没有下级的机构容下一列竖排名称；有下级的再留出一列下级。
 // depth 1（直接下级的下级）用 14px 标题，更深用 12px；有下级时再留一列下级与内边距。
 function branchMinWidth(node, geometry) {
@@ -845,8 +868,8 @@ function layoutBranch(node, rect, geometry, globalScale) {
   // 有下级时标题栏以员额份额为准；文字需要更宽时最多放宽到份额的 1.25 倍，其余由字号缩小消化。
   const laneMin = depth > 1 ? geometry.stripMinWidth : geometry.columnStripMinWidth;
   const desiredLane = node.children?.length
-    ? Math.max(laneMin, ownShareWidth, Math.min(probe.fullRequiredWidth, ownShareWidth * 1.25))
-    : Math.max(geometry.branchLabelMin, probe.fullRequiredWidth);
+    ? Math.max(laneMin, ownShareWidth, Math.min((probe?.fullRequiredWidth || 0), ownShareWidth * 1.25))
+    : Math.max(geometry.branchLabelMin, (probe?.fullRequiredWidth || 0));
   const labelWidth = clamp(
     desiredLane,
     node.children?.length ? laneMin : geometry.branchLabelMin,
@@ -866,13 +889,13 @@ function layoutBranch(node, rect, geometry, globalScale) {
     width: Math.max(0, rect.width - labelRect.width - geometry.nestedGap - pad),
     height: Math.max(0, rect.height - pad * 2),
   };
-  // 下级按员额以有序横条排布，顺序不变。
-  const childRects = orderedHorizontalStrip(node.children || [], childArea, {
+  // 下级按员额使用所选铺排器；默认仍为原有横条。
+  const childRects = layoutCompositionCells(node.children || [], childArea, {
     gap: geometry.nestedGap,
     weightOf: nodeWeight,
     minWidthOf: (child) => branchMinWidth(child, geometry),
     minHeight: geometry.nestedStripMinRowHeight,
-  });
+  }, geometry);
   const children = (node.children || []).map((child, index) => (
     layoutBranch(child, childRects[index], geometry, globalScale)
   ));
@@ -904,7 +927,7 @@ function layoutSection(block, rect, geometry, globalScale) {
     : 0;
   const labelWidth = block.columns.length
     ? clamp(
-      Math.max(geometry.sectionStripMinWidth, ownShareWidth, Math.min(sectionProbe.fullRequiredWidth, ownShareWidth * 1.25)),
+      Math.max(geometry.sectionStripMinWidth, ownShareWidth, Math.min((sectionProbe?.fullRequiredWidth || 0), ownShareWidth * 1.25)),
       geometry.sectionStripMinWidth,
       Math.max(
         Math.min(geometry.sectionLabelMax, rect.width * 0.28),
@@ -928,12 +951,12 @@ function layoutSection(block, rect, geometry, globalScale) {
     width: Math.max(0, rect.width - labelRect.width - geometry.columnGap - pad),
     height: Math.max(0, rect.height - pad * 2),
   };
-  const nodeRects = orderedHorizontalStrip(block.columns, content, {
+  const nodeRects = layoutCompositionCells(block.columns, content, {
     gap: geometry.columnGap,
     weightOf: nodeWeight,
     minWidthOf: (node) => branchMinWidth(node, geometry),
     minHeight: geometry.nestedStripMinRowHeight,
-  });
+  }, geometry);
   const items = block.columns.map((node, index) => (
     layoutBranch(node, nodeRects[index], geometry, globalScale)
   ));
@@ -1018,14 +1041,14 @@ function layoutCompositionPass(model, {
     width: Math.max(0, inner.width - focusRect.width - geometry.sectionGapX),
     height: inner.height,
   };
-  // 块序由模型给定（数据原本顺序）；面积按员额，以有序横条逐行从左到右排布。
+  // 模型保持原序；所选铺排器决定矩形位置，排序方块模式按员额重排位置。
   // 行间距沿用 sectionGapY 与 sectionGapX 中较小者，保证横竖细缝一致。
-  const blockRects = orderedHorizontalStrip(blocks, grid, {
+  const blockRects = layoutCompositionCells(blocks, grid, {
     gap: Math.min(geometry.sectionGapX, geometry.sectionGapY),
     weightOf: (block) => block.weight,
     minWidthOf: (block) => sectionMinWidth(block, geometry),
     minHeight: geometry.nestedStripMinRowHeight,
-  });
+  }, geometry);
   const placedBlocks = blocks.map((block, index) => (
     layoutSection(block, blockRects[index], geometry, globalScale)
   ));
@@ -1087,7 +1110,9 @@ export function compositionDensityScale(layoutOrItems, {
 
 export function layoutComposition(model, options = {}) {
   if (!model) return null;
-  const geometry = options.geometry || COMPOSITION_GEOMETRY;
+  const geometry = { ...(options.geometry || COMPOSITION_GEOMETRY),
+    layoutAlgorithm: options.layoutAlgorithm || options.geometry?.layoutAlgorithm || "strip",
+  };
   const denseLayout = layoutCompositionPass(model, {
     ...options,
     geometry,
