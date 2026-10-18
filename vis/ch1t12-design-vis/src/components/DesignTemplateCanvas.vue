@@ -108,6 +108,7 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
+import { fitHorizontalCompositionText } from "../utils/composition_text.js";
 import { summarizeLeftPanel } from "../utils/left_panel_summary.js";
 import { staffPairTypes } from "../utils/staff_role.js";
 import {
@@ -4508,6 +4509,82 @@ function stampStaffTracks(group, item) {
   });
 }
 
+// 保留原稿文字类、字体和颜色，只把书写方向改为横排。
+function stampHorizontalCompositionText(group, item, titleClass, titleFontSize) {
+  const rect = item.labelRect || item.rect;
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const staffFontSize = item.staffFontSize || 10;
+  const textNode = (cls, size) => {
+    const node = svgElement("text", { class: cls });
+    node.style.writingMode = "horizontal-tb";
+    node.style.textOrientation = "mixed";
+    node.style.fontSize = `${size}px`;
+    node.style.pointerEvents = "none";
+    group.appendChild(node);
+    return node;
+  };
+  const title = textNode(titleClass, titleFontSize);
+  const staff = textNode(`${item.staffClass || "cls-31"} composition-staff-text`, staffFontSize);
+  const fit = fitHorizontalCompositionText({
+    title: item.title, staffText: item.staffText,
+    width: rect.width, height: rect.height,
+    titleSize: titleFontSize, staffSize: staffFontSize,
+  }, (text, role) => {
+    const node = role === "title" ? title : staff;
+    node.textContent = text;
+    return node.getComputedTextLength();
+  });
+  title.textContent = "";
+  staff.textContent = "";
+  if (!fit.showTitle) { title.remove(); staff.remove(); return; }
+  if (item.kind === "focus") {
+    const plate = svgElement("rect", {
+      class: "cls-8 composition-focus-title-plate",
+      x: rect.x + 2, y: rect.y + 2,
+      width: fit.titleWidth + 6, height: titleFontSize + 6,
+      "pointer-events": "none",
+    });
+    group.insertBefore(plate, title);
+  }
+  title.setAttribute("transform", `translate(${rect.x + 5} ${rect.y + fit.titleY})`);
+  title.dataset.entityId = String(item.id);
+  title.textContent = item.title;
+  if (!fit.staffLines.length) { staff.remove(); return; }
+  staff.setAttribute("transform", `translate(${rect.x + 5} ${rect.y + fit.staffY})`);
+  fit.staffLines.forEach((line, index) => {
+    const span = svgElement("tspan", { x: 0, y: index * fit.lineHeight });
+    span.textContent = line;
+    staff.appendChild(span);
+  });
+}
+
+function compositionQuotaDescription(item) {
+  const excluded = (item.excluded || []).map((record) => (
+    `${record.title}${record.officialTitle ? " · " + record.officialTitle : ""}：${record.staffQuota ?? "未载"}（${record.reason}）`
+  ));
+  return `${item.title}：直属已知员额 ${item.ownQuota} 人；含下属已知员额 ${item.totalKnown} 人。\n${item.staffText || "编制未载"}`
+    + (excluded.length ? "\n未计入面积：\n" + excluded.join("\n") : "");
+}
+
+// 不为零直属员额制造标题面积；机构名及来源仍可从原有边框进入。
+function bindCompositionBorder(border, id, description) {
+  border.style.pointerEvents = "stroke";
+  border.style.cursor = "pointer";
+  border.setAttribute("tabindex", "0");
+  border.setAttribute("role", "button");
+  border.setAttribute("aria-label", description);
+  const tooltip = svgElement("title");
+  tooltip.textContent = description;
+  border.appendChild(tooltip);
+  d3.select(border).on("click", (event) => {
+    event.stopPropagation(); selectLinkedEntity(id);
+  }).on("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault(); event.stopPropagation(); selectLinkedEntity(id);
+    }
+  });
+}
+
 // 焦点总框以下各层框线统一 1.15px、不铺底色：层级只由框内缩进与标题字号表达，
 // 颜色只留给“员额全部未载”的斜线这一种含义。
 const COMPOSITION_LEVEL_TINT = "fill: none; stroke-width: 1.15px";
@@ -4517,7 +4594,7 @@ function stampCompositionItem(layer, item, geometry) {
   const labelRect = item.labelRect || rect;
   const group = svgElement("g", { class: `composition-item composition-${item.kind}` });
   group.style.cursor = "pointer";
-  if (item.titlePlateRect) {
+  if (item.titlePlateRect && !item.horizontal) {
     group.appendChild(svgElement("rect", {
       class: "cls-8 composition-focus-title-plate",
       x: item.titlePlateRect.x,
@@ -4571,20 +4648,44 @@ function stampCompositionItem(layer, item, geometry) {
     : item.kind === "section"
       ? geometry.sectionTitleFontSize
       : geometry.columnTitleFontSize);
-  stampVerticalText(group, {
-    x: labelRect.x + item.titleXOffset,
-    y: labelRect.y + item.titleYOffset,
-    text: item.title,
-    cls: titleClass,
-    charsPerCol: item.titleCapacity,
-    pitch: item.titlePitch || titleFontSize + geometry.titleColGap,
-    maxCols: item.titleCols || 1,
-    entityId: item.id,
-    fontSize: titleFontSize,
-  });
-  stampStaffTracks(group, item);
+  // 挂入 SVG 后按实际原稿字体测量；隐藏文字时，整个格子仍可点击查看详情。
   layer.appendChild(group);
+  if (item.horizontal) {
+    const tooltip = svgElement("title");
+    tooltip.textContent = compositionQuotaDescription(item);
+    group.appendChild(tooltip);
+    group.setAttribute("tabindex", "0");
+    group.setAttribute("role", "button");
+    group.setAttribute("aria-label", tooltip.textContent);
+    d3.select(group).on("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault(); event.stopPropagation(); selectLinkedEntity(item.id);
+      }
+    });
+    // column 原稿只有空心边框，透明命中区使隐藏了名称的格子仍能选择。
+    if (item.kind === "column") {
+      group.appendChild(svgElement("rect", {
+        class: "composition-item-hit-area", x: rect.x, y: rect.y,
+        width: rect.width, height: rect.height,
+      }));
+    }
+    stampHorizontalCompositionText(group, item, titleClass, titleFontSize);
+  } else {
+    stampVerticalText(group, {
+      x: labelRect.x + item.titleXOffset,
+      y: labelRect.y + item.titleYOffset,
+      text: item.title, cls: titleClass, charsPerCol: item.titleCapacity,
+      pitch: item.titlePitch || titleFontSize + geometry.titleColGap,
+      maxCols: item.titleCols || 1, entityId: item.id, fontSize: titleFontSize,
+    });
+    stampStaffTracks(group, item);
+  }
   for (const child of item.children || []) stampCompositionItem(layer, child, geometry);
+  if (item.horizontal && item.kind === "column") {
+    const border = group.querySelector(".composition-institution-border");
+    bindCompositionBorder(border, item.id, compositionQuotaDescription(item));
+    layer.appendChild(border);
+  }
 }
 
 function renderDynamicComposition(svg) {
@@ -4610,6 +4711,7 @@ function renderDynamicComposition(svg) {
     titleOf,
   });
   const layout = model && layoutComposition(model, {
+    strictQuota: true,
     origin: {
       x: COMPOSITION_CONTENT_BOUNDS.x,
       y: COMPOSITION_CONTENT_BOUNDS.y,
@@ -4627,26 +4729,42 @@ function renderDynamicComposition(svg) {
   });
   layer.appendChild(content);
 
-  content.appendChild(svgElement("rect", {
+  const quotaNote = svgElement("title");
+  quotaNote.textContent = `面积按已知员额严格比例分配，共 ${layout.totalKnown} 人。`;
+  if (layout.excluded?.length) {
+    quotaNote.textContent += "\n未计入面积：\n" + layout.excluded
+      .map((record) => `${record.title}${record.officialTitle ? " · " + record.officialTitle : ""}：${record.staffQuota ?? "未载"}（${record.reason}）`).join("\n");
+  }
+  content.appendChild(quotaNote);
+  if (layout.emptyQuota) {
+    const empty = svgElement("text", {
+      class: "cls-50", x: layout.parentRect.x + 12, y: layout.parentRect.y + 28,
+    });
+    empty.style.writingMode = "horizontal-tb";
+    empty.textContent = "暂无明确员额，未计入面积";
+    content.appendChild(empty);
+  }
+
+  const outerBorder = svgElement("rect", {
     class: "cls-3 composition-institution-border composition-level-1",
-    x: layout.parentRect.x,
-    y: layout.parentRect.y,
-    width: layout.parentRect.width,
-    height: layout.parentRect.height,
-  }));
+    x: layout.parentRect.x, y: layout.parentRect.y,
+    width: layout.parentRect.width, height: layout.parentRect.height,
+  });
   stampCompositionItem(content, layout.focusLabel, geometry);
   for (const block of layout.blocks) {
-    content.appendChild(svgElement("rect", {
-      class: "cls-17 composition-institution-border composition-level-2",
-      x: block.rect.x,
-      y: block.rect.y,
-      width: block.rect.width,
-      height: block.rect.height,
-      style: COMPOSITION_LEVEL_TINT,
-    }));
     if (block.label) stampCompositionItem(content, block.label, geometry);
     for (const item of block.items) stampCompositionItem(content, item, geometry);
+    const border = svgElement("rect", {
+      class: "cls-17 composition-institution-border composition-level-2",
+      x: block.rect.x, y: block.rect.y,
+      width: block.rect.width, height: block.rect.height,
+      style: COMPOSITION_LEVEL_TINT,
+    });
+    bindCompositionBorder(border, block.id, compositionQuotaDescription(block.label));
+    content.appendChild(border);
   }
+  bindCompositionBorder(outerBorder, model.focus.id, `${model.focus.title}\n${quotaNote.textContent}`);
+  content.appendChild(outerBorder);
 }
 
 const evolutionTemplateCache = new WeakMap();
