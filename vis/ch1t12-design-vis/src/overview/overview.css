@@ -24,3 +24,8 @@ button,input,select{font:inherit;color:inherit;background:transparent;border:1px
   body.objects-open .ov-objects{display:flex;position:absolute;inset:0 auto 0 0;width:min(280px,85vw);z-index:40;background:var(--paper-solid);box-shadow:4px 0 12px #35170418;}
   .ov-footer{height:156px;min-height:156px;}
 }
+
+/* 对象类型标记：色块加单字（机、官、吏） */
+.ov-kind{display:inline-flex;align-items:center;justify-content:center;flex:none;width:17px;height:17px;border-radius:3px;color:#fff;font-size:12px;line-height:1;font-family:TimelineFZ,serif;margin-top:1px;}
+.ov-key .ov-kind{width:14px;height:14px;font-size:10px;margin:0 2px 0 4px;}
+.ov-object .ov-kind-mark text,.ov-object.is-selected .ov-kind-mark text{fill:#fff;font-family:TimelineFZ,serif;}

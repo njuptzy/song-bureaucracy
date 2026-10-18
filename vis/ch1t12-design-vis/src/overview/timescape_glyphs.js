@@ -25,7 +25,7 @@ function safeImageHref(value) {
  * markersFor is an internal SVG renderer, and must escape its own event text.
  */
 export function renderTimescapeGlyphs(items, {
-  iconFor = () => '', colorFor = () => '#756156', selectedKeys = new Set(),
+  iconFor = () => '', badgeFor = () => null, colorFor = () => '#756156', selectedKeys = new Set(),
   hasSelection = false, markersFor = () => '',
 } = {}) {
   const lines = [], labels = [];
@@ -64,11 +64,17 @@ export function renderTimescapeGlyphs(items, {
       lines.push(`<g class="${className} ov-lifespan" data-object="${key}" data-label-index="${labelIndex}" aria-label="${title}">${segments.join('')}<title>${title}</title></g>`);
     }
     const fontSize = coordinate(item.fontSize), iconSize = finite(item.iconSize) ? coordinate(item.iconSize) : fontSize;
-    const href = safeImageHref(iconFor(item));
+    // 类型标记：给出 badgeFor 时用“色块 + 单字”（机、官、吏），否则退回图片图标。
+    const badge = badgeFor(item);
+    const href = badge ? '' : safeImageHref(iconFor(item));
     const contextSize = finite(item.contextFontSize) ? coordinate(item.contextFontSize) : 11;
     for (const label of itemLabels) {
       const labelX = coordinate(label.x), labelY = coordinate(label.y), textX = labelX + iconSize + 3;
-      const image = href ? `<image href="${href}" x="${labelX}" y="${labelY - fontSize * .9}" width="${iconSize}" height="${iconSize}" preserveAspectRatio="xMidYMid meet"/>` : '';
+      const top = labelY - fontSize * .9;
+      const image = badge
+        ? `<g class="ov-kind-mark"><rect x="${labelX}" y="${top}" width="${iconSize}" height="${iconSize}" rx="${Math.max(1.5, iconSize * .16)}" fill="${escapeSvg(badge.fill)}"/>`
+          + `<text x="${labelX + iconSize / 2}" y="${top + iconSize * .5}" text-anchor="middle" dominant-baseline="central" style="font-size:${iconSize * .74}px">${escapeSvg(badge.text)}</text></g>`
+        : href ? `<image href="${href}" x="${labelX}" y="${top}" width="${iconSize}" height="${iconSize}" preserveAspectRatio="xMidYMid meet"/>` : '';
       const contextX = textX + (finite(item.textWidth) ? coordinate(item.textWidth) : 0) + 6;
       const context = item.contextTitle ? `<text class="ov-object-context" x="${contextX}" y="${labelY}" style="font-size:${contextSize}px;opacity:.7">${escapeSvg(item.contextTitle)}</text>` : '';
       labels.push(`<g class="${className} ov-name" data-object="${key}" data-label-index="${label.index}" role="button" tabindex="0" aria-label="${title}">${image}<text x="${textX}" y="${labelY}" style="font-size:${fontSize}px">${escapeSvg(item.title)}</text>${context}<title>${title}</title></g>`);

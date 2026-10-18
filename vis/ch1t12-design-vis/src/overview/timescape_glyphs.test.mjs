@@ -143,3 +143,16 @@ test('titles, object keys and asset URLs cannot inject SVG attributes or markup'
   assert.ok(!labels.includes('<script>'));
   assert.ok(!renderTimescapeGlyphs([object()], { iconFor: () => 'javascript:alert(1)' }).labels.includes('<image'));
 });
+
+test('type badge draws a colored square with one escaped character instead of the image icon', () => {
+  const { labels } = renderTimescapeGlyphs([object()], {
+    iconFor: () => '/assets/institution.svg',
+    badgeFor: () => ({ text: '机', fill: '#8b3a2e' }),
+  });
+  assert.ok(!labels.includes('<image'));
+  assert.match(labels, /<rect x="20" y="22.5" width="25" height="25" rx="4" fill="#8b3a2e"\/>/);
+  assert.match(labels, /<text x="32.5" y="35" text-anchor="middle" dominant-baseline="central" style="font-size:18.5px">机<\/text>/);
+  assert.match(labels, /<text x="48" y="45" style="font-size:25px">三司<\/text>/);
+  const hostile = renderTimescapeGlyphs([object()], { badgeFor: () => ({ text: '<b>', fill: '" onload="bad' }) }).labels;
+  assert.ok(!hostile.includes('<b>') && !hostile.includes('" onload'));
+});

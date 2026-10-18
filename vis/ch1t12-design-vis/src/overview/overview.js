@@ -13,6 +13,15 @@ const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&'
 const assets = import.meta.glob('../assets/latest-timeline/*.svg', { eager: true, query: '?url', import: 'default' });
 const icon = (name) => assets[`../assets/latest-timeline/${name}.svg`];
 const iconFor = (o) => icon(o.type === 'institution' ? 'institution' : o.type === 'clerk' ? 'clerk' : 'functional');
+// 对象类型标记：色块加单字，参照 TimeScape 名称前的类型小图标。unknown 为官、吏未能判定的编制。
+const KIND_BADGES = {
+  institution: { text:'机', fill:'#8b3a2e', label:'机构' },
+  office: { text:'官', fill:'#3f5f7a', label:'官' },
+  clerk: { text:'吏', fill:'#5d7a52', label:'吏' },
+  unknown: { text:'职', fill:'#9a8b7a', label:'官吏未定' },
+};
+const badgeFor = (o) => KIND_BADGES[o.type] || KIND_BADGES.unknown;
+const badgeHtml = (o) => { const b = badgeFor(o); return `<span class="ov-kind" style="background:${b.fill}" aria-hidden="true">${b.text}</span>`; };
 const CATEGORIES = [
   { key:'name', label:'名称', color:'#9a713a' },
   { key:'structure', label:'机构与隶属', color:'#a05343' },
@@ -95,7 +104,7 @@ function renderList() {
   const results = model.objects.filter(o => filtered(o) && (!query || `${displayTitle(o)} ${o.group || ''}`.toLowerCase().includes(query)))
     .sort((a,b) => Number(b.key===state.focus)-Number(a.key===state.focus) || (b.priority || 0)-(a.priority || 0) || a.key.localeCompare(b.key));
   $('object-count').textContent = `${results.length} 个对象 · 机构与编制分别列示`;
-  $('object-list').innerHTML = results.slice(0,state.listLimit).map(o => `<button type="button" data-object="${escape(o.key)}" aria-pressed="${o.key===state.focus}"><img src="${iconFor(o)}" alt=""/><span>${escape(rawTitle(o))}<small>${escape(o.orgId ? objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核' : o.group || o.category || '分类未定')}${o.segments?.length ? '' : ' · 年代未明'}</small></span></button>`).join('') || '<p class="ov-muted">没有匹配对象，试试其他名称。</p>';
+  $('object-list').innerHTML = results.slice(0,state.listLimit).map(o => `<button type="button" data-object="${escape(o.key)}" aria-pressed="${o.key===state.focus}">${badgeHtml(o)}<span>${escape(rawTitle(o))}<small>${escape(o.orgId ? objectMap.get(`i:${o.orgId}`)?.title || '所属机构待核' : o.group || o.category || '分类未定')}${o.segments?.length ? '' : ' · 年代未明'}</small></span></button>`).join('') || '<p class="ov-muted">没有匹配对象，试试其他名称。</p>';
   $('more-objects').hidden = results.length <= state.listLimit;
 }
 function eventGlyph(e) {
@@ -148,7 +157,7 @@ function render() {
     const clipped=branch.sourceYear<state.range[0]||branch.sourceYear>=state.range[1]||branch.targetYear<state.range[0]||branch.targetYear>=state.range[1];
     return `<path d="${path}"${clipped?' stroke-dasharray="3 4"':''} marker-end="url(#relation-arrow)"><title>${escape(r.label || r.kind || '关系')}${clipped?'（有端点在当前时段外）':''}</title></path>`;
   })))).join('');
-  const glyphs = renderTimescapeGlyphs(layout.items, {iconFor,colorFor:o=>categoryColors[o.category] || '#756156',selectedKeys,hasSelection,markersFor:o=>{
+  const glyphs = renderTimescapeGlyphs(layout.items, {iconFor,badgeFor,colorFor:o=>categoryColors[o.category] || '#756156',selectedKeys,hasSelection,markersFor:o=>{
     const y=o.y;
     return clustersByKey.get(o.key).map(cluster=>{
       const es=cluster.events,e=cluster.anchor,cx=cluster.x,active=es.some(v=>v.id===state.event);
@@ -359,7 +368,7 @@ async function start() {
     }
     markersByKey.set(key,markers);
   }
-  $('object-kind-key').innerHTML=`<img src="${icon('institution')}" alt=""/>机构 <img src="${icon('functional')}" alt=""/>官 <img src="${icon('clerk')}" alt=""/>吏`;
+  $('object-kind-key').innerHTML=Object.values(KIND_BADGES).map(b=>`<span class="ov-kind" style="background:${b.fill}" aria-hidden="true">${b.text}</span>${b.label}`).join(' ');
   $('category').innerHTML='<option value="">全部领域</option>'+[...new Set(model.objects.map(o=>o.category).filter(Boolean))].map(c=>`<option>${escape(c)}</option>`).join('');
   await document.fonts.ready;schedule();
   const entity=new URLSearchParams(location.search).get('entity');if(entity && objectMap.has(`i:${entity}`))selectObject(`i:${entity}`);
