@@ -593,9 +593,9 @@ function placedLabel(source, {
     labelRect,
     children,
     ...metrics,
-    // 此状态只描述记录完整性，不赋予未知记录数量面积。
+    // 面积按员额：只有本机构直属编制一条员额都没有（或无编制记录）时，面积才完全是 1 人占位，
+    // 此时绘制斜线；部分编制有员额的按已知人数计，不铺斜线，以免与占位格混淆。
     ownQuota: quota.value,
-    quotaSummary: quotaSummaryOf(source),
     quotaMissing: kind !== "focus" && (quota.noStaff || quota.missingCount === (source.staff || []).length),
   };
   if (kind === "focus") {
@@ -618,66 +618,27 @@ function placedLabel(source, {
 }
 
 // 面积编码员额人数：机构自身直属编制的员额之和，加上全部下级机构的员额。
-// 未载及无编制记录不生成数量权重；已知零员额与未知分别标记。
+// 员额未载的每条编制、以及没有编制记录的机构，按 1 人计面积，并在 quotaMissing 中标出。
 export function ownQuotaOf(node) {
   const staff = node?.staff || [];
-  if (!staff.length) return { value: 0, missingCount: 0, noStaff: true };
+  if (!staff.length) return { value: 1, missingCount: 0, noStaff: true };
   let value = 0;
   let missingCount = 0;
   for (const edge of staff) {
-    const raw = String(edge.staff_quota ?? "").trim();
-    const quota = /^(?:零|〇)(?:人|员|名)?$/.test(raw) ? { value: 0 } : parseQuota(edge.staff_quota);
+    const quota = parseQuota(edge.staff_quota);
     if (quota) value += quota.value;
-    else { missingCount += 1; }
+    else { value += 1; missingCount += 1; }
   }
   return { value, missingCount, noStaff: false };
 }
 
 export function nodeWeight(node) {
   return ownQuotaOf(node).value
-    + childrenOf(node).reduce((sum, child) => sum + nodeWeight(child), 0);
+    + (node.children || []).reduce((sum, child) => sum + nodeWeight(child), 0);
 }
 
 function sectionWeight(section) {
   return nodeWeight({ ...section, children: section.columns || section.children || [] });
-}
-
-function childrenOf(node) {
-  return node.columns || node.children || [];
-}
-
-export function quotaSummaryOf(node) {
-  let value = 0, missingCount = 0, noStaffCount = 0;
-  const visit = (item) => {
-    const own = ownQuotaOf(item);
-    value += own.value;
-    missingCount += own.missingCount;
-    if (own.noStaff) noStaffCount += 1;
-    childrenOf(item).forEach(visit);
-  };
-  visit(node);
-  return [`已载 ${value} 人`, missingCount ? `另有 ${missingCount} 项员额未载` : "",
-    noStaffCount ? `${noStaffCount} 个机构无编制记录` : ""].filter(Boolean).join("，");
-}
-
-// 标记带是父机构内部的覆盖注释层。超出视口时交给 renderer 滚动。
-// 不扣除数量矩形面积，避免不同父框的注释比例破坏全局人数面积比例。
-function markerSpace(sources, rect, hasQuantities) {
-  if (!sources.length) return { markers: [], content: rect };
-  const height = hasQuantities ? Math.min(40, rect.height * 0.25) : rect.height;
-  const viewport = { x: rect.x, y: rect.y + rect.height - height, width: rect.width, height };
-  const markers = sources.map((source, index) => {
-    const own = ownQuotaOf(source);
-    const statusLabel = own.noStaff ? "无编制记录" : own.missingCount ? "员额未载" : "已载 0 人";
-    return {
-      id: source.id, title: source.title, staffText: continuousStaffText(source),
-      statusLabel, quotaSummary: quotaSummaryOf(source),
-      parentId: source.parentId, childrenCount: childrenOf(source).length,
-      rect: { x: viewport.x, y: viewport.y + index * 20, width: viewport.width, height: 20 },
-    };
-  });
-  return { markers, markersViewport: viewport, markersContentHeight: sources.length * 20,
-    content: rect };
 }
 
 // 在 total 中按 weights 分配长度，且每项不小于 mins；放不下最小值时按最小值比例压缩。
@@ -771,7 +732,6 @@ export function orderedHorizontalStrip(items, rect, {
 
 // 复用六种算法对比页的铺排器；只替换同层矩形位置，不改变机构模型和文字样式。
 function layoutCompositionCells(items, rect, options, geometry) {
-  options = { ...options, gap: 0, minWidthOf: () => 0, minHeight: 0 };
   if (!geometry.layoutAlgorithm || geometry.layoutAlgorithm === "strip") {
     return orderedHorizontalStrip(items, rect, options);
   }
@@ -876,38 +836,131 @@ export function nestedRowCountFor(children, childArea, geometry = COMPOSITION_GE
 
 function layoutBranch(node, rect, geometry, globalScale) {
   const depth = node.depth ?? 1;
-  const childNodes = childrenOf(node);
-  const positive = childNodes.filter((child) => nodeWeight(child) > 0);
-  const markerNodes = childNodes.filter((child) => nodeWeight(child) === 0);
-  const own = ownQuotaOf(node);
-  // 没有自身数量时用标记承载机构入口，不能强占最小标题宽度。
-  if (!own.value && childNodes.length) markerNodes.unshift(node);
-  const annotation = markerSpace(markerNodes, rect, true);
-  const quantity = annotation.content;
-  const total = nodeWeight(node);
-  const labelRect = { ...quantity, width: positive.length ? quantity.width * own.value / total : quantity.width };
-  const childArea = { ...quantity, x: quantity.x + labelRect.width, width: Math.max(0, quantity.width - labelRect.width) };
-  const childRects = layoutCompositionCells(positive, childArea, { weightOf: nodeWeight }, geometry);
-  const children = positive.map((child, index) => layoutBranch(child, childRects[index], geometry, globalScale));
-  const label = placedLabel(node, {
-    kind: "column", rect, labelRect,
-    fontSize: depth > 1 ? geometry.nestedTitleFontSize : geometry.columnTitleFontSize,
-    geometry, depth, children, globalScale,
+  if (!node.children?.length) {
+    return placedLabel(node, {
+      kind: "column",
+      rect,
+      fontSize: depth > 1 ? geometry.nestedTitleFontSize : geometry.columnTitleFontSize,
+      geometry,
+      depth,
+      globalScale,
+    });
+  }
+
+  const baseFontSize = depth > 1
+    ? geometry.nestedTitleFontSize
+    : geometry.columnTitleFontSize;
+  const probe = labelMetrics(node, {
+    kind: "column",
+    rect,
+    fontSize: baseFontSize,
+    geometry,
+    depth,
+    globalScale,
   });
-  return { ...label, quantityRect: quantity, markers: annotation.markers,
-    markersViewport: annotation.markersViewport, markersContentHeight: annotation.markersContentHeight };
+  // 分支标题栏必须按真实文字轨数留宽；只按 staff_type 组数估宽会让贡院
+  // 等长编制穿过父栏，压到右侧嵌套机构标题上。
+  // 面积按员额：标题栏至少占本机构直属员额在全部员额中的比例宽度，下级只分其余部分，
+  // 这样同为 1 人的格子在各处面积相近；文字需要更宽时仍按文字留宽，保证可读。
+  const ownShareWidth = node.children?.length
+    ? rect.width * ownQuotaOf(node).value / nodeWeight(node)
+    : 0;
+  // 有下级时标题栏以员额份额为准；文字需要更宽时最多放宽到份额的 1.25 倍，其余由字号缩小消化。
+  const laneMin = depth > 1 ? geometry.stripMinWidth : geometry.columnStripMinWidth;
+  const desiredLane = node.children?.length
+    ? Math.max(laneMin, ownShareWidth, Math.min((probe?.fullRequiredWidth || 0), ownShareWidth * 1.25))
+    : Math.max(geometry.branchLabelMin, (probe?.fullRequiredWidth || 0));
+  const labelWidth = clamp(
+    desiredLane,
+    node.children?.length ? laneMin : geometry.branchLabelMin,
+    Math.max(laneMin, rect.width * 0.42, Math.min(ownShareWidth, rect.width - geometry.stripMinWidth - geometry.nestedGap))
+  );
+  const labelRect = {
+    x: rect.x,
+    y: rect.y,
+    width: Math.min(labelWidth, rect.width),
+    height: rect.height,
+  };
+  // 下级框在本机构框内四边缩进 nestPadding，与同级之间的细缝区分开，显出包含关系。
+  const pad = geometry.nestPadding ?? 0;
+  const childArea = {
+    x: labelRect.x + labelRect.width + geometry.nestedGap,
+    y: rect.y + pad,
+    width: Math.max(0, rect.width - labelRect.width - geometry.nestedGap - pad),
+    height: Math.max(0, rect.height - pad * 2),
+  };
+  // 下级按员额使用所选铺排器；默认仍为原有横条。
+  const childRects = layoutCompositionCells(node.children || [], childArea, {
+    gap: geometry.nestedGap,
+    weightOf: nodeWeight,
+    minWidthOf: (child) => branchMinWidth(child, geometry),
+    minHeight: geometry.nestedStripMinRowHeight,
+  }, geometry);
+  const children = (node.children || []).map((child, index) => (
+    layoutBranch(child, childRects[index], geometry, globalScale)
+  ));
+  return placedLabel(node, {
+    kind: "column",
+    rect,
+    labelRect,
+    fontSize: baseFontSize,
+    geometry,
+    depth,
+    children,
+    globalScale,
+  });
 }
 
 function layoutSection(block, rect, geometry, globalScale) {
-  const node = { ...block.section, children: block.columns, columns: block.columns };
-  const branch = layoutBranch(node, rect, geometry, globalScale);
-  const label = placedLabel(node, {
-    kind: "section", rect: branch.labelRect, fontSize: geometry.sectionTitleFontSize,
-    geometry, depth: 0, globalScale,
+  const sectionProbe = labelMetrics(block.section, {
+    kind: "section",
+    rect,
+    fontSize: geometry.sectionTitleFontSize,
+    geometry,
+    depth: 0,
+    globalScale,
   });
-  return { ...block, rect, label, items: branch.children, quantityRect: branch.quantityRect,
-    markers: branch.markers, markersViewport: branch.markersViewport,
-    markersContentHeight: branch.markersContentHeight };
+  // 没有下级的块只有名称与编制，标题栏占满整块。
+  // 同 layoutBranch：标题栏宽度不小于直属员额的比例份额。
+  const ownShareWidth = block.columns.length
+    ? rect.width * ownQuotaOf(block.section).value / block.weight
+    : 0;
+  const labelWidth = block.columns.length
+    ? clamp(
+      Math.max(geometry.sectionStripMinWidth, ownShareWidth, Math.min((sectionProbe?.fullRequiredWidth || 0), ownShareWidth * 1.25)),
+      geometry.sectionStripMinWidth,
+      Math.max(
+        Math.min(geometry.sectionLabelMax, rect.width * 0.28),
+        Math.min(ownShareWidth, rect.width - geometry.stripMinWidth - geometry.columnGap),
+      )
+    )
+    : rect.width;
+  const labelRect = { x: rect.x, y: rect.y, width: labelWidth, height: rect.height };
+  const label = placedLabel(block.section, {
+    kind: "section",
+    rect: labelRect,
+    fontSize: geometry.sectionTitleFontSize,
+    geometry,
+    depth: 0,
+    globalScale,
+  });
+  const pad = geometry.nestPadding ?? 0;
+  const content = {
+    x: labelRect.x + labelRect.width + geometry.columnGap,
+    y: rect.y + pad,
+    width: Math.max(0, rect.width - labelRect.width - geometry.columnGap - pad),
+    height: Math.max(0, rect.height - pad * 2),
+  };
+  const nodeRects = layoutCompositionCells(block.columns, content, {
+    gap: geometry.columnGap,
+    weightOf: nodeWeight,
+    minWidthOf: (node) => branchMinWidth(node, geometry),
+    minHeight: geometry.nestedStripMinRowHeight,
+  }, geometry);
+  const items = block.columns.map((node, index) => (
+    layoutBranch(node, nodeRects[index], geometry, globalScale)
+  ));
+  return { ...block, rect, label, items };
 }
 
 // 块序由模型给定（辞典条目行序），这里只按权重切行，不改变先后。
@@ -949,14 +1002,21 @@ function layoutCompositionPass(model, {
     staffItems: [],
     staffText: "",
   };
-  const ownFocus = ownQuotaOf(focusSource).value;
-  const total = ownFocus + model.sections.reduce((sum, section) => sum + sectionWeight(section), 0);
-  const focusLaneWidth = total > 0 ? inner.width * ownFocus / total : 0;
-  // 无自身已知人数时焦点标题是覆盖注释，不从下级数量区域扣除面积。
-  const focusRect = focusLaneWidth > 0
-    ? { x: inner.x, y: inner.y, width: focusLaneWidth, height: inner.height }
-    : { x: inner.x, y: inner.y, width: Math.min(geometry.focusLaneMax, inner.width), height: Math.min(60, inner.height) };
-  const focusLabel = placedLabel({ ...focusSource, children: model.sections || [] }, {
+  const focusProbe = labelMetrics(focusSource, {
+    kind: "focus",
+    rect: inner,
+    fontSize: geometry.focusTitleFontSize,
+    geometry,
+    depth: -1,
+    globalScale,
+  });
+  const focusLaneWidth = clamp(
+    Math.max(geometry.focusLaneMin, focusProbe.fullRequiredWidth),
+    geometry.focusLaneMin,
+    geometry.focusLaneMax
+  );
+  const focusRect = { x: inner.x, y: inner.y, width: focusLaneWidth, height: inner.height };
+  const focusLabel = placedLabel(focusSource, {
     kind: "focus",
     rect: focusRect,
     fontSize: geometry.focusTitleFontSize,
@@ -976,22 +1036,20 @@ function layoutCompositionPass(model, {
     }));
 
   const grid = {
-    x: inner.x + focusLaneWidth,
+    x: focusRect.x + focusRect.width + geometry.sectionGapX,
     y: inner.y,
-    width: Math.max(0, inner.width - focusLaneWidth),
+    width: Math.max(0, inner.width - focusRect.width - geometry.sectionGapX),
     height: inner.height,
   };
   // 模型保持原序；所选铺排器决定矩形位置，排序方块模式按员额重排位置。
   // 行间距沿用 sectionGapY 与 sectionGapX 中较小者，保证横竖细缝一致。
-  const positiveBlocks = blocks.filter((block) => block.weight > 0);
-  const annotation = markerSpace(blocks.filter((block) => block.weight === 0).map((block) => block.section), positiveBlocks.length ? grid : inner, total > 0);
-  const blockRects = layoutCompositionCells(positiveBlocks, annotation.content, {
+  const blockRects = layoutCompositionCells(blocks, grid, {
     gap: Math.min(geometry.sectionGapX, geometry.sectionGapY),
     weightOf: (block) => block.weight,
     minWidthOf: (block) => sectionMinWidth(block, geometry),
     minHeight: geometry.nestedStripMinRowHeight,
   }, geometry);
-  const placedBlocks = positiveBlocks.map((block, index) => (
+  const placedBlocks = blocks.map((block, index) => (
     layoutSection(block, blockRects[index], geometry, globalScale)
   ));
 
@@ -1006,11 +1064,7 @@ function layoutCompositionPass(model, {
     focus: model.focus,
     parentRect,
     focusLabel,
-    focusQuantityRect: { ...inner, width: focusLaneWidth },
     blocks: placedBlocks,
-    markers: annotation.markers,
-    markersViewport: annotation.markersViewport,
-    markersContentHeight: annotation.markersContentHeight,
     items: allItems,
     bounds: parentRect,
     rowCount: new Set(placedBlocks.map((block) => Math.round(block.rect.y * 100))).size,
