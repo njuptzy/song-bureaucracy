@@ -1564,8 +1564,10 @@ function templateCategoryItems(svg) {
   ));
   if (sharedItems.length) return sharedItems;
 
+  // 详情框标题、左栏统计里也会出现“中央机构”等同名文字，不能被当成分类按钮。
   return [...svg.children]
-    .filter((group) => group.tagName.toLowerCase() === "g")
+    .filter((group) => group.tagName.toLowerCase() === "g"
+      && !group.matches(".detail-panel-group, .left-panel-summary"))
     .map((group) => {
       const textElement = [...group.children].find((child) => (
         child.tagName.toLowerCase() === "text"
@@ -9544,7 +9546,8 @@ function bindTemplateControls(svg) {
         }
       }
 
-      if (CATEGORY_NAMES.includes(text)) {
+      if (CATEGORY_NAMES.includes(text)
+        && !this.closest(".detail-panel-group, .left-panel-summary, .dynamic-tree-viewport")) {
         const category = text;
         const group = this.parentElement;
         const categoryInteractive = viewMode.value === "hierarchy";
