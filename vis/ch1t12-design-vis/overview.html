@@ -1,57 +1,37 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <title>宋代机构演变总览</title>
-  </head>
-  <body>
-    <header class="ov-head">
-      <div class="ov-title">
-        <h1>宋代机构演变总览</h1>
-        <span class="ov-range">建隆元年—祥兴二年（960—1279）</span>
-      </div>
-      <p class="ov-intro">
-        行按数据中的上下级关系展开（每个机构挂在其存续年份中最常隶属的上级之下），列为年份。
-        折叠的行汇总整棵下级子树；色深表示变动记载多少，底色表示存续。官职的记载归入其当年所属机构，记为“编制”。
-        右侧一列为年代未明的记载。点击格子查看当年记载，点击机构名展开或收起。
-      </p>
-      <div class="ov-toolbar">
-        <div class="ov-legend" id="legend"></div>
-        <div class="ov-controls">
-          <label>时间轴
-            <select id="time-mode">
-              <option value="density">按变动密度压缩</option>
-              <option value="uniform">等距</option>
-            </select>
-          </label>
-          <label>横向缩放 <input type="range" id="zoom" min="1" max="4" step="0.25" value="1" /></label>
-          <label>排序
-            <select id="sort-mode">
-              <option value="dictionary">辞典顺序</option>
-              <option value="activity">变动多少</option>
-            </select>
-          </label>
-          <span class="ov-buttons">
-            <button type="button" id="expand-auto">按变动展开</button>
-            <button type="button" id="collapse-all">全部收起</button>
-          </span>
-          <label><input type="checkbox" id="show-quiet" /> 显示无变动记载的机构</label>
-          <input type="search" id="search" placeholder="查找机构" list="institution-names" />
-          <datalist id="institution-names"></datalist>
-        </div>
-      </div>
-    </header>
-    <main class="ov-stage" id="stage">
-      <canvas id="canvas"></canvas>
-      <div class="ov-scroller" id="scroller"><div class="ov-spacer" id="spacer"></div></div>
-    </main>
-    <div class="ov-tooltip" id="tooltip" hidden></div>
-    <aside class="ov-drawer" id="drawer" hidden>
-      <button class="ov-drawer-close" id="drawer-close" type="button" aria-label="关闭">×</button>
-      <div id="drawer-body"></div>
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><link rel="icon" type="image/svg+xml" href="./favicon.svg" /><title>宋代职官 · 制度沿革总览</title></head>
+<body>
+  <header class="ov-head">
+    <a class="ov-brand" href="./" title="返回层级与编制视图"><span>中国古代职官体系</span><span class="ov-dynasty">宋朝</span></a>
+    <div class="ov-heading"><h1>制度沿革总览</h1><span id="range-label">960—1279 年</span></div>
+    <nav aria-label="视图导航"><a href="./">层级与编制</a><a href="./?view=evolution">详细演变</a><button id="reset" type="button">重置概览</button></nav>
+  </header>
+  <section class="ov-tools" aria-label="概览控制">
+    <button id="toggle-objects" class="ov-mobile-search" type="button" aria-expanded="false" aria-controls="object-panel">查找对象</button>
+    <div class="ov-type-controls" role="group" aria-label="显示对象"><button data-type="all" aria-pressed="true">全部对象</button><button data-type="institution" aria-pressed="false">机构</button><button data-type="staff" aria-pressed="false">官职与吏职</button></div>
+    <label>制度领域 <select id="category"><option value="">全部领域</option></select></label>
+    <label class="ov-density">展开细节 <input id="detail-level" type="range" min="1" max="5" step="0.5" value="1" /></label>
+    <div class="ov-zoom" role="group" aria-label="时间缩放"><button id="zoom-out" type="button">缩小</button><button id="zoom-in" type="button">放大</button><button id="fit" type="button">全宋</button></div>
+    <button id="clear-selection" type="button" disabled>取消选中</button>
+  </section>
+  <main class="ov-workspace">
+    <aside id="object-panel" class="ov-objects" aria-label="查找机构与编制">
+      <label for="search">查找机构与编制</label><input id="search" type="search" placeholder="例如：三司、孔目官" autocomplete="off" />
+      <p id="object-count" class="ov-muted">正在读取数据</p><div id="object-list" class="ov-object-list"></div><button id="more-objects" type="button" hidden>显示更多对象</button>
+      <div class="ov-key"><span><i class="key-life"></i>存续</span><span><i class="key-uncertain"></i>端点未定</span><span>断开处表示存续中断</span><span id="object-kind-key"></span></div>
     </aside>
-    <script type="module" src="/src/overview/overview.js"></script>
-  </body>
-</html>
+    <section class="ov-scene" aria-label="职官存续与变化">
+      <div class="ov-scene-head"><span id="scene-status" role="status" aria-live="polite">正在计算存续区间…</span><span class="ov-help">选中对象展开关系 · 拖动底轴选择时期</span></div>
+      <div id="plot-scroll" class="ov-plot-scroll" tabindex="0" aria-label="存续线，支持纵向滚动及左右键平移时间"><svg id="plot" role="group" aria-label="机构与官职存续线"></svg><div id="empty" class="ov-empty" hidden>当前范围没有可定位到年份的对象。可以扩大时间范围，或在左侧搜索年代未明的对象。</div></div>
+      <section class="ov-distribution" aria-label="独立变化事件分布">
+        <header><h2>变化分布</h2><div id="event-legend" class="ov-event-legend"></div><button id="uncertain-events" type="button">时间待定</button></header>
+        <div class="ov-histogram-viewport"><svg id="histogram" role="group" aria-label="按时期分类统计的变化事件"></svg></div><p id="histogram-note" class="ov-muted">统计全部筛选对象；不会因上方隐藏部分存续线而减少。</p>
+      </section>
+    </section>
+    <aside id="details" class="ov-details" aria-label="选中对象及史料" hidden><header><h2 id="detail-title">详情</h2><button id="close-details" type="button" aria-label="收起详情">收起</button></header><div id="detail-content"></div></aside>
+  </main>
+  <footer class="ov-footer"><div id="project-timeline"></div></footer>
+  <div id="tooltip" class="ov-tooltip" role="tooltip" hidden></div>
+  <script type="module" src="/src/overview/overview.js"></script>
+</body></html>

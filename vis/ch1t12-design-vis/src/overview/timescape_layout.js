@@ -1,0 +1,468 @@
+// TimeScape 式存续线布局。对象身份、存续期与优先级由模型负责，本模块不推断史实。
+// 参考行与确定性采样顺序不依赖 zoom；放大时只增加几何空间，不重新随机抽样。
+
+export const TIMESCAPE_GEOMETRY = Object.freeze({
+  rowHeight: 36,
+  labelHeight: 15,
+  labelOffset: 12,
+  top: 28,
+  bottom: 8,
+  linePadding: 8,
+  labelPadding: 4,
+  recentRows: 20,
+});
+
+const compareKeys = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
+const scoreOf = (object) => Number.isFinite(Number(object.priority)) ? Number(object.priority) : 0;
+const unknownCategory = (value) => !value || /^(unknown|unclassified|未分类|未知|未定|其他)$/i.test(String(value));
+const domainOf = (object) => unknownCategory(object.category) ? null : String(object.category);
+const typeOf = (object) => String(object.type || "unknown");
+const finiteAtLeast = (value, minimum, fallback) => Number.isFinite(Number(value))
+  ? Math.max(minimum, Number(value)) : fallback;
+
+function measuredWidth(title, object, measureText) {
+  const measured = typeof measureText === "function" ? measureText(title, object) : null;
+  const width = typeof measured === "number" ? measured : measured?.width;
+  if (Number.isFinite(width) && width >= 0) return Math.max(1, width);
+  // 调用者应传入与画布字体一致的 measureText；无 DOM 时提供保守的中文宽度估计。
+  return Math.max(1, [...title].reduce((sum, char) => sum + (/\p{Script=Han}/u.test(char) ? 16 : 9), 0));
+}
+
+function visibleSegments(object, from, to) {
+  return (object.segments || []).flatMap((segment) => {
+    if (segment.start == null || segment.end == null) return [];
+    const start = Number(segment.start);
+    const end = Number(segment.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end <= from || start >= to) return [];
+    return [{
+      ...segment,
+      start: Math.max(start, from),
+      end: Math.min(end, to),
+      clippedStart: start < from,
+      clippedEnd: end > to,
+    }];
+  }).sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+function markerYears(object, from = -Infinity, to = Infinity) {
+  return [...new Set((object.markerYears || []).filter((year) => year != null)
+    .map(Number).filter((year) => Number.isFinite(year) && year >= from && year < to))]
+    .sort((a, b) => a - b);
+}
+
+// 只在完全同分的候选中补偿领域/对象种类覆盖，不让配额越过重要性排序。
+// 未知类别取当前领域覆盖的平均值，既不被排除，也不因“未知”获得特殊奖励。
+function priorityOrder(objects) {
+  const sorted = objects.slice().sort((a, b) => scoreOf(b) - scoreOf(a) || compareKeys(a.key, b.key));
+  const domains = new Set(sorted.map(domainOf).filter(Boolean));
+  const domainCounts = new Map();
+  const typeCounts = new Map();
+  let knownCount = 0;
+  const result = [];
+  for (let start = 0; start < sorted.length;) {
+    let end = start + 1;
+    while (end < sorted.length && scoreOf(sorted[end]) === scoreOf(sorted[start])) end += 1;
+    const queues = new Map();
+    for (let i = start; i < end; i += 1) {
+      const object = sorted[i];
+      const domain = domainOf(object);
+      const type = typeOf(object);
+      const key = JSON.stringify([domain, type]);
+      if (!queues.has(key)) queues.set(key, { domain, type, items: [], cursor: 0 });
+      queues.get(key).items.push(object);
+    }
+    const queueList = [...queues.values()];
+    for (let i = start; i < end; i += 1) {
+      let best = null;
+      let bestCoverage = Infinity;
+      let bestTypeCoverage = Infinity;
+      for (const queue of queueList) {
+        if (queue.cursor === queue.items.length) continue;
+        const coverage = queue.domain == null
+          ? knownCount / Math.max(1, domains.size)
+          : (domainCounts.get(queue.domain) || 0);
+        const typeCoverage = typeCounts.get(queue.type) || 0;
+        if (!best || coverage < bestCoverage || (coverage === bestCoverage && (
+          typeCoverage < bestTypeCoverage || (typeCoverage === bestTypeCoverage
+            && compareKeys(queue.items[queue.cursor].key, best.items[best.cursor].key) < 0)
+        ))) {
+          best = queue;
+          bestCoverage = coverage;
+          bestTypeCoverage = typeCoverage;
+        }
+      }
+      const object = best.items[best.cursor++];
+      result.push(object);
+      if (best.domain != null) {
+        knownCount += 1;
+        domainCounts.set(best.domain, (domainCounts.get(best.domain) || 0) + 1);
+      }
+      typeCounts.set(best.type, (typeCounts.get(best.type) || 0) + 1);
+    }
+    start = end;
+  }
+  return result;
+}
+
+function radicalInverse(index) {
+  let result = 0;
+  let denominator = 2;
+  while (index > 0) {
+    result += (index % 2) / denominator;
+    index = Math.floor(index / 2);
+    denominator *= 2;
+  }
+  return result;
+}
+
+function distributedOrder(ordered, focusKey, related) {
+  const distributed = ordered.map((object, rank) => ({ object, position: radicalInverse(rank + 1) }))
+    .sort((a, b) => a.position - b.position || compareKeys(a.object.key, b.object.key))
+    .map(({ object }) => object);
+  const focusIndex = distributed.findIndex((object) => object.key === focusKey);
+  if (focusIndex < 0 || !related.size) return distributed;
+  // 相关对象靠近焦点，原来在焦点上方/下方的相对关系仍保留。x 不参与此操作。
+  const above = [];
+  const below = [];
+  const remaining = [];
+  let insertAt = 0;
+  distributed.forEach((object, index) => {
+    if (index === focusIndex) insertAt = remaining.length;
+    else if (related.has(object.key)) (index < focusIndex ? above : below).push(object);
+    else remaining.push(object);
+  });
+  remaining.splice(insertAt, 0, ...above, distributed[focusIndex], ...below);
+  return remaining;
+}
+
+function horizontalGeometry(object, from, to, width) {
+  const yearToX = (year) => ((year - from) / (to - from)) * width;
+  const intervals = object.visibleSegments.map((segment) => ({
+    ...segment,
+    x1: yearToX(segment.start),
+    x2: yearToX(segment.end),
+  }));
+  // 被固定但在窗口外/未定年的对象只给标签，不虚构存续线。
+  const markerXs = (object.visibleMarkerYears || []).map(yearToX);
+  const firstStart = intervals[0]?.x1 ?? markerXs[0] ?? (() => {
+    const datedStarts = (object.segments || []).filter((segment) => segment.start != null)
+      .map((segment) => Number(segment.start)).filter(Number.isFinite);
+    return datedStarts.length && Math.min(...datedStarts) >= to ? width : 0;
+  })();
+  const labelX = Math.max(0, Math.min(firstStart + 2, width - object.labelWidth));
+  return { intervals, markerXs, labelX, labelWidth: object.labelWidth };
+}
+
+function mergedIntervals(intervals) {
+  const ordered = intervals.slice().sort((a, b) => a.start - b.start || a.end - b.end);
+  const result = [];
+  for (const interval of ordered) {
+    const last = result.at(-1);
+    if (last && interval.start <= last.end) last.end = Math.max(last.end, interval.end);
+    else result.push({ ...interval });
+  }
+  return result;
+}
+
+function occupiedX(geometry) {
+  const { linePadding, labelPadding } = TIMESCAPE_GEOMETRY;
+  return mergedIntervals([
+    ...geometry.intervals.map((interval) => ({ start: interval.x1 - linePadding, end: interval.x2 + linePadding })),
+    ...geometry.markerXs.map((x) => ({ start: x - linePadding, end: x + linePadding })),
+    { start: geometry.labelX - labelPadding, end: geometry.labelX + geometry.labelWidth + labelPadding },
+  ]);
+}
+
+function intervalsOverlap(a, b) {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i].start < b[j].end && b[j].start < a[i].end) return true;
+    if (a[i].end <= b[j].start) i += 1;
+    else j += 1;
+  }
+  return false;
+}
+
+function packReferenceRows(objects, from, to, width) {
+  const rows = [];
+  for (const object of objects) {
+    const intervals = occupiedX(horizontalGeometry(object, from, to, width));
+    let row = -1;
+    for (let candidate = rows.length - 1; candidate >= Math.max(0, rows.length - TIMESCAPE_GEOMETRY.recentRows); candidate -= 1) {
+      if (!intervalsOverlap(rows[candidate], intervals)) {
+        row = candidate;
+        break;
+      }
+    }
+    if (row < 0) {
+      row = rows.length;
+      rows.push(intervals);
+    } else rows[row] = mergedIntervals([...rows[row], ...intervals]);
+    object.referenceRow = row;
+  }
+  return rows.length;
+}
+
+function rectanglesFor(item) {
+  const { linePadding, labelHeight, labelOffset, labelPadding } = TIMESCAPE_GEOMETRY;
+  return [
+    ...item.intervals.map((interval) => ({
+      x1: interval.x1 - linePadding,
+      x2: interval.x2 + linePadding,
+      y1: item.y - linePadding,
+      y2: item.y + linePadding,
+    })),
+    ...item.markerXs.map((x) => ({
+      x1: x - linePadding,
+      x2: x + linePadding,
+      y1: item.y - linePadding,
+      y2: item.y + linePadding,
+    })),
+    {
+      x1: item.labelX - labelPadding,
+      x2: item.labelX + item.labelWidth + labelPadding,
+      y1: item.y - labelOffset - labelHeight,
+      y2: item.y - labelOffset + labelPadding,
+    },
+  ];
+}
+
+class GeometryIndex {
+  constructor() {
+    this.cells = new Map();
+  }
+
+  keys(rectangle) {
+    const keys = [];
+    for (let y = Math.floor(rectangle.y1 / 32); y <= Math.floor(rectangle.y2 / 32); y += 1) {
+      for (let x = Math.floor(rectangle.x1 / 128); x <= Math.floor(rectangle.x2 / 128); x += 1) keys.push(`${x}:${y}`);
+    }
+    return keys;
+  }
+
+  overlaps(rectangles) {
+    for (const rectangle of rectangles) {
+      const seen = new Set();
+      for (const key of this.keys(rectangle)) {
+        for (const other of this.cells.get(key) || []) {
+          if (seen.has(other)) continue;
+          seen.add(other);
+          if (rectangle.x1 < other.x2 && other.x1 < rectangle.x2
+            && rectangle.y1 < other.y2 && other.y1 < rectangle.y2) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  insert(rectangles) {
+    for (const rectangle of rectangles) {
+      for (const key of this.keys(rectangle)) {
+        if (!this.cells.has(key)) this.cells.set(key, []);
+        this.cells.get(key).push(rectangle);
+      }
+    }
+  }
+}
+
+/**
+ * width 是未缩放绘图区宽度，range 为 [from, to)，segments.end 同为排除式终点。
+ * 返回 y 为存续线中心，labelY 为文字基线；横向内容宽度可能因完整标签而超过视口。
+ * timeWidth 始终是年份轴宽度；超长标签只增加 contentWidth，不改变年份比例尺。
+ * 参考行来自传入对象的完整时间域，改变 range 只裁切 x，不重新分配参考行。
+ * markerYears 传入所有精确事件年份，包含存续段外的事件；筛选类别不应改变此数组。
+ * pinnedKeys 应包含已选对象及已选事件的全部端点；focusKey 本身自动固定。
+ */
+export function layoutTimescape(objects, {
+  range = [960, 1280],
+  width = 1000,
+  height = 500,
+  zoom = 1,
+  pinnedKeys = [],
+  relatedKeys = [],
+  focusKey = null,
+  measureText,
+} = {}) {
+  const from = Number(range[0]);
+  const to = Number(range[1]);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new RangeError("range 必须是递增的有限年份区间");
+  const { rowHeight, top, bottom, labelHeight, labelOffset } = TIMESCAPE_GEOMETRY;
+  const pins = new Set(pinnedKeys);
+  if (focusKey != null) pins.add(focusKey);
+  const related = new Set(relatedKeys);
+  const seenKeys = new Set();
+  const referenceObjects = [];
+  let referenceFrom = Infinity;
+  let referenceTo = -Infinity;
+  for (const object of objects || []) {
+    if (object.key == null || seenKeys.has(object.key)) continue;
+    seenKeys.add(object.key);
+    const segments = visibleSegments(object, -Infinity, Infinity);
+    const markers = markerYears(object);
+    if (!segments.length && !markers.length && !pins.has(object.key)) continue;
+    const title = String(object.title || "");
+    for (const segment of segments) {
+      referenceFrom = Math.min(referenceFrom, segment.start);
+      referenceTo = Math.max(referenceTo, segment.end);
+    }
+    for (const year of markers) {
+      referenceFrom = Math.min(referenceFrom, year);
+      referenceTo = Math.max(referenceTo, year + 1);
+    }
+    referenceObjects.push({
+      ...object,
+      title,
+      visibleSegments: segments,
+      visibleMarkerYears: markers,
+      labelWidth: measuredWidth(title, object, measureText),
+    });
+  }
+  if (!Number.isFinite(referenceFrom) || referenceTo <= referenceFrom) [referenceFrom, referenceTo] = [from, to];
+  const minimumWidth = finiteAtLeast(width, 1, 1000);
+  const scaleZoom = finiteAtLeast(zoom, 1, 1);
+  const timeWidth = minimumWidth * scaleZoom;
+  const contentWidth = referenceObjects.reduce((value, object) => Math.max(value, object.labelWidth + 6), timeWidth);
+  const viewportHeight = finiteAtLeast(height, rowHeight, 500);
+  const orderedReference = priorityOrder(referenceObjects);
+  const distributed = distributedOrder(orderedReference, focusKey, related);
+  const rowCount = packReferenceRows(distributed, referenceFrom, referenceTo, minimumWidth);
+  const orderedPins = referenceObjects.filter((object) => pins.has(object.key))
+    .sort((a, b) => a.referenceRow - b.referenceRow || compareKeys(a.key, b.key));
+  const pinnedRows = orderedPins.map((object) => object.referenceRow);
+  const pinnedOrder = new Map(orderedPins.map((object, index) => [object.key, index]));
+  const ordered = orderedReference.filter((object) => {
+    object.visibleSegments = visibleSegments(object, from, to);
+    object.visibleMarkerYears = markerYears(object, from, to);
+    return object.visibleSegments.length || object.visibleMarkerYears.length || pins.has(object.key);
+  });
+  const candidates = ordered;
+  const scaleY = rowCount > 1 ? ((viewportHeight - top - bottom) * scaleZoom) / (rowCount - 1) : 0;
+  // 对固定对象行增加恒定间距，而不是按比例反复挤压；增高/缩放后的距离只增不减。
+  const rowY = [];
+  let pinCursor = 0;
+  for (let row = 0; row < rowCount; row += 1) {
+    while (pinCursor < pinnedRows.length && pinnedRows[pinCursor] <= row) pinCursor += 1;
+    rowY[row] = top + row * scaleY + Math.max(0, pinCursor - 1) * rowHeight;
+  }
+  const positioned = new Map(candidates.map((object) => {
+    const { visibleSegments: _visibleSegments, visibleMarkerYears: _visibleMarkerYears, referenceRow, labelWidth: _labelWidth, ...original } = object;
+    // 即使两个固定对象在全局参考域共用一行，宽时间窗压缩标签后也仍各有独立空间。
+    const y = pins.has(object.key)
+      ? top + referenceRow * scaleY + pinnedOrder.get(object.key) * rowHeight
+      : rowY[referenceRow];
+    return [object.key, {
+      ...original,
+      ...horizontalGeometry(object, from, to, timeWidth),
+      row: referenceRow,
+      y,
+      labelY: y - labelOffset,
+      labelHeight,
+      pinned: pins.has(object.key),
+      related: related.has(object.key),
+      outOfRange: object.visibleSegments.length === 0 && object.visibleMarkerYears.length === 0,
+      noVisibleLife: object.visibleSegments.length === 0,
+    }];
+  }));
+  const geometry = new GeometryIndex();
+  const items = [];
+  const pinned = ordered.filter((object) => pins.has(object.key));
+  for (const object of pinned) {
+    const item = positioned.get(object.key);
+    geometry.insert(rectanglesFor(item));
+    items.push(item);
+  }
+  const remainder = ordered.filter((object) => !pins.has(object.key));
+  const samplingOrder = [
+    ...remainder.filter((object) => related.has(object.key)),
+    ...remainder.filter((object) => !related.has(object.key)),
+  ];
+  for (const object of samplingOrder) {
+    const item = positioned.get(object.key);
+    const rectangles = rectanglesFor(item);
+    if (!geometry.overlaps(rectangles)) items.push(item);
+    // 包括暂时隐藏的高优先级对象：增大空间后它出现时，不会挤掉已有可见对象。
+    // 这是可渐进显示的保守采样，不承诺最大化每一帧的线条数量。
+    geometry.insert(rectangles);
+  }
+  items.sort((a, b) => a.y - b.y || compareKeys(a.key, b.key));
+  return {
+    items,
+    contentWidth,
+    timeWidth,
+    contentHeight: Math.max(viewportHeight, (rowY.at(-1) ?? top) + bottom),
+    totalCandidates: candidates.length,
+    hiddenCount: candidates.length - items.length,
+    rowHeight,
+    referenceRowCount: rowCount,
+  };
+}
+
+export const TIMESCAPE_EVENT_CATEGORIES = Object.freeze(["name", "structure", "staff", "duty"]);
+
+/**
+ * 全量事件统计独立于线条采样。模糊纪年保留原事件，不摊成小数或伪造精确年。
+ * 分箱固定在公历整数边界；start/end 是当前窗口中的绘图区间（右端排除），
+ * labelStart/labelEnd 是完整分箱的整数年标签（末年包含），不随浮点缩放边界漂移。
+ */
+export function aggregateTimescapeEvents(events, {
+  range = [960, 1280],
+  binYears = 1,
+  category = null,
+} = {}) {
+  const from = Number(range[0]);
+  const to = Number(range[1]);
+  const step = Number(binYears);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new RangeError("range 必须是递增的有限年份区间");
+  if (!Number.isFinite(step) || step < 1 || !Number.isInteger(step)) throw new RangeError("binYears 必须是正整数");
+  const firstBinStart = Math.floor(from / step) * step;
+  const bins = Array.from({ length: Math.ceil((to - firstBinStart) / step) }, (_, index) => {
+    const binStart = firstBinStart + index * step;
+    const binEnd = binStart + step;
+    return {
+      start: Math.max(from, binStart),
+      end: Math.min(to, binEnd),
+      labelStart: binStart,
+      labelEnd: binEnd - 1,
+      clippedStart: binStart < from,
+      clippedEnd: binEnd > to,
+      counts: { name: 0, structure: 0, staff: 0, duty: 0 },
+      eventIds: [],
+      total: 0,
+    };
+  });
+  const seen = new Set();
+  const uncertainEvents = [];
+  let exactCount = 0;
+  for (const event of events || []) {
+    if (!TIMESCAPE_EVENT_CATEGORIES.includes(event.category) || (category != null && event.category !== category)) continue;
+    const key = event.id == null ? event : String(event.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const year = event.year == null ? NaN : Number(event.year);
+    const endYear = event.endYear == null ? year : Number(event.endYear);
+    const exact = ["exact", "pre_song"].includes(event.timeType)
+      && Number.isFinite(year) && (!Number.isFinite(endYear) || endYear === year);
+    if (exact) {
+      if (year < from || year >= to) continue;
+      const bin = bins[Math.floor((year - firstBinStart) / step)];
+      bin.counts[event.category] += 1;
+      bin.eventIds.push(event.id);
+      bin.total += 1;
+      exactCount += 1;
+    } else {
+      // 只排除可以确定在视窗外的区间；完全未定年者仍留在“时间未明”集合中。
+      const startYear = event.startYear == null ? NaN : Number(event.startYear);
+      const dated = [startYear, year, endYear].filter(Number.isFinite);
+      if (dated.length && (Math.max(...dated) < from || Math.min(...dated) >= to)) continue;
+      uncertainEvents.push(event);
+    }
+  }
+  return {
+    bins,
+    categories: [...TIMESCAPE_EVENT_CATEGORIES],
+    exactCount,
+    uncertainCount: uncertainEvents.length,
+    uncertainEvents,
+  };
+}
