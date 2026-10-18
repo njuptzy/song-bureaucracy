@@ -73,7 +73,6 @@ function zoom(factor, anchor = .5, verticalAnchor = .5) {
     scrollTop:viewport.scrollTop,height:viewport.clientHeight,
     fraction:verticalAnchor,scaleRatio:state.detail/before,
   });
-  $('detail-level').value=state.detail;
   setRange([center-next*anchor,center+next*(1-anchor)]);
 }
 function showTooltip(event, html) {
@@ -156,7 +155,7 @@ function addBookmark() {
 }
 function restoreBookmark(index) {
   const b=state.bookmarks[index];if(!b)return;
-  state.detail=Number(b.detail) || 1;$('detail-level').value=state.detail;pendingVerticalScroll=Number(b.scrollTop) || 0;
+  state.detail=Number(b.detail) || 1;pendingVerticalScroll=Number(b.scrollTop) || 0;
   if(b.focus && objectMap.has(b.focus))selectObject(b.focus);else clearSelection();
   pendingScrollKey=null;setRange(b.range);
 }
@@ -242,7 +241,6 @@ function render() {
   $('scene-status').textContent=`${layout.items.length} / ${layout.totalCandidates} 个可定年对象 · 放大查看其他对象${unrouted?` · ${unrouted} 条连接空间不足，可展开细节查看`:''}`;
   $('range-label').textContent=`${Math.floor(state.range[0])}—${Math.ceil(state.range[1])-1} 年`;
   $('range-label').title='覆盖完整时期，按重要性显示可读对象；拖动底轴可放大时段';
-  $('clear-selection').disabled=!hasSelection && !state.eventCategory;
   renderHistogram(candidates.filter(filtered)); renderPanels(); renderContext();
   // Read actual geometry rather than assuming a scrollbar width on macOS.
   const plotBox=$('plot-scroll').getBoundingClientRect(),footer=$('project-timeline').parentElement;
@@ -325,7 +323,7 @@ function showEventList(events,title) {
 }
 function selectObject(key) {
   const object=objectMap.get(key);if(!object) return;
-  document.body.classList.remove('objects-open');$('toggle-objects').setAttribute('aria-expanded','false');
+  document.body.classList.remove('objects-open');
   if(state.query){state.query='';$('search').value='';renderSearchResults();}
   state.focus=key;state.event=null;state.selectedEvents=[];state.eventCategory=null;
   openDetails('选中对象信息');const token=++detailVersion;const badge=badgeFor(object);
@@ -379,7 +377,7 @@ function selectBin(index,category) {
 document.addEventListener('click',event=>{const target=event.target.closest('[data-events],[data-event],[data-object],[data-fit-object],[data-bin]');if(target)activate(target);});
 document.addEventListener('keydown',event=>{
   if(['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName))return;
-  if(event.key==='Escape'){hideTooltip();document.body.classList.remove('objects-open');$('toggle-objects').setAttribute('aria-expanded','false');clearSelection();return;}
+  if(event.key==='Escape'){hideTooltip();document.body.classList.remove('objects-open');clearSelection();return;}
   if(event.key==='Enter'||event.key===' '){const target=event.target.closest('g[role=button],rect[role=button]');if(target){event.preventDefault();activate(target);}}
 });
 $('plot').addEventListener('pointermove',event=>{
@@ -399,12 +397,8 @@ $('plot-scroll').addEventListener('wheel',event=>{
 },{passive:false});
 $('plot-scroll').addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const d=(state.range[1]-state.range[0])*.1*(event.key==='ArrowRight'?1:-1);setRange(state.range.map(y=>y+d));}});
 $('plot-scroll').addEventListener('scroll',()=>{hideTooltip();syncHorizontalScroll();syncGlyphVisibility();},{passive:true});
-$('zoom-in').onclick=()=>zoom(.6);$('zoom-out').onclick=()=>zoom(1/.6);$('fit').onclick=()=>{if(core){state.detail=1;$('detail-level').value=1;pendingVerticalScroll=0;setRange([core.meta.yearMin,core.meta.yearMax+1]);}};
-$('reset').onclick=()=>{if(!core)return;clearSelection();state.filters=emptyFilters();state.query='';state.detail=1;$('search').value='';$('keyword').value='';$('detail-level').value=1;renderSearchResults();setRange([core.meta.yearMin,core.meta.yearMax+1]);};
-$('clear-selection').onclick=clearSelection;
-$('toggle-objects').onclick=()=>{const open=document.body.classList.toggle('objects-open');$('toggle-objects').setAttribute('aria-expanded',String(open));if(open)$('search').focus();};
+$('reset').onclick=()=>{if(!core)return;clearSelection();state.filters=emptyFilters();state.query='';state.detail=1;$('search').value='';$('keyword').value='';renderSearchResults();setRange([core.meta.yearMin,core.meta.yearMax+1]);};
 $('close-details').onclick=clearSelection;
-$('detail-level').oninput=event=>{state.detail=Number(event.target.value);schedule();};
 $('search').oninput=event=>{state.query=event.target.value;renderSearchResults();};
 $('keyword').oninput=event=>{state.filters.keyword=event.target.value;state.selectedEvents=[];schedule();};
 const toggleIn=(set,value)=>{if(set.has(value))set.delete(value);else set.add(value);};

@@ -115,6 +115,22 @@ function adaptOriginalFrame(svg, width) {
   }
 }
 
+// 年份、朝代与重大事件名称居中于各自刻度；只有贴近两端、会被裁掉的文字向内平移，
+// 最多越出绘图区 EDGE_ALLOWANCE（不超过主图左右留白）。
+const EDGE_ALLOWANCE = 16;
+function keepTextInside(svg, width) {
+  const low = H.startX - EDGE_ALLOWANCE, high = H.startX + width + EDGE_ALLOWANCE;
+  for (const text of svg.querySelectorAll("text")) {
+    let box;
+    try { box = text.getBBox(); } catch { continue; }
+    if (!box.width) continue;
+    const dx = box.x < low ? low - box.x : box.x + box.width > high ? high - box.x - box.width : 0;
+    if (!dx) continue;
+    const transform = text.getAttribute("transform") || "";
+    text.setAttribute("transform", `translate(${dx} 0) ${transform}`.trim());
+  }
+}
+
 /**
  * width is the shared plot width, excluding the original left labels. The mount
  * must align with the lifespan canvas's plotLeft and leave its label gutter free.
@@ -177,14 +193,6 @@ export function createProjectTimeline(container, {
       YEAR_MIN: state.range[0], YEAR_MAX: state.range[1],
       TIMELINE_SCALE_END: state.range[1],
     });
-    // Font sizes are inherited from the original SVG; keep edge labels inside
-    // their year-domain without displacing any tick or institution lifespan.
-    for (const label of next.querySelectorAll(".timeline-data-labels text")) {
-      if (!/^\d+年$/.test(label.textContent || "")) continue;
-      const x = Number(label.getAttribute("x"));
-      if (Math.abs(x - H.startX) < 0.01) label.setAttribute("text-anchor", "start");
-      if (Math.abs(x - H.startX - state.width) < 0.01) label.setAttribute("text-anchor", "end");
-    }
     // 总览不显示原稿左侧的“重大事件 / 朝代 / 年份”行标题及其方块、短线（素材与主界面共用，这里只在挂载时去掉）。
     for (const node of next.querySelectorAll("text, rect, line")) {
       const translate = /translate\(\s*([-\d.]+)/.exec(node.getAttribute("transform") || "");
@@ -193,10 +201,15 @@ export function createProjectTimeline(container, {
         : node.tagName === "text" ? Number(translate?.[1] ?? node.getAttribute("x"))
           : Number(node.getAttribute("x")) + Number(node.getAttribute("width") || 0);
       if (Number.isFinite(x) && x < H.startX - 30 && !node.closest(".overview-history-selection")) node.remove();
+      // 原稿边框横线从行标题处起画；去掉行标题后截到 960 年刻度处，与主图左缘对齐。
+      else if (node.tagName === "line" && Number(node.getAttribute("x1")) < H.startX && Number(node.getAttribute("x2")) > H.startX) {
+        node.setAttribute("x1", String(H.startX));
+      }
     }
     const hadFocus = svg && (document.activeElement === svg || svg.contains(document.activeElement));
     svg = next;
     container.replaceChildren(svg);
+    keepTextInside(svg, state.width);
     drawSelection();
     if (hadFocus) svg.focus({ preventScroll: true });
   }
