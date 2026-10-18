@@ -632,7 +632,7 @@ const TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 // 细长标题栏下详情框整组上移 contentShift（transform），框内坐标不变，只把框内底边相应放低，
 // 使画面上的底边仍落在 1024。
 const DETAIL_PANEL_DESIGN_BOTTOM = 877.67;
-const detailPanelBottom = () => 1024 - contentShift();
+const detailPanelBottom = () => 1024 - leftColumnShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
 const DETAIL_PANEL_BOUNDS = {
@@ -1711,6 +1711,12 @@ function alignCompositionCategoryNavigation(svg) {
 // 左栏：去掉原稿简介文字，机构分类上移到简介位置，下方画当前截面的类型与制度领域统计。
 // 计数口径与总览一致（见 left_panel_summary.js）；未选年份时统计全时段。
 const LEFT_PANEL_SHIFT = -133;
+// 细长标题栏下机构分类按钮各自就地缩到 0.75（一排仍铺满左栏），标题缩到 0.82；
+// 省下的高度（按钮原高 128 × 0.25 = 32）让给下方统计与详情框整体上移。
+const CATEGORY_BUTTON_SCALE = 0.75;
+const CATEGORY_HEADING_SCALE = 0.82;
+const CATEGORY_COLLAPSE = 128 * (1 - CATEGORY_BUTTON_SCALE);
+const leftColumnShift = () => (headerLayout().compact ? contentShift() - CATEGORY_COLLAPSE : 0);
 const LEFT_PANEL_FONT = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
 let staffPairTypeCache = { identity: null, types: new Map() };
 
@@ -1725,12 +1731,13 @@ function arrangeLeftPanel(svg) {
   if (svg.dataset.leftPanelArranged) return;
   svg.dataset.leftPanelArranged = "1";
   const shift = LEFT_PANEL_SHIFT + contentShift();
+  const compact = headerLayout().compact;
   for (const element of svg.querySelectorAll("text")) {
     const text = normalizeText(element);
     if (text.startsWith("宋朝的职官体系是自秦朝以来")) element.style.display = "none";
     const point = position(element);
     if (text === "机构分类" && point && point.x < 120 && point.y > 280 && point.y < 330) {
-      element.setAttribute("transform", `translate(${point.x} ${point.y + shift})`);
+      element.setAttribute("transform", `translate(${point.x} ${point.y + shift})${compact ? ` scale(${CATEGORY_HEADING_SCALE})` : ""}`);
     }
   }
   for (const line of svg.querySelectorAll("line")) {
@@ -1740,7 +1747,11 @@ function arrangeLeftPanel(svg) {
     }
   }
   for (const { group } of templateCategoryItems(svg)) {
-    group.setAttribute("transform", `translate(0 ${shift})`);
+    const outline = [...group.children].find((child) => child.tagName.toLowerCase() === "polygon");
+    const box = compact ? (outline || group).getBBox() : null;
+    group.setAttribute("transform", box
+      ? `translate(0 ${shift}) translate(${box.x + box.width / 2} ${box.y}) scale(${CATEGORY_BUTTON_SCALE}) translate(${-(box.x + box.width / 2)} ${-box.y})`
+      : `translate(0 ${shift})`);
   }
 }
 
@@ -1764,7 +1775,7 @@ function renderLeftPanelSummary(svg) {
     layer.appendChild(element);
     return element;
   };
-  const top = contentShift();
+  const top = leftColumnShift() || contentShift();
   const column = ({ x, width, title, rows, scope }) => {
     text(x, 350 + top, title, { "font-size": 14 });
     if (scope) text(x + width, 350 + top, scope, { "font-size": 11, fill: "#756156", "text-anchor": "end" });
@@ -3170,10 +3181,10 @@ function renderDynamicHierarchy(svg) {
       yearText.setAttribute("text-anchor", "start");
       yearText.setAttribute("x", String(compactLeft));
       yearText.setAttribute("y", String(headerLayout().centerY));
-      yearText.style.fontSize = "22px";
-      const maxWidth = Math.min(360, right - compactLeft);
+      yearText.style.fontSize = "24px";
+      const maxWidth = Math.min(330, right - compactLeft);
       const width = yearText.getBBox().width;
-      if (width > maxWidth) yearText.style.fontSize = `${22 * maxWidth / width}px`;
+      if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
     } else {
       const availableWidth = Math.max(1, right - left);
       const textWidth = yearText.getBBox().width;
@@ -5456,7 +5467,7 @@ function setupDetailPanel(svg) {
 
   const panelGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
   panelGroup.classList.add("detail-panel-group");
-  if (contentShift()) panelGroup.setAttribute("transform", `translate(0 ${contentShift()})`);
+  if (leftColumnShift()) panelGroup.setAttribute("transform", `translate(0 ${leftColumnShift()})`);
   svg.insertBefore(panelGroup, panelNodes[0]);
   panelNodes.forEach((node) => panelGroup.appendChild(node));
   // 标题与年份文字的位置写在自身 transform 上，上面的 getBBox 判定取不到它们；
@@ -9111,6 +9122,11 @@ function renderIntraYearStages(svg) {
       shown = shown.slice(0, -1);
       note.textContent = `${shown}…`;
     }
+    // 细长标题栏放不下说明时整条省去，不能压住右侧的设置控件。
+    if (compact && textRight(note, 0) > limit) {
+      note.remove();
+      return;
+    }
     note.setAttribute("class", `${note.getAttribute("class")} intra-year-change`);
     note.setAttribute("pointer-events", "auto");
     note.setAttribute("role", "button");
@@ -9359,7 +9375,8 @@ function compactHeaderChrome(svg) {
   svg.dataset.compactHeader = "1";
   const toDesign = svg.getScreenCTM()?.inverse();
   if (!toDesign) return;
-  const brandTransform = `translate(80 ${layout.centerY}) scale(0.5) translate(-78 -78)`;
+  // 0.72：标题字约 31px，仍是全页最大的文字，高约 39px 落在栏内。
+  const brandTransform = `translate(80 ${layout.centerY}) scale(0.72) translate(-78 -78)`;
   for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle, image")) {
     if (element.closest("defs")) continue;
     if (element.tagName.toLowerCase() === "line"
