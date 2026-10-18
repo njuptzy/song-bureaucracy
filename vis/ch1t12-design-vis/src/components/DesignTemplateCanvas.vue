@@ -1718,7 +1718,7 @@ function alignCompositionCategoryNavigation(svg) {
   targetGroups.forEach((group) => group.remove());
 }
 
-// 左栏：去掉原稿简介文字，机构分类上移到简介位置，下方画当前截面的类型与按机构分类统计。
+// 左栏：去掉原稿简介文字，机构分类上移到简介位置，下方画当前截面的类型与机构分类统计。
 // 计数口径与总览一致（见 left_panel_summary.js）；未选年份时统计全时段。
 const LEFT_PANEL_SHIFT = -133;
 // 细长标题栏下机构分类按钮各自就地缩到 0.75（一排仍铺满左栏），标题缩到 0.82；
@@ -1810,7 +1810,7 @@ function renderLeftPanelSummary(svg) {
     });
   };
   column({ x: 88, width: 168, title: "类型", rows: summary.kinds.map((kind) => ({ label: kind.label, count: kind.count })) });
-  column({ x: 276, width: 168, title: "按机构分类", scope: snapshot ? `${snapshot.year}年` : "全时段", rows: summary.domains.map((domain) => ({ label: domain.name, count: domain.count })) });
+  column({ x: 276, width: 168, title: "机构分类统计", scope: snapshot ? `${snapshot.year}年` : "全时段", rows: summary.domains.map((domain) => ({ label: domain.name, count: domain.count })) });
   svg.appendChild(layer);
 }
 
