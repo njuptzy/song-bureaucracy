@@ -80,6 +80,55 @@ function assertClear(layout) {
   }
 }
 
+function assertBoundedFill(strict, filled) {
+  const filledByKey = new Map(filled.items.map(item => [item.key, item]));
+  for (const original of strict.items) {
+    assert.deepEqual(filledByKey.get(original.key), original, "strictly accepted objects and pins must remain exactly unchanged");
+  }
+  assert.equal(filled.contentHeight, strict.contentHeight, "gap filling must not grow the canvas");
+  assert.equal(filled.contentWidth, strict.contentWidth);
+  assert.equal(filled.timeWidth, strict.timeWidth);
+  assert.equal(filled.totalCandidates, strict.totalCandidates);
+  for (const item of filled.items) {
+    const original = strict.positionsByKey.get(item.key);
+    const originalRects = timescapeLabelObstacles(original);
+    const objectHeight = Math.max(...originalRects.map(rect => rect.y2)) - Math.min(...originalRects.map(rect => rect.y1));
+    const offset = item.verticalOffset;
+    assert.ok(Math.abs(offset) <= objectHeight + 1e-8);
+    assert.equal(item.referenceY, original.y);
+    assert.equal(item.y, original.y + offset);
+    assert.equal(item.labelY, original.labelY + offset);
+    assert.equal(item.row, original.row);
+    assert.deepEqual(item.intervals, original.intervals);
+    assert.deepEqual(item.markerXs, original.markerXs);
+    assert.deepEqual(item.labelXs, original.labelXs);
+    assert.equal(item.labelX, original.labelX);
+    assert.equal(item.labels.length, original.labels.length);
+    for (let i = 0; i < item.labels.length; i++) {
+      assert.deepEqual(item.labels[i], {
+        ...original.labels[i],
+        y: original.labels[i].y + offset,
+        box: { ...original.labels[i].box, y1: original.labels[i].box.y1 + offset, y2: original.labels[i].box.y2 + offset },
+      }, "all period identities must move rigidly with their object");
+    }
+    assert.equal(filled.positionsByKey.get(item.key), item);
+    assert.ok(timescapeLabelObstacles(item).every(rect => rect.y1 >= -1e-8 && rect.y2 <= filled.contentHeight + 1e-8));
+  }
+  assertClear(filled);
+}
+
+const denseObjects = () => Array.from({ length: 400 }, (_, index) => {
+  const start = 960 + (index * 31) % 230;
+  return object(`dense:${index}`, {
+    priority: (400 - index) / 400,
+    title: `测试机构${index}`,
+    category: ["中央机构", "内廷机构", "州县机构", "未知"][index % 4],
+    type: ["institution", "office", "clerk", "unknown"][index % 4],
+    segments: [{ start, end: Math.min(1280, start + 20 + index % 70) }],
+    markerYears: [start],
+  });
+});
+
 describe("TimeScape interval layout", () => {
   it("maps priority monotonically to the reference's readable 12 to 25 px font range", () => {
     const sizes = [0, 0.1, 0.25, 0.5, 0.75, 1].map(priority => timescapeFontSize(priority, 0, 1));
@@ -234,7 +283,7 @@ describe("TimeScape interval layout", () => {
     const longLabel = layoutTimescape([
       object("a", { title: "这是一个不允许截断的完整机构名称", segments: [{ start: 960, end: 961 }] }),
       object("b", { title: "乙", segments: [{ start: 962, end: 963 }] }),
-    ], options);
+    ], { ...options, fillGaps: false });
     // 全局对象只覆盖三年，在宽窗口内压缩后长标签仍参与采样，不能硬画重叠的第二条。
     assert.equal(longLabel.items.length, 1);
     assertClear(longLabel);
@@ -355,8 +404,8 @@ describe("TimeScape interval layout", () => {
       segments: [{ start: 960 + index * 2, end: 1100 + index * 2 }],
       markerYears: [970 + index, 1100 + index],
     }));
-    const broad = layoutTimescape(data, { ...options, height: 1500 });
-    const narrow = layoutTimescape(data, { ...options, height: 1500, range: [1060, 1100] });
+    const broad = layoutTimescape(data, { ...options, height: 1500, fillGaps: false });
+    const narrow = layoutTimescape(data, { ...options, height: 1500, range: [1060, 1100], fillGaps: false });
     assert.equal(broad.referenceRowCount, narrow.referenceRowCount);
     const before = new Map(broad.items.map((item) => [item.key, item]));
     let checked = 0;
@@ -430,7 +479,7 @@ describe("TimeScape interval layout", () => {
     const result = layoutTimescape([
       object("higher", { title: "先显示", priority: 1, segments: [{start:1120,end:1280}] }),
       object("lower", { title: "后来机构", priority: 0, segments: [{start:960,end:1280}] }),
-    ], {...options,height:70});
+    ], {...options,height:70,fillGaps:false});
     assert.equal(result.totalCandidates, 2);
     assert.equal(result.items.length, 1);
     assert.equal(result.items[0].key, "higher");
@@ -449,6 +498,70 @@ describe("TimeScape interval layout", () => {
     assert.deepEqual(result.items.find(item => item.key === "early").intervals.map(s => [s.start, s.end]), [[960, 980]]);
     assert.deepEqual(result.items.find(item => item.key === "late").intervals.map(s => [s.start, s.end]), [[1200, 1280]]);
     assertClear(result);
+  });
+
+  it("fills free space after strict sampling without replacing or moving any accepted object or pin", () => {
+    const data = denseObjects();
+    const config = { ...options, height: 380, pinnedKeys: ["dense:20", "dense:82"], focusKey: "dense:115", relatedKeys: ["dense:118"] };
+    const strict = layoutTimescape(data, { ...config, fillGaps: false });
+    const filled = layoutTimescape(data, config);
+    assert.ok(filled.items.length > strict.items.length, "bounded local shifts should recover additional complete objects");
+    assert.deepEqual(filled, layoutTimescape(data, { ...config, fillGaps: true }), "gap filling must be enabled by default");
+    assert.deepEqual(filled, layoutTimescape(data.slice().reverse(), config), "input iteration order must not alter priority or geometry");
+    assertBoundedFill(strict, filled);
+    const added = filled.items.filter(item => !keys(strict).has(item.key));
+    assert.ok(added.every(item => item.verticalOffset !== 0 && !item.pinned));
+    assert.ok(filled.items.filter(item => item.pinned).every(item => item.verticalOffset === 0));
+  });
+
+  it("moves every repeated name and visible event rigidly while using the nearest available gap", () => {
+    const data = [
+      object("high", { priority: 1, title: "完整高优先级名称", segments: [{ start: 960, end: 961 }, { start: 1200, end: 1201 }], markerYears: [960, 1200] }),
+      object("low", { priority: 0, title: "后设", segments: [{ start: 962, end: 963 }, { start: 1202, end: 1203 }], markerYears: [962, 1202] }),
+    ];
+    const config = { ...options, showMarkers: true };
+    const strict = layoutTimescape(data, { ...config, fillGaps: false });
+    const filled = layoutTimescape(data, config);
+    assert.equal(strict.items.length, 1);
+    assert.equal(filled.items.length, 2);
+    assertBoundedFill(strict, filled);
+    const extra = filled.items.find(item => item.key === "low");
+    const original = strict.positionsByKey.get("low");
+    assert.equal(extra.labels.length, 2);
+    assert.equal(extra.showMarkers, true);
+    // Independently sample every closer tenth pixel to establish that the
+    // boundary search did not choose a distant legal displacement arbitrarily.
+    const blockers = strict.items.flatMap(timescapeLabelObstacles);
+    const base = timescapeLabelObstacles(original);
+    for (let distance = 0; distance < Math.abs(extra.verticalOffset) - 0.1; distance += 0.1) {
+      for (const sign of [-1, 1]) {
+        const moved = base.map(rect => ({ ...rect, y1: rect.y1 + sign * distance, y2: rect.y2 + sign * distance }));
+        const inside = moved.every(rect => rect.y1 >= 0 && rect.y2 <= strict.contentHeight)
+          && original.y + sign * distance + TIMESCAPE_GEOMETRY.bottom <= strict.contentHeight;
+        const collides = moved.some(rect => blockers.some(other => rect.x1 < other.x2 && other.x1 < rect.x2 && rect.y1 < other.y2 && other.y1 < rect.y2));
+        assert.ok(!inside || collides, "a closer legal vertical position was skipped");
+      }
+    }
+  });
+
+  it("keeps reference coordinates stable across windows and bounds added objects at every zoom", () => {
+    const data = denseObjects();
+    const configs = [
+      { ...options, width: 620, height: 360 },
+      { ...options, width: 1200, height: 1000, range: [1000, 1160] },
+      { ...options, width: 620, height: 360, range: [1000, 1160], zoom: 2 },
+    ];
+    for (const config of configs) {
+      const strict = layoutTimescape(data, { ...config, fillGaps: false });
+      const filled = layoutTimescape(data, config);
+      const fullWindow = layoutTimescape(data, { ...config, range: [960, 1280], fillGaps: false });
+      assertBoundedFill(strict, filled);
+      for (const item of filled.items) {
+        const reference = fullWindow.positionsByKey.get(item.key);
+        assert.equal(item.referenceY, reference.y);
+        assert.equal(item.row, reference.row);
+      }
+    }
   });
 
   it("handles 6000 objects with indexed geometry rather than an all-pairs layout", () => {

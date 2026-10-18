@@ -11,7 +11,7 @@ function safeImageHref(value) {
   // script URL safe, so reject executable schemes as well.
   const scheme = href.replace(/[\u0000-\u0020]/g, '').match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
   if (scheme && !['http', 'https', 'blob', 'data'].includes(scheme)) return '';
-  if (scheme === 'data' && !/^data:image\/(?:svg\+xml|png|jpeg|webp|gif);/i.test(href)) return '';
+  if (scheme === 'data' && !/^data:image\/(?:svg\+xml|png|jpeg|webp|gif)(?:;|,)/i.test(href)) return '';
   return escapeSvg(href);
 }
 

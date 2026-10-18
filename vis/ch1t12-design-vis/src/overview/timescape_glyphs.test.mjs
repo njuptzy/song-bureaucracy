@@ -9,6 +9,14 @@ const object = (overrides = {}) => ({
   intervals: [{ x1: 20, x2: 120 }], ...overrides,
 });
 
+test('Vite percent-encoded SVG icon URLs survive the image URL guard', () => {
+  const href = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L1 1"/></svg>')}`;
+  const { labels } = renderTimescapeGlyphs([object()], { iconFor: () => href });
+  assert.match(labels, /<image href="data:image\/svg\+xml,/);
+  assert.ok(labels.includes(encodeURIComponent('<svg')));
+  assert.ok(!renderTimescapeGlyphs([object()], { iconFor: () => 'data:text/html,<script>alert(1)</script>' }).labels.includes('<image'));
+});
+
 test('name and icon share the priority size and baseline with no label card', () => {
   const { lines, labels } = renderTimescapeGlyphs([object()], { iconFor: () => '/assets/institution.svg' });
   assert.match(labels, /x="20" y="22.5" width="25" height="25"/);

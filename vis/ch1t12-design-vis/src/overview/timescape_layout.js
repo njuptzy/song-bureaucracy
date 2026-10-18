@@ -284,6 +284,20 @@ class GeometryIndex {
     return false;
   }
 
+  nearby(rectangle) {
+    const seen = new Set();
+    const result = [];
+    for (const key of this.keys(rectangle)) {
+      for (const other of this.cells.get(key) || []) {
+        if (seen.has(other)) continue;
+        seen.add(other);
+        if (rectangle.x1 < other.x2 && other.x1 < rectangle.x2
+          && rectangle.y1 <= other.y2 && other.y1 <= rectangle.y2) result.push(other);
+      }
+    }
+    return result;
+  }
+
   insert(rectangles) {
     for (const rectangle of rectangles) {
       for (const key of this.keys(rectangle)) {
@@ -292,6 +306,58 @@ class GeometryIndex {
       }
     }
   }
+}
+
+function fillNearestGap(item, geometry, contentHeight) {
+  const rectangles = timescapeLabelObstacles(item);
+  const minY = Math.min(...rectangles.map(rectangle => rectangle.y1));
+  const maxY = Math.max(...rectangles.map(rectangle => rectangle.y2));
+  // A whole object's height is the maximum displacement, not a new row or a
+  // growing search radius. Its original reference position remains available.
+  const radius = maxY - minY;
+  const low = Math.max(-radius, -minY);
+  const high = Math.min(radius, contentHeight - Math.max(maxY, item.y + TIMESCAPE_GEOMETRY.bottom));
+  if (low > high) return null;
+  const offsets = new Set([0, low, high]);
+  const epsilon = 1e-7;
+  for (const rectangle of rectangles) {
+    const band = { ...rectangle, y1: rectangle.y1 + low, y2: rectangle.y2 + high };
+    // Only cells in this object's bounded vertical neighborhood are queried.
+    // Every horizontally intersecting obstacle forbids an open offset interval.
+    for (const other of geometry.nearby(band)) {
+      const forbiddenStart = other.y1 - rectangle.y2;
+      const forbiddenEnd = other.y2 - rectangle.y1;
+      if (forbiddenStart >= low && forbiddenStart <= high) offsets.add(Math.max(low, forbiddenStart - epsilon));
+      if (forbiddenEnd >= low && forbiddenEnd <= high) offsets.add(Math.min(high, forbiddenEnd + epsilon));
+    }
+  }
+  const nearestFirst = [...offsets].filter(offset => offset >= low && offset <= high)
+    .sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
+  for (const offset of nearestFirst) {
+    const shiftedRectangles = rectangles.map(rectangle => ({
+      ...rectangle, y1: rectangle.y1 + offset, y2: rectangle.y2 + offset,
+    }));
+    // Keep the same exact geometry predicate as strict sampling; boundary
+    // candidates alone are not sufficient under floating-point arithmetic.
+    if (geometry.overlaps(shiftedRectangles)) continue;
+    const labels = item.labels.map(label => ({
+      ...label,
+      y: label.y + offset,
+      box: { ...label.box, y1: label.box.y1 + offset, y2: label.box.y2 + offset },
+    }));
+    return {
+      item: {
+        ...item,
+        y: item.y + offset,
+        labelY: item.labelY + offset,
+        labels,
+        labelBox: labels[0].box,
+        verticalOffset: offset,
+      },
+      rectangles: shiftedRectangles,
+    };
+  }
+  return null;
 }
 
 /**
@@ -304,6 +370,8 @@ class GeometryIndex {
  * labels 的每项为 {x,y,box}，y 是文字基线；interval.labelIndex 指向相应标识。
  * 独立存续段各有标识，只有相邻标识相碰时才共用，绝不因此合并存续段。
  * pinnedKeys 应包含已选对象及已选事件的全部端点；focusKey 本身自动固定。
+ * fillGaps 二次补空只平移严格采样落选对象，最多一个对象高度；已接受对象不动。
+ * referenceY 保留投影位置，verticalOffset 记录补空位移；x 与真实年份完全不变。
  */
 export function layoutTimescape(objects, {
   range = [960, 1280],
@@ -314,6 +382,7 @@ export function layoutTimescape(objects, {
   relatedKeys = [],
   focusKey = null,
   showMarkers = false,
+  fillGaps = true,
   measureText,
 } = {}) {
   const from = Number(range[0]);
@@ -401,6 +470,8 @@ export function layoutTimescape(objects, {
       ...horizontal,
       row: referenceRow,
       y,
+      referenceY: y,
+      verticalOffset: 0,
       labelY,
       labels,
       labelHeight: object.fontSize * (TEXT_ASCENT + TEXT_DESCENT),
@@ -425,6 +496,7 @@ export function layoutTimescape(objects, {
     ...remainder.filter((object) => related.has(object.key)),
     ...remainder.filter((object) => !related.has(object.key)),
   ];
+  const rejected = [];
   for (const object of samplingOrder) {
     const item = positioned.get(object.key);
     const rectangles = timescapeLabelObstacles(item);
@@ -433,6 +505,18 @@ export function layoutTimescape(objects, {
     if (!geometry.overlaps(rectangles)) {
       items.push(item);
       geometry.insert(rectangles);
+    } else rejected.push(item);
+  }
+  const contentHeight = Math.max(viewportHeight, (rowY.at(-1) ?? top) + bottom);
+  if (fillGaps) {
+    // Complete strict sampling first, then fill remaining gaps in its priority
+    // order. This preserves all accepted keys/positions and every fixed pin.
+    for (const original of rejected) {
+      const placement = fillNearestGap(original, geometry, contentHeight);
+      if (!placement) continue;
+      items.push(placement.item);
+      positioned.set(original.key, placement.item);
+      geometry.insert(placement.rectangles);
     }
   }
   items.sort((a, b) => a.y - b.y || compareKeys(a.key, b.key));
@@ -441,7 +525,7 @@ export function layoutTimescape(objects, {
     positionsByKey: positioned,
     contentWidth,
     timeWidth,
-    contentHeight: Math.max(viewportHeight, (rowY.at(-1) ?? top) + bottom),
+    contentHeight,
     totalCandidates: candidates.length,
     omittedCount: candidates.length - items.length,
     rowHeight,
