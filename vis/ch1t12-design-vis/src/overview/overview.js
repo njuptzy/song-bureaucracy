@@ -212,6 +212,7 @@ function filteredEvents(objects) {
   });
 }
 function renderHistogram(objects) {
+  if ($('histogram').closest('.ov-distribution').hidden) return;
   const events=filteredEvents(objects),span=state.range[1]-state.range[0],binYears=span>200?10:span>70?5:1;
   const distribution=aggregateTimescapeEvents(events,{range:state.range,binYears});
   state.distribution=distribution;
