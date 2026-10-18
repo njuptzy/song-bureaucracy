@@ -1,4 +1,5 @@
 import { buildMomentSnapshot, timepointMoment } from "../utils/snapshot.js";
+import { calibrateTimescapePriorities } from "./timescape_priority.js";
 
 const CHANGE_KINDS = new Set(["establish", "restore", "abolish", "rename", "reorganize", "merge", "split", "incorporate", "duty_transfer", "affiliation_change", "staffing_change"]);
 const LABELS = { establish: "设置", restore: "复设", abolish: "撤销", rename: "改名", reorganize: "改置", merge: "合并", split: "分拆", incorporate: "并入", duty_transfer: "职责移交", affiliation_change: "改隶", staffing_change: "编制变化" };
@@ -226,10 +227,12 @@ export async function buildTimescapeModel(core, { start = 960, end = 1279, onPro
   const structural = new Map([...structuralArea].map(([key, area]) => [key, Math.log1p(area / Math.max(EPSILON, activeDuration.get(key) || 0))]));
   const maxStructural = Math.max(1, ...structural.values());
   for (const object of objectsByKey.values()) if (object.type === "institution") {
-    object.priority = (object.roleTier + 0.25 * (structural.get(object.key) || 0) / maxStructural) / 6;
+    object.structuralCoverage = (structural.get(object.key) || 0) / maxStructural;
+    object.priorityRaw = (object.structuralCoverage + 0.25 * (object.roleTier - 2) / 3) / 1.25;
   }
   for (const object of objectsByKey.values()) if (object.orgId != null) {
-    object.priority = (object.roleTier + 0.25 * (structural.get(institutionKey(object.orgId)) || 0) / maxStructural) / 6;
+    object.structuralCoverage = (structural.get(institutionKey(object.orgId)) || 0) / maxStructural;
+    object.priorityRaw = (object.roleTier + 0.25 * object.structuralCoverage) / 6;
   }
 
   const keysAt = (entityId, year, pointId = null) => (keysByEntity.get(entityId) || []).filter(key => {
@@ -381,11 +384,16 @@ export async function buildTimescapeModel(core, { start = 960, end = 1279, onPro
   for (const event of events) for (const key of event.objectKeys) objectsByKey.get(key)?.events.push(event.id);
   events.sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || a.id.localeCompare(b.id));
   const objects = [...objectsByKey.values()];
+  const datedKeys = new Set(objects.filter(object => object.segments.length).map(object => object.key));
+  for (const event of events) if (event.timeType === 'exact' && finite(event.year)) {
+    for (const key of event.objectKeys) datedKeys.add(key);
+  }
+  calibrateTimescapePriorities(objects, datedKeys);
   onProgress({ phase: "complete", progress: 1 });
   return { objects, events, relations, meta: { start, end, endExclusive, snapshotCount: boundaries.length - 1,
     objectCount: objects.length, datedObjectCount: objects.filter(object => object.segments.length).length,
     undatedEventCount: events.filter(event => event.year == null).length, unboundEventCount: events.filter(event => !event.objectKeys.length).length, eventCount: events.length,
-    priorityBasis: "现有职责证据的候选层级优先；有效结构覆盖仅在同层内辅助排序，不跨越角色层级。未知角色中性，官和吏均可有主干角色。",
+    priorityBasis: "机构按有效下属覆盖及职责证据排序；官职按职责层级、所属机构覆盖排序。两类分别以可定年对象的加权中秩校准到0—1后比较；每个官职实体总权重为1，避免重复编制挤占。分数为展示优先级，不代表历史地位。",
     timeBasis: "年内小数仅用于原始纪年顺序，不代表公历日期；开口和模糊端点保留不确定标记。",
     eras: core.meta?.eras || [], emperorReigns: core.meta?.emperorReigns || [] } };
 }

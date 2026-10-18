@@ -156,7 +156,7 @@ test("上级编制变化不会把没有实际变化的已有下属边也高亮",
   assert.deepEqual(model.events.find(event => event.id === "t:11").objectKeys, ["i:1"]);
 });
 
-test("职责层级主导优先级，结构覆盖再大也不能越过明确长官；涉及别人的长官陈述不升级机构", async () => {
+test("机构与官职分别排序，结构丰富机构不被长官身份压低；别人的长官陈述不升级机构角色", async () => {
   const core = data([institution(1), officer(2), ...Array.from({ length: 20 }, (_, i) => institution(i + 3))], {
     1: [point(10, 960, "establish", { event: "本机构改由其他长官掌管" })], 2: [point(20, 960)],
     ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 3, [point(30 + i, 960)]])),
@@ -166,5 +166,8 @@ test("职责层级主导优先级，结构覆盖再大也不能越过明确长�
   const org = model.objects.find(object => object.key === "i:1"), head = model.objects.find(object => object.key === "s:1:2");
   assert.equal(org.role, "unknown");
   assert.ok(head.roleTier > org.roleTier);
-  assert.ok(head.priority > org.priority);
+  assert.equal(org.priority, 1);
+  assert.ok(org.priority > model.objects.find(object => object.key === "i:3").priority);
+  assert.equal(head.priorityFamily, "staff");
+  assert.equal(org.priorityFamily, "institution");
 });
