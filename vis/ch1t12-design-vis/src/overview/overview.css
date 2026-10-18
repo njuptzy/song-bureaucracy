@@ -106,3 +106,6 @@ body.has-details{--detail:330px;}
 .ov-details .ov-panel-head{font-size:13px;line-height:1.6;}
 .ov-rail>.ov-panel,.ov-rail>.ov-rail-title,.ov-rail>.ov-key{flex:none;}
 .ov-org-list>button,.ov-bars>button,.ov-bookmark,.ov-search-results>button,.ov-context-row{flex:none;line-height:1.45;}
+
+/* 时间轴只占中间栏，左右栏通到页面底部（同 TimeScape） */
+.ov-scene>.ov-footer{padding-left:var(--plot-pad);padding-right:var(--plot-pad);}

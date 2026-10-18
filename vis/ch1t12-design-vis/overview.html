@@ -37,6 +37,7 @@
         <header><h2>变化分布</h2><div id="event-legend" class="ov-event-legend"></div><button id="uncertain-events" type="button">时间待定</button></header>
         <div class="ov-histogram-viewport"><svg id="histogram" role="group" aria-label="按时期分类统计的变化事件"></svg></div><p id="histogram-note" class="ov-muted">统计这一时期内全部筛选对象的变化，不受标签展开数量影响。</p>
       </section>
+      <footer class="ov-footer"><div id="project-timeline"></div></footer>
     </section>
     <aside id="details" class="ov-details ov-side" aria-label="查找、选中对象及上下文">
       <div class="ov-side-search"><input id="search" type="search" placeholder="查找机构与编制，如：三司、孔目官" autocomplete="off" aria-controls="search-results" /><div id="search-results" class="ov-search-results" hidden></div></div>
@@ -51,7 +52,6 @@
       </section>
     </aside>
   </main>
-  <footer class="ov-footer"><div id="project-timeline"></div></footer>
   <div id="tooltip" class="ov-tooltip" role="tooltip" hidden></div>
   <script type="module" src="/src/overview/overview.js"></script>
 </body></html>

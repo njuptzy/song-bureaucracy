@@ -246,7 +246,8 @@ function render() {
   renderHistogram(candidates.filter(filtered)); renderPanels(); renderContext();
   // Read actual geometry rather than assuming a scrollbar width on macOS.
   const plotBox=$('plot-scroll').getBoundingClientRect(),footer=$('project-timeline').parentElement;
-  footer.style.paddingLeft=`${plotBox.left+pad}px`;footer.style.paddingRight=`${Math.max(0,innerWidth-plotBox.left-pad-width)}px`;
+  // 时间轴位于中间栏底部，按主图的绘图区左右对齐。
+  const footerBox=footer.getBoundingClientRect();footer.style.paddingLeft=`${plotBox.left-footerBox.left+pad}px`;footer.style.paddingRight=`${Math.max(0,footerBox.right-plotBox.left-pad-width)}px`;
   axis?.update({range:state.range,width});
   $('project-timeline').style.width=`${width}px`;
   syncHorizontalScroll();
