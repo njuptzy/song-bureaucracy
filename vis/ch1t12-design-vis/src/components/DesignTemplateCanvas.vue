@@ -96,7 +96,7 @@ import {
   toggleInstitutionGroupIds,
 } from "../utils/hierarchy_expansion";
 import {
-  HIERARCHY_HEADER_LAYOUT,
+  headerLayoutFor,
   hierarchyAnimationShouldRun,
 } from "../utils/hierarchy_animation";
 import {
@@ -417,6 +417,9 @@ const viewMode = ref(VIEW_MODES.includes(props.fixedViewMode)
     ? initialState.viewMode
     : "hierarchy");
 const viewModeLocked = computed(() => VIEW_MODES.includes(props.fixedViewMode));
+// 层级/编制画板使用细长标题栏（见 COMPACT_HEADER_LAYOUT），下方内容随之上移 contentShift。
+const headerLayout = () => headerLayoutFor(viewMode.value);
+const contentShift = () => headerLayout().contentShift || 0;
 function isEvolutionCanvasMode() {
   return viewMode.value === "evolution";
 }
@@ -626,15 +629,17 @@ const yearScale = d3.scaleLinear()
 const TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 
 // 详情框底边原在 877.67；时间轴让出左侧后，详情框下延到时间轴底线 1024。
+// 细长标题栏下详情框整组上移 contentShift（transform），框内坐标不变，只把框内底边相应放低，
+// 使画面上的底边仍落在 1024。
 const DETAIL_PANEL_DESIGN_BOTTOM = 877.67;
-const DETAIL_PANEL_BOTTOM = 1024;
-const DETAIL_PANEL_EXTENSION = DETAIL_PANEL_BOTTOM - DETAIL_PANEL_DESIGN_BOTTOM;
-const DETAIL_PANEL_VIEWPORT_BOTTOM = 872 + DETAIL_PANEL_EXTENSION;
+const detailPanelBottom = () => 1024 - contentShift();
+const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
+const detailPanelViewportBottom = () => 872 + detailPanelExtension();
 const DETAIL_PANEL_BOUNDS = {
   x: 81.77,
   y: 497.57,
   width: 393.72,
-  height: DETAIL_PANEL_BOTTOM - 497.57,
+  height: 1024 - 497.57,
 };
 // 设计稿正文裁剪框从 y=524.81 开始；原首行基线 536.92 只留约 12px，
 // 大字号标签的字面上沿会被裁掉。统一增加 8px 顶部安全区，所有详情状态
@@ -643,11 +648,12 @@ const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
 
 // 原画板4-02右侧完整制度构成区域。进入具体机构后，该机构按原稿“省级总框”
 // 语法使用整块空间，不再把中书/门下示例区当成独立静态内容保留。
+// 编制画板使用细长标题栏，区域上沿随 COMPACT_HEADER_LAYOUT.contentShift（-59）上移、底边不变。
 const COMPOSITION_CONTENT_BOUNDS = {
   x: 503.48,
-  y: 147.58,
+  y: 147.58 - 59,
   width: 1309.84,
-  height: 717.85,
+  height: 717.85 + 59,
 };
 
 let entityMap = new Map();
@@ -1445,7 +1451,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const topRightBorder = svg.querySelector(".detail-panel-group")?.__topRightBorder;
   topRightBorder?.setAttribute(
     "points",
-    `229.27 ${DETAIL_PANEL_BOTTOM} 475.49 ${DETAIL_PANEL_BOTTOM} 475.49 497.57 ${layout.borderStartX} 497.57`,
+    `229.27 ${detailPanelBottom()} 475.49 ${detailPanelBottom()} 475.49 497.57 ${layout.borderStartX} 497.57`,
   );
   return {
     ...slots,
@@ -1718,22 +1724,23 @@ function leftPanelPairTypes() {
 function arrangeLeftPanel(svg) {
   if (svg.dataset.leftPanelArranged) return;
   svg.dataset.leftPanelArranged = "1";
+  const shift = LEFT_PANEL_SHIFT + contentShift();
   for (const element of svg.querySelectorAll("text")) {
     const text = normalizeText(element);
     if (text.startsWith("宋朝的职官体系是自秦朝以来")) element.style.display = "none";
     const point = position(element);
     if (text === "机构分类" && point && point.x < 120 && point.y > 280 && point.y < 330) {
-      element.setAttribute("transform", `translate(${point.x} ${point.y + LEFT_PANEL_SHIFT})`);
+      element.setAttribute("transform", `translate(${point.x} ${point.y + shift})`);
     }
   }
   for (const line of svg.querySelectorAll("line")) {
     if (Math.abs(Number(line.getAttribute("y1")) - 319.8) < 0.5 && Number(line.getAttribute("x1")) < 100) {
-      line.setAttribute("y1", 319.8 + LEFT_PANEL_SHIFT);
-      line.setAttribute("y2", 319.8 + LEFT_PANEL_SHIFT);
+      line.setAttribute("y1", 319.8 + shift);
+      line.setAttribute("y2", 319.8 + shift);
     }
   }
   for (const { group } of templateCategoryItems(svg)) {
-    group.setAttribute("transform", `translate(0 ${LEFT_PANEL_SHIFT})`);
+    group.setAttribute("transform", `translate(0 ${shift})`);
   }
 }
 
@@ -1757,14 +1764,15 @@ function renderLeftPanelSummary(svg) {
     layer.appendChild(element);
     return element;
   };
+  const top = contentShift();
   const column = ({ x, width, title, rows, scope }) => {
-    text(x, 350, title, { "font-size": 14 });
-    if (scope) text(x + width, 350, scope, { "font-size": 11, fill: "#756156", "text-anchor": "end" });
-    layer.appendChild(svgElement("line", { x1: x, x2: x + width, y1: 357, y2: 357, stroke: "#91806966", "stroke-width": 0.8 }));
+    text(x, 350 + top, title, { "font-size": 14 });
+    if (scope) text(x + width, 350 + top, scope, { "font-size": 11, fill: "#756156", "text-anchor": "end" });
+    layer.appendChild(svgElement("line", { x1: x, x2: x + width, y1: 357 + top, y2: 357 + top, stroke: "#91806966", "stroke-width": 0.8 }));
     const max = Math.max(1, ...rows.map((row) => row.count));
     const labelWidth = 74, countWidth = 34, barWidth = width - labelWidth - countWidth - 8;
     rows.forEach((row, index) => {
-      const y = 373 + index * 21;
+      const y = 373 + top + index * 21;
       text(x, y, row.label, { "font-size": 12, "dominant-baseline": "central" });
       const barX = x + labelWidth + 4;
       layer.appendChild(svgElement("rect", { x: barX, y: y - 5, width: barWidth, height: 10, fill: "#9180691a" }));
@@ -3156,17 +3164,29 @@ function renderDynamicHierarchy(svg) {
     const controlBox = controls?.getBoundingClientRect();
     const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
     const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
-    const availableWidth = Math.max(1, right - left);
-    const textWidth = yearText.getBBox().width;
-    yearText.setAttribute('x', String((left + right) / 2));
-    if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
+    if (headerLayout().compact) {
+      // 细长标题栏：年份紧跟品牌标题左对齐，右侧留给年内分段；过长时等比例缩小。
+      const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
+      yearText.setAttribute("text-anchor", "start");
+      yearText.setAttribute("x", String(compactLeft));
+      yearText.setAttribute("y", String(headerLayout().centerY));
+      yearText.style.fontSize = "22px";
+      const maxWidth = Math.min(360, right - compactLeft);
+      const width = yearText.getBBox().width;
+      if (width > maxWidth) yearText.style.fontSize = `${22 * maxWidth / width}px`;
+    } else {
+      const availableWidth = Math.max(1, right - left);
+      const textWidth = yearText.getBBox().width;
+      yearText.setAttribute('x', String((left + right) / 2));
+      if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
+    }
   }
   const root = d3.hierarchy(data);
-  const area = { left: 500, right: 1830, top: 130, bottom: 850 };
+  const area = { left: 500, right: 1830, top: 130 + contentShift(), bottom: 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
   const depthGap = 150;
-  const institutionDepthY = 295;
+  const institutionDepthY = 295 + contentShift();
   const compositionGeometries = new Map();
   for (const node of root.descendants()) {
     if (node.data.isVirtual || node.data.isLayoutRoot) continue;
@@ -3329,10 +3349,10 @@ function renderDynamicHierarchy(svg) {
   if (!showVirtualNodes.value) {
     for (const node of hierarchyNodes) {
       if (!node.parent) {
-        noVirtualNodeY.set(node, 147.15);
+        noVirtualNodeY.set(node, (147.15 + contentShift()));
         continue;
       }
-      const parentY = noVirtualNodeY.get(node.parent) ?? 147.15;
+      const parentY = noVirtualNodeY.get(node.parent) ?? (147.15 + contentShift());
       const parentOffsets = nodeVerticalOffsets(node.parent);
       const childOffsets = nodeVerticalOffsets(node);
       noVirtualNodeY.set(node, nextHierarchyLayerY(
@@ -3353,9 +3373,9 @@ function renderDynamicHierarchy(svg) {
   const hierarchyLayerY = (node) => {
     if (layerYCache.has(node)) return layerYCache.get(node);
     let y;
-    if (!showVirtualNodes.value) y = noVirtualNodeY.get(node) ?? 147.15;
-    else if (node.depth === 0) y = 147.15;
-    else if (node.depth === 1) y = 221.11;
+    if (!showVirtualNodes.value) y = noVirtualNodeY.get(node) ?? (147.15 + contentShift());
+    else if (node.depth === 0) y = (147.15 + contentShift());
+    else if (node.depth === 1) y = 221.11 + contentShift();
     else if (node.depth === 2) y = institutionDepthY;
     else if (node.data.isSubordinateGroup || node.parent.data.isSubordinateGroup) {
       y = nextHierarchyLayerY(
@@ -4254,22 +4274,20 @@ function ensureGlobalUndoControl(svg) {
     });
     // 可见边框很小，不能把它本身当作唯一点击区域；用独立透明层承接点击，
     // 避免点击落到底层 SVG 画板。
+    const compact = headerLayout().compact;
+    const undoX = headerLayout().undoX;
     const hitArea = svgElement("rect", {
       class: "global-undo-hit-area",
-      x: 1828,
-      y: 75,
-      width: 39,
-      height: 36,
+      ...(compact ? { x: undoX - 4, y: 21, width: 30, height: 30 } : { x: 1828, y: 75, width: 39, height: 36 }),
       rx: 3,
       fill: "transparent",
       "pointer-events": "all",
     });
     const surface = svgElement("rect", {
       class: "global-undo-surface",
-      x: 1833.53,
-      y: 79.99,
-      width: 28,
-      height: 25.96,
+      ...(compact
+        ? { x: undoX, y: headerLayout().viewRowY, width: 22, height: headerLayout().viewHeight }
+        : { x: 1833.53, y: 79.99, width: 28, height: 25.96 }),
       rx: 2.74,
       ry: 2.74,
       fill: "#fff",
@@ -4280,12 +4298,12 @@ function ensureGlobalUndoControl(svg) {
     });
     const label = svgElement("text", {
       class: "cls-49",
-      x: 1847.53,
-      y: 98.84,
+      x: compact ? undoX + 11 : 1847.53,
+      y: compact ? headerLayout().viewLabelY : 98.84,
       "text-anchor": "middle",
     });
     label.style.fontFamily = "Arial, sans-serif";
-    label.style.fontSize = "17px";
+    label.style.fontSize = compact ? "14px" : "17px";
     setText(label, "↶");
     control.append(hitArea, surface, label);
     svg.appendChild(control);
@@ -5438,15 +5456,21 @@ function setupDetailPanel(svg) {
 
   const panelGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
   panelGroup.classList.add("detail-panel-group");
+  if (contentShift()) panelGroup.setAttribute("transform", `translate(0 ${contentShift()})`);
   svg.insertBefore(panelGroup, panelNodes[0]);
   panelNodes.forEach((node) => panelGroup.appendChild(node));
+  // 标题与年份文字的位置写在自身 transform 上，上面的 getBBox 判定取不到它们；
+  // 详情框整组上移时须一并纳入，否则标题会留在原位压住正文。
+  [findTextAt(svg, 99.85, 505.87), findTextAt(svg, 189.74, 502.91)]
+    .filter((node) => node && !panelGroup.contains(node))
+    .forEach((node) => panelGroup.appendChild(node));
   panelGroup.__topRightBorder = [...panelGroup.querySelectorAll("polyline")].find((polyline) => (
     (polyline.getAttribute("points") || "").includes("475.49 497.57 308.55 497.57")
   ));
   panelGroup.querySelectorAll("polyline").forEach((polyline) => {
     const points = polyline.getAttribute("points") || "";
     if (points.includes(String(DETAIL_PANEL_DESIGN_BOTTOM))) {
-      polyline.setAttribute("points", points.replaceAll(String(DETAIL_PANEL_DESIGN_BOTTOM), String(DETAIL_PANEL_BOTTOM)));
+      polyline.setAttribute("points", points.replaceAll(String(DETAIL_PANEL_DESIGN_BOTTOM), String(detailPanelBottom())));
     }
   });
 
@@ -5461,7 +5485,7 @@ function setupDetailPanel(svg) {
   clipRect.setAttribute("x", "88");
   clipRect.setAttribute("y", "524.81");
   clipRect.setAttribute("width", "371");
-  clipRect.setAttribute("height", String(352.41 + DETAIL_PANEL_EXTENSION));
+  clipRect.setAttribute("height", String(352.41 + detailPanelExtension()));
   clipPath.appendChild(clipRect);
   defs.appendChild(clipPath);
 
@@ -5518,7 +5542,7 @@ function setupDetailPanel(svg) {
     scrollTrack.setAttribute("rx", "0.75");
     scrollTrack.setAttribute("fill", "#563905");
     scrollTrack.setAttribute("opacity", "0.2");
-    scrollTrack.setAttribute("height", String(352.41 + DETAIL_PANEL_EXTENSION));
+    scrollTrack.setAttribute("height", String(352.41 + detailPanelExtension()));
   }
   if (scrollThumb) {
     scrollThumb.removeAttribute("class");
@@ -5535,7 +5559,7 @@ function setupDetailPanel(svg) {
   scrollHitArea.setAttribute("x", String(DETAIL_PANEL_BOUNDS.x));
   scrollHitArea.setAttribute("y", "524.81");
   scrollHitArea.setAttribute("width", String(DETAIL_PANEL_BOUNDS.width));
-  scrollHitArea.setAttribute("height", String(352.41 + DETAIL_PANEL_EXTENSION));
+  scrollHitArea.setAttribute("height", String(352.41 + detailPanelExtension()));
   scrollHitArea.setAttribute("fill", "transparent");
   scrollHitArea.setAttribute("pointer-events", "all");
   scrollHitArea.style.cursor = "default";
@@ -5544,7 +5568,7 @@ function setupDetailPanel(svg) {
 
   const updateScroll = () => {
     const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
-    const viewportBottom = DETAIL_PANEL_VIEWPORT_BOTTOM;
+    const viewportBottom = detailPanelViewportBottom();
     const maxScroll = Math.max(0, contentBottom - viewportBottom);
     detailPanelScrollOffset = Math.max(0, Math.min(maxScroll, detailPanelScrollOffset));
     scrollContent.setAttribute("transform", `translate(0 ${-detailPanelScrollOffset})`);
@@ -5586,8 +5610,8 @@ function setupDetailPanel(svg) {
         })
         .on("drag", (event) => {
           const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
-          const maxScroll = Math.max(0, contentBottom - DETAIL_PANEL_VIEWPORT_BOTTOM);
-          const trackHeight = Number(scrollTrack?.getAttribute("height") || 352.41 + DETAIL_PANEL_EXTENSION);
+          const maxScroll = Math.max(0, contentBottom - detailPanelViewportBottom());
+          const trackHeight = Number(scrollTrack?.getAttribute("height") || 352.41 + detailPanelExtension());
           const thumbHeight = Number(scrollThumb.getAttribute("height"));
           const thumbTravel = Math.max(1, trackHeight - thumbHeight);
           detailPanelScrollOffset += event.dy * maxScroll / thumbTravel;
@@ -6766,7 +6790,7 @@ function bindSpaceAwareExpansionControl(svg) {
     control.classList.add("space-aware-expansion-control");
     control.setAttribute(
       "transform",
-      `translate(${HIERARCHY_HEADER_LAYOUT.spaceControlX} ${HIERARCHY_HEADER_LAYOUT.settingsY})`,
+      `translate(${headerLayout().spaceControlX} ${headerLayout().settingsY}) scale(${headerLayout().settingsScale})`,
     );
     control.setAttribute("role", "switch");
     control.setAttribute("tabindex", "0");
@@ -6776,8 +6800,8 @@ function bindSpaceAwareExpansionControl(svg) {
     outline.dataset.controlPart = "outline";
     outline.setAttribute("x", "0");
     outline.setAttribute("y", "0");
-    outline.setAttribute("width", String(HIERARCHY_HEADER_LAYOUT.controlWidth));
-    outline.setAttribute("height", String(HIERARCHY_HEADER_LAYOUT.settingsHeight));
+    outline.setAttribute("width", String(headerLayout().controlWidth));
+    outline.setAttribute("height", String(headerLayout().settingsHeight));
     outline.setAttribute("fill", "#563905");
     outline.setAttribute("stroke", "#563905");
 
@@ -6802,7 +6826,7 @@ function bindSpaceAwareExpansionControl(svg) {
     label.setAttribute("y", "18");
     label.setAttribute("dominant-baseline", "central");
     label.textContent = "空间展开";
-    label.style.fontSize = `${HIERARCHY_HEADER_LAYOUT.settingsFontSize}px`;
+    label.style.fontSize = `${headerLayout().settingsFontSize}px`;
 
     const title = document.createElementNS(ns, "title");
     control.append(outline, backPage, frontPage, label, title);
@@ -6876,7 +6900,7 @@ function bindHierarchyAnimationControl(svg) {
     control.classList.add("hierarchy-animation-control");
     control.setAttribute(
       "transform",
-      `translate(${HIERARCHY_HEADER_LAYOUT.animationControlX} ${HIERARCHY_HEADER_LAYOUT.settingsY})`,
+      `translate(${headerLayout().animationControlX} ${headerLayout().settingsY}) scale(${headerLayout().settingsScale})`,
     );
     control.setAttribute("role", "switch");
     control.setAttribute("tabindex", "0");
@@ -6886,8 +6910,8 @@ function bindHierarchyAnimationControl(svg) {
     outline.dataset.controlPart = "outline";
     outline.setAttribute("x", "0");
     outline.setAttribute("y", "0");
-    outline.setAttribute("width", String(HIERARCHY_HEADER_LAYOUT.controlWidth));
-    outline.setAttribute("height", String(HIERARCHY_HEADER_LAYOUT.settingsHeight));
+    outline.setAttribute("width", String(headerLayout().controlWidth));
+    outline.setAttribute("height", String(headerLayout().settingsHeight));
     outline.setAttribute("fill", "#563905");
     outline.setAttribute("stroke", "#563905");
 
@@ -6914,7 +6938,7 @@ function bindHierarchyAnimationControl(svg) {
     label.setAttribute("y", "18");
     label.setAttribute("dominant-baseline", "central");
     label.textContent = "层级动画";
-    label.style.fontSize = `${HIERARCHY_HEADER_LAYOUT.settingsFontSize}px`;
+    label.style.fontSize = `${headerLayout().settingsFontSize}px`;
 
     const title = document.createElementNS(ns, "title");
     control.append(outline, track, thumb, label, title);
@@ -6985,7 +7009,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     control.classList.add("virtual-node-visibility-control");
     control.setAttribute(
       "transform",
-      `translate(${HIERARCHY_HEADER_LAYOUT.virtualNodeControlX} ${HIERARCHY_HEADER_LAYOUT.settingsY})`,
+      `translate(${headerLayout().virtualNodeControlX} ${headerLayout().settingsY}) scale(${headerLayout().settingsScale})`,
     );
     control.setAttribute("role", "switch");
     control.setAttribute("tabindex", "0");
@@ -6995,8 +7019,8 @@ function bindVirtualNodeVisibilityControl(svg) {
     outline.dataset.controlPart = "outline";
     outline.setAttribute("x", "0");
     outline.setAttribute("y", "0");
-    outline.setAttribute("width", String(HIERARCHY_HEADER_LAYOUT.controlWidth));
-    outline.setAttribute("height", String(HIERARCHY_HEADER_LAYOUT.settingsHeight));
+    outline.setAttribute("width", String(headerLayout().controlWidth));
+    outline.setAttribute("height", String(headerLayout().settingsHeight));
     outline.setAttribute("fill", "#563905");
     outline.setAttribute("stroke", "#563905");
 
@@ -7024,7 +7048,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     label.setAttribute("y", "18");
     label.setAttribute("dominant-baseline", "central");
     label.textContent = "虚拟节点";
-    label.style.fontSize = `${HIERARCHY_HEADER_LAYOUT.settingsFontSize}px`;
+    label.style.fontSize = `${headerLayout().settingsFontSize}px`;
 
     const title = document.createElementNS(ns, "title");
     control.append(outline, track, thumb, label, title);
@@ -9065,10 +9089,23 @@ function renderIntraYearStages(svg) {
     });
   }
   const totalWidth = note ? textRight(note, x + 6) : chipsWidth;
-  const offset = Math.max(INTRA_YEAR_ROW_MIN_X, Math.min(INTRA_YEAR_CHANGE_MAX_X - totalWidth, 960 - totalWidth / 2));
-  layer.setAttribute("transform", `translate(${offset} 0)`);
+  // 细长标题栏：年内分段与年份同一行，紧接年份右侧，右边界为设置控件。
+  const compact = headerLayout().compact;
+  const yearBox = compact ? svg.querySelector(".hierarchy-year-marker text")?.getBBox() : null;
+  const rowMaxX = compact ? headerLayout().spaceControlX - 16 : INTRA_YEAR_CHANGE_MAX_X;
+  // 编制画板没有年份标题，紧接品牌标题（“宋朝”）右侧。
+  const brandRight = () => {
+    const brand = [...svg.querySelectorAll("text")].find((text) => normalizeText(text) === "宋朝");
+    const box = brand?.getBoundingClientRect();
+    const inverse = svg.getScreenCTM()?.inverse();
+    return box && inverse ? new DOMPoint(box.right, box.top).matrixTransform(inverse).x + 40 : 420;
+  };
+  const offset = compact
+    ? (yearBox && yearBox.width ? yearBox.x + yearBox.width + 18 : brandRight())
+    : Math.max(INTRA_YEAR_ROW_MIN_X, Math.min(INTRA_YEAR_CHANGE_MAX_X - totalWidth, 960 - totalWidth / 2));
+  layer.setAttribute("transform", `translate(${offset} ${compact ? headerLayout().centerY - INTRA_YEAR_STAGE_Y : 0})`);
   if (note) {
-    const limit = INTRA_YEAR_CHANGE_MAX_X - offset;
+    const limit = rowMaxX - offset;
     let shown = note.textContent;
     while (shown.length > 6 && textRight(note, 0) > limit) {
       shown = shown.slice(0, -1);
@@ -9207,17 +9244,17 @@ function ensureTimetreeViewControl(svg) {
 function ensureEvolutionViewControl(svg) {
   // 三个视图始终等距排列；层级设置独立放在上一行，不再挤占视图位置。
   const layout = {
-    surfaceX: HIERARCHY_HEADER_LAYOUT.evolutionViewX,
-    labelX: HIERARCHY_HEADER_LAYOUT.evolutionViewLabelX,
+    surfaceX: headerLayout().evolutionViewX,
+    labelX: headerLayout().evolutionViewLabelX,
   };
   let control = svg.querySelector(".evolution-view-control");
   if (!control) {
     control = svgElement("g", { class: "evolution-view-control" });
     const surface = svgElement("rect", {
       x: layout.surfaceX,
-      y: HIERARCHY_HEADER_LAYOUT.viewRowY,
-      width: 125.8,
-      height: 26,
+      y: headerLayout().viewRowY,
+      width: headerLayout().viewWidth,
+      height: headerLayout().viewHeight,
       rx: 2.7,
       fill: "#a5a68d",
       "fill-opacity": 0,
@@ -9227,8 +9264,9 @@ function ensureEvolutionViewControl(svg) {
     });
     const template = findTextAt(svg, 1570.42, 98.84, 2);
     const label = template?.cloneNode(true) || svgElement("text", { class: "cls-49" });
-    label.setAttribute("transform", `translate(${layout.labelX} 98.84)`);
+    label.setAttribute("transform", `translate(${layout.labelX} ${headerLayout().viewLabelY})`);
     label.setAttribute("text-anchor", "middle");
+    if (headerLayout().viewFontSize) label.style.fontSize = `${headerLayout().viewFontSize}px`;
     setText(label, "演变视图");
     control.append(surface, label);
     svg.appendChild(control);
@@ -9242,7 +9280,7 @@ function ensureEvolutionViewControl(svg) {
   const surface = control.querySelector("rect");
   const label = control.querySelector("text");
   surface?.setAttribute("x", String(layout.surfaceX));
-  label?.setAttribute("transform", `translate(${layout.labelX} 98.84)`);
+  label?.setAttribute("transform", `translate(${layout.labelX} ${headerLayout().viewLabelY})`);
   surface?.setAttribute("fill-opacity", active ? "0.30" : "0");
   surface?.setAttribute("stroke-opacity", active ? "0.8" : "0.42");
   if (label) label.style.fontWeight = active ? "700" : "400";
@@ -9314,6 +9352,63 @@ function makeEvolutionControlInteractive(control, active) {
     });
 }
 
+// 细长标题栏：品牌标题（徽标、“中国古代职官体系 - 宋朝”）整体缩小并移到栏内，栏底线移到 ruleY。
+function compactHeaderChrome(svg) {
+  const layout = headerLayout();
+  if (!layout.compact || svg.dataset.compactHeader) return;
+  svg.dataset.compactHeader = "1";
+  const toDesign = svg.getScreenCTM()?.inverse();
+  if (!toDesign) return;
+  const brandTransform = `translate(80 ${layout.centerY}) scale(0.5) translate(-78 -78)`;
+  for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle, image")) {
+    if (element.closest("defs")) continue;
+    if (element.tagName.toLowerCase() === "line"
+      && Math.abs(Number(element.getAttribute("y1")) - 122.52) < 0.1
+      && Math.abs(Number(element.getAttribute("y2")) - 122.52) < 0.1) {
+      element.setAttribute("y1", layout.ruleY);
+      element.setAttribute("y2", layout.ruleY);
+      continue;
+    }
+    const rect = element.getBoundingClientRect();
+    if (!rect.width && !rect.height) continue;
+    const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
+    const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
+    if (a.x < 70 || b.x > 700 || a.y < 40 || b.y > 112) continue;
+    element.setAttribute("transform", `${brandTransform} ${element.getAttribute("transform") || ""}`.trim());
+  }
+}
+
+// 细长标题栏的视图标签：三个等宽相接的分段标签，当前视图深底浅字（参照 Calli-VA）。
+function styleCompactViewTabs(svg) {
+  const layout = headerLayout();
+  if (!layout.compact) return;
+  const tabs = [
+    { mode: "hierarchy", x: layout.hierarchyViewX, designX: 1543.53 },
+    { mode: "composition", x: layout.compositionViewX, designX: 1688.53 },
+  ];
+  for (const rect of svg.querySelectorAll("rect")) {
+    const tab = rect.dataset.viewTab
+      ? tabs.find((item) => item.mode === rect.dataset.viewTab)
+      : tabs.find((item) => Math.abs(Number(rect.getAttribute("x")) - item.designX) < 0.1
+        && Math.abs(Number(rect.getAttribute("y")) - 79.99) < 0.1);
+    if (!tab) continue;
+    rect.dataset.viewTab = tab.mode;
+    const active = tab.mode === viewMode.value;
+    rect.setAttribute("x", tab.x);
+    rect.setAttribute("y", layout.viewRowY);
+    rect.setAttribute("width", layout.viewWidth);
+    rect.setAttribute("height", layout.viewHeight);
+    rect.setAttribute("rx", 0);
+    rect.setAttribute("ry", 0);
+    rect.style.fill = active ? "#563905" : "transparent";
+    rect.style.fillOpacity = active ? "0.86" : "0";
+    rect.style.stroke = "#563905";
+    rect.style.strokeOpacity = "0.42";
+    rect.style.strokeWidth = "0.78";
+  }
+  svg.querySelector(".evolution-view-control rect")?.setAttribute("rx", 0);
+}
+
 function bindTemplateControls(svg) {
   svg.querySelectorAll(".view-mode-hit-area").forEach((element) => element.remove());
   ensureEvolutionViewControl(svg);
@@ -9321,6 +9416,7 @@ function bindTemplateControls(svg) {
   bindVirtualNodeVisibilityControl(svg);
   svg.querySelector(".timetree-view-control")?.remove();
   svg.querySelector(".comparison-view-control")?.remove();
+  styleCompactViewTabs(svg);
   const categoryItems = templateCategoryItems(svg);
   const selectionTemplate = categoryItems
     .map(({ group }) => [...group.children].find(
@@ -9364,10 +9460,14 @@ function bindTemplateControls(svg) {
       if (text === "层级视图" || text === "编制视图") {
         const targetMode = text === "层级视图" ? "hierarchy" : "composition";
         const viewLabelCenter = targetMode === "hierarchy"
-          ? HIERARCHY_HEADER_LAYOUT.hierarchyViewLabelX
-          : HIERARCHY_HEADER_LAYOUT.compositionViewLabelX;
+          ? headerLayout().hierarchyViewLabelX
+          : headerLayout().compositionViewLabelX;
         this.setAttribute("text-anchor", "middle");
-        this.setAttribute("transform", `translate(${viewLabelCenter} 98.84)`);
+        this.setAttribute("transform", `translate(${viewLabelCenter} ${headerLayout().viewLabelY})`);
+        if (headerLayout().compact) {
+          this.style.fontSize = `${headerLayout().viewFontSize}px`;
+          this.style.fill = targetMode === viewMode.value ? "#fbf8f1" : "";
+        }
         const returningFromEvolution = targetMode === "hierarchy"
           && viewMode.value === "evolution";
         const returnYear = evolutionSelectedYear();
@@ -10150,6 +10250,7 @@ async function renderTemplate() {
     svg.setAttribute("viewBox", DESIGN_VIEW_BOX);
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     svg.classList.add("live-design-svg");
+    compactHeaderChrome(svg);
     selectedEntity();
     populateCenter(svg);
     bindEntityTexts(svg);

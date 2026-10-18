@@ -81,7 +81,7 @@
 
 <script setup>
 import {fitDesignCanvas} from './utils/design_canvas.js';
-import { HIERARCHY_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
+import { COMPACT_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
 import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
@@ -213,14 +213,16 @@ function updateRevisionPanelGeometry() {
   const height = shell.clientHeight;
   if (!width || !height) return;
   const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
-  const controls = HIERARCHY_HEADER_LAYOUT;
+  // 调整上下级只在层级视图出现，跟随层级画板的细长标题栏布局。
+  const controls = COMPACT_HEADER_LAYOUT;
+  const controlScale = scale * controls.settingsScale;
   hierarchyEditorStyle.value = {
-    right: `${width - offsetX - (controls.reparentControlX + controls.controlWidth) * scale}px`,
+    right: `${width - offsetX - controls.reparentControlX * scale - controls.controlWidth * controlScale}px`,
     top: `${offsetY + controls.settingsY * scale}px`,
-    '--editor-control-width': `${controls.controlWidth * scale}px`,
-    '--editor-control-height': `${controls.settingsHeight * scale}px`,
-    '--editor-control-font': `${controls.settingsFontSize * scale}px`,
-    '--editor-panel-top': `${85 * scale}px`,
+    '--editor-control-width': `${controls.controlWidth * controlScale}px`,
+    '--editor-control-height': `${controls.settingsHeight * controlScale}px`,
+    '--editor-control-font': `${controls.settingsFontSize * controlScale}px`,
+    '--editor-panel-top': `${(controls.ruleY - controls.settingsY + 6) * scale}px`,
     '--editor-panel-max-height': `${Math.max(120, height - offsetY - 116 * scale - 20)}px`,
   };
   revisionPanelStyle.value = {
