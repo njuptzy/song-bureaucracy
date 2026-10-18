@@ -620,8 +620,6 @@ function placedLabel(source, {
 // 面积编码员额人数：机构自身直属编制的员额之和，加上全部下级机构的员额。
 // 员额未载的每条编制、以及没有编制记录的机构，按 1 人计面积，并在 quotaMissing 中标出。
 export function ownQuotaOf(node) {
-  // 正式画板先分离未定量记录；未知员额不再以 1 人进入面积权重。
-  if (node?.quotaSummary) return node.quotaSummary;
   const staff = node?.staff || [];
   if (!staff.length) return { value: 1, missingCount: 0, noStaff: true };
   let value = 0;

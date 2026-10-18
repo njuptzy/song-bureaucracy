@@ -108,7 +108,6 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
-import { prepareCompositionQuotas } from "../utils/composition_quota.js";
 import { summarizeLeftPanel } from "../utils/left_panel_summary.js";
 import { staffPairTypes } from "../utils/staff_role.js";
 import {
@@ -4507,51 +4506,6 @@ function stampHorizontalText(parent, { rect, text, cls, fontSize, entityId = nul
 // 颜色只留给“员额全部未载”的斜线这一种含义。
 const COMPOSITION_LEVEL_TINT = "fill: none; stroke-width: 1.15px";
 
-function compositionQuotaLabel(summary) {
-  if (!summary) return "";
-  if (summary.exactZero) return "明确记载为 0 人";
-  if (summary.noStaff) return "编制未载";
-  if (summary.missingCount) {
-    const parts = [];
-    if (summary.value > 0) parts.push(`已知 ${summary.value} 人`);
-    const missing = summary.missingCount - (summary.nonExactCount || 0);
-    if (missing) parts.push(`${missing} 项员额未载`);
-    if (summary.nonExactCount) parts.push(`${summary.nonExactCount} 项非确数未折算`);
-    return parts.join("＋");
-  }
-  return `已知 ${summary.value} 人`;
-}
-
-// 未定量记录单列为文字，不伪造矩形人数；保留所属路径和原来的详情入口。
-function renderUnquantifiedComposition(layer, rows, bounds, totalKnown) {
-  const foreign = svgElement("foreignObject", bounds);
-  const html = (tag) => document.createElementNS("http://www.w3.org/1999/xhtml", tag);
-  const panel = html("div");
-  panel.style.cssText = "height:100%;box-sizing:border-box;color:#563905;font-family:FZQINGKBYSS-M--GB1-0,FZQingKeBenYueSongS,serif;writing-mode:horizontal-tb;border-top:1px solid #563905;display:flex;flex-direction:column";
-  const header = html("div");
-  header.style.cssText = "font-size:14px;padding:5px 2px;flex:none";
-  header.textContent = `员额未定及零额记录 · 不按人数比例（${rows.length} 处）｜已知员额合计 ${totalKnown} 人`;
-  panel.appendChild(header);
-  const list = html("div");
-  list.style.cssText = "overflow:auto;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;align-content:start";
-  list.setAttribute("aria-label", "员额未定及零额机构的隶属路径");
-  list.setAttribute("tabindex", "0");
-  for (const row of rows) {
-    const button = html("button");
-    button.setAttribute("type", "button");
-    button.style.cssText = "font:inherit;font-size:12px;line-height:1.5;text-align:left;color:inherit;background:transparent;border:0;padding:3px 2px;cursor:pointer;white-space:normal;overflow-wrap:anywhere";
-    button.textContent = `${row.path.join(" › ")}：${compositionQuotaLabel(row.summary)}`;
-    button.title = row.staffText || "无编制记录";
-    button.addEventListener("click", (event) => {
-      event.stopPropagation(); selectLinkedEntity(row.id);
-    });
-    list.appendChild(button);
-  }
-  panel.appendChild(list);
-  foreign.appendChild(panel);
-  layer.appendChild(foreign);
-}
-
 function stampCompositionItem(layer, item, geometry) {
   const { rect } = item;
   const labelRect = item.labelRect || rect;
@@ -4605,7 +4559,7 @@ function stampCompositionItem(layer, item, geometry) {
   // 先挂入 SVG，再按原字体实际宽度换行；不把文字测量反馈给布局。
   layer.appendChild(group);
   const tooltip = svgElement("title");
-  tooltip.textContent = `${item.title}\n${compositionQuotaLabel(item.quotaSummary)}\n${item.staffText || ""}`;
+  tooltip.textContent = `${item.title}\n${item.staffText || ""}`;
   group.appendChild(tooltip);
   // 窄格减少文字边距，原本容得下一字的格子仍能逐字换行。
   const paddingX = Math.min(4, Math.max(0, (labelRect.width - titleFontSize - 1) / 2));
@@ -4629,9 +4583,7 @@ function stampCompositionItem(layer, item, geometry) {
   const staffTop = title.height + 5;
   stampHorizontalText(group, {
     rect: { ...textRect, y: textRect.y + staffTop, height: Math.max(0, textRect.height - staffTop) },
-    text: item.quotaSummary?.missingCount || item.quotaSummary?.noStaff
-      ? `${compositionQuotaLabel(item.quotaSummary)}${item.staff?.length ? "；" + item.staffText : ""}`
-      : item.staff?.length ? item.staffText : "",
+    text: item.staff?.length ? item.staffText : "",
     cls: `${item.staffClass || "cls-31"} composition-staff-text`,
     fontSize: item.staffFontSize || geometry.staffFontSize,
   });
@@ -4660,42 +4612,18 @@ function renderDynamicComposition(svg) {
     staffFor,
     titleOf,
   });
-  if (!model) return;
-  const prepared = prepareCompositionQuotas(model);
-  const footerHeight = prepared.unquantified.length
-    ? (prepared.totalKnown > 0 ? Math.min(132, 32 + Math.ceil(prepared.unquantified.length / 3) * 40) : COMPOSITION_CONTENT_BOUNDS.height - 110) : 0;
-  const quantitativeBounds = {
-    ...COMPOSITION_CONTENT_BOUNDS,
-    height: COMPOSITION_CONTENT_BOUNDS.height - footerHeight,
-  };
-  if (prepared.unquantified.length) {
-    renderUnquantifiedComposition(layer, prepared.unquantified, {
-      x: COMPOSITION_CONTENT_BOUNDS.x,
-      y: COMPOSITION_CONTENT_BOUNDS.y + quantitativeBounds.height + 8,
-      width: COMPOSITION_CONTENT_BOUNDS.width,
-      height: footerHeight - 8,
-    }, prepared.totalKnown);
-  }
-  if (!prepared.totalKnown) {
-    stampHorizontalText(layer, {
-      rect: { x: quantitativeBounds.x + 8, y: quantitativeBounds.y + 8,
-        width: quantitativeBounds.width - 16, height: quantitativeBounds.height - 16 },
-      text: prepared.unquantified.length
-        ? `${model.focus.title}：暂无可绘制的明确员额，机构记录保留在下方。`
-        : `${model.focus.title}：明确员额合计为 0，暂无人数面积。`,
-      cls: "cls-50", fontSize: 18,
-    });
-    return;
-  }
-  const layout = layoutComposition(prepared.model, {
+  const layout = model && layoutComposition(model, {
     layoutAlgorithm: "squarify-sorted",
-    origin: { x: quantitativeBounds.x, y: quantitativeBounds.y },
-    maxWidth: quantitativeBounds.width,
-    maxHeight: quantitativeBounds.height,
+    origin: {
+      x: COMPOSITION_CONTENT_BOUNDS.x,
+      y: COMPOSITION_CONTENT_BOUNDS.y,
+    },
+    maxWidth: COMPOSITION_CONTENT_BOUNDS.width,
+    maxHeight: COMPOSITION_CONTENT_BOUNDS.height,
   });
   if (!layout) return;
   const { geometry } = layout;
-  const fitted = fitCompositionBlock(layout.bounds, quantitativeBounds);
+  const fitted = fitCompositionBlock(layout.bounds, COMPOSITION_CONTENT_BOUNDS);
   if (!fitted) return;
   const content = svgElement("g", {
     class: "dynamic-composition-fitted-content",
