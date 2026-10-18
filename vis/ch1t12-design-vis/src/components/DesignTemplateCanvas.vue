@@ -110,11 +110,8 @@ import {
 import { buildCompositionModel } from "../utils/composition_model";
 import { summarizeLeftPanel } from "../utils/left_panel_summary.js";
 import { staffPairTypes } from "../utils/staff_role.js";
-import {
-  fitCompositionBlock,
-  layoutComposition,
-  COMPOSITION_GEOMETRY,
-} from "../utils/composition_layout";
+import { layoutProportionalComposition } from "../utils/composition_proportional.js";
+import { renderProportionalComposition } from "../renderers/composition_renderer.js";
 import { buildEvolutionLanes, buildEvolutionModel } from "../utils/evolution_model";
 import { layoutEvolutionModel } from "../utils/evolution_layout";
 import { windowEvolutionModel } from "../utils/evolution_window";
@@ -4459,194 +4456,31 @@ function svgElement(tag, attrs = {}) {
   return element;
 }
 
-// 竖排文字：首列落在 (x, y)，后续列向右 +pitch（CSS writing-mode: tb 负责竖排）。
-function stampVerticalText(parent, {
-  x, y, text, cls, charsPerCol, pitch, maxCols = 4, entityId = null,
-  fontSize = null,
-}) {
-  const element = svgElement("text", { class: cls, transform: `translate(${x} ${y})` });
-  // 原 SVG 的 class 自带固定字号；动态嵌套标题必须用布局计算后的字号覆盖它，
-  // 否则 14/13.5px 的几何仍会以 16px 绘制并发生列间碰撞。
-  if (Number.isFinite(fontSize)) element.style.fontSize = `${fontSize}px`;
-  const content = Array.from(String(text || ""));
-  const cols = [];
-  for (let offset = 0; offset < content.length && cols.length < maxCols; offset += charsPerCol) {
-    let column = content.slice(offset, offset + charsPerCol);
-    if (offset + charsPerCol < content.length && cols.length === maxCols - 1) {
-      column = [...column.slice(0, -1), "…"];
-    }
-    cols.push(column.join(""));
-  }
-  cols.forEach((column, index) => {
-    const tspan = svgElement("tspan", { x: String(index * pitch), y: "0" });
-    tspan.textContent = column;
-    element.appendChild(tspan);
-  });
-  if (entityId != null) element.dataset.entityId = String(entityId);
-  parent.appendChild(element);
-  return element;
-}
-
-function stampStaffTracks(group, item) {
-  const tracks = item.staffTracks || [];
-  const labelRect = item.labelRect || item.rect;
-  tracks.forEach((track, index) => {
-    // 原稿的编制始终接在机构名下方，多列以标题基线为中心向左展开。
-    const x = labelRect.x
-      + item.staffRightmostXOffset
-      - index * item.staffTrackPitch;
-    stampVerticalText(group, {
-      x,
-      y: labelRect.y + item.staffYOffset,
-      text: track.text,
-      cls: `${item.staffClass || "cls-31"} composition-staff-text`,
-      charsPerCol: Math.max(1, Array.from(track.text).length),
-      pitch: item.staffTrackPitch,
-      maxCols: 1,
-      fontSize: item.staffFontSize,
-    });
-  });
-}
-
-// 焦点总框以下各层框线统一 1.15px、不铺底色：层级只由框内缩进与标题字号表达，
-// 颜色只留给“员额全部未载”的斜线这一种含义。
-const COMPOSITION_LEVEL_TINT = "fill: none; stroke-width: 1.15px";
-
-function stampCompositionItem(layer, item, geometry) {
-  const { rect } = item;
-  const labelRect = item.labelRect || rect;
-  const group = svgElement("g", { class: `composition-item composition-${item.kind}` });
-  group.style.cursor = "pointer";
-  if (item.titlePlateRect) {
-    group.appendChild(svgElement("rect", {
-      class: "cls-8 composition-focus-title-plate",
-      x: item.titlePlateRect.x,
-      y: item.titlePlateRect.y,
-      width: item.titlePlateRect.width,
-      height: item.titlePlateRect.height,
-    }));
-  }
-  // 编制面积按员额：本机构员额未载（或无编制记录）时面积只是 1 人占位，名称栏铺淡斜线提示。
-  if (item.quotaMissing) {
-    group.appendChild(svgElement("rect", {
-      class: "composition-quota-missing",
-      x: labelRect.x,
-      y: labelRect.y,
-      width: labelRect.width,
-      height: labelRect.height,
-      fill: "url(#composition-missing-hatch)",
-      "pointer-events": "none",
-    }));
-  }
-  if (item.kind === "column") {
-    const level = Math.min(4, Math.max(3, Number(item.depth || 1) + 2));
-    group.appendChild(svgElement("rect", {
-      class: `cls-18 composition-institution-border composition-level-${level}`,
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-      style: COMPOSITION_LEVEL_TINT,
-    }));
-  } else {
-    group.appendChild(svgElement("rect", {
-      class: "composition-item-hit-area",
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-    }));
-  }
-  d3.select(group).on("click", (event) => {
-    event.stopPropagation();
-    selectLinkedEntity(item.id);
-  });
-  const titleClass = item.kind === "focus"
-    ? "cls-28"
-    : item.kind === "section"
-      ? "cls-38"
-      : "cls-50";
-  const titleFontSize = item.fontSize || (item.kind === "focus"
-    ? geometry.focusTitleFontSize
-    : item.kind === "section"
-      ? geometry.sectionTitleFontSize
-      : geometry.columnTitleFontSize);
-  stampVerticalText(group, {
-    x: labelRect.x + item.titleXOffset,
-    y: labelRect.y + item.titleYOffset,
-    text: item.title,
-    cls: titleClass,
-    charsPerCol: item.titleCapacity,
-    pitch: item.titlePitch || titleFontSize + geometry.titleColGap,
-    maxCols: item.titleCols || 1,
-    entityId: item.id,
-    fontSize: titleFontSize,
-  });
-  stampStaffTracks(group, item);
-  layer.appendChild(group);
-  for (const child of item.children || []) stampCompositionItem(layer, child, geometry);
-}
-
+// 面积只由明确员额决定；文字覆盖在格内，不参与几何分配。
 function renderDynamicComposition(svg) {
   svg.querySelector(".dynamic-composition-layer")?.remove();
   hideCompositionExamples(svg);
-  const layer = svgElement("g", { class: "dynamic-composition-layer" });
-  svg.appendChild(layer);
-  if (!svg.querySelector("#composition-missing-hatch")) {
-    const defs = svg.querySelector("defs") || svg.insertBefore(svgElement("defs"), svg.firstChild);
-    const pattern = svgElement("pattern", {
-      id: "composition-missing-hatch", width: 5, height: 5,
-      patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)",
-    });
-    pattern.appendChild(svgElement("line", { x1: 0, y1: 0, x2: 0, y2: 5, stroke: "#756156", "stroke-opacity": 0.62, "stroke-width": 1.1 }));
-    defs.appendChild(pattern);
-  }
   const focus = graphFocusEntity();
   const model = focus && buildCompositionModel({
-    focusId: focus.id,
-    entityMap,
-    childrenFor,
-    staffFor,
-    titleOf,
+    focusId: focus.id, entityMap, childrenFor, staffFor, titleOf,
   });
-  const layout = model && layoutComposition(model, {
-    origin: {
-      x: COMPOSITION_CONTENT_BOUNDS.x,
-      y: COMPOSITION_CONTENT_BOUNDS.y,
-    },
-    maxWidth: COMPOSITION_CONTENT_BOUNDS.width,
-    maxHeight: COMPOSITION_CONTENT_BOUNDS.height,
-  });
-  if (!layout) return;
-  const { geometry } = layout;
-  const fitted = fitCompositionBlock(layout.bounds, COMPOSITION_CONTENT_BOUNDS);
-  if (!fitted) return;
-  const content = svgElement("g", {
-    class: "dynamic-composition-fitted-content",
-    transform: `translate(${fitted.translateX} ${fitted.translateY}) scale(${fitted.scale})`,
-  });
-  layer.appendChild(content);
-
-  content.appendChild(svgElement("rect", {
-    class: "cls-3 composition-institution-border composition-level-1",
-    x: layout.parentRect.x,
-    y: layout.parentRect.y,
-    width: layout.parentRect.width,
-    height: layout.parentRect.height,
-  }));
-  stampCompositionItem(content, layout.focusLabel, geometry);
-  for (const block of layout.blocks) {
-    content.appendChild(svgElement("rect", {
-      class: "cls-17 composition-institution-border composition-level-2",
-      x: block.rect.x,
-      y: block.rect.y,
-      width: block.rect.width,
-      height: block.rect.height,
-      style: COMPOSITION_LEVEL_TINT,
-    }));
-    if (block.label) stampCompositionItem(content, block.label, geometry);
-    for (const item of block.items) stampCompositionItem(content, item, geometry);
+  if (!model) return;
+  const bounds = COMPOSITION_CONTENT_BOUNDS;
+  const options = {
+    origin: { x: bounds.x, y: bounds.y + 34 },
+    maxWidth: bounds.width,
+    maxHeight: bounds.height - 34,
+  };
+  let layout = layoutProportionalComposition(model, options);
+  // 未定量记录独立于数量矩形，保留可滚动、可点击的查看入口。
+  if (layout.unquantified.length) {
+    layout = layoutProportionalComposition(model, {
+      ...options, maxWidth: bounds.width - 270,
+    });
   }
+  renderProportionalComposition(svg, layout, {
+    bounds, focusTitle: model.focus.title, onSelect: selectLinkedEntity,
+  });
 }
 
 const evolutionTemplateCache = new WeakMap();
