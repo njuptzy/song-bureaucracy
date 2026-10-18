@@ -336,7 +336,9 @@ function render() {
     measureText, fillGaps:!interacting,
   }), { signature: layoutSignature });
   const h = Math.max($('plot-scroll').clientHeight,layout.contentHeight+28);
-  const selectedKeys = new Set([...context.pin,...context.related]);
+  // 高亮（选中红）只给选中对象与悬停对象本身；相关对象保持原色，用色条与不透明度表示关联强度（TimeScape），
+  // 无关对象变淡。只选了事件、未选对象时，事件参与者仍按原样高亮。
+  const selectedKeys = new Set(context.selection.length ? [...context.pin,...context.selection] : [...context.pin,...context.related]);
   if(state.eventCategory)model.events.filter(e=>e.category===state.eventCategory && inRange(e)).forEach(e=>e.objectKeys?.forEach(k=>selectedKeys.add(k)));
   const hasSelection = Boolean(state.focus || state.event || state.selectedEvents.length || state.eventCategory);
   const itemMap = new Map(layout.items.map(i => [i.key,i]));
