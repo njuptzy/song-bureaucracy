@@ -5,6 +5,8 @@
 // 更深节点嵌套在自己的父列内部。每一行都重新分配列宽并填满可用区域，
 // 因而不会出现“末行只有两列、右侧仍保留整块空白”的错误。
 
+import { parseQuota } from "./composition_treemap.js";
+
 export const COMPOSITION_GEOMETRY = {
   outerPadding: 3,
   focusLaneMin: 58,
@@ -54,6 +56,15 @@ export const COMPOSITION_GEOMETRY = {
   nestedGap: 2,
   nestedColumnsPerRow: 5,
   nestedMinRowHeight: 24,
+  // 有序横条布局的最小尺寸：格宽至少容下一列固定字号的竖排名称（原稿标题偏移 + 半个字宽 +
+  // 边距：深层 12px 字约 19px，下级 14px 字约 22px，直接下级 18px 字约 28px），行高至少容下几个字。
+  stripMinWidth: 19,
+  columnStripMinWidth: 22,
+  sectionStripMinWidth: 28,
+  nestedStripMinRowHeight: 40,
+  // 层次：各层标题字号固定（不随格子大小缩放），下级框在上级框内缩进 nestPadding。
+  fixedTitleFontSizes: { focus: 32, section: 18, column: 14, nested: 12 },
+  nestPadding: 4,
   sectionLabelMin: 40,
   sectionLabelMax: 72,
   branchLabelMin: 25,
@@ -112,8 +123,10 @@ function continuousStaffText(source) {
 }
 
 function textRole(kind, depth, geometry) {
+  const fixed = geometry.fixedTitleFontSizes || {};
   if (kind === "focus") {
     return {
+      fixedTitleFontSize: fixed.focus,
       baseTitleFontSize: geometry.focusTitleFontSize,
       titleXOffset: geometry.focusTitleXOffset,
       titleYOffset: geometry.focusTitleYOffset,
@@ -128,6 +141,7 @@ function textRole(kind, depth, geometry) {
   }
   if (kind === "section") {
     return {
+      fixedTitleFontSize: fixed.section,
       baseTitleFontSize: geometry.sectionTitleFontSize,
       titleXOffset: geometry.sectionTitleXOffset,
       titleYOffset: geometry.sectionTitleYOffset,
@@ -142,6 +156,7 @@ function textRole(kind, depth, geometry) {
   }
   const nested = depth > 1;
   return {
+    fixedTitleFontSize: nested ? fixed.nested : fixed.column,
     baseTitleFontSize: nested
       ? geometry.nestedTitleFontSize
       : geometry.columnTitleFontSize,
@@ -284,8 +299,10 @@ function typographyCandidate(source, {
   );
   const titleChars = characters(source.title);
   const staffChars = characters(continuousStaffText(source));
-  const maxTitleFontSize = baseFontSize * typeScale;
-  const minTitleFontSize = Math.min(
+  // 层次编码：标题字号按层级固定，放不下时截断而不缩字，避免小格的上级标题比下级还小。
+  const fixedTitle = role.fixedTitleFontSize;
+  const maxTitleFontSize = fixedTitle ?? baseFontSize * typeScale;
+  const minTitleFontSize = fixedTitle ?? Math.min(
     role.titleMinFontSize,
     maxTitleFontSize,
   );
@@ -567,6 +584,7 @@ function placedLabel(source, {
     depth,
     globalScale,
   });
+  const quota = ownQuotaOf(source);
   const placed = {
     kind,
     ...source,
@@ -575,6 +593,10 @@ function placedLabel(source, {
     labelRect,
     children,
     ...metrics,
+    // 面积按员额：只有本机构直属编制一条员额都没有（或无编制记录）时，面积才完全是 1 人占位，
+    // 此时绘制斜线；部分编制有员额的按已知人数计，不铺斜线，以免与占位格混淆。
+    ownQuota: quota.value,
+    quotaMissing: kind !== "focus" && (quota.noStaff || quota.missingCount === (source.staff || []).length),
   };
   if (kind === "focus") {
     const plateScale = metrics.fontSize / geometry.focusTitleFontSize;
@@ -595,16 +617,133 @@ function placedLabel(source, {
   return placed;
 }
 
-function nodeWeight(node) {
-  const own = 1
-    + Math.min(1.2, String(node.title || "").length * 0.09)
-    + Math.min(1.4, String(node.staffText || "").length * 0.012);
-  if (!node.children?.length) return own;
-  return own + node.children.reduce((sum, child) => sum + nodeWeight(child) * 0.28, 0);
+// 面积编码员额人数：机构自身直属编制的员额之和，加上全部下级机构的员额。
+// 员额未载的每条编制、以及没有编制记录的机构，按 1 人计面积，并在 quotaMissing 中标出。
+export function ownQuotaOf(node) {
+  const staff = node?.staff || [];
+  if (!staff.length) return { value: 1, missingCount: 0, noStaff: true };
+  let value = 0;
+  let missingCount = 0;
+  for (const edge of staff) {
+    const quota = parseQuota(edge.staff_quota);
+    if (quota) value += quota.value;
+    else { value += 1; missingCount += 1; }
+  }
+  return { value, missingCount, noStaff: false };
+}
+
+export function nodeWeight(node) {
+  return ownQuotaOf(node).value
+    + (node.children || []).reduce((sum, child) => sum + nodeWeight(child), 0);
 }
 
 function sectionWeight(section) {
-  return 1.4 + (section.columns || []).reduce((sum, child) => sum + Math.sqrt(nodeWeight(child)), 0);
+  return nodeWeight({ ...section, children: section.columns || section.children || [] });
+}
+
+// 在 total 中按 weights 分配长度，且每项不小于 mins；放不下最小值时按最小值比例压缩。
+export function allocateWithMinimum(weights, total, mins) {
+  const count = weights.length;
+  if (!count) return [];
+  const minSum = mins.reduce((sum, value) => sum + value, 0);
+  if (minSum >= total) return mins.map((value) => (minSum ? total * value / minSum : total / count));
+  const fixed = new Array(count).fill(false);
+  let sizes = [];
+  for (let pass = 0; pass <= count; pass += 1) {
+    const freeWeight = weights.reduce((sum, value, index) => (fixed[index] ? sum : sum + value), 0);
+    const room = total - mins.reduce((sum, value, index) => (fixed[index] ? sum + value : sum), 0);
+    const freeCount = fixed.filter((value) => !value).length || 1;
+    let changed = false;
+    sizes = weights.map((value, index) => {
+      if (fixed[index]) return mins[index];
+      const size = freeWeight ? room * value / freeWeight : room / freeCount;
+      if (size < mins[index] - 1e-9) { fixed[index] = true; changed = true; }
+      return size;
+    });
+    if (!changed) break;
+  }
+  return sizes.map((size, index) => (fixed[index] ? mins[index] : size));
+}
+
+/**
+ * 有序横条布局（Bederson 等 2002 的 strip treemap，只用横条）：保持 items 的先后，逐行从左到右排；
+ * 当前行再加一项会使行内平均长宽比变差、或行内最小宽度放不下时换行。行高按行内权重和分配，
+ * 格宽按各项权重分配，二者都受最小尺寸约束。返回与 items 同序的矩形。
+ */
+export function orderedHorizontalStrip(items, rect, {
+  gap = 0,
+  weightOf = () => 1,
+  minWidthOf = () => 0,
+  minHeight = 0,
+} = {}) {
+  if (!items?.length) return [];
+  const weights = items.map((item) => Math.max(1e-6, weightOf(item)));
+  const mins = items.map((item) => minWidthOf(item));
+  const total = weights.reduce((sum, value) => sum + value, 0);
+  const rowAspect = (indices) => {
+    const rowWeight = indices.reduce((sum, index) => sum + weights[index], 0);
+    const height = rect.height * rowWeight / total;
+    return indices.reduce((sum, index) => {
+      const width = rect.width * weights[index] / rowWeight;
+      return sum + Math.max(width / height, height / width);
+    }, 0) / indices.length;
+  };
+  const fits = (indices) => (
+    indices.reduce((sum, index) => sum + mins[index], 0) + gap * (indices.length - 1) <= rect.width + 1e-9
+  );
+  const rows = [];
+  let row = [];
+  items.forEach((_, index) => {
+    if (!row.length) { row.push(index); return; }
+    const next = [...row, index];
+    if (fits(next) && rowAspect(next) <= rowAspect(row)) row = next;
+    else { rows.push(row); row = [index]; }
+  });
+  if (row.length) rows.push(row);
+  // 末行全是小机构时，自然行高会低于最小行高、被迫放大；能放下最小宽度就并入上一行。
+  if (rows.length > 1) {
+    const last = rows.at(-1);
+    const lastWeight = last.reduce((sum, index) => sum + weights[index], 0);
+    const merged = [...rows.at(-2), ...last];
+    if (rect.height * lastWeight / total < minHeight && fits(merged)) rows.splice(-2, 2, merged);
+  }
+  const heights = allocateWithMinimum(
+    rows.map((indices) => indices.reduce((sum, index) => sum + weights[index], 0)),
+    Math.max(0, rect.height - gap * (rows.length - 1)),
+    rows.map(() => minHeight),
+  );
+  const rects = new Array(items.length);
+  let y = rect.y;
+  rows.forEach((indices, rowIndex) => {
+    const widths = allocateWithMinimum(
+      indices.map((index) => weights[index]),
+      Math.max(0, rect.width - gap * (indices.length - 1)),
+      indices.map((index) => mins[index]),
+    );
+    let x = rect.x;
+    indices.forEach((index, column) => {
+      rects[index] = { x, y, width: widths[column], height: heights[rowIndex] };
+      x += widths[column] + gap;
+    });
+    y += heights[rowIndex] + gap;
+  });
+  return rects;
+}
+
+// 格子最小宽度：没有下级的机构容下一列竖排名称；有下级的再留出一列下级。
+// depth 1（直接下级的下级）用 14px 标题，更深用 12px；有下级时再留一列下级与内边距。
+function branchMinWidth(node, geometry) {
+  const own = (node.depth ?? 1) > 1 ? geometry.stripMinWidth : geometry.columnStripMinWidth;
+  return node.children?.length
+    ? own + geometry.nestedGap + geometry.stripMinWidth + geometry.nestPadding * 2
+    : own;
+}
+
+function sectionMinWidth(block, geometry) {
+  // 没有下级的块与嵌套机构同样只需容下一列竖排名称，避免 1 人的块被放大成数倍面积。
+  return block.columns?.length
+    ? geometry.sectionStripMinWidth + geometry.columnGap + geometry.columnStripMinWidth + geometry.nestPadding * 2
+    : geometry.sectionStripMinWidth;
 }
 
 function preferredInternalRows(section) {
@@ -698,11 +837,20 @@ function layoutBranch(node, rect, geometry, globalScale) {
   });
   // 分支标题栏必须按真实文字轨数留宽；只按 staff_type 组数估宽会让贡院
   // 等长编制穿过父栏，压到右侧嵌套机构标题上。
-  const desiredLane = Math.max(geometry.branchLabelMin, probe.fullRequiredWidth);
+  // 面积按员额：标题栏至少占本机构直属员额在全部员额中的比例宽度，下级只分其余部分，
+  // 这样同为 1 人的格子在各处面积相近；文字需要更宽时仍按文字留宽，保证可读。
+  const ownShareWidth = node.children?.length
+    ? rect.width * ownQuotaOf(node).value / nodeWeight(node)
+    : 0;
+  // 有下级时标题栏以员额份额为准；文字需要更宽时最多放宽到份额的 1.25 倍，其余由字号缩小消化。
+  const laneMin = depth > 1 ? geometry.stripMinWidth : geometry.columnStripMinWidth;
+  const desiredLane = node.children?.length
+    ? Math.max(laneMin, ownShareWidth, Math.min(probe.fullRequiredWidth, ownShareWidth * 1.25))
+    : Math.max(geometry.branchLabelMin, probe.fullRequiredWidth);
   const labelWidth = clamp(
     desiredLane,
-    geometry.branchLabelMin,
-    Math.max(geometry.branchLabelMin, rect.width * 0.42)
+    node.children?.length ? laneMin : geometry.branchLabelMin,
+    Math.max(laneMin, rect.width * 0.42, Math.min(ownShareWidth, rect.width - geometry.stripMinWidth - geometry.nestedGap))
   );
   const labelRect = {
     x: rect.x,
@@ -710,32 +858,24 @@ function layoutBranch(node, rect, geometry, globalScale) {
     width: Math.min(labelWidth, rect.width),
     height: rect.height,
   };
+  // 下级框在本机构框内四边缩进 nestPadding，与同级之间的细缝区分开，显出包含关系。
+  const pad = geometry.nestPadding ?? 0;
   const childArea = {
     x: labelRect.x + labelRect.width + geometry.nestedGap,
-    y: rect.y,
-    width: Math.max(0, rect.width - labelRect.width - geometry.nestedGap),
-    height: rect.height,
+    y: rect.y + pad,
+    width: Math.max(0, rect.width - labelRect.width - geometry.nestedGap - pad),
+    height: Math.max(0, rect.height - pad * 2),
   };
-  const nestedRowCount = nestedRowCountFor(node.children, childArea, geometry);
-  const groups = balancedGroups(node.children, nestedRowCount, nodeWeight);
-  const rowHeight = groups.length
-    ? (childArea.height - geometry.nestedGap * (groups.length - 1)) / groups.length
-    : childArea.height;
-  const children = [];
-  groups.forEach((group, rowIndex) => {
-    const widths = allocateWidths(group, childArea.width, geometry.nestedGap, nodeWeight);
-    let x = childArea.x;
-    group.forEach((child, index) => {
-      const childRect = {
-        x,
-        y: childArea.y + rowIndex * (rowHeight + geometry.nestedGap),
-        width: widths[index],
-        height: rowHeight,
-      };
-      children.push(layoutBranch(child, childRect, geometry, globalScale));
-      x += widths[index] + geometry.nestedGap;
-    });
+  // 下级按员额以有序横条排布，顺序不变。
+  const childRects = orderedHorizontalStrip(node.children || [], childArea, {
+    gap: geometry.nestedGap,
+    weightOf: nodeWeight,
+    minWidthOf: (child) => branchMinWidth(child, geometry),
+    minHeight: geometry.nestedStripMinRowHeight,
   });
+  const children = (node.children || []).map((child, index) => (
+    layoutBranch(child, childRects[index], geometry, globalScale)
+  ));
   return placedLabel(node, {
     kind: "column",
     rect,
@@ -749,22 +889,6 @@ function layoutBranch(node, rect, geometry, globalScale) {
 }
 
 function layoutSection(block, rect, geometry, globalScale) {
-  if (block.kind === "attachments") {
-    const widths = allocateWidths(block.columns, rect.width, geometry.columnGap, nodeWeight);
-    let x = rect.x;
-    const items = block.columns.map((node, index) => {
-      const item = layoutBranch({ ...node, depth: 1 }, {
-        x,
-        y: rect.y,
-        width: widths[index],
-        height: rect.height,
-      }, geometry, globalScale);
-      x += widths[index] + geometry.columnGap;
-      return item;
-    });
-    return { ...block, rect, label: null, items };
-  }
-
   const sectionProbe = labelMetrics(block.section, {
     kind: "section",
     rect,
@@ -773,11 +897,21 @@ function layoutSection(block, rect, geometry, globalScale) {
     depth: 0,
     globalScale,
   });
-  const labelWidth = clamp(
-    Math.max(rect.width * 0.15, sectionProbe.fullRequiredWidth),
-    geometry.sectionLabelMin,
-    Math.min(geometry.sectionLabelMax, rect.width * 0.28)
-  );
+  // 没有下级的块只有名称与编制，标题栏占满整块。
+  // 同 layoutBranch：标题栏宽度不小于直属员额的比例份额。
+  const ownShareWidth = block.columns.length
+    ? rect.width * ownQuotaOf(block.section).value / block.weight
+    : 0;
+  const labelWidth = block.columns.length
+    ? clamp(
+      Math.max(geometry.sectionStripMinWidth, ownShareWidth, Math.min(sectionProbe.fullRequiredWidth, ownShareWidth * 1.25)),
+      geometry.sectionStripMinWidth,
+      Math.max(
+        Math.min(geometry.sectionLabelMax, rect.width * 0.28),
+        Math.min(ownShareWidth, rect.width - geometry.stripMinWidth - geometry.columnGap),
+      )
+    )
+    : rect.width;
   const labelRect = { x: rect.x, y: rect.y, width: labelWidth, height: rect.height };
   const label = placedLabel(block.section, {
     kind: "section",
@@ -787,60 +921,30 @@ function layoutSection(block, rect, geometry, globalScale) {
     depth: 0,
     globalScale,
   });
+  const pad = geometry.nestPadding ?? 0;
   const content = {
     x: labelRect.x + labelRect.width + geometry.columnGap,
-    y: rect.y,
-    width: Math.max(0, rect.width - labelRect.width - geometry.columnGap),
-    height: rect.height,
+    y: rect.y + pad,
+    width: Math.max(0, rect.width - labelRect.width - geometry.columnGap - pad),
+    height: Math.max(0, rect.height - pad * 2),
   };
-  const groups = balancedGroups(block.columns, block.internalRows, nodeWeight);
-  const rowHeight = groups.length
-    ? (content.height - geometry.columnGap * (groups.length - 1)) / groups.length
-    : content.height;
-  const items = [];
-  groups.forEach((group, rowIndex) => {
-    const widths = allocateWidths(group, content.width, geometry.columnGap, nodeWeight);
-    let x = content.x;
-    group.forEach((node, index) => {
-      const nodeRect = {
-        x,
-        y: content.y + rowIndex * (rowHeight + geometry.columnGap),
-        width: widths[index],
-        height: rowHeight,
-      };
-      items.push(layoutBranch(node, nodeRect, geometry, globalScale));
-      x += widths[index] + geometry.columnGap;
-    });
+  const nodeRects = orderedHorizontalStrip(block.columns, content, {
+    gap: geometry.columnGap,
+    weightOf: nodeWeight,
+    minWidthOf: (node) => branchMinWidth(node, geometry),
+    minHeight: geometry.nestedStripMinRowHeight,
   });
+  const items = block.columns.map((node, index) => (
+    layoutBranch(node, nodeRects[index], geometry, globalScale)
+  ));
   return { ...block, rect, label, items };
 }
 
-function departmentRank(title) {
-  const hints = ["吏部", "户部", "礼部", "工部", "兵部", "刑部"];
-  const index = hints.findIndex((hint) => String(title).includes(hint));
-  return index < 0 ? hints.length : index;
-}
-
-function genericOuterRows(blocks) {
+// 块序由模型给定（辞典条目行序），这里只按权重切行，不改变先后。
+function outerRows(blocks) {
   if (blocks.length <= 4) return [blocks];
   const rowCount = blocks.length <= 8 ? 2 : 3;
   return balancedGroups(blocks, rowCount, (block) => block.weight);
-}
-
-function outerRows(blocks) {
-  const sectionBlocks = blocks.filter((block) => block.kind === "section");
-  const attachment = blocks.find((block) => block.kind === "attachments");
-  const six = ["吏部", "户部", "礼部", "工部", "兵部", "刑部"].map((hint) => (
-    sectionBlocks.find((block) => String(block.section.title).includes(hint))
-  ));
-  if (six.every(Boolean)) {
-    const used = new Set(six);
-    const extra = sectionBlocks.filter((block) => !used.has(block));
-    const rows = [six.slice(0, 4), [...six.slice(4), ...(attachment ? [attachment] : [])]];
-    if (extra.length) rows.push(...genericOuterRows(extra));
-    return rows.filter((row) => row.length);
-  }
-  return genericOuterRows(blocks);
 }
 
 function flattenItems(items) {
@@ -898,9 +1002,7 @@ function layoutCompositionPass(model, {
     globalScale,
   });
 
-  const blocks = [...model.sections]
-    .sort((a, b) => departmentRank(a.title) - departmentRank(b.title)
-      || a.title.localeCompare(b.title, "zh"))
+  const blocks = model.sections
     .map((section) => ({
       kind: "section",
       id: section.id,
@@ -909,15 +1011,6 @@ function layoutCompositionPass(model, {
       internalRows: preferredInternalRows(section),
       weight: sectionWeight(section),
     }));
-  if (model.focusDirectLeaves?.length) {
-    blocks.push({
-      kind: "attachments",
-      id: `attachments:${model.focus.id}`,
-      columns: model.focusDirectLeaves,
-      internalRows: 1,
-      weight: Math.max(1.2, model.focusDirectLeaves.reduce((sum, node) => sum + nodeWeight(node), 0) * 0.65),
-    });
-  }
 
   const grid = {
     x: focusRect.x + focusRect.width + geometry.sectionGapX,
@@ -925,25 +1018,17 @@ function layoutCompositionPass(model, {
     width: Math.max(0, inner.width - focusRect.width - geometry.sectionGapX),
     height: inner.height,
   };
-  const rows = outerRows(blocks);
-  const rowUnits = rows.map((row) => (
-    1 + Math.max(0, ...row.map((block) => block.internalRows - 1)) * 0.55
-  ));
-  const totalUnits = rowUnits.reduce((sum, unit) => sum + unit, 0) || 1;
-  const availableHeight = grid.height - geometry.sectionGapY * Math.max(0, rows.length - 1);
-  const placedBlocks = [];
-  let y = grid.y;
-  rows.forEach((row, rowIndex) => {
-    const height = availableHeight * (rowUnits[rowIndex] / totalUnits);
-    const widths = allocateWidths(row, grid.width, geometry.sectionGapX, (block) => block.weight);
-    let x = grid.x;
-    row.forEach((block, index) => {
-      const rect = { x, y, width: widths[index], height };
-      placedBlocks.push(layoutSection(block, rect, geometry, globalScale));
-      x += widths[index] + geometry.sectionGapX;
-    });
-    y += height + geometry.sectionGapY;
+  // 块序由模型给定（数据原本顺序）；面积按员额，以有序横条逐行从左到右排布。
+  // 行间距沿用 sectionGapY 与 sectionGapX 中较小者，保证横竖细缝一致。
+  const blockRects = orderedHorizontalStrip(blocks, grid, {
+    gap: Math.min(geometry.sectionGapX, geometry.sectionGapY),
+    weightOf: (block) => block.weight,
+    minWidthOf: (block) => sectionMinWidth(block, geometry),
+    minHeight: geometry.nestedStripMinRowHeight,
   });
+  const placedBlocks = blocks.map((block, index) => (
+    layoutSection(block, blockRects[index], geometry, globalScale)
+  ));
 
   const allItems = [focusLabel];
   for (const block of placedBlocks) {
@@ -959,7 +1044,7 @@ function layoutCompositionPass(model, {
     blocks: placedBlocks,
     items: allItems,
     bounds: parentRect,
-    rowCount: rows.length,
+    rowCount: new Set(placedBlocks.map((block) => Math.round(block.rect.y * 100))).size,
     typographyScale: globalScale,
   };
 }

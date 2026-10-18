@@ -6,6 +6,9 @@ import {
   fitCompositionBlock,
   layoutComposition,
   nestedRowCountFor,
+  nodeWeight,
+  orderedHorizontalStrip,
+  ownQuotaOf,
   solveLabelTypography,
   staffTextCols,
 } from "./composition_layout.js";
@@ -84,8 +87,9 @@ const model = {
     staffItems: [{ text: "主事六人", kind: "clerk", staffType: "吏" }],
     staffText: "主事六人",
   },
-  focusDirectLeaves: [leaf(2, "尚书省左司", 0, 1), leaf(9, "尚书省右司", 0, 1)],
   sections: [
+    section(2, "尚书省左司", []),
+    section(9, "尚书省右司", []),
     section(10, "尚书省吏部", [1, 2, 3, 4, 5, 6, 7].map((id) => leaf(100 + id, `吏部司${id}`, 1, 10))),
     section(11, "尚书省户部", [leaf(201, "度支司", 1, 11), leaf(202, "金部司", 1, 11), leaf(203, "仓部司", 1, 11)]),
     section(12, "尚书省礼部", [
@@ -107,13 +111,12 @@ const sparseMinistryModel = {
     { ...leaf(1185, "尚书省工部", -1, null), depth: -1 },
     "判尚书省工部事一人",
   ),
-  focusDirectLeaves: [
-    staffed(leaf(1186, "工部司", 1, 1185), "工部郎中一人，工部员外郎一人"),
-    staffed(leaf(1187, "屯田司", 1, 1185), "屯田郎中一人，屯田员外郎一人"),
-    staffed(leaf(1188, "虞部司", 1, 1185), "虞部郎中一人，虞部员外郎一人"),
-    staffed(leaf(1189, "水部司", 1, 1185), "水部郎中一人，水部员外郎一人"),
+  sections: [
+    staffed(section(1186, "工部司", []), "工部郎中一人，工部员外郎一人"),
+    staffed(section(1187, "屯田司", []), "屯田郎中一人，屯田员外郎一人"),
+    staffed(section(1188, "虞部司", []), "虞部郎中一人，虞部员外郎一人"),
+    staffed(section(1189, "水部司", []), "水部郎中一人，水部员外郎一人"),
   ],
-  sections: [],
 };
 
 function assertMetricsInside(metrics, rect, title) {
@@ -179,14 +182,18 @@ describe("layoutComposition", () => {
     assert.equal(layout.blocks.some((block) => block.id === 1), false);
   });
 
-  it("六部采用原稿上四下二的顺序，直属叶合为一个附属列带", () => {
-    const top = layout.blocks.filter((block) => block.rect.y === layout.blocks[0].rect.y);
-    const bottomY = Math.max(...layout.blocks.map((block) => block.rect.y));
-    const bottom = layout.blocks.filter((block) => block.rect.y === bottomY);
-    assert.deepEqual(top.map((block) => block.id), [10, 11, 12, 13]);
-    assert.deepEqual(bottom.map((block) => block.id), [14, 15, "attachments:1"]);
-    const attachments = bottom.at(-1);
-    assert.deepEqual(attachments.items.map((item) => item.id), [2, 9]);
+  it("块按模型给定的顺序逐行排列，没有下级的直接下级与其他块同级", () => {
+    const rowsByY = groupBy(layout.blocks, (block) => block.rect.y);
+    const rows = [...rowsByY.keys()].sort((a, b) => a - b).map((y) => rowsByY.get(y));
+    assert.deepEqual(
+      rows.flat().map((block) => block.id),
+      model.sections.map((section) => section.id),
+    );
+    for (const leafBlock of layout.blocks.filter((block) => [2, 9].includes(block.id))) {
+      assert.equal(leafBlock.label.kind, "section");
+      assert.equal(leafBlock.items.length, 0);
+      assert.equal(leafBlock.label.labelRect.width, leafBlock.rect.width);
+    }
   });
 
   it("部门块只包含直属机构，贡院七个下级嵌套在贡院列内", () => {
@@ -209,9 +216,11 @@ describe("layoutComposition", () => {
     const longNested = gongyuan.children.find((item) => item.id === 52);
     assert.equal(layout.focusLabel.titleXOffset, COMPOSITION_GEOMETRY.focusTitleXOffset);
     assert.equal(li.label.titleXOffset, COMPOSITION_GEOMETRY.sectionTitleXOffset);
-    assert.equal(direct.titleXOffset, COMPOSITION_GEOMETRY.columnTitleXOffset);
+    // 格宽按员额分配后，编制可能排到标题两侧，标题只会右移、不会越过原稿偏移。
+    assert.ok(direct.titleXOffset >= COMPOSITION_GEOMETRY.columnTitleXOffset);
     assert.equal(longNested.titleXOffset, COMPOSITION_GEOMETRY.nestedTitleXOffset);
-    assert.equal(longNested.fontSize, 13.5);
+    // 层次编码：各层标题字号固定，深层统一为 fixedTitleFontSizes.nested。
+    assert.equal(longNested.fontSize, COMPOSITION_GEOMETRY.fixedTitleFontSizes.nested);
     assert.equal(longNested.titleCols, 1);
     assert.ok(
       longNested.titleYOffset
@@ -289,7 +298,7 @@ describe("layoutComposition", () => {
     }
   });
 
-  it("宏观横带和每个部门内部行都填满右边界", () => {
+  it("宏观横带填满右边界，部门内部行填到部门框内缩 nestPadding 处", () => {
     const parentRight = layout.parentRect.x + layout.parentRect.width - COMPOSITION_GEOMETRY.outerPadding;
     const byOuterY = groupBy(layout.blocks, (block) => block.rect.y);
     for (const blocks of byOuterY.values()) {
@@ -300,22 +309,29 @@ describe("layoutComposition", () => {
       const byY = groupBy(block.items, (item) => item.rect.y);
       for (const items of byY.values()) {
         const right = Math.max(...items.map((item) => item.rect.x + item.rect.width));
-        assert.ok(Math.abs(right - (block.rect.x + block.rect.width)) < 1e-6);
+        assert.ok(Math.abs(right - (block.rect.x + block.rect.width - COMPOSITION_GEOMETRY.nestPadding)) < 1e-6);
       }
     }
   });
 
-  it("单行部门的机构列拉高填满部门，不保留固定211像素空带", () => {
+  it("部门内机构按有序横条逐行从左到右排列，四边在部门框内缩进 nestPadding", () => {
     const hu = layout.blocks.find((block) => block.id === 11);
-    for (const item of hu.items) {
-      assert.equal(item.rect.y, hu.rect.y);
-      assert.equal(item.rect.height, hu.rect.height);
+    const pad = COMPOSITION_GEOMETRY.nestPadding;
+    const rows = [...new Set(hu.items.map((item) => item.rect.y))].sort((a, b) => a - b);
+    assert.ok(Math.abs(rows[0] - (hu.rect.y + pad)) < 1e-6);
+    const last = hu.items.filter((item) => item.rect.y === rows.at(-1));
+    for (const item of last) {
+      assert.ok(Math.abs(item.rect.y + item.rect.height - (hu.rect.y + hu.rect.height - pad)) < 1e-6);
     }
+    // 阅读顺序（先行后列）与模型顺序一致。
+    const reading = [...hu.items].sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+    assert.deepEqual(reading.map((item) => item.id), hu.items.map((item) => item.id));
   });
 
-  it("所有同层机构列之间保留原稿细缝", () => {
+  it("同一行的机构列之间保留原稿细缝", () => {
     const hu = layout.blocks.find((block) => block.id === 11);
     for (let index = 1; index < hu.items.length; index += 1) {
+      if (hu.items[index].rect.y !== hu.items[index - 1].rect.y) continue;
       const previousRight = hu.items[index - 1].rect.x + hu.items[index - 1].rect.width;
       assert.ok(Math.abs(hu.items[index].rect.x - previousRight - COMPOSITION_GEOMETRY.columnGap) < 1e-6);
     }
@@ -329,12 +345,13 @@ describe("layoutComposition", () => {
 describe("编制文字自适应", () => {
   it("稀疏视图利用空间放大，密集视图正文仍保持可读基准", () => {
     const sparse = layoutComposition(sparseMinistryModel);
-    const sparseLeaves = sparse.items.filter((item) => item.kind === "column");
-    assert.equal(sparse.typographyScale, COMPOSITION_GEOMETRY.typographyMaxScale);
+    const sparseLeaves = sparse.items.filter((item) => item.kind === "section");
+    assert.ok(sparse.typographyScale > 1);
     assert.equal(sparseLeaves.length, 4);
     for (const item of sparseLeaves) {
-      assert.ok(item.fontSize >= 29.5 && item.fontSize <= 29.6 + 1e-9);
-      assert.ok(item.staffFontSize >= 12.9 && item.staffFontSize <= 13 + 1e-9);
+      // 标题按层级固定字号，稀疏视图只放大编制正文。
+      assert.equal(item.fontSize, COMPOSITION_GEOMETRY.fixedTitleFontSizes.section);
+      assert.ok(item.staffFontSize > COMPOSITION_GEOMETRY.summaryStaffFontSize);
       assert.equal(item.truncated, false);
       assert.equal(item.staffTracks.map((track) => track.text).join(""), item.staffText);
       assertMetricsInside(item, item.labelRect, item.title);
@@ -346,12 +363,12 @@ describe("编制文字自适应", () => {
       .items.find((item) => item.id === 5);
     const denseNested = denseGongyuan.children.find((item) => item.id === 52);
     assert.equal(dense.typographyScale, 1);
-    assert.equal(denseDirect.fontSize, COMPOSITION_GEOMETRY.columnTitleFontSize);
+    assert.equal(denseDirect.fontSize, COMPOSITION_GEOMETRY.fixedTitleFontSizes.column);
     assert.equal(denseDirect.staffFontSize, COMPOSITION_GEOMETRY.staffFontSize);
     assert.ok(denseDirect.staffFontSize >= 10);
     assertMetricsInside(denseDirect, denseDirect.labelRect, denseDirect.title);
     assert.equal(denseGongyuan.staffTracks.length, denseGongyuan.staffTrackCount);
-    assert.equal(denseNested.fontSize, 13.5);
+    assert.equal(denseNested.fontSize, COMPOSITION_GEOMETRY.fixedTitleFontSizes.nested);
   });
 
   it("同一全文随可用宽高增加只会保持或放大", () => {
@@ -430,12 +447,60 @@ describe("编制文字自适应", () => {
 
   it("整图密度上限同时受机构数量和格子面积约束", () => {
     const sparse = layoutComposition(sparseMinistryModel);
-    assert.equal(compositionDensityScale(sparse.items), 1.85);
+    assert.ok(compositionDensityScale(sparse.items) > 1);
     const artificiallyCrowded = Array.from({ length: 12 }, (_, index) => ({
       kind: "column",
       depth: 1,
       labelRect: { x: index * 30, y: 0, width: 30, height: 100 },
     }));
     assert.equal(compositionDensityScale(artificiallyCrowded), 1);
+  });
+});
+
+describe("按员额的有序横条", () => {
+  it("员额未载与无编制记录按 1 人计，下级员额计入上级", () => {
+    assert.deepEqual(ownQuotaOf({ staff: [] }), { value: 1, missingCount: 0, noStaff: true });
+    assert.deepEqual(ownQuotaOf({ staff: [{ staff_quota: "30" }, { staff_quota: "" }, { staff_quota: "二员" }] }), { value: 33, missingCount: 1, noStaff: false });
+    assert.equal(nodeWeight({ staff: [{ staff_quota: "4" }], children: [{ staff: [], children: [] }, { staff: [{ staff_quota: "10" }], children: [] }] }), 15);
+  });
+
+  it("只有员额全部未载的机构才标为占位", () => {
+    const full = layoutComposition({
+      focus: { id: 1, title: "甲" }, selfColumn: null, focusDirectLeaves: [], looseColumns: [],
+      sections: [
+        { ...leaf(2, "乙", 0, 1), staff: [{ official: 9, staff_quota: "23" }, { official: 8, staff_quota: "" }], columns: [] },
+        { ...leaf(3, "丙", 0, 1), staff: [{ official: 7, staff_quota: "" }], columns: [] },
+        { ...leaf(4, "丁", 0, 1), columns: [] },
+      ],
+    });
+    assert.deepEqual(full.blocks.map((block) => block.label.quotaMissing), [false, true, true]);
+  });
+
+  it("保持顺序、每行填满宽度、格面积与权重成正比", () => {
+    const items = [5, 1, 1, 8, 2, 3, 1, 4].map((weight, id) => ({ id, weight }));
+    const rect = { x: 0, y: 0, width: 600, height: 300 };
+    const rects = orderedHorizontalStrip(items, rect, { weightOf: (item) => item.weight });
+    const order = items.map((item, index) => ({ id: item.id, r: rects[index] }))
+      .sort((a, b) => a.r.y - b.r.y || a.r.x - b.r.x).map((entry) => entry.id);
+    assert.deepEqual(order, items.map((item) => item.id));
+    for (const y of new Set(rects.map((r) => r.y))) {
+      const row = rects.filter((r) => r.y === y);
+      assert.ok(Math.abs(Math.max(...row.map((r) => r.x + r.width)) - 600) < 1e-6);
+    }
+    const total = items.reduce((sum, item) => sum + item.weight, 0);
+    rects.forEach((r, index) => {
+      assert.ok(Math.abs(r.width * r.height - 600 * 300 * items[index].weight / total) < 1e-6);
+    });
+  });
+
+  it("小机构不窄于最小宽度，行不矮于最小行高", () => {
+    const items = [100, 1, 1, 1, 80].map((weight, id) => ({ id, weight }));
+    const rects = orderedHorizontalStrip(items, { x: 0, y: 0, width: 400, height: 200 }, {
+      weightOf: (item) => item.weight, minWidthOf: () => 25, minHeight: 40, gap: 2,
+    });
+    for (const r of rects) {
+      assert.ok(r.width >= 25 - 1e-6);
+      assert.ok(r.height >= 40 - 1e-6);
+    }
   });
 });

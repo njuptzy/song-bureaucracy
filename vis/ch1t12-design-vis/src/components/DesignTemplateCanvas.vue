@@ -4508,6 +4508,10 @@ function stampStaffTracks(group, item) {
   });
 }
 
+// 焦点总框以下各层框线统一 1.15px、不铺底色：层级只由框内缩进与标题字号表达，
+// 颜色只留给“员额全部未载”的斜线这一种含义。
+const COMPOSITION_LEVEL_TINT = "fill: none; stroke-width: 1.15px";
+
 function stampCompositionItem(layer, item, geometry) {
   const { rect } = item;
   const labelRect = item.labelRect || rect;
@@ -4522,6 +4526,18 @@ function stampCompositionItem(layer, item, geometry) {
       height: item.titlePlateRect.height,
     }));
   }
+  // 编制面积按员额：本机构员额未载（或无编制记录）时面积只是 1 人占位，名称栏铺淡斜线提示。
+  if (item.quotaMissing) {
+    group.appendChild(svgElement("rect", {
+      class: "composition-quota-missing",
+      x: labelRect.x,
+      y: labelRect.y,
+      width: labelRect.width,
+      height: labelRect.height,
+      fill: "url(#composition-missing-hatch)",
+      "pointer-events": "none",
+    }));
+  }
   if (item.kind === "column") {
     const level = Math.min(4, Math.max(3, Number(item.depth || 1) + 2));
     group.appendChild(svgElement("rect", {
@@ -4530,6 +4546,7 @@ function stampCompositionItem(layer, item, geometry) {
       y: rect.y,
       width: rect.width,
       height: rect.height,
+      style: COMPOSITION_LEVEL_TINT,
     }));
   } else {
     group.appendChild(svgElement("rect", {
@@ -4575,6 +4592,15 @@ function renderDynamicComposition(svg) {
   hideCompositionExamples(svg);
   const layer = svgElement("g", { class: "dynamic-composition-layer" });
   svg.appendChild(layer);
+  if (!svg.querySelector("#composition-missing-hatch")) {
+    const defs = svg.querySelector("defs") || svg.insertBefore(svgElement("defs"), svg.firstChild);
+    const pattern = svgElement("pattern", {
+      id: "composition-missing-hatch", width: 5, height: 5,
+      patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)",
+    });
+    pattern.appendChild(svgElement("line", { x1: 0, y1: 0, x2: 0, y2: 5, stroke: "#756156", "stroke-opacity": 0.62, "stroke-width": 1.1 }));
+    defs.appendChild(pattern);
+  }
   const focus = graphFocusEntity();
   const model = focus && buildCompositionModel({
     focusId: focus.id,
@@ -4611,11 +4637,12 @@ function renderDynamicComposition(svg) {
   stampCompositionItem(content, layout.focusLabel, geometry);
   for (const block of layout.blocks) {
     content.appendChild(svgElement("rect", {
-      class: `cls-17 composition-institution-border composition-level-2${block.kind === "attachments" ? " composition-attachments-frame" : ""}`,
+      class: "cls-17 composition-institution-border composition-level-2",
       x: block.rect.x,
       y: block.rect.y,
       width: block.rect.width,
       height: block.rect.height,
+      style: COMPOSITION_LEVEL_TINT,
     }));
     if (block.label) stampCompositionItem(content, block.label, geometry);
     for (const item of block.items) stampCompositionItem(content, item, geometry);
