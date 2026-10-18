@@ -4459,53 +4459,47 @@ function svgElement(tag, attrs = {}) {
   return element;
 }
 
-// 竖排文字：首列落在 (x, y)，后续列向右 +pitch（CSS writing-mode: tb 负责竖排）。
-function stampVerticalText(parent, {
-  x, y, text, cls, charsPerCol, pitch, maxCols = 4, entityId = null,
-  fontSize = null,
-}) {
-  const element = svgElement("text", { class: cls, transform: `translate(${x} ${y})` });
-  // 原 SVG 的 class 自带固定字号；动态嵌套标题必须用布局计算后的字号覆盖它，
-  // 否则 14/13.5px 的几何仍会以 16px 绘制并发生列间碰撞。
-  if (Number.isFinite(fontSize)) element.style.fontSize = `${fontSize}px`;
-  const content = Array.from(String(text || ""));
-  const cols = [];
-  for (let offset = 0; offset < content.length && cols.length < maxCols; offset += charsPerCol) {
-    let column = content.slice(offset, offset + charsPerCol);
-    if (offset + charsPerCol < content.length && cols.length === maxCols - 1) {
-      column = [...column.slice(0, -1), "…"];
-    }
-    cols.push(column.join(""));
-  }
-  cols.forEach((column, index) => {
-    const tspan = svgElement("tspan", { x: String(index * pitch), y: "0" });
-    tspan.textContent = column;
-    element.appendChild(tspan);
+// 只改变文字方向与换行；格子的坐标、面积及原稿字体/颜色均由原实现提供。
+function stampHorizontalText(parent, { rect, text, cls, fontSize, entityId = null }) {
+  const lineHeight = fontSize * 1.25;
+  const maxLines = Math.floor(rect.height / lineHeight);
+  if (!text || rect.width <= 0 || maxLines < 1) return { height: 0, width: 0 };
+  const element = svgElement("text", {
+    class: cls, transform: `translate(${rect.x} ${rect.y + fontSize})`,
   });
+  element.style.writingMode = "horizontal-tb";
+  element.style.textOrientation = "mixed";
+  element.style.fontSize = `${fontSize}px`;
   if (entityId != null) element.dataset.entityId = String(entityId);
   parent.appendChild(element);
-  return element;
-}
-
-function stampStaffTracks(group, item) {
-  const tracks = item.staffTracks || [];
-  const labelRect = item.labelRect || item.rect;
-  tracks.forEach((track, index) => {
-    // 原稿的编制始终接在机构名下方，多列以标题基线为中心向左展开。
-    const x = labelRect.x
-      + item.staffRightmostXOffset
-      - index * item.staffTrackPitch;
-    stampVerticalText(group, {
-      x,
-      y: labelRect.y + item.staffYOffset,
-      text: track.text,
-      cls: `${item.staffClass || "cls-31"} composition-staff-text`,
-      charsPerCol: Math.max(1, Array.from(track.text).length),
-      pitch: item.staffTrackPitch,
-      maxCols: 1,
-      fontSize: item.staffFontSize,
-    });
+  const measure = (value) => {
+    element.textContent = value;
+    return element.getComputedTextLength();
+  };
+  const chars = Array.from(String(text));
+  const lines = [];
+  let offset = 0;
+  while (offset < chars.length && lines.length < maxLines) {
+    let line = "";
+    while (offset < chars.length && measure(line + chars[offset]) <= rect.width) {
+      line += chars[offset++];
+    }
+    if (!line) break;
+    if (lines.length === maxLines - 1 && offset < chars.length) {
+      while (line && measure(line + "…") > rect.width) line = Array.from(line).slice(0, -1).join("");
+      if (measure(line + "…") <= rect.width) line += "…";
+    }
+    lines.push(line);
+  }
+  if (!lines.length) { element.remove(); return { height: 0, width: 0 }; }
+  const width = Math.max(...lines.map(measure));
+  element.textContent = "";
+  lines.forEach((line, index) => {
+    const span = svgElement("tspan", { x: 0, y: index * lineHeight });
+    span.textContent = line;
+    element.appendChild(span);
   });
+  return { height: lines.length * lineHeight, width, element };
 }
 
 // 焦点总框以下各层框线统一 1.15px、不铺底色：层级只由框内缩进与标题字号表达，
@@ -4517,15 +4511,6 @@ function stampCompositionItem(layer, item, geometry) {
   const labelRect = item.labelRect || rect;
   const group = svgElement("g", { class: `composition-item composition-${item.kind}` });
   group.style.cursor = "pointer";
-  if (item.titlePlateRect) {
-    group.appendChild(svgElement("rect", {
-      class: "cls-8 composition-focus-title-plate",
-      x: item.titlePlateRect.x,
-      y: item.titlePlateRect.y,
-      width: item.titlePlateRect.width,
-      height: item.titlePlateRect.height,
-    }));
-  }
   // 编制面积按员额：本机构员额未载（或无编制记录）时面积只是 1 人占位，名称栏铺淡斜线提示。
   if (item.quotaMissing) {
     group.appendChild(svgElement("rect", {
@@ -4571,19 +4556,37 @@ function stampCompositionItem(layer, item, geometry) {
     : item.kind === "section"
       ? geometry.sectionTitleFontSize
       : geometry.columnTitleFontSize);
-  stampVerticalText(group, {
-    x: labelRect.x + item.titleXOffset,
-    y: labelRect.y + item.titleYOffset,
-    text: item.title,
-    cls: titleClass,
-    charsPerCol: item.titleCapacity,
-    pitch: item.titlePitch || titleFontSize + geometry.titleColGap,
-    maxCols: item.titleCols || 1,
-    entityId: item.id,
-    fontSize: titleFontSize,
-  });
-  stampStaffTracks(group, item);
+  // 先挂入 SVG，再按原字体实际宽度换行；不把文字测量反馈给布局。
   layer.appendChild(group);
+  const tooltip = svgElement("title");
+  tooltip.textContent = `${item.title}\n${item.staffText || ""}`;
+  group.appendChild(tooltip);
+  // 窄格减少文字边距，原本容得下一字的格子仍能逐字换行。
+  const paddingX = Math.min(4, Math.max(0, (labelRect.width - titleFontSize - 1) / 2));
+  const textRect = {
+    x: labelRect.x + paddingX, y: labelRect.y + 4,
+    width: Math.max(0, labelRect.width - paddingX * 2),
+    height: Math.max(0, labelRect.height - 8),
+  };
+  const title = stampHorizontalText(group, {
+    rect: textRect, text: item.title, cls: titleClass,
+    fontSize: titleFontSize, entityId: item.id,
+  });
+  if (item.titlePlateRect && title.element) {
+    const plate = svgElement("rect", {
+      class: "cls-8 composition-focus-title-plate",
+      x: Math.max(labelRect.x, textRect.x - 2), y: textRect.y - 2,
+      width: Math.min(labelRect.width, title.width + 4), height: title.height + 4,
+    });
+    group.insertBefore(plate, title.element);
+  }
+  const staffTop = title.height + 5;
+  stampHorizontalText(group, {
+    rect: { ...textRect, y: textRect.y + staffTop, height: Math.max(0, textRect.height - staffTop) },
+    text: item.staff?.length ? item.staffText : "",
+    cls: `${item.staffClass || "cls-31"} composition-staff-text`,
+    fontSize: item.staffFontSize || geometry.staffFontSize,
+  });
   for (const child of item.children || []) stampCompositionItem(layer, child, geometry);
 }
 
