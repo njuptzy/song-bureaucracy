@@ -9,7 +9,7 @@
   </header>
   <main class="ov-workspace">
     <aside id="object-panel" class="ov-objects ov-rail" aria-label="书签与数据筛选">
-      <div class="ov-rail-title"><strong>制度沿革总览</strong><span id="object-total">正在读取数据</span></div>
+      <p id="object-total" class="ov-rail-count">正在读取数据</p>
       <section class="ov-panel" aria-labelledby="bookmarks-head">
         <h2 id="bookmarks-head" class="ov-panel-head">书签<button id="add-bookmark" type="button" title="保存当前视图">＋</button></h2>
         <div id="bookmark-list" class="ov-bookmarks"><p class="ov-muted">保存当前的时间范围与纵向展开，点击即可返回。</p></div>
@@ -37,7 +37,7 @@
       <div class="ov-side-search"><input id="search" type="search" placeholder="查找机构与编制，如：三司、孔目官" autocomplete="off" aria-controls="search-results" /><div id="search-results" class="ov-search-results" hidden></div></div>
       <section class="ov-panel ov-selected" aria-labelledby="detail-title">
         <h2 class="ov-panel-head"><span id="detail-title">选中对象信息</span><button id="close-details" type="button" aria-label="收起详情">收起</button></h2>
-        <div id="detail-content"><p class="ov-muted">点击主图中的机构或编制，或在上方查找，这里显示其存续、变化记载与原文。</p></div>
+        <div id="detail-preview" class="ov-detail-preview" hidden></div><div id="detail-content"><p class="ov-muted">点击主图中的机构或编制，或在上方查找，这里显示其存续、变化记载与原文。</p></div>
       </section>
       <section class="ov-panel ov-context" aria-labelledby="context-head">
         <h2 id="context-head" class="ov-panel-head">上下文信息<small id="context-mode"></small></h2>

@@ -109,3 +109,23 @@ body.has-details{--detail:330px;}
 
 /* 时间轴只占中间栏，左右栏通到页面底部（同 TimeScape） */
 .ov-scene>.ov-footer{padding-left:var(--plot-pad);padding-right:var(--plot-pad);}
+
+/* 悬停预览（同 TimeScape）：悬停对象与相关对象保持，其余变淡；右栏临时显示悬停对象 */
+#plot.is-previewing .ov-object.pv-dim{opacity:.18;}
+#plot.is-previewing .ov-object.pv-related,#plot.is-previewing .ov-object.pv-focus{opacity:1;}
+#plot .ov-object.pv-focus>text{fill:#833e30;}
+#plot .ov-object .ov-kind-mark text{fill:#fff;}
+#plot .ov-object.pv-focus .life{stroke:#a05343!important;stroke-opacity:.95!important;stroke-width:2.1!important;}
+#plot .ov-object.pv-related .life{stroke-opacity:.9!important;}
+.ov-detail-preview{flex:1;min-height:0;overflow:auto;padding:8px 14px 14px;font-size:13.5px;line-height:1.75;background:#f3ece066;}
+.ov-detail-preview h3{font-size:15px;font-weight:400;margin:14px 0 6px;}
+.ov-detail-preview p{margin:5px 0;}
+.ov-tooltip.is-label{padding:3px 8px;font-size:12px;line-height:1.5;border-radius:4px;max-width:260px;text-align:center;}
+.ov-tooltip.is-label small{display:block;color:var(--muted);font-size:11px;}
+
+/* 左右栏与页面其余部分同一风格：纸色底、细分隔线、墨色文字，不用色块标题 */
+.ov-rail-count{margin:0;padding:12px 14px 8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--rule);}
+.ov-panel-head,.ov-details .ov-panel-head{background:none;padding:12px 14px 6px;font-size:15px;line-height:1.5;color:var(--ink);border-bottom:1px solid var(--rule);}
+.ov-panel-head small{font-size:11px;}
+.ov-panel-head button{color:var(--muted);}
+.ov-side-search{border-bottom:0;padding-bottom:4px;}

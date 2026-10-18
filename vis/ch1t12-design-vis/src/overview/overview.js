@@ -80,7 +80,7 @@ function showTooltip(event, html) {
   t.style.left = `${Math.max(8,Math.min(event.clientX+14,innerWidth-t.offsetWidth-12))}px`;
   t.style.top = `${Math.max(8,Math.min(event.clientY+14,innerHeight-t.offsetHeight-12))}px`;
 }
-function hideTooltip() { $('tooltip').hidden = true; }
+function hideTooltip() { $('tooltip').hidden = true; $('tooltip').classList.remove('is-label'); }
 function selectedContext() {
   const pin = new Set(), related = new Set(), relations = [];
   if (state.focus) pin.add(state.focus);
@@ -162,7 +162,9 @@ function restoreBookmark(index) {
 // 右栏：上下文信息。未选中时按当前时段与筛选列出对象；选中后列出隶属、演变、同事件相关的对象。
 function renderContext() {
   if(!model)return;
-  const focus=state.focus?objectMap.get(state.focus):null,mode=focus?'focus':'overview';
+  // 主图悬停时上下文临时切到悬停对象；在列表内悬停不改列表本身。
+  const focusKey=(!hoverFromList && hoverKey) || state.focus;
+  const focus=focusKey?objectMap.get(focusKey):null,mode=focus?'focus':'overview';
   const result=contextRows({objects:focus?model.objects:model.objects.filter(filtered),focus,range:state.range,eventsByKey,relations:model.relations || [],weights:state.contextWeights[mode]});
   $('context-mode').textContent=focus?`与“${rawTitle(focus)}”相关`:'当前时段 · 当前筛选';
   const weights=$('context-weights');
@@ -252,6 +254,7 @@ function render() {
   if(pendingVerticalScroll!=null){$('plot-scroll').scrollTop=typeof pendingVerticalScroll==='number'?pendingVerticalScroll:resolveTimescapeScrollAnchor(pendingVerticalScroll,layout);pendingVerticalScroll=null;}
   if(pendingScrollKey){const item=itemMap.get(pendingScrollKey);if(item)$('plot-scroll').scrollTop=Math.max(0,item.y-$('plot-scroll').clientHeight*.35);pendingScrollKey=null;}
   syncGlyphVisibility();
+  applyHoverStyles();
   if(activeScope&&!active.isConnected){const selector=focusAttribute?`[${focusAttribute}="${CSS.escape(focusValue)}"]${focusCategory?`[data-category="${CSS.escape(focusCategory)}"]`:''}`:null;const replacement=selector?$(activeScope).querySelector(`${selector}[tabindex="0"],button${selector}`):null;(replacement || $('plot-scroll')).focus({preventScroll:true});}
 }
 function syncGlyphVisibility(){
@@ -326,6 +329,7 @@ function selectObject(key) {
   document.body.classList.remove('objects-open');
   if(state.query){state.query='';$('search').value='';renderSearchResults();}
   state.focus=key;state.event=null;state.selectedEvents=[];state.eventCategory=null;
+  hoverKey=null;renderHoverPreview();
   openDetails('选中对象信息');const token=++detailVersion;const badge=badgeFor(object);
   const events=(eventsByKey.get(key) || []).slice().sort((a,b)=>(a.year??Infinity)-(b.year??Infinity));
   const periods=(object.segments || []).map(s=>{
@@ -380,17 +384,64 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Escape'){hideTooltip();document.body.classList.remove('objects-open');clearSelection();return;}
   if(event.key==='Enter'||event.key===' '){const target=event.target.closest('g[role=button],rect[role=button]');if(target){event.preventDefault();activate(target);}}
 });
+// 悬停：参照 TimeScape，把悬停对象临时当作选中——主图中它和相关对象保持，其余变淡，
+// 右栏临时显示它的信息与上下文；不重新布局，移开即恢复。事件图标上方只显示事件名。
+let hoverKey=null,hoverFromList=false;
+function relatedKeysOf(key){
+  const keys=new Set([key]),object=objectMap.get(key);if(!object)return keys;
+  if(object.type==='institution')for(const o of model.objects)if(o.orgId===object.entityId)keys.add(o.key);
+  if(object.orgId!=null)keys.add(`i:${object.orgId}`);
+  for(const relation of model.relations || []){
+    const ends=[...(relation.sourceKeys || []),...(relation.targetKeys || [])];
+    if(ends.includes(key))ends.forEach(k=>keys.add(k));
+  }
+  return keys;
+}
+function applyHoverStyles(){
+  const nodes=$('plot').querySelectorAll('.ov-object[data-object]');
+  if(!hoverKey){nodes.forEach(n=>n.classList.remove('pv-focus','pv-related','pv-dim'));$('plot').classList.remove('is-previewing');return;}
+  const related=relatedKeysOf(hoverKey);
+  $('plot').classList.add('is-previewing');
+  nodes.forEach(n=>{
+    const key=n.dataset.object;
+    n.classList.toggle('pv-focus',key===hoverKey);
+    n.classList.toggle('pv-related',key!==hoverKey && related.has(key));
+    n.classList.toggle('pv-dim',!related.has(key));
+  });
+}
+function renderHoverPreview(){
+  const preview=$('detail-preview'),real=$('detail-content');
+  const object=hoverKey && hoverKey!==state.focus ? objectMap.get(hoverKey) : null;
+  if(!object){preview.hidden=true;real.hidden=false;return;}
+  const badge=badgeFor(object),events=(eventsByKey.get(object.key) || []).slice().sort((a,b)=>(a.year??Infinity)-(b.year??Infinity));
+  const periods=(object.segments || []).map(s=>`${Math.floor(s.start)}—${Math.ceil(s.end)-1}年`).join('、');
+  preview.innerHTML=`<p class="ov-chip" style="background:${badge.fill}"><span>${badge.text}</span>${escape(rawTitle(object))}</p><p class="ov-muted">${escape(object.orgId?`${objectMap.get(`i:${object.orgId}`)?.title || '机构'}的编制`:object.group || object.category || '机构')}</p><p>${periods?`存续区间：${escape(periods)}`:'暂无可定位到年份的存续区间。'}</p><h3>变化记载 · ${events.length}</h3>${events.length?eventList(events.slice(0,12)):'<p class="ov-muted">未记录可分类的独立变化。</p>'}${events.length>12?`<p class="ov-muted">另有 ${events.length-12} 项，点击对象查看全部与原文。</p>`:'<p class="ov-muted">点击对象查看原文。</p>'}`;
+  preview.hidden=false;real.hidden=true;
+}
+function setHover(key,{fromList=false}={}){
+  if(key===hoverKey)return;
+  hoverKey=key && objectMap.has(key)?key:null;hoverFromList=Boolean(hoverKey&&fromList);
+  applyHoverStyles();renderHoverPreview();
+  if(!hoverFromList)renderContext();
+}
+function showEventLabel(marker,events){
+  const t=$('tooltip'),box=marker.getBoundingClientRect();
+  t.innerHTML=events.map(e=>escape(e.title || e.text)).join('<br/>')+(events.length>1?`<small>${events.length} 项变化</small>`:'');
+  t.classList.add('is-label');t.hidden=false;
+  t.style.left=`${Math.max(8,Math.min(box.left+box.width/2-t.offsetWidth/2,innerWidth-t.offsetWidth-8))}px`;
+  t.style.top=`${Math.max(8,box.top-t.offsetHeight-6)}px`;
+}
 $('plot').addEventListener('pointermove',event=>{
   const marker=event.target.closest('[data-events]'),row=event.target.closest('[data-object]');
-  if(marker){const es=marker.dataset.events.split('|').map(id=>eventMap.get(id)).filter(Boolean);showTooltip(event,es.map(e=>`<strong>${escape(labelForTime(e))}</strong> ${escape(e.title || e.text)}`).join('<br/>'));}
-  else {
-    const o=objectMap.get(row?.dataset.object);
-    if(o){
-      showTooltip(event,`<strong>${escape(displayTitle(o))}</strong><br/>${escape(o.group || o.category || '分类未定')} · 点击查看存续、关系与原文`);
-    }else hideTooltip();
-  }
+  if(marker){showEventLabel(marker,marker.dataset.events.split('|').map(id=>eventMap.get(id)).filter(Boolean));}
+  else{hideTooltip();}
+  setHover(marker?null:row?.dataset.object || null);
 });
-$('plot').addEventListener('pointerleave',hideTooltip);
+$('plot').addEventListener('pointerleave',()=>{hideTooltip();setHover(null);});
+for(const id of ['context-list','search-results']){
+  $(id).addEventListener('pointerover',event=>{const row=event.target.closest('[data-object]');if(row)setHover(row.dataset.object,{fromList:true});});
+  $(id).addEventListener('pointerleave',()=>setHover(null));
+}
 $('plot-scroll').addEventListener('wheel',event=>{
   if(event.ctrlKey||event.metaKey){event.preventDefault();const box=$('plot-scroll').getBoundingClientRect();zoom(Math.exp(event.deltaY*.002),(event.clientX-box.left-pad+$('plot-scroll').scrollLeft)/width,(event.clientY-box.top)/box.height);}
   else if(Math.abs(event.deltaX)>Math.abs(event.deltaY)){event.preventDefault();const d=event.deltaX/width*(state.range[1]-state.range[0]);setRange(state.range.map(y=>y+d));}
