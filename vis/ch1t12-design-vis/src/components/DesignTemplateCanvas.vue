@@ -108,6 +108,8 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
+import { summarizeLeftPanel } from "../utils/left_panel_summary.js";
+import { staffPairTypes } from "../utils/staff_role.js";
 import {
   fitCompositionBlock,
   layoutComposition,
@@ -1686,6 +1688,87 @@ function alignCompositionCategoryNavigation(svg) {
   }
   parent.insertBefore(navigation, insertionPoint);
   targetGroups.forEach((group) => group.remove());
+}
+
+// 左栏：去掉原稿简介文字，机构分类上移到简介位置，下方画当前截面的类型与制度领域统计。
+// 计数口径与总览一致（见 left_panel_summary.js）；未选年份时统计全时段。
+const LEFT_PANEL_SHIFT = -133;
+const LEFT_PANEL_FONT = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
+let staffPairTypeCache = { identity: null, types: new Map() };
+
+function leftPanelPairTypes() {
+  const data = toRaw(props.data);
+  const identity = navigationDataIdentity(data);
+  if (staffPairTypeCache.identity !== identity) staffPairTypeCache = { identity, types: staffPairTypes(data) };
+  return staffPairTypeCache.types;
+}
+
+function arrangeLeftPanel(svg) {
+  if (svg.dataset.leftPanelArranged) return;
+  svg.dataset.leftPanelArranged = "1";
+  for (const element of svg.querySelectorAll("text")) {
+    const text = normalizeText(element);
+    if (text.startsWith("宋朝的职官体系是自秦朝以来")) element.style.display = "none";
+    const point = position(element);
+    if (text === "机构分类" && point && point.x < 120 && point.y > 280 && point.y < 330) {
+      element.setAttribute("transform", `translate(${point.x} ${point.y + LEFT_PANEL_SHIFT})`);
+    }
+  }
+  for (const line of svg.querySelectorAll("line")) {
+    if (Math.abs(Number(line.getAttribute("y1")) - 319.8) < 0.5 && Number(line.getAttribute("x1")) < 100) {
+      line.setAttribute("y1", 319.8 + LEFT_PANEL_SHIFT);
+      line.setAttribute("y2", 319.8 + LEFT_PANEL_SHIFT);
+    }
+  }
+  for (const { group } of templateCategoryItems(svg)) {
+    group.setAttribute("transform", `translate(0 ${LEFT_PANEL_SHIFT})`);
+  }
+}
+
+function renderLeftPanelSummary(svg) {
+  if (!["hierarchy", "composition"].includes(viewMode.value)) return;
+  arrangeLeftPanel(svg);
+  svg.querySelector(".left-panel-summary")?.remove();
+  const data = toRaw(props.data);
+  const snapshot = currentSnapshot.value;
+  const summary = summarizeLeftPanel({
+    entities: data.entities || [],
+    entityIds: snapshot ? new Set(snapshot.entityIds) : null,
+    staffEdges: snapshot ? snapshot.staffEdges : data.staffEdges || [],
+    pairTypes: leftPanelPairTypes(),
+    collectiveIds: collectiveEntityIds,
+  });
+  const layer = svgElement("g", { class: "left-panel-summary", "font-family": LEFT_PANEL_FONT, "pointer-events": "none" });
+  const text = (x, y, value, attrs = {}) => {
+    const element = svgElement("text", { x, y, fill: "#563905", "font-size": 13, ...attrs });
+    element.textContent = value;
+    layer.appendChild(element);
+    return element;
+  };
+  const column = ({ x, width, title, rows, scope }) => {
+    text(x, 350, title, { "font-size": 14 });
+    if (scope) text(x + width, 350, scope, { "font-size": 11, fill: "#756156", "text-anchor": "end" });
+    layer.appendChild(svgElement("line", { x1: x, x2: x + width, y1: 357, y2: 357, stroke: "#91806966", "stroke-width": 0.8 }));
+    const max = Math.max(1, ...rows.map((row) => row.count));
+    const labelWidth = 74, countWidth = 34, barWidth = width - labelWidth - countWidth - 8;
+    rows.forEach((row, index) => {
+      const y = 373 + index * 21;
+      let labelX = x;
+      if (row.badge) {
+        layer.appendChild(svgElement("rect", { x, y: y - 7, width: 14, height: 14, rx: 2.2, fill: row.fill }));
+        text(x + 7, y, row.badge, { fill: "#fff", "font-size": 10, "text-anchor": "middle", "dominant-baseline": "central" });
+        labelX += 18;
+      }
+      text(labelX, y, row.label, { "font-size": 12, "dominant-baseline": "central" });
+      const barX = x + labelWidth + 4;
+      layer.appendChild(svgElement("rect", { x: barX, y: y - 5, width: barWidth, height: 10, fill: "#9180691a" }));
+      layer.appendChild(svgElement("rect", { x: barX, y: y - 5, width: (barWidth * row.count / max).toFixed(1), height: 10, fill: row.fill }));
+      text(x + width, y, String(row.count), { "font-size": 11, fill: "#756156", "text-anchor": "end", "dominant-baseline": "central" });
+    });
+  };
+  column({ x: 88, width: 180, title: "类型", rows: summary.kinds.map((kind) => ({ badge: kind.text, label: kind.label, fill: kind.fill, count: kind.count })) });
+  column({ x: 290, width: 178, title: "制度领域", scope: snapshot ? `${snapshot.year}年` : "全时段", rows: summary.domains.map((domain) => ({ label: domain.name, fill: domain.fill, count: domain.count })) });
+  svg.appendChild(layer);
 }
 
 function entityCategory(entity) {
@@ -10021,6 +10104,7 @@ async function renderTemplate() {
     populateCenter(svg);
     bindEntityTexts(svg);
     bindTemplateControls(svg);
+    renderLeftPanelSummary(svg);
     ensureHierarchyStepControls(svg);
     bindTimelineRange(svg);
     setupDetailPanel(svg);
@@ -10066,6 +10150,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
     bindEntityTexts(svg);
   }
   if (rebindControls) bindTemplateControls(svg);
+  renderLeftPanelSummary(svg);
   updateDetails(svg);
   svg.__syncTimelineSelectionStyle?.();
   svg.__moveTimelineSelection?.();

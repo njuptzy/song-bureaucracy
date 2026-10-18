@@ -1,5 +1,6 @@
 import { buildMomentSnapshot, timepointMoment } from "../utils/snapshot.js";
 import { calibrateTimescapePriorities } from "./timescape_priority.js";
+import { evidenceRole } from "../utils/staff_role.js";
 
 const CHANGE_KINDS = new Set(["establish", "restore", "abolish", "rename", "reorganize", "merge", "split", "incorporate", "duty_transfer", "affiliation_change", "staffing_change"]);
 const LABELS = { establish: "设置", restore: "复设", abolish: "撤销", rename: "改名", reorganize: "改置", merge: "合并", split: "分拆", incorporate: "并入", duty_transfer: "职责移交", affiliation_change: "改隶", staffing_change: "编制变化" };
@@ -19,29 +20,6 @@ function categoryFor(kind, entity) {
 function normalizedMoment(point) {
   const moment = timepointMoment(point);
   return Number.isFinite(moment) ? moment : null;
-}
-
-function evidenceRole(texts, institutional = false) {
-  // These are evidence phrases, never a list of favoured entity names. Keep the
-  // matching quotation so the UI can explain an approximate display priority.
-  const rules = institutional ? [
-    ["head", 0.95, /(?:^|[。；])(?:本[司省寺监局院]?[，。]?|其)?(?:总领|总掌|统管|总辖|统领)(?:天下|全国|诸|各)/],
-    ["specialist", 0.65, /(?:^|[。；])(?:本[司省寺监局院]?[，。]?|其)?(?:专掌|专管|专司)/],
-  ] : [
-    ["chief_clerk", 0.85, /吏人中地位最高|吏(?:员|人)之首|吏首|吏长/],
-    ["deputy", 0.8, /副长官|副贰|佐贰|贰官/],
-    ["head", 0.95, /^(?:最高|正)?长官$|(?:为|任|系|是)[^，。；]{0,12}(?:最高|正)?长官|(?:^|[，。；])(?:总领|总掌|统领|总辖)/],
-    ["specialist", 0.65, /技术官|专掌|专管|专司/],
-  ];
-  for (const [role, score, pattern] of rules) {
-    const evidence = texts.find(text => pattern.test(text));
-    if (evidence) return { role, score, roleEvidence: evidence };
-  }
-  const clerk = texts.find(text => /(?:吏员|公吏|胥吏|人吏|书吏|吏额|^吏$)/.test(text));
-  if (!institutional && clerk) return { role: "clerk", score: 0.5, roleEvidence: clerk };
-  const officer = texts.find(text => /(?:职事官|差遣官|^官$)/.test(text));
-  if (!institutional && officer) return { role: "officer", score: 0.5, roleEvidence: officer };
-  return { role: "unknown", score: 0.5, roleEvidence: "" };
 }
 
 // Unknown is neutral, alongside an ordinary officer/clerk; no evidence of a
