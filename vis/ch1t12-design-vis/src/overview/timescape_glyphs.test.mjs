@@ -95,7 +95,7 @@ test('legacy label fields and intervals without a label index use primary label 
 
 test('selection raises line emphasis without adding ordinary endpoint dots', () => {
   const normal = renderTimescapeGlyphs([object()]);
-  assert.match(normal.lines, /stroke-width:1;stroke-opacity:0.3/);
+  assert.match(normal.lines, /stroke-width:1.2;stroke-opacity:0.6/);
   const selected = renderTimescapeGlyphs([object()], { selectedKeys: new Set(['i:1']), hasSelection: true });
   assert.match(selected.lines, /is-selected/);
   assert.match(selected.lines, /stroke-width:2.1;stroke-opacity:0.9/);

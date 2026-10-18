@@ -41,7 +41,7 @@ export function renderTimescapeGlyphs(items, {
     const className = `ov-object${selected ? ' is-selected' : hasSelection ? ' is-dimmed' : ''}`;
     const key = escapeSvg(item.key), title = escapeSvg(item.accessibleTitle || item.title);
     const stroke = escapeSvg(selected ? '#a05343' : colorFor(item));
-    const strokeWidth = selected ? 2.1 : 1, strokeOpacity = selected ? .9 : .3;
+    const strokeWidth = selected ? 2.1 : 1.2, strokeOpacity = selected ? .9 : .6;
     const y = coordinate(item.y);
     const renderPiece = (a, b, uncertain = false) => `<path class="life${uncertain ? ' uncertain' : ''}" d="M${a},${y}H${b}" fill="none" stroke="${stroke}" style="stroke-width:${strokeWidth};stroke-opacity:${strokeOpacity};opacity:1${uncertain ? ';stroke-dasharray:3 4' : ''}"/>`;
     for (const interval of item.intervals || []) {
