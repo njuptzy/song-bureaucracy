@@ -632,7 +632,8 @@ const TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 // 细长标题栏下详情框整组上移 contentShift（transform），框内坐标不变，只把框内底边相应放低，
 // 使画面上的底边仍落在 1024。
 const DETAIL_PANEL_DESIGN_BOTTOM = 877.67;
-const detailPanelBottom = () => 1024 - leftColumnShift();
+const detailPanelShift = () => leftColumnShift() + leftCompact("detail");
+const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
 const DETAIL_PANEL_BOUNDS = {
@@ -1717,6 +1718,10 @@ const CATEGORY_BUTTON_SCALE = 0.75;
 const CATEGORY_HEADING_SCALE = 0.82;
 const CATEGORY_COLLAPSE = 128 * (1 - CATEGORY_BUTTON_SCALE);
 const leftColumnShift = () => (headerLayout().compact ? contentShift() - CATEGORY_COLLAPSE : 0);
+// 细长标题栏下左栏再压紧各块间距：标题距栏底线 16、按钮距下划线 10、统计距按钮 14、详情距统计 16；
+// 五个分类按钮在左栏全宽（88–468）内等距排开。数值为相对上面整体上移后的额外位移。
+const LEFT_COMPACT = { heading: -15, buttons: -16, stats: -13, detail: -34, rowStep: 18, columnLeft: 88, columnRight: 468 };
+const leftCompact = (key) => (headerLayout().compact ? LEFT_COMPACT[key] : 0);
 const LEFT_PANEL_FONT = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
 let staffPairTypeCache = { identity: null, types: new Map() };
 
@@ -1737,20 +1742,23 @@ function arrangeLeftPanel(svg) {
     if (text.startsWith("宋朝的职官体系是自秦朝以来")) element.style.display = "none";
     const point = position(element);
     if (text === "机构分类" && point && point.x < 120 && point.y > 280 && point.y < 330) {
-      element.setAttribute("transform", `translate(${point.x} ${point.y + shift})${compact ? ` scale(${CATEGORY_HEADING_SCALE})` : ""}`);
+      element.setAttribute("transform", `translate(${point.x} ${point.y + shift + leftCompact("heading")})${compact ? ` scale(${CATEGORY_HEADING_SCALE})` : ""}`);
     }
   }
   for (const line of svg.querySelectorAll("line")) {
     if (Math.abs(Number(line.getAttribute("y1")) - 319.8) < 0.5 && Number(line.getAttribute("x1")) < 100) {
-      line.setAttribute("y1", 319.8 + shift);
-      line.setAttribute("y2", 319.8 + shift);
+      line.setAttribute("y1", 319.8 + shift + leftCompact("heading"));
+      line.setAttribute("y2", 319.8 + shift + leftCompact("heading"));
     }
   }
-  for (const { group } of templateCategoryItems(svg)) {
+  const pitch = (LEFT_COMPACT.columnRight - LEFT_COMPACT.columnLeft) / CATEGORY_NAMES.length;
+  for (const { group, category } of templateCategoryItems(svg)) {
     const outline = [...group.children].find((child) => child.tagName.toLowerCase() === "polygon");
     const box = compact ? (outline || group).getBBox() : null;
+    const center = box ? box.x + box.width / 2 : 0;
+    const dx = box ? LEFT_COMPACT.columnLeft + pitch * (CATEGORY_NAMES.indexOf(category) + 0.5) - center : 0;
     group.setAttribute("transform", box
-      ? `translate(0 ${shift}) translate(${box.x + box.width / 2} ${box.y}) scale(${CATEGORY_BUTTON_SCALE}) translate(${-(box.x + box.width / 2)} ${-box.y})`
+      ? `translate(${dx} ${shift + LEFT_COMPACT.buttons}) translate(${center} ${box.y}) scale(${CATEGORY_BUTTON_SCALE}) translate(${-center} ${-box.y})`
       : `translate(0 ${shift})`);
   }
 }
@@ -1775,15 +1783,16 @@ function renderLeftPanelSummary(svg) {
     layer.appendChild(element);
     return element;
   };
-  const top = leftColumnShift() || contentShift();
+  const top = (leftColumnShift() || contentShift()) + leftCompact("stats");
+  const rowStep = headerLayout().compact ? LEFT_COMPACT.rowStep : 21;
   const column = ({ x, width, title, rows, scope }) => {
     text(x, 350 + top, title, { "font-size": 14 });
     if (scope) text(x + width, 350 + top, scope, { "font-size": 11, fill: "#756156", "text-anchor": "end" });
     layer.appendChild(svgElement("line", { x1: x, x2: x + width, y1: 357 + top, y2: 357 + top, stroke: "#91806966", "stroke-width": 0.8 }));
     const max = Math.max(1, ...rows.map((row) => row.count));
-    const labelWidth = 74, countWidth = 34, barWidth = width - labelWidth - countWidth - 8;
+    const labelWidth = 56, countWidth = 30, barWidth = width - labelWidth - countWidth - 8;
     rows.forEach((row, index) => {
-      const y = 373 + top + index * 21;
+      const y = 371 + top + index * rowStep;
       text(x, y, row.label, { "font-size": 12, "dominant-baseline": "central" });
       const barX = x + labelWidth + 4;
       layer.appendChild(svgElement("rect", { x: barX, y: y - 5, width: barWidth, height: 10, fill: "#9180691a" }));
@@ -5467,7 +5476,7 @@ function setupDetailPanel(svg) {
 
   const panelGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
   panelGroup.classList.add("detail-panel-group");
-  if (leftColumnShift()) panelGroup.setAttribute("transform", `translate(0 ${leftColumnShift()})`);
+  if (detailPanelShift()) panelGroup.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
   svg.insertBefore(panelGroup, panelNodes[0]);
   panelNodes.forEach((node) => panelGroup.appendChild(node));
   // 标题与年份文字的位置写在自身 transform 上，上面的 getBBox 判定取不到它们；
