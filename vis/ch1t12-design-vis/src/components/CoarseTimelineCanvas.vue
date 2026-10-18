@@ -3,7 +3,7 @@
     <div class="timeline-stage" :class="{'is-resizing':resizing}" :style="stageStyle">
       <header class="timeline-header">
         <div class="project-title"><span class="project-logo"><img v-for="(name,i) in ['logo3','logo2','logo1','logo4']" :key="name" :src="asset(name)" :class="`part-${i}`" alt="" /></span><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span><svg class="dynasty-arrows" viewBox="659.5 74.4 22.4 9" aria-hidden="true"><path opacity=".3" d="M659.98,79.27l6.38,3.79c.3.18.68-.04.68-.38v-7.58c0-.35-.38-.56-.68-.38l-6.38,3.79c-.29.17-.29.6,0,.77Z"/><path d="M681.41,78.5l-6.38-3.79c-.3-.18-.68.04-.68.38v7.58c0,.35.38.56.68.38l6.38-3.79c.29-.17.29-.6,0-.77Z"/></svg></div>
-        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="879.15" y="30" text-anchor="middle" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
+        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="446" y="32" text-anchor="start" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
         <nav class="view-controls" aria-label="视图切换">
           <button class="active">演变视图</button><button :title="'在' + hierarchyJumpYear + '年层级图中定位「' + hierarchyJumpTarget.title + '」'" @click="navigate('hierarchy')">返回层级</button><button @click="navigate('composition')">编制视图</button>
           <button class="undo-control" :disabled="!globalUndoAvailable" aria-label="撤回" @click="$emit('global-undo')">↶</button><span class="control-divider"></span>
@@ -69,8 +69,8 @@
       <PaneResizeHandle v-if="!panes.sidebarCollapsed" :scale="scale" label="调整 AI 区域高度" :value="panes.ai" :min="170" :max="400" :style="{left:`${sidebarLeft}px`,top:`${1024-panes.ai-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('ai')" @resize="moveResize('ai',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('ai')" />
       <PaneResizeHandle v-if="correctionVisible && !panes.sidebarCollapsed" :scale="scale" label="调整校订区域高度" :value="panes.correction" :min="280" :max="450" :style="{left:`${sidebarLeft}px`,top:`${1024-panes.ai-panes.correction-7}px`,width:`${panes.sidebar}px`}" @begin="beginResize('correction')" @resize="moveResize('correction',$event)" @finish="savePanes" @cancel="cancelResize" @reset="resetPane('correction')" />
       </div></Teleport>
-      <svg v-if="selectionVisible && selectedTimeRange" class="year-link range-link" :style="{left:`${G.plotLeft+x(selectedTimeRange[0])}px`,width:`${x(selectedTimeRange[1])-x(selectedTimeRange[0])}px`}" :viewBox="`0 0 ${x(selectedTimeRange[1])-x(selectedTimeRange[0])} 753.73`" aria-label="选中时间范围"><rect width="100%" height="753.73" fill="#918069" fill-opacity=".07"/><line v-for="year in selectedTimeRange" :key="year" :x1="x(year)-x(selectedTimeRange[0])" :x2="x(year)-x(selectedTimeRange[0])" y1="0" y2="753.73" stroke="#351704" stroke-width=".81" stroke-dasharray="2.1 2.1"/></svg>
-      <svg v-else-if="selectionVisible" class="year-link" :style="{left:`${G.plotLeft+x(currentYear)}px`}" viewBox="0 0 1 753.73" aria-hidden="true"><line x1="0" x2="0" y1="0" y2="753.73" stroke="#351704" stroke-width=".81" stroke-dasharray="2.1 2.1" stroke-dashoffset="-753.73" /></svg>
+      <svg v-if="selectionVisible && selectedTimeRange" class="year-link range-link" :style="{left:`${G.plotLeft+x(selectedTimeRange[0])}px`,width:`${x(selectedTimeRange[1])-x(selectedTimeRange[0])}px`}" :viewBox="`0 0 ${x(selectedTimeRange[1])-x(selectedTimeRange[0])} 812.73`" aria-label="选中时间范围"><rect width="100%" height="812.73" fill="#918069" fill-opacity=".07"/><line v-for="year in selectedTimeRange" :key="year" :x1="x(year)-x(selectedTimeRange[0])" :x2="x(year)-x(selectedTimeRange[0])" y1="0" y2="812.73" stroke="#351704" stroke-width=".81" stroke-dasharray="2.1 2.1"/></svg>
+      <svg v-else-if="selectionVisible" class="year-link" :style="{left:`${G.plotLeft+x(currentYear)}px`}" viewBox="0 0 1 812.73" aria-hidden="true"><line x1="0" x2="0" y1="0" y2="812.73" stroke="#351704" stroke-width=".81" stroke-dasharray="2.1 2.1" stroke-dashoffset="-812.73" /></svg>
       <HistoryTimeline :geometry="G" :range="timelineWindow" :meta="data.meta" :year="currentYear" :selection-active="selectionActive" :selected-range="selectedTimeRange" @year="setYear" @clear="clearYear" />
       <button class="sidebar-toggle" :class="{collapsed:panes.sidebarCollapsed}" :style="{left:`${sidebarLeft+(panes.sidebarCollapsed?-26:panes.sidebar-26)}px`}" :aria-expanded="!panes.sidebarCollapsed" :aria-label="panes.sidebarCollapsed?'展开原文与 AI':'收起右栏'" :title="panes.sidebarCollapsed?'展开原文与 AI':'收起右栏'" aria-controls="timeline-evidence-sidebar" @click="toggleSidebar"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="1" stroke="currentColor"/><path d="M13 4v12" stroke="currentColor" opacity=".55"/><path :d="panes.sidebarCollapsed?'M9.5 7 6.5 10 9.5 13':'M6.5 7 9.5 10 6.5 13'" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <aside id="timeline-evidence-sidebar" v-show="!panes.sidebarCollapsed" class="evidence-sidebar" :class="{ 'correction-open': editMode || drawer }">
@@ -133,7 +133,10 @@ import { uniqueEvidenceCitations, requestEvidenceReview, evidenceReviewSections 
 const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
 const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
 const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStorage));
-const G=reactive({...BASE_GEOMETRY});
+// 与层级画板同步的细长标题栏：栏底线在 y=64，泳道上沿随之上移 59（168 → 109）；
+// 时间轴框上方留出 26px 放“取消选择”，因此泳道只加高 33。
+const EVOLUTION_GEOMETRY=Object.freeze({...BASE_GEOMETRY,laneTop:109,laneHeight:760.73});
+const G=reactive({...EVOLUTION_GEOMETRY});
 const resizing=ref('');let resizeSnapshot=null;
 const initialSelection=props.initialState?.selectedEvolutionItem;
 const host=ref(null),scale=ref(1),selectedKey=ref(initialSelection?.timeline_event_id?`V${initialSelection.timeline_event_id}`:initialSelection?`${initialSelection.kind==='timepoint'?'T':'R'}${initialSelection.id}`:''),search=ref(''),searchOpen=ref(false),pendingOpen=ref(props.initialState?.pendingOpen===true),filterMenu=ref(''),recordDetailsOpen=ref(props.initialState?.recordDetailsOpen===true),originalScroll=ref(null);
@@ -235,7 +238,7 @@ const stageStyle=computed(()=>({'--canvas-width':`${DESIGN_CANVAS.width}px`,'--c
  '--undated-width':`${panes.undated}px`,'--sidebar-left':`${sidebarLeft.value}px`,'--sidebar-width':`${panes.sidebar}px`,
  '--ai-height':`${panes.ai}px`,'--correction-height':`${panes.correction}px`}));
 watch(()=>[panes.sidebar,panes.undated,panes.ai,panes.correction,correctionVisible.value,panes.sidebarCollapsed],()=>{
- Object.assign(G,timelinePaneGeometry(panes,BASE_GEOMETRY));
+ Object.assign(G,timelinePaneGeometry(panes,EVOLUTION_GEOMETRY));
  emit('layout-change',{collapsed:panes.sidebarCollapsed,x:sidebarLeft.value,y:1024-panes.ai-panes.correction,width:panes.sidebar,height:panes.correction});
 },{immediate:true});
 const axisTicks=computed(()=>adaptiveHistoryTicks(timelineWindow.value,G.domainWidth));

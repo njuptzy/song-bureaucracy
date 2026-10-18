@@ -263,3 +263,25 @@
 .hierarchy-record-jump-btn .jump-icon{font-size:14px;line-height:1;}
 .evidence-tabs .hierarchy-tab-btn{border-color:#56390566;color:#563905;font-weight:bold;}
 .evidence-tabs .hierarchy-tab-btn:hover{background:#56390518;}
+
+/* 与层级/编制画板同步的细长标题栏（COMPACT_HEADER_LAYOUT）：栏底线 y=64，品牌标题 0.72 倍，
+   年份 24px 紧跟标题左对齐，视图标签为相接的分段标签；下方内容整体上移 59。 */
+.timeline-header{top:4px;height:64px;}
+.timeline-header::after{top:60px;}
+.project-title{transform:scale(.72);transform-origin:left center;}
+.header-year text{font-size:24px;}
+.timeline-header .view-controls{top:15px;gap:0;font-size:14px;}
+.timeline-header .view-controls>button{width:88px;height:22px;line-height:20px;background:none;border:.78px solid #5639056b;border-left-width:0;color:#563905;}
+.timeline-header .view-controls>button:first-child{border-left-width:.78px;}
+.timeline-header .view-controls>button.active{background:#563905db;color:#fbf8f1;}
+.timeline-header .view-controls>.undo-control{width:22px;margin-left:10px;border-left-width:.78px;font-size:14px;background:none;}
+.timeline-header .control-divider{margin:0 10px;}
+.timeline-header .revision-controls{width:224px;height:22px;grid-template-columns:84px 70px 70px;font-size:12px;}
+.timeline-header .revision-seal{font-size:9px;width:14px;height:14px;margin-right:3px;}
+.focus-control{top:71px;}
+.top-axis{top:75px;}
+.scope-heading{top:79px;}
+.lanes{top:109px;height:760.73px;}
+.evidence-sidebar{top:77px;height:947px;}
+.sidebar-toggle,.sidebar-toggle.collapsed{top:67px;}
+.year-link{top:97px;height:812.73px;}

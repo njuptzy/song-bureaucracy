@@ -10094,9 +10094,9 @@ function bindTimelineRange(svg) {
   cancelControl.setAttribute("aria-label", "取消当前时间选择，恢复显示全宋");
   cancelControl.setAttribute("tabindex", "0");
   const cancelHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  // 详情框已下延到 1024，取消按钮留在其下方，与底边留出间距。
-  cancelHitArea.setAttribute("x", "94");
-  cancelHitArea.setAttribute("y", "1032");
+  // 取消按钮属于时间轴：放在时间轴框左上方，与右上角 ◀ ▶ ＋ − 控件同一行。
+  cancelHitArea.setAttribute("x", String(TIMELINE_FRAME_LEFT));
+  cancelHitArea.setAttribute("y", "884");
   cancelHitArea.setAttribute("width", "82");
   cancelHitArea.setAttribute("height", "23");
   cancelHitArea.setAttribute("fill", "none");
@@ -10106,8 +10106,8 @@ function bindTimelineRange(svg) {
   cancelHitArea.setAttribute("stroke-opacity", "0.72");
   const cancelLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
   cancelLabel.setAttribute("class", "cls-39");
-  cancelLabel.setAttribute("x", "135");
-  cancelLabel.setAttribute("y", "1044");
+  cancelLabel.setAttribute("x", String(TIMELINE_FRAME_LEFT + 41));
+  cancelLabel.setAttribute("y", "896");
   cancelLabel.setAttribute("text-anchor", "middle");
   cancelLabel.setAttribute("dominant-baseline", "central");
   cancelLabel.textContent = "× 取消选择";

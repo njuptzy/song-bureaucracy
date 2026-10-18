@@ -3,11 +3,9 @@
     <div ref="mount" class="history-bands" @pointerdown="pickYear" @pointermove="dragYear" @pointerup="endDrag" @pointercancel="endDrag" />
     <button v-if="selectionVisible" class="cancel-year" @click="$emit('clear')">× 取消选择</button>
   </section>
-  <HistoryEncoding :width="G.laneWidth-G.labelWidth-G.plotWidth" class="history-encoding" :style="{left:`${G.dividerX}px`,width:`${G.laneWidth-G.labelWidth-G.plotWidth}px`}" />
 </template>
 <script setup>
 import {computed,ref,watch,onMounted} from 'vue';
-import HistoryEncoding from './HistoryEncoding.vue';
 import originalHistory from '../assets/latest-timeline/hierarchy-history.svg?raw';
 import {bindHierarchyHistory} from '../utils/hierarchy_history.js';
 import {HISTORY_GEOMETRY as H} from '../utils/history_geometry.js';
@@ -31,6 +29,12 @@ function adaptOriginal(svg){
  // The separator starts after the fixed 14.57px break following the title rule.
  // It belongs to the frame, not the rescaled date domain.
  const sx=x=>x<=191.96?x:x===1586.78?H.left+historyWidth.value:G.plotLeft+(x-H.startX)*ratio;
+ // 与层级画板同步：去掉左侧“重大事件 / 朝代 / 年份”行名（原稿 x<190 的标题栏块），框线从 191.96 起。
+ for(const e of svg.querySelectorAll('line,rect,text')){
+  const t=e.getAttribute('transform')?.match(/translate\(([-.\d]+)/);
+  const ox=e.tagName==='line'?Math.max(+e.getAttribute('x1'),+e.getAttribute('x2')):t?+t[1]:+(e.getAttribute('x')??999);
+  if(ox<190)e.style.display='none';
+ }
  for(const e of svg.querySelectorAll('line,rect,text')){
   for(const attr of ['x1','x2'])if(e.hasAttribute(attr))e.setAttribute(attr,sx(+e.getAttribute(attr)));
   if(e.tagName==='rect'&&e.hasAttribute('x')){const x=+e.getAttribute('x'),w=+e.getAttribute('width');e.setAttribute('x',sx(x));if(x>=191.96)e.setAttribute('width',sx(x+w)-sx(x));}
@@ -87,6 +91,6 @@ function endDrag(){dragging=false;}
 <style scoped>
 .historical-timeline{position:absolute;left:80.85px;top:909.73px;height:156px;color:#563905;}
 .history-bands{width:100%;height:156px;overflow:visible;touch-action:none;cursor:crosshair;}
-.cancel-year{position:absolute;top:117.27px;left:13.15px;width:82px;height:23px;border:.8px solid #563905b8!important;padding:0;font-size:10.03px!important;}
-.history-encoding{position:absolute;top:885px;height:139.33px;overflow:hidden;}
+/* 取消选择属于时间轴：放在时间轴框左上方（画布坐标 191.96, 884），与层级画板一致。 */
+.cancel-year{position:absolute;top:-25.73px;left:111.11px;width:82px;height:23px;border:.8px solid #563905b8!important;padding:0;font-size:10.03px!important;}
 </style>
