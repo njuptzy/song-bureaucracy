@@ -1,7 +1,7 @@
-import {PAGE_SIZE, scopes, statusLabels, timeLabels, prepare, filterRecords, inScope, countScopes, exportMarkdown} from '/model.mjs';
+import {PAGE_SIZE, scopes, statusLabels, timeLabels, prepare, filterRecords, inScope, countScopes, exportMarkdown, isChange} from '/model.mjs';
 
 const $ = id => document.getElementById(id);
-const state = {records:[],meta:{},scope:'960',page:0,query:'',entity:'all',status:'all',eventType:'all'};
+const state = {records:[],meta:{},scope:'960',page:0,query:'',entity:'all',status:'change',eventType:'all'};
 let visible = [], filtered = [], counts = new Map();
 const evidenceCache = new Map();
 const format = n => n.toLocaleString('zh-CN');
@@ -113,7 +113,6 @@ function card(r) {
   const badges = node('div','badges');
   badges.append(node('span',`badge ${r.status==='change'?'change':''}`,r.label),node('span','badge',r.entityType),node('span','badge',statusLabels[r.status]));
   if (state.scope==='all' || !/^\d+$/.test(state.scope)) badges.append(node('span','badge',r.timeKind==='exact'?`${r.year} 年`:timeLabels[r.timeKind]));
-  if (r.changeHint) badges.append(node('span','badge','文字含变化线索 · 待核'));
   if (Object.keys(r.manualOverrides||{}).length) badges.append(node('span','badge','有人工修订'));
   article.append(badges);
   article.append(node('p','original-time',`原始纪年：${r.rawTime||'未载'}`));
@@ -143,10 +142,10 @@ function render() {
   renderYears(); $('heading').textContent=scopeTitle();
   const tally={change:0,unclassified:0,relation:0,observed:0};
   visible.forEach(r=>tally[r.status]++);
-  $('summary').textContent=`${format(visible.length)} 条记录 · 已分类变化 ${format(tally.change)} · 待判断 ${format(tally.unclassified)} · 关系 ${format(tally.relation)} · 辅助 ${format(tally.observed)}`;
+  $('summary').textContent=`${format(tally.change)} 条变化记录${tally.unclassified ? ` · 另含 ${format(tally.unclassified)} 条变化线索（待核）` : ''}`;
   $('search-note').textContent=state.query?`“${state.query}”在全部时间中匹配 ${format(filtered.length)} 条；左侧数字随筛选更新。点击“所有年份”可查看全部匹配。`:'';
   const begin=state.page*PAGE_SIZE;
-  $('entries').replaceChildren(...(visible.length?visible.slice(begin,begin+PAGE_SIZE).map(card):[node('div','empty','当前条件下没有记录。可切换年份、查看待判断记载，或重置筛选。')]));
+  $('entries').replaceChildren(...(visible.length?visible.slice(begin,begin+PAGE_SIZE).map(card):[node('div','empty','当前条件下没有变化记录。可切换年份或重置筛选。')]));
   $('entries').setAttribute('aria-busy','false');
   $('page-info').textContent=visible.length?`${format(begin+1)}—${format(Math.min(begin+PAGE_SIZE,visible.length))} / ${format(visible.length)} 条 · 第 ${state.page+1} / ${totalPages} 页`:'0 条记录';
   $('page-prev').disabled=state.page===0; $('page-next').disabled=state.page+1>=totalPages;
@@ -160,7 +159,7 @@ function applyFilters() {
 for (const id of ['entity','status','event-type']) $(id).addEventListener('change',applyFilters);
 let searchTimer;
 $('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(applyFilters,180);});
-$('reset').addEventListener('click',()=>{clearTimeout(searchTimer);$('search').value='';for(const id of ['entity','status','event-type']) $(id).value='all';applyFilters();});
+$('reset').addEventListener('click',()=>{clearTimeout(searchTimer);$('search').value='';for(const id of ['entity','event-type']) $(id).value='all';$('status').value='change';applyFilters();});
 $('jump-form').addEventListener('submit',e=>{e.preventDefault();const year=Number($('jump-year').value);if(Number.isInteger(year)&&year>=960&&year<=1279){navigate(String(year));$('years').querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'});}});
 $('previous').addEventListener('click',()=>navigate(String(Number(state.scope)-1)));
 $('next').addEventListener('click',()=>navigate(String(Number(state.scope)+1)));
@@ -169,7 +168,7 @@ $('about').addEventListener('click',()=>$('about-dialog').showModal());
 $('close-about').addEventListener('click',()=>$('about-dialog').close());
 $('export').addEventListener('click',()=>{
   const blob=new Blob([exportMarkdown(visible,state.meta)],{type:'text/markdown;charset=utf-8'});
-  const url=URL.createObjectURL(blob),link=node('a');link.href=url;link.download=`宋代官制-${scopeTitle()}-文字记载.md`;link.click();
+  const url=URL.createObjectURL(blob),link=node('a');link.href=url;link.download=`宋代官制-${scopeTitle()}-变化记载.md`;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),3000);message(`已导出全部 ${format(visible.length)} 条当前结果，包含未翻到的页。`);
 });
 window.addEventListener('hashchange',()=>navigate(validScope(location.hash.slice(1)),false));
@@ -179,7 +178,7 @@ async function start() {
     const response=await fetch('/data.json');if(!response.ok)throw new Error(`HTTP ${response.status}`);
     const data=await response.json();state.records=prepare(data.records);state.meta=data.meta;
     $('snapshot-date').textContent=`数据快照 ${data.meta.generatedAt.slice(0,16).replace('T',' ')}`;
-    const types=new Map();for(const r of state.records)types.set(r.kind==='relation'?r.relationType:r.eventType,r.kind==='relation'?r.relationType:r.label);
+    const types=new Map();for(const r of state.records.filter(isChange))types.set(r.eventType,r.label);
     for(const [value,label] of [...types].filter(([v])=>v).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'))) {const option=node('option','',label);option.value=value;$('event-type').append(option);}
     $('provenance').textContent=`数据源：${data.meta.sourceDatabase}\n快照：${data.meta.generatedAt}\n时间点：${format(data.meta.counts.timepoints)}；关系：${format(data.meta.counts.relationships)}\n明确人工覆盖：${data.meta.counts.manualOverrideRecords} 条\n逻辑快照指纹：${data.meta.sourceFingerprint}\n重新启动此阅读服务可读取最新数据库。`;
     navigate(validScope(location.hash.slice(1)),false);

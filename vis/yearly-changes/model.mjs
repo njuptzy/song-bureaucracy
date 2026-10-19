@@ -3,7 +3,10 @@ export const scopes = [
   ['all', '所有年份'], ['range', '跨年范围'], ['uncertain', '模糊／待核纪年'],
   ['undated', '时间不明'], ['outside', '宋代以外'],
 ];
-export const statusLabels = {change:'已分类变化',unclassified:'待判断',observed:'见存／辅助',relation:'关系记载'};
+export const statusLabels = {change:'变化',unclassified:'变化线索 · 待核',observed:'见存／辅助',relation:'关系记载'};
+const changeTypes = new Set(['establish','restore','abolish','rename','reorganize','merge','split','incorporate','duty_transfer','duty_change','affiliation_change','staffing_change','affiliation_start','affiliation_end']);
+export const isChange = r => r.status === 'change' && changeTypes.has(r.eventType);
+export const isChangeHint = r => r.status === 'unclassified' && r.changeHint === true;
 export const timeLabels = {exact:'明确年份',range:'时间范围',uncertain:'纪年待核',undated:'时间不明',outside:'宋代以外'};
 
 export function prepare(records) {
@@ -13,8 +16,8 @@ export function filterRecords(records, filters) {
   const terms = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return records.filter(r =>
     (filters.entity === 'all' || r.entityType === filters.entity || r.entityType === '机构与官职') &&
-    (filters.status === 'all' || r.status === filters.status) &&
-    (filters.eventType === 'all' || (r.kind === 'relation' ? r.relationType : r.eventType) === filters.eventType) &&
+    (isChange(r) || (filters.status === 'with-hints' && isChangeHint(r))) &&
+    (filters.eventType === 'all' || r.eventType === filters.eventType) &&
     terms.every(t => r.searchText.includes(t))
   );
 }
@@ -38,8 +41,8 @@ export function exportMarkdown(records, meta) {
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(r);
   }
-  const lines = ['# 宋代官制逐年记载', '', `快照：${meta.generatedAt}`, '',
-    `数据源：${meta.sourceDatabase}`, '', '以下为数据库记录，不等于独立历史事件。模糊纪年未强行归年；关系按两端同年归档不代表始年。', ''];
+  const lines = ['# 宋代官制逐年变化', '', `快照：${meta.generatedAt}`, '',
+    `数据源：${meta.sourceDatabase}`, '', '以下为筛选后的变化记录，不等于去重后的历史事件数。变化线索若被纳入会明确标为待核；模糊纪年未强行归年。', ''];
   for (const [heading, items] of groups) {
     lines.push(`## ${heading}`, '');
     for (const r of items) {
