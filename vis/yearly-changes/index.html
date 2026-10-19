@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>宋代官制 · 逐年变化记载</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div><p class="eyebrow">宋代官制 · 史料阅读</p><h1>逐年变化记载</h1></div>
+    <div class="header-actions"><span id="snapshot-date">正在读取数据…</span><button id="export" disabled>导出当前结果</button><button id="about">阅读说明</button></div>
+  </header>
+  <section class="filters" aria-label="查找记载">
+    <label class="search-field"><span>查找</span><input id="search" type="search" placeholder="机构、官职、事件文字、原始纪年" autocomplete="off"></label>
+    <label>对象<select id="entity"><option value="all">全部对象</option><option value="机构">机构</option><option value="官职">官职</option></select></label>
+    <label>记录<select id="status"><option value="all">全部记载</option><option value="change">已分类的变化</option><option value="unclassified">待判断记载</option><option value="relation">关系记载</option><option value="observed">见存／辅助记载</option></select></label>
+    <label>类型<select id="event-type"><option value="all">全部类型</option></select></label>
+    <button id="reset">重置筛选</button>
+  </section>
+  <div class="workspace">
+    <aside class="year-panel" aria-label="年份导航">
+      <div class="year-top"><div class="year-panel-title">逐年阅读 <span>960—1279</span></div><form id="jump-form"><label class="sr-only" for="jump-year">跳转年份（960至1279）</label><input id="jump-year" type="number" min="960" max="1279" placeholder="输入年份" required><button>前往</button></form></div>
+      <div class="special-years" id="special-years"></div>
+      <div class="year-list" id="years"></div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <section class="reading-head"><div><p id="scope-caption" class="eyebrow">按数据库记载归档</p><h2 id="heading">正在读取…</h2><p id="summary" aria-live="polite"></p></div><div class="year-controls"><button id="previous" aria-label="上一年">← 上一年</button><button id="next" aria-label="下一年">下一年 →</button></div></section>
+      <p class="reading-note" id="reading-note">记录数不等于独立历史事件数；同年记录不自动归为同一次调整。没有记录，也不表示当年没有变化。</p>
+      <div id="search-note" role="status"></div>
+      <div id="entries" aria-busy="true"></div>
+      <nav class="pagination" aria-label="分页"><button id="page-prev">上一页</button><span id="page-info"></span><button id="page-next">下一页</button></nav>
+    </main>
+  </div>
+  <dialog id="about-dialog"><div class="dialog-heading"><h2>如何阅读这份年表</h2><button id="close-about" aria-label="关闭说明">关闭</button></div>
+    <p>这是一份当前数据库的文字快照。每张卡片对应一条现存时间点或关系记录，不把派生的起止标记重复计为新的历史变化。</p>
+    <p>“已分类的变化”沿用数据库类型；“待判断记载”可能仍含改名、撤置等变化，请一并核对。默认保留全部记载。</p>
+    <p>能明确归年的记录按年列出；跨年范围、模糊纪年、时间不明分别列出，不把“宋初”“元丰间”等强行放进某一年。</p>
+    <p>关系的两端同年时，可以按该年归档，但这不证明关系从该年开始。端点年代不一致时单列待核，不将两端跨度当作关系存续期。</p>
+    <p>点击“引文与出处”查看该记录自身的证据。人工覆盖值与主表字段均可追溯；页面不会改写数据库。书目引文沿用原数据库，未经此页面重新校勘。</p>
+    <pre id="provenance"></pre>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
