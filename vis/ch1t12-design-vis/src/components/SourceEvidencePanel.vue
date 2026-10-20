@@ -49,7 +49,7 @@
                 <p class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
               </details>
               <p v-else class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
-              <div class="source-provenance"><p>{{ candidate.edition || '版本未确认' }}<template v-if="candidate.source_revision"> · 修订号 {{ candidate.source_revision }}</template></p>
+              <div v-if="safeSourceUrl(candidate.source)" class="source-provenance">
                 <a v-if="safeSourceUrl(candidate.source)" :href="safeSourceUrl(candidate.source)" target="_blank" rel="noopener noreferrer">来源网页<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12M9 13H3V7" /></svg></a>
               </div>
             </div>
@@ -168,7 +168,6 @@ details[open] .candidate-chevron { transform: rotate(90deg); }
 .source-original { white-space: pre-wrap; overflow-wrap: anywhere; font-family: "AdobeSongStd-Light", "Songti SC", "STSong", serif; font-size: 19px; line-height: 2.05; padding: 8px 0 24px; }
 mark { color: inherit; background: #efdcaa; padding: 2px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .source-provenance { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0 20px; font-size: 12px; color: var(--reader-muted); line-height: 1.7; }
-.source-provenance p { overflow-wrap: anywhere; }
 a { display: inline-flex; align-items: center; gap: 5px; color: #80562d; text-underline-offset: 4px; }
 a:hover { color: #4e2d10; }
 .source-note, .missing-source { font-size: 14px; color: var(--reader-muted); line-height: 1.9; }
