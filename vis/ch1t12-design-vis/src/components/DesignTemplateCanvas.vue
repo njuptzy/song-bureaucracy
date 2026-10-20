@@ -10155,13 +10155,16 @@ function compactHeaderChrome(svg) {
   if (!toDesign) return;
   // 0.72：标题字约 31px，仍是全页最大的文字，高约 39px 落在栏内。
   const brandTransform = `translate(80 ${layout.centerY}) scale(0.72) translate(-78 -78)`;
+  const updates = [];
   for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle, image")) {
     if (element.closest("defs")) continue;
     if (element.tagName.toLowerCase() === "line"
       && Math.abs(Number(element.getAttribute("y1")) - 122.52) < 0.1
       && Math.abs(Number(element.getAttribute("y2")) - 122.52) < 0.1) {
-      element.setAttribute("y1", layout.ruleY);
-      element.setAttribute("y2", layout.ruleY);
+      updates.push(() => {
+        element.setAttribute("y1", layout.ruleY);
+        element.setAttribute("y2", layout.ruleY);
+      });
       continue;
     }
     const rect = element.getBoundingClientRect();
@@ -10169,8 +10172,11 @@ function compactHeaderChrome(svg) {
     const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
     const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
     if (a.x < 70 || b.x > 700 || a.y < 40 || b.y > 112) continue;
-    element.setAttribute("transform", `${brandTransform} ${element.getAttribute("transform") || ""}`.trim());
+    const transform = `${brandTransform} ${element.getAttribute("transform") || ""}`.trim();
+    updates.push(() => element.setAttribute("transform", transform));
   }
+  // 完成整图测量后再写入，避免每改一个图元就强制重新布局。
+  updates.forEach((update) => update());
 }
 
 // 细长标题栏的视图标签：三个等宽相接的分段标签，当前视图深底浅字（参照 Calli-VA）。
@@ -10840,6 +10846,7 @@ function arrangeTimelineFrame(svg) {
     const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
     return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
   };
+  const updates = [];
   for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle")) {
     if (element.closest(runtimeLayers)) continue;
     if (getComputedStyle(element).display === "none") continue;
@@ -10848,19 +10855,24 @@ function arrangeTimelineFrame(svg) {
     // 上沿 896：右上角 ◀ ▶ 控件（y≈889–903）不属于编码信息框，须保留。
     if (bounds.y < 896 || bounds.y + bounds.height > 1032) continue;
     if (bounds.x + bounds.width <= 190 || bounds.x >= 1590) {
-      element.style.display = "none";
+      updates.push(() => { element.style.display = "none"; });
       continue;
     }
     if (element.tagName.toLowerCase() !== "line") continue;
     const x1 = Number(element.getAttribute("x1")), x2 = Number(element.getAttribute("x2"));
     if (Math.abs(x1 - x2) < 0.01) {
-      element.setAttribute("x1", designTimelineX(x1));
-      element.setAttribute("x2", designTimelineX(x2));
+      updates.push(() => {
+        element.setAttribute("x1", designTimelineX(x1));
+        element.setAttribute("x2", designTimelineX(x2));
+      });
     } else if (Math.abs(x1 - 191.96) < 0.5) {
-      element.setAttribute("x1", TIMELINE_FRAME_LEFT);
-      element.setAttribute("x2", TIMELINE_FRAME_RIGHT);
+      updates.push(() => {
+        element.setAttribute("x1", TIMELINE_FRAME_LEFT);
+        element.setAttribute("x2", TIMELINE_FRAME_RIGHT);
+      });
     }
   }
+  updates.forEach((update) => update());
 }
 
 function bindTimelineRange(svg) {
@@ -11247,11 +11259,11 @@ watch(() => props.globalUndoAvailable, () => {
 onMounted(async () => {
   reduceMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") || null;
   installDesignFonts();
-  try {
-    await document.fonts?.load('17.14px "FZQINGKBYSS-M--GB1-0"');
-  } catch {
-    // 字体加载失败时仍保留 SVG 自带的回退字体。
-  }
+  // font-display: swap：先用回退字体呈现画板，字体下载/解析不阻塞首屏。
+  // 字体晚到时重算文字布局，沿用当前选择与展开状态，不替换整张 SVG。
+  void document.fonts?.load('17.14px "FZQINGKBYSS-M--GB1-0"').then(() => {
+    if (svgMountRef.value?.querySelector("svg.live-design-svg")) scheduleTimelineRefresh();
+  }).catch(() => { /* 字体加载失败时继续使用回退字体。 */ });
   window.addEventListener("keydown", onHierarchyKeydown);
   applyHierarchyJump(initialState.hierarchyJump);
   await renderTemplate();
