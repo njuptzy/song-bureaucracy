@@ -31,7 +31,7 @@
       <p v-else class="compare-hint">{{ YEAR_MIN }}–{{ YEAR_MAX }}</p>
     </div>
     <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
-    <span v-if="focusNavigationStatus.startsWith('正在') || focusNavigationStatus.includes('失败')"
+    <span v-if="focusNavigationStatus.includes('失败')"
       class="focus-navigation-status" role="status">{{ focusNavigationStatus }}</span>
   </div>
 </template>
