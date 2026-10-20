@@ -7440,7 +7440,7 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     setText(label, field.label);
     if (field.key === "source") appendDictionaryScanAction(label.parentNode, cursorY, scanEntry);
     label.style.cursor = "default";
-    label.style.fill = inlineDetailField.value === field.key ? "#866d6d" : "#351704";
+    label.style.fill = "#351704";
     d3.select(label).on("click.detail-field-link", null);
     cursorY += 25;
     content.setAttribute("transform", `translate(101.29 ${cursorY})`);
