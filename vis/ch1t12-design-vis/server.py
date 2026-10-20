@@ -25,6 +25,10 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+from source_linking.service import lookup as lookup_source_links
+SOURCE_LINKS_DB = None
+
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "vis/backend"))
 
@@ -1776,6 +1780,16 @@ class Handler(BaseHTTPRequestHandler):
         request_url = urlparse(self.path)
         path = request_url.path
         query = parse_qs(request_url.query)
+        if path == "/api/source-links":
+            try:
+                payload = lookup_source_links(SOURCE_LINKS_DB, query.get("text", [""])[0],
+                                              query.get("book", [""])[0], query.get("locator", [""])[0])
+                self._send_json(200, payload)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+            except Exception:
+                self._send_json(503, {"error": "古籍关联库暂时不可用"})
+            return
         scan_match = re.fullmatch(r"/api/dictionary-page/(\d+)\.png", path)
         if scan_match:
             try:
@@ -2179,7 +2193,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global ENTRIES_DB, DICT_DB, DICT_TABLE, EVIDENCE_REVIEWS_DB
+    global ENTRIES_DB, DICT_DB, DICT_TABLE, EVIDENCE_REVIEWS_DB, SOURCE_LINKS_DB
     global _revision_store, _evidence_review_service
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -2198,7 +2212,9 @@ def main():
         type=Path,
         help="引文核验旁路缓存库；默认由 --entries-db 推导为 *.evidence-reviews.db",
     )
+    parser.add_argument("--source-links-db", type=Path, help="预计算古籍关联库（只读）")
     args = parser.parse_args()
+    SOURCE_LINKS_DB = args.source_links_db.expanduser().resolve() if args.source_links_db else None
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.dict_table):
         parser.error("--dict-table 必须是合法的 SQLite 表名")
     ENTRIES_DB = args.entries_db.expanduser().resolve()
@@ -2222,6 +2238,7 @@ def main():
     print(f"[server] 辞典数据源: {DICT_DB}（表 {DICT_TABLE}）")
     print(f"[server] 版本工作区: {_revision_store.revisions_db}")
     print(f"[server] 引文核验缓存: {EVIDENCE_REVIEWS_DB}")
+    print(f"[server] 古籍关联库（只读）: {SOURCE_LINKS_DB or '未启用'}")
     print(f"[server] 服务地址: http://{args.host}:{args.port}/", flush=True)
     try:
         server.serve_forever()

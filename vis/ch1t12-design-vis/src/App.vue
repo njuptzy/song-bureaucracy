@@ -24,12 +24,14 @@
       :initial-state="canvasState"
       :revision-panel-active="revisionPanelVisible || editMode"
       :edit-mode="editMode"
+      :source-panel-open="!sourceSidebarCollapsed"
       :hierarchy-reparent-enabled="hierarchyReparentEnabled && !revisionBusy"
       :hierarchy-reparent-proposal="hierarchyProposal"
       @hierarchy-reparent="handleHierarchyReparent"
       @hierarchy-drag-state="hierarchyDragging = $event"
       @left-settings-layout="leftSettings = $event"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
+      @source-reference="openSourceReference"
       @state-change="handleCanvasStateChange"
       @selection-change="handleSelectionChange"
       @detail-entity-change="handleDetailEntityChange"
@@ -77,14 +79,22 @@
       @cancel-connect="cancelConnection"
       @add-connection="addConnection"
     />
+  <SourceEvidenceSidebar :request="sourceRequest" :style="sourceSidebarPosition" @collapse-change="sourceSidebarCollapsed = $event" />
   </main>
 </template>
 
 <script setup>
 import {fitDesignCanvas} from './utils/design_canvas.js';
 import { COMPACT_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
-import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
+import { sourceSidebarStyle } from './utils/source_sidebar_layout.js';
+import SourceEvidenceSidebar from './components/SourceEvidenceSidebar.vue';
+const sourceRequest = shallowRef(null);
+const sourceSidebarCollapsed = ref(true);
+const sourceSidebarPosition = ref({});
+function openSourceReference(request) { sourceRequest.value = request; }
+provide('open-source-reference', openSourceReference);
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
 import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
 import RevisionWorkspace from "./components/RevisionWorkspace.vue";
@@ -215,6 +225,7 @@ function updateRevisionPanelGeometry() {
   const width = shell.clientWidth;
   const height = shell.clientHeight;
   if (!width || !height) return;
+  sourceSidebarPosition.value = sourceSidebarStyle(width, height, sourceSidebarCollapsed.value, canvasState.value?.viewMode === "evolution");
   const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
   // 调整上下级只在层级视图出现，跟随层级画板的细长标题栏布局。
   const controls = COMPACT_HEADER_LAYOUT;
@@ -241,6 +252,7 @@ function updateRevisionPanelGeometry() {
 }
 
 watch(leftSettings, () => updateRevisionPanelGeometry());
+watch([sourceSidebarCollapsed, () => canvasState.value?.viewMode], updateRevisionPanelGeometry);
 const isEvolutionView = computed(() => canvasState.value?.viewMode === "evolution");
 const revisionPanelVisible = computed(() => {
   if (!isEvolutionView.value) return false;

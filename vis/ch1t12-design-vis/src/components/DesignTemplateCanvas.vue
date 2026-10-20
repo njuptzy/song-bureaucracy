@@ -42,6 +42,8 @@ import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import * as d3 from "d3";
+import { sourceMainRight } from '../utils/source_sidebar_layout.js';
+import { decorateSourceReferences } from '../utils/source_links';
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
 import {
@@ -223,6 +225,7 @@ import { buildCompositeEvolutionModel } from "../utils/composite_evolution_model
 const props = defineProps({
   data: { type: Object, required: true },
   initialState: { type: Object, default: null },
+  sourcePanelOpen: { type: Boolean, default: false },
   revisionPanelActive: { type: Boolean, default: false },
   editMode: { type: Boolean, default: false },
   hierarchyReparentEnabled: { type: Boolean, default: false },
@@ -230,7 +233,7 @@ const props = defineProps({
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference"]);
 const reparentDragLabel = ref("");
 const reparentDragStyle = ref({});
 let cancelReparentDrag = null;
@@ -617,11 +620,11 @@ const TIMELINE_SCALE_END = YEAR_MAX + 1;
 // 时间轴去掉左侧行名与右侧编码信息图例后，框线与层级/编制区域（503.48–1813.32）左右对齐；
 // 刻度两端各留 TIMELINE_AXIS_INSET，原稿静态刻度按 designTimelineX 线性换算到新坐标。
 // 左界随左栏收窄 24 左移；整个左栏折起时再随主区左移（见 applyTimelineFrame，每次重建画板前调用）。
-const TIMELINE_FRAME_RIGHT = 1813.32;
+let TIMELINE_FRAME_RIGHT = 1813.32;
 const TIMELINE_AXIS_INSET = 24;
 let TIMELINE_FRAME_LEFT = 503.48 - 24;
 let TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
-const TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
+let TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
 const designTimelineX = (x) => TIMELINE_X_MIN
   + (x - HISTORY_GEOMETRY.startX) * (TIMELINE_X_MAX - TIMELINE_X_MIN) / (HISTORY_GEOMETRY.endX - HISTORY_GEOMETRY.startX);
 const yearScale = d3.scaleLinear()
@@ -630,6 +633,8 @@ const yearScale = d3.scaleLinear()
   .clamp(true);
 let TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 function applyTimelineFrame() {
+  TIMELINE_FRAME_RIGHT = sourceMainRight(props.sourcePanelOpen);
+  TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
   TIMELINE_FRAME_LEFT = mainAreaLeft() + 3.48;
   TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
   yearScale.range([TIMELINE_X_MIN, TIMELINE_X_MAX]);
@@ -704,7 +709,7 @@ const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
 const compositionContentBounds = () => {
   const x = mainAreaLeft() + 3.48;
   // 下界随时间轴控件下移而下延到 TREE_AREA_BOTTOM_COMPACT
-  return { x, y: 147.58 - 59, width: 1813.32 - x, height: TREE_AREA_BOTTOM_COMPACT - (147.58 - 59) };
+  return { x, y: 147.58 - 59, width: sourceMainRight(props.sourcePanelOpen) - x, height: TREE_AREA_BOTTOM_COMPACT - (147.58 - 59) };
 };
 
 let entityMap = new Map();
@@ -1124,6 +1129,7 @@ function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 
     tspan.textContent = line;
     element.appendChild(tspan);
   }
+  decorateSourceReferences(element, content, request => emit("source-reference", request));
   return lines.length;
 }
 
@@ -1187,6 +1193,7 @@ function wrapEvidenceText(
       element.appendChild(tspan);
     });
   });
+  decorateSourceReferences(element, content, request => emit("source-reference", request));
   return lines.length;
 }
 
@@ -3794,7 +3801,7 @@ function renderDynamicHierarchy(svg) {
     }
   }
   const root = d3.hierarchy(data);
-  const area = { left: mainAreaLeft(), right: 1830, top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
+  const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
   const depthGap = 150;
@@ -11138,6 +11145,7 @@ function flushTimelineRefresh(rebindStatic = false) {
   refreshTemplate({ rebindStatic });
 }
 
+watch(() => props.sourcePanelOpen, () => renderTemplate());
 watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
 watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
 watch(() => props.hierarchyReparentProposal, (proposal) => {
@@ -11185,6 +11193,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
+.design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
+
 .svg-mount :deep(.entity-search-list) {
   background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
   overscroll-behavior: contain;
