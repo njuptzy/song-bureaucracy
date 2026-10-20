@@ -3716,6 +3716,9 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
     const spine = titleLabel?.parentElement;
     if (spine) styleGhostNode(spine, INLINE_TITLE_POLYGON_BOUNDS, nodeData);
   }
+  if (!nodeData?.isGhost && entity.id === selectedId.value) {
+    appendSelectedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
+  }
   if (entity.id === observedEntityId() || (!nodeData?.isGhost && isRenamedObserved(entity.id))) {
     appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
   }
@@ -3777,6 +3780,20 @@ function hierarchyTemplates(svg) {
 
 // 观察对象的节点外描一圈朱红边框（与时间轴撤销点、编制“新”标同色），
 // 与普通选中（深色填充）区分；不拦截点击。
+function appendSelectedNodeFrame(nodeGroup, bounds) {
+  nodeGroup.classList.add("is-selected-entity");
+  nodeGroup.setAttribute("aria-pressed", "true");
+  const frame = svgElement("rect", {
+    class: "selected-entity-frame",
+    x: bounds.x - 2, y: bounds.y - 2,
+    width: bounds.width + 4, height: bounds.height + 4, rx: 3,
+    fill: "#e7c66b", "fill-opacity": 0.22,
+    stroke: "#896137", "stroke-width": 2,
+    "pointer-events": "none",
+  });
+  nodeGroup.appendChild(frame);
+}
+
 function appendObservedNodeFrame(nodeGroup, bounds) {
   const gap = 5;
   const box = {
@@ -4708,6 +4725,10 @@ function renderDynamicHierarchy(svg) {
       appendObservedNodeFrame(nodeGroup, hitBounds);
     }
     else if (hitBounds && stepMarks.has(node.data.id)) appendStepChangeFrame(nodeGroup, hitBounds, stepMarks.get(node.data.id));
+    if (!node.data.isVirtual && !node.data.isGhost && hitBounds) {
+      nodeGroup.setAttribute("aria-pressed", String(node.data.id === selectedId.value));
+      if (node.data.id === selectedId.value) appendSelectedNodeFrame(nodeGroup, hitBounds);
+    }
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (compositionFor(node)) {
       expandedDetailNodes.push(node);
