@@ -37,8 +37,6 @@
 </template>
 
 <script setup>
-import institutionIdentityIcon from '../assets/latest-timeline/institution.svg';
-import officialIdentityIcon from '../assets/latest-timeline/functional.svg';
 import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
@@ -1515,12 +1513,22 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const entityType = options.entity?.type;
   const hasTypeIcon = entityType === "机构" || entityType === "官职";
   if (hasTypeIcon) {
-    const icon = svgElement("image", {
+    const institution = entityType === "机构";
+    const icon = svgElement("g", {
       class: "detail-entity-type-icon",
-      href: entityType === "机构" ? institutionIdentityIcon : officialIdentityIcon,
-      x: 99.85, y: 478.87, width: 28, height: 28,
       role: "img", "aria-label": entityType,
     });
+    icon.appendChild(svgElement("rect", {
+      x: 99.85, y: 478.87, width: 28, height: 28, rx: 3,
+      fill: institution ? "#8b3a2e" : "#3f5f7a",
+    }));
+    const letter = svgElement("text", {
+      x: 113.85, y: 492.87, "text-anchor": "middle",
+      "dominant-baseline": "central", fill: "#fff",
+      "font-size": 18, "font-family": LEFT_PANEL_FONT,
+    });
+    letter.textContent = institution ? "机" : "官";
+    icon.appendChild(letter);
     slots.title.parentNode.insertBefore(icon, slots.title);
   }
   slots.title.setAttribute("transform", `translate(${hasTypeIcon ? 135.85 : 99.85} 505.87)`);
@@ -10170,6 +10178,15 @@ function compactHeaderChrome(svg) {
   const layout = headerLayout();
   if (!layout.compact || svg.dataset.compactHeader) return;
   svg.dataset.compactHeader = "1";
+  // 原稿朝代名比项目标题高 3.35；缩放之前统一文字基线，层级与编制共用。
+  const headerTexts = [...svg.querySelectorAll("text")];
+  const projectTitle = headerTexts.find((element) => normalizeText(element) === "中国古代职官体系");
+  const dynasty = headerTexts.find((element) => normalizeText(element) === "宋朝");
+  const titlePoint = position(projectTitle);
+  const dynastyPoint = position(dynasty);
+  if (titlePoint && dynastyPoint) {
+    dynasty.setAttribute("transform", `translate(${dynastyPoint.x} ${titlePoint.y})`);
+  }
   const toDesign = svg.getScreenCTM()?.inverse();
   if (!toDesign) return;
   // 0.72：标题字约 31px，仍是全页最大的文字，高约 39px 落在栏内。
