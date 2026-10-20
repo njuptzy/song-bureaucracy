@@ -3,7 +3,7 @@
     <div class="timeline-stage" :class="{'is-resizing':resizing}" :style="stageStyle">
       <header class="timeline-header">
         <div class="project-title"><span class="project-logo"><img v-for="(name,i) in ['logo3','logo2','logo1','logo4']" :key="name" :src="asset(name)" :class="`part-${i}`" alt="" /></span><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span><svg class="dynasty-arrows" viewBox="659.5 74.4 22.4 9" aria-hidden="true"><path opacity=".3" d="M659.98,79.27l6.38,3.79c.3.18.68-.04.68-.38v-7.58c0-.35-.38-.56-.68-.38l-6.38,3.79c-.29.17-.29.6,0,.77Z"/><path d="M681.41,78.5l-6.38-3.79c-.3-.18-.68.04-.68.38v7.58c0,.35.38.56.68.38l6.38-3.79c.29-.17.29-.6,0-.77Z"/></svg></div>
-        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="446" y="32" text-anchor="start" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
+        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="50%" y="32" text-anchor="middle" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
         <nav class="view-controls" aria-label="视图切换">
           <button class="active">演变视图</button><button :title="'在' + hierarchyJumpYear + '年层级图中定位「' + hierarchyJumpTarget.title + '」'" @click="navigate('hierarchy')">返回层级</button><button @click="navigate('composition')">编制视图</button>
           <button class="undo-control" :disabled="!globalUndoAvailable" aria-label="撤回" @click="$emit('global-undo')">↶</button><span class="control-divider"></span>
