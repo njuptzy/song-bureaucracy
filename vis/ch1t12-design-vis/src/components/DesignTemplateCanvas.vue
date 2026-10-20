@@ -4603,13 +4603,12 @@ function renderDynamicHierarchy(svg) {
     }
     if (!node.data.isVirtual && polygonBounds && hiddenCount > 0) {
       const bounds = polygonBounds;
-      const entryReserve = node.data.id === selectedId.value ? 14 : 0;
       const barCount = Math.min(5, Math.max(1, Math.ceil(Math.log2(hiddenCount + 1))));
       for (let index = 0; index < barCount; index += 1) {
         const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
         bar.setAttribute("x", String(bounds.x + 1));
         bar.setAttribute("y", String(bounds.y + bounds.height - 4 - index * 3));
-        bar.setAttribute("width", String(bounds.width - 2 - entryReserve));
+        bar.setAttribute("width", String(bounds.width - 2));
         bar.setAttribute("height", "1.8");
         bar.setAttribute("fill", "#563905");
         bar.setAttribute("opacity", ".55");
@@ -4684,7 +4683,7 @@ function renderDynamicHierarchy(svg) {
       : "";
     const detailHint = node.data.isVirtual
       ? ""
-      : "；右上角开书按钮就地展开编制关系，选中后点击右下角按钮进入编制视图";
+      : "；右上角开书按钮就地展开编制关系，顶部“编制视图”标签进入编制视图";
     title.textContent = hiddenCount
       ? `${node.data.title}；尚有 ${hiddenCount} 个下级机构未展开${interactionHint}${detailHint}`
       : `${node.data.title}${interactionHint}${detailHint}`;
