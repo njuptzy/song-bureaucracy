@@ -198,8 +198,6 @@ import {
 } from "../utils/timetree_layout";
 import { formatStandardTime } from "../utils/time_format";
 import {
-  formatTimelineEmperor,
-  formatTimelineRegnalYear,
   formatTimelineSelectionHeader,
   normalizeTimelineEras,
   normalizeTimelineEmperorReigns,
@@ -11023,7 +11021,7 @@ function arrangeTimelineFrame(svg) {
 function bindTimelineRange(svg) {
   const templates = bindHierarchyHistory(svg, {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis: true});
   if (!templates) return;
-  const {originalTriangle, originalYear, eraRecords, emperorRecords} = templates;
+  const {originalTriangle, originalYear} = templates;
   const timelineLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
   timelineLayer.classList.add("timeline-range-control");
   svg.appendChild(timelineLayer);
@@ -11077,26 +11075,12 @@ function bindTimelineRange(svg) {
     label.style.removeProperty("display");
     label.setAttribute("pointer-events", "none");
 
-    const emperorLabel = originalYear.cloneNode(true);
-    emperorLabel.style.removeProperty("display");
-    emperorLabel.classList.add("timeline-range-emperor");
-    emperorLabel.style.setProperty("font-size", "9.5px");
-    emperorLabel.style.setProperty("fill-opacity", "0.92");
-    emperorLabel.setAttribute("pointer-events", "none");
-
-    const regnalLabel = originalYear.cloneNode(true);
-    regnalLabel.style.removeProperty("display");
-    regnalLabel.classList.add("timeline-range-regnal-year");
-    regnalLabel.style.setProperty("font-size", "9px");
-    regnalLabel.style.setProperty("fill-opacity", "0.82");
-    regnalLabel.setAttribute("pointer-events", "none");
-
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     title.textContent = index === 0 ? "所选时段起始年份" : "所选时段结束年份";
 
-    group.append(guide, triangle, label, emperorLabel, regnalLabel, title);
+    group.append(guide, triangle, label, title);
     timelineLayer.appendChild(group);
-    return { group, guide, triangle, label, emperorLabel, regnalLabel, title, index };
+    return { group, guide, triangle, label, title, index };
   });
 
   const cancelControl = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -11106,9 +11090,10 @@ function bindTimelineRange(svg) {
   cancelControl.setAttribute("aria-label", "取消当前时间选择，恢复显示全宋");
   cancelControl.setAttribute("tabindex", "0");
   const cancelHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  // 取消按钮属于时间轴：放在时间轴框左上方，与右上角 ◀ ▶ ＋ − 控件同一行。
+  // 紧凑布局中年份独占上行，取消按钮下移到下一行，避免与左端年份重叠。
+  const cancelY = headerLayout().compact ? 1050 : 884;
   cancelHitArea.setAttribute("x", String(TIMELINE_FRAME_LEFT));
-  cancelHitArea.setAttribute("y", String(884 + timelineControlDrop()));
+  cancelHitArea.setAttribute("y", String(cancelY));
   cancelHitArea.setAttribute("width", "82");
   cancelHitArea.setAttribute("height", "23");
   cancelHitArea.setAttribute("fill", "none");
@@ -11119,7 +11104,7 @@ function bindTimelineRange(svg) {
   const cancelLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
   cancelLabel.setAttribute("class", "cls-39");
   cancelLabel.setAttribute("x", String(TIMELINE_FRAME_LEFT + 41));
-  cancelLabel.setAttribute("y", String(896 + timelineControlDrop()));
+  cancelLabel.setAttribute("y", String(cancelY + 12));
   cancelLabel.setAttribute("text-anchor", "middle");
   cancelLabel.setAttribute("dominant-baseline", "central");
   cancelLabel.textContent = "× 取消选择";
@@ -11151,13 +11136,7 @@ function bindTimelineRange(svg) {
       handle.triangle.setAttribute("transform", `translate(${x - 837.69} 0)`);
       handle.label.setAttribute("transform", `translate(${x + 7} 1035.22)`);
       handle.label.replaceChildren(document.createTextNode(`${year}年`));
-      const emperor = formatTimelineEmperor(year, emperorRecords);
-      handle.emperorLabel.setAttribute("transform", `translate(${x + 7} 1046.22)`);
-      handle.emperorLabel.replaceChildren(document.createTextNode(emperor));
-      const regnalYear = formatTimelineRegnalYear(year, eraRecords);
-      handle.regnalLabel.setAttribute("transform", `translate(${x + 7} 1057.22)`);
-      handle.regnalLabel.replaceChildren(document.createTextNode(regnalYear));
-      handle.title.textContent = `${handle.index === 0 ? "所选时段起始" : "所选时段结束"}：${year}年，${emperor}，${regnalYear}`;
+      handle.title.textContent = `${handle.index === 0 ? "所选时段起始" : "所选时段结束"}：${year}年`;
     }
   };
 
