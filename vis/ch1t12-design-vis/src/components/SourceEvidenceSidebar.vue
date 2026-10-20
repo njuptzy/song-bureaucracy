@@ -7,7 +7,10 @@
     <button v-show="!collapsed" ref="foldButton" class="sidebar-collapse" type="button" aria-label="收起古籍原文侧栏" :aria-expanded="!collapsed" aria-controls="source-sidebar-content" @click="collapse"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
     <div v-show="!collapsed" id="source-sidebar-content" class="sidebar-content">
       <header class="sidebar-heading">
-        <h2 id="source-reader-title">古籍原文</h2>
+        <h2 id="source-reader-title"><svg class="sidebar-title-art" width="190" height="57" viewBox="0 0 190 57" role="img" aria-label="古籍原文">
+          <text x="0" y="34.41">古籍原文</text>
+          <line x1="1.65" x2="174.4" y1="48.81" y2="48.81" />
+        </svg></h2>
       </header>
       <SourceEvidencePanel v-if="request" :request="request" docked @close="collapse" />
       <div v-else class="sidebar-empty"><h3>查看引用的古籍原文</h3><p>点击辞典正文中带下划线的《宋史》《宋会要》引用，在这里阅读对应片段。</p><p class="sidebar-hint">收起侧栏后，当前原文仍会保留。</p></div>
@@ -69,8 +72,12 @@ watch(() => props.request, request => { if (request) expand(); });
 .source-sidebar.folded { border: 0; background: transparent; }
 .sidebar-content { padding-right: 20px; height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .sidebar-content > :deep(.source-reader) { flex: 1; height: auto; }
-.sidebar-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 8px; padding: 17px 0 6px; border-bottom: 1px solid #918069; }
-h2 { margin: 0; font: 18px/1.4 FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+/* Match the native left section headings (24.45 × 0.82 and 172.75-unit rule). */
+.sidebar-heading { flex: none; margin: 0 7.27px; }
+h2 { margin: 0; line-height: 0; }
+.sidebar-title-art { display: block; overflow: visible; }
+.sidebar-title-art text { fill: #563905; font: 400 20.049px FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; }
+.sidebar-title-art line { stroke: #351704; stroke-width: 0.82; }
 button { cursor: pointer; color: #918069; font: inherit; background: transparent; border: 0; }
 .sidebar-collapse { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; width: 20px; height: 64px; padding: 0; }
 button:hover { color: #351704; background: #eae4d8; }
