@@ -2535,7 +2535,6 @@ const INLINE_DETAIL_FIELDS = [
   { key: "origin", label: "职源与沿革文本：" },
   { key: "aliases", label: "简称与别名：" },
   { key: "duty", label: "执掌：" },
-  { key: "children", label: "下级机构：" },
   { key: "office", label: "衙署：" },
   { key: "composition", label: "编制文本：" },
 ];
