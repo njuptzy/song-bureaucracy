@@ -31,7 +31,7 @@ async function collapse() { collapsed.value = true; await nextTick(); tab.value?
 watch(() => props.request, request => { if (request) expand(); });
 </script>
 <style scoped>
-.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; border-top: 0; box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
 .source-sidebar.folded { border: 0; background: transparent; }
 .sidebar-content { padding-right: 20px; height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .sidebar-content > :deep(.source-reader) { flex: 1; height: auto; }
