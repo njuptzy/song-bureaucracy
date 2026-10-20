@@ -7340,7 +7340,7 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     if (label) {
       label.style.display = "";
       label.setAttribute("transform", `translate(100.33 ${DETAIL_PANEL_FIRST_LABEL_Y + slots.contentOffsetY})`);
-      setText(label, detailStatus === "error" ? "详情加载失败，请重新选择词条" : "加载中…");
+      setText(label, detailStatus === "error" ? "详情加载失败，请重新选择词条" : "");
     }
     const content = svg.querySelector(".detail-panel-scroll-content");
     if (content) content.dataset.contentBottom = String(DETAIL_PANEL_FIRST_LABEL_Y + 25);
