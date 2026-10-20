@@ -10,7 +10,7 @@
         <span>关闭</span>
       </button>
     </header>
-    <div class="source-reader-body" :aria-busy="loading">
+    <div ref="readerBody" class="source-reader-body" :aria-busy="loading">
       <p v-if="docked" class="reader-location docked-location">{{ request.label }}</p>
       <div v-if="loading" class="reader-state" role="status">
         <h3>正在读取关联原文</h3><p>载入词条相关的古籍原文…</p>
@@ -20,7 +20,7 @@
       <div v-else-if="!data.items?.length" class="reader-state"><h3>暂未找到关联结果</h3><p>这处引用可能已修订，或尚未建立索引。</p></div>
       <template v-else>
         <p v-if="data.truncated" class="source-note result-limit">结果较多，仅显示前 {{ data.items.length }} 项。</p>
-        <article v-for="item in data.items" :key="item.id" class="evidence-entry">
+        <article v-for="item in data.items" :key="`${resultRevision}:${item.id}`" class="evidence-entry">
           <div class="entry-heading"><h3>{{ item.entry_title }}</h3><span class="entry-kind">辞典词条</span></div>
           <p class="entry-locator">{{ item.locator_raw }}</p>
           <section v-if="item.quote_raw" class="dictionary-excerpt" aria-label="辞典引文">
@@ -53,11 +53,12 @@
   </aside>
 </template>
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import { evidenceSegments, safeSourceUrl } from '../utils/source_links';
 const props = defineProps({ request: { type: Object, required: true }, docked: { type: Boolean, default: false } });
 const emit = defineEmits(['close']);
 const data = ref(null), loading = ref(false), error = ref(''), closeButton = ref(null);
+const readerBody = ref(null), resultRevision = ref(0);
 let controller;
 const labels = { corpus_missing: '所引卷次尚未收录', locator_only: '暂未找到相关段落', not_found_in_available_corpus: '已收录文本中暂未找到相关段落' };
 const highlightSpans = candidate => candidate.topic_spans?.length ? candidate.topic_spans : (candidate.alignment?.spans || []);
@@ -72,6 +73,7 @@ const missingLabel = status => status === 'corpus_missing' ? '需要补充该卷
 async function load() {
   controller?.abort();
   const active = new AbortController(); controller = active;
+  resultRevision.value += 1;
   loading.value = true; error.value = ''; data.value = null;
   try {
     const params = new URLSearchParams({ text: props.request.text, book: props.request.book, locator: props.request.label });
@@ -80,7 +82,13 @@ async function load() {
     const result = await response.json();
     if (controller === active) data.value = result;
   } catch (err) { if (controller === active && err.name !== 'AbortError') error.value = err.message || '暂时无法读取，请重试。'; }
-  finally { if (controller === active) loading.value = false; }
+  finally {
+    if (controller === active) {
+      loading.value = false;
+      await nextTick();
+      if (controller === active && readerBody.value) readerBody.value.scrollTop = 0;
+    }
+  }
 }
 watch(() => props.request, load, { immediate: true });
 onMounted(() => { if (!props.docked) closeButton.value?.focus(); });

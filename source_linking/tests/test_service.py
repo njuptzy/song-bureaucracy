@@ -37,6 +37,8 @@ class ServiceTests(unittest.TestCase):
             conn.execute('INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)',('doc','huiyao_shihuo',52,'食货五十二','https://example.org',None,'网络录入',raw,'hash'))
             result=locator_passages(conn,{'book':'huiyao_shihuo','chapter':52},'药蜜库')
             self.assertIn('掌收贮糖蜜，以三人监。',result[0]['raw'])
+            self.assertTrue(result[0]['raw'].startswith('药蜜库\n'))
+            self.assertNotIn('甲',result[0]['raw'])
             self.assertEqual(result[0]['alignment']['spans'],[])
             self.assertTrue(result[0]['locator_browse'])
             self.assertTrue(result[0]['topic_found'])
@@ -56,4 +58,19 @@ class ServiceTests(unittest.TestCase):
             missing=locator_passages(conn,{'book':'huiyao_yizhi','chapter':3},'不存在的词条')[0]
             self.assertFalse(missing['topic_found'])
             self.assertEqual(missing['topic_spans'],[])
+            conn.close()
+
+    def test_heading_excerpt_stops_before_next_entry(self):
+        from source_linking.service import locator_passages
+        with tempfile.TemporaryDirectory() as temp:
+            conn=create(Path(temp)/'links.db')
+            raw='文书库旧事。\n\n食货 宋会要辑稿 食货五二 药蜜库\n\n药蜜库\n\n【宋会要】\n\n在宣义坊，掌糖、蜜、药物供马，以京朝官、二班三人监管。\n\n诏药蜜库支诸班军啖马药。\n\n食货 宋会要辑稿 食货五二 元丰库\n\n元丰库\n别库事务。'
+            conn.execute('INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)',('doc','huiyao_shihuo',52,'食货五十二','https://example.org',None,'网络录入',raw,'hash'))
+            c=locator_passages(conn,{'book':'huiyao_shihuo','chapter':52},'药蜜库')[0]
+            self.assertTrue(c['raw'].startswith('药蜜库\n'))
+            self.assertIn('掌糖、蜜、药物供马',c['raw'])
+            self.assertIn('诸班军啖马药',c['raw'])
+            self.assertNotIn('文书库',c['raw'])
+            self.assertNotIn('元丰库',c['raw'])
+            self.assertEqual(raw[c['passage_start']:c['passage_start']+len(c['raw'])],c['raw'])
             conn.close()

@@ -85,8 +85,17 @@ def locator_passages(conn, citation, title):
         starts = [0]
     candidates = []
     for position in starts:
-        start = max(0, position - 180)
+        # A dedicated entry should start at its heading, not the previous entry.
+        is_heading = bool(headings and position == headings[0].start())
+        start = position if is_heading else max(0, position - 180)
         end = min(len(raw), start + 1200)
+        if is_heading:
+            # Imported section banners delimit the following entry. Preserve source
+            # wording inside this range, including editorial notes.
+            boundary = re.search(r'(?m)^.*宋会要辑稿[^\n]*$', raw[position + len(title):end])
+            if boundary:
+                end = position + len(title) + boundary.start()
+
         topic_spans = [
             {'start': offsets[i] - start, 'end': offsets[i + len(needle) - 1] + 1 - start}
             for i in occurrences
