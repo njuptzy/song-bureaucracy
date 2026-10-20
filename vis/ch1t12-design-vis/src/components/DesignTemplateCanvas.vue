@@ -1105,6 +1105,7 @@ function setText(element, text) {
 
 function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 7) {
   if (!element) return 0;
+  element.__nameHighlightBackground?.remove();
   const content = String(text || "暂无资料").replace(/\r\n?/g, "\n").trim();
   const lines = [];
   const closingPunctuation = /[，。；：！？、〉》）】」』]/;
@@ -1202,7 +1203,31 @@ function wrapEvidenceText(
     });
   });
   decorateSourceReferences(element, content, request => emit("source-reference", request));
+  renderNameHighlightBackground(element);
   return lines.length;
+}
+
+function renderNameHighlightBackground(element) {
+  element.__nameHighlightBackground?.remove();
+  const spans = [...element.querySelectorAll("tspan.detail-name-highlight")];
+  if (!spans.length || !element.parentNode) return;
+  const background = svgElement("g", {
+    class: "detail-name-highlight-background",
+    transform: element.getAttribute("transform") || "",
+    "pointer-events": "none", "aria-hidden": "true",
+  });
+  for (const span of spans) {
+    const box = span.getBBox();
+    if (!box.width || !span.getNumberOfChars()) continue;
+    const fontSize = Number.parseFloat(getComputedStyle(span).fontSize) || 14;
+    const baseline = span.getStartPositionOfChar(0).y;
+    background.appendChild(svgElement("rect", {
+      x: box.x - 1.5, y: baseline - fontSize * 0.85 - 1,
+      width: box.width + 3, height: fontSize + 3, rx: 1.5,
+    }));
+  }
+  element.parentNode.insertBefore(background, element);
+  element.__nameHighlightBackground = background;
 }
 
 function selectLinkedEntity(entityId) {
@@ -7333,6 +7358,7 @@ function updateInlineOfficialPage(page) {
 }
 
 function updateDetails(svg, { refreshTimeline = true } = {}) {
+  svg.querySelectorAll(".detail-name-highlight-background").forEach((node) => node.remove());
   svg.querySelectorAll(".detail-scan-action").forEach((node) => node.remove());
   svg.querySelectorAll(".detail-original-block").forEach((node) => node.remove());
   svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
