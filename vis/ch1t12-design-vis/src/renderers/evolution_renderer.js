@@ -3110,27 +3110,28 @@ export function selectedEvolutionActionOptions(
   entryYear,
   hierarchyResolution = null,
 ) {
-  if (!selectedItem) return [];
-  const comparison = evolutionSelectionComparison(selectedItem, entryYear);
   const actions = [];
-  if (comparison?.kind === "timepoint" && comparison.year != null) {
-    actions.push({
-      kind: "year",
-      year: comparison.year,
-      label: `前往${comparison.year}年`,
-    });
-  } else if (comparison?.kind === "relation") {
-    const seen = new Set();
-    for (const endpoint of comparison.endpoints) {
-      if (endpoint.year == null) continue;
-      const key = `${endpoint.role}:${endpoint.year}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+  if (selectedItem) {
+    const comparison = evolutionSelectionComparison(selectedItem, entryYear);
+    if (comparison?.kind === "timepoint" && comparison.year != null) {
       actions.push({
         kind: "year",
-        year: endpoint.year,
-        label: `前往${endpoint.role === "source" ? "来源" : "目标"}${endpoint.year}年`,
+        year: comparison.year,
+        label: `前往${comparison.year}年`,
       });
+    } else if (comparison?.kind === "relation") {
+      const seen = new Set();
+      for (const endpoint of comparison.endpoints) {
+        if (endpoint.year == null) continue;
+        const key = `${endpoint.role}:${endpoint.year}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        actions.push({
+          kind: "year",
+          year: endpoint.year,
+          label: `前往${endpoint.role === "source" ? "来源" : "目标"}${endpoint.year}年`,
+        });
+      }
     }
   }
   for (const target of hierarchyResolution?.targets || []) {

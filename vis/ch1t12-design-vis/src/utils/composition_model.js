@@ -3,10 +3,21 @@
 // （如尚书省吏部）各自成框，每列描边框 = 一个更下级机构，列内是竖排
 // 机构名与按官职类型分轨的编制文本（如“郎中一人，书令史三十五人”）。
 // 本模块只做纯数据组装，不碰 DOM、不算坐标（坐标见 composition_layout.js）。
+// 各层机构一律按数据原本的顺序排列：先按辞典条目行序（source_order），
+// 同一条目内抽出的多个机构再按实体 id（即抽取时在原文中的先后），
+// 不按名称或制度次序另排。
 
-// 分节的制度次序：吏户礼兵刑工优先，其余按中文标题排序。
-// 画板 4-02 的空间阅读顺序：上排吏、户、礼、工，下排兵、刑。
-const SECTION_ORDER_HINTS = ["吏部", "户部", "礼部", "工部", "兵部", "刑部"];
+function sourceOrderOf(entity) {
+  const value = Number(entity?.source_order);
+  return Number.isInteger(value) && value > 0 ? value : Infinity;
+}
+
+function compareByDataOrder(first, second) {
+  const orderA = sourceOrderOf(first);
+  const orderB = sourceOrderOf(second);
+  if (orderA !== orderB) return orderA < orderB ? -1 : 1;
+  return Number(first?.id) - Number(second?.id);
+}
 
 // staff_type 中属于"吏"序列的值，排序时排在官序列之后（设计稿先官额后吏额）。
 const CLERK_TYPES = new Set(["吏", "公吏"]);
@@ -34,11 +45,6 @@ export function officialKindOf(staffType) {
   if (/阶官|散官|寄禄/.test(value)) return "rank";
   if (/职事官/.test(value)) return "duty";
   return "neutral";
-}
-
-function sectionOrderKey(title) {
-  const index = SECTION_ORDER_HINTS.findIndex((hint) => String(title).includes(hint));
-  return index < 0 ? SECTION_ORDER_HINTS.length : index;
 }
 
 // 同一官职可能因多个时间点出现多条编制隶属边：一个官职只占一个槽，
@@ -92,8 +98,9 @@ export function staffTextOf(edges, entityMap, titleOf, emptyText = "编制未载
 
 // focus 机构的编制视图模型：
 // - selfColumn：focus 自身的直属编制（有编制才出现，设计稿里紧随大号标题）；
-// - focusDirectLeaves：没有下级的直属机构，进入焦点主体的附属列带；
-// - sections：有下级的直属机构，每个分节只把直接孩子作为 columns；
+// - sections：焦点的全部直接下级机构（有无下级皆然），每个分节只把直接孩子
+//   作为 columns，没有下级时 columns 为空；
+// - focusDirectLeaves：保留字段供旧调用方读取，恒为空；
 // - column.children：更深后代递归保留在直接父列内部，绝不 DFS 展平为同层列。
 // 同一实体只进入第一个命中的层级位置（与 hierarchyLevels 的去重规则一致）。
 export function buildCompositionModel({
@@ -121,7 +128,9 @@ export function buildCompositionModel({
       if (child?.type !== "机构" || byChild.has(edge.child)) continue;
       byChild.set(edge.child, edge);
     }
-    return [...byChild.values()];
+    return [...byChild.values()].sort((a, b) => compareByDataOrder(
+      entityMap.get(a.child), entityMap.get(b.child),
+    ));
   };
 
   const sections = [];
@@ -155,20 +164,12 @@ export function buildCompositionModel({
       childEdge, 0, focusId, focusPathKey, new Set([focusId])
     );
     if (!node) continue;
-    if (!node.children.length) {
-      focusDirectLeaves.push(node);
-      continue;
-    }
+    // 焦点的直接下级一律同级成块，不因数据里有无下级而区别对待。
     sections.push({
       ...node,
       columns: node.children,
     });
   }
-
-  sections.sort((a, b) => (
-    sectionOrderKey(a.title) - sectionOrderKey(b.title)
-    || a.title.localeCompare(b.title, "zh")
-  ));
 
   const selfStaff = staffTextOf(staffFor(focusId), entityMap, titleOf, emptyStaffText);
   const selfColumn = selfStaff.staff.length

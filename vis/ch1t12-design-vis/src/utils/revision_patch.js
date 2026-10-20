@@ -111,6 +111,32 @@ function evolutionEdge(row, points, revisionStatus = "") {
   };
 }
 
+function hierarchyPeriods(row, points) {
+  // Match server.periods_for: keep the two endpoint periods discrete, never
+  // fill the historical gap between them with a synthetic continuous span.
+  const periods = [];
+  for (const id of [row.subject_id, row.object_id]) {
+    const point = points.get(idKey(id))?.row;
+    if (point?.year_start == null || point?.year_end == null) continue;
+    const period = { start: point.year_start, end: point.year_end, time_type: point.time_type || "" };
+    if (!periods.some(item => item.start === period.start && item.end === period.end && item.time_type === period.time_type)) periods.push(period);
+  }
+  return periods;
+}
+
+function hierarchyEdge(row, points, revisionStatus = "") {
+  const relation = relationPayload(row, points, revisionStatus);
+  return {
+    id: row.id,
+    parent: relation.source,
+    child: relation.target,
+    quotation: row.quotation || "",
+    periods: hierarchyPeriods(row, points),
+    states: [{ id: row.id, subject_timepoint_id: row.subject_id, object_timepoint_id: row.object_id }],
+    _revision_status: relation._revision_status,
+  };
+}
+
 function manualDifferenceMap(differences, table) {
   return new Map(
     (differences || [])
@@ -187,6 +213,36 @@ function applyRelationPatch(data, preview, points) {
   const deleted = new Set((patch.delete || []).map(idKey));
   const upserts = new Map((patch.upsert || []).map((row) => [idKey(row.id), row]));
   const manual = manualDifferenceMap(preview?.differences, "Relationships");
+  const patchedPoints = new Set([
+    ...(preview?.patch?.timepoints?.upsert || []).map(row => idKey(row.id)),
+    ...(preview?.patch?.timepoints?.delete || []).map(idKey),
+  ]);
+  // An aggregated parent/child edge can carry several historical facts. Updating
+  // one relation must not remove the other states, nor keep the old parent as a
+  // live "before" edge. The revision differences already retain that evidence.
+  const hierarchyEdges = (data.hierarchyEdges || []).flatMap((edge) => {
+    const states = edge.states || [];
+    if (!states.length) {
+      return deleted.has(idKey(edge.id)) || upserts.has(idKey(edge.id)) ? [] : [edge];
+    }
+    const retained = states.filter((state) => {
+      const key = idKey(state.id ?? edge.id);
+      return !deleted.has(key) && !upserts.has(key);
+    });
+    if (!retained.length) return [];
+    if (retained.length === states.length && !states.some(state =>
+      patchedPoints.has(idKey(state.subject_timepoint_id)) || patchedPoints.has(idKey(state.object_timepoint_id)))) return [edge];
+    const periods = retained.flatMap((state) => hierarchyPeriods({
+      subject_id: state.subject_timepoint_id,
+      object_id: state.object_timepoint_id,
+    }, points));
+    return [{
+      ...edge,
+      id: deleted.has(idKey(edge.id)) || upserts.has(idKey(edge.id)) ? retained[0].id : edge.id,
+      states: retained,
+      periods: periods.length ? periods : (retained.length === states.length ? edge.periods || [] : []),
+    }];
+  });
   const changeRelations = (data.changeRelations || [])
     .filter((row) => !deleted.has(idKey(row.id)) && !upserts.has(idKey(row.id)))
     .map((row) => relationPayload({
@@ -235,6 +291,8 @@ function applyRelationPatch(data, preview, points) {
       evolutionEdges.push(evolutionEdge(row, points, status));
     } else if (row.relation_type === "编制隶属") {
       staffEdges.push(staffEdge(row, points, status));
+    } else if (row.relation_type === "上下级机构") {
+      hierarchyEdges.push(hierarchyEdge(row, points, status));
     }
   }
   for (const difference of preview?.differences || []) {
@@ -265,11 +323,11 @@ function applyRelationPatch(data, preview, points) {
       }
     }
   }
-  return { changeRelations, evolutionEdges, staffEdges };
+  return { changeRelations, evolutionEdges, staffEdges, hierarchyEdges };
 }
 
 function citationKey(row) {
-  return `${row.target_table === "Timepoints" ? "T" : "R"}${row.target_id}`;
+  return `${row.target_table === "TimelineEvents" ? "V" : row.target_table === "Timepoints" ? "T" : "R"}${row.target_id}`;
 }
 
 function applyCitationPatch(data, preview) {
@@ -294,14 +352,39 @@ function applyCitationPatch(data, preview) {
 }
 
 /** Apply only the server-provided revision delta; untouched data keeps identity. */
+// 草稿新增的官职实体（提交前 id 为 tmp: 字符串）并入实体表，供编制关系引用。
+function applyEntityPatch(data, preview) {
+  const patch = preview?.patch?.entities;
+  if (!patch?.upsert?.length && !patch?.delete?.length) return data.entities;
+  const removed = new Set((patch.delete || []).map(idKey));
+  const rows = new Map((data.entities || [])
+    .filter((row) => !removed.has(idKey(row.id))).map((row) => [idKey(row.id), row]));
+  for (const row of patch.upsert || []) {
+    rows.set(idKey(row.id), { ...(rows.get(idKey(row.id)) || {}), ...row, _revision_status: "added" });
+  }
+  return [...rows.values()];
+}
+
 export function applyRevisionPreview(data, preview) {
   if (!data || !preview?.patch) return data;
   const buckets = applyTimepointPatch(data, preview);
   const withTimepoints = { ...data, ...buckets };
   const points = timepointIndex(withTimepoints);
+  const relationPatch = preview.patch.relationships || { upsert: [], delete: [] };
+  const removedRelations = new Set((relationPatch.delete || []).map(idKey));
+  const rawRelations = new Map((data.timelineRelations || [])
+    .filter(row => !removedRelations.has(idKey(row.id))).map(row => [idKey(row.id), row]));
+  for (const row of relationPatch.upsert || []) rawRelations.set(idKey(row.id), { ...row });
+  const eventPatch = preview.patch.timeline_events;
+  const eventRows = new Map((data.timelineEvents || []).map(row=>[idKey(row.id),row]));
+  for(const id of eventPatch?.delete || [])eventRows.delete(idKey(id));
+  for(const row of eventPatch?.upsert || [])eventRows.set(idKey(row.id), normalizeTimelineEvent(row));
   return {
     ...withTimepoints,
+    entities: applyEntityPatch(data, preview),
+    ...(Array.isArray(data.timelineEvents) || eventPatch?.upsert?.length ? {timelineEvents:[...eventRows.values()]} : {}),
     ...applyRelationPatch(data, preview, points),
+    timelineRelations: [...rawRelations.values()],
     citations: applyCitationPatch(data, preview),
     revisionPreview: {
       differences: preview.differences || [],
@@ -309,4 +392,26 @@ export function applyRevisionPreview(data, preview) {
       affectedYears: preview.affected_years || [],
     },
   };
+}
+
+/** SQLite preview rows must have the same JSON field types as API event rows. */
+export function normalizeTimelineEvent(row) {
+ const result={...row};
+ for(const key of ['event_evidence_ids','source_record_ids']) {
+  let value=result[key];
+  if(typeof value==='string'){try{value=JSON.parse(value);}catch{value=[];}}
+  result[key]=Array.isArray(value)?value:[];
+ }
+ let overrides=result.field_overrides;
+ if(typeof overrides==='string'){try{overrides=JSON.parse(overrides);}catch{overrides={};}}
+ result.field_overrides=overrides && typeof overrides==='object' && !Array.isArray(overrides)?overrides:{};
+ return result;
+}
+
+/** Use the reviewed reasons verbatim when no separate commit description is entered. */
+export function revisionCommitSummary(summary, draft) {
+ const explicit=String(summary??'').trim();
+ if(explicit)return explicit;
+ return (draft?.groups || []).filter(group=>group.position<=draft.cursor)
+  .map(group=>String(group.reason || group.label || '').trim()).filter(Boolean).join('；');
 }

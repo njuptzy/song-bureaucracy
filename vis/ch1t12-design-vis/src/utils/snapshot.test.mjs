@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildMomentSnapshot,
   buildYearSnapshot,
   classifyExistenceEffect,
   hierarchyEdgesWithoutCollectives,
@@ -844,4 +845,258 @@ test("实例不继承统称的层级边，按自身证据作为独立节点保�
   assert.equal(affiliated.entityIds.has(2), true);
   assert.equal(affiliated.entityIds.has(3), true);
   assert.equal(affiliated.hierarchyEdges.length, 0);
+});
+
+test("自身有明确起止的下级在上级罢废后仍在存续区间内保留，并标为上级未载", () => {
+  // 三司勾院：980 年设，986 年撤；三司 983 年分为三部。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "三司勾院", type: "机构" },
+      { id: 3, title: "三司推勘院", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "始置"), timepoint(11, 983, "废罢", { prev_id: 10 })],
+      2: [
+        timepoint(20, 980, "三部勾院合而为一", { lifecycle_effect: "activate" }),
+        timepoint(21, 986, "复分为三部勾院", { prev_id: 20, lifecycle_effect: "deactivate" }),
+      ],
+      3: [timepoint(30, 975, "始置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+      { id: 41, parent: 1, child: 3, periods: [], states: [{ id: 41, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  const during = buildYearSnapshot(data, 984);
+  assert.equal(during.entityIds.has(1), false);
+  assert.equal(during.entityIds.has(2), true);
+  assert.equal(during.unparentedIds.has(2), true);
+  // 没有自身撤销记载的下级仍随上级连带隐去。
+  assert.equal(during.entityIds.has(3), false);
+  // 到自身撤销时刻即退出。
+  assert.equal(buildYearSnapshot(data, 986).entityIds.has(2), false);
+  // 上级存续时不标上级未载。
+  assert.equal(buildYearSnapshot(data, 981).unparentedIds.has(2), false);
+});
+
+test("随有界存续上级一同保留的下级不标上级未载", () => {
+  const data = {
+    entities: [
+      { id: 1, title: "殿中省", type: "机构" },
+      { id: 2, title: "尚食局", type: "机构" },
+      { id: 3, title: "太官局", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 1000, "始置"), timepoint(11, 1100, "废罢", { prev_id: 10 })],
+      2: [
+        timepoint(20, 1050, "始置", { lifecycle_effect: "activate" }),
+        timepoint(21, 1125, "废罢", { prev_id: 20, lifecycle_effect: "deactivate" }),
+      ],
+      3: [timepoint(30, 1050, "始置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+      { id: 41, parent: 2, child: 3, periods: [], states: [{ id: 41, subject_timepoint_id: 20, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  const snapshot = buildYearSnapshot(data, 1110);
+  assert.equal(snapshot.entityIds.has(2), true);
+  assert.equal(snapshot.entityIds.has(3), true);
+  assert.deepEqual([...snapshot.unparentedIds], [2]);
+});
+
+test("由上级拆分而独立的机构标为独立，不标上级未载", () => {
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "度支", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "始置", { lifecycle_effect: "activate" }),
+        timepoint(11, 983, "分为盐铁、度支、户部三部", { prev_id: 10, lifecycle_effect: "deactivate" }),
+      ],
+      2: [
+        timepoint(20, 960, "始置"),
+        timepoint(21, 983, "由三司分出，独立治事", { prev_id: 20 }),
+      ],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [
+      { source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 21 }] },
+    ],
+  };
+  const before = buildYearSnapshot(data, 982);
+  assert.equal(before.independentIds.has(2), false);
+  const after = buildYearSnapshot(data, 985);
+  assert.equal(after.entityIds.has(2), true);
+  assert.equal(after.independentIds.has(2), true);
+  assert.equal(after.unparentedIds.has(2), false);
+});
+
+test("有明确始置记载时，早于始置的关系证据不能证明实体已存在", () => {
+  // 三司都磨勘司：端拱二年（989）始置；隶属关系一端挂在三司“宋初”，另一端无纪年。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "三司都磨勘司", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "沿五代之制", { lifecycle_effect: "activate" })],
+      2: [
+        { id: 20, year_start: null, year_end: null, time_type: "undated", event: "三司子司", prev_id: null },
+        timepoint(21, 989, "始置三司都磨勘司", { event_type: "establish", lifecycle_effect: "activate" }),
+      ],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  assert.equal(buildYearSnapshot(data, 960).entityIds.has(2), false);
+  assert.equal(buildYearSnapshot(data, 988).entityIds.has(2), false);
+  assert.equal(buildYearSnapshot(data, 990).entityIds.has(2), true);
+});
+
+test("上级缺席期间设立的下级不随上级连带隐去，标上级未载", () => {
+  // 三司 983 年分为三部、1003 年复合；三司都磨勘司 989 年设立，无撤销记载。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "三司都磨勘司", type: "机构" },
+      { id: 3, title: "三司推勘院", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        timepoint(11, 983, "分为三部", { prev_id: 10, lifecycle_effect: "deactivate" }),
+        timepoint(12, 1003, "三部重合为三司", { prev_id: 11, lifecycle_effect: "activate" }),
+      ],
+      2: [timepoint(20, 989, "始置", { event_type: "establish", lifecycle_effect: "activate" })],
+      3: [timepoint(30, 975, "始置", { event_type: "establish", lifecycle_effect: "activate" })],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+      { id: 41, parent: 1, child: 3, periods: [], states: [{ id: 41, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  const during = buildYearSnapshot(data, 995);
+  assert.equal(during.entityIds.has(2), true);
+  assert.equal(during.unparentedIds.has(2), true);
+  // 上级在时设立、无撤销记载的下级，上级缺席时仍连带隐去。
+  assert.equal(during.entityIds.has(3), false);
+  const restored = buildYearSnapshot(data, 1005);
+  assert.equal(restored.unparentedIds.has(2), false);
+  assert.equal(restored.hierarchyEdges.some((edge) => edge.child === 2 && edge.parent === 1), true);
+  assert.equal(buildYearSnapshot(data, 985).entityIds.has(2), false);
+  // 上级复设后下级已挂回；上级再次罢废时按常规连带隐去，不再豁免。
+  // 截面索引按数据对象缓存，改数据须用新对象。
+  const later = {
+    ...data,
+    timepoints: {
+      ...data.timepoints,
+      1: [...data.timepoints[1], timepoint(13, 1082, "罢三司", { prev_id: 12, lifecycle_effect: "deactivate" })],
+    },
+  };
+  assert.equal(buildYearSnapshot(later, 1090).entityIds.has(2), false);
+});
+
+test("上级改名期间原下级挂到新名之下，旧名复称后挂回", () => {
+  // 淳化四年十月三司改为总计司，五年十二月复为三司；开拆司无撤销记载。
+  const data = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "总计司", type: "机构" },
+      { id: 3, title: "三司开拆司", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        timepoint(11, 993, "改为总计司", { prev_id: 10 }),
+        timepoint(12, 994, "总计司复为三司", { prev_id: 11, event_type: "restore", lifecycle_effect: "activate", month: 12 }),
+      ],
+      2: [
+        timepoint(20, 993, "由三司改名", { event_type: "rename", lifecycle_effect: "activate" }),
+        timepoint(21, 994, "复为三司", { prev_id: 20, lifecycle_effect: "deactivate", month: 12 }),
+      ],
+      3: [timepoint(30, 960, "宋初已置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 3, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [
+      { source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] },
+      { source: 2, target: 1, states: [{ subject_timepoint_id: 21, object_timepoint_id: 12 }] },
+    ],
+  };
+  const renamed = buildMomentSnapshot(data, 994.5);
+  assert.equal(renamed.entityIds.has(1), false);
+  assert.equal(renamed.entityIds.has(3), true);
+  assert.equal(renamed.unparentedIds.has(3), false);
+  assert.deepEqual(
+    renamed.hierarchyEdges.filter((edge) => edge.child === 3).map((edge) => [edge.parent, edge.carriedFrom]),
+    [[2, 1]],
+  );
+  const restored = buildYearSnapshot(data, 995);
+  assert.deepEqual(restored.hierarchyEdges.filter((edge) => edge.child === 3).map((edge) => edge.parent), [1]);
+});
+
+test("一对一演变不是改名时下级不转挂，旧名改名后又复置则不再沿用旧改名", () => {
+  // 三司职事归户部（并入，不是改名）：下级随三司罢废。
+  const merged = {
+    entities: [
+      { id: 1, title: "三司", type: "机构" },
+      { id: 2, title: "尚书省户部", type: "机构" },
+      { id: 3, title: "三司开拆司", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }), timepoint(11, 1082, "罢三司", { prev_id: 10, lifecycle_effect: "deactivate" })],
+      2: [timepoint(20, 1082, "三司职事归户部", { event_type: "duty_transfer", lifecycle_effect: "activate" })],
+      3: [timepoint(30, 960, "宋初已置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 3, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [{ source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] }],
+  };
+  assert.equal(buildYearSnapshot(merged, 1090).entityIds.has(3), false);
+
+  // 国子监 989 年改国子学、994 年复为国子监；1129 年并入礼部而退出时不能再挂到国子学。
+  const school = {
+    entities: [
+      { id: 1, title: "国子监", type: "机构" },
+      { id: 2, title: "国子学", type: "机构" },
+      { id: 3, title: "国子监书库", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, 960, "沿置", { lifecycle_effect: "activate" }),
+        timepoint(11, 989, "改为国子学", { prev_id: 10 }),
+        timepoint(12, 994, "复为国子监", { prev_id: 11, event_type: "restore", lifecycle_effect: "activate" }),
+        timepoint(13, 1129, "并入礼部", { prev_id: 12, lifecycle_effect: "deactivate" }),
+      ],
+      2: [timepoint(20, 989, "由国子监改名", { event_type: "rename", lifecycle_effect: "activate" })],
+      3: [timepoint(30, 960, "宋初已置")],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 3, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 30 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [{ source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] }],
+  };
+  assert.equal(buildYearSnapshot(school, 990).hierarchyEdges.some((edge) => edge.parent === 2 && edge.child === 3), true);
+  assert.equal(buildYearSnapshot(school, 1130).entityIds.has(3), false);
 });

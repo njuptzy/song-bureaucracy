@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -15,7 +16,17 @@ from pathlib import Path
 from typing import Callable
 
 
+try:
+    from timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
+except ModuleNotFoundError:
+    from vis.backend.timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
+
 EDITABLE_FIELDS = {
+    # 实体本身不直接改字段，只支持把重复实体合并进另一个实体（action=merge），
+    # 以及新增官职实体（action=insert），用于补原文明载而库中缺失的官职（如
+    # 只写“某司吏额若干人”而未抽出官职的整体吏额）。
+    "Entities": set(),
+    "TimelineEvents": TIMELINE_FIELDS,
     "Timepoints": {
         "time", "event", "event_type", "lifecycle_effect", "attr_category",
         "attr_officer_type", "attr_grade", "quotation",
@@ -30,8 +41,12 @@ EVENT_TYPES = {
     "record",
 }
 LIFECYCLE_EFFECTS = {"activate", "preserve", "deactivate", "ignore"}
-SUPPORTED_TABLES = ("Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes")
+SUPPORTED_TABLES = (
+    "Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents", "BuildRecords",
+)
 ROW_KEYS = {
+    "TimelineEvents": "id",
+    "BuildRecords": "id",
     "Entities": "id",
     "Timepoints": "id",
     "Relationships": "id",
@@ -56,8 +71,18 @@ def is_temp(value) -> bool:
     return isinstance(value, str) and value.startswith("tmp:")
 
 
+# 上下级机构可新增：用于补辞典明载而原抽取遗漏的隶属（如“分隶”机构在另一上级设立后
+# 的并行隶属）；新增边与改挂一样经过端点类型、自指与时序环校验。
+INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属", "上下级机构")
+# 可新增的实体类型：目前只开放官职。机构的新增牵涉层级、分类与辞典条目序，
+# 仍须经抽取管线。
+INSERTABLE_ENTITY_TYPES = ("官职",)
+
+
 def editable_relation_kind(relation_type: str | None) -> str | None:
     """Return the supported editor family without changing relation semantics."""
+    if relation_type == "上下级机构":
+        return "hierarchy"
     if relation_type == "编制隶属":
         return "staff"
     if relation_type == "前后演变" or str(relation_type or "").startswith("演变·"):
@@ -259,6 +284,22 @@ class RevisionStore:
                 self._set_meta(connection, "expected_fingerprint", fingerprint)
                 self._set_meta(connection, "expected_marker", self._file_marker())
 
+    def register_schema_baseline(self, summary: str) -> dict:
+        """Explicit migration entrypoint, never used to bypass edit-time conflicts."""
+        with self._lock, self._revision_connection() as connection:
+            if connection.execute('SELECT count(*) FROM DraftGroups').fetchone()[0]:
+                raise RevisionError('存在未处理草稿，不能迁移字段基线', code='DRAFT_NOT_EMPTY')
+            with self._entries_connection() as entries:
+                fingerprint = self._content_fingerprint(entries)
+            if fingerprint != self._meta(connection, 'expected_fingerprint'):
+                baseline_hash = hashlib.sha256(f'timeline-schema-baseline\n{fingerprint}'.encode()).hexdigest()
+                connection.execute('INSERT OR IGNORE INTO RevisionCommits(hash,parent_hash,summary,created_at,reverts_hash,operation_count,result_fingerprint,is_baseline) VALUES (?,NULL,?,?,NULL,0,?,1)',
+                    (baseline_hash,summary,utc_now(),fingerprint))
+                self._set_meta(connection,'head',baseline_hash)
+                self._set_meta(connection,'expected_fingerprint',fingerprint)
+            self._set_meta(connection,'expected_marker',self._file_marker())
+        return self.state()
+
     @staticmethod
     def _meta(connection: sqlite3.Connection, key: str) -> str | None:
         row = connection.execute("SELECT value FROM RevisionMeta WHERE key = ?", (key,)).fetchone()
@@ -363,13 +404,87 @@ class RevisionStore:
             key = token(operation["target_id"])
             if operation["action"] == "delete":
                 table_state.pop(key, None)
+            elif operation["action"] == "update":
+                current = table_state.get(key)
+                if current is not None:
+                    table_state[key] = self._rebase_update(current, operation)
             else:
                 table_state[key] = dict(operation["after"])
         return state
 
+    @staticmethod
+    def _json_object(value) -> dict:
+        if isinstance(value, dict):
+            return dict(value)
+        if isinstance(value, str):
+            try:
+                decoded = json.loads(value or "{}")
+                return dict(decoded) if isinstance(decoded, dict) else {}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return {}
+        return {}
+
+    def _rebase_update(self, current: dict, operation: dict) -> dict:
+        """Apply only this operation's changed fields to the current row.
+
+        Draft rows retain complete before/after snapshots for history. A later
+        draft therefore contains values introduced by earlier groups. If one of
+        those earlier groups is removed, the remaining operation must not bring
+        its values back or compare its stale whole-row snapshot at commit time.
+        """
+        before = operation.get("before") or {}
+        after = operation.get("after") or {}
+        result = dict(current)
+        key_name = ROW_KEYS[operation["target_table"]]
+        missing = object()
+        for field in set(before) | set(after):
+            if field == key_name:
+                continue
+            if field == "field_overrides" and operation["target_table"] == "TimelineEvents":
+                before_overrides = self._json_object(before.get(field))
+                after_overrides = self._json_object(after.get(field))
+                current_overrides = self._json_object(result.get(field))
+                for override_key in set(before_overrides) | set(after_overrides):
+                    if before_overrides.get(override_key, missing) == after_overrides.get(override_key, missing):
+                        continue
+                    if override_key in after_overrides:
+                        current_overrides[override_key] = after_overrides[override_key]
+                    else:
+                        current_overrides.pop(override_key, None)
+                result[field] = canonical_json(current_overrides)
+                continue
+            if before.get(field, missing) == after.get(field, missing):
+                continue
+            if field in after:
+                result[field] = after[field]
+            else:
+                result.pop(field, None)
+        return result
+
     def _ensure_editable(self, table: str, action: str, after: dict | None) -> None:
         if table not in EDITABLE_FIELDS:
             raise RevisionError("第一阶段只能修改时间点和前后演变关系", code="TABLE_NOT_EDITABLE")
+        if table == "Entities":
+            if action == "insert":
+                if not isinstance(after, dict):
+                    raise RevisionError("新增实体缺少 after 字段", code="MISSING_AFTER")
+                if not str(after.get("title") or "").strip():
+                    raise RevisionError("新增实体必须填写名称", code="MISSING_TITLE")
+                if after.get("type") not in INSERTABLE_ENTITY_TYPES:
+                    raise RevisionError(
+                        f"目前只能新增{'、'.join(INSERTABLE_ENTITY_TYPES)}实体", code="ENTITY_TYPE_NOT_INSERTABLE"
+                    )
+                invalid = set(after) - {"title", "type", "quotation"}
+                if invalid:
+                    raise RevisionError(
+                        f"新增实体不可填写字段：{', '.join(sorted(invalid))}", code="FIELD_NOT_EDITABLE"
+                    )
+                return
+            if action != "merge":
+                raise RevisionError("实体只支持合并（merge）与新增官职（insert）", code="INVALID_ACTION")
+            if not isinstance(after, dict) or after.get("into") is None:
+                raise RevisionError("合并操作须在 after.into 指定并入的实体", code="MISSING_AFTER")
+            return
         if action not in {"insert", "update", "delete"}:
             raise RevisionError("操作类型必须是 insert、update 或 delete", code="INVALID_ACTION")
         if action != "delete" and not isinstance(after, dict):
@@ -455,7 +570,42 @@ class RevisionStore:
             target_id = f"tmp:{uuid.uuid4().hex}"
 
         operations: list[dict] = []
-        if table == "Timepoints":
+        if table == "Entities" and action == "insert":
+            after = {
+                "title": str(after_input["title"]).strip(),
+                "type": after_input["type"],
+                "quotation": str(after_input.get("quotation") or (evidence[0]["quotation"] if evidence else "")),
+            }
+            duplicate = next((
+                row for row in state["Entities"].values()
+                if row.get("type") == after["type"] and str(row.get("title") or "").strip() == after["title"]
+            ), None)
+            if duplicate is not None:
+                raise RevisionError(
+                    f"已有同名{after['type']}实体（{duplicate['id']}），请直接关联该实体", code="DUPLICATE_ENTITY"
+                )
+            operations.append(self._new_operation(
+                state, group_id=group_id, action="insert", table=table,
+                target_id=target_id, after=after, automatic=False, reason=reason,
+            ))
+        elif table == "Entities":
+            operations.extend(self._expand_entity_merge(state, group_id, target_id, after_input["into"], reason))
+        elif table == "TimelineEvents":
+            if action != "update":
+                raise RevisionError("统一事件目前通过字段校订更新，新增来自数据转换", code="INVALID_ACTION")
+            current = state[table].get(token(target_id))
+            if current is None:
+                raise RevisionError("事件不存在", code="ROW_NOT_FOUND")
+            after = dict(after_input)
+            overrides = json.loads(current.get("field_overrides") or "{}")
+            overrides.update(after)
+            after["field_overrides"] = canonical_json(overrides)
+            errors = validate_event({**current, **after}, set(state["Entities"]))
+            if errors:
+                raise RevisionError("；".join(errors), code="INVALID_TIMELINE_EVENT")
+            operations.append(self._new_operation(state, group_id=group_id, action=action, table=table,
+                target_id=target_id, after=after, automatic=False, reason=reason))
+        elif table == "Timepoints":
             if action == "insert":
                 after = dict(after_input)
                 if after.get("entity_id") is None:
@@ -569,7 +719,14 @@ class RevisionStore:
         else:
             if action == "insert":
                 after = dict(after_input)
-                after["relation_type"] = "前后演变"
+                # 可新增前后演变与编制隶属；未指定类型时沿用原默认的前后演变。
+                relation_type = str(after.get("relation_type") or "前后演变").strip()
+                if relation_type not in INSERTABLE_RELATION_TYPES:
+                    raise RevisionError(
+                        f"不支持新增“{relation_type}”关系类型，目前只能新增：{'、'.join(INSERTABLE_RELATION_TYPES)}",
+                        code="RELATION_TYPE_NOT_INSERTABLE",
+                    )
+                after["relation_type"] = relation_type
                 after.setdefault("staff_quota", None)
                 after.setdefault("staff_type", None)
                 after.setdefault("quotation", evidence[0]["quotation"] if evidence else "")
@@ -578,7 +735,7 @@ class RevisionStore:
                 current = state["Relationships"].get(token(target_id))
                 if not current or editable_relation_kind(current.get("relation_type")) is None:
                     raise RevisionError(
-                        "当前仅支持修改前后演变、结构演变和编制隶属关系",
+                        "当前仅支持修改上下级机构、前后演变、结构演变和编制隶属关系",
                         code="RELATION_NOT_EDITABLE",
                     )
                 if evidence and evidence[0]["mode"] == "new" and evidence[0]["quotation"]:
@@ -587,7 +744,7 @@ class RevisionStore:
                 current = state["Relationships"].get(token(target_id))
                 if not current or editable_relation_kind(current.get("relation_type")) is None:
                     raise RevisionError(
-                        "当前仅支持删除前后演变、结构演变和编制隶属关系",
+                        "当前仅支持删除上下级机构、前后演变、结构演变和编制隶属关系",
                         code="RELATION_NOT_EDITABLE",
                     )
                 for citation_row in list(state["Citations"].values()):
@@ -606,14 +763,16 @@ class RevisionStore:
             ))
 
         manual = next((operation for operation in operations if not operation["automatic"]), None)
-        if manual and manual["action"] != "delete":
+        # 合并的人工操作是删除来源实体；证据挂到并入后的目标实体上，库中可查。
+        merge_into = after_input.get("into") if table == "Entities" and action == "merge" else None
+        if manual and (manual["action"] != "delete" or merge_into is not None):
             for item in evidence:
                 if item["mode"] != "new":
                     continue
                 citation_id = f"tmp:{uuid.uuid4().hex}"
                 citation_after = {
                     "target_table": self._citation_target(table),
-                    "target_id": target_id,
+                    "target_id": merge_into if merge_into is not None else target_id,
                     "citation": item["citation"],
                     "quotation": item["quotation"],
                     "note": item["note"],
@@ -624,6 +783,88 @@ class RevisionStore:
                     target_id=citation_id, after=citation_after, automatic=True, reason=reason,
                 ))
         return operations
+
+    def _expand_entity_merge(self, state: dict, group_id: str, source_id, into_id, reason: str) -> list[dict]:
+        """把重复实体 source 并入 into：时间点改属 into 并接到其时间点链末尾，指向 source 的
+        引文、构建记录、统一事件改指 into，最后删除 source。关系挂在时间点上，随时间点一起转移。"""
+        source = state["Entities"].get(token(source_id))
+        into = state["Entities"].get(token(into_id))
+        if source is None or into is None:
+            raise RevisionError("合并的实体不存在", code="ROW_NOT_FOUND", status=404)
+        if token(source_id) == token(into_id):
+            raise RevisionError("不能把实体合并到自身", code="INVALID_MERGE")
+        if source.get("type") != into.get("type"):
+            raise RevisionError("只能合并同类型的实体（机构并入机构、官职并入官职）", code="INVALID_MERGE")
+        operations: list[dict] = []
+
+        def auto(table, target, after):
+            operations.append(self._new_operation(
+                state, group_id=group_id, action="update", table=table,
+                target_id=target, after=after, automatic=True, reason=reason,
+            ))
+
+        def points_of(entity_id):
+            return [row for row in state["Timepoints"].values() if token(row.get("entity_id")) == token(entity_id)]
+
+        moving = points_of(source_id)
+        into_points = points_of(into_id)
+        # 两条链首尾相接：into 链尾（取年份最晚者）→ source 链首，保持各自原有次序。
+        into_tail = max(
+            (row for row in into_points if row.get("succ_id") is None),
+            key=lambda row: (self._point_year(state, row), row.get("id")),
+            default=None,
+        )
+        source_head = min(
+            (row for row in moving if row.get("prev_id") is None),
+            key=lambda row: (self._point_year(state, row), row.get("id")),
+            default=None,
+        )
+        for row in moving:
+            auto("Timepoints", row["id"], {"entity_id": into["id"]})
+        if into_tail is not None and source_head is not None:
+            auto("Timepoints", into_tail["id"], {"succ_id": source_head["id"]})
+            auto("Timepoints", source_head["id"], {"prev_id": into_tail["id"]})
+        for row in list(state["Citations"].values()):
+            if row.get("target_table") == "Entities" and token(row.get("target_id")) == token(source_id):
+                auto("Citations", row["id"], {"target_id": into["id"]})
+        for row in list(state.get("BuildRecords", {}).values()):
+            if row.get("target_table") == "Entities" and token(row.get("target_id")) == token(source_id):
+                auto("BuildRecords", row["id"], {"target_id": into["id"]})
+        for row in list(state.get("TimelineEvents", {}).values()):
+            changes = {
+                field: into["id"]
+                for field in ("entity_id", "source_entity_id", "target_entity_id")
+                if token(row.get(field)) == token(source_id)
+            }
+            if changes:
+                auto("TimelineEvents", row["id"], changes)
+        operations.append(self._new_operation(
+            state, group_id=group_id, action="delete", table="Entities",
+            target_id=source_id, after=None, automatic=False, reason=reason,
+        ))
+        return operations
+
+    def _orphan_relation_event_fixes(self, state: dict, group_id: str, reason: str) -> list[dict]:
+        operations = []
+        relation_ids = set(state["Relationships"])
+        for row in list(state.get("TimelineEvents", {}).values()):
+            key = str(row.get("source_key") or "")
+            if not row.get("active") or not key.startswith("R") or not key[1:].isdigit():
+                continue
+            if key[1:] in relation_ids:
+                continue
+            operations.append(self._new_operation(
+                state, group_id=group_id, action="update", table="TimelineEvents",
+                target_id=row["id"], after={"active": 0}, automatic=True,
+                reason=reason or "来源关系已删除，统一事件随之失效",
+            ))
+        return operations
+
+    @staticmethod
+    def _point_year(state: dict, row: dict) -> int:
+        normalized = state.get("NormalizedTimes", {}).get(token(row.get("id"))) or {}
+        year = normalized.get("year_start")
+        return int(year) if isinstance(year, int) else -10**6
 
     def _normalize_evidence(self, state: dict, request: list, operation_request: dict) -> list[dict]:
         if not isinstance(request, list) or not request:
@@ -640,7 +881,11 @@ class RevisionStore:
                 row = state["Citations"].get(token(citation_id))
                 if not row:
                     raise RevisionError("关联的已有证据不存在", code="EVIDENCE_NOT_FOUND")
-                if row.get("target_table") != target_table or token(row.get("target_id")) != token(target_id):
+                same_target = row.get("target_table") == target_table and token(row.get("target_id")) == token(target_id)
+                if target_table == "TimelineEvents":
+                    event = state["TimelineEvents"].get(token(target_id)) or {}
+                    same_target = same_target or row["id"] in json.loads(event.get("event_evidence_ids") or "[]")
+                if not same_target:
                     raise RevisionError("已有证据不属于当前事实", code="EVIDENCE_TARGET_MISMATCH")
                 result.append({
                     "mode": "existing",
@@ -668,9 +913,8 @@ class RevisionStore:
         return result
 
     def add_group(self, payload: dict) -> dict:
+        # 修改理由选填：留空时历史按操作组标签回退，提交说明也按标签汇总。
         reason = str(payload.get("reason") or "").strip()
-        if not reason:
-            raise RevisionError("修改理由不能为空", code="REASON_REQUIRED")
         requests = payload.get("operations")
         if not isinstance(requests, list) or not requests:
             raise RevisionError("操作组不能为空", code="OPERATIONS_REQUIRED")
@@ -705,6 +949,9 @@ class RevisionStore:
                 all_operations.extend(
                     self._expand_manual_operation(state, group_id, request, reason, evidence)
                 )
+            # 删除关系后，由它生成的统一事件（source_key 为 R<关系号>）一并失效；
+            # 顺带修复此前删除关系时遗留的悬空事件。
+            all_operations.extend(self._orphan_relation_event_fixes(state, group_id, reason))
             errors = self._validate_changed_state(state, all_operations)
             if errors:
                 raise RevisionError(errors[0], code="DRAFT_VALIDATION_FAILED")
@@ -860,8 +1107,145 @@ class RevisionStore:
             connection.commit()
         return self.state()
 
+    def _hierarchy_errors(self, state: dict, changed_ids: set[str]) -> list[str]:
+        """Validate edited edges in their temporal graph, not the union of history.
+
+        Only cycles involving an edited edge block the revision. For each child,
+        later dated affiliation replaces earlier affiliation; simultaneous parents
+        remain possible. A potential loop involving undated evidence must be
+        dated before accepting the edit; unrelated historical loops are ignored.
+        """
+        changed = {key: state["Relationships"][key] for key in changed_ids
+                   if key in state["Relationships"]
+                   and state["Relationships"][key].get("relation_type") == "上下级机构"}
+        if not changed:
+            return []
+        errors = []
+        for key, row in changed.items():
+            points = [state["Timepoints"].get(token(row.get(field))) for field in ("subject_id", "object_id")]
+            if not all(points):
+                errors.append(f"上下级关系 {key} 的端点不存在")
+                continue
+            entities = [state["Entities"].get(token(point.get("entity_id"))) for point in points]
+            if not all(entity and entity.get("type") == "机构" for entity in entities):
+                errors.append(f"上下级关系 {key} 两端必须都是机构")
+            elif token(points[0]["entity_id"]) == token(points[1]["entity_id"]):
+                errors.append(f"上下级关系 {key} 不能将机构设为自己的上级")
+        if errors:
+            return errors
+        moments, normalized_cache, normalized_points = {}, {}, {}
+        for key, point in state["Timepoints"].items():
+            raw_time = point.get("time") or ""
+            if raw_time not in normalized_cache:
+                normalized_cache[raw_time] = self.normalizer(raw_time)
+            normalized = normalized_cache[raw_time]
+            normalized_points[key] = normalized
+            year = normalized.get("year_start")
+            if year is not None and normalized.get("time_type") in {"exact", "range", "bounded"}:
+                if normalized.get("time_type") == "bounded":
+                    moments[key] = (normalized.get("year_end") or year, 0, 0, 0)
+                else:
+                    month = normalized.get("month") or 0
+                    moments[key] = (year, month, (normalized.get("is_leap_month") or 0) if month else 0,
+                                    (normalized.get("day") or 0) if month else 0)
+        edges, possible_graph, unknown_edges = [], {}, set()
+        for key, row in state["Relationships"].items():
+            if row.get("relation_type") != "上下级机构":
+                continue
+            s, o = token(row.get("subject_id")), token(row.get("object_id"))
+            if s not in state["Timepoints"] or o not in state["Timepoints"]:
+                continue
+            parent = token(state["Timepoints"][s]["entity_id"])
+            child = token(state["Timepoints"][o]["entity_id"])
+            # snapshot.relationEffectiveYear uses whichever endpoints are dated;
+            # a single dated endpoint already supplies the relationship moment.
+            endpoint_moments = [moments[key] for key in (s, o) if key in moments]
+            unknown = not endpoint_moments
+            possible_graph.setdefault(parent, []).append((child, unknown))
+            if unknown:
+                unknown_edges.add(key)
+            if unknown:
+                continue
+            child_event = state["Timepoints"][o].get("event") or ""
+            additive = "附属机构" in child_event and not re.search(r"改隶|转隶|改归", child_event)
+            group = (child, parent if additive else None)
+            edges.append((key, parent, child, max(endpoint_moments), group))
+        if unknown_edges:
+            for key, row in changed.items():
+                parent = token(state["Timepoints"][token(row["subject_id"])]["entity_id"])
+                child = token(state["Timepoints"][token(row["object_id"])]["entity_id"])
+                pending, seen = [(child, key in unknown_edges)], set()
+                while pending:
+                    node, unknown = pending.pop()
+                    if node == parent and unknown:
+                        return [f"上下级关系 {key} 可能形成循环，相关关系时间未明，请先核定时间"]
+                    if (node, unknown) not in seen:
+                        seen.add((node, unknown))
+                        pending.extend((target, unknown or undated) for target, undated in possible_graph.get(node, ()))
+        edited_edges = [edge for edge in edges if edge[0] in changed]
+        if not edited_edges:
+            return []
+        earliest = min(edge[3] for edge in edited_edges)
+        # Entity deactivation can end a path before a later reverse affiliation.
+        lifecycle = {}
+        def chain_depth(key):
+            depth, seen = 0, set()
+            point = state["Timepoints"][key]
+            entity = point.get("entity_id")
+            while point.get("prev_id") is not None:
+                previous = token(point["prev_id"])
+                if previous in seen:
+                    break
+                seen.add(previous)
+                point = state["Timepoints"].get(previous)
+                if not point or point.get("entity_id") != entity:
+                    break
+                depth += 1
+            return depth
+        for key, point in state["Timepoints"].items():
+            effect = point.get("lifecycle_effect")
+            if key in moments and effect in {"activate", "deactivate"}:
+                normalized = normalized_points[key]
+                point_id = point.get("id")
+                order = int(point_id) if str(point_id).isdigit() else 0
+                lifecycle.setdefault(token(point["entity_id"]), []).append((moments[key],
+                    normalized.get("year_end") or normalized.get("year_start"), chain_depth(key), order, effect))
+        boundaries = sorted({edge[3] for edge in edges if edge[3] >= earliest}
+                            | {event[0] for events in lifecycle.values() for event in events if event[0] >= earliest})
+        for cutoff in boundaries:
+            inactive = set()
+            for entity, events in lifecycle.items():
+                past = [event for event in events if event[0] <= cutoff]
+                if past and max(past)[-1] == "deactivate":
+                    inactive.add(entity)
+            latest = {}
+            for _, parent, child, moment, group in edges:
+                if moment <= cutoff:
+                    latest[group] = max(latest.get(group, moment), moment)
+            graph = {}
+            active = []
+            for edge in edges:
+                key, parent, child, moment, group = edge
+                if moment == latest.get(group) and parent not in inactive and child not in inactive:
+                    graph.setdefault(parent, set()).add(child)
+                    if key in changed:
+                        active.append(edge)
+            for key, parent, child, _, _ in active:
+                pending, seen = [child], set()
+                while pending:
+                    node = pending.pop()
+                    if node == parent:
+                        return [f"上下级关系 {key} 在 {cutoff[0]} 年形成层级循环"]
+                    if node not in seen:
+                        seen.add(node)
+                        pending.extend(graph.get(node, ()))
+        return []
+
     def _validate_changed_state(self, state: dict, operations: list[dict]) -> list[str]:
         errors = []
+        for operation in operations:
+            if operation['target_table'] == 'TimelineEvents' and operation['action'] != 'delete':
+                errors.extend(validate_event(state['TimelineEvents'][token(operation['target_id'])], set(state['Entities'])))
         changed_timepoints = {
             token(operation["target_id"])
             for operation in operations
@@ -897,7 +1281,7 @@ class RevisionStore:
                 continue
             relation_kind = editable_relation_kind(row.get("relation_type"))
             if relation_kind is None:
-                errors.append(f"关系 {relation_id} 不属于可校订的演变或编制关系")
+                errors.append(f"关系 {relation_id} 不属于可校订的层级、演变或编制关系")
                 continue
             source = state["Timepoints"].get(token(row.get("subject_id")))
             target = state["Timepoints"].get(token(row.get("object_id")))
@@ -913,6 +1297,7 @@ class RevisionStore:
                     errors.append(f"编制关系 {relation_id} 的目标必须是官职")
             elif source_entity and target_entity and source_entity.get("type") != target_entity.get("type"):
                 errors.append(f"关系 {relation_id} 两端实体类型不一致")
+        errors.extend(self._hierarchy_errors(state, changed_relations))
         return errors
 
     def preview(self) -> dict:
@@ -923,21 +1308,32 @@ class RevisionStore:
             base_state = self._materialize(connection, [])
             patch = {}
             for table, public_name in (
+                ("Entities", "entities"),
                 ("Timepoints", "timepoints"),
                 ("Relationships", "relationships"),
                 ("Citations", "citations"),
                 ("NormalizedTimes", "normalized_times"),
+                ("TimelineEvents", "timeline_events"),
             ):
                 base_rows = base_state[table]
                 final_rows = state[table]
                 upsert = [row for key, row in final_rows.items() if base_rows.get(key) != row]
                 deleted = [base_rows[key][ROW_KEYS[table]] for key in base_rows.keys() - final_rows.keys()]
                 patch[public_name] = {"upsert": upsert, "delete": deleted}
-            normalized = {token(row["timepoint_id"]): row for row in patch["normalized_times"]["upsert"]}
+            # 插入相邻时间点只改写邻居的链指针，邻居的标准化时间并未变化、不在
+            # normalized_times 补丁里；前端按整行替换时间点，所以每个补丁行都要带上
+            # 最终状态里的标准化时间，否则邻居丢失年份，存废判定随之出错。
             for row in patch["timepoints"]["upsert"]:
-                row.update(normalized.get(token(row["id"]), {}))
+                row.update(state["NormalizedTimes"].get(token(row["id"]), {}))
             affected_entities = set()
             affected_years = set()
+            for operation in operations:
+                if operation['target_table'] != 'TimelineEvents': continue
+                for row in (operation.get('before'),operation.get('after')):
+                    if not row: continue
+                    affected_entities.update(row.get(key) for key in ('entity_id','source_entity_id','target_entity_id'))
+                    if row.get('time_type')=='exact' and row.get('event_time') is not None:
+                        affected_years.add(int(row['event_time']))
             for row in patch["timepoints"]["upsert"]:
                 affected_entities.add(row.get("entity_id"))
                 for key in ("year_start", "year_end"):
@@ -994,7 +1390,11 @@ class RevisionStore:
             return {
                 "patch": patch,
                 "differences": differences,
-                "affected_entity_ids": sorted(value for value in affected_entities if value is not None),
+                # 新增实体在提交前是 tmp: 字符串 ID，与整数 ID 分开排序。
+                "affected_entity_ids": sorted(
+                    (value for value in affected_entities if value is not None),
+                    key=lambda value: (isinstance(value, str), str(value) if isinstance(value, str) else value),
+                ),
                 "affected_years": sorted(affected_years),
                 "validation": {"valid": not errors, "errors": errors},
                 "state": self.state(),
@@ -1040,24 +1440,23 @@ class RevisionStore:
             table = operation["target_table"]
             key_name = ROW_KEYS[table]
             target_id = operation["target_id"]
-            before = self._resolve_row(operation["before"], temp_ids)
+            recorded_before = self._resolve_row(operation["before"], temp_ids)
             if operation["action"] == "insert" and is_temp(target_id) and target_id not in temp_ids:
                 unresolved_after = dict(operation["after"] or {})
                 unresolved_after.pop(key_name, None)
                 after = self._resolve_row(unresolved_after, temp_ids)
             else:
                 after = self._resolve_row(operation["after"], temp_ids)
+            current = None
             if operation["action"] in {"update", "delete"}:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
                 current_row = connection.execute(
                     f'SELECT * FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 ).fetchone()
                 current = dict(current_row) if current_row else None
-                if current != before:
+                if current is None:
                     raise RevisionError(
-                        f"{table} {resolved_id} 已变化，提交被拒绝",
-                        code="STALE_BEFORE_VALUE",
-                        status=409,
+                        f"{table} {resolved_id} 不存在", code="ROW_NOT_FOUND", status=404
                     )
             if operation["action"] == "insert":
                 insert_row = dict(after or {})
@@ -1082,22 +1481,28 @@ class RevisionStore:
                 resolved_id = actual_id
             elif operation["action"] == "update":
                 resolved_id = self._resolve_temp(target_id, temp_ids)
-                columns = [column for column in self._columns(connection, table, "data") if column != key_name]
-                connection.execute(
-                    f'UPDATE data."{table}" SET '
-                    + ",".join(f'"{column}"=?' for column in columns)
-                    + f' WHERE "{key_name}"=?',
-                    [after.get(column) for column in columns] + [resolved_id],
-                )
+                after = self._resolve_row(self._rebase_update(current, operation), temp_ids)
+                columns = [
+                    column for column in self._columns(connection, table, "data")
+                    if column != key_name and current.get(column) != after.get(column)
+                ]
+                if columns:
+                    connection.execute(
+                        f'UPDATE data."{table}" SET '
+                        + ",".join(f'"{column}"=?' for column in columns)
+                        + f' WHERE "{key_name}"=?',
+                        [after.get(column) for column in columns] + [resolved_id],
+                    )
             else:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
                 connection.execute(
                     f'DELETE FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 )
+                after = None
             realized.append({
                 **operation,
                 "target_id": token(resolved_id),
-                "before": before,
+                "before": current if operation["action"] in {"update", "delete"} else recorded_before,
                 "after": after,
             })
         return realized
@@ -1118,9 +1523,13 @@ class RevisionStore:
                     SELECT 1 FROM data.Timepoints t WHERE t.id=c.target_id))
                OR (c.target_table='Relationships' AND NOT EXISTS(
                     SELECT 1 FROM data.Relationships r WHERE r.id=c.target_id))
-               OR c.target_table NOT IN ('Entities','Timepoints','Relationships')
+               OR c.target_table NOT IN ('Entities','Timepoints','Relationships','TimelineEvents')
             """
         ).fetchone()[0]
+        if self._table_exists(connection, 'TimelineEvents', 'data'):
+            orphan_citations += connection.execute("SELECT count(*) FROM data.Citations c WHERE c.target_table='TimelineEvents' AND NOT EXISTS (SELECT 1 FROM data.TimelineEvents e WHERE e.id=c.target_id)").fetchone()[0]
+        else:
+            orphan_citations += connection.execute("SELECT count(*) FROM data.Citations WHERE target_table='TimelineEvents'").fetchone()[0]
         if orphan_citations:
             raise RevisionError("引用孤儿检查失败", code="ORPHAN_CITATION_CHECK_FAILED")
         chain_error = connection.execute(
@@ -1141,6 +1550,8 @@ class RevisionStore:
             and operation["action"] != "delete"
             and not operation["automatic"]
         ]
+        # 与草稿校验同一规则：编制为机构→官职，层级为机构→机构且无同时段循环。
+        changed_hierarchy_ids = set()
         for relation_id in changed_relation_ids:
             row = connection.execute(
                 """
@@ -1154,8 +1565,24 @@ class RevisionStore:
                 """,
                 (relation_id,),
             ).fetchone()
-            if not row or row[0] != "前后演变" or row[1] != row[2]:
+            kind = editable_relation_kind(row[0]) if row else None
+            if kind == "staff":
+                if row[1] != "机构" or row[2] != "官职":
+                    raise RevisionError("编制隶属关系必须由机构指向官职", code="INVALID_RELATION_ENDPOINTS")
+            elif kind == "hierarchy":
+                changed_hierarchy_ids.add(token(relation_id))
+                if row[1] != "机构" or row[2] != "机构":
+                    raise RevisionError("上下级关系两端必须都是机构", code="INVALID_RELATION_ENDPOINTS")
+            elif kind != "evolution" or row[0] != "前后演变" or row[1] != row[2]:
                 raise RevisionError("前后演变关系端点类型或方向非法", code="INVALID_RELATION_ENDPOINTS")
+        hierarchy_state = {table: {} for table in SUPPORTED_TABLES}
+        if changed_hierarchy_ids:
+            for table in ("Entities", "Timepoints", "Relationships"):
+                hierarchy_state[table] = {token(row["id"]): dict(row)
+                    for row in connection.execute(f'SELECT * FROM data."{table}"')}
+            errors = self._hierarchy_errors(hierarchy_state, changed_hierarchy_ids)
+            if errors:
+                raise RevisionError(errors[0], code="INVALID_HIERARCHY")
         if self._table_exists(connection, "NormalizedTimes", "data"):
             mismatch = connection.execute(
                 """
@@ -1173,7 +1600,9 @@ class RevisionStore:
             if mismatch or orphan:
                 raise RevisionError("标准化时间与时间点不一致", code="NORMALIZED_TIME_MISMATCH")
 
-    def commit(self, summary: str, *, reverts_hash: str | None = None, operations: list[dict] | None = None) -> dict:
+    def commit(self, summary: str, *, reverts_hash: str | None = None, operations: list[dict] | None = None, origin: str = "unknown") -> dict:
+        if origin not in {"manual", "system", "unknown"}:
+            raise RevisionError("无效的提交来源", code="INVALID_ORIGIN")
         summary = str(summary or "").strip()
         if not summary:
             raise RevisionError("提交说明不能为空", code="SUMMARY_REQUIRED")
@@ -1194,6 +1623,13 @@ class RevisionStore:
             try:
                 connection.execute("PRAGMA data.journal_mode = DELETE")
                 connection.execute("BEGIN IMMEDIATE")
+                locked_fingerprint = self._content_fingerprint(connection, "data")
+                if locked_fingerprint != expected_base:
+                    raise RevisionError(
+                        "正式数据库已变化，提交被拒绝",
+                        code="BASE_VERSION_CONFLICT",
+                        status=409,
+                    )
                 realized = self._apply_operations(connection, draft_operations)
                 self._database_checks(connection, realized)
                 parent = self._meta(connection, "head")
@@ -1225,6 +1661,7 @@ class RevisionStore:
                         len(realized), result_fingerprint,
                     ),
                 )
+                self._set_meta(connection, f"commit_origin:{commit_hash}", origin)
                 for order, operation in enumerate(realized, start=1):
                     connection.execute(
                         """
@@ -1300,7 +1737,20 @@ class RevisionStore:
                 """,
                 (max(1, min(int(limit), 200)),),
             )
-            return {"commits": [dict(row) for row in rows], "head": self._meta(connection, "head")}
+            commits = []
+            for row in rows:
+                item = dict(row)
+                if item["is_baseline"]:
+                    origin, label, source = "baseline", "初始基线", "系统初始化或字段迁移"
+                elif item["hash"] == "f369d743b0a8f2ac93d19533121210b93e225500c1f2c75b4c9509a9337757d7":
+                    # Verified historical repair registered by Codex on 2026-09-14.
+                    origin, label, source = "system", "系统修复", "Codex · 关系证据范围修复"
+                else:
+                    origin = self._meta(connection, f"commit_origin:{item['hash']}") or "unknown"
+                    label, source = {"manual": ("人工提交", "修订界面"), "system": ("系统修复", "维护程序"), "unknown": ("来源未记录", "历史记录未保存操作来源")}[origin]
+                item.update(origin=origin, origin_label=label, origin_source=source)
+                commits.append(item)
+            return {"commits": commits, "head": self._meta(connection, "head")}
 
     def delete_commit(self, commit_hash: str) -> dict:
         """Undo and permanently remove the current HEAD commit."""
@@ -1494,4 +1944,5 @@ class RevisionStore:
             summary or f"恢复至版本 {target_hash[:12]}",
             reverts_hash=target_hash,
             operations=operations,
+            origin="manual",
         )

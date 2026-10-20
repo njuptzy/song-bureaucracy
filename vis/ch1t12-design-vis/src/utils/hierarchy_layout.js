@@ -34,11 +34,26 @@ export function subordinateGroupAncestorId(node) {
   return null;
 }
 
+// D3 reverses separation arguments during contour apportionment. Resolve visual
+// left/right from tree order, not call order, for cards extending to one side.
+export function hierarchyCardSeparation(root, leftExtent, rightExtent, pitch = 52) {
+  const order = new Map();
+  root.eachBefore(node => order.set(node, order.size));
+  return (a, b) => {
+    const [left, right] = order.get(a) < order.get(b) ? [a, b] : [b, a];
+    const distance = rightExtent(left) + leftExtent(right) + hierarchyNodeGap(a, b);
+    return Math.max(a.parent === b.parent ? 1 : 1.25, distance / pitch);
+  };
+}
+
 export function hierarchyNodeGap(
   a,
   b,
-  { sibling = 18, cousin = 30, subordinateGroup = 64 } = {},
+  { sibling = 18, cousin = 30, subordinateGroup = 30 } = {},
 ) {
+  // 虚拟分组节点本身是矮横框，彼此按普通兄弟间距紧排；
+  // 只有分属不同组的下级机构之间保留稍宽的分区边界。
+  if (a?.data?.isSubordinateGroup && b?.data?.isSubordinateGroup) return sibling;
   const aGroupId = subordinateGroupAncestorId(a);
   const bGroupId = subordinateGroupAncestorId(b);
   if (aGroupId != null && bGroupId != null && aGroupId !== bGroupId) {

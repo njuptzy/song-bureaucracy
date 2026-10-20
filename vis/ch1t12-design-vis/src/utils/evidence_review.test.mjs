@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  uniqueEvidenceCitations,
+  evidenceReviewButtonLabel,
   evidenceReviewDictionaryHighlights,
   evidenceReviewKey,
   evidenceReviewQuotationHighlights,
   evidenceReviewSections,
   requestCachedEvidenceReview,
+  requestEvidenceReview,
 } from "./evidence_review.js";
 
 test("review key separates citation rows on one timepoint", () => {
@@ -29,7 +32,7 @@ test("supported result keeps each verbatim excerpt separate", () => {
     "核验结论：", "支持片段：", "支持片段：", "事件判断理由：", "事件修改建议：",
     "事件类型核验：", "事件类型相关片段：", "事件类型判断理由：", "事件类型修改建议：",
     "时间类型核验：", "时间类型相关片段：", "时间类型判断理由：", "时间类型修改建议：",
-    "存废影响核验：", "存废影响相关片段：", "存废影响判断理由：", "存废影响修改建议：",
+    "机构状态核验：", "机构状态相关片段：", "机构状态判断理由：", "机构状态修改建议：",
   ]);
   assert.equal(sections[0].reviewTone, "green");
   assert.equal(sections[1].reviewTone, "green");
@@ -127,4 +130,52 @@ test("persistent review lookup restores a result without invoking model generati
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("旧版联合去重保留不同出处和不同校勘说明", () => {
+  const rows = [
+    {id:1,citation:"三司",quotation:"十月改名",note:""},
+    {id:2,citation:"三司",quotation:"十月改名",note:""},
+    {id:3,citation:"另一条",quotation:"十月改名",note:""},
+    {id:4,citation:"三司",quotation:"十月改名",note:"存疑"},
+  ];
+  assert.deepEqual(uniqueEvidenceCitations(rows).map(row=>row.id),[1,3,4]);
+});
+test("共享核验按钮沿用旧版状态文案", () => {
+  assert.equal(evidenceReviewButtonLabel(null),"引文核验");
+  assert.equal(evidenceReviewButtonLabel({status:"loading"}),"核验中…");
+  assert.equal(evidenceReviewButtonLabel({status:"error"}),"重试");
+  assert.equal(evidenceReviewButtonLabel({verdict:"supported"}),"已核验");
+});
+
+test("关系引文先出现时去重仍保留时间点核验配对", () => {
+  const rows = uniqueEvidenceCitations([
+    {id:1842,citation:"三司",quotation:"十月改名",reviewTimepointId:null},
+    {id:1816,citation:"三司",quotation:"十月改名",reviewTimepointId:791},
+    {id:1840,citation:"三司",quotation:"十月改名",reviewTimepointId:806},
+  ]);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].id,1816);
+  assert.equal(rows[0].reviewTimepointId,791);
+});
+
+test("新事件核验请求使用独立接口和事件ID", async () => {
+ const original=globalThis.fetch,calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push([url,options]);return {ok:true,status:200,json:async()=>({timeline_event_id:16397,citation_row_id:1842})};};
+ try {
+  await requestEvidenceReview(16397,1842,undefined,true);
+  await requestCachedEvidenceReview(16397,1842,undefined,true);
+  assert.equal(calls[0][0],'/api/timeline-evidence-review');
+  assert.deepEqual(JSON.parse(calls[0][1].body),{timeline_event_id:16397,citation_row_id:1842});
+  assert.match(calls[1][0],/timeline_event_id=16397/);
+  assert.doesNotMatch(calls[1][0],/timepoint_id/);
+ } finally {globalThis.fetch=original;}
+});
+
+test("字段改动后沿用旧结论时按钮提示重核改动字段", async () => {
+  const { evidenceReviewButtonLabel } = await import("./evidence_review.js");
+  assert.equal(evidenceReviewButtonLabel({ verdict: "supported" }), "已核验");
+  assert.equal(evidenceReviewButtonLabel({ verdict: "supported", partial: true }), "核验改动字段");
+  assert.equal(evidenceReviewButtonLabel({ status: "loading" }), "核验中…");
+  assert.equal(evidenceReviewButtonLabel(null), "引文核验");
 });

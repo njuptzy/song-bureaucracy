@@ -165,6 +165,18 @@
   text-decoration-thickness: 2px;
 }
 
+/* 词条原文中的本实体名称：荧光笔式底色（字形后描粗浅黄边连成色带），
+   不加下划线，与逐字证据高亮区分。SVG 文字无背景，用 paint-order 让描边垫在字下。 */
+.detail-panel-group .detail-name-highlight {
+  fill: #6b1f10;
+  font-weight: 700;
+  stroke: #f3d36b;
+  stroke-width: 7px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  paint-order: stroke fill;
+}
+
 .dynamic-evolution-layer .evolution-entry-context {
   fill: #756156;
   font-family: AdobeSongStd-Light-GBpc-EUC-H, "Songti SC", serif;

@@ -24,7 +24,7 @@ test("节点变化标记只保留过去和未来，不显示同年数量", () =>
   );
   assert.equal(
     nodeChangeIndicatorItems(summary)[0].title,
-    "最近过去结构变化：1070年（距今10年）",
+    "最近过去变化：1070年（距今10年）；点击跳转到该年并展开变化",
   );
 });
 
@@ -43,4 +43,13 @@ test("左右标记使用统一尺寸圆气泡并保持可读字号空间", () =>
   assert.equal(layout.height, 19);
   assert.equal(layout.items[0].centerY, layout.items[1].centerY);
   assert.equal(layout.width, layout.items[1].centerX + layout.items[1].radius);
+});
+
+test("同年剩余月份仍显示可点的前后圆圈，并提示具体月日", () => {
+  const items = nodeChangeIndicatorItems({
+    past: { year: 993, distance: 0, label: "五月二十一日" },
+    future: { year: 993, distance: 0, label: "十月" },
+  });
+  assert.deepEqual(items.map((item) => item.label), ["←", "→"]);
+  assert.ok(items[1].title.includes("993年十月"));
 });

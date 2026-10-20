@@ -1,0 +1,38 @@
+/* 引文核验矩阵的共享样式：单条引文（CitationEvidence）与整条记录汇总
+   （MergedEvidenceMatrix）引用同一份文件，两端各以 scoped 方式加载，
+   避免同一条规则写两遍。 */
+
+button{font:inherit;color:#563905;background:transparent;border:1px solid #918069;padding:1px 8px;cursor:pointer;}
+button:disabled{cursor:default;opacity:.7;}
+
+.review-box{margin:8px 0;border:1.15px solid #563905;border-radius:0;overflow:hidden;}
+.review-summary-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:4px 8px;border-bottom:1px solid #91806955;font-size:11px;color:#756156;}
+.review-summary-head b{font-size:12px;font-weight:400;color:#351704;}
+.review-summary-head>span{white-space:nowrap;color:#756156;}
+.review-summary-head .review-all{flex:none;margin-left:auto;font-size:10px;line-height:16px;padding:2px 6px;}
+.review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+
+.check-cell{display:flex;align-items:center;gap:6px;min-height:34px;text-align:left;border:0;border-radius:0;padding:5px 8px;line-height:1.4;}
+.check-cell:nth-child(odd){border-right:1px solid #91806955;}
+.check-cell{border-bottom:1px solid #91806955;}
+.check-cell:hover,.check-cell.selected{background:#91806918;}
+.check-cell:focus-visible{outline:1px solid #563905;outline-offset:-2px;}
+.check-cell.green{color:#466347;}
+.check-cell.amber{color:#886023;}
+.check-cell.red,.check-cell.critical{color:#943e34;}
+.check-symbol{font:18px Georgia,serif;width:16px;text-align:center;flex:none;}
+.check-cell small{margin-left:auto;font-size:10px;color:#756156;white-space:nowrap;}
+
+.check-detail{border-top:1px solid #91806955;padding:8px 10px;background:#91806909;font-size:12px;}
+.check-detail header{display:flex;align-items:center;justify-content:space-between;}
+.check-detail header button{border:0;padding:0 4px;}
+.check-detail p{margin:4px 0;white-space:pre-wrap;}
+.check-detail blockquote{margin:6px 0;padding:6px 10px;border-left:2px solid #918069;font-size:12px;}
+.check-source{margin-top:8px;color:#756156;}
+
+.field-edited{margin-left:6px;padding:0 4px;border:.6px solid #2f6070aa;font-size:10px;color:#2f6070;}
+.citation-id{color:#756156;font-size:11px;}
+
+/* 机构状态：写在来源时间点上，单独一行便于在时间线详情里直接改 */
+.lifecycle-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-top:1px solid #91806955;font-size:12px;color:#563905;}
+.lifecycle-row small{margin-left:6px;font-size:10px;color:#756156;}

@@ -8,13 +8,154 @@ const ORIGINAL_SECTION_ORDER = [
   ["office", "衙署"],
 ];
 
+const SECTION_LABEL = new Map(ORIGINAL_SECTION_ORDER);
+
+// 合写字段（如“职源与沿革、职掌”）服务端会填进它覆盖的每一栏，并在 mergedSections
+// 记下与哪一栏合写；原文只出现一次，标题写出合写的全部栏名。
 export function dictionaryEntryText(dictionary = {}) {
   const parts = [];
   const head = String(dictionary.text || "").trim();
   if (head) parts.push(head);
+  const merged = dictionary.mergedSections || {};
   for (const [key, label] of ORIGINAL_SECTION_ORDER) {
     const value = String(dictionary[key] || "").trim();
-    if (value) parts.push(`${label}：${value}`);
+    if (!value || merged[key]) continue;
+    const labels = [label, ...ORIGINAL_SECTION_ORDER
+      .filter(([other]) => merged[other]?.with === key)
+      .map(([, otherLabel]) => otherLabel)];
+    parts.push(`${labels.join("、")}：${value}`);
+  }
+  for (const [name, value] of dictionary.extraSections || []) {
+    if (String(value || "").trim()) parts.push(`${name}：${String(value).trim()}`);
   }
   return parts.join("\n");
+}
+
+// 某一栏是否与前面的栏合写：返回“见‘职源与沿革’栏（原文合写）”，否则为空。
+export function mergedSectionNote(dictionary = {}, key) {
+  const merged = dictionary.mergedSections?.[key];
+  if (!merged) return "";
+  return `见“${SECTION_LABEL.get(merged.with) || merged.with}”栏（原文“${merged.key}”合写）。`;
+}
+
+// 出处只解析明确写出的词条名，例如《宋代官制辞典》第369页“布库”条 → 布库；不据引文内容推断词条。
+const CITATION_ENTRY = /第\s*(\d+)\s*页\s*[“"]([^”"]+)[”"]\s*条/;
+
+export function citationEntryTitle(citation) {
+  const match = CITATION_ENTRY.exec(String(citation || ""));
+  return match ? match[2].trim() : "";
+}
+
+function pageLabel(page) {
+  const text = String(page ?? "").trim();
+  return text ? `第${text}页` : "";
+}
+
+// 实体的辞典词条：先按同名词条；没有同名词条时，只沿该实体 BuildRecords
+// 精确匹配出的来源词条（服务端 entityDictionarySources），不按名称猜测。
+export function resolveEntityDictionary(data = {}, entity = {}) {
+  const direct = data.dictionary?.[entity?.title];
+  // 辞典按词头为键存放，条目本身不带词头；补上，供显示正文时标明是哪一条。
+  if (direct) {
+    const entry = direct.title ? direct : { ...direct, title: entity.title };
+    return { entry, via: null, sourceEntries: [], unmatchedSources: [], decisions: [] };
+  }
+  const records = data.entityDictionarySources?.[String(entity?.id)] || [];
+  const sourceEntries = [];
+  const seen = new Set();
+  records.forEach((record) => (record.entries || []).forEach((entry) => {
+    const key = `${entry.id ?? ""}|${entry.title ?? ""}|${entry.page ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    sourceEntries.push(entry);
+  }));
+  const unmatchedSources = records
+    .filter((record) => !(record.entries || []).length && record.sourceEntry)
+    .map((record) => ({ title: record.sourceEntry, page: record.sourcePage || "" }));
+  const entry = sourceEntries[0] || null;
+  // 构建记录写下的建实体依据（如“三司编制明确列子司三司都主辖支收司”）。
+  const decisions = [...new Set(records.map((record) => String(record.decision || "").trim()).filter(Boolean))];
+  return {
+    entry,
+    via: entry ? { title: entry.title || "", page: entry.page ?? "" } : null,
+    sourceEntries,
+    unmatchedSources,
+    decisions,
+  };
+}
+
+export function entrySourceLabel(entry = {}) {
+  const page = pageLabel(entry.page);
+  return `《宋代官制辞典》${page}“${entry.title || "未题名词条"}”条`;
+}
+
+// 详情面板“词条原文”：同名词条直接给原文；借来源词条时逐条标明出自哪一条。
+// 辞典正文按体例不重复词头（如“药蜜库”条正文只写“监当局名。隶三司百官案……”），
+// 单独显示时须补回词头，否则看不出说的是哪个机构。
+export function withHeadword(title, text) {
+  const body = String(text || "").trim();
+  const headword = String(title || "").trim();
+  return body && headword ? `【${headword}】${body}` : body;
+}
+
+export function entityDictionaryOriginal(resolved = {}) {
+  if (!resolved.via) return resolved.entry ? withHeadword(resolved.entry.title, dictionaryEntryText(resolved.entry)) : "";
+  return resolved.sourceEntries.map((entry) => {
+    const text = String(entry.originalText || dictionaryEntryText(entry)).trim();
+    return text ? `【本实体无独立词条，见${entrySourceLabel(entry)}】\n${text}` : "";
+  }).filter(Boolean).join("\n\n");
+}
+
+// 原文中本实体的写法：先用全名；再去掉与来源词条名相同的前缀（如“枢密院揭贴房”在
+// “枢密院兵房”条中写作“揭贴房”），至少保留 2 字；再逐字去掉前缀，至少保留 4 字
+// （如“三司都主辖支收司”在“三司”条中写作“都主辖支收司”）。太短会误中别的名称
+// （“盐铁、户部勾院”削成“部勾院”会误中“《三部勾院》”）；被来源词条名本身包含的
+// 写法也不算（“户部凭由司”削成“部凭由司”只是命中了“三部凭由司”这个条目名）。
+const MIN_MENTION_LENGTH = 4;
+const MIN_PREFIX_STRIPPED_LENGTH = 2;
+export function mentionNames(title = "", sourceTitle = "") {
+  const name = String(title).trim();
+  const source = String(sourceTitle).trim();
+  if (!name) return [];
+  const names = [name];
+  let common = 0;
+  while (common < name.length && common < source.length && name[common] === source[common]) common += 1;
+  if (common >= 2 && name.length - common >= MIN_PREFIX_STRIPPED_LENGTH) names.push(name.slice(common));
+  for (let start = 1; name.length - start >= MIN_MENTION_LENGTH; start += 1) names.push(name.slice(start));
+  return [...new Set(names)].filter((candidate) => candidate === name || !source.includes(candidate));
+}
+
+const SENTENCE_END = /[。；]/;
+
+// 从来源词条中摘出提到本实体的整句（句首到句号或分号，不截断），按所在栏目归类
+// （本机构无独立词条时使用）。不把来源词条讲别的机构的整段沿革、职掌挪给本机构。
+export function sourceMentions(entry = {}, title = "") {
+  const result = { origin: [], duty: [], composition: [], other: [] };
+  const names = mentionNames(title, entry.title);
+  const fields = [
+    ["other", String(entry.text || "")],
+    ["origin", String(entry.origin || "")],
+    ["duty", String(entry.duty || "")],
+    ["composition", String(entry.composition || "")],
+    ["other", String(entry.aliases || "")],
+    ["other", String(entry.children || "")],
+    ["other", String(entry.office || "")],
+  ];
+  for (const [bucket, text] of fields) {
+    if (!text) continue;
+    const name = names.find((candidate) => text.includes(candidate));
+    if (!name) continue;
+    // 同一句中的多处提及只摘一次。
+    const sentences = [];
+    for (let index = text.indexOf(name); index >= 0; index = text.indexOf(name, index + name.length)) {
+      let start = index;
+      while (start > 0 && !SENTENCE_END.test(text[start - 1])) start -= 1;
+      let end = index + name.length;
+      while (end < text.length && !SENTENCE_END.test(text[end])) end += 1;
+      if (end < text.length) end += 1;
+      if (sentences.at(-1)?.start !== start) sentences.push({ start, end });
+    }
+    for (const { start, end } of sentences) result[bucket].push(text.slice(start, end).trim());
+  }
+  return result;
 }

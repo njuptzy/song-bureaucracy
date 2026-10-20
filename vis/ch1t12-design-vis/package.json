@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "d3": "^7.9.0",
+    "highs": "1.15.3",
     "vue": "^3.5.40"
   },
   "devDependencies": {

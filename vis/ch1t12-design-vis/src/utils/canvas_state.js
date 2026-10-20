@@ -1,3 +1,4 @@
+import {normalizeWindow} from './timeline_viewport.js';
 export const CANVAS_STATE_STORAGE_KEY = "song-bureaucracy:canvas-state:v1";
 
 const CANVAS_STATE_VERSION = 1;
@@ -12,6 +13,42 @@ function finiteNumber(value) {
 function finiteId(value) {
   const number = finiteNumber(value);
   return number == null ? null : number;
+}
+
+// 层级树节点既有实体 id（数字），也有虚拟分类/分组 id（字符串）。
+function nodeId(value) {
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text && text.length <= 200 ? text : null;
+  }
+  return finiteId(value);
+}
+
+function nodeIdList(value, limit = 500) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map(nodeId).filter((id) => id != null))].slice(0, limit);
+}
+
+const HIERARCHY_ID_LIST_KEYS = [
+  "expandedHierarchyPath",
+  "collapsedHierarchyIds",
+  "expandedInstitutionGroupIds",
+  "expandedSubordinateGroupIds",
+];
+const HIERARCHY_ID_KEYS = [
+  "lastExpandedHierarchyId",
+  "lastExpandedInstitutionGroupId",
+  "lastExpandedSubordinateGroupId",
+  "expandedDetailId",
+  "inlineDetailOfficialId",
+];
+
+export function sanitizeHierarchyExpansion(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const state = {};
+  for (const key of HIERARCHY_ID_LIST_KEYS) state[key] = nodeIdList(value[key]);
+  for (const key of HIERARCHY_ID_KEYS) state[key] = nodeId(value[key]);
+  return state;
 }
 
 export function sanitizeCanvasState(value) {
@@ -40,6 +77,11 @@ export function sanitizeCanvasState(value) {
         kind: value.selectedEvolutionItem.kind,
         id,
       };
+      // 粗分类时间线用 TimelineEvents 主键（V<id>）定位记录；丢掉它刷新后就回不到同一条记录。
+      const timelineEventId = finiteId(value.selectedEvolutionItem.timeline_event_id);
+      if (timelineEventId != null) {
+        state.selectedEvolutionItem.timeline_event_id = timelineEventId;
+      }
     }
   }
 
@@ -54,8 +96,22 @@ export function sanitizeCanvasState(value) {
     }
   }
 
+  if (Array.isArray(value.timelineWindow) && value.timelineWindow.length===2 && value.timelineWindow.every(Number.isFinite)) {
+    state.timelineWindow=normalizeWindow(value.timelineWindow);
+  }
+  if (value.timelineVisibility && typeof value.timelineVisibility==='object') {
+    state.timelineVisibility={};
+    for(const key of ['evolution','affiliation','staff','duty','undated']) {
+      if(typeof value.timelineVisibility[key]==='boolean')state.timelineVisibility[key]=value.timelineVisibility[key];
+    }
+    if(['evolution','affiliation','staff','duty'].every(key=>state.timelineVisibility[key]===false))state.timelineVisibility.evolution=true;
+  }
   if (typeof value.timelineSelectionActive === "boolean") {
     state.timelineSelectionActive = value.timelineSelectionActive;
+  }
+  // 右栏面板是“当前页面”的一部分：刷新后保持在依据/待归类页。
+  for (const key of ["recordDetailsOpen", "pendingOpen"]) {
+    if (typeof value[key] === "boolean") state[key] = value[key];
   }
   // Older builds persisted relation endpoint years as a selected interval.
   // A relation has two event times, not a continuous duration.
@@ -63,7 +119,7 @@ export function sanitizeCanvasState(value) {
     state.timelineSelectionActive = false;
   }
 
-  for (const key of ["selectedId", "compositionFocusId"]) {
+  for (const key of ["selectedId", "compositionFocusId", "observedId"]) {
     if (value[key] === null) {
       state[key] = null;
       continue;
@@ -81,6 +137,8 @@ export function sanitizeCanvasState(value) {
   if (typeof value.showVirtualNodes === "boolean") {
     state.showVirtualNodes = value.showVirtualNodes;
   }
+  const hierarchyExpansion = sanitizeHierarchyExpansion(value.hierarchyExpansion);
+  if (hierarchyExpansion) state.hierarchyExpansion = hierarchyExpansion;
   return Object.keys(state).length ? state : null;
 }
 

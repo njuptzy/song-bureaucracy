@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>宋代三司机构设置沿革（机构版）</title>
+  </head>
+  <body data-staff="off">
+    <header class="page-head">
+      <div class="title-block">
+        <h1>宋代三司机构设置沿革</h1>
+        <span class="range">建隆元年—元丰五年（960—1082）· 只看机构 · <a href="./sansi-ribbon.html">含编制</a></span>
+      </div>
+      <p class="intro">
+        三司为北宋前期中央最高财政机构。深红底块为三司本身，其上每条色带是一个机构，带内细条为其下级；字号大小即层次高低。数据依《宋代官制辞典》。
+      </p>
+      <div class="toolbar">
+        <div class="legend" id="legend"></div>
+        <input type="checkbox" id="fit-width" hidden />
+      </div>
+    </header>
+    <main class="chart-scroll" id="chart-scroll">
+      <svg id="chart" role="img" aria-label="宋代三司机构设置沿革图（机构版）"></svg>
+    </main>
+    <div class="tooltip" id="tooltip" hidden></div>
+    <aside class="drawer" id="drawer" hidden>
+      <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">×</button>
+      <div id="drawer-body"></div>
+    </aside>
+    <script type="module" src="/src/evolution/sansi_ribbon.js"></script>
+  </body>
+</html>

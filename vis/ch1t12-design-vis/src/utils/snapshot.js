@@ -19,13 +19,40 @@ export function hierarchyEdgesWithoutCollectives(edges, collectiveEntityIds = []
   ));
 }
 
-function effectiveYear(timepoint) {
+function effectiveCalendarYear(timepoint) {
   if (!SNAPSHOT_TIME_TYPES.has(timepoint?.time_type) || timepoint?.year_start == null) return null;
   // “元祐初/熙宁末”等 bounded 纪年只知道事件落在一个区间内；到上界年后
   // 才能确定事件已经发生，避免把存废变化提前到区间起点。
   if (timepoint.time_type === "bounded") return timepoint.year_end ?? timepoint.year_start;
   return timepoint.year_start;
 }
+
+// 年内位置：闰月排在同名月之后，日在月内。结果落在 (0, 1) 内，只用于同一年内排先后。
+const MONTH_SLOTS = 26;
+const DAY_SLOTS = 32;
+export function intraYearFraction(month, isLeapMonth = false, day = null) {
+  const monthNumber = Number(month);
+  if (!Number.isFinite(monthNumber) || monthNumber < 1) return 0;
+  const slot = monthNumber * 2 + (isLeapMonth ? 1 : 0);
+  const dayNumber = Number.isFinite(Number(day)) ? Number(day) : 0;
+  return (slot * DAY_SLOTS + dayNumber) / (MONTH_SLOTS * DAY_SLOTS);
+}
+
+// 取某年年末的时刻：该年所有事件（含有月日的）都已生效。
+export const YEAR_END_FRACTION = 0.9999;
+
+/**
+ * 时间点的生效时刻 = 生效年 + 年内位置。只知道年份（或 bounded 区间）的记载
+ * 位于该年年初，即选中该年的任一年内阶段都已生效。
+ */
+export function timepointMoment(timepoint) {
+  const year = effectiveCalendarYear(timepoint);
+  if (year == null) return null;
+  if (timepoint.time_type === "bounded" || year !== timepoint.year_start) return year;
+  return year + intraYearFraction(timepoint.month, Boolean(timepoint.is_leap_month), timepoint.day);
+}
+
+const effectiveYear = timepointMoment;
 
 function isDated(timepoint) {
   return effectiveYear(timepoint) != null;
@@ -150,19 +177,6 @@ function relationPresenceEvidence(data, year, timepointById) {
   return byEntity;
 }
 
-function hierarchyParentTimepoints(data, year, timepointById) {
-  const result = new Set();
-  for (const edge of data.hierarchyEdges || []) {
-    for (const state of edge.states || []) {
-      const effectiveYear = relationEffectiveYear(state, timepointById);
-      if (effectiveYear != null && effectiveYear <= year) {
-        result.add(state.subject_timepoint_id);
-      }
-    }
-  }
-  return result;
-}
-
 function subdivisionKeepsParent(timepoint, entity, parentTimepointIds, timepointById) {
   const lifecycle = classifyEntityLifecycle(timepoint.event, entity);
   const deactivations = lifecycle.transitions.filter(({ effect }) => effect === "deactivate");
@@ -181,11 +195,9 @@ function subdivisionKeepsParent(timepoint, entity, parentTimepointIds, timepoint
   return false;
 }
 
-function selectRelationStates(
-  edges, year, entityIds, timepointById, keyForEdge,
-  { includeInactiveEndpoints = false } = {},
-) {
-  const candidatesByKey = new Map();
+function indexRelationStates(edges, timepointById, keyForEdge) {
+  const groups = new Map();
+  let order = 0;
   for (const edge of edges) {
     const fallbackYears = (edge.periods || []).map((period) => period.start).filter(Number.isFinite);
     const states = edge.states?.length
@@ -193,7 +205,7 @@ function selectRelationStates(
       : fallbackYears.map((effectiveYear) => ({ id: edge.id, effective_year: effectiveYear }));
     for (const state of states) {
       const effectiveYear = relationEffectiveYear(state, timepointById);
-      if (effectiveYear == null || effectiveYear > year) continue;
+      if (effectiveYear == null) continue;
       const childEvent = edge.parent != null
         ? String(timepointById.get(state.object_timepoint_id)?.event || "")
         : "";
@@ -205,36 +217,55 @@ function selectRelationStates(
       const key = additiveHierarchy
         ? `${keyForEdge(edge)}:additive:${edge.parent}`
         : keyForEdge(edge);
-      const current = candidatesByKey.get(key);
-      if (!current || effectiveYear > current.effectiveYear) {
-        candidatesByKey.set(key, { effectiveYear, items: [{ edge, state }] });
-      } else if (effectiveYear === current.effectiveYear) {
-        current.items.push({ edge, state });
-      }
+      if (!groups.has(key)) groups.set(key, new Map());
+      const moments = groups.get(key);
+      if (!moments.has(effectiveYear)) moments.set(effectiveYear, { order, items: [] });
+      moments.get(effectiveYear).items.push({
+        ...edge, id: state.id,
+        effective_year: Math.floor(effectiveYear), effective_moment: effectiveYear,
+      });
+      order += 1;
     }
   }
-  const candidates = [...candidatesByKey.values()].flatMap(({ effectiveYear, items }) => items.map(({ edge, state }) => ({
-    ...edge,
-    id: state.id,
-    effective_year: effectiveYear,
-  })));
-  const selected = candidates.filter((edge) => (
-    includeInactiveEndpoints
+  return [...groups.values()].map(byMoment => {
+    const moments = [...byMoment.keys()].sort((a, b) => a - b);
+    let firstOrder = Infinity;
+    const buckets = moments.map(moment => {
+      const bucket = byMoment.get(moment);
+      firstOrder = Math.min(firstOrder, bucket.order);
+      // Preserve the original traversal's insertion order, including when a
+      // later-listed state becomes eligible before an earlier-listed state.
+      return { items: bucket.items, order: firstOrder };
+    });
+    return { moments, buckets };
+  });
+}
+
+function selectRelationStates(groups, year, entityIds, { includeInactiveEndpoints = false } = {}) {
+  const eligible = [];
+  for (const group of groups) {
+    const index = upperBound(group.moments, year) - 1;
+    if (index >= 0) eligible.push(group.buckets[index]);
+  }
+  eligible.sort((a, b) => a.order - b.order);
+  const deduped = new Map();
+  for (const bucket of eligible) for (const edge of bucket.items) {
+    const present = includeInactiveEndpoints
       ? true
     // 先按关系对象选出当年最新状态，再检查端点是否仍存在。新上级退出后，
     // 不能因此回退到已经被改隶取代的旧上级；只有新的复隶状态才能恢复旧关系。
       : edge.parent != null
         ? entityIds.has(edge.parent) && entityIds.has(edge.child)
-        : entityIds.has(edge.org) && entityIds.has(edge.official)
-  ));
-  const deduped = new Map();
-  for (const edge of selected) {
+        : entityIds.has(edge.org) && entityIds.has(edge.official);
+    if (!present) continue;
     const key = edge.parent != null
       ? `${edge.parent}:${edge.child}`
       : `${edge.org}:${edge.official}:${edge.staff_quota || ""}:${edge.staff_type || ""}`;
     if (!deduped.has(key) || edge.id > deduped.get(key).id) deduped.set(key, edge);
   }
-  return [...deduped.values()];
+  // Consumers may annotate a returned snapshot. Keep the indexed wrappers
+  // private so one snapshot cannot mutate another snapshot's edge fields.
+  return [...deduped.values()].map(edge => ({ ...edge }));
 }
 
 function collectiveMemberships(data, timepointById) {
@@ -268,7 +299,116 @@ function evolutionTransitions(data, timepointById, memberships) {
   return expandCollectiveInstanceTransitions(transitions, memberships);
 }
 
+/**
+ * 上级都已不在、但此后已由上级（或上级演变成的后继机构）经“前后演变”分出的下级，
+ * 视为独立机构，不随旧上级一起隐藏。例如太平兴国八年三司分为盐铁、度支、户部，
+ * 三部在淳化四年五月并回三司之前是独立主司；上级在分出之后重新设立的不算。
+ */
+export function splitOutChildIds({
+  latestHierarchyStates, entityIds, transitions, moment, lastActivation,
+}) {
+  const statesByChild = new Map();
+  for (const edge of latestHierarchyStates) {
+    if (!statesByChild.has(edge.child)) statesByChild.set(edge.child, []);
+    statesByChild.get(edge.child).push(edge);
+  }
+  const effective = transitions.filter((transition) => (
+    transition.effectiveYear != null && transition.effectiveYear <= moment
+  ));
+  const successorsOf = new Map();
+  for (const transition of effective) {
+    if (!successorsOf.has(transition.sourceEntityId)) successorsOf.set(transition.sourceEntityId, []);
+    successorsOf.get(transition.sourceEntityId).push(transition.targetEntityId);
+  }
+  const released = new Set();
+  for (const [childId, states] of statesByChild) {
+    if (!entityIds.has(childId) || states.some((edge) => entityIds.has(edge.parent))) continue;
+    const parents = states.map((edge) => edge.parent);
+    const stateMoment = Math.max(...states.map((edge) => edge.effective_moment ?? edge.effective_year ?? -Infinity));
+    const parentReactivated = Math.max(...parents.map((parentId) => lastActivation(parentId)));
+    const lineage = new Set(parents);
+    const queue = [...parents];
+    while (queue.length) {
+      for (const next of successorsOf.get(queue.shift()) || []) {
+        if (next === childId || lineage.has(next)) continue;
+        lineage.add(next);
+        queue.push(next);
+      }
+    }
+    if (effective.some((transition) => (
+      transition.targetEntityId === childId
+      && lineage.has(transition.sourceEntityId)
+      && transition.effectiveYear >= stateMoment
+      && transition.effectiveYear > parentReactivated
+    ))) released.add(childId);
+  }
+  return released;
+}
+
+/**
+ * 有纪年的一对一改名：前后演变的后继端时间点为“改名”，且同一时刻旧名只有这一条
+ * 出边、新名只有这一条入边。并入、职事转移、拆分等一对一演变不在此列，否则会把
+ * 随旧机构罢废的下级长期挂到接收机构之下（如元丰改制三司职事归户部）。
+ * 返回 Map：旧名实体 → 按时刻升序的 [{ target, moment }]。
+ */
+export function renameTransitions(evolutionEdges, timepointById) {
+  const items = [];
+  for (const edge of evolutionEdges || []) {
+    for (const state of edge.states || []) {
+      const moment = relationEffectiveYear(state, timepointById);
+      if (moment == null) continue;
+      items.push({
+        source: edge.source,
+        target: edge.target,
+        moment,
+        renamed: timepointById.get(state.object_timepoint_id)?.event_type === "rename",
+      });
+    }
+  }
+  const outgoing = new Map();
+  const incoming = new Map();
+  const bump = (counts, key) => counts.set(key, (counts.get(key) || 0) + 1);
+  for (const item of items) {
+    bump(outgoing, `${item.source}@${item.moment}`);
+    bump(incoming, `${item.target}@${item.moment}`);
+  }
+  const result = new Map();
+  for (const item of items) {
+    if (!item.renamed) continue;
+    if (outgoing.get(`${item.source}@${item.moment}`) !== 1) continue;
+    if (incoming.get(`${item.target}@${item.moment}`) !== 1) continue;
+    if (!result.has(item.source)) result.set(item.source, []);
+    result.get(item.source).push({ target: item.target, moment: item.moment });
+  }
+  for (const list of result.values()) list.sort((a, b) => a.moment - b.moment);
+  return result;
+}
+
 export function buildYearSnapshot(data, year) {
+  return buildMomentSnapshot(data, year + YEAR_END_FRACTION);
+}
+
+/**
+ * 某一时刻（生效年 + 年内位置）的截面。同一年内分多次变化时（如淳化四年
+ * 五月三部合为三司、十月改总计司），可按时刻分别查看。
+ */
+// 与时刻无关的预处理（索引、统称归属、演变转换），同一份数据只做一次。
+// 数据更新时调用方传入的是新对象，缓存随之失效。
+const snapshotIndexCache = new WeakMap();
+function upperBound(values, value) {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (values[mid] <= value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function snapshotIndex(data) {
+  const cached = snapshotIndexCache.get(data);
+  if (cached) return cached;
   const hierarchyEdgesForSnapshot = hierarchyEdgesWithoutCollectives(
     data.hierarchyEdges,
     data.collectiveEntityIds,
@@ -277,121 +417,340 @@ export function buildYearSnapshot(data, year) {
   const entityById = new Map((data.entities || []).map((entity) => [entity.id, entity]));
   const timepointById = new Map();
   const timepointsByEntity = new Map();
-  const currentTimepointByEntity = new Map();
   for (const [entityIdText, timepoints] of Object.entries(data.timepoints || {})) {
     const entityId = Number(entityIdText);
     const normalized = timepoints.map((timepoint) => ({ ...timepoint, entity_id: entityId }));
     timepointsByEntity.set(entityId, normalized);
     normalized.forEach((timepoint) => timepointById.set(timepoint.id, timepoint));
   }
-  const presenceEvidenceByEntity = relationPresenceEvidence(snapshotData, year, timepointById);
-  const hierarchyParentTimepointIds = hierarchyParentTimepoints(snapshotData, year, timepointById);
-  for (const [entityId, entity] of entityById) {
-    const eligible = (timepointsByEntity.get(entityId) || [])
-      .filter((timepoint) => isDated(timepoint) && effectiveYear(timepoint) <= year)
-      .map((timepoint) => ({ kind: "timepoint", effectiveYear: effectiveYear(timepoint), timepoint }));
-    const relationEvidence = (presenceEvidenceByEntity.get(entityId) || [])
-      .map((evidence) => ({ kind: "relation", ...evidence }));
-    const evidenceTimeline = [...eligible, ...relationEvidence].sort((a, b) => (
-      // 关系证据挂在实体自身的时间点上；若链已明确先后，就不能让一个宽泛
-      // “熙宁间”关系按区间上界排到其后继的明确废罢事件之后，造成旧机构复活。
-      compareKnownChainOrder(a.timepoint, b.timepoint, timepointById)
-      || a.effectiveYear - b.effectiveYear
-      // 同年关系先证明“这一年存在”，自身的明确罢废事件随后覆盖它。
-      || (a.kind === b.kind ? 0 : a.kind === "relation" ? -1 : 1)
-      || (a.kind === "timepoint" && b.kind === "timepoint"
-        ? compareTimepoints(a.timepoint, b.timepoint, timepointById)
-        : 0)
-    ));
-    let exists = null;
-    let currentState = null;
-    let explicitlyDeactivated = false;
-    for (const evidence of evidenceTimeline) {
-      if (evidence.kind === "relation") {
-        // 关系只能补足“尚无明确存废结论”的存在证据。实体已经由自身时间点
-        // 明确罢废后，旧关系或名义隶属不能把它重新复活；必须等实体自身出现
-        // “复置、重建”等激活时间点。
-        if (!explicitlyDeactivated) exists = true;
-        if (!currentState && evidence.timepoint) currentState = evidence.timepoint;
-        continue;
-      }
-      const { timepoint } = evidence;
-      const effect = classifyExistenceEffect(timepoint, entity);
-      if (effect === "activate") {
-        exists = true;
-        explicitlyDeactivated = false;
-      }
-      else if (effect === "deactivate") {
-        // “分为四库”既可能表示原机构拆分终止，也可能表示仍存的上级下设四库。
-        // 同一时间点若确实是上下级关系的父端，结构化关系证明后者成立。
-        exists = subdivisionKeepsParent(timepoint, entity, hierarchyParentTimepointIds, timepointById);
-        explicitlyDeactivated = !exists;
-      }
-      else if (effect === "ignore") {
-        currentState = timepoint;
-        continue;
-      }
-      // bounded 普通记载只能说明“事件发生在某段内”，不足以单独确定某一年的存在；
-      // 但其中明确的设置/罢废转换仍会在区间上界年生效。
-      else if (exists == null && timepoint.time_type !== "bounded") exists = true;
-      currentState = timepoint;
+  const memberships = collectiveMemberships(data, timepointById);
+  const transitions = evolutionTransitions(data, timepointById, memberships);
+  const allPresenceEvidence = relationPresenceEvidence(snapshotData, Infinity, timepointById);
+  const parentEvidenceByEntity = new Map();
+  for (const edge of hierarchyEdgesForSnapshot) {
+    for (const state of edge.states || []) {
+      const moment = relationEffectiveYear(state, timepointById);
+      const timepoint = timepointById.get(state.subject_timepoint_id);
+      if (moment == null || !timepoint) continue;
+      if (!parentEvidenceByEntity.has(timepoint.entity_id)) parentEvidenceByEntity.set(timepoint.entity_id, []);
+      parentEvidenceByEntity.get(timepoint.entity_id).push({ moment, id: timepoint.id });
     }
-    const temporaryIntervals = temporaryEvidenceIntervals(entity, timepointsByEntity.get(entityId) || []);
+  }
+  const localStates = new Map();
+  const effects = new Map();
+  for (const [entityId, entity] of entityById) {
+    const timepoints = timepointsByEntity.get(entityId) || [];
+    const evidence = [
+      ...timepoints.filter(isDated).map(timepoint => ({ kind: "timepoint", effectiveYear: effectiveYear(timepoint), timepoint })),
+      ...(allPresenceEvidence.get(entityId) || []).map(item => ({ kind: "relation", ...item })),
+    ];
+    const parents = parentEvidenceByEntity.get(entityId) || [];
+    localStates.set(entityId, {
+      evidence, parents,
+      boundaries: [...new Set([...evidence.map(item => item.effectiveYear), ...parents.map(item => item.moment)])].sort((a, b) => a - b),
+      // A local state is constant between its own evidence boundaries. Global
+      // hierarchy/evolution filtering still runs below for every queried moment.
+      states: new Map(), temporaryIntervals: temporaryEvidenceIntervals(entity, timepoints),
+    });
+    for (const timepoint of timepoints) effects.set(timepoint, classifyExistenceEffect(timepoint, entity));
+  }
+  // 演变是发生过的关系事实，不等于连续隶属期。保留每次关系时刻，
+  // 让端点均继续存续的合并/职掌移交等也能参与焦点变化比较。
+  // 统称与实例仅供分组和关系展开，不是制度事件，不能单独触发变化导航。
+  // 保留其快照结构参与计算；若确实改变层级或编制，仍由结构差异报告。
+  const relationEvents = [];
+  for (const [collection, sourceKey, targetKey, relationType] of [
+    ['evolutionEdges', 'source', 'target', '前后演变'],
+  ]) {
+    for (const [edgeIndex, edge] of (data[collection] || []).entries()) {
+      const states = edge.states?.length ? edge.states : (edge.periods || []).map(period => ({effective_year: period.start}));
+      for (const [stateIndex, state] of states.entries()) {
+        const effectiveMoment = relationEffectiveYear(state, timepointById);
+        if (!Number.isFinite(effectiveMoment)) continue;
+        relationEvents.push({key: `${collection}:${edge.id ?? edgeIndex}:${state.id ?? stateIndex}`,
+          source: edge[sourceKey], target: edge[targetKey], relationType, effectiveMoment});
+      }
+    }
+  }
+  const index = {
+    hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
+    memberships, transitions, relationEvents, localStates, effects,
+    hierarchyStateIndex: indexRelationStates(hierarchyEdgesForSnapshot, timepointById, edge => `hierarchy:${edge.child}`),
+    // Generic official titles may be staffed by several institutions at once.
+    staffStateIndex: indexRelationStates(data.staffEdges || [], timepointById, edge => `staff:${edge.org}:${edge.official}`),
+    historicalChildren: expandHistoricalHierarchyChildIds(new Set(hierarchyEdgesForSnapshot.map(edge => edge.child)), memberships),
+    renames: renameTransitions(data.evolutionEdges, timepointById),
+  };
+  snapshotIndexCache.set(data, index);
+  return index;
+}
+
+// 某时刻各实体的基础存续（自身设撤记载、关系证据与演变终止；尚未做上级连带隐去）。
+// 年末时刻的结果按索引缓存，供判断“上级是否在某年末重新出现过”时复用。
+function entityPresence(index, year) {
+  const { entityById, timepointById, timepointsByEntity, transitions, localStates, effects } = index;
+  const calendarYear = Math.floor(year);
+  const cacheable = Math.abs(year - calendarYear - YEAR_END_FRACTION) < 1e-9;
+  if (cacheable && index.presenceByYearEnd?.has(year)) return index.presenceByYearEnd.get(year);
+  const currentTimepointByEntity = new Map();
+  // 自身存续有明确起止（明确设立之后、其后有明确撤销）的实体：上级消失时不连带隐去。
+  // 例如三司勾院 980 年设、986 年撤，983 年三司分为三部后它仍存续。
+  const boundedEntityIds = new Set();
+  const activatedAtByEntity = new Map(); // 最近一次明确设立的生效时刻
+  for (const [entityId, entity] of entityById) {
+    const local = localStates.get(entityId);
+    const intervalIndex = upperBound(local.boundaries, year);
+    let state = local.states.get(intervalIndex);
+    if (!state) {
+      const hierarchyParentTimepointIds = new Set(local.parents.filter(item => item.moment <= year).map(item => item.id));
+      // Preserve sorting of the eligible subset: chain order can override dates,
+      // so sorting the full history once and slicing it would alter semantics.
+      // 关系可借另一端的纪年证明实体在场；但实体有明确“始置”记载、且此前没有自身
+      // 纪年记录时，早于始置的关系证据不能证明它已存在（如三司都磨勘司端拱二年始置，
+      // 却因隶属关系挂在三司“宋初”而被判 960 年即存在）。
+      const firstEstablish = Math.min(...local.evidence
+        .filter((item) => item.kind === "timepoint" && item.timepoint?.event_type === "establish"
+          && effects.get(item.timepoint) === "activate")
+        .map((item) => item.effectiveYear));
+      const guardBeforeEstablish = Number.isFinite(firstEstablish)
+        && !local.evidence.some((item) => item.kind === "timepoint" && item.effectiveYear < firstEstablish);
+      const evidenceTimeline = local.evidence.filter(item => item.effectiveYear <= year
+        && !(guardBeforeEstablish && item.kind === "relation" && item.effectiveYear < firstEstablish)).sort((a, b) => (
+        // 关系证据挂在实体自身的时间点上；若链已明确先后，就不能让一个宽泛
+        // “熙宁间”关系按区间上界排到其后继的明确废罢事件之后，造成旧机构复活。
+        compareKnownChainOrder(a.timepoint, b.timepoint, timepointById)
+        || a.effectiveYear - b.effectiveYear
+        // 同年关系先证明“这一年存在”，自身的明确罢废事件随后覆盖它。
+        || (a.kind === b.kind ? 0 : a.kind === "relation" ? -1 : 1)
+        || (a.kind === "timepoint" && b.kind === "timepoint"
+          ? compareTimepoints(a.timepoint, b.timepoint, timepointById)
+          : 0)
+      ));
+      let exists = null;
+      let currentState = null;
+      let explicitlyDeactivated = false;
+      let activatedAt = null; // 最近一次明确设立的生效时刻；明确撤销后清空
+      for (const evidence of evidenceTimeline) {
+        if (evidence.kind === "relation") {
+          // 关系只能补足“尚无明确存废结论”的存在证据。实体已经由自身时间点
+          // 明确罢废后，旧关系或名义隶属不能把它重新复活；必须等实体自身出现
+          // “复置、重建”等激活时间点。
+          if (!explicitlyDeactivated) exists = true;
+          if (!currentState && evidence.timepoint) currentState = evidence.timepoint;
+          continue;
+        }
+        const { timepoint } = evidence;
+        const effect = effects.get(timepoint);
+        if (effect === "activate") {
+          exists = true;
+          explicitlyDeactivated = false;
+          activatedAt = evidence.effectiveYear;
+        }
+        else if (effect === "deactivate") {
+          // “分为四库”既可能表示原机构拆分终止，也可能表示仍存的上级下设四库。
+          // 同一时间点若确实是上下级关系的父端，结构化关系证明后者成立。
+          exists = subdivisionKeepsParent(timepoint, entity, hierarchyParentTimepointIds, timepointById);
+          explicitlyDeactivated = !exists;
+          if (!exists) activatedAt = null;
+        }
+        else if (effect === "ignore") {
+          currentState = timepoint;
+          continue;
+        }
+        // bounded 普通记载只能说明“事件发生在某段内”，不足以单独确定某一年的存在；
+        // 但其中明确的设置/罢废转换仍会在区间上界年生效。
+        else if (exists == null && timepoint.time_type !== "bounded") exists = true;
+        currentState = timepoint;
+      }
+      // 有界：其后（晚于当前时刻、不早于该次设立）还有自身的明确撤销。
+      const bounded = activatedAt != null && local.evidence.some((item) => (
+        item.kind === "timepoint"
+        && item.effectiveYear > year
+        && item.effectiveYear >= activatedAt
+        && effects.get(item.timepoint) === "deactivate"
+      ));
+      state = { exists, currentState, bounded, activatedAt };
+      local.states.set(intervalIndex, state);
+    }
+    let { exists, currentState } = state;
+    const temporaryIntervals = local.temporaryIntervals;
     if (exists && temporaryIntervals
-      && !temporaryIntervals.some((interval) => interval.start <= year && year <= interval.end)) exists = false;
+      && !temporaryIntervals.some((interval) => interval.start <= calendarYear && calendarYear <= interval.end)) exists = false;
     if (exists) currentTimepointByEntity.set(entityId, currentState);
+    if (exists && state.bounded) boundedEntityIds.add(entityId);
+    if (exists && state.activatedAt != null) activatedAtByEntity.set(entityId, state.activatedAt);
   }
 
-  const memberships = collectiveMemberships(data, timepointById);
-  const evolutionDeactivations = evolutionDeactivationYears(
-    evolutionTransitions(data, timepointById, memberships), year,
-  );
+  const evolutionDeactivations = evolutionDeactivationYears(transitions, year);
   for (const [entityId, deactivationYear] of evolutionDeactivations) {
     const restoredLater = (timepointsByEntity.get(entityId) || []).some((timepoint) => (
       isDated(timepoint)
       && effectiveYear(timepoint) > deactivationYear
       && effectiveYear(timepoint) <= year
-      && classifyExistenceEffect(timepoint, entityById.get(entityId)) === "activate"
+      && effects.get(timepoint) === "activate"
     ));
     if (!restoredLater) currentTimepointByEntity.delete(entityId);
   }
+  const result = { currentTimepointByEntity, boundedEntityIds, activatedAtByEntity };
+  if (cacheable) {
+    if (!index.presenceByYearEnd) index.presenceByYearEnd = new Map();
+    index.presenceByYearEnd.set(year, result);
+  }
+  return result;
+}
+
+export function buildMomentSnapshot(data, moment) {
+  const year = moment;
+  const calendarYear = Math.floor(moment);
+  const {
+    hierarchyEdgesForSnapshot, snapshotData, entityById, timepointById, timepointsByEntity,
+    memberships, transitions, relationEvents, localStates, effects,
+    hierarchyStateIndex, staffStateIndex, historicalChildren, renames,
+  } = snapshotIndex(data);
+  // 上级在某时刻是否明确不存在：其最近一次（不晚于该时刻的）设撤记载为撤销，
+  // 或此前没有任何设撤记载而之后才设立。只有普通记载的上级按存在处理。
+  const parentAbsentAt = (parentId, moment) => {
+    const lifecycle = (localStates.get(parentId)?.evidence || [])
+      .filter((item) => item.kind === "timepoint"
+        && ["activate", "deactivate"].includes(effects.get(item.timepoint)));
+    const before = lifecycle.filter((item) => item.effectiveYear <= moment)
+      .sort((a, b) => a.effectiveYear - b.effectiveYear);
+    if (before.length) return effects.get(before.at(-1).timepoint) === "deactivate";
+    return lifecycle.some((item) => item.effectiveYear > moment && effects.get(item.timepoint) === "activate");
+  };
+  const index = snapshotIndex(data);
+  const presence = entityPresence(index, year);
+  // 截面内部会删改存续集合，不能改动缓存的年末结果。
+  const currentTimepointByEntity = new Map(presence.currentTimepointByEntity);
+  const { boundedEntityIds, activatedAtByEntity } = presence;
+  // 上级在 from 之后、to 之前的某个年末截面中重新出现过：下级已挂回，此后按常规随上级连带。
+  const parentReappearedBetween = (parentId, from, to) => {
+    for (let y = Math.floor(from); y + YEAR_END_FRACTION < to; y += 1) {
+      const yearEnd = y + YEAR_END_FRACTION;
+      if (yearEnd <= from) continue;
+      if (entityPresence(index, yearEnd).currentTimepointByEntity.has(parentId)) return true;
+    }
+    return false;
+  };
   const entityIds = new Set(currentTimepointByEntity.keys());
   const latestHierarchyStates = selectRelationStates(
-    hierarchyEdgesForSnapshot,
+    hierarchyStateIndex,
     year,
     entityIds,
-    timepointById,
-    (edge) => `hierarchy:${edge.child}`,
     { includeInactiveEndpoints: true },
   );
-  const detachedEntityIds = detachedHierarchyEntityIds(
-    latestHierarchyStates.map((edge) => ({ parentId: edge.parent, childId: edge.child })),
+  const lastActivation = (entityId) => Math.max(-Infinity, ...(timepointsByEntity.get(entityId) || [])
+    .filter((timepoint) => isDated(timepoint) && effectiveYear(timepoint) <= year
+      && effects.get(timepoint) === "activate")
+    .map(effectiveYear));
+  const releasedChildIds = splitOutChildIds({
+    latestHierarchyStates,
     entityIds,
-    expandHistoricalHierarchyChildIds(
-      new Set(hierarchyEdgesForSnapshot.map((edge) => edge.child)),
-      memberships,
-    ),
+    transitions,
+    moment: year,
+    lastActivation,
+  });
+  const historicalChildIds = new Set(historicalChildren);
+  for (const childId of releasedChildIds) historicalChildIds.delete(childId);
+  const hierarchyAssignments = latestHierarchyStates
+    .filter((edge) => !releasedChildIds.has(edge.child))
+    .map((edge) => ({ parentId: edge.parent, childId: edge.child }));
+  // 上级因改名退出（如淳化四年十月三司改为总计司）：同一机构只是换了名称，原下级在
+  // 新名存续期间挂到新名之下，不随旧名连带隐去。须满足：隶属在改名前已生效；改名是
+  // 旧名最近一次退出的原因（其后旧名未再恢复）。新名再改名时沿链继续找仍存续的一端。
+  const carriedEdges = [];
+  for (const edge of latestHierarchyStates) {
+    if (releasedChildIds.has(edge.child) || entityIds.has(edge.parent) || !entityIds.has(edge.child)) continue;
+    const stateMoment = edge.effective_moment ?? edge.effective_year ?? -Infinity;
+    let current = edge.parent;
+    let target = null;
+    const seen = new Set([current]);
+    while (target == null) {
+      const rename = (renames.get(current) || []).filter((item) => item.moment <= year).at(-1);
+      if (!rename || rename.moment < stateMoment || rename.moment <= lastActivation(current)
+        || seen.has(rename.target)) break;
+      seen.add(rename.target);
+      if (entityIds.has(rename.target)) target = rename.target;
+      else current = rename.target;
+    }
+    if (target == null || target === edge.child) continue;
+    hierarchyAssignments.push({ parentId: target, childId: edge.child });
+    carriedEdges.push({ ...edge, parent: target, carriedFrom: edge.parent });
+  }
+  const parentsOf = new Map();
+  for (const { parentId, childId } of hierarchyAssignments) {
+    if (!parentsOf.has(childId)) parentsOf.set(childId, []);
+    parentsOf.get(childId).push(parentId);
+  }
+  // 设立于上级缺席期间的实体（如三司都磨勘司端拱二年设立时三司已分为三部）：
+  // 自身设立记载证明它此时存在，不能因上级不在而连带隐去。
+  // 只看设立时已生效的那条隶属：设立之后才改隶的新上级不算（新上级那时尚未设立不能说明
+  // 原上级缺席）。
+  const relationMomentsOf = new Map();
+  for (const edge of latestHierarchyStates) {
+    if (releasedChildIds.has(edge.child)) continue;
+    if (!relationMomentsOf.has(edge.child)) relationMomentsOf.set(edge.child, []);
+    relationMomentsOf.get(edge.child).push({
+      parentId: edge.parent,
+      moment: edge.effective_moment ?? edge.effective_year ?? -Infinity,
+    });
+  }
+  const exemptEntityIds = new Set(boundedEntityIds);
+  for (const [entityId, activatedAt] of activatedAtByEntity) {
+    if (exemptEntityIds.has(entityId)) continue;
+    const relations = relationMomentsOf.get(entityId) || [];
+    if (relations.length && relations.every(({ parentId, moment }) => (
+      moment <= activatedAt && parentAbsentAt(parentId, activatedAt)
+      && !parentReappearedBetween(parentId, activatedAt, year)
+    ))) {
+      exemptEntityIds.add(entityId);
+    }
+  }
+  const detachedEntityIds = detachedHierarchyEntityIds(
+    hierarchyAssignments, entityIds, historicalChildIds, exemptEntityIds,
   );
+  // 因上述豁免而保留、且此刻没有任何存续上级的实体：视图标“上级未载”。
+  // 随其一同保留的下级（如尚食局下的太官局）有可见上级，不在此列。
+  const unparentedIds = new Set();
+  if (exemptEntityIds.size) {
+    const withoutExempt = detachedHierarchyEntityIds(hierarchyAssignments, entityIds, historicalChildIds);
+    for (const id of withoutExempt) {
+      if (detachedEntityIds.has(id)) continue;
+      const hasVisibleParent = (parentsOf.get(id) || [])
+        .some((parentId) => entityIds.has(parentId) && !detachedEntityIds.has(parentId));
+      if (!hasVisibleParent) unparentedIds.add(id);
+    }
+  }
   for (const entityId of detachedEntityIds) {
     entityIds.delete(entityId);
     currentTimepointByEntity.delete(entityId);
   }
-  const hierarchyEdges = selectRelationStates(
-    hierarchyEdgesForSnapshot,
-    year,
-    entityIds,
-    timepointById,
-    (edge) => `hierarchy:${edge.child}`
-  );
+  // Endpoint presence is the only difference from the already selected latest
+  // states. Filtering after pair deduplication is equivalent: duplicates have
+  // identical endpoints, so all of them either survive or disappear together.
+  const hierarchyEdges = [...latestHierarchyStates, ...carriedEdges]
+    .filter(edge => entityIds.has(edge.parent) && entityIds.has(edge.child));
+  // 此刻处于改名状态的机构：新名 → 旧名。视图据此把两者当作同一机构比较与标注。
+  const renamedFrom = new Map();
+  for (const [source, list] of renames) {
+    const rename = list.filter((item) => item.moment <= year).at(-1);
+    if (!rename || entityIds.has(source) || !entityIds.has(rename.target)) continue;
+    if (rename.moment > lastActivation(source)) renamedFrom.set(rename.target, source);
+  }
+  // 由上级拆分释放、此刻没有上级的实体（如 983 年三司分出的盐铁、度支、户部）：
+  // 原文明确其独立，视图标“独立”，与原文缺载上级的“上级未载”区分。
+  const childrenWithParent = new Set(hierarchyEdges.map((edge) => edge.child));
+  const independentIds = new Set([...releasedChildIds]
+    .filter((id) => entityIds.has(id) && !childrenWithParent.has(id)));
   const staffEdges = selectRelationStates(
-    data.staffEdges || [],
+    staffStateIndex,
     year,
     entityIds,
-    timepointById,
     // “令史”“驱使官”等通用吏职可以在同一年分别隶属多个机构；
     // 只按官职实体取最新状态会把其他机构的同期编制错误覆盖掉。
     // 同一机构内该官职的员额变化仍按时间取最新状态。
-    (edge) => `staff:${edge.org}:${edge.official}`
   );
-  return { year, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges };
+  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges, unparentedIds, independentIds,
+    renamedFrom,
+    relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };
 }

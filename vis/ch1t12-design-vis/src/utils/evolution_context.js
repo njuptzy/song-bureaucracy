@@ -16,7 +16,9 @@ function eventYear(event) {
     event?.effectiveYear
       ?? event?.effective_year
       ?? event?.eventYear
-      ?? event?.year,
+      ?? event?.year
+      ?? event?.yearStart
+      ?? event?.year_start,
   );
 }
 
@@ -37,7 +39,7 @@ export function yearOffset(entryYear, eventYearValue) {
 
 export function evolutionSelectionComparison(selectedItem, entryYear) {
   if (!selectedItem?.item) return null;
-  if (selectedItem.kind === "timepoint") {
+  if (selectedItem.kind === "timepoint" || selectedItem.kind === "composite-event") {
     const year = eventYear(selectedItem.item);
     return {
       kind: "timepoint",

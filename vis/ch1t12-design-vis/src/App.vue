@@ -1,12 +1,34 @@
 <template>
   <main ref="applicationShellRef" class="application-shell">
+    <CoarseTimelineCanvas
+      v-if="data && isEvolutionView"
+      ref="canvasRef"
+      :data="data"
+      :initial-state="canvasState"
+      :edit-mode="editMode"
+      :drawer="revisionDrawer"
+      :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
+      @state-change="handleCanvasStateChange"
+      @selection-change="handleSelectionChange"
+      @detail-entity-change="handleDetailEntityChange"
+      @global-undo="undoCanvasNavigation"
+      @layout-change="updateResizablePanel"
+      @edit-field="editTimelineField"
+      @toggle-edit="toggleEditMode"
+      @toggle-drawer="toggleDrawer"
+    />
     <DesignTemplateCanvas
-      v-if="data"
+      v-else-if="data"
       ref="canvasRef"
       :data="data"
       :initial-state="canvasState"
       :revision-panel-active="revisionPanelVisible || editMode"
       :edit-mode="editMode"
+      :hierarchy-reparent-enabled="hierarchyReparentEnabled && !revisionBusy"
+      :hierarchy-reparent-proposal="hierarchyProposal"
+      @hierarchy-reparent="handleHierarchyReparent"
+      @hierarchy-drag-state="hierarchyDragging = $event"
+      @left-settings-layout="leftSettings = $event"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
       @selection-change="handleSelectionChange"
@@ -14,6 +36,17 @@
       @global-undo="undoCanvasNavigation"
     />
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
+    <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
+      :style="hierarchyEditorStyle"
+      :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal" :dragging="hierarchyDragging"
+      :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
+      :entity-options="hierarchyParentOptions" :candidates="hierarchyCandidates"
+      :state="revisionState" :commits="commits"
+      @toggle="toggleHierarchyReparent" @choose-parent="chooseHierarchyParent"
+      @choose-relation="chooseHierarchyRelation" @preview="previewHierarchyReparent"
+      @cancel="clearHierarchyProposal" @commit="commitDraft" @restore="restoreVersion"
+      @workspace-action="workspaceAction" @remove-group="removeGroup" @history="loadHierarchyHistory"
+    />
     <RevisionWorkspace
       v-if="baseData && isEvolutionView"
       :edit-mode="editMode"
@@ -28,10 +61,13 @@
       :connect-source="connectSource"
       :connect-target="connectTarget"
       :panel-style="revisionPanelStyle"
+      :hide-toolbar="true"
+      :focus-field="revisionFocus"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
       @clear-selection="selectedFact = null"
       @add-operation="addOperation"
+      @locate-timepoint="locateTimepoint"
       @workspace-action="workspaceAction"
       @remove-group="removeGroup"
       @commit="commitDraft"
@@ -45,9 +81,14 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import {fitDesignCanvas} from './utils/design_canvas.js';
+import { COMPACT_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
+import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
+import CoarseTimelineCanvas from "./components/CoarseTimelineCanvas.vue";
 import RevisionWorkspace from "./components/RevisionWorkspace.vue";
+import HierarchyRelationEditor from "./components/HierarchyRelationEditor.vue";
 import { readCanvasState, writeCanvasState } from "./utils/canvas_state";
 import { filterSongData } from "./utils/song_scope";
 import { applyRevisionPreview } from "./utils/revision_patch";
@@ -57,15 +98,93 @@ const baseData = ref(null);
 const data = ref(null);
 const dataVersion = ref("");
 const loadError = ref("");
-const canvasState = ref(readCanvasState());
+const initialCanvasState = readCanvasState();
+const routeQuery = new URLSearchParams(window.location.search);
+const routeEntity = Number(routeQuery.get("entity"));
+const canvasState = ref(routeQuery.get("view") === "evolution"
+  ? { ...initialCanvasState, viewMode: "evolution", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
+  : initialCanvasState);
 const revisionState = ref(null);
 const revisionPreview = ref(null);
 const revisionDrawer = ref("");
+const revisionFocus=ref(null);
+function editTimelineField(field){editMode.value=true;revisionDrawer.value='';revisionFocus.value={field,nonce:Date.now()};}
 const revisionError = ref("");
 const revisionBusy = ref(false);
 const editMode = ref(false);
 const selectedFact = ref(null);
 const commits = ref([]);
+const hierarchyReparentEnabled = ref(false);
+const hierarchyDragging = ref(false);
+// “调整上下级”按钮在左栏“设置”块内：位置随机构分类折叠变化，左栏或设置块折起时隐藏（由画布告知）
+const leftSettings = ref({ visible: true, y: COMPACT_HEADER_LAYOUT.settingsY });
+const hierarchyProposal = ref(null);
+const hierarchyCandidates = ref([]);
+const hierarchyReparentError = ref("");
+let hierarchyPendingDrop = null;
+const hierarchyParentOptions = computed(() => (data.value?.entities || [])
+  .filter(entity => entity.type === "机构" && entity.id !== canvasState.value?.selectedId)
+  .map(({ id, title }) => ({ id, title })));
+function clearHierarchyProposal() {
+  hierarchyProposal.value = null; hierarchyCandidates.value = [];
+  hierarchyReparentError.value = ""; hierarchyPendingDrop = null;
+}
+async function loadHierarchyHistory() {
+  try { await loadCommits(); } catch (error) { revisionError.value = error.message; }
+}
+async function toggleHierarchyReparent() {
+  hierarchyReparentEnabled.value = !hierarchyReparentEnabled.value;
+  clearHierarchyProposal();
+  if (hierarchyReparentEnabled.value) {
+    try { await refreshRevision(); await loadCommits(); }
+    catch (error) { revisionError.value = error.message; }
+  }
+}
+function handleHierarchyReparent(result) {
+  hierarchyProposal.value = result.proposal || null;
+  hierarchyCandidates.value = (result.candidates || []).map(candidate => ({ ...candidate,
+    oldParentTitle: data.value.entities.find(entity => entity.id === candidate.oldParentId)?.title || candidate.oldParentId,
+  }));
+  hierarchyReparentError.value = result.error || "";
+  hierarchyPendingDrop = result.error ? result : null;
+}
+function chooseHierarchyParent(id) { canvasRef.value?.proposeHierarchyReparent?.(Number(id)); }
+function chooseHierarchyRelation(id) {
+  const pending = hierarchyPendingDrop;
+  if (pending) canvasRef.value?.proposeHierarchyReparent?.(pending.parentId, Number(id), pending.childId);
+}
+async function previewHierarchyReparent({ reason, quotation, citation }) {
+  const proposal = hierarchyProposal.value;
+  if (!proposal || revisionBusy.value) return;
+  if (!reason?.trim()) { hierarchyReparentError.value = "请填写修改理由。"; return; }
+  // 提交前重新检查当前截面，避免面板打开后切换年份造成过期操作。
+  const fresh = canvasRef.value?.proposeHierarchyReparent?.(proposal.parentId, proposal.relationId, proposal.childId);
+  if (!fresh) return;
+  if (JSON.stringify(fresh) !== JSON.stringify(proposal)) {
+    hierarchyReparentError.value = "截面或关系已变化，请重新确认预览。"; return;
+  }
+  try {
+    await runRevisionAction(async () => {
+      await loadEntityDetails(proposal.childId);
+      const existing = data.value.citations?.[`R${proposal.relationId}`] || [];
+      const evidence = quotation?.trim() || citation?.trim()
+        ? [{ mode: "new", quotation: quotation?.trim() || "", citation: citation?.trim() || "" }]
+        : existing.filter(row => row.id != null).map(row => ({ mode: "existing", citation_id: row.id }));
+      if (!evidence.length) throw new Error("原关系没有可复用引用，请填写出处和逐字引文。");
+      const result = await revisionPost("/api/revisions/draft/operations", {
+        label: `${proposal.childTitle}：${proposal.oldParentTitle} → ${proposal.parentTitle}`,
+        reason: reason.trim(), operations: [{ action: "update", target_table: "Relationships",
+          target_id: proposal.relationId, after: { subject_id: proposal.subjectTimepointId }, evidence }],
+      });
+      revisionPreview.value = result.preview;
+      revisionState.value = result.preview.state;
+      applyPreview(result.preview);
+      clearHierarchyProposal();
+    });
+  } catch { /* 显示修订错误，保留表单供核对。 */ }
+}
+watch(() => JSON.stringify([canvasState.value?.viewMode, canvasState.value?.selectedRange,
+  canvasState.value?.intraYearMoment]), clearHierarchyProposal);
 // 全局撤回记录界面导航，不调用修订工作区的数据库撤回接口。
 const navigationHistory = ref([]);
 const canvasRef = ref(null);
@@ -77,6 +196,7 @@ const connectSource = ref(null);
 const connectTarget = ref(null);
 const applicationShellRef = ref(null);
 const revisionPanelStyle = ref({});
+const hierarchyEditorStyle = ref({});
 let versionTimer = null;
 let panelResizeObserver = null;
 let activeDetailEntityId = null;
@@ -85,26 +205,41 @@ const pendingDetailRequests = new Map();
 const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 
-const DESIGN_VIEWBOX = { width: 1920, height: 1080 };
-const REVISION_PANEL_BOUNDS = { x: 82, y: 145, width: 393, height: 338 };
 
+let REVISION_PANEL_BOUNDS = { x: 1401, y: 521.485, width: 507, height: 300 };
+
+function updateResizablePanel(bounds){REVISION_PANEL_BOUNDS=bounds;updateRevisionPanelGeometry();}
 function updateRevisionPanelGeometry() {
   const shell = applicationShellRef.value;
   if (!shell) return;
   const width = shell.clientWidth;
   const height = shell.clientHeight;
   if (!width || !height) return;
-  const scale = Math.min(width / DESIGN_VIEWBOX.width, height / DESIGN_VIEWBOX.height);
-  const offsetX = (width - DESIGN_VIEWBOX.width * scale) / 2;
-  const offsetY = (height - DESIGN_VIEWBOX.height * scale) / 2;
+  const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
+  // 调整上下级只在层级视图出现，跟随层级画板的细长标题栏布局。
+  const controls = COMPACT_HEADER_LAYOUT;
+  const controlScale = scale * controls.settingsScale;
+  hierarchyEditorStyle.value = {
+    right: `${width - offsetX - controls.reparentControlX * scale - controls.controlWidth * controlScale}px`,
+    top: `${offsetY + leftSettings.value.y * scale}px`,
+    '--editor-control-width': `${controls.controlWidth * controlScale}px`,
+    '--editor-control-height': `${controls.settingsHeight * controlScale}px`,
+    '--editor-control-font': `${controls.settingsFontSize * controlScale}px`,
+    // 面板展开在按钮正下方
+    '--editor-panel-top': `${(controls.settingsHeight * controls.settingsScale + 6) * scale}px`,
+    '--editor-panel-max-height': `${Math.max(120, height - offsetY - 116 * scale - 20)}px`,
+  };
   revisionPanelStyle.value = {
+    display: REVISION_PANEL_BOUNDS.collapsed ? "none" : undefined,
     "--revision-panel-left": `${offsetX + REVISION_PANEL_BOUNDS.x * scale}px`,
     "--revision-panel-top": `${offsetY + REVISION_PANEL_BOUNDS.y * scale}px`,
-    "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width * scale}px`,
-    "--revision-panel-height": `${REVISION_PANEL_BOUNDS.height * scale}px`,
+    "--revision-panel-width": `${REVISION_PANEL_BOUNDS.width}px`,
+    "--revision-panel-height": `${REVISION_PANEL_BOUNDS.height}px`,
+    "--revision-panel-scale": scale,
   };
 }
 
+watch(leftSettings, () => updateRevisionPanelGeometry());
 const isEvolutionView = computed(() => canvasState.value?.viewMode === "evolution");
 const revisionPanelVisible = computed(() => {
   if (!isEvolutionView.value) return false;
@@ -114,7 +249,7 @@ const revisionPanelVisible = computed(() => {
   return Boolean(selectedFact.value);
 });
 
-function handleCanvasStateChange(state) {
+function handleCanvasStateChange(state, { replace = false } = {}) {
   const nextState = state || {};
   const nextSignature = JSON.stringify(nextState);
   const previousState = canvasState.value;
@@ -139,7 +274,7 @@ function handleCanvasStateChange(state) {
     return;
   }
 
-  if (previousState && nextSignature !== previousSignature) {
+  if (previousState && nextSignature !== previousSignature && !replace) {
     navigationHistory.value = [
       ...navigationHistory.value,
       JSON.parse(JSON.stringify(previousState)),
@@ -164,12 +299,20 @@ function undoCanvasNavigation() {
 function handleSelectionChange(selection) {
   selectedFact.value = selection;
   if (selection?.entityId != null) void loadEntityDetails(selection.entityId);
-  const relationIds = selection?.kind === "relation"
-    ? [selection.id]
-    : (selection?.item?.evidenceKeys || [])
-      .map((key) => /^R(\d+)$/.exec(String(key))?.[1])
-      .filter(Boolean);
-  relationIds.forEach((relationId) => void loadRelationDetails(relationId));
+  const relationIds = [...new Set([
+    ...(selection?.kind === "relation" ? [selection.id] : []),
+    ...(selection?.item?.evidenceKeys || []).map((key) => /^R(\d+)$/.exec(String(key))?.[1]),
+  ].filter(Boolean))];
+  relationIds.forEach((relationId) => {
+    void loadRelationDetails(relationId);
+    const relation = (baseData.value?.timelineRelations || []).find(row => String(row.id) === String(relationId));
+    const pointIds = new Set([relation?.subject_id, relation?.object_id].filter(id => id != null).map(String));
+    for (const bucket of [baseData.value?.timepoints, baseData.value?.preSongTimepoints]) {
+      for (const [entityId, points] of Object.entries(bucket || {})) {
+        if (points.some(point => pointIds.has(String(point.id)))) void loadEntityDetails(entityId);
+      }
+    }
+  });
   if (editMode.value && selection && !connectionMode.value) {
     revisionDrawer.value = "";
   }
@@ -249,24 +392,35 @@ function mergeEntityDetails(target, details) {
       ? { quotation: relationQuotations[relation.id] }
       : {}),
   }));
-  return {
+  const timelineRelations = (target.timelineRelations || []).map((relation) => ({
+    ...relation,
+    ...(Object.prototype.hasOwnProperty.call(relationQuotations, relation.id)
+      ? { quotation: relationQuotations[relation.id] }
+      : {}),
+  }));
+  return inheritNavigationDataIdentity(toRaw(target), {
     ...target,
     detailUpdateEntityId: Number(details.entityId),
     timepoints,
     changeRelations,
+    timelineRelations,
     citations: { ...(target.citations || {}), ...(details.citations || {}) },
     dictionary: { ...(target.dictionary || {}), ...(details.dictionary || {}) },
-  };
+    entityDictionarySources: {
+      ...(target.entityDictionarySources || {}),
+      ...(details.entityDictionarySources || {}),
+    },
+  });
 }
 
 function mergeRelationDetails(target, details) {
-  return {
+  return inheritNavigationDataIdentity(toRaw(target), {
     ...target,
     relationshipSources: {
       ...(target.relationshipSources || {}),
       ...(details.relationshipSources || {}),
     },
-  };
+  });
 }
 
 async function loadEntityDetails(entityId) {
@@ -277,7 +431,7 @@ async function loadEntityDetails(entityId) {
   const request = (async () => {
     try {
       const url = `/api/details/entity/${numericId}?v=${encodeURIComponent(requestVersion)}`;
-      const details = await fetchJson(url, "force-cache");
+      const details = await fetchJson(url, "no-store");
       if (!baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeEntityDetails(baseData.value, details);
       loadedDetailEntityIds.add(numericId);
@@ -300,7 +454,7 @@ async function loadRelationDetails(relationId) {
   const request = (async () => {
     try {
       const url = `/api/details/relation/${numericId}?v=${encodeURIComponent(requestVersion)}`;
-      const details = await fetchJson(url, "force-cache");
+      const details = await fetchJson(url, "no-store");
       if (!baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeRelationDetails(baseData.value, details);
       loadedDetailRelationIds.add(numericId);
@@ -322,7 +476,7 @@ async function refreshRevision() {
   applyPreview();
 }
 
-async function refreshData(force = false) {
+async function refreshData(force = false, { beforeFirstPaint = null } = {}) {
   try {
     const { version } = await fetchJson("/api/version", "no-store");
     if (!force && version === dataVersion.value) return;
@@ -331,7 +485,12 @@ async function refreshData(force = false) {
       return;
     }
     const dataUrl = `/data/song-bureaucracy-core.json?v=${encodeURIComponent(version)}`;
-    baseData.value = filterSongData(await fetchJson(dataUrl, "force-cache"));
+    // 首屏数据是唯一数据源，服务端本身也是 no-store：这里绝不能走 force-cache，
+    // 否则浏览器里一旦存在同一 URL 的坏缓存（例如旧响应被写成 HTML），页面会永远加载失败。
+    const loaded = filterSongData(await fetchJson(dataUrl, "no-store"));
+    // 首屏：等修订草稿预览一并就绪再赋值，画布只渲染一次，不会先画正式库再跳成草稿版。
+    if (beforeFirstPaint) await beforeFirstPaint;
+    baseData.value = loaded;
     dataVersion.value = version;
     loadedDetailEntityIds.clear();
     pendingDetailRequests.clear();
@@ -350,6 +509,9 @@ async function loadCommits() {
   const payload = await revisionRequest("/api/revisions/commits");
   commits.value = payload.commits || [];
 }
+
+/** 从校订面板跳到某条来源时间点记录：交给 timeline 画布用定位框那套逻辑选中它。 */
+function locateTimepoint(id){ canvasRef.value?.locateTimepoint?.(id); }
 
 function toggleEditMode() {
   if (revisionState.value?.edit_locked) return;
@@ -475,9 +637,19 @@ onMounted(async () => {
   panelResizeObserver = new ResizeObserver(updateRevisionPanelGeometry);
   if (applicationShellRef.value) panelResizeObserver.observe(applicationShellRef.value);
   void warmInitialDesignAssets();
-  await refreshData(true);
+  // 修订草稿与正式数据并行读取；草稿读取失败时照常显示正式库。
+  const revisionReady = Promise.all([
+    revisionRequest("/api/revisions/state"),
+    revisionRequest("/api/revisions/draft/preview"),
+  ]).then(([state, preview]) => {
+    revisionPreview.value = preview;
+    revisionState.value = preview.state || state;
+  }).catch((reason) => {
+    revisionError.value = `版本工作区加载失败：${reason.message}`;
+  });
+  await refreshData(true, { beforeFirstPaint: revisionReady });
   try {
-    await Promise.all([refreshRevision(), loadCommits()]);
+    await loadCommits();
   } catch (reason) {
     revisionError.value = `版本工作区加载失败：${reason.message}`;
   }

@@ -30,6 +30,19 @@ test("选中事件返回入口距离", () => {
   });
 });
 
+test("选中复合事件返回入口距离与年份", () => {
+  const comparison = evolutionSelectionComparison({
+    kind: "composite-event",
+    item: { yearStart: 1082 },
+  }, 1069);
+  assert.deepEqual(comparison, {
+    kind: "timepoint",
+    year: 1082,
+    offset: 13,
+    label: "+13年",
+  });
+});
+
 test("多端点关系分别保留来源和目标距离", () => {
   const comparison = evolutionSelectionComparison({
     kind: "relation",

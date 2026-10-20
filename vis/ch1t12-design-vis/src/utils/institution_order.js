@@ -31,3 +31,4 @@ export function compareInstitutionsBySourceOrder(first, second) {
 export function compareInstitutionIdsBySourceOrder(entityMap, firstId, secondId) {
   return compareInstitutionsBySourceOrder(entityMap.get(firstId), entityMap.get(secondId));
 }
+

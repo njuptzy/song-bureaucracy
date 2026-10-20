@@ -10,13 +10,13 @@ import {
 
 const entities = [
   { id: 1, title: "尚书省", type: "机构" },
-  { id: 2, title: "尚书省左司", type: "机构" },
-  { id: 3, title: "尚书省吏部", type: "机构" },
-  { id: 4, title: "尚书省户部", type: "机构" },
-  { id: 5, title: "吏部尚书左选", type: "机构" },
-  { id: 6, title: "司封司", type: "机构" },
-  { id: 7, title: "司封案", type: "机构" },
-  { id: 8, title: "共管库", type: "机构" },
+  { id: 2, title: "尚书省左司", type: "机构", source_order: 30 },
+  { id: 3, title: "尚书省吏部", type: "机构", source_order: 10 },
+  { id: 4, title: "尚书省户部", type: "机构", source_order: 20 },
+  { id: 5, title: "吏部尚书左选", type: "机构", source_order: 11 },
+  { id: 6, title: "司封司", type: "机构", source_order: 12 },
+  { id: 7, title: "司封案", type: "机构", source_order: 13 },
+  { id: 8, title: "共管库", type: "机构", source_order: 14 },
   { id: 10, title: "郎中", type: "官职" },
   { id: 11, title: "令史", type: "官职" },
   { id: 12, title: "书令史", type: "官职" },
@@ -101,13 +101,37 @@ describe("buildCompositionModel", () => {
     titleOf,
   });
 
-  it("焦点直属叶只进入附属列带", () => {
-    assert.deepEqual(model.focusDirectLeaves.map((node) => node.id), [2]);
-    assert.deepEqual(model.looseColumns.map((node) => node.id), [2]);
+  it("各层机构按辞典条目行序排列，不按名称或边的先后", () => {
+    // hierarchy[1] 的边序是 2、4、3，行序是 3、4、2。
+    assert.deepEqual(model.sections.map((section) => section.id), [3, 4, 2]);
+    assert.deepEqual(model.sections[0].columns.map((column) => column.id), [5, 6, 8]);
   });
 
-  it("有下级的直属机构按画板吏户顺序成为部门块", () => {
-    assert.deepEqual(model.sections.map((section) => section.id), [3, 4]);
+  it("同一条目行序内按实体 id 排，不按名称拼音", () => {
+    const sameEntry = new Map([
+      [1, { id: 1, title: "三司", type: "机构", source_order: 978 }],
+      [407, { id: 407, title: "盐铁", type: "机构", source_order: 978 }],
+      [408, { id: 408, title: "度支", type: "机构", source_order: 978 }],
+      [423, { id: 423, title: "三司衙司", type: "机构", source_order: 978 }],
+      [500, { id: 500, title: "课利司", type: "机构", source_order: 2835 }],
+      [600, { id: 600, title: "无条目司", type: "机构" }],
+    ]);
+    const edges = [600, 500, 423, 408, 407].map((child) => ({ id: child, parent: 1, child }));
+    const ordered = buildCompositionModel({
+      focusId: 1,
+      entityMap: sameEntry,
+      childrenFor: (id) => (id === 1 ? edges : []),
+      staffFor: () => [],
+      titleOf: (id) => sameEntry.get(id)?.title ?? "",
+    });
+    assert.deepEqual(ordered.sections.map((section) => section.id), [407, 408, 423, 500, 600]);
+  });
+
+  it("焦点的直接下级不论有无下级都同级成块", () => {
+    assert.deepEqual(model.focusDirectLeaves, []);
+    assert.deepEqual(model.sections.map((section) => section.id), [3, 4, 2]);
+    const leftOffice = model.sections.find((section) => section.id === 2);
+    assert.deepEqual(leftOffice.columns, []);
   });
 
   it("孙节点只保留在直接父列内部，不展平到部门同层", () => {

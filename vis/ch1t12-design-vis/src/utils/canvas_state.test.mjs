@@ -114,3 +114,70 @@ test("已移除的时间线树与对照视图不会从旧状态恢复", () => {
     selectedId: 174,
   });
 });
+
+test("层级树展开状态可持久化，并清洗非法节点 id", () => {
+  const state = sanitizeCanvasState({
+    viewMode: "hierarchy",
+    hierarchyExpansion: {
+      expandedHierarchyPath: [406, "category:中央机构", 406, "", null, { x: 1 }],
+      collapsedHierarchyIds: "bad",
+      expandedInstitutionGroupIds: ["中央机构:财赋农政与马政"],
+      expandedSubordinateGroupIds: ["三司:库藏与粮料"],
+      lastExpandedHierarchyId: 406,
+      lastExpandedInstitutionGroupId: "中央机构:财赋农政与马政",
+      lastExpandedSubordinateGroupId: "三司:库藏与粮料",
+      expandedDetailId: 3260,
+      inlineDetailOfficialId: Number.NaN,
+    },
+  });
+  assert.deepEqual(state.hierarchyExpansion, {
+    expandedHierarchyPath: [406, "category:中央机构"],
+    collapsedHierarchyIds: [],
+    expandedInstitutionGroupIds: ["中央机构:财赋农政与马政"],
+    expandedSubordinateGroupIds: ["三司:库藏与粮料"],
+    lastExpandedHierarchyId: 406,
+    lastExpandedInstitutionGroupId: "中央机构:财赋农政与马政",
+    lastExpandedSubordinateGroupId: "三司:库藏与粮料",
+    expandedDetailId: 3260,
+    inlineDetailOfficialId: null,
+  });
+});
+
+test("缺少层级展开状态时不生成该字段，兼容旧存档", () => {
+  assert.equal(sanitizeCanvasState({ viewMode: "hierarchy" }).hierarchyExpansion, undefined);
+  assert.equal(sanitizeCanvasState({ viewMode: "hierarchy", hierarchyExpansion: [] }).hierarchyExpansion, undefined);
+});
+
+test("粗分类时间线的选中记录与右栏面板随刷新保留", () => {
+  const storage = memoryStorage();
+  assert.equal(writeCanvasState({
+    viewMode: "evolution",
+    selectedId: 406,
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: 6527 },
+    recordDetailsOpen: true,
+    pendingOpen: false,
+  }, storage), true);
+  assert.deepEqual(readCanvasState(storage), {
+    viewMode: "evolution",
+    selectedId: 406,
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: 6527 },
+    recordDetailsOpen: true,
+    pendingOpen: false,
+  });
+});
+
+test("非布尔的面板开关与非法 V 主键不会写进状态", () => {
+  assert.deepEqual(sanitizeCanvasState({
+    selectedEvolutionItem: { kind: "timepoint", id: 6527, timeline_event_id: "abc" },
+    recordDetailsOpen: "yes",
+  }), { selectedEvolutionItem: { kind: "timepoint", id: 6527 } });
+});
+
+test("观察对象与选中机构分开保存，非法值不写入", () => {
+  assert.deepEqual(
+    [sanitizeCanvasState({ selectedId: 174, observedId: 410 }).observedId, sanitizeCanvasState({ selectedId: 174, observedId: 410 }).selectedId],
+    [410, 174],
+  );
+  assert.equal(sanitizeCanvasState({ observedId: null }).observedId, null);
+  assert.equal("observedId" in sanitizeCanvasState({ selectedId: 174, observedId: "abc" }), false);
+});

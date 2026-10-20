@@ -1,5 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hierarchy, tree } from "d3";
+
+test('非对称编制卡跨子树轮廓避让不受D3参数顺序影响', () => {
+  for (const width of [70, 240, 520]) {
+    const root = hierarchy({id: 0, children: [
+      {id: 1, children: [{id: 2}, {id: 3, right: width}]},
+      {id: 4, children: [{id: 5, right: 130}, {id: 6}]},
+    ]});
+    const left = () => 17;
+    const right = node => node.data.right || 17;
+    const separation = hierarchyCardSeparation(root, left, right);
+    const nodes = new Map(root.descendants().map(node => [node.data.id, node]));
+    assert.equal(separation(nodes.get(3), nodes.get(5)), separation(nodes.get(5), nodes.get(3)));
+    tree().nodeSize([52, 150]).separation(separation)(root);
+    const leaves = root.leaves();
+    for (let i = 1; i < leaves.length; i++) {
+      const a = leaves[i - 1], b = leaves[i];
+      assert.ok(b.x - left(b) - (a.x + right(a)) >= hierarchyNodeGap(a, b) - 1e-8,
+        `width=${width}, ${a.data.id}→${b.data.id} 卡片必须完整避让`);
+    }
+  }
+});
 
 import {
   anchorBranchToGroup,
@@ -7,6 +29,7 @@ import {
   fitRangeShift,
   focusPanToCenter,
   hierarchyNodeGap,
+  hierarchyCardSeparation,
   hierarchyPanBounds,
   hierarchyPackingBranches,
   horizontalRangesFit,
@@ -63,7 +86,7 @@ test("制度组总线位于父子节点之间，不压到首层节点顶部", ()
   assert.ok(103 - busY >= 12);
 });
 
-test("下属虚拟组内保持紧凑，两个虚拟组之间保留独立边界", () => {
+test("下属虚拟组紧排：组节点按兄弟间距，不同组的下级机构留出分区边界", () => {
   const parent = { data: { id: 406 } };
   const groupA = {
     data: { id: "subordinate-group:406:a", isSubordinateGroup: true },
@@ -79,8 +102,8 @@ test("下属虚拟组内保持紧凑，两个虚拟组之间保留独立边界",
 
   assert.equal(subordinateGroupAncestorId(childA1), groupA.data.id);
   assert.equal(hierarchyNodeGap(childA1, childA2), 18);
-  assert.equal(hierarchyNodeGap(childA2, childB), 64);
-  assert.equal(hierarchyNodeGap(groupA, groupB), 64);
+  assert.equal(hierarchyNodeGap(childA2, childB), 30);
+  assert.equal(hierarchyNodeGap(groupA, groupB), 18);
 });
 
 test("没有下属虚拟组时沿用原有不同父节点间距", () => {
