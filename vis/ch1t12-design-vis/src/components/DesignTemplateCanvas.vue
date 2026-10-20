@@ -1517,6 +1517,15 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     // 细长标题栏下，详情框向上延伸，把机构分类、机构时间线、机构详情三块一并框住；
     // 机构名一行留在框内。左边外移到 LEFT_FRAME_LEFT，给各块标题留出与右侧相当的空隙。
     const frameTop = LEFT_FRAME_TOP - detailPanelShift();
+    // 顶边由左栏自身闭合，不依赖标题栏底线的长度或偏移。
+    if (panelGroup && !panelGroup.__frameTopLine) {
+      panelGroup.__frameTopLine = svgElement("line", { class: "left-column-top-border", stroke: "#563905", "stroke-width": 1.15 });
+      panelGroup.appendChild(panelGroup.__frameTopLine);
+    }
+    panelGroup?.__frameTopLine?.setAttribute("x1", LEFT_FRAME_LEFT);
+    panelGroup?.__frameTopLine?.setAttribute("x2", leftFrameRight());
+    panelGroup?.__frameTopLine?.setAttribute("y1", frameTop);
+    panelGroup?.__frameTopLine?.setAttribute("y2", frameTop);
     // 左边与右侧分割线调浅；底边保持原深色（顶边是标题栏底线，也是原色）。
     // 原稿两条折线：左折线只留左边，右折线改作底边，分割线另画一条。
     panelGroup?.__topLeftBorder?.setAttribute("points", `${LEFT_FRAME_LEFT} ${frameTop} ${LEFT_FRAME_LEFT} ${detailPanelBottom()}`);
@@ -1951,7 +1960,7 @@ function renderLeftColumnFold(svg) {
     const tabTop = LEFT_FRAME_TOP, tabBottom = 1024;
     control.appendChild(svgElement("rect", { x: 79.61, y: tabTop, width: LEFT_TAB_WIDTH, height: tabBottom - tabTop, fill: "transparent" }));
     control.appendChild(svgElement("polyline", {
-      points: `79.61 ${tabTop} 79.61 ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabTop}`,
+      points: `79.61 ${tabTop} 79.61 ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabTop} 79.61 ${tabTop}`,
       fill: "none", stroke: "#563905", "stroke-width": 1,
     }));
     [..."展开", "▸"].forEach((char, index) => {
