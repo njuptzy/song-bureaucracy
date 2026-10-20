@@ -1502,6 +1502,9 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const slots = detailHeaderSlots(svg);
   setText(slots.title, titleText);
   setText(slots.year, yearText);
+  // 机构时间线已有名称，详情不再重复展示机构名和制度截面标题。
+  slots.title?.style.setProperty("display", "none");
+  slots.year?.style.setProperty("display", "none");
   clearTextWidthConstraint(slots.title);
   clearTextWidthConstraint(slots.year);
   if (!slots.title || !slots.year) return { ...slots, contentOffsetY: 0 };
@@ -1555,7 +1558,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   }
   return {
     ...slots,
-    contentOffsetY: layout.stacked ? 20 : 0,
+    contentOffsetY: 0,
   };
 }
 
