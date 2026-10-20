@@ -1234,7 +1234,7 @@ function selectLinkedEntity(entityId) {
   refreshTemplate({ rebindControls: viewMode.value !== "composition" });
 }
 
-// 辞典原书页图：详情栏“出处”一行的“查看原图”入口，与时间轴视图共用同一查看器。
+// 辞典原书页图：入口固定在详情区顶部，与时间轴视图共用同一查看器。
 const scanViewerRef = ref(null);
 const scanView = ref({ pages: [], title: "" });
 function openDictionaryScan(entry) {
@@ -7333,6 +7333,7 @@ function updateInlineOfficialPage(page) {
 }
 
 function updateDetails(svg, { refreshTimeline = true } = {}) {
+  svg.querySelectorAll(".detail-scan-action").forEach((node) => node.remove());
   svg.querySelectorAll(".detail-original-block").forEach((node) => node.remove());
   svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
   if (refreshTimeline) renderEntityTimelineStrip(svg);
@@ -7447,6 +7448,12 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
   const nameTerms = entityNameHighlightTerms(entity);
   const staff = displayStaffFor(entity.id);
   const detailSlots = layoutDetailHeader(svg, entity.title, selectedRangeLabel(), { entity });
+  const resolved = entityDictionary(entity);
+  const scanEntries = resolved.via ? resolved.sourceEntries : [resolved.entry].filter(Boolean);
+  appendDictionaryScanAction(svg.querySelector(".detail-panel-group"), DETAIL_HEADING_BASE, {
+    title: scanEntries.map((entry) => entry.title).filter(Boolean).join("、"),
+    imagePages: [...new Set(scanEntries.flatMap((entry) => entry.imagePages || []))],
+  });
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
   const labelTemplate = svg.querySelector("[data-detail-section-label='origin']");
   const contentTemplate = svg.querySelector("[data-detail-section-content='origin']");
@@ -7465,7 +7472,6 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
       label.setAttribute("transform", `translate(100.33 ${cursorY})`);
       setText(label, `${block.label}：`);
       labelTemplate.parentNode.appendChild(label);
-      if (block.source) appendDictionaryScanAction(label.parentNode, cursorY, block.entry);
       cursorY += 25;
     }
     const content = contentTemplate.cloneNode(false);
