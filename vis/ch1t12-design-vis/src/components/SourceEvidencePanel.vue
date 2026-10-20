@@ -205,6 +205,15 @@ a:hover { color: #4e2d10; }
 .ranked-passage { padding: 10px 0; }
 .ranked-passage + .ranked-passage { border-top: 1px solid var(--reader-rule); }
 .ranked-text { font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; font-size: 17px; line-height: 1.9; overflow-wrap: anywhere; }
+.is-docked .ranked-text,
+.is-docked blockquote,
+.is-docked .source-original,
+.is-docked .related-excerpts p {
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, "Songti SC", serif;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
 .relevance-filter { margin: 8px 0 12px; color: var(--reader-muted); font-size: 12px; }
 .relevance-filter-label { display: flex; align-items: center; gap: 8px; }
 .relevance-filter-label input { flex: 1; width: 0; min-width: 36px; accent-color: #806342; cursor: pointer; }
