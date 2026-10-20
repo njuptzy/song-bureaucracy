@@ -647,16 +647,23 @@ const ENTITY_STRIP_HEIGHT = 128;
 const LEFT_FRAME_TOP = 64;
 const LEFT_FRAME_LEFT = 79.61; // 与标题栏底线左端对齐，左上角才接得上
 // 右边外移，离主区（左界 479.5）只留 12，不再空出原来的 28；详情正文宽度不变，滚动条随右边外移
-// 左栏右边（即与主区之间的分割线）可拖动：leftColumnExtra 为比默认 467.5 多出的宽度（细长标题栏且左栏展开时生效），
+// 左栏右边（即与主区之间的分割线）可拖动：leftColumnExtra 为相对原稿右界 467.5 的偏移（允许负值）（细长标题栏且左栏展开时生效），
 // 主区、时间轴、编制区左界与详情正文每行字数随之变化；拖完按缓存整张重建。宽度记在本机浏览器里。
 const LEFT_FRAME_RIGHT_BASE = 467.5;
+const LEFT_COLUMN_EXTRA_MIN = -120;
+const LEFT_COLUMN_EXTRA_DEFAULT = -80;
 const LEFT_COLUMN_EXTRA_MAX = 600;
+const LEFT_COLUMN_WIDTH_KEY = "song-left-column-extra-v2";
 let leftColumnExtra = (() => {
   try {
-    const saved = Number(window.localStorage.getItem("song-left-column-extra"));
-    return Number.isFinite(saved) ? Math.max(0, Math.min(LEFT_COLUMN_EXTRA_MAX, saved)) : 0;
+    const stored = window.localStorage.getItem(LEFT_COLUMN_WIDTH_KEY);
+    const legacy = Number(window.localStorage.getItem("song-left-column-extra"));
+    const saved = stored === null ? (legacy > 0 ? legacy : LEFT_COLUMN_EXTRA_DEFAULT) : Number(stored);
+    return Number.isFinite(saved)
+      ? Math.max(LEFT_COLUMN_EXTRA_MIN, Math.min(LEFT_COLUMN_EXTRA_MAX, saved))
+      : LEFT_COLUMN_EXTRA_DEFAULT;
   } catch {
-    return 0;
+    return LEFT_COLUMN_EXTRA_DEFAULT;
   }
 })();
 const leftExtra = () => (headerLayout().compact && !leftColumnFolded() ? leftColumnExtra : 0);
@@ -1814,12 +1821,13 @@ const categoryFolded = () => headerLayout().compact && categoryPanelCollapsed;
 const FILTER_SEARCH_HEIGHT = 24;
 const FILTER_SEARCH_BLOCK = 89.6;
 const FILTER_SETTINGS_ROW = 32;
+const narrowLeftSettings = () => headerLayout().compact && leftExtra() < 0;
 let settingsPanelCollapsed = false;
 const filterSectionActive = () => headerLayout().compact && ["hierarchy", "composition"].includes(viewMode.value);
 const leftOptionsRow = () => (filterSectionActive()
   ? (settingsPanelCollapsed
     ? SECTION_HEADING_STEP
-    : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0))
+    : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW * (narrowLeftSettings() ? 2 : 1) : 0))
   : 0);
 // 设置控件是否露出（左栏折起或设置块折起时都藏）；“调整上下级”是 App 里的网页按钮，靠事件同步位置与显隐
 // 搜索结果列表展开时也暂藏（网页按钮浮在画布之上，会压住列表）
@@ -1833,7 +1841,11 @@ const settingsControlY = () => (headerLayout().compact
   : headerLayout().settingsY);
 let lastSettingsLayoutKey = "";
 function emitSettingsLayout() {
-  const layout = { visible: leftSettingsVisible(), y: settingsControlY() };
+  const layout = {
+    visible: leftSettingsVisible(),
+    x: narrowLeftSettings() ? headerLayout().animationControlX : headerLayout().reparentControlX,
+    y: settingsControlY() + (narrowLeftSettings() ? FILTER_SETTINGS_ROW : 0),
+  };
   const key = JSON.stringify(layout);
   if (key === lastSettingsLayoutKey) return;
   lastSettingsLayoutKey = key;
@@ -1871,7 +1883,7 @@ function arrangeLeftPanel(svg) {
     const center = box ? box.x + box.width / 2 : 0;
     const dx = box ? LEFT_COMPACT.columnLeft + pitch * (CATEGORY_NAMES.indexOf(category) + 0.5) - center : 0;
     group.setAttribute("transform", box
-      ? `translate(${dx} ${shift + LEFT_COMPACT.buttons}) translate(${center} ${box.y}) scale(${CATEGORY_BUTTON_SCALE}) translate(${-center} ${-box.y})`
+      ? `translate(${dx} ${shift + LEFT_COMPACT.buttons}) translate(${center} ${box.y}) scale(${Math.min(CATEGORY_BUTTON_SCALE, (pitch - 4) / box.width)}) translate(${-center} ${-box.y})`
       : `translate(0 ${shift})`);
     group.style.display = categoryFolded() ? "none" : "";
   }
@@ -1956,9 +1968,10 @@ function appendLeftColumnResizer(svg) {
   const handle = svgElement("rect", { class: "left-column-resizer", x: x - 5, y: LEFT_FRAME_TOP, width: 10,
     height: 1024 - LEFT_FRAME_TOP, fill: "transparent", cursor: "col-resize" });
   handle.appendChild(svgElement("title", {}));
-  handle.firstChild.textContent = "拖动调整左栏宽度";
+  handle.firstChild.textContent = "左右拖动调整左栏宽度，双击恢复默认";
+  handle.style.touchAction = "none";
   const toSvgX = (event) => new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
-  const clampX = (value) => Math.max(LEFT_FRAME_RIGHT_BASE, Math.min(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MAX, value));
+  const clampX = (value) => Math.max(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MIN, Math.min(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MAX, value));
   handle.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1975,7 +1988,7 @@ function appendLeftColumnResizer(svg) {
       window.removeEventListener("pointercancel", up);
       guide.remove();
       leftColumnExtra = Math.round(clampX(toSvgX(upEvent)) - LEFT_FRAME_RIGHT_BASE);
-      try { window.localStorage.setItem("song-left-column-extra", String(leftColumnExtra)); } catch { /* 存不了就只在本次生效 */ }
+      try { window.localStorage.setItem(LEFT_COLUMN_WIDTH_KEY, String(leftColumnExtra)); } catch { /* 存不了就只在本次生效 */ }
       renderTemplate();
     };
     // 拖动在窗口上跟踪，指针离开 10 宽的把手也不断
@@ -1985,8 +1998,8 @@ function appendLeftColumnResizer(svg) {
   });
   handle.addEventListener("dblclick", (event) => {
     event.stopPropagation();
-    leftColumnExtra = 0;
-    try { window.localStorage.setItem("song-left-column-extra", "0"); } catch { /* 同上 */ }
+    leftColumnExtra = LEFT_COLUMN_EXTRA_DEFAULT;
+    try { window.localStorage.setItem(LEFT_COLUMN_WIDTH_KEY, String(leftColumnExtra)); } catch { /* 同上 */ }
     renderTemplate();
   });
   svg.appendChild(handle);
@@ -7641,7 +7654,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     control.classList.add("virtual-node-visibility-control");
     control.setAttribute(
       "transform",
-      `translate(${headerLayout().virtualNodeControlX} ${settingsControlY()}) scale(${headerLayout().settingsScale})`,
+      `translate(${narrowLeftSettings() ? headerLayout().spaceControlX : headerLayout().virtualNodeControlX} ${settingsControlY() + (narrowLeftSettings() ? FILTER_SETTINGS_ROW : 0)}) scale(${headerLayout().settingsScale})`,
     );
     control.setAttribute("role", "switch");
     control.setAttribute("tabindex", "0");

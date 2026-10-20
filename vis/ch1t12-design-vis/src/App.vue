@@ -220,7 +220,7 @@ function updateRevisionPanelGeometry() {
   const controls = COMPACT_HEADER_LAYOUT;
   const controlScale = scale * controls.settingsScale;
   hierarchyEditorStyle.value = {
-    right: `${width - offsetX - controls.reparentControlX * scale - controls.controlWidth * controlScale}px`,
+    right: `${width - offsetX - (leftSettings.value.x ?? controls.reparentControlX) * scale - controls.controlWidth * controlScale}px`,
     top: `${offsetY + leftSettings.value.y * scale}px`,
     '--editor-control-width': `${controls.controlWidth * controlScale}px`,
     '--editor-control-height': `${controls.settingsHeight * controlScale}px`,
