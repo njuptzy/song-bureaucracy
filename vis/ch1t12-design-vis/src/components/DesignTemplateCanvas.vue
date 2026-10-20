@@ -3801,7 +3801,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
     if (spine) styleGhostNode(spine, INLINE_TITLE_POLYGON_BOUNDS, nodeData);
   }
   if (!nodeData?.isGhost && entity.id === selectedId.value) {
-    appendSelectedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
+    appendSelectedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS, titleLabel);
   }
   if (entity.id === observedEntityId() || (!nodeData?.isGhost && isRenamedObserved(entity.id))) {
     appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
@@ -3863,21 +3863,22 @@ function hierarchyTemplates(svg) {
 }
 
 // 选中态沿用原书脊轮廓，不额外叠加矩形底色或外围框。
-function appendSelectedNodeFrame(nodeGroup, bounds) {
+function appendSelectedNodeFrame(nodeGroup, bounds, label) {
   nodeGroup.classList.add("is-selected-entity");
   nodeGroup.setAttribute("aria-pressed", "true");
-  const label = findTextAt(nodeGroup, 763.56, 196.11, 2) || nodeGroup.querySelector("text");
   const spine = label?.parentElement?.querySelector("polygon") || nodeGroup.querySelector("polygon");
   if (spine) {
-    spine.style.fill = "#563905";
+    spine.style.fill = "#d8c5a0";
     spine.style.fillOpacity = "1";
     spine.style.stroke = "#563905";
     spine.style.strokeWidth = "1.8px";
     spine.style.strokeOpacity = "1";
   }
   if (label) {
-    label.style.fill = "#fff8e8";
-    label.querySelectorAll("tspan").forEach(span => { span.style.fill = "#fff8e8"; });
+    // 原稿文字排在透明 polygon 之前；加底色后必须把文字提升到同组最上层。
+    label.parentNode.appendChild(label);
+    label.style.fill = "#351704";
+    label.querySelectorAll("tspan").forEach(span => { span.style.fill = "#351704"; });
     label.style.fontWeight = "600";
   }
 }
@@ -4816,7 +4817,7 @@ function renderDynamicHierarchy(svg) {
     else if (hitBounds && stepMarks.has(node.data.id)) appendStepChangeFrame(nodeGroup, hitBounds, stepMarks.get(node.data.id));
     if (!node.data.isVirtual && !node.data.isGhost && hitBounds) {
       nodeGroup.setAttribute("aria-pressed", String(node.data.id === selectedId.value));
-      if (node.data.id === selectedId.value) appendSelectedNodeFrame(nodeGroup, hitBounds);
+      if (node.data.id === selectedId.value) appendSelectedNodeFrame(nodeGroup, hitBounds, label);
     }
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (compositionFor(node)) {
