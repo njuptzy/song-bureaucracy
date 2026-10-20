@@ -135,7 +135,6 @@ import {
 } from "../utils/evolution_context";
 import {
   entityDictionaryOriginal,
-  withHeadword,
   entrySourceLabel,
   mentionNames,
   mergedSectionNote,
@@ -2622,16 +2621,12 @@ function inlineDetailValues(entity) {
   // 事件摘要是抽取结果而非辞典原文：只在完全没有词条时放进沿革栏并注明，
   // 绝不填进“职掌”。
   const eventOrigin = !hasDictionary && events ? `（无辞典原文，以下为抽取的事件摘要）${events}` : "";
-  // 词条正文（释义，常含设置与沿革，如“①官司名，隶三司。太平兴国五年……”）
-  // 没有单列字段，放在沿革栏开头；合写栏只注明见哪一栏，不重复贴同一段原文。
+  // 词条开头释义单独显示在名称下方；沿革栏仅保留原书的沿革字段。
   const lead = String(dictionary.text || "").trim();
-  // 正文不重复词头，开头补上，读得出说的是哪个机构。
-  const dictionaryOrigin = withHeadword(
-    resolvedDictionary.entry?.title,
-    [lead, dictionary.origin].filter(Boolean).join("\n"),
-  );
+  const dictionaryOrigin = String(dictionary.origin || "").trim();
   const merged = (key) => mergedSectionNote(dictionary, key);
   return {
+    definition: lead,
     source: source || "当前实体未匹配到辞典词条。",
     origin: currentTimepoint.detail_origin || dictionaryOrigin
       || mentionText("other", "origin")
@@ -7338,6 +7333,7 @@ function updateInlineOfficialPage(page) {
 }
 
 function updateDetails(svg, { refreshTimeline = true } = {}) {
+  svg.querySelectorAll(".detail-entry-definition").forEach((node) => node.remove());
   svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
   if (refreshTimeline) renderEntityTimelineStrip(svg);
   if (isEvolutionCanvasMode()) {
@@ -7463,6 +7459,20 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
   svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
   const scanEntry = entityDictionary(entity).entry;
+  if (values.definition) {
+    const template = svg.querySelector("[data-detail-section-content='origin']");
+    const definition = template?.cloneNode(false);
+    if (definition) {
+      definition.removeAttribute("data-detail-section-content");
+      definition.classList.add("detail-entry-definition");
+      definition.style.display = "";
+      definition.style.fill = "#351704";
+      definition.setAttribute("transform", `translate(101.29 ${cursorY})`);
+      template.parentNode.appendChild(definition);
+      const lines = wrapEvidenceText(definition, values.definition, nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
+      cursorY += Math.max(1, lines) * 18 + 13;
+    }
+  }
   // 查看变化时，先列出引起本步变化的记载及其原文。
   const evidenceText = stepEvidenceText(stepReveal.value);
   const evidenceLabel = svg.querySelector("[data-detail-section-label='extra-3']");
