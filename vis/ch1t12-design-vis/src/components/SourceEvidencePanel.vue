@@ -34,9 +34,9 @@
           <div v-if="scoreSummary(item).total" class="ranked-passages">
             <section v-for="paragraph in rankedResults(item)" :key="paragraph.key" class="ranked-passage">
               <p class="ranked-text"><span class="relevance-score" :aria-label="`TF-IDF 相似度 ${paragraph.score.toFixed(3)}`" title="TF-IDF 余弦相似度">{{ paragraph.score.toFixed(3) }}</span>{{ paragraph.text }}</p>
-              <details class="source-context">
+              <details class="source-context" @toggle="toggleContext($event, item, paragraph)">
                 <summary>查看上下文</summary>
-                <p class="source-original"><template v-for="(segment, n) in evidenceSegments(paragraph.candidate.raw, [paragraph])" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
+                <p v-if="openContexts.has(contextKey(item, paragraph))" class="source-original"><template v-for="(segment, n) in evidenceSegments(paragraph.candidate.raw, [paragraph])" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
                 <div v-if="safeSourceUrl(paragraph.candidate.source)" class="source-provenance"><a :href="safeSourceUrl(paragraph.candidate.source)" target="_blank" rel="noopener noreferrer">来源网页</a></div>
               </details>
             </section>
@@ -54,20 +54,33 @@
   </aside>
 </template>
 <script setup>
-import { nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
-import { relevanceSummary, rankedParagraphs } from '../utils/source_relevance';
+import { nextTick, ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue';
+import { summarizeParagraphs, rankedParagraphs } from '../utils/source_relevance';
 import { evidenceSegments, safeSourceUrl } from '../utils/source_links';
 const props = defineProps({ request: { type: Object, required: true }, docked: { type: Boolean, default: false } });
 const emit = defineEmits(['close']);
-const data = ref(null), loading = ref(false), error = ref(''), closeButton = ref(null);
+const data = shallowRef(null), loading = ref(false), error = ref(''), closeButton = ref(null);
 const readerBody = ref(null), resultRevision = ref(0);
 const strictness = ref(50);
-const scoreSummary = item => relevanceSummary(item, strictness.value);
-const rankedResults = item => rankedParagraphs(item).filter(p => p.score >= scoreSummary(item).threshold);
+const rankedByItem = computed(() => new Map((data.value?.items || []).map(item => [item, rankedParagraphs(item)])));
+const filteredByItem = computed(() => new Map([...rankedByItem.value].map(([item, paragraphs]) => {
+  const summary = summarizeParagraphs(paragraphs, strictness.value);
+  return [item, { summary, paragraphs: paragraphs.filter(p => p.score >= summary.threshold) }];
+})));
+const scoreSummary = item => filteredByItem.value.get(item).summary;
+const rankedResults = item => filteredByItem.value.get(item).paragraphs;
+const openContexts = ref(new Set());
+const contextKey = (item, paragraph) => `${item.id}:${paragraph.key}`;
+function toggleContext(event, item, paragraph) {
+  const key = contextKey(item, paragraph);
+  if (event.target.open) openContexts.value.add(key);
+  else openContexts.value.delete(key);
+}
 let controller;
 const missingLabel = status => status === 'corpus_missing' ? '需要补充该卷可检索的文字原文。' : '当前没有可展示的原文片段。';
 async function load() {
   strictness.value = 50;
+  openContexts.value = new Set();
   controller?.abort();
   const active = new AbortController(); controller = active;
   resultRevision.value += 1;
