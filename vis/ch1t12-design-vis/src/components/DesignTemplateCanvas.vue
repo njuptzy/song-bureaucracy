@@ -1818,6 +1818,7 @@ const CATEGORY_COLLAPSE = 128 * (1 - CATEGORY_BUTTON_SCALE);
 // 切换时整张画板按缓存重建。
 let categoryPanelCollapsed = false;
 let timelinePanelCollapsed = false;
+let detailPanelCollapsed = false;
 // 整个左栏可折起（细长标题栏下）：折起后左栏只剩一条窄竖条（点它展开），
 // 层级树与编制区的左界从 476 移到 COLLAPSED_MAIN_LEFT，空间给右边的树；底部时间轴不动。
 let leftColumnCollapsed = false;
@@ -2291,6 +2292,11 @@ function renderEntityTimelineStrip(svg) {
     name: "时间线", baseline: titleY, arrowX: 156, collapsed: timelinePanelCollapsed,
     onFlip: () => { timelinePanelCollapsed = !timelinePanelCollapsed; },
   }));
+  layer.appendChild(sectionFoldToggle({
+    name: "详情", baseline: detailTitleY, arrowX: 136, collapsed: detailPanelCollapsed,
+    onFlip: () => { detailPanelCollapsed = !detailPanelCollapsed; },
+  }));
+  svg.querySelector(".detail-panel-group")?.classList.toggle("is-section-collapsed", detailPanelCollapsed);
   if (timelinePanelCollapsed) return;
   const html = (tag, style = "", text = null) => {
     const element = document.createElementNS("http://www.w3.org/1999/xhtml", tag);
@@ -2396,11 +2402,11 @@ function renderEntityTimelineStrip(svg) {
     if (!visible) scroll.scrollTop = target;
   }
   stripScroll.top = scroll.scrollTop;
-  // 列表上下边缘：还有内容被截在外面的一侧渐隐 18px，不让半行字被生硬切开
+  // 列表上下边缘：还有内容被截在外面的一侧渐隐 6px，不让半行字被生硬切开
   const fadeEdges = () => {
     const fadeTop = scroll.scrollTop > 1;
     const fadeBottom = scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1;
-    const mask = `linear-gradient(to bottom, ${fadeTop ? "transparent 0, #000 18px" : "#000 0"}, ${fadeBottom ? "#000 calc(100% - 18px), transparent 100%" : "#000 100%"})`;
+    const mask = `linear-gradient(to bottom, ${fadeTop ? "transparent 0, #000 6px" : "#000 0"}, ${fadeBottom ? "#000 calc(100% - 6px), transparent 100%" : "#000 100%"})`;
     scroll.style.maskImage = mask;
     scroll.style.webkitMaskImage = mask;
   };
@@ -6146,6 +6152,8 @@ function setupDetailPanel(svg) {
   panelGroup.__topLeftBorder = [...panelGroup.querySelectorAll("polyline")].find((polyline) => (
     (polyline.getAttribute("points") || "").startsWith("92.34 497.57")
   ));
+  panelGroup.__topRightBorder?.classList.add("detail-panel-frame");
+  panelGroup.__topLeftBorder?.classList.add("detail-panel-frame");
   panelGroup.querySelectorAll("polyline").forEach((polyline) => {
     const points = polyline.getAttribute("points") || "";
     if (points.includes(String(DETAIL_PANEL_DESIGN_BOTTOM))) {
@@ -11826,5 +11834,10 @@ onUnmounted(() => {
   color: #563905;
   background: #f5f3ec;
   letter-spacing: 3px;
+}
+
+/* Fold the detail content without removing the shared left-column frame. */
+.svg-mount :deep(.detail-panel-group.is-section-collapsed > :not(.detail-panel-frame):not(.left-column-top-border):not(.left-column-divider)) {
+  display: none !important;
 }
 </style>
