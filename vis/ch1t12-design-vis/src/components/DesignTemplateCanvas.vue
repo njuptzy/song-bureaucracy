@@ -1821,13 +1821,15 @@ const categoryFolded = () => headerLayout().compact && categoryPanelCollapsed;
 const FILTER_SEARCH_HEIGHT = 24;
 const FILTER_SEARCH_BLOCK = 89.6;
 const FILTER_SETTINGS_ROW = 32;
-const narrowLeftSettings = () => headerLayout().compact && leftExtra() < 0;
+// 四个纯文字控件等宽排成一行，最窄左栏也保留原字号。
+const settingsButtonWidth = () => Math.min(122 * 0.68, (371 + leftExtra() - 3 * 6) / 4);
+const settingsButtonX = (index) => 88 + index * (settingsButtonWidth() + 6);
 let settingsPanelCollapsed = false;
 const filterSectionActive = () => headerLayout().compact && ["hierarchy", "composition"].includes(viewMode.value);
 const leftOptionsRow = () => (filterSectionActive()
   ? (settingsPanelCollapsed
     ? SECTION_HEADING_STEP
-    : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW * (narrowLeftSettings() ? 2 : 1) : 0))
+    : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0))
   : 0);
 // 设置控件是否露出（左栏折起或设置块折起时都藏）；“调整上下级”是 App 里的网页按钮，靠事件同步位置与显隐
 // 搜索结果列表展开时也暂藏（网页按钮浮在画布之上，会压住列表）
@@ -1843,8 +1845,9 @@ let lastSettingsLayoutKey = "";
 function emitSettingsLayout() {
   const layout = {
     visible: leftSettingsVisible(),
-    x: narrowLeftSettings() ? headerLayout().animationControlX : headerLayout().reparentControlX,
-    y: settingsControlY() + (narrowLeftSettings() ? FILTER_SETTINGS_ROW : 0),
+    x: settingsButtonX(3),
+    width: settingsButtonWidth(),
+    y: settingsControlY(),
   };
   const key = JSON.stringify(layout);
   if (key === lastSettingsLayoutKey) return;
@@ -7427,6 +7430,20 @@ function updateDetails(svg) {
   }
 }
 
+function simplifyLeftSettingsControl(control, index, text) {
+  if (!headerLayout().compact) return;
+  const width = settingsButtonWidth() / headerLayout().settingsScale;
+  control.setAttribute("transform", `translate(${settingsButtonX(index)} ${settingsControlY()}) scale(${headerLayout().settingsScale})`);
+  for (const part of control.querySelectorAll("[data-control-part]")) {
+    if (part.dataset.controlPart === "outline") part.setAttribute("width", String(width));
+    else part.style.display = "none";
+  }
+  const label = control.querySelector("text");
+  label.textContent = text;
+  label.setAttribute("x", String(width / 2));
+  label.setAttribute("text-anchor", "middle");
+}
+
 function bindSpaceAwareExpansionControl(svg) {
   let control = svg.querySelector(".space-aware-expansion-control");
   if (!control) {
@@ -7477,6 +7494,8 @@ function bindSpaceAwareExpansionControl(svg) {
     control.append(outline, backPage, frontPage, label, title);
     svg.appendChild(control);
   }
+
+  simplifyLeftSettingsControl(control, 0, "展开");
 
   const sync = () => {
     const enabled = spaceAwareExpansion.value;
@@ -7590,6 +7609,8 @@ function bindHierarchyAnimationControl(svg) {
     svg.appendChild(control);
   }
 
+  simplifyLeftSettingsControl(control, 1, "动画");
+
   const sync = () => {
     const reduceMotion = Boolean(reduceMotionQuery?.matches);
     const enabled = hierarchyAnimationEnabled.value && !reduceMotion;
@@ -7654,7 +7675,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     control.classList.add("virtual-node-visibility-control");
     control.setAttribute(
       "transform",
-      `translate(${narrowLeftSettings() ? headerLayout().spaceControlX : headerLayout().virtualNodeControlX} ${settingsControlY() + (narrowLeftSettings() ? FILTER_SETTINGS_ROW : 0)}) scale(${headerLayout().settingsScale})`,
+      `translate(${headerLayout().virtualNodeControlX} ${settingsControlY()}) scale(${headerLayout().settingsScale})`,
     );
     control.setAttribute("role", "switch");
     control.setAttribute("tabindex", "0");
@@ -7699,6 +7720,8 @@ function bindVirtualNodeVisibilityControl(svg) {
     control.append(outline, track, thumb, label, title);
     svg.appendChild(control);
   }
+
+  simplifyLeftSettingsControl(control, 2, "虚拟节点");
 
   const sync = () => {
     const enabled = showVirtualNodes.value;

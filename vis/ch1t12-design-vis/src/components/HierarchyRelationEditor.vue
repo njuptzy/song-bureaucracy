@@ -1,7 +1,7 @@
 <template>
   <aside class="hierarchy-relation-editor" aria-label="层级关系校订">
     <header>
-      <button class="editor-toggle" type="button" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整上下级</button>
+      <button class="editor-toggle" type="button" title="调整上下级关系" aria-label="调整上下级关系" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整层级</button>
     </header>
     <div v-if="enabled" v-show="!collapsed && !dragging" class="editor-body">
       <div class="panel-heading"><strong>调整上下级关系</strong><button type="button" @click="collapsed = true">收起</button></div>

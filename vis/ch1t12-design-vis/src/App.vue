@@ -219,10 +219,11 @@ function updateRevisionPanelGeometry() {
   // 调整上下级只在层级视图出现，跟随层级画板的细长标题栏布局。
   const controls = COMPACT_HEADER_LAYOUT;
   const controlScale = scale * controls.settingsScale;
+  const controlWidth = (leftSettings.value.width ?? controls.controlWidth * controls.settingsScale) * scale;
   hierarchyEditorStyle.value = {
-    right: `${width - offsetX - (leftSettings.value.x ?? controls.reparentControlX) * scale - controls.controlWidth * controlScale}px`,
+    right: `${width - offsetX - (leftSettings.value.x ?? controls.reparentControlX) * scale - controlWidth}px`,
     top: `${offsetY + leftSettings.value.y * scale}px`,
-    '--editor-control-width': `${controls.controlWidth * controlScale}px`,
+    '--editor-control-width': `${controlWidth}px`,
     '--editor-control-height': `${controls.settingsHeight * controlScale}px`,
     '--editor-control-font': `${controls.settingsFontSize * controlScale}px`,
     // 面板展开在按钮正下方
