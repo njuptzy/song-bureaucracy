@@ -42,7 +42,7 @@
               <p v-if="candidate.locator_browse && !relatedExcerpts(candidate).length" class="source-note">{{ candidate.topic_found ? '按所引卷次与词条名称找到相关段落。' : '展示所引卷正文，可在文中查阅相关内容。' }}</p>
               <section v-if="relatedExcerpts(candidate).length" class="related-excerpts" aria-label="相关原句">
                 <h4>相关原句</h4>
-                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n">{{ excerpt }}</p>
+                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n"><span v-if="Number.isFinite(excerpt.score)" class="relevance-score" title="字符与双字 TF-IDF 余弦相似度；不是正确概率">TF-IDF {{ excerpt.score.toFixed(3) }}</span>{{ excerpt.text }}</p>
               </section>
               <details v-if="relatedExcerpts(candidate).length" class="source-context">
                 <summary>查看上下文</summary>
@@ -71,7 +71,7 @@ let controller;
 const labels = { corpus_missing: '所引卷次尚未收录', locator_only: '暂未找到相关段落', not_found_in_available_corpus: '已收录文本中暂未找到相关段落' };
 const sentenceSpans = candidate => candidate.related_spans?.length ? candidate.related_spans : (candidate.alignment?.spans || []);
 const highlightSpans = candidate => sentenceSpans(candidate).length ? sentenceSpans(candidate) : (candidate.topic_spans || []);
-const relatedExcerpts = candidate => evidenceSegments(candidate.raw, sentenceSpans(candidate)).filter(segment => segment.highlighted).map(segment => segment.text);
+const relatedExcerpts = candidate => candidate.scored_excerpts ?? evidenceSegments(candidate.raw, sentenceSpans(candidate)).filter(segment => segment.highlighted).map(segment => ({ text: segment.text }));
 const hasRelatedSource = item => item.candidates?.some(candidate => candidate.topic_found || !candidate.locator_browse);
 const statusLabel = item => {
   if (item.candidates?.some(candidate => candidate.topic_found)) return '已找到词条相关原文';
@@ -206,4 +206,8 @@ a:hover { color: #4e2d10; }
 .is-docked blockquote { font-family: inherit; }
 .docked-location { padding-top: 18px; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .candidate-chevron { transition: none; } }
+</style>
+
+<style scoped>
+.relevance-score { display: block; margin-bottom: 4px; font-family: sans-serif; font-size: 11px; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; color: #8b8174; }
 </style>
