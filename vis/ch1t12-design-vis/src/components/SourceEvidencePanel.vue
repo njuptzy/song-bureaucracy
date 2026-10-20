@@ -3,7 +3,7 @@
     <header v-if="!docked" class="reader-header">
       <div class="reader-heading">
         <h2 id="source-reader-title">古籍原文</h2>
-        <p class="reader-location">{{ request.label }}</p>
+        <p v-if="!data?.items?.length" class="reader-location">{{ request.label }}</p>
       </div>
       <button ref="closeButton" class="close-reader" aria-label="关闭古籍原文" @click="emit('close')">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
@@ -11,7 +11,7 @@
       </button>
     </header>
     <div ref="readerBody" class="source-reader-body" :aria-busy="loading">
-      <p v-if="docked" class="reader-location docked-location">{{ request.label }}</p>
+      <p v-if="docked && !data?.items?.length" class="reader-location docked-location">{{ request.label }}</p>
       <div v-if="loading" class="reader-state" role="status">
         <h3>正在读取关联原文</h3><p>载入词条相关的古籍原文…</p>
       </div>
@@ -23,7 +23,7 @@
         <article v-for="item in data.items" :key="`${resultRevision}:${item.id}`" class="evidence-entry">
           <div class="entry-heading"><h3>{{ item.entry_title }}</h3></div>
           <section v-if="item.matching_text || item.quote_raw" class="dictionary-excerpt" aria-label="对应辞典段落">
-            <h4>对应辞典段落</h4>
+            <h4 class="dictionary-reference">{{ item.locator_raw || request.label }}</h4>
             <blockquote>{{ item.matching_text || item.quote_raw }}</blockquote>
           </section>
           <div v-if="scoreSummary(item).total" class="relevance-filter">
@@ -135,6 +135,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 .evidence-entry + .evidence-entry { border-top: 1px solid var(--reader-rule); }
 .entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
 h3 { font-family: "Songti SC", "STSong", serif; font-size: 23px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; }
+.dictionary-reference { font-size: 13px; line-height: 1.6; margin-bottom: 6px; overflow-wrap: anywhere; }
 .dictionary-excerpt { margin: 22px 0; padding: 18px 20px; background: #f4eee3; }
 h4 { color: #73604d; font-size: 12px; font-weight: 500; margin-bottom: 10px; }
 blockquote { margin: 0; font-family: "AdobeSongStd-Light", "Songti SC", "STSong", serif; font-size: 17px; line-height: 1.95; overflow-wrap: anywhere; }
