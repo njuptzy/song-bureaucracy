@@ -56,7 +56,7 @@ def lookup(path, text, book='', locator=''):
                 payload['candidates'] = locator_passages(conn, citation, row['entry_title'], row['field_text'])
             payload['candidates'] = [verified_reading(c, row['field_text'], row['entry_title']) for c in payload.get('candidates', [])]
             payload['candidates'] = add_relevance_scores(payload['candidates'], row['field_text'])
-            items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'status':row['status']})
+            items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'matching_text':row['field_text'], 'status':row['status']})
         return {'enabled':True,'items':items,'truncated':len(matches)>30,'run_id':run[0]}
 
 

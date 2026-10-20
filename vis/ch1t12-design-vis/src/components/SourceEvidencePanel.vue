@@ -22,9 +22,9 @@
         <p v-if="data.truncated" class="source-note result-limit">结果较多，仅显示前 {{ data.items.length }} 项。</p>
         <article v-for="item in data.items" :key="`${resultRevision}:${item.id}`" class="evidence-entry">
           <div class="entry-heading"><h3>{{ item.entry_title }}</h3></div>
-          <section v-if="item.quote_raw" class="dictionary-excerpt" aria-label="辞典引文">
-            <h4>辞典引文</h4>
-            <blockquote>{{ item.quote_raw }}</blockquote>
+          <section v-if="item.matching_text || item.quote_raw" class="dictionary-excerpt" aria-label="对应辞典段落">
+            <h4>对应辞典段落</h4>
+            <blockquote>{{ item.matching_text || item.quote_raw }}</blockquote>
           </section>
           <div v-if="scoreSummary(item).total" class="relevance-filter">
             <label class="relevance-filter-label"><span>筛选严格度</span><input v-model.number="strictness" type="range" min="0" max="100" step="1" aria-label="筛选严格度" :aria-valuetext="`${strictness}%，显示 ${scoreSummary(item).visible} 段`" /><output>{{ strictness }}%</output></label>
@@ -190,7 +190,7 @@ a:hover { color: #4e2d10; }
 .is-docked .source-original { font-family: inherit; font-size: 17px; line-height: 1.8; }
 .is-docked .evidence-entry { padding: 8px 0 12px; }
 .is-docked h3 { font-family: inherit; font-size: 18px; font-weight: 400; }
-.is-docked .dictionary-excerpt { margin: 16px 0; padding: 12px; }
+.is-docked .dictionary-excerpt { margin: 8px 0; padding: 8px 10px; }
 .is-docked blockquote { font-family: inherit; }
 .docked-location { padding-top: 4px; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .candidate-chevron { transition: none; } }
