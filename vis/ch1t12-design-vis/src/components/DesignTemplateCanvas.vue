@@ -1502,8 +1502,8 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const slots = detailHeaderSlots(svg);
   setText(slots.title, titleText);
   setText(slots.year, yearText);
-  // 机构时间线已有名称，详情不再重复展示机构名和制度截面标题。
-  slots.title?.style.setProperty("display", "none");
+  // 保留机构名称，仅隐藏旁边的制度截面描述。
+  slots.title?.style.removeProperty("display");
   slots.year?.style.setProperty("display", "none");
   clearTextWidthConstraint(slots.title);
   clearTextWidthConstraint(slots.year);
