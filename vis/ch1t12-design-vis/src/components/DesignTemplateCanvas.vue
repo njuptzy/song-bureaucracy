@@ -3955,7 +3955,7 @@ function renderDynamicHierarchy(svg) {
 
   // Keep the fade in viewport coordinates while the tree pans beneath it.
   // Alpha masking reveals the existing paper texture on both sidebar edges.
-  const fadeWidth = Math.min(24, (area.right - area.left) / 4);
+  const fadeWidth = Math.min(8, (area.right - area.left) / 4);
   const gradient = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
   gradient.id = "dynamic-tree-edge-gradient";
   gradient.setAttribute("data-tree-fade-def", "");
