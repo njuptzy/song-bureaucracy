@@ -3,7 +3,7 @@ from contextlib import closing
 import json
 import re
 from .store import connect
-from .relevance import add_relevance_scores
+from .relevance import add_relevance_scores, citation_context
 
 
 def lookup(path, text, book='', locator=''):
@@ -50,13 +50,14 @@ def lookup(path, text, book='', locator=''):
         matches = list(unique.values())
         items = []
         for row, citation in matches[:30]:
+            matching_text = citation_context(row['field_text'], citation)
             result = conn.execute('SELECT payload FROM results WHERE run_id=? AND citation_id=?', (run[0],row['id'])).fetchone()
             payload = json.loads(result[0])
             if not payload.get('candidates') or row['status'] == 'locator_only':
-                payload['candidates'] = locator_passages(conn, citation, row['entry_title'], row['field_text'])
-            payload['candidates'] = [verified_reading(c, row['field_text'], row['entry_title']) for c in payload.get('candidates', [])]
-            payload['candidates'] = add_relevance_scores(payload['candidates'], row['field_text'])
-            items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'matching_text':row['field_text'], 'status':row['status']})
+                payload['candidates'] = locator_passages(conn, citation, row['entry_title'], matching_text)
+            payload['candidates'] = [verified_reading(c, matching_text, row['entry_title']) for c in payload.get('candidates', [])]
+            payload['candidates'] = add_relevance_scores(payload['candidates'], matching_text)
+            items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'matching_text':matching_text, 'status':row['status']})
         return {'enabled':True,'items':items,'truncated':len(matches)>30,'run_id':run[0]}
 
 

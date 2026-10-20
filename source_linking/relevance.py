@@ -51,3 +51,35 @@ def add_relevance_scores(candidates, context):
     return [{**c, 'paragraph_scores': [{**p, 'score': scores[p['text']]} for p in paragraphs],
              'scored_excerpts': [{**p, 'score': scores[p['text']]} for p in excerpts],
              'relevance_method': 'char_bigram_tfidf_cosine'} for c, paragraphs, excerpts in records]
+
+
+def citation_context(text, citation):
+    """Bound a postposed reference by prior reference or list boundary.
+
+    Explicit quotation takes precedence. Never silently fall back to the whole
+    field if the clicked locator cannot be located.
+    """
+    if citation.get('quote_raw'):
+        return citation['quote_raw']
+    locator = citation.get('locator_raw', '')
+    position = citation.get('citation_start')
+    if not isinstance(position, int) or text[position:position+len(locator)] != locator:
+        position = text.find(locator) if locator else -1
+    if position < 0:
+        return ''
+    groups = list(re.finditer(r'[（(][^()（）]*《[^()（）]*[)）]', text))
+    containing = next((m for m in groups if m.start() <= position < m.end()), None)
+    end = containing.start() if containing else position
+    previous = [m.end() for m in groups if m.end() <= end]
+    start = previous[-1] if previous else 0
+    # List items and newlines are stronger boundaries than a citation block.
+    boundaries = list(re.finditer(r'[\n①②③④⑤⑥⑦⑧⑨⑩]', text[start:end]))
+    if boundaries:
+        start += boundaries[-1].end()
+    if not previous:
+        # For a first postposed reference use the immediately preceding sentence.
+        prefix = text[start:end].rstrip('。；; \t')
+        sentence_end = max(prefix.rfind('。'), prefix.rfind('；'), prefix.rfind(';'))
+        if sentence_end >= 0:
+            start += sentence_end + 1
+    return text[start:end].strip('。；; \t\r\n')

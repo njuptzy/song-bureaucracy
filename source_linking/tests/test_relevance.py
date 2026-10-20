@@ -15,3 +15,15 @@ class RelevanceTests(unittest.TestCase):
         self.assertEqual(len(result['scored_excerpts']), 1)
         self.assertGreater(result['paragraph_scores'][0]['score'], result['paragraph_scores'][1]['score'])
         self.assertNotIn('scored_excerpts', c)
+
+
+class CitationContextTests(unittest.TestCase):
+    def test_separate_references(self):
+        from source_linking.relevance import citation_context
+        text = '监当局名。隶三司百官案(《宋会要·仪制》3之38)。掌收贮糖、蜂蜜、药物，以供禁军马匹食用。设监官三员(《宋会要·食货》52之13)。'
+        self.assertEqual(citation_context(text, {'locator_raw':'《宋会要·食货》52之13'}), '掌收贮糖、蜂蜜、药物，以供禁军马匹食用。设监官三员')
+        self.assertEqual(citation_context(text, {'locator_raw':'《宋会要·仪制》3之38'}), '隶三司百官案')
+    def test_explicit_quote_and_missing_locator(self):
+        from source_linking.relevance import citation_context
+        self.assertEqual(citation_context('全文', {'quote_raw':'引句'}), '引句')
+        self.assertEqual(citation_context('全文', {'locator_raw':'不存在'}), '')
