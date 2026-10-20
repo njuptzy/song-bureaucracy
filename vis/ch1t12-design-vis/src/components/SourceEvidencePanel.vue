@@ -42,7 +42,7 @@
               <p v-if="candidate.locator_browse && !relatedExcerpts(candidate).length" class="source-note">{{ candidate.topic_found ? '按所引卷次与词条名称找到相关段落。' : '展示所引卷正文，可在文中查阅相关内容。' }}</p>
               <section v-if="relatedExcerpts(candidate).length" class="related-excerpts" aria-label="相关原句">
                 <h4>相关原句</h4>
-                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n"><span v-if="Number.isFinite(excerpt.score)" class="relevance-score" title="字符与双字 TF-IDF 余弦相似度；不是正确概率">TF-IDF {{ excerpt.score.toFixed(3) }}</span>{{ excerpt.text }}</p>
+                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n"><span v-if="Number.isFinite(excerpt.score)" class="relevance-score" :aria-label="`TF-IDF 相似度 ${excerpt.score.toFixed(3)}`" title="字符与双字 TF-IDF 余弦相似度；不是正确概率">{{ excerpt.score.toFixed(3) }}</span>{{ excerpt.text }}</p>
               </section>
               <details v-if="relatedExcerpts(candidate).length" class="source-context">
                 <summary>查看上下文</summary>
@@ -209,5 +209,5 @@ a:hover { color: #4e2d10; }
 </style>
 
 <style scoped>
-.relevance-score { display: block; margin-bottom: 4px; font-family: sans-serif; font-size: 11px; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; color: #8b8174; }
+.relevance-score { display: inline-block; vertical-align: 2px; margin-right: 7px; padding: 1px 5px; border: 1px solid #b6a58d; border-radius: 3px; background: #eee5d6; color: #624828; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 600; line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
