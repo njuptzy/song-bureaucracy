@@ -98,12 +98,14 @@
           <section v-if="reviewResult || aiMessage" class="ai-result" role="status"><button class="result-close" aria-label="关闭辅助结果" @click="reviewResult=null;aiMessage=''">×</button><template v-if="reviewResult"><p v-for="(section,i) in reviewSections" :key="i"><b>{{ section.label }}</b>{{ section.value }}</p></template><p v-else>{{ aiMessage }}</p></section>
         </section>
       </aside>
+      <div class="native-source-sidebar" :style="nativeSourceSidebarStyle"><slot name="source-sidebar" /></div>
     </div>
   </div>
 </template>
 <script setup>
 import {normalizeTimelineEvent} from '../utils/revision_patch.js';
 import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
+import { sourceSidebarBounds } from '../utils/source_sidebar_layout.js';
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
 import { layoutTimelineAnnotations, annotationLeaderPaths, layoutLifecycleEndLabels } from '../utils/timeline_annotations.js';
 import HighlightedText from './HighlightedText.vue';
@@ -130,7 +132,11 @@ import MergedEvidenceMatrix from './MergedEvidenceMatrix.vue';
 import { reviewFieldNames } from '../utils/evidence_merge.js';
 import { backingTimepointId } from '../utils/event_timeline.js';
 import { uniqueEvidenceCitations, requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
-const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
+const props=defineProps({sourcePanelOpen:{type:Boolean,default:false},data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
+const nativeSourceSidebarStyle = computed(() => {
+ const b=sourceSidebarBounds(!props.sourcePanelOpen,true);
+ return {position:'absolute',left:`${b.x}px`,top:`${b.y}px`,width:`${b.width}px`,height:`${b.height}px`};
+});
 const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
 const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStorage));
 // 与层级画板同步的细长标题栏：栏底线在 y=64，泳道上沿随之上移 59（168 → 109）；

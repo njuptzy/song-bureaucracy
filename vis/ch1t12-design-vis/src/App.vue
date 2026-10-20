@@ -6,6 +6,7 @@
       :data="data"
       :initial-state="canvasState"
       :edit-mode="editMode"
+      :source-panel-open="!sourceSidebarCollapsed"
       :drawer="revisionDrawer"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
@@ -16,7 +17,9 @@
       @edit-field="editTimelineField"
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
-    />
+    >
+      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+    </CoarseTimelineCanvas>
     <DesignTemplateCanvas
       v-else-if="data"
       ref="canvasRef"
@@ -31,14 +34,17 @@
       @hierarchy-drag-state="hierarchyDragging = $event"
       @left-settings-layout="leftSettings = $event"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
+      @ready-change="canvasReady = $event"
       @source-reference="openSourceReference"
       @state-change="handleCanvasStateChange"
       @selection-change="handleSelectionChange"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
-    />
+    >
+      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+    </DesignTemplateCanvas>
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
-    <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
+    <HierarchyRelationEditor v-if="data && canvasReady && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
       :style="hierarchyEditorStyle"
       :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal" :dragging="hierarchyDragging"
       :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
@@ -79,7 +85,6 @@
       @cancel-connect="cancelConnection"
       @add-connection="addConnection"
     />
-  <SourceEvidenceSidebar :request="sourceRequest" :style="sourceSidebarPosition" @collapse-change="sourceSidebarCollapsed = $event" />
   </main>
 </template>
 
@@ -88,11 +93,10 @@ import {fitDesignCanvas} from './utils/design_canvas.js';
 import { COMPACT_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
-import { sourceSidebarStyle } from './utils/source_sidebar_layout.js';
 import SourceEvidenceSidebar from './components/SourceEvidenceSidebar.vue';
 const sourceRequest = shallowRef(null);
 const sourceSidebarCollapsed = ref(true);
-const sourceSidebarPosition = ref({});
+const canvasReady = ref(false);
 function openSourceReference(request) { sourceRequest.value = request; }
 provide('open-source-reference', openSourceReference);
 import DesignTemplateCanvas from "./components/DesignTemplateCanvas.vue";
@@ -225,7 +229,6 @@ function updateRevisionPanelGeometry() {
   const width = shell.clientWidth;
   const height = shell.clientHeight;
   if (!width || !height) return;
-  sourceSidebarPosition.value = sourceSidebarStyle(width, height, sourceSidebarCollapsed.value, canvasState.value?.viewMode === "evolution");
   const {scale,offsetX,offsetY}=fitDesignCanvas(width,height);
   // 调整上下级只在层级视图出现，跟随层级画板的细长标题栏布局。
   const controls = COMPACT_HEADER_LAYOUT;

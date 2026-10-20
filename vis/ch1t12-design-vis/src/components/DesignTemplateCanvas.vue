@@ -4,6 +4,7 @@
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
     <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
+    <Teleport v-if="sourceSidebarTarget" :to="sourceSidebarTarget"><slot name="source-sidebar" /></Teleport>
     <DictionaryPageButtons ref="scanViewerRef" hide-trigger :pages="scanView.pages" :entry-title="scanView.title"
       :placement-box="scanPlacementBox" />
     <div v-if="reparentDragLabel" class="hierarchy-drag-label" :style="reparentDragStyle">{{ reparentDragLabel }}</div>
@@ -39,10 +40,10 @@
 import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
-import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
+import { shallowRef, computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import * as d3 from "d3";
-import { sourceMainRight } from '../utils/source_sidebar_layout.js';
+import { sourceMainRight, sourceSidebarBounds } from '../utils/source_sidebar_layout.js';
 import { decorateSourceReferences } from '../utils/source_links';
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
@@ -233,7 +234,9 @@ const props = defineProps({
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change"]);
+const sourceSidebarTarget = shallowRef(null);
+let sourceSidebarViewport = null;
 const reparentDragLabel = ref("");
 const reparentDragStyle = ref({});
 let cancelReparentDrag = null;
@@ -11038,7 +11041,7 @@ async function renderTemplate() {
     ? [url, HIERARCHY_DESIGN_URL]
     : [url];
   const needsLoad = requiredUrls.some((requiredUrl) => !svgCache.has(requiredUrl));
-  if (needsLoad) loading.value = true;
+  if (needsLoad) { loading.value = true; emit("ready-change", false); }
   error.value = "";
   try {
     await Promise.all(requiredUrls.map(loadSvgTemplate));
@@ -11073,11 +11076,22 @@ async function renderTemplate() {
     renderIntraYearStages(svg);
     syncPersistedHierarchyExpansion();
     renderLeftColumnFold(svg);
+    // Keep the mounted reader when replacing an SVG; only its native viewport moves.
+    if (!sourceSidebarViewport) {
+      sourceSidebarViewport = svgElement("foreignObject", { class: "source-sidebar-viewport" });
+      const mount = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+      mount.style.cssText = "width:100%;height:100%;";
+      sourceSidebarViewport.appendChild(mount);
+    }
+    const bounds = sourceSidebarBounds(!props.sourcePanelOpen);
+    for (const [key, value] of Object.entries(bounds)) sourceSidebarViewport.setAttribute(key, String(value));
+    svg.appendChild(sourceSidebarViewport);
+    sourceSidebarTarget.value = sourceSidebarViewport.firstChild;
   } catch (reason) {
     if (revision !== renderRevision) return;
     error.value = `SVG 设计稿加载失败：${reason.message}`;
   } finally {
-    if (revision === renderRevision) loading.value = false;
+    if (revision === renderRevision) { loading.value = false; emit("ready-change", !error.value); }
   }
 }
 
