@@ -51,7 +51,7 @@ def lookup(path, text, book='', locator=''):
         for row, citation in matches[:30]:
             result = conn.execute('SELECT payload FROM results WHERE run_id=? AND citation_id=?', (run[0],row['id'])).fetchone()
             payload = json.loads(result[0])
-            if row['status'] == 'locator_only' and citation['book'] in ('huiyao_yizhi', 'huiyao_shihuo'):
+            if not payload.get('candidates') or row['status'] == 'locator_only':
                 payload['candidates'] = locator_passages(conn, citation, row['entry_title'])
             items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'status':row['status']})
         return {'enabled':True,'items':items,'truncated':len(matches)>30,'run_id':run[0]}
@@ -87,10 +87,15 @@ def locator_passages(conn, citation, title):
     for position in starts:
         start = max(0, position - 180)
         end = min(len(raw), start + 1200)
+        topic_spans = [
+            {'start': offsets[i] - start, 'end': offsets[i + len(needle) - 1] + 1 - start}
+            for i in occurrences
+            if offsets[i] >= start and offsets[i + len(needle) - 1] < end
+        ]
         candidates.append(dict(candidate_id=digest(doc['id']+str(start)),
             document_id=doc['id'], book=doc['book'], chapter=doc['chapter'],
             title=doc['title'], source=doc['source'], source_revision=doc['source_revision'],
             edition=doc['edition'], raw=raw[start:end], passage_start=start,
             chapter_match=True, alignment={'spans':[]},
-            locator_browse=True, topic_found=bool(occurrences)))
+            locator_browse=True, topic_found=bool(topic_spans), topic_spans=topic_spans))
     return candidates

@@ -42,3 +42,18 @@ class ServiceTests(unittest.TestCase):
             self.assertTrue(result[0]['topic_found'])
             self.assertEqual(locator_passages(conn,{'book':'huiyao_yizhi','chapter':52},'药蜜库'),[])
             conn.close()
+
+    def test_topic_highlight_preserves_editorial_text_and_traditional_characters(self):
+        from source_linking.service import locator_passages
+        with tempfile.TemporaryDirectory() as temp:
+            conn=create(Path(temp)/'links.db')
+            raw='百官案轄藥(密)[蜜]庫；另有藥蜜庫。'
+            conn.execute('INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)',('doc','huiyao_yizhi',3,'仪制三','https://example.org',None,'网络录入',raw,'hash'))
+            candidate=locator_passages(conn,{'book':'huiyao_yizhi','chapter':3},'药蜜库')[0]
+            self.assertEqual(candidate['raw'],raw)
+            self.assertEqual([raw[s['start']:s['end']] for s in candidate['topic_spans']],['藥(密)[蜜]庫','藥蜜庫'])
+            self.assertEqual(candidate['alignment']['spans'],[])
+            missing=locator_passages(conn,{'book':'huiyao_yizhi','chapter':3},'不存在的词条')[0]
+            self.assertFalse(missing['topic_found'])
+            self.assertEqual(missing['topic_spans'],[])
+            conn.close()

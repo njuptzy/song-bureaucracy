@@ -13,7 +13,7 @@
     <div class="source-reader-body" :aria-busy="loading">
       <p v-if="docked" class="reader-location docked-location">{{ request.label }}</p>
       <div v-if="loading" class="reader-state" role="status">
-        <h3>正在读取关联原文</h3><p>载入辞典引文及古籍对应片段…</p>
+        <h3>正在读取关联原文</h3><p>载入词条相关的古籍原文…</p>
       </div>
       <div v-else-if="error" class="reader-state" role="alert"><h3>原文暂时无法读取</h3><p>{{ error }}</p><button class="retry-reader" @click="load">重新加载</button></div>
       <div v-else-if="!data?.enabled" class="reader-state"><h3>尚未接入古籍原文</h3><p>当前服务未配置古籍关联库。</p></div>
@@ -23,25 +23,24 @@
         <article v-for="item in data.items" :key="item.id" class="evidence-entry">
           <div class="entry-heading"><h3>{{ item.entry_title }}</h3><span class="entry-kind">辞典词条</span></div>
           <p class="entry-locator">{{ item.locator_raw }}</p>
-          <section class="dictionary-excerpt" aria-label="辞典引文">
+          <section v-if="item.quote_raw" class="dictionary-excerpt" aria-label="辞典引文">
             <h4>辞典引文</h4>
-            <blockquote v-if="item.quote_raw">{{ item.quote_raw }}</blockquote>
-            <p v-else class="source-note">辞典此处只有出处，未抽取到可逐字比对的直接引文。</p>
+            <blockquote>{{ item.quote_raw }}</blockquote>
           </section>
           <div class="match-description">
-            <span class="source-status" :class="{ 'match-exact': item.status === 'auto_matched' }">{{ statusLabel(item.status) }}</span>
-            <span v-if="item.candidates?.some(candidate => candidate.alignment?.spans?.length)" class="highlight-key"><i aria-hidden="true"></i>对应文字</span>
+            <span class="source-status" :class="{ 'match-exact': hasRelatedSource(item) }">{{ statusLabel(item) }}</span>
+            <span v-if="item.candidates?.some(candidate => highlightSpans(candidate).length)" class="highlight-key"><i aria-hidden="true"></i>相关文字</span>
           </div>
           <p v-if="!item.candidates?.length" class="missing-source">{{ missingLabel(item.status) }}</p>
           <details v-for="(candidate, index) in item.candidates || []" :key="candidate.candidate_id" class="source-candidate" :open="index === 0">
             <summary>
               <svg class="candidate-chevron" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-              <span class="candidate-heading"><span class="candidate-rank">{{ candidate.locator_browse ? (candidate.topic_found ? '词条相关段落' : '所引卷正文') : (index === 0 ? '首选原文' : `候选 ${index + 1}`) }}</span><span class="candidate-title">{{ candidate.title }}</span></span>
+              <span class="candidate-heading"><span class="candidate-rank">{{ candidate.locator_browse ? (candidate.topic_found ? '词条相关段落' : '所引卷正文') : (index === 0 ? '相关原文' : `相关原文 ${index + 1}`) }}</span><span class="candidate-title">{{ candidate.title }}</span></span>
               <span v-if="candidate.chapter_match === false" class="chapter-warning">卷次不符</span>
             </summary>
             <div class="candidate-content">
-              <p v-if="candidate.locator_browse" class="source-note">按卷次与词条名称浏览；未确认原书页码，也未作逐字引文匹配。</p>
-              <p class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, candidate.alignment?.spans)" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
+              <p v-if="candidate.locator_browse" class="source-note">{{ candidate.topic_found ? '按所引卷次与词条名称找到相关段落。' : '展示所引卷正文，可在文中查阅相关内容。' }}</p>
+              <p class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
               <div class="source-provenance"><p>{{ candidate.edition || '版本未确认' }}<template v-if="candidate.source_revision"> · 修订号 {{ candidate.source_revision }}</template></p>
                 <a v-if="safeSourceUrl(candidate.source)" :href="safeSourceUrl(candidate.source)" target="_blank" rel="noopener noreferrer">来源网页<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12M9 13H3V7" /></svg></a>
               </div>
@@ -50,7 +49,7 @@
         </article>
       </template>
     </div>
-    <footer class="reader-footer"><p>网络录入本 · 匹配结果需结合版本核查</p><span>{{ docked ? "Esc 收起" : "Esc 关闭" }}</span></footer>
+    <footer class="reader-footer"><p>网络录入本 · 相关原文供对照查阅</p><span>{{ docked ? "Esc 收起" : "Esc 关闭" }}</span></footer>
   </aside>
 </template>
 <script setup>
@@ -60,8 +59,15 @@ const props = defineProps({ request: { type: Object, required: true }, docked: {
 const emit = defineEmits(['close']);
 const data = ref(null), loading = ref(false), error = ref(''), closeButton = ref(null);
 let controller;
-const labels = { auto_matched: '自动逐字匹配 · 未人工确认', needs_review: '相似片段 · 待核对', ambiguous: '存在多个近似结果 · 待核对', corpus_missing: '所引卷次尚未收录', locator_only: '仅有出处定位', not_found_in_available_corpus: '已收录文本中未找到对应引文' };
-const statusLabel = status => labels[status] || '尚未完成匹配';
+const labels = { corpus_missing: '所引卷次尚未收录', locator_only: '暂未找到相关段落', not_found_in_available_corpus: '已收录文本中暂未找到相关段落' };
+const highlightSpans = candidate => candidate.topic_spans?.length ? candidate.topic_spans : (candidate.alignment?.spans || []);
+const hasRelatedSource = item => item.candidates?.some(candidate => candidate.topic_found || !candidate.locator_browse);
+const statusLabel = item => {
+  if (item.candidates?.some(candidate => candidate.topic_found)) return '已找到词条相关原文';
+  if (hasRelatedSource(item)) return '相关原文';
+  if (item.candidates?.some(candidate => candidate.locator_browse)) return '所引卷正文';
+  return labels[item.status] || '暂未找到相关原文';
+};
 const missingLabel = status => status === 'corpus_missing' ? '需要补充该卷可检索的文字原文。' : '当前没有可展示的原文片段。';
 async function load() {
   controller?.abort();
