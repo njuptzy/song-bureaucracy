@@ -2,6 +2,7 @@ import importlib.util
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -172,6 +173,21 @@ class RevisionStoreTest(unittest.TestCase):
     @staticmethod
     def existing_evidence(citation_id=1000):
         return [{"mode": "existing", "citation_id": citation_id}]
+
+    def test_empty_preview_skips_full_database_materialization(self):
+        with patch.object(self.store, "_materialize", side_effect=AssertionError("full read")):
+            preview = self.store.preview()
+        self.assertEqual(preview["state"], self.store.state())
+        self.assertEqual(preview["differences"], [])
+        self.assertEqual(preview["affected_entity_ids"], [])
+        self.assertEqual(preview["affected_years"], [])
+        self.assertEqual(preview["validation"], {"valid": True, "errors": []})
+        self.assertEqual(set(preview["patch"]), {
+            "entities", "timepoints", "relationships", "citations",
+            "normalized_times", "timeline_events",
+        })
+        self.assertTrue(all(value == {"upsert": [], "delete": []}
+                            for value in preview["patch"].values()))
 
     def test_draft_preview_undo_redo_and_refresh_do_not_write_formal_database(self):
         self.store.add_group({

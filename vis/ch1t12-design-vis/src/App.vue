@@ -662,12 +662,10 @@ onMounted(async () => {
   if (applicationShellRef.value) panelResizeObserver.observe(applicationShellRef.value);
   void warmInitialDesignAssets();
   // 修订草稿与正式数据并行读取；草稿读取失败时照常显示正式库。
-  const revisionReady = Promise.all([
-    revisionRequest("/api/revisions/state"),
-    revisionRequest("/api/revisions/draft/preview"),
-  ]).then(([state, preview]) => {
+  // preview 已包含同一次读取的工作区状态，避免额外请求争用修订锁。
+  const revisionReady = revisionRequest("/api/revisions/draft/preview").then((preview) => {
     revisionPreview.value = preview;
-    revisionState.value = preview.state || state;
+    revisionState.value = preview.state;
   }).catch((reason) => {
     revisionError.value = `版本工作区加载失败：${reason.message}`;
   });

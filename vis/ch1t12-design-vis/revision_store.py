@@ -1303,6 +1303,23 @@ class RevisionStore:
     def preview(self) -> dict:
         with self._lock, self._revision_connection() as connection:
             operations = self._draft_operations(connection)
+            # 空草稿没有补丁；无需为首屏读取并比对两份完整正式库。
+            # 仍调用 state() 检查外部数据库变更和工作区锁定状态。
+            if not operations:
+                return {
+                    "patch": {
+                        name: {"upsert": [], "delete": []}
+                        for name in (
+                            "entities", "timepoints", "relationships", "citations",
+                            "normalized_times", "timeline_events",
+                        )
+                    },
+                    "differences": [],
+                    "affected_entity_ids": [],
+                    "affected_years": [],
+                    "validation": {"valid": True, "errors": []},
+                    "state": self.state(),
+                }
             state = self._materialize(connection, operations)
             errors = self._validate_changed_state(state, operations)
             base_state = self._materialize(connection, [])

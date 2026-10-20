@@ -725,6 +725,8 @@ let timepointRowById = new Map();
 let institutionGroupNames = { 中央机构: CENTRAL_GROUP_NAMES };
 
 function rebuildDataIndexes(data) {
+  // 索引由数据整体替换时重建，无需为数万条静态记录逐字段访问响应式代理。
+  data = toRaw(data);
   entityMap = new Map((data?.entities || []).map((entity) => [entity.id, entity]));
   collectiveEntityIds = new Set(data?.collectiveEntityIds || []);
   seatEntityIds = governanceSeatEntityIds(data?.timepoints);
@@ -1042,7 +1044,9 @@ watch(() => props.data, (data) => {
   const detailOnly = data?.detailUpdateEntityId != null && !data?.revisionPreview;
   if (detailOnly) {
     const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-    if (svg) updateDetails(svg);
+    if (svg && Number(data.detailUpdateEntityId) === Number(selectedId.value)) {
+      updateDetails(svg, { refreshTimeline: false });
+    }
     return;
   }
   navigationStep.value = null;
@@ -2350,10 +2354,7 @@ function renderEntityTimelineStrip(svg) {
   const lifespan = segments.map((segment) => `${segment.start}—${segment.end - 1}`).join("、");
   head.appendChild(html("span", "font-size:11px;color:#756156;", [lifespan && `存续 ${lifespan}`, `${events.length} 条记载`].filter(Boolean).join(" · ")));
   scroll.appendChild(head);
-  // 简介：取词条沿革的前两句，不另撰
-  const origin = String(inlineDetailValues(entity).origin || "").replace(/^【[^】]*】/, "").trim();
-  const intro = origin.split(/(?<=[。；])/).slice(0, 2).join("");
-  if (intro) scroll.appendChild(html("div", "font-size:12px;line-height:1.5;margin-bottom:6px;", intro));
+  // 时间线只依赖首屏已有的记载；辞典正文在详情展示，异步补全不改变列表高度。
   if (!events.length) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;", "没有记载"));
     return;
@@ -7237,8 +7238,8 @@ function updateGroupChangeDetails(svg, group) {
   svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
 }
 
-function updateDetails(svg) {
-  renderEntityTimelineStrip(svg);
+function updateDetails(svg, { refreshTimeline = true } = {}) {
+  if (refreshTimeline) renderEntityTimelineStrip(svg);
   if (isEvolutionCanvasMode()) {
     updateEvolutionDetails(svg);
     return;
