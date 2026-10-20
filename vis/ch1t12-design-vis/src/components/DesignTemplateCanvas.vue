@@ -1962,12 +1962,13 @@ function renderLeftColumnFold(svg) {
     appendLeftColumnResizer(svg);
   }
   const centerY = (LEFT_FRAME_TOP + 1024) / 2;
+  const buttonX = leftColumnCollapsed ? LEFT_FRAME_LEFT : leftFrameRight() + 6;
   control.appendChild(svgElement("rect", {
-    x: LEFT_FRAME_LEFT, y: centerY - 32, width: 20, height: 64, fill: "transparent",
+    x: buttonX, y: centerY - 32, width: 20, height: 64, fill: "transparent",
   }));
   control.appendChild(svgElement("path", {
     d: leftColumnCollapsed ? "M6 3 L11 8 L6 13" : "M10 3 L5 8 L10 13",
-    transform: `translate(${LEFT_FRAME_LEFT + 2} ${centerY - 8})`,
+    transform: `translate(${buttonX + 2} ${centerY - 8})`,
     fill: "none", stroke: "#918069", "stroke-width": 1.4,
     "pointer-events": "none",
   }));
