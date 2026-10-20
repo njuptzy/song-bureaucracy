@@ -42,7 +42,7 @@
               <p v-if="candidate.locator_browse && !relatedExcerpts(candidate).length" class="source-note">{{ candidate.topic_found ? '按所引卷次与词条名称找到相关段落。' : '展示所引卷正文，可在文中查阅相关内容。' }}</p>
               <section v-if="relatedExcerpts(candidate).length" class="related-excerpts" aria-label="相关原句">
                 <h4>相关原句</h4>
-                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n"><mark>{{ excerpt }}</mark></p>
+                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n">{{ excerpt }}</p>
               </section>
               <details v-if="relatedExcerpts(candidate).length" class="source-context">
                 <summary>查看上下文</summary>
@@ -159,7 +159,7 @@ details[open] .candidate-chevron { transform: rotate(90deg); }
 .candidate-rank { font-size: 12px; color: var(--reader-muted); flex: none; }
 .candidate-title { font-size: 15px; overflow-wrap: anywhere; }
 .chapter-warning { color: #943e2c; font-size: 12px; flex: none; }
-.related-excerpts { margin: 8px 0 14px; padding: 10px 12px; border-left: 2px solid #918069; background: rgb(217 215 169 / 16%); }
+.related-excerpts { margin: 8px 0 14px; padding: 10px 12px; border-left: 2px solid #918069; }
 .related-excerpts h4 { font: inherit; font-size: 12px; color: var(--reader-muted); margin-bottom: 8px; }
 .related-excerpts p { font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; font-size: 17px; line-height: 1.9; overflow-wrap: anywhere; }
 .related-excerpts p + p { margin-top: 10px; }
