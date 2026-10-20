@@ -10182,8 +10182,8 @@ function compactHeaderChrome(svg) {
   const headerTexts = [...svg.querySelectorAll("text")];
   const projectTitle = headerTexts.find((element) => normalizeText(element) === "中国古代职官体系");
   const dynasty = headerTexts.find((element) => normalizeText(element) === "宋朝");
-  const titlePoint = position(projectTitle);
-  const dynastyPoint = position(dynasty);
+  const titlePoint = projectTitle ? position(projectTitle) : null;
+  const dynastyPoint = dynasty ? position(dynasty) : null;
   if (titlePoint && dynastyPoint) {
     dynasty.setAttribute("transform", `translate(${dynastyPoint.x} ${titlePoint.y})`);
   }
