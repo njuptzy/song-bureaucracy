@@ -6216,6 +6216,33 @@ function setupDetailPanel(svg) {
   const scrollViewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
   scrollViewport.classList.add("detail-panel-scroll-viewport");
   scrollViewport.setAttribute("clip-path", "url(#detail-panel-content-clip)");
+  // 仅对正文施加窄渐隐，标题、边框与滚动条保持清晰。
+  const fadeHeight = 6;
+  const fadeBottom = Number(clipRect.getAttribute("y")) + Number(clipRect.getAttribute("height"));
+  const gradient = svgElement("linearGradient", {
+    id: "detail-panel-edge-gradient", gradientUnits: "userSpaceOnUse",
+    x1: 0, x2: 0, y1: DETAIL_PANEL_CONTENT_TOP, y2: fadeBottom,
+  });
+  const fadeRatio = fadeHeight / (fadeBottom - DETAIL_PANEL_CONTENT_TOP);
+  const topFade = svgElement("stop", { offset: 0, "stop-color": "white", "stop-opacity": 1 });
+  const bottomFade = svgElement("stop", { offset: 1, "stop-color": "white", "stop-opacity": 1 });
+  gradient.append(
+    topFade,
+    svgElement("stop", { offset: fadeRatio, "stop-color": "white" }),
+    svgElement("stop", { offset: 1 - fadeRatio, "stop-color": "white" }),
+    bottomFade,
+  );
+  const mask = svgElement("mask", {
+    id: "detail-panel-edge-mask", maskUnits: "userSpaceOnUse",
+    x: 88, y: DETAIL_PANEL_CONTENT_TOP,
+    width: clipRect.getAttribute("width"), height: clipRect.getAttribute("height"),
+    style: "mask-type:alpha",
+  });
+  const fadeRect = clipRect.cloneNode(false);
+  fadeRect.setAttribute("fill", "url(#detail-panel-edge-gradient)");
+  mask.appendChild(fadeRect);
+  defs.append(gradient, mask);
+  scrollViewport.setAttribute("mask", "url(#detail-panel-edge-mask)");
   const scrollContent = document.createElementNS("http://www.w3.org/2000/svg", "g");
   scrollContent.classList.add("detail-panel-scroll-content");
   scrollViewport.appendChild(scrollContent);
@@ -6298,6 +6325,8 @@ function setupDetailPanel(svg) {
     const maxScroll = Math.max(0, contentBottom - viewportBottom);
     detailPanelScrollOffset = Math.max(0, Math.min(maxScroll, detailPanelScrollOffset));
     scrollContent.setAttribute("transform", `translate(0 ${-detailPanelScrollOffset})`);
+    topFade.setAttribute("stop-opacity", String(1 - Math.min(1, detailPanelScrollOffset / fadeHeight)));
+    bottomFade.setAttribute("stop-opacity", String(1 - Math.min(1, (maxScroll - detailPanelScrollOffset) / fadeHeight)));
     if (!scrollTrack || !scrollThumb) return;
     const trackY = Number(scrollTrack.getAttribute("y"));
     const trackHeight = Number(scrollTrack.getAttribute("height"));
