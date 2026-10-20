@@ -3804,13 +3804,15 @@ function renderDynamicHierarchy(svg) {
     const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
     const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
     if (headerLayout().compact) {
-      // 细长标题栏：年份紧跟品牌标题左对齐，右侧留给年内分段；过长时等比例缩小。
+      // 时间以整个画板的水平中点为中心；比较按钮仍跟在时间右侧。
       const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
-      yearText.setAttribute("text-anchor", "start");
-      yearText.setAttribute("x", String(compactLeft));
+      const viewBox = svg.viewBox.baseVal;
+      const centerX = viewBox.x + viewBox.width / 2;
+      yearText.setAttribute("text-anchor", "middle");
+      yearText.setAttribute("x", String(centerX));
       yearText.setAttribute("y", String(headerLayout().centerY));
       yearText.style.fontSize = "24px";
-      const maxWidth = Math.min(330, right - compactLeft);
+      const maxWidth = Math.max(1, Math.min(330, 2 * (centerX - compactLeft), 2 * (right - centerX)));
       const width = yearText.getBBox().width;
       if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
     } else {
