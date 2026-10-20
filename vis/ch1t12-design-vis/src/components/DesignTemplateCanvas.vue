@@ -3891,7 +3891,6 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
 }
 
 function renderDynamicHierarchy(svg) {
-  svg.querySelector(".hierarchy-year-marker")?.remove();
   const templates = hierarchyTemplates(svg);
   if (!templates) return;
   const {
@@ -3913,66 +3912,6 @@ function renderDynamicHierarchy(svg) {
   svg.__diffOrderStats = diffOrder.stats && { ...diffOrder.stats, ms: performance.now() - orderStart };
   const data = diffOrder.root;
   ghostIdsWithMoveArrow = new Set(diffOrder.edges.map(({ ghost }) => ghost.id));
-  const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
-  const yearLabel = formatTimelineSelectionHeader({
-    selectionActive: timelineSelectionActive.value,
-    range: selectedRange.value,
-    rangeLabel: selectedRangeLabel(),
-    eras: props.data.meta?.eras,
-    reigns: props.data.meta?.emperorReigns,
-  });
-  // 有年内分段时，停在年末也标出最后一段的日期，逐段步进时标题日期不会忽有忽无。
-  const stageLabel = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity)?.label || "";
-  // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
-  // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
-  const headerCenterY = 78;
-  const yearText = svgElement("text", {
-    class: "cls-49",
-    x: 960,
-    y: headerCenterY,
-    "text-anchor": "middle",
-    "dominant-baseline": "central",
-  });
-  yearText.style.fontSize = "32px";
-  setText(yearText, yearLabel);
-  if (stageLabel) {
-    // 月日继承时间标题的字体、字号和颜色，作为同一行完整纪年居中显示。
-    const stageSpan = svgElement("tspan");
-    stageSpan.textContent = ` · ${stageLabel}`;
-    yearText.appendChild(stageSpan);
-  }
-  yearMarker.appendChild(yearText);
-  svg.appendChild(yearMarker);
-  // 以实际字框和右侧控件界定标题空间，长月日整体等比例缩小，不能压住品牌标题。
-  const screenMatrix = svg.getScreenCTM();
-  if (screenMatrix) {
-    const inverse = screenMatrix.inverse();
-    const svgX = (x, y) => new DOMPoint(x, y).matrixTransform(inverse).x;
-    const brand = [...svg.querySelectorAll('text')].find((text) => normalizeText(text) === '宋朝');
-    const controls = svg.querySelector('.space-aware-expansion-control');
-    const brandBox = brand?.getBoundingClientRect();
-    const controlBox = controls?.getBoundingClientRect();
-    const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
-    const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
-    if (headerLayout().compact) {
-      // 时间以整个画板的水平中点为中心；比较按钮仍跟在时间右侧。
-      const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
-      const viewBox = svg.viewBox.baseVal;
-      const centerX = viewBox.x + viewBox.width / 2;
-      yearText.setAttribute("text-anchor", "middle");
-      yearText.setAttribute("x", String(centerX));
-      yearText.setAttribute("y", String(headerLayout().centerY));
-      yearText.style.fontSize = "24px";
-      const maxWidth = Math.max(1, Math.min(330, 2 * (centerX - compactLeft), 2 * (right - centerX)));
-      const width = yearText.getBBox().width;
-      if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
-    } else {
-      const availableWidth = Math.max(1, right - left);
-      const textWidth = yearText.getBBox().width;
-      yearText.setAttribute('x', String((left + right) / 2));
-      if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
-    }
-  }
   const root = d3.hierarchy(data);
   const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
@@ -6231,10 +6170,77 @@ function renderDynamicTimetree(svg) {
   });
 }
 
+function renderSelectedYearHeader(svg) {
+  svg.querySelector(".hierarchy-year-marker")?.remove();
+  const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
+  const yearLabel = formatTimelineSelectionHeader({
+    selectionActive: timelineSelectionActive.value,
+    range: selectedRange.value,
+    rangeLabel: selectedRangeLabel(),
+    eras: props.data.meta?.eras,
+    reigns: props.data.meta?.emperorReigns,
+  });
+  // 有年内分段时，停在年末也标出最后一段的日期，逐段步进时标题日期不会忽有忽无。
+  const stageLabel = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity)?.label || "";
+  // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
+  // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
+  const headerCenterY = 78;
+  const yearText = svgElement("text", {
+    class: "cls-49",
+    x: 960,
+    y: headerCenterY,
+    "text-anchor": "middle",
+    "dominant-baseline": "central",
+  });
+  yearText.style.fontSize = "32px";
+  yearText.style.fontFamily = LEFT_PANEL_FONT;
+  yearText.style.fill = "#563905";
+  setText(yearText, yearLabel);
+  if (stageLabel) {
+    // 月日继承时间标题的字体、字号和颜色，作为同一行完整纪年居中显示。
+    const stageSpan = svgElement("tspan");
+    stageSpan.textContent = ` · ${stageLabel}`;
+    yearText.appendChild(stageSpan);
+  }
+  yearMarker.appendChild(yearText);
+  svg.appendChild(yearMarker);
+  // 以实际字框和右侧控件界定标题空间，长月日整体等比例缩小，不能压住品牌标题。
+  const screenMatrix = svg.getScreenCTM();
+  if (screenMatrix) {
+    const inverse = screenMatrix.inverse();
+    const svgX = (x, y) => new DOMPoint(x, y).matrixTransform(inverse).x;
+    const brand = [...svg.querySelectorAll('text')].find((text) => normalizeText(text) === '宋朝');
+    const controls = svg.querySelector('.space-aware-expansion-control');
+    const brandBox = brand?.getBoundingClientRect();
+    const controlBox = controls?.getBoundingClientRect();
+    const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
+    const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
+    if (headerLayout().compact) {
+      // 时间以整个画板的水平中点为中心；比较按钮仍跟在时间右侧。
+      const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
+      const viewBox = svg.viewBox.baseVal;
+      const centerX = viewBox.x + viewBox.width / 2;
+      yearText.setAttribute("text-anchor", "middle");
+      yearText.setAttribute("x", String(centerX));
+      yearText.setAttribute("y", String(headerLayout().centerY));
+      yearText.style.fontSize = "24px";
+      const maxWidth = Math.max(1, Math.min(330, 2 * (centerX - compactLeft), 2 * (headerLayout().undoX - 16 - centerX)));
+      const width = yearText.getBBox().width;
+      if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
+    } else {
+      const availableWidth = Math.max(1, right - left);
+      const textWidth = yearText.getBBox().width;
+      yearText.setAttribute('x', String((left + right) / 2));
+      if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
+    }
+  }
+}
+
 function populateCenter(svg) {
   if (viewMode.value === "hierarchy") renderDynamicHierarchy(svg);
   else if (viewMode.value === "composition") renderDynamicComposition(svg);
   else renderDynamicEvolution(svg);
+  renderSelectedYearHeader(svg);
 }
 
 function bindEntityTexts(svg) {
