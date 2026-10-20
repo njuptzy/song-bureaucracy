@@ -2023,6 +2023,8 @@ function renderLeftPanelSummary(svg) {
 // （用 visibility，不碰各控件自己按视图切换的 display）。
 function renderSettingsSection(svg) {
   svg.querySelector(".left-settings-section")?.remove();
+  svg.querySelector(".entity-search-results")?.remove();
+  entitySearchListOpen = false;
   emitSettingsLayout();
   const active = filterSectionActive() && !leftColumnFolded();
   const headingY = settingsHeadingY();
@@ -2085,26 +2087,57 @@ function appendEntitySearch(svg, layer, top) {
   input.setAttribute("placeholder", "搜索机构或官职");
   input.setAttribute("aria-label", "搜索机构或官职");
   input.value = entitySearchQuery;
-  const list = html("div", `position:absolute;left:0;right:0;top:${FILTER_SEARCH_HEIGHT - 1}px;max-height:${listMax}px;overflow-y:auto;`
-    + "box-sizing:border-box;border:.8px solid #563905;background:#f5f3ec;display:none;");
+  // 结果列表独立置顶；移动包含输入框的 SVG 会令正在输入的控件失焦。
+  const popup = svgElement("foreignObject", {
+    class: "entity-search-results", x: left, y: top + FILTER_SEARCH_HEIGHT - 1,
+    width, height: 0, visibility: "hidden",
+  });
+  const list = html("div", `width:100%;height:100%;overflow-y:auto;font-family:${LEFT_PANEL_FONT};color:#563905;`
+    + "box-sizing:border-box;border:.8px solid #563905;background:#f5f3ec;");
   list.setAttribute("role", "listbox");
-  box.append(input, list);
+  list.id = "entity-search-options";
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-expanded", "false");
+  box.appendChild(input);
   viewport.appendChild(box);
   layer.appendChild(viewport);
-  for (const type of ["wheel", "pointerdown", "mousedown", "click", "dblclick"]) box.addEventListener(type, (event) => event.stopPropagation());
+  popup.appendChild(list);
+  svg.appendChild(popup);
+  for (const container of [box, list]) {
+    for (const type of ["wheel", "pointerdown", "mousedown", "click", "dblclick"]) {
+      container.addEventListener(type, (event) => event.stopPropagation());
+    }
+  }
+  // 鼠标选择候选项时保持输入焦点，避免 blur 先于 click 关闭列表。
+  list.addEventListener("mousedown", (event) => event.preventDefault());
 
   let results = [];
   let activeIndex = -1;
+  let composing = false;
   const choose = (entity) => {
     entitySearchQuery = entity.title;
-    entitySearchListOpen = false;
+    close();
     selectLinkedEntity(entity.id);
   };
   const close = () => {
-    list.style.display = "none";
-    viewport.setAttribute("height", FILTER_SEARCH_HEIGHT);
+    if (!viewport.isConnected) return;
+    popup.setAttribute("visibility", "hidden");
+    popup.setAttribute("height", "0");
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
     entitySearchListOpen = false;
     emitSettingsLayout();
+  };
+  const paintActive = () => {
+    for (const [index, row] of [...list.querySelectorAll('[role="option"]')].entries()) {
+      const active = index === activeIndex;
+      row.style.background = active ? "#e6dcd4" : "";
+      row.setAttribute("aria-selected", String(active));
+    }
+    if (results[activeIndex]) input.setAttribute("aria-activedescendant", `entity-search-option-${activeIndex}`);
+    else input.removeAttribute("aria-activedescendant");
   };
   const paint = () => {
     list.replaceChildren();
@@ -2112,41 +2145,50 @@ function appendEntitySearch(svg, layer, top) {
       const row = html("div", `display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:3px 8px;cursor:pointer;`
         + `font-size:12px;line-height:${rowHeight - 6}px;${index === activeIndex ? "background:#e6dcd4;" : ""}`);
       row.setAttribute("role", "option");
+      row.id = `entity-search-option-${index}`;
       row.appendChild(html("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", entity.title));
       const tag = entity.type === "机构" ? `机构 · ${entityCategory(entity)}` : "官职";
       row.appendChild(html("span", "flex:none;font-size:11px;color:#918069;", tag));
-      row.addEventListener("mouseenter", () => { activeIndex = index; paint(); });
+      row.addEventListener("mouseenter", () => { activeIndex = index; paintActive(); });
       row.addEventListener("click", (event) => { event.stopPropagation(); choose(entity); });
       list.appendChild(row);
     });
+    paintActive();
     if (!results.length && input.value.trim()) list.appendChild(html("div", "padding:4px 8px;font-size:12px;color:#756156;", "没有匹配的机构或官职"));
     const open = Boolean(input.value.trim()) && document.activeElement === input;
-    list.style.display = open ? "" : "none";
+    popup.setAttribute("visibility", open ? "visible" : "hidden");
+    input.setAttribute("aria-expanded", String(open));
     if (entitySearchListOpen !== open) {
       entitySearchListOpen = open;
       emitSettingsLayout();
     }
     const listHeight = open ? Math.min(listMax, Math.max(1, results.length) * rowHeight + 2) : 0;
-    viewport.setAttribute("height", FILTER_SEARCH_HEIGHT + listHeight);
-    // 列表浮在其他左栏内容之上
-    if (open) svg.appendChild(layer);
+    popup.setAttribute("height", String(listHeight));
+    // 只移动结果列表，输入框始终保持原 DOM 位置与焦点。
+    if (open) svg.appendChild(popup);
   };
   const update = () => {
     entitySearchQuery = input.value;
+    if (composing) return;
     results = searchEntities(input.value);
     activeIndex = results.length ? 0 : -1;
     paint();
   };
   input.addEventListener("input", update);
   input.addEventListener("focus", update);
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; update(); });
+  input.addEventListener("blur", () => setTimeout(() => {
+    if (document.activeElement !== input) close();
+  }, 150));
   input.addEventListener("keydown", (event) => {
     event.stopPropagation();
+    if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!results.length) return;
       activeIndex = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
-      paint();
+      paintActive();
       list.children[activeIndex]?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter") {
       event.preventDefault();
