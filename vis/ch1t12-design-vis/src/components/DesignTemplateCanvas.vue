@@ -2427,17 +2427,6 @@ function renderEntityTimelineStrip(svg) {
     fitTimelineContent();
     return;
   }
-  // 存续段：逐年截面的出现/消失（与层级图同一口径）
-  let segments = [];
-  if (entity.type === "机构" && nodeChangeTimeline) {
-    nodeChangeInitialState ??= nodeStateForYear(toRaw(props.data), YEAR_MIN);
-    segments = presenceSegments({
-      initiallyPresent: nodeChangeInitialState.ids.has(entity.id),
-      changes: nodeChangeTimeline.get(entity.id) || [],
-      yearMin: YEAR_MIN,
-      yearMax: YEAR_MAX,
-    });
-  }
   // 记载：有纪年的按年份排，无纪年的列在最后
   const yearOf = (item) => (item.year_start == null || item.year_start === "" || !Number.isFinite(Number(item.year_start)) ? null : Number(item.year_start));
   const events = (props.data.timepoints[String(entity.id)] || [])
@@ -2453,12 +2442,6 @@ function renderEntityTimelineStrip(svg) {
     commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entity.id; } });
   };
 
-  // 名称标签 + 存续与条数
-  const head = html("div", "display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin-bottom:6px;");
-  head.appendChild(html("span", "background:#918069;color:#fff;font-size:14px;line-height:1.5;padding:1px 8px;border-radius:3px;", entity.title));
-  const lifespan = segments.map((segment) => `${segment.start}—${segment.end - 1}`).join("、");
-  head.appendChild(html("span", "font-size:11px;color:#756156;", [lifespan && `存续 ${lifespan}`, `${events.length} 条记载`].filter(Boolean).join(" · ")));
-  scroll.appendChild(head);
   // 时间线只依赖首屏已有的记载；辞典正文在详情展示，异步补全不改变列表高度。
   if (!events.length) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;", "没有记载"));
