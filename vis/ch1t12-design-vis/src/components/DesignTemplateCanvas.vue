@@ -3778,22 +3778,24 @@ function hierarchyTemplates(svg) {
   return templates;
 }
 
-// 观察对象的节点外描一圈朱红边框（与时间轴撤销点、编制“新”标同色），
-// 与普通选中（深色填充）区分；不拦截点击。
+// 选中态沿用原书脊轮廓，不额外叠加矩形底色或外围框。
 function appendSelectedNodeFrame(nodeGroup, bounds) {
   nodeGroup.classList.add("is-selected-entity");
   nodeGroup.setAttribute("aria-pressed", "true");
-  const frame = svgElement("rect", {
-    class: "selected-entity-frame",
-    x: bounds.x - 2, y: bounds.y - 2,
-    width: bounds.width + 4, height: bounds.height + 4, rx: 3,
-    fill: "#e7c66b", "fill-opacity": 0.22,
-    stroke: "#896137", "stroke-width": 2,
-    "pointer-events": "none",
-  });
-  nodeGroup.appendChild(frame);
+  const label = findTextAt(nodeGroup, 763.56, 196.11, 2) || nodeGroup.querySelector("text");
+  const spine = label?.parentElement?.querySelector("polygon") || nodeGroup.querySelector("polygon");
+  if (spine) {
+    spine.style.stroke = "#563905";
+    spine.style.strokeWidth = "1.8px";
+    spine.style.strokeOpacity = "1";
+  }
+  if (label) {
+    label.style.fill = "#351704";
+    label.style.fontWeight = "600";
+  }
 }
 
+// 双击观察对象保留独立的朱红外框，不与普通选中混用。
 function appendObservedNodeFrame(nodeGroup, bounds) {
   const gap = 5;
   const box = {
