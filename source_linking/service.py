@@ -50,7 +50,7 @@ def lookup(path, text, book='', locator=''):
         matches = list(unique.values())
         items = []
         for row, citation in matches[:30]:
-            matching_text = citation_context(row['field_text'], citation)
+            matching_text = citation_context(row['field_text'], citation, row['field'])
             result = conn.execute('SELECT payload FROM results WHERE run_id=? AND citation_id=?', (run[0],row['id'])).fetchone()
             payload = json.loads(result[0])
             if not payload.get('candidates') or row['status'] == 'locator_only':

@@ -53,7 +53,7 @@ def add_relevance_scores(candidates, context):
              'relevance_method': 'char_bigram_tfidf_cosine'} for c, paragraphs, excerpts in records]
 
 
-def citation_context(text, citation):
+def citation_context(text, citation, field=""):
     """Bound a postposed reference by prior reference or list boundary.
 
     Explicit quotation takes precedence. Never silently fall back to the whole
@@ -76,8 +76,9 @@ def citation_context(text, citation):
     boundaries = list(re.finditer(r'[\n①②③④⑤⑥⑦⑧⑨⑩]', text[start:end]))
     if boundaries:
         start += boundaries[-1].end()
-    if not previous:
-        # For a first postposed reference use the immediately preceding sentence.
+    if not previous and field in ("", "text"):
+        # Unstructured introductory text can contain an unrelated headword definition.
+        # Named dictionary fields already bound the subject: preserve their sentences.
         prefix = text[start:end].rstrip('。；; \t')
         sentence_end = max(prefix.rfind('。'), prefix.rfind('；'), prefix.rfind(';'))
         if sentence_end >= 0:

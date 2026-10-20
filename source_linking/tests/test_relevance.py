@@ -27,3 +27,24 @@ class CitationContextTests(unittest.TestCase):
         from source_linking.relevance import citation_context
         self.assertEqual(citation_context('全文', {'quote_raw':'引句'}), '引句')
         self.assertEqual(citation_context('全文', {'locator_raw':'不存在'}), '')
+
+
+class StructuredCitationContextTests(unittest.TestCase):
+    def test_duty_keeps_both_sentences(self):
+        from source_linking.relevance import citation_context
+        text = '掌全国户口、税赋、簿籍。酒类专卖、百工制作、官服军服储备等事（《宋史·职官志》2）。'
+        self.assertEqual(citation_context(text, {'locator_raw': '《宋史·职官志》2'}, '职掌'),
+                         '掌全国户口、税赋、簿籍。酒类专卖、百工制作、官服军服储备等事')
+
+    def test_numbered_item_remains_bounded(self):
+        from source_linking.relevance import citation_context
+        text = '①官额：设判官。②分案：初分十四案。后为八案（《宋史·职官志》2）。③吏人：百人。'
+        self.assertEqual(citation_context(text, {'locator_raw': '《宋史·职官志》2'}, '编制'),
+                         '分案：初分十四案。后为八案')
+
+    def test_prior_reference_and_newline_still_bound_context(self):
+        from source_linking.relevance import citation_context
+        text = '掌甲事（《宋史》1）。掌乙事。兼掌丙事（《宋史》2）。'
+        self.assertEqual(citation_context(text, {'locator_raw': '《宋史》2'}, '职掌'), '掌乙事。兼掌丙事')
+        text = '掌甲事。\n掌乙事。兼掌丙事（《宋史》2）。'
+        self.assertEqual(citation_context(text, {'locator_raw': '《宋史》2'}, '职掌'), '掌乙事。兼掌丙事')
