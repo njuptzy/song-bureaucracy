@@ -3840,12 +3840,15 @@ function appendSelectedNodeFrame(nodeGroup, bounds) {
   const label = findTextAt(nodeGroup, 763.56, 196.11, 2) || nodeGroup.querySelector("text");
   const spine = label?.parentElement?.querySelector("polygon") || nodeGroup.querySelector("polygon");
   if (spine) {
+    spine.style.fill = "#563905";
+    spine.style.fillOpacity = "1";
     spine.style.stroke = "#563905";
     spine.style.strokeWidth = "1.8px";
     spine.style.strokeOpacity = "1";
   }
   if (label) {
-    label.style.fill = "#351704";
+    label.style.fill = "#fff8e8";
+    label.querySelectorAll("tspan").forEach(span => { span.style.fill = "#fff8e8"; });
     label.style.fontWeight = "600";
   }
 }
