@@ -678,20 +678,12 @@ let leftColumnExtra = (() => {
 })();
 const leftExtra = () => (headerLayout().compact && !leftColumnFolded() ? leftColumnExtra : 0);
 const leftFrameRight = () => LEFT_FRAME_RIGHT_BASE + leftExtra();
-// 详情在前、时间线在后；按交换前各块的高度分配，短时间线仍把空白让给详情。
+// 机构时间线折起时，“机构详情”标题紧接在时间线标题下（两标题基线相距 SECTION_HEADING_STEP），详情框随之上移。
 let timelineUnusedHeight = 0;
-const defaultTimelineHeight = () => DETAIL_HEADING_BASE + leftColumnShift() + leftCompact("detail")
-  + ENTITY_STRIP_HEIGHT + filterReleasedHeight() - stripTitleY();
-const timelineSectionY = () => detailPanelCollapsed
-  ? stripTitleY() + SECTION_HEADING_STEP
-  : timelinePanelCollapsed
-    ? 1024 - SECTION_HEADING_STEP
-    : 1024 - defaultTimelineHeight() + timelineUnusedHeight;
-const detailPanelShift = () => headerLayout().compact
-  ? stripTitleY() - DETAIL_HEADING_BASE
-  : leftColumnShift() + leftCompact("detail");
-const detailPanelBottom = () => (headerLayout().compact ? timelineSectionY() : 1024) - detailPanelShift();
-const leftColumnFrameBottom = () => 1024 - detailPanelShift();
+const detailPanelShift = () => (headerLayout().compact && timelinePanelCollapsed
+  ? stripTitleY() + SECTION_HEADING_STEP - DETAIL_HEADING_BASE
+  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight() - (headerLayout().compact ? timelineUnusedHeight : 0));
+const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
 // 左栏比原稿收窄 LEFT_COLUMN_NARROW：详情框右边 475.49 → 451.49，正文每行 28 → 25 字；
@@ -1599,10 +1591,10 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     panelGroup?.__frameTopLine?.setAttribute("y2", frameTop);
     // 左边与右侧分割线调浅；底边保持原深色（顶边是标题栏底线，也是原色）。
     // 原稿两条折线：左折线只留左边，右折线改作底边，分割线另画一条。
-    panelGroup?.__topLeftBorder?.setAttribute("points", `${LEFT_FRAME_LEFT} ${frameTop} ${LEFT_FRAME_LEFT} ${leftColumnFrameBottom()}`);
+    panelGroup?.__topLeftBorder?.setAttribute("points", `${LEFT_FRAME_LEFT} ${frameTop} ${LEFT_FRAME_LEFT} ${detailPanelBottom()}`);
     panelGroup?.__topLeftBorder?.style.setProperty("stroke", "#563905");
     panelGroup?.__topLeftBorder?.style.setProperty("stroke-opacity", "0.3");
-    topRightBorder?.setAttribute("points", `${LEFT_FRAME_LEFT} ${leftColumnFrameBottom()} ${leftFrameRight()} ${leftColumnFrameBottom()}`);
+    topRightBorder?.setAttribute("points", `${LEFT_FRAME_LEFT} ${detailPanelBottom()} ${leftFrameRight()} ${detailPanelBottom()}`);
     topRightBorder?.style.removeProperty("stroke");
     topRightBorder?.style.removeProperty("stroke-opacity");
     if (panelGroup && !panelGroup.__dividerLine) {
@@ -1612,7 +1604,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     panelGroup?.__dividerLine?.setAttribute("x1", leftFrameRight());
     panelGroup?.__dividerLine?.setAttribute("x2", leftFrameRight());
     panelGroup?.__dividerLine?.setAttribute("y1", frameTop);
-    panelGroup?.__dividerLine?.setAttribute("y2", leftColumnFrameBottom());
+    panelGroup?.__dividerLine?.setAttribute("y2", detailPanelBottom());
   } else {
     topRightBorder?.setAttribute(
       "points",
@@ -2366,10 +2358,14 @@ function renderEntityTimelineStrip(svg) {
   // 块标题与“机构分类”同一套样式（字号 24.45、墨色，同样缩到 0.82；下划线 0.82 宽深褐线）：
   // 下划线在基线下 14.4，内容从下划线下约 8 开始。
   // 不借用原稿的 cls-41 / cls-5 类名——各画板的类名含义不同（编制画板里 cls-41 是竖排字），一律写明属性。
-  const titleY = timelineSectionY(), listTop = titleY + 22;
-  // 详情从原时间线标题处开始；时间线放到底部，保留交换前的默认高度。
-  const detailTitleY = stripTitleY();
-  const listBottom = 1024 - 26;
+  const titleY = stripTitleY(), listTop = titleY + 22;
+  // “机构详情”标题压在详情框标题（机构名）上方，详情框随 ENTITY_STRIP_HEIGHT 下移
+  // Collapsed details dock at the frame bottom, giving their height to the timeline.
+  const detailTitleY = detailPanelCollapsed
+    ? detailPanelBottom() + detailPanelShift() - 28
+    : DETAIL_HEADING_BASE + detailPanelShift();
+  // 列表底到“详情”标题字顶（基线上约 18）只留约 8，与标题下划线到内容的间距相当
+  const listBottom = detailTitleY - 26;
   const layer = svgElement("g", { class: "entity-timeline-strip", "font-family": LEFT_PANEL_FONT });
   const sectionHeading = (text, baseline) => {
     const heading = svgElement("text", {
@@ -2382,18 +2378,18 @@ function renderEntityTimelineStrip(svg) {
     layer.appendChild(svgElement("line", { x1: 88.53, x2: 261.28, y1: baseline + 14.4, y2: baseline + 14.4, stroke: "#351704", "stroke-width": 0.82 }));
   };
   sectionHeading("时间线", titleY);
-  const timelineHeadingNodes = [...layer.children];
   sectionHeading("详情", detailTitleY);
+  const detailHeadingNodes = [...layer.children].slice(-2);
   svg.appendChild(layer);
   layer.appendChild(sectionFoldToggle({
     name: "时间线", baseline: titleY, arrowX: 156, collapsed: timelinePanelCollapsed,
     onFlip: () => { timelinePanelCollapsed = !timelinePanelCollapsed; },
   }));
-  timelineHeadingNodes.push(layer.lastElementChild);
   layer.appendChild(sectionFoldToggle({
     name: "详情", baseline: detailTitleY, arrowX: 136, collapsed: detailPanelCollapsed,
     onFlip: () => { detailPanelCollapsed = !detailPanelCollapsed; },
   }));
+  detailHeadingNodes.push(layer.lastElementChild);
   const detailGroup = svg.querySelector(".detail-panel-group");
   detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
   detailGroup?.classList.toggle("is-section-collapsed", detailPanelCollapsed);
@@ -2417,10 +2413,9 @@ function renderEntityTimelineStrip(svg) {
     const available = listBottom - listTop;
     timelineUnusedHeight = Math.max(0, available - contentHeight);
     viewport.setAttribute("height", String(Math.max(0, available - timelineUnusedHeight)));
-    viewport.setAttribute("y", String(listTop + timelineUnusedHeight));
-    for (const node of timelineHeadingNodes) {
+    for (const node of detailHeadingNodes) {
       const original = node.getAttribute("transform") || "";
-      node.setAttribute("transform", `translate(0 ${timelineUnusedHeight}) ${original}`);
+      node.setAttribute("transform", `translate(0 ${-timelineUnusedHeight}) ${original}`);
     }
     detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
   };
