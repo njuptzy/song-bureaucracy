@@ -138,3 +138,33 @@ test("单独显示辞典正文时补回词头", async () => {
   const resolved = resolveEntityDictionary(data, { id: 1, title: "药蜜库" });
   assert.ok(entityDictionaryOriginal(resolved).startsWith("【药蜜库】监当局名"));
 });
+
+test('原文栏目顺序采用词条自身顺序，保留合写标题和非常规字段', async () => {
+  const { entityOriginalSections } = await import('./dictionary_entry.js');
+  const entry = {
+    title: '某官', page: 1, text: '官名。', origin: '旧映射不应重复出现。',
+    orderedSections: [
+      { label: '品位', text: '正五品。' },
+      { label: '职掌、沿革', text: '掌某事，宋初设置。' },
+      { label: '附考', text: '另见某书。' },
+    ],
+  };
+  const sections = entityOriginalSections({ entry }, '某官');
+  assert.deepEqual(sections.map(x => x.label), ['', '品位', '职掌、沿革', '附考', '出处']);
+  assert.equal(sections[0].text, '官名。');
+  assert.equal(dictionaryEntryText(entry), '官名。\n品位：正五品。\n职掌、沿革：掌某事，宋初设置。\n附考：另见某书。');
+  assert.equal(sections.filter(x => x.text.includes('掌某事')).length, 1);
+});
+
+test('借用来源词条仍按来源栏目顺序摘句，不展示整条或补空栏目', async () => {
+  const { entityOriginalSections } = await import('./dictionary_entry.js');
+  const entry = { title: '三司', text: '机构名。', orderedSections: [
+    { label: '编制', text: '三司使一人。主辖支收司掌某事。' },
+    { label: '职掌', text: '机构总掌财政。' },
+    { label: '附考', text: '主辖支收司后罢。' },
+  ] };
+  const sections = entityOriginalSections({ via: {}, sourceEntries: [entry] }, '三司主辖支收司');
+  assert.deepEqual(sections.map(x => x.label), ['', '编制', '附考', '出处']);
+  assert.equal(sections[1].text, '主辖支收司掌某事。');
+  assert.equal(sections.some(x => x.text.includes('机构总掌')), false);
+});

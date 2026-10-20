@@ -16,6 +16,12 @@ export function dictionaryEntryText(dictionary = {}) {
   const parts = [];
   const head = String(dictionary.text || "").trim();
   if (head) parts.push(head);
+  if (Array.isArray(dictionary.orderedSections)) {
+    for (const { label, text } of dictionary.orderedSections) {
+      if (String(text || "").trim()) parts.push(`${label}：${String(text).trim()}`);
+    }
+    return parts.join("\n");
+  }
   const merged = dictionary.mergedSections || {};
   for (const [key, label] of ORIGINAL_SECTION_ORDER) {
     const value = String(dictionary[key] || "").trim();
@@ -156,6 +162,29 @@ export function sourceMentions(entry = {}, title = "") {
       if (sentences.at(-1)?.start !== start) sentences.push({ start, end });
     }
     for (const { start, end } of sentences) result[bucket].push(text.slice(start, end).trim());
+  }
+  return result;
+}
+
+
+// 按已保存词条的原始字段顺序供详情绘制；没有独立词条时只保留提到本实体的句子。
+export function entityOriginalSections(resolved = {}, entityTitle = "") {
+  const entries = resolved.via ? (resolved.sourceEntries || []) : (resolved.entry ? [resolved.entry] : []);
+  const result = [];
+  for (const entry of entries) {
+    const sections = [{ label: "", text: entry.text || "" }, ...(entry.orderedSections || [])];
+    const blocks = sections.flatMap(({ label, text }) => {
+      const body = String(text || "").trim();
+      if (!body) return [];
+      const shown = resolved.via
+        ? sourceMentions({ title: entry.title, text: body }, entityTitle).other.join("\n")
+        : body;
+      return shown ? [{ label: String(label || ""), text: shown, entry }] : [];
+    });
+    if (!blocks.length) continue;
+    if (resolved.via) result.push({ label: "", text: `据“${entry.title}”条：`, entry });
+    result.push(...blocks);
+    result.push({ label: "出处", text: entrySourceLabel(entry), entry, source: true });
   }
   return result;
 }

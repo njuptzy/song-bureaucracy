@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import unittest
 
@@ -14,6 +15,53 @@ def row(text="", fields="{}", title="某条", page="1"):
 
 
 class DictionarySectionsTest(unittest.TestCase):
+    def test_saved_order_and_unusual_labels_survive_without_splitting_combined_fields(self):
+        fields = {
+            "官品": " 从六品。 ",
+            "设置地点": "京师。",
+            "职掌与编制": "掌钱谷，官二员。",
+            "职掌": "另载职掌。",
+            "职源与沿革": "始置于宋。",
+            "_校订记录": "不展示。",
+            "空栏": "  ",
+            "结构数据": {"value": "不展示"},
+            "数字": 3,
+        }
+        entry = row(text="官署名。", fields=json.dumps(fields, ensure_ascii=False))
+        sections = [
+            {"label": "官品", "text": "从六品。"},
+            {"label": "设置地点", "text": "京师。"},
+            {"label": "职掌与编制", "text": "掌钱谷，官二员。"},
+            {"label": "职掌", "text": "另载职掌。"},
+            {"label": "职源与沿革", "text": "始置于宋。"},
+        ]
+        payload = server._dictionary_row_payload(entry, full_sections=True)
+        self.assertEqual(payload["orderedSections"], sections)
+        # Legacy normalized fields remain available to existing consumers.
+        self.assertEqual(payload["duty"], "另载职掌。")
+        self.assertEqual(payload["composition"], "掌钱谷，官二员。")
+        original = server._dictionary_full_original(entry)
+        self.assertEqual(original, "官署名。\n" + "\n".join(
+            f"{item['label']}：{item['text']}" for item in sections
+        ))
+        self.assertEqual(original.count("掌钱谷，官二员。"), 1)
+
+    def test_ordered_full_sections_and_original_are_not_truncated(self):
+        long_text = "考订原文。" * server.SECTION_LEN
+        entry = row(fields=json.dumps({"其他考订": long_text}))
+        summary = server._dictionary_row_payload(entry)
+        full = server._dictionary_row_payload(entry, full_sections=True)
+        self.assertEqual(summary["orderedSections"][0]["text"], long_text[:server.SECTION_LEN])
+        self.assertEqual(full["orderedSections"], [{"label": "其他考订", "text": long_text}])
+        self.assertEqual(server._dictionary_full_original(entry), "其他考订：" + long_text)
+
+    def test_invalid_fields_have_no_ordered_sections(self):
+        for raw in ("", "not JSON", "[]", "null"):
+            with self.subTest(raw=raw):
+                entry = row(text="官署名。", fields=raw)
+                self.assertEqual(server._dictionary_row_payload(entry)["orderedSections"], [])
+                self.assertEqual(server._dictionary_full_original(entry), "官署名。")
+
     def test_variant_field_names_map_to_sections(self):
         parsed = server.dictionary_sections({"职能": "掌钱谷。", "省称": "勾院。", "官品": "从六品。"})
         self.assertEqual(parsed["sections"]["duty"], "掌钱谷。")

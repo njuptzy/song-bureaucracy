@@ -344,7 +344,8 @@ def dictionary_sections(fields: dict) -> dict:
 
 
 def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) -> dict:
-    parsed = dictionary_sections(_parse_dictionary_fields(row["fields"]))
+    fields = _parse_dictionary_fields(row["fields"])
+    parsed = dictionary_sections(fields)
     text = (row["text"] or "").strip()
     full_catalog = row["catalog"] or ""
     limit = None if full_sections else SECTION_LEN
@@ -355,6 +356,10 @@ def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) ->
         "catalog": full_catalog.split("/")[-1],
         "summary": text[:SUMMARY_LEN],
         "text": text,
+        "orderedSections": [
+            {"label": label, "text": clip(value)}
+            for label, value in _ordered_dictionary_sections(fields)
+        ],
     }
     for section, _, _ in DICTIONARY_SECTION_RULES:
         payload[section] = clip(parsed["sections"].get(section, ""))
@@ -365,24 +370,23 @@ def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) ->
     return payload
 
 
+def _ordered_dictionary_sections(fields: dict) -> list[tuple[str, str]]:
+    """保留已存 fields 的键顺序及合写标题，不推断原书中未保存的次序。"""
+    return [
+        (label, value.strip())
+        for label, value in fields.items()
+        if not label.startswith("_") and isinstance(value, str) and value.strip()
+    ]
+
+
 def _dictionary_full_original(row: sqlite3.Row) -> str:
     """返回辞典行的完整原文内容，不使用详情摘要的截断上限。合写字段只出现一次。"""
-    parsed = dictionary_sections(_parse_dictionary_fields(row["fields"]))
     parts = []
     head = (row["text"] or "").strip()
     if head:
         parts.append(head)
-    for section, label, _ in DICTIONARY_SECTION_RULES:
-        value = parsed["sections"].get(section)
-        if not value or section in parsed["merged"]:
-            continue
-        merged_labels = [
-            other_label for other, other_label, _ in DICTIONARY_SECTION_RULES
-            if parsed["merged"].get(other, {}).get("with") == section
-        ]
-        parts.append(f"{'、'.join([label, *merged_labels])}：{value}")
-    for key, value in parsed["extra"]:
-        parts.append(f"{key}：{value}")
+    for label, value in _ordered_dictionary_sections(_parse_dictionary_fields(row["fields"])):
+        parts.append(f"{label}：{value}")
     return "\n".join(parts)
 
 

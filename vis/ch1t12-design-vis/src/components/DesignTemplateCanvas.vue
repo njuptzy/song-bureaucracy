@@ -135,6 +135,7 @@ import {
 } from "../utils/evolution_context";
 import {
   entityDictionaryOriginal,
+  entityOriginalSections,
   entrySourceLabel,
   mentionNames,
   mergedSectionNote,
@@ -7332,7 +7333,7 @@ function updateInlineOfficialPage(page) {
 }
 
 function updateDetails(svg, { refreshTimeline = true } = {}) {
-  svg.querySelectorAll(".detail-entry-definition").forEach((node) => node.remove());
+  svg.querySelectorAll(".detail-original-block").forEach((node) => node.remove());
   svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
   if (refreshTimeline) renderEntityTimelineStrip(svg);
   if (isEvolutionCanvasMode()) {
@@ -7443,152 +7444,47 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
     return;
   }
-  const values = inlineDetailValues(entity);
   const nameTerms = entityNameHighlightTerms(entity);
   const staff = displayStaffFor(entity.id);
-  const children = childrenFor(entity.id);
-  DETAIL_PANEL_EXTRA_KEYS.forEach((key) => {
-    const extraLabel = svg.querySelector(`[data-detail-section-label='${key}']`);
-    const extraContent = svg.querySelector(`[data-detail-section-content='${key}']`);
-    if (extraLabel) extraLabel.style.display = "none";
-    if (extraContent) extraContent.style.display = "none";
-  });
-
   const detailSlots = layoutDetailHeader(svg, entity.title, selectedRangeLabel(), { entity });
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
+  const labelTemplate = svg.querySelector("[data-detail-section-label='origin']");
+  const contentTemplate = svg.querySelector("[data-detail-section-content='origin']");
+  svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
+    .forEach((node) => { node.style.display = "none"; });
   svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
-  const scanEntry = entityDictionary(entity).entry;
-  if (values.definition) {
-    const template = svg.querySelector("[data-detail-section-content='origin']");
-    const definition = template?.cloneNode(false);
-    if (definition) {
-      definition.removeAttribute("data-detail-section-content");
-      definition.classList.add("detail-entry-definition");
-      definition.style.display = "";
-      definition.style.fill = "#351704";
-      definition.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      template.parentNode.appendChild(definition);
-      const lines = wrapEvidenceText(definition, values.definition, nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
-      cursorY += Math.max(1, lines) * 18 + 13;
-    }
-  }
-  // 查看变化时，先列出引起本步变化的记载及其原文。
-  const evidenceText = stepEvidenceText(stepReveal.value);
-  const evidenceLabel = svg.querySelector("[data-detail-section-label='extra-3']");
-  const evidenceContent = svg.querySelector("[data-detail-section-content='extra-3']");
-  if (evidenceText && evidenceLabel && evidenceContent) {
-    evidenceLabel.style.display = "";
-    evidenceContent.style.display = "";
-    evidenceLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    setText(evidenceLabel, `本步变化原文（${stepReveal.value.prefix || "较上一步"}）：`);
-    evidenceLabel.style.fill = "#9a3f35";
-    cursorY += 25;
-    evidenceContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    evidenceContent.style.fill = "#351704";
-    const evidenceLines = wrapText(evidenceContent, evidenceText, DETAIL_CHARS_PER_LINE, 18, Infinity);
-    cursorY += Math.max(1, evidenceLines) * 18 + 13;
-  }
-  // 左栏时间线上点中的记载：列在最前，与时间线上的红点对应
-  const focus = stripFocusFor(entity);
-  if (!evidenceText && focus && evidenceLabel && evidenceContent) {
-    const items = (props.data.timepoints[String(entity.id)] || []).filter((item) => focus.ids.includes(item.id));
-    if (items.length) {
-      evidenceLabel.style.display = "";
-      evidenceContent.style.display = "";
-      evidenceLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(evidenceLabel, `时间线所点记载（${focus.year}年）：`);
-      evidenceLabel.style.fill = "#866d6d";
+  // 不按前端字段分类，不插入结构化编制/下级关系或时间线事件摘要。
+  for (const block of entityOriginalSections(entityDictionary(entity), entity.title)) {
+    if (!labelTemplate || !contentTemplate) break;
+    if (block.label) {
+      const label = labelTemplate.cloneNode(false);
+      label.removeAttribute("data-detail-section-label");
+      label.classList.add("detail-original-block");
+      label.style.display = "";
+      label.style.fill = "#351704";
+      label.setAttribute("transform", `translate(100.33 ${cursorY})`);
+      setText(label, `${block.label}：`);
+      labelTemplate.parentNode.appendChild(label);
+      if (block.source) appendDictionaryScanAction(label.parentNode, cursorY, block.entry);
       cursorY += 25;
-      evidenceContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      evidenceContent.style.fill = "#351704";
-      const text = items.map((item) => `${item.raw_time || item.time || `${focus.year}年`}：${item.event || "未载事件"}`).join("；");
-      const lines = wrapText(evidenceContent, text, DETAIL_CHARS_PER_LINE, 18, Infinity);
-      cursorY += Math.max(1, lines) * 18 + 13;
     }
-  }
-  for (const field of INLINE_DETAIL_FIELDS) {
-    const label = svg.querySelector(`[data-detail-section-label='${field.key}']`);
-    const content = svg.querySelector(`[data-detail-section-content='${field.key}']`);
-    if (!label || !content) continue;
-    label.style.display = "";
+    const content = contentTemplate.cloneNode(false);
+    content.removeAttribute("data-detail-section-content");
+    content.classList.add("detail-original-block");
     content.style.display = "";
-    label.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    setText(label, field.label);
-    if (field.key === "source") appendDictionaryScanAction(label.parentNode, cursorY, scanEntry);
-    label.style.cursor = "default";
-    label.style.fill = "#351704";
-    d3.select(label).on("click.detail-field-link", null);
-    cursorY += 25;
+    content.style.fill = "#351704";
     content.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    let lines;
-    if (field.key === "children" && children.length) {
-      const tokens = children.flatMap((edge, index) => [
-        { text: titleOf(edge.child), entityId: edge.child },
-        ...(index < children.length - 1 ? [{ text: "、" }] : []),
-      ]);
-      lines = renderLinkedTokens(content, tokens, values.children);
-    } else if (field.key === "composition" && staff.length) {
-      const tokens = staff.flatMap((edge, index) => [
-        { text: titleOf(edge.official), entityId: edge.official },
-        { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}${edge.deferredYear != null ? `；编制关系${edge.deferredText ?? `${edge.deferredYear}年`}始见${edge.deferredShort && edge.deferredSuffix === "始见" ? "" : "，待核"}` : ""}）` },
-        ...(index < staff.length - 1 ? [{ text: "；" }] : []),
-      ]);
-      lines = renderLinkedTokens(content, tokens, values.composition);
-    } else if (field.key !== "source") {
-      lines = wrapEvidenceText(content, values[field.key], nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
-    } else {
-      lines = wrapText(content, values[field.key], DETAIL_CHARS_PER_LINE, 18, Infinity);
-    }
+    contentTemplate.parentNode.appendChild(content);
+    const lines = block.source
+      ? wrapText(content, block.text, DETAIL_CHARS_PER_LINE, 18, Infinity)
+      : wrapEvidenceText(content, block.text, nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
     cursorY += Math.max(1, lines) * 18 + 13;
-  }
-  if (changeTrackEntityId.value === entity.id) {
-    const summaryLabel = svg.querySelector("[data-detail-section-label='extra-1']");
-    const summaryContent = svg.querySelector("[data-detail-section-content='extra-1']");
-    if (summaryLabel && summaryContent) {
-      summaryLabel.style.display = "";
-      summaryContent.style.display = "";
-      summaryLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(summaryLabel, "结构变化：");
-      summaryLabel.style.fill = "#866d6d";
-      cursorY += 25;
-      summaryContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      const summaryLines = wrapText(
-        summaryContent,
-        transitionSummaryText(entity.id),
-        DETAIL_CHARS_PER_LINE,
-        18,
-        Infinity,
-      );
-      cursorY += Math.max(1, summaryLines) * 18 + 13;
-    }
-    const trackLabel = svg.querySelector("[data-detail-section-label='extra-2']");
-    const trackContent = svg.querySelector("[data-detail-section-content='extra-2']");
-    if (trackLabel && trackContent) {
-      trackLabel.style.display = "";
-      trackContent.style.display = "";
-      trackLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(trackLabel, "演变轨：");
-      trackLabel.style.fill = "#866d6d";
-      cursorY += 25;
-      trackContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      const trackLines = renderTransitionTrack(svg, trackContent, entity.id);
-      cursorY += Math.max(1, trackLines) * 18 + 13;
-    }
   }
   cursorY += 2;
   const scrollContent = svg.querySelector(".detail-panel-scroll-content");
   if (scrollContent) scrollContent.dataset.contentBottom = String(cursorY);
   const updateScroll = svg.querySelector(".detail-panel-group")?.__updateDetailScroll;
-  if (pendingDetailSectionKey) {
-    const target = svg.querySelector(
-      `[data-detail-section-label='${pendingDetailSectionKey}']`
-    );
-    const targetY = position(target)?.y;
-    if (Number.isFinite(targetY)) {
-      detailPanelScrollOffset = Math.max(0, targetY - DETAIL_PANEL_FIRST_LABEL_Y);
-    }
-    pendingDetailSectionKey = null;
-  }
+  pendingDetailSectionKey = null;
   updateScroll?.();
 
   // 第一画板顶部浮动卡：仍使用原有框、竖排槽位和官职条，只替换内容。
