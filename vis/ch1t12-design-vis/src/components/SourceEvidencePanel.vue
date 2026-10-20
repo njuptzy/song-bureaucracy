@@ -21,16 +21,11 @@
       <template v-else>
         <p v-if="data.truncated" class="source-note result-limit">结果较多，仅显示前 {{ data.items.length }} 项。</p>
         <article v-for="item in data.items" :key="`${resultRevision}:${item.id}`" class="evidence-entry">
-          <div class="entry-heading"><h3>{{ item.entry_title }}</h3><span class="entry-kind">辞典词条</span></div>
-          <p class="entry-locator">{{ item.locator_raw }}</p>
+          <div class="entry-heading"><h3>{{ item.entry_title }}</h3></div>
           <section v-if="item.quote_raw" class="dictionary-excerpt" aria-label="辞典引文">
             <h4>辞典引文</h4>
             <blockquote>{{ item.quote_raw }}</blockquote>
           </section>
-          <div class="match-description">
-            <span class="source-status" :class="{ 'match-exact': hasRelatedSource(item) }">{{ statusLabel(item) }}</span>
-            <span v-if="item.candidates?.some(candidate => highlightSpans(candidate, item).length)" class="highlight-key"><i aria-hidden="true"></i>相关原句</span>
-          </div>
           <div v-if="scoreSummary(item).total" class="relevance-filter">
             <label class="relevance-filter-label"><span>筛选严格度</span><input v-model.number="strictness" type="range" min="0" max="100" step="1" aria-label="筛选严格度" :aria-valuetext="`${strictness}%，显示 ${scoreSummary(item).visible} 段`" /><output>{{ strictness }}%</output></label>
             <span class="relevance-filter-count">{{ scoreSummary(item).visible }} / {{ scoreSummary(item).total }} 段</span>
@@ -76,17 +71,9 @@ const readerBody = ref(null), resultRevision = ref(0);
 const strictness = ref(50);
 const scoreSummary = item => relevanceSummary(item, strictness.value);
 let controller;
-const labels = { corpus_missing: '所引卷次尚未收录', locator_only: '暂未找到相关段落', not_found_in_available_corpus: '已收录文本中暂未找到相关段落' };
 const sentenceSpans = candidate => candidate.related_spans?.length ? candidate.related_spans : (candidate.alignment?.spans || []);
 const highlightSpans = (candidate, item) => candidate.paragraph_scores ? filterParagraphs(candidate, scoreSummary(item).threshold) : (sentenceSpans(candidate).length ? sentenceSpans(candidate) : (candidate.topic_spans || []));
 const relatedExcerpts = (candidate, item) => candidate.paragraph_scores ? filterParagraphs(candidate, scoreSummary(item).threshold) : candidate.scored_excerpts ?? evidenceSegments(candidate.raw, sentenceSpans(candidate)).filter(segment => segment.highlighted).map(segment => ({ text: segment.text }));
-const hasRelatedSource = item => item.candidates?.some(candidate => candidate.topic_found || !candidate.locator_browse);
-const statusLabel = item => {
-  if (item.candidates?.some(candidate => candidate.topic_found)) return '已找到词条相关原文';
-  if (hasRelatedSource(item)) return '相关原文';
-  if (item.candidates?.some(candidate => candidate.locator_browse)) return '所引卷正文';
-  return labels[item.status] || '暂未找到相关原文';
-};
 const missingLabel = status => status === 'corpus_missing' ? '需要补充该卷可检索的文字原文。' : '当前没有可展示的原文片段。';
 async function load() {
   strictness.value = 50;
@@ -148,16 +135,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 .evidence-entry + .evidence-entry { border-top: 1px solid var(--reader-rule); }
 .entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
 h3 { font-family: "Songti SC", "STSong", serif; font-size: 23px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; }
-.entry-kind { color: var(--reader-muted); font-size: 12px; }
-.entry-locator { margin-top: 6px; font-size: 13px; color: var(--reader-muted); line-height: 1.8; overflow-wrap: anywhere; }
 .dictionary-excerpt { margin: 22px 0; padding: 18px 20px; background: #f4eee3; }
 h4 { color: #73604d; font-size: 12px; font-weight: 500; margin-bottom: 10px; }
 blockquote { margin: 0; font-family: "AdobeSongStd-Light", "Songti SC", "STSong", serif; font-size: 17px; line-height: 1.95; overflow-wrap: anywhere; }
-.match-description { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 14px; font-size: 12px; line-height: 1.7; }
-.source-status { color: #856022; }
-.match-exact { color: #4e674f; }
-.highlight-key { display: inline-flex; align-items: center; gap: 6px; color: var(--reader-muted); }
-.highlight-key i { width: 13px; height: 10px; background: #efdcaa; }
 .source-candidate { border-top: 1px solid var(--reader-rule); }
 summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; min-height: 48px; padding: 14px 0; box-sizing: border-box; }
 summary::-webkit-details-marker { display: none; }
@@ -201,8 +181,7 @@ a:hover { color: #4e2d10; }
 }
 .source-reader.is-docked { position: relative; inset: auto; width: 100%; height: 100%; min-height: 0; border-radius: 0; box-shadow: none; background: transparent; z-index: auto; }
 .source-reader.is-docked { --reader-ink: var(--ink); --reader-muted: var(--taupe); --reader-rule: var(--line); font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; }
-.is-docked .source-status, .is-docked .match-exact { color: var(--ink-2); }
-.is-docked mark, .is-docked .highlight-key i { background: #d9d7a9; }
+.is-docked mark { background: #d9d7a9; }
 .is-docked .dictionary-excerpt { background: rgba(145,128,105,.10); }
 .is-docked a { color: var(--ink-2); }
 .is-docked .reader-footer { font-family: inherit; }
