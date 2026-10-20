@@ -28,7 +28,6 @@
           </section>
           <div v-if="scoreSummary(item).total" class="relevance-filter">
             <label class="relevance-filter-label"><span>筛选严格度</span><input v-model.number="strictness" type="range" min="0" max="100" step="1" aria-label="筛选严格度" :aria-valuetext="`${strictness}%，显示 ${scoreSummary(item).visible} 段`" /><output>{{ strictness }}%</output></label>
-            <span class="relevance-filter-count">{{ scoreSummary(item).visible }} / {{ scoreSummary(item).total }} 段</span>
           </div>
           <p v-if="!item.candidates?.length" class="missing-source">{{ missingLabel(item.status) }}</p>
           <div v-if="scoreSummary(item).total" class="ranked-passages">
@@ -203,6 +202,7 @@ a:hover { color: #4e2d10; }
 
 <style scoped>
 .ranked-passage { padding: 10px 0; }
+.ranked-passage:first-child { padding-top: 4px; }
 .ranked-passage + .ranked-passage { border-top: 1px solid var(--reader-rule); }
 .ranked-text { font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; font-size: 17px; line-height: 1.9; overflow-wrap: anywhere; }
 .is-docked .ranked-text,
@@ -215,10 +215,9 @@ a:hover { color: #4e2d10; }
   font-weight: 400;
   line-height: 1.9;
 }
-.relevance-filter { margin: 8px 0 12px; color: var(--reader-muted); font-size: 12px; }
+.relevance-filter { margin: 6px 0 2px; color: var(--reader-muted); font-size: 12px; }
 .relevance-filter-label { display: flex; align-items: center; gap: 8px; }
 .relevance-filter-label input { flex: 1; width: 0; min-width: 36px; accent-color: #806342; cursor: pointer; }
 .relevance-filter-label output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--reader-ink); }
-.relevance-filter-count { display: block; text-align: right; font-size: 11px; line-height: 1.4; }
 .relevance-score { display: inline-block; vertical-align: 2px; margin-right: 7px; padding: 1px 5px; border: 1px solid #b6a58d; border-radius: 3px; background: #eee5d6; color: #624828; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 600; line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
