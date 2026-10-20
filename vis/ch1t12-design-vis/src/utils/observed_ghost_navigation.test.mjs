@@ -56,6 +56,11 @@ test('单击展开保持变化标记，关闭某个自动编制卡不影响其�
 });
 function loadFunctions(names, state) {
   state.ghostDetailSelection ??= {value: null};
+  state.observationCleared ??= {value: false};
+  if (names.includes('setObservedNode')) {
+    names = [...names, 'observedEntityId', 'observedNodeId', 'isRenamedObserved'];
+    state.currentSnapshot ??= {value: {renamedFrom: new Map()}};
+  }
   const context = vm.createContext(state);
   for (const name of names) {
     const source = canvas.match(new RegExp(`function ${name}\\([^]*?\\n}`))?.[0];
@@ -570,4 +575,20 @@ test("后台查询切换数据后忽略旧回包，缓存命中清除等待状�
   assert.equal(state.focusNavigationPending.get('1:1000'), latest);
   worker.onmessage({ data: { token: latest, summary } });
   assert.equal(state.observedMomentSummary(1, 1000), summary);
+});
+
+test('再次双击取消观察且保留详情与年内时刻，再双击可重新观察', () => {
+  const context = loadFunctions(['setObservedNode'], {
+    settleStepReveal() {}, nodeChangeGroupFocus: {value:null},
+    intraYearAnchorId: {value:406}, selectedId: {value:406},
+    intraYearMoment: {value:983.2}, pinnedNodeChange: {value:{}}, refreshTemplate() {},
+  });
+  context.setObservedNode({id:406});
+  assert.equal(context.observedNodeId(), null);
+  assert.equal(context.intraYearAnchorId.value, null);
+  assert.equal(context.selectedId.value, 406);
+  assert.equal(context.intraYearMoment.value, 983.2);
+  assert.equal(context.pinnedNodeChange.value, null);
+  context.setObservedNode({id:406});
+  assert.equal(context.observedNodeId(), 406);
 });

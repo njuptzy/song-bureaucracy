@@ -518,6 +518,7 @@ const intraYearStagesCache = new Map();
 // 观察对象（机构）：双击节点设定，与单击选中分开；时间轴变化点、年内分段与编制高亮
 // 都围绕它。该机构某时不存在、选中被自动改到别处时也不变。
 const intraYearAnchorId = ref(initialState.observedId ?? null);
+const observationCleared = ref(initialState.observationCleared === true);
 let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
 // 左栏机构时间线上点中的记载：{ entityId, year, ids }；详情框据此列出该年记载。
@@ -895,7 +896,7 @@ function currentIntraYearStages() {
 }
 
 function intraYearStagesFor(year) {
-  const anchor = entityMap.get(intraYearAnchorId.value ?? selectedId.value);
+  const anchor = entityMap.get(observedEntityId());
   if (!anchor || anchor.type !== "机构") return [];
   const key = `${year}:${anchor.id}`;
   if (!intraYearStagesCache.has(key)) {
@@ -936,6 +937,7 @@ const persistedCanvasState = computed(() => ({
   timelineSelectionActive: timelineSelectionActive.value,
   selectedId: selectedId.value,
   observedId: intraYearAnchorId.value,
+  observationCleared: observationCleared.value,
   compositeExpandedEntityIds: [...compositeExpandedEntityIds.value],
   compositeExpandedBands: [...compositeExpandedBands.value],
   compositionFocusId: compositionFocusId.value,
@@ -978,6 +980,7 @@ function restoreCanvasState(state) {
   timelineSelectionActive.value = state.timelineSelectionActive !== false;
   selectedId.value = state.selectedId ?? null;
   intraYearAnchorId.value = state.observedId ?? null;
+  observationCleared.value = state.observationCleared === true;
   if (Array.isArray(state.compositeExpandedEntityIds)) {
     compositeExpandedEntityIds.value = new Set(state.compositeExpandedEntityIds);
   }
@@ -8445,6 +8448,7 @@ function startNodeChangeWorker(data) {
 // 点节点圆圈：把该节点设为观察对象，跳到它变化的那一年并按步进方式揭示变化。
 // 该年有年内分段时，停在第一个有变化的分段上（其后可用 ＋ 继续看）。
 function jumpToNodeChange(nodeData, target) {
+  observationCleared.value = false;
   const year = typeof target === "number" ? target : target.year;
   if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
   settleStepReveal();
@@ -8782,7 +8786,20 @@ function queueGhostNodeClick(nodeData, inspect) {
 }
 
 function setObservedNode(nodeData) {
+  const entityId = nodeData.isGhost ? nodeData.ghostOf : nodeData.id;
+  const cancelObservation = nodeData.isVirtual
+    ? observedNodeId() === nodeData.id
+    : observedEntityId() === entityId || (!nodeData.isGhost && isRenamedObserved(entityId));
   settleStepReveal();
+  if (cancelObservation) {
+    observationCleared.value = true;
+    intraYearAnchorId.value = null;
+    nodeChangeGroupFocus.value = null;
+    pinnedNodeChange.value = null;
+    refreshTemplate();
+    return;
+  }
+  observationCleared.value = false;
   if (nodeData.isVirtual) {
     focusNodeChangeGroup(nodeData);
   } else {
@@ -8805,7 +8822,7 @@ function setObservedNode(nodeData) {
 // 观察对象：时间轴变化点、年内分段与编制高亮共同围绕的对象。点过的虚拟分组优先；
 // 否则为用户主动选中的机构——该机构某时不存在、选中被自动改到别处时仍保持不变。
 function observedEntityId() {
-  return nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? selectedId.value);
+  return observationCleared.value || nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? selectedId.value);
 }
 
 function observedNodeId() {
