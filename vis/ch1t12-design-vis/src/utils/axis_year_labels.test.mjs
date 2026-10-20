@@ -47,3 +47,22 @@ test('hierarchy width retains ten-year labels and five-year ticks',()=>{
  assert.deepEqual(plan.labels.slice(0,5),[960,970,980,990,1000]);
  assert.deepEqual(plan.ticks.slice(0,5),[960,965,970,975,980]);
 });
+
+for (const width of [20, 40, 80, 300, 450, 900, 1320]) {
+ test(`adaptive ticks keep year text separated at ${width} units`, () => {
+  const {labels, ticks} = adaptiveHistoryTicks([960, 1279], width);
+  let previousRight = -Infinity;
+  for (const year of labels) {
+   const center = (year - 960) * width / 319;
+   const half = (String(year).length * .65 + 1) * 10.03 / 2;
+   assert.ok(center - half >= previousRight + 4);
+   previousRight = center + half;
+   assert.ok(ticks.includes(year));
+  }
+ });
+}
+test('invalid axis sizes produce no ticks', () => {
+ for (const width of [0, -1, NaN, Infinity]) {
+  assert.deepEqual(adaptiveHistoryTicks([960, 1279], width).labels, []);
+ }
+});

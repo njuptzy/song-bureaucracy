@@ -7,6 +7,7 @@
       :initial-state="canvasState"
       :edit-mode="editMode"
       :source-panel-open="!sourceSidebarCollapsed"
+      :source-panel-width="sourceSidebarWidth"
       :drawer="revisionDrawer"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
@@ -18,7 +19,7 @@
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </CoarseTimelineCanvas>
     <DesignTemplateCanvas
       v-else-if="data"
@@ -28,6 +29,7 @@
       :revision-panel-active="revisionPanelVisible || editMode"
       :edit-mode="editMode"
       :source-panel-open="!sourceSidebarCollapsed"
+      :source-panel-width="sourceSidebarWidth"
       :hierarchy-reparent-enabled="hierarchyReparentEnabled && !revisionBusy"
       :hierarchy-reparent-proposal="hierarchyProposal"
       @hierarchy-reparent="handleHierarchyReparent"
@@ -41,7 +43,7 @@
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </DesignTemplateCanvas>
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
     <HierarchyRelationEditor v-if="data && canvasReady && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
@@ -94,6 +96,12 @@ import { COMPACT_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import SourceEvidenceSidebar from './components/SourceEvidenceSidebar.vue';
+import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH } from './utils/source_sidebar_layout.js';
+const sourceSidebarWidth = ref((() => {
+  try { const saved = localStorage.getItem('song-source-sidebar-width-v1'); return saved === null ? SOURCE_SIDEBAR_DEFAULT_WIDTH : clampSourceSidebarWidth(Number(saved)); }
+  catch { return SOURCE_SIDEBAR_DEFAULT_WIDTH; }
+})());
+watch(sourceSidebarWidth, width => { try { localStorage.setItem('song-source-sidebar-width-v1', String(width)); } catch {} });
 const sourceRequest = shallowRef(null);
 const sourceSidebarCollapsed = ref(true);
 const canvasReady = ref(false);

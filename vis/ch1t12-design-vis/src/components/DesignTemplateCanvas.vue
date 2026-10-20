@@ -43,7 +43,7 @@ import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { shallowRef, computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import * as d3 from "d3";
-import { sourceMainRight, sourceSidebarBounds } from '../utils/source_sidebar_layout.js';
+import { sourceMainRight, sourceSidebarBounds, SOURCE_SIDEBAR_DEFAULT_WIDTH } from '../utils/source_sidebar_layout.js';
 import { decorateSourceReferences } from '../utils/source_links';
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
@@ -226,6 +226,7 @@ import { buildCompositeEvolutionModel } from "../utils/composite_evolution_model
 const props = defineProps({
   data: { type: Object, required: true },
   initialState: { type: Object, default: null },
+  sourcePanelWidth: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH },
   sourcePanelOpen: { type: Boolean, default: false },
   revisionPanelActive: { type: Boolean, default: false },
   editMode: { type: Boolean, default: false },
@@ -636,7 +637,7 @@ const yearScale = d3.scaleLinear()
   .clamp(true);
 let TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 function applyTimelineFrame() {
-  TIMELINE_FRAME_RIGHT = sourceMainRight(props.sourcePanelOpen);
+  TIMELINE_FRAME_RIGHT = sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth);
   TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
   TIMELINE_FRAME_LEFT = mainAreaLeft() + 3.48;
   TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
@@ -712,7 +713,7 @@ const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
 const compositionContentBounds = () => {
   const x = mainAreaLeft() + 3.48;
   // 下界随时间轴控件下移而下延到 TREE_AREA_BOTTOM_COMPACT
-  return { x, y: 147.58 - 59, width: sourceMainRight(props.sourcePanelOpen) - x, height: TREE_AREA_BOTTOM_COMPACT - (147.58 - 59) };
+  return { x, y: 147.58 - 59, width: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth) - x, height: TREE_AREA_BOTTOM_COMPACT - (147.58 - 59) };
 };
 
 let entityMap = new Map();
@@ -3807,7 +3808,7 @@ function renderDynamicHierarchy(svg) {
     }
   }
   const root = d3.hierarchy(data);
-  const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
+  const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
   const depthGap = 150;
@@ -9825,7 +9826,7 @@ const TREE_AREA_BOTTOM_COMPACT = 895;
 // 原稿里 ◀ ▶ ＋ − 四个图标（x>1730，y 885–908）随之下移
 function dropTimelineControlIcons(svg) {
   const dy = timelineControlDrop();
-  if (!dy) return;
+  const dx = TIMELINE_FRAME_RIGHT - 1813.32;
   const inverse = svg.getCTM()?.inverse();
   if (!inverse) return;
   for (const element of svg.querySelectorAll("path, rect, line, polygon, polyline")) {
@@ -9841,7 +9842,7 @@ function dropTimelineControlIcons(svg) {
       continue;
     }
     if (box.left > 1730 && box.top > 885 && box.bottom < 908) {
-      element.setAttribute("transform", `translate(0 ${dy}) ${element.getAttribute("transform") || ""}`.trim());
+      element.setAttribute("transform", `translate(${dx} ${dy}) ${element.getAttribute("transform") || ""}`.trim());
     }
   }
 }
@@ -9892,6 +9893,7 @@ function ensureHierarchyStepControls(svg) {
       layer.appendChild(hit);
     }
   }
+  layer.setAttribute("transform", `translate(${TIMELINE_FRAME_RIGHT - 1813.32} 0)`);
   layer.style.display = viewMode.value === "hierarchy" ? "" : "none";
   // 放到最上层，避免被时间线刷选层或动态图层遮住。
   svg.appendChild(layer);
@@ -10758,7 +10760,7 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
 // 原稿时间轴的静态部分：去掉左侧“重大事件 / 朝代 / 年份”行名与右侧编码信息框，
 // 框线改为与层级区域同宽，仍可见的原稿刻度线换算到新坐标。运行数据层不在此处理。
 function arrangeTimelineFrame(svg) {
-  const runtimeLayers = ".timeline-major-events, .timeline-data-labels, .timeline-range-control, .detail-panel-group, .left-panel-summary, defs";
+  const runtimeLayers = ".hierarchy-step-controls, .timeline-year-ticks, [data-year-tick], .timeline-major-events, .timeline-data-labels, .timeline-range-control, .detail-panel-group, .left-panel-summary, defs";
   // 原稿文字的位置写在自身 transform 上，getBBox 不含它；统一按屏幕框换回画板坐标。
   const toDesign = svg.getScreenCTM()?.inverse();
   if (!toDesign) return;
@@ -11085,7 +11087,7 @@ async function renderTemplate() {
       mount.style.cssText = "width:100%;height:100%;";
       sourceSidebarViewport.appendChild(mount);
     }
-    const bounds = sourceSidebarBounds(!props.sourcePanelOpen);
+    const bounds = sourceSidebarBounds(!props.sourcePanelOpen, false, props.sourcePanelWidth);
     for (const [key, value] of Object.entries(bounds)) sourceSidebarViewport.setAttribute(key, String(value));
     svg.appendChild(sourceSidebarViewport);
     sourceSidebarTarget.value = sourceSidebarViewport.firstChild;
@@ -11161,7 +11163,7 @@ function flushTimelineRefresh(rebindStatic = false) {
   refreshTemplate({ rebindStatic });
 }
 
-watch(() => props.sourcePanelOpen, () => renderTemplate());
+watch(() => [props.sourcePanelOpen, props.sourcePanelWidth], () => renderTemplate());
 watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
 watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
 watch(() => props.hierarchyReparentProposal, (proposal) => {

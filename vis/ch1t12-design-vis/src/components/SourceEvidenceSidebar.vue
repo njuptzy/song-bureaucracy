@@ -1,5 +1,6 @@
 <template>
-  <aside class="source-sidebar" :class="{ folded: collapsed }" aria-label="古籍原文侧栏" @keydown.esc.stop="collapse">
+  <aside ref="sidebar" class="source-sidebar" :class="{ folded: collapsed }" aria-label="古籍原文侧栏" @keydown.esc.stop="collapse">
+    <div v-show="!collapsed" class="sidebar-resizer" role="separator" tabindex="0" aria-label="调整古籍原文侧栏宽度" aria-orientation="vertical" :aria-valuemin="SOURCE_SIDEBAR_MIN_WIDTH" :aria-valuemax="SOURCE_SIDEBAR_MAX_WIDTH" :aria-valuenow="Math.round(width)" title="左右拖动调整宽度，双击恢复默认" @pointerdown="startResize" @dblclick="resetWidth" @keydown="resizeKey" />
     <button v-show="collapsed" ref="tab" class="sidebar-tab" type="button" aria-label="展开古籍原文侧栏" :aria-expanded="!collapsed" aria-controls="source-sidebar-content" @click="expand">
       <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m10 3-5 5 5 5" /></svg>
     </button>
@@ -14,10 +15,41 @@
   </aside>
 </template>
 <script setup>
-import { nextTick, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import SourceEvidencePanel from './SourceEvidencePanel.vue';
-const props = defineProps({ request: { type: Object, default: null } });
-const emit = defineEmits(['collapse-change']);
+import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from '../utils/source_sidebar_layout.js';
+const props = defineProps({ width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null } });
+const emit = defineEmits(['collapse-change', 'width-change']);
+const sidebar = ref(null);
+let stopResize = () => {};
+function resetWidth() { emit('width-change', SOURCE_SIDEBAR_DEFAULT_WIDTH); }
+function resizeKey(event) {
+  if (event.key === 'Home') { event.preventDefault(); resetWidth(); }
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault(); emit('width-change', clampSourceSidebarWidth(props.width + (event.key === 'ArrowLeft' ? 16 : -16)));
+}
+function startResize(event) {
+  if (event.button !== 0) return;
+  event.preventDefault(); stopResize();
+  const startX = event.clientX, startWidth = props.width;
+  const scale = sidebar.value.getBoundingClientRect().width / startWidth;
+  if (!(scale > 0)) return;
+  let frame = 0, nextWidth = startWidth;
+  const move = e => {
+    nextWidth = clampSourceSidebarWidth(startWidth + (startX - e.clientX) / scale);
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; emit('width-change', nextWidth); });
+  };
+  const end = () => { if (frame) cancelAnimationFrame(frame); emit('width-change', nextWidth); stopResize(); };
+  const cursor = document.body.style.cursor, selection = document.body.style.userSelect;
+  document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none';
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end); window.addEventListener('blur', end);
+  stopResize = () => {
+    if (frame) cancelAnimationFrame(frame);
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); window.removeEventListener('blur', end);
+    document.body.style.cursor = cursor; document.body.style.userSelect = selection; stopResize = () => {};
+  };
+}
+onBeforeUnmount(() => stopResize());
 const STORAGE_KEY = 'song-source-sidebar-collapsed-v1';
 function initialCollapsed() { try { return localStorage.getItem(STORAGE_KEY) !== 'false'; } catch { return true; } }
 const collapsed = ref(initialCollapsed());
@@ -32,6 +64,8 @@ watch(() => props.request, request => { if (request) expand(); });
 </script>
 <style scoped>
 .source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+.sidebar-resizer { position: absolute; z-index: 2; left: 0; top: 0; width: 7px; height: 100%; cursor: col-resize; touch-action: none; }
+.sidebar-resizer:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
 .source-sidebar.folded { border: 0; background: transparent; }
 .sidebar-content { padding-right: 20px; height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .sidebar-content > :deep(.source-reader) { flex: 1; height: auto; }

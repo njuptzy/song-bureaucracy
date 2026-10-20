@@ -105,7 +105,7 @@
 <script setup>
 import {normalizeTimelineEvent} from '../utils/revision_patch.js';
 import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
-import { sourceSidebarBounds } from '../utils/source_sidebar_layout.js';
+import { sourceSidebarBounds, SOURCE_SIDEBAR_DEFAULT_WIDTH } from '../utils/source_sidebar_layout.js';
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
 import { layoutTimelineAnnotations, annotationLeaderPaths, layoutLifecycleEndLabels } from '../utils/timeline_annotations.js';
 import HighlightedText from './HighlightedText.vue';
@@ -132,9 +132,9 @@ import MergedEvidenceMatrix from './MergedEvidenceMatrix.vue';
 import { reviewFieldNames } from '../utils/evidence_merge.js';
 import { backingTimepointId } from '../utils/event_timeline.js';
 import { uniqueEvidenceCitations, requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
-const props=defineProps({sourcePanelOpen:{type:Boolean,default:false},data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
+const props=defineProps({sourcePanelWidth:{type:Number,default:SOURCE_SIDEBAR_DEFAULT_WIDTH},sourcePanelOpen:{type:Boolean,default:false},data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
 const nativeSourceSidebarStyle = computed(() => {
- const b=sourceSidebarBounds(!props.sourcePanelOpen,true);
+ const b=sourceSidebarBounds(!props.sourcePanelOpen,true,props.sourcePanelWidth);
  return {position:'absolute',left:`${b.x}px`,top:`${b.y}px`,width:`${b.width}px`,height:`${b.height}px`};
 });
 const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
