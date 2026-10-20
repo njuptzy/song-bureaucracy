@@ -690,6 +690,7 @@ const LEFT_COLUMN_NARROW = 24;
 const DETAIL_PANEL_RIGHT = 475.49 - LEFT_COLUMN_NARROW;
 const detailPanelRight = () => DETAIL_PANEL_RIGHT + leftExtra();
 // 每行字数随左栏加宽增加（正文字距约 13.4）；每次重建画板前由 applyLeftColumnWidth 更新
+const DETAIL_CONTENT_LEFT_SHIFT = 12;
 const DETAIL_CHARS_BASE = 25;
 let DETAIL_CHARS_PER_LINE = DETAIL_CHARS_BASE;
 function applyLeftColumnWidth() {
@@ -1518,6 +1519,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     const institution = entityType === "机构";
     const icon = svgElement("g", {
       class: "detail-entity-type-icon",
+      transform: `translate(${-DETAIL_CONTENT_LEFT_SHIFT} 0)`,
       role: "img", "aria-label": entityType,
     });
     icon.appendChild(svgElement("rect", {
@@ -1533,7 +1535,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     icon.appendChild(letter);
     slots.title.parentNode.insertBefore(icon, slots.title);
   }
-  slots.title.setAttribute("transform", `translate(${hasTypeIcon ? 131.85 : 99.85} 505.87)`);
+  slots.title.setAttribute("transform", `translate(${(hasTypeIcon ? 131.85 : 99.85) - DETAIL_CONTENT_LEFT_SHIFT} 505.87)`);
   slots.year.setAttribute("transform", "translate(189.74 502.91)");
   const layout = detailHeaderLayout({
     titleWidth: slots.title.getComputedTextLength(),
@@ -6235,6 +6237,7 @@ function setupDetailPanel(svg) {
   if (labelTemplate && contentTemplate) {
     const sectionLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
     sectionLayer.classList.add("detail-panel-sections");
+    sectionLayer.setAttribute("transform", `translate(${-DETAIL_CONTENT_LEFT_SHIFT} 0)`);
     for (const key of DETAIL_PANEL_SECTION_KEYS) {
       const label = labelTemplate.cloneNode(false);
       label.dataset.detailSectionLabel = key;
