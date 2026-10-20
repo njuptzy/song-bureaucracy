@@ -3953,9 +3953,42 @@ function renderDynamicHierarchy(svg) {
   dragSurface.style.cursor = "grab";
   viewport.appendChild(dragSurface);
 
+  // Keep the fade in viewport coordinates while the tree pans beneath it.
+  // Alpha masking reveals the existing paper texture on both sidebar edges.
+  const fadeWidth = Math.min(24, (area.right - area.left) / 4);
+  const gradient = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+  gradient.id = "dynamic-tree-edge-gradient";
+  gradient.setAttribute("data-tree-fade-def", "");
+  gradient.setAttribute("gradientUnits", "userSpaceOnUse");
+  gradient.setAttribute("x1", String(area.left));
+  gradient.setAttribute("x2", String(area.right));
+  const edgeRatio = fadeWidth / (area.right - area.left);
+  for (const [offset, opacity] of [[0, 0], [edgeRatio, 1], [1 - edgeRatio, 1], [1, 0]]) {
+    const stop = document.createElementNS("http://www.w3.org/2000/svg", "stop");
+    stop.setAttribute("offset", String(offset));
+    stop.setAttribute("stop-color", "white");
+    stop.setAttribute("stop-opacity", String(opacity));
+    gradient.appendChild(stop);
+  }
+  const edgeMask = document.createElementNS("http://www.w3.org/2000/svg", "mask");
+  edgeMask.id = "dynamic-tree-edge-mask";
+  edgeMask.setAttribute("data-tree-fade-def", "");
+  edgeMask.setAttribute("maskUnits", "userSpaceOnUse");
+  edgeMask.setAttribute("maskContentUnits", "userSpaceOnUse");
+  edgeMask.style.maskType = "alpha";
+  const fadeRect = clipRect.cloneNode();
+  for (const attribute of ["x", "y", "width", "height"]) {
+    edgeMask.setAttribute(attribute, clipRect.getAttribute(attribute));
+  }
+  fadeRect.setAttribute("fill", "url(#dynamic-tree-edge-gradient)");
+  edgeMask.appendChild(fadeRect);
+  defs?.append(gradient, edgeMask);
+  const fadedContent = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  fadedContent.setAttribute("mask", "url(#dynamic-tree-edge-mask)");
+  viewport.appendChild(fadedContent);
   const layer = document.createElementNS("http://www.w3.org/2000/svg", "g");
   layer.classList.add("dynamic-tree-layer");
-  viewport.appendChild(layer);
+  fadedContent.appendChild(layer);
 
   const nodeVerticalOffsets = (node) => {
     if (node.data.isVirtual) {
@@ -11113,7 +11146,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
     cancelHierarchyTransition(svg);
     svg.querySelector(".dynamic-tree-viewport")?.remove();
     svg.querySelectorAll(
-      "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-']"
+      "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-'], [data-tree-fade-def]"
     ).forEach((clipPath) => clipPath.remove());
   }
   if (viewMode.value === "evolution") {
