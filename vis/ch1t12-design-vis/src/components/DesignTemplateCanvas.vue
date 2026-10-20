@@ -10176,7 +10176,7 @@ function makeEvolutionControlInteractive(control, active) {
     });
 }
 
-// 细长标题栏：品牌标题（徽标、“中国古代职官体系 - 宋朝”）整体缩小并移到栏内，栏底线移到 ruleY。
+// 细长标题栏：移除徽标，文字标题与左栏边线对齐，栏底线移到 ruleY。
 function compactHeaderChrome(svg) {
   const layout = headerLayout();
   if (!layout.compact || svg.dataset.compactHeader) return;
@@ -10193,7 +10193,7 @@ function compactHeaderChrome(svg) {
   const toDesign = svg.getScreenCTM()?.inverse();
   if (!toDesign) return;
   // 0.72：标题字约 31px，仍是全页最大的文字，高约 39px 落在栏内。
-  const brandTransform = `translate(80 ${layout.centerY}) scale(0.72) translate(-78 -78)`;
+  const brandTransform = `translate(${LEFT_FRAME_LEFT} ${layout.centerY}) scale(0.72) translate(${- (titlePoint?.x ?? 184.7)} -78)`;
   const updates = [];
   for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle, image")) {
     if (element.closest("defs")) continue;
@@ -10211,6 +10211,11 @@ function compactHeaderChrome(svg) {
     const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
     const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
     if (a.x < 70 || b.x > 700 || a.y < 40 || b.y > 112) continue;
+    // 原稿徽标由标题左侧四条 path 组成；不改动原始设计素材。
+    if (element.tagName.toLowerCase() === "path" && b.x < (titlePoint?.x ?? 184.7)) {
+      updates.push(() => element.remove());
+      continue;
+    }
     const transform = `${brandTransform} ${element.getAttribute("transform") || ""}`.trim();
     updates.push(() => element.setAttribute("transform", transform));
   }
