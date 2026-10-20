@@ -188,11 +188,11 @@ a:hover { color: #4e2d10; }
 .is-docked .source-reader-body { padding: 0 12px; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
 .is-docked .reader-footer { padding: 10px 12px; }
 .is-docked .source-original { font-family: inherit; font-size: 17px; line-height: 1.8; }
-.is-docked .evidence-entry { padding: 18px 0; }
+.is-docked .evidence-entry { padding: 8px 0 12px; }
 .is-docked h3 { font-family: inherit; font-size: 18px; font-weight: 400; }
 .is-docked .dictionary-excerpt { margin: 16px 0; padding: 12px; }
 .is-docked blockquote { font-family: inherit; }
-.docked-location { padding-top: 18px; margin: 0; }
+.docked-location { padding-top: 4px; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .candidate-chevron { transition: none; } }
 </style>
 
