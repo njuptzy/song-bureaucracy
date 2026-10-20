@@ -2081,19 +2081,29 @@ function appendEntitySearch(svg, layer, top) {
   };
   const box = html("div", `position:relative;width:100%;height:100%;font-family:${LEFT_PANEL_FONT};color:#563905;`);
   const input = html("input", "box-sizing:border-box;width:100%;height:"
-    + `${FILTER_SEARCH_HEIGHT}px;padding:2px 8px;border:.8px solid #563905;border-radius:0;background:transparent;`
+    + `${FILTER_SEARCH_HEIGHT}px;padding:2px 28px 2px 8px;border:.8px solid #563905;border-radius:0;background:transparent;`
     + `font:inherit;font-size:12px;color:#563905;outline:none;`);
   input.setAttribute("type", "search");
+  input.classList.add("entity-search-input");
   input.setAttribute("placeholder", "搜索机构或官职");
   input.setAttribute("aria-label", "搜索机构或官职");
   input.value = entitySearchQuery;
+  const clearButton = html("button");
+  clearButton.classList.add("entity-search-clear");
+  clearButton.setAttribute("type", "button");
+  clearButton.setAttribute("aria-label", "清除搜索");
+  clearButton.hidden = !input.value;
+  const clearIcon = svgElement("svg", { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": "true" });
+  clearIcon.appendChild(svgElement("path", { d: "M2 2L8 8M8 2L2 8", fill: "none", stroke: "currentColor", "stroke-width": 1 }));
+  clearButton.appendChild(clearIcon);
   // 结果列表独立置顶；移动包含输入框的 SVG 会令正在输入的控件失焦。
   const popup = svgElement("foreignObject", {
     class: "entity-search-results", x: left, y: top + FILTER_SEARCH_HEIGHT - 1,
     width, height: 0, visibility: "hidden",
   });
   const list = html("div", `width:100%;height:100%;overflow-y:auto;font-family:${LEFT_PANEL_FONT};color:#563905;`
-    + "box-sizing:border-box;border:.8px solid #563905;background:#f5f3ec;");
+    + "box-sizing:border-box;border:.8px solid #563905;");
+  list.classList.add("entity-search-list");
   list.setAttribute("role", "listbox");
   list.id = "entity-search-options";
   input.setAttribute("role", "combobox");
@@ -2101,6 +2111,7 @@ function appendEntitySearch(svg, layer, top) {
   input.setAttribute("aria-controls", list.id);
   input.setAttribute("aria-expanded", "false");
   box.appendChild(input);
+  box.appendChild(clearButton);
   viewport.appendChild(box);
   layer.appendChild(viewport);
   popup.appendChild(list);
@@ -2133,7 +2144,7 @@ function appendEntitySearch(svg, layer, top) {
   const paintActive = () => {
     for (const [index, row] of [...list.querySelectorAll('[role="option"]')].entries()) {
       const active = index === activeIndex;
-      row.style.background = active ? "#e6dcd4" : "";
+      row.style.background = active ? "#a5a68d4d" : "";
       row.setAttribute("aria-selected", String(active));
     }
     if (results[activeIndex]) input.setAttribute("aria-activedescendant", `entity-search-option-${activeIndex}`);
@@ -2143,7 +2154,7 @@ function appendEntitySearch(svg, layer, top) {
     list.replaceChildren();
     results.forEach((entity, index) => {
       const row = html("div", `display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:3px 8px;cursor:pointer;`
-        + `font-size:12px;line-height:${rowHeight - 6}px;${index === activeIndex ? "background:#e6dcd4;" : ""}`);
+        + `font-size:12px;line-height:${rowHeight - 6}px;`);
       row.setAttribute("role", "option");
       row.id = `entity-search-option-${index}`;
       row.appendChild(html("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", entity.title));
@@ -2169,12 +2180,19 @@ function appendEntitySearch(svg, layer, top) {
   };
   const update = () => {
     entitySearchQuery = input.value;
+    clearButton.hidden = !input.value;
     if (composing) return;
     results = searchEntities(input.value);
     activeIndex = results.length ? 0 : -1;
     paint();
   };
   input.addEventListener("input", update);
+  clearButton.addEventListener("mousedown", (event) => event.preventDefault());
+  clearButton.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+    update();
+  });
   input.addEventListener("focus", update);
   input.addEventListener("compositionstart", () => { composing = true; });
   input.addEventListener("compositionend", () => { composing = false; update(); });
@@ -11131,6 +11149,52 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.svg-mount :deep(.entity-search-list) {
+  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #918069 transparent;
+}
+
+.svg-mount :deep(.entity-search-input::-webkit-search-cancel-button),
+.svg-mount :deep(.entity-search-input::-webkit-search-decoration) {
+  -webkit-appearance: none;
+}
+
+.svg-mount :deep(.entity-search-input::placeholder) {
+  color: #756156;
+  opacity: 1;
+}
+
+.svg-mount :deep(.entity-search-clear) {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #563905;
+  cursor: pointer;
+}
+
+.svg-mount :deep(.entity-search-clear[hidden]) {
+  display: none;
+}
+
+.svg-mount :deep(.entity-search-clear:hover) {
+  background: #a5a68d33;
+}
+
+.svg-mount :deep(.entity-search-clear:focus-visible) {
+  outline: .8px solid #563905;
+  outline-offset: -2px;
+}
+
 .hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; max-width: 260px; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #9e8962; font: 13px/1.5 "Songti SC", SimSun, serif; }
 .svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 5px; filter: drop-shadow(0 2px 3px #56390533); }
 .svg-mount :deep(.hierarchy-drop-invalid) { outline: 1px dashed #9e8962; outline-offset: 5px; }
