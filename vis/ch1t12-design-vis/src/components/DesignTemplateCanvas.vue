@@ -701,10 +701,9 @@ const DETAIL_PANEL_BOUNDS = {
   width: 393.72 - LEFT_COLUMN_NARROW,
   height: 1024 - 497.57,
 };
-// 设计稿正文裁剪框从 y=524.81 开始；原首行基线 536.92 只留约 12px，
-// 大字号标签的字面上沿会被裁掉。统一增加 8px 顶部安全区，所有详情状态
-// 和滚动定位共用同一基线。
-const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
+// 正文向标题收紧 12px，同时保留首行字面上沿的裁剪安全区。
+const DETAIL_PANEL_CONTENT_TOP = 512.81;
+const DETAIL_PANEL_FIRST_LABEL_Y = 532.92;
 
 // 原画板4-02右侧完整制度构成区域。进入具体机构后，该机构按原稿“省级总框”
 // 语法使用整块空间，不再把中书/门下示例区当成独立静态内容保留。
@@ -1513,25 +1512,28 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const entityType = options.entity?.type;
   const hasTypeIcon = entityType === "机构" || entityType === "官职";
   if (hasTypeIcon) {
+    const titleBox = slots.title.getBBox();
+    const centerY = 505.87 + titleBox.y + titleBox.height / 2;
+    const titleColor = getComputedStyle(slots.title).fill || "#563905";
     const institution = entityType === "机构";
     const icon = svgElement("g", {
       class: "detail-entity-type-icon",
       role: "img", "aria-label": entityType,
     });
     icon.appendChild(svgElement("rect", {
-      x: 99.85, y: 478.87, width: 28, height: 28, rx: 3,
-      fill: institution ? "#8b3a2e" : "#3f5f7a",
+      x: 99.85, y: centerY - 12, width: 24, height: 24, rx: 3,
+      fill: titleColor,
     }));
     const letter = svgElement("text", {
-      x: 113.85, y: 492.87, "text-anchor": "middle",
+      x: 111.85, y: centerY, "text-anchor": "middle",
       "dominant-baseline": "central", fill: "#fff",
-      "font-size": 18, "font-family": LEFT_PANEL_FONT,
+      "font-size": 16, "font-family": LEFT_PANEL_FONT,
     });
     letter.textContent = institution ? "机" : "官";
     icon.appendChild(letter);
     slots.title.parentNode.insertBefore(icon, slots.title);
   }
-  slots.title.setAttribute("transform", `translate(${hasTypeIcon ? 135.85 : 99.85} 505.87)`);
+  slots.title.setAttribute("transform", `translate(${hasTypeIcon ? 131.85 : 99.85} 505.87)`);
   slots.year.setAttribute("transform", "translate(189.74 502.91)");
   const layout = detailHeaderLayout({
     titleWidth: slots.title.getComputedTextLength(),
@@ -6203,9 +6205,9 @@ function setupDetailPanel(svg) {
   clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
   const clipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   clipRect.setAttribute("x", "88");
-  clipRect.setAttribute("y", "524.81");
+  clipRect.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
   clipRect.setAttribute("width", String(371 - LEFT_COLUMN_NARROW + leftExtra()));
-  clipRect.setAttribute("height", String(352.41 + detailPanelExtension()));
+  clipRect.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
   clipPath.appendChild(clipRect);
   defs.appendChild(clipPath);
 
@@ -6258,11 +6260,12 @@ function setupDetailPanel(svg) {
     scrollTrack.removeAttribute("class");
     scrollTrack.classList.add("detail-panel-scroll-track");
     scrollTrack.setAttribute("x", String(headerLayout().compact ? leftFrameRight() - 10 : 465.25 - LEFT_COLUMN_NARROW));
+    scrollTrack.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
     scrollTrack.setAttribute("width", "1.5");
     scrollTrack.setAttribute("rx", "0.75");
     scrollTrack.setAttribute("fill", "#563905");
     scrollTrack.setAttribute("opacity", "0.2");
-    scrollTrack.setAttribute("height", String(352.41 + detailPanelExtension()));
+    scrollTrack.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
   }
   if (scrollThumb) {
     scrollThumb.removeAttribute("class");
@@ -6277,9 +6280,9 @@ function setupDetailPanel(svg) {
   const scrollHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   scrollHitArea.classList.add("detail-panel-scroll-hit-area");
   scrollHitArea.setAttribute("x", String(DETAIL_PANEL_BOUNDS.x));
-  scrollHitArea.setAttribute("y", "524.81");
+  scrollHitArea.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
   scrollHitArea.setAttribute("width", String(DETAIL_PANEL_BOUNDS.width + leftExtra()));
-  scrollHitArea.setAttribute("height", String(352.41 + detailPanelExtension()));
+  scrollHitArea.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
   scrollHitArea.setAttribute("fill", "transparent");
   scrollHitArea.setAttribute("pointer-events", "all");
   scrollHitArea.style.cursor = "default";
