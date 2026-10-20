@@ -3131,9 +3131,7 @@ function appendCompositionNodeButton(nodeGroup, {
   bookIcon.setAttribute("transform", "scale(0.62)");
   bookIcon.setAttribute("opacity", "0.9");
 
-  const title = document.createElementNS(SVG_NS, "title");
-  title.textContent = titleText;
-  button.append(hitArea, surface, bookIcon, title);
+  button.append(hitArea, surface, bookIcon);
   d3.select(button)
     .on("pointerdown.composition-action", (event) => event.stopPropagation())
     .on("click.composition-action", onActivate)
@@ -3799,9 +3797,6 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
     stroke: "#a23a26",
     "stroke-width": 2.2,
   });
-  const title = svgElement("title");
-  title.textContent = "观察对象：时间轴变化点与年内分段围绕此处（双击其他节点可更换）";
-  frame.appendChild(title);
   nodeGroup.appendChild(frame);
 }
 
@@ -4798,18 +4793,7 @@ function renderDynamicHierarchy(svg) {
       }
     }
 
-    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    const interactionHint = node.data.childCount
-      ? (isExpanded ? "；再次点击收起下级机构" : "；点击展开下级机构")
-      : "";
-    const detailHint = node.data.isVirtual
-      ? ""
-      : "；右上角开书按钮就地展开编制关系，顶部“编制视图”标签进入编制视图";
-    title.textContent = hiddenCount
-      ? `${node.data.title}；尚有 ${hiddenCount} 个下级机构未展开${interactionHint}${detailHint}`
-      : `${node.data.title}${interactionHint}${detailHint}`;
-    nodeGroup.appendChild(title);
-    if (!node.data.isVirtual) nodeGroup.setAttribute("aria-label", title.textContent);
+    nodeGroup.setAttribute("aria-label", node.data.title);
 
     nodeGroup.style.cursor = "pointer";
 
