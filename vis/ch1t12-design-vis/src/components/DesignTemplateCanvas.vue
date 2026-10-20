@@ -37,6 +37,8 @@
 </template>
 
 <script setup>
+import institutionIdentityIcon from '../assets/latest-timeline/institution.svg';
+import officialIdentityIcon from '../assets/latest-timeline/functional.svg';
 import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
@@ -1509,7 +1511,19 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   clearTextWidthConstraint(slots.year);
   if (!slots.title || !slots.year) return { ...slots, contentOffsetY: 0 };
 
-  slots.title.setAttribute("transform", "translate(99.85 505.87)");
+  svg.querySelector(".detail-entity-type-icon")?.remove();
+  const entityType = options.entity?.type;
+  const hasTypeIcon = entityType === "机构" || entityType === "官职";
+  if (hasTypeIcon) {
+    const icon = svgElement("image", {
+      class: "detail-entity-type-icon",
+      href: entityType === "机构" ? institutionIdentityIcon : officialIdentityIcon,
+      x: 99.85, y: 478.87, width: 28, height: 28,
+      role: "img", "aria-label": entityType,
+    });
+    slots.title.parentNode.insertBefore(icon, slots.title);
+  }
+  slots.title.setAttribute("transform", `translate(${hasTypeIcon ? 135.85 : 99.85} 505.87)`);
   slots.year.setAttribute("transform", "translate(189.74 502.91)");
   const layout = detailHeaderLayout({
     titleWidth: slots.title.getComputedTextLength(),
@@ -7337,7 +7351,7 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
   // 首屏不含辞典正文。“尚未加载”不能先被画成“原文未载”，再整块换成正文。
   const detailStatus = props.data.entityDetailStatus?.[entity.id];
   if (props.data.entityDetailStatus && detailStatus !== "loaded") {
-    const slots = layoutDetailHeader(svg, entity.title, selectedRangeLabel());
+    const slots = layoutDetailHeader(svg, entity.title, selectedRangeLabel(), { entity });
     svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
       .forEach((node) => { node.style.display = "none"; });
     svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
@@ -7364,7 +7378,7 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     if (extraContent) extraContent.style.display = "none";
   });
 
-  const detailSlots = layoutDetailHeader(svg, entity.title, selectedRangeLabel());
+  const detailSlots = layoutDetailHeader(svg, entity.title, selectedRangeLabel(), { entity });
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
   svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
   const scanEntry = entityDictionary(entity).entry;
