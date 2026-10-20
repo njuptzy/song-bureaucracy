@@ -1100,7 +1100,7 @@ function findTextAt(svg, x, y, tolerance = 1) {
 
 function setText(element, text) {
   if (!element) return;
-  element.replaceChildren(document.createTextNode(text || "暂无资料"));
+  element.replaceChildren(document.createTextNode(String(text ?? "")));
 }
 
 function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 7) {

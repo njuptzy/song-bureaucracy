@@ -33,3 +33,17 @@ test('快速从甲切到乙，甲的详情迟到不刷新乙的面板', () => {
   assert.equal(updates, 0);
   assert.equal(indexUpdates, 1, '迟到详情仍进入缓存供下次使用');
 });
+
+
+test('清空详情加载文字时保持空白，不自动替换为暂无资料', () => {
+  let displayed;
+  const element = { replaceChildren: (value) => { displayed = value; } };
+  const context = vm.createContext({ document: { createTextNode: (value) => value } });
+  vm.runInContext(source.match(/function setText\(element, text\) \{[^]*?\n\}/)[0], context);
+  for (const value of ["", null, undefined]) {
+    context.setText(element, value);
+    assert.equal(displayed, "");
+  }
+  context.setText(element, "职掌原文");
+  assert.equal(displayed, "职掌原文");
+});
