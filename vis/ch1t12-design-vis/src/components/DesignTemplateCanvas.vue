@@ -2671,6 +2671,11 @@ function graphFocusEntity() {
   }
   const selected = selectedEntity();
   if (selected?.type === "机构") return selected;
+  // 点击编制官职只切换详情，主图仍保留点击所在的机构上下文。
+  if (selected && selected.id === inlineDetailOfficialId.value) {
+    const expandedInstitution = entityMap.get(expandedDetailId.value);
+    if (expandedInstitution?.type === "机构") return expandedInstitution;
+  }
   const affiliation = staffEdgesForView().find((edge) => edge.official === selected?.id);
   return affiliation
     ? entityMap.get(affiliation.org)
@@ -3558,11 +3563,28 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
         + (edge.deferredSuffix === "始见" ? "" : "若原文员额为概述性记载，锚定时间可能偏晚，待核。");
       group.appendChild(hintTitle);
     }
+    group.classList.toggle("inline-official-selected", isSelected);
+    group.setAttribute("aria-pressed", String(isSelected));
+    group.setAttribute("role", "button");
+    if (isSelected) {
+      for (const bar of group.querySelectorAll("rect.cls-15")) {
+        bar.style.fill = "#d9c5a2";
+        bar.style.fillOpacity = "1";
+        bar.style.stroke = "#795325";
+        bar.style.strokeWidth = "2";
+        bar.style.opacity = "1";
+      }
+      label.style.fill = "#563905";
+      label.style.fontWeight = "700";
+      label.style.opacity = "1";
+    }
     d3.select(group).on("click.inline-official", (event) => {
       event.preventDefault();
       event.stopPropagation();
       expandedDetailId.value = entity.id;
       inlineDetailOfficialId.value = isSelected ? null : edge.official;
+      selectedId.value = isSelected ? entity.id : edge.official;
+      detailPanelScrollOffset = 0;
       inlineDetailField.value = "duty";
       refreshTemplate();
     });
@@ -3610,10 +3632,8 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
       `translate(${812.52 + INLINE_COMPOSITION.pageWidth - 12} ${INLINE_COMPOSITION.barY + 10})`
     );
     description.style.fontSize = "9px";
-    wrapVerticalText(description, values[inlineDetailField.value], 11, 12, 10.2);
-    const descriptionTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    descriptionTitle.textContent = `${selectedOfficial.title}：${values[inlineDetailField.value]}`;
-    pageTemplate.appendChild(descriptionTitle);
+    pageTemplate.dataset.inlineOfficialPage = String(selectedOfficial.id);
+    updateInlineOfficialPage(pageTemplate);
     compositionContent.appendChild(pageTemplate);
   }
 
@@ -7300,7 +7320,25 @@ function updateGroupChangeDetails(svg, group) {
   svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
 }
 
+// 详情异步补全时只更新图内展开页文字，保留主图布局和编制滚动位置。
+function updateInlineOfficialPage(page) {
+  const official = entityMap.get(Number(page.dataset.inlineOfficialPage));
+  const description = page.querySelector("text.cls-66");
+  if (!official || !description) return;
+  const loaded = !props.data.entityDetailStatus || props.data.entityDetailStatus[official.id] === "loaded";
+  const text = loaded ? inlineDetailValues(official)[inlineDetailField.value] : "";
+  if (text) wrapVerticalText(description, text, 11, 12, 10.2);
+  else description.replaceChildren();
+  let title = page.querySelector(":scope > title");
+  if (!title) {
+    title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    page.appendChild(title);
+  }
+  title.textContent = text ? `${official.title}：${text}` : official.title;
+}
+
 function updateDetails(svg, { refreshTimeline = true } = {}) {
+  svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
   if (refreshTimeline) renderEntityTimelineStrip(svg);
   if (isEvolutionCanvasMode()) {
     updateEvolutionDetails(svg);

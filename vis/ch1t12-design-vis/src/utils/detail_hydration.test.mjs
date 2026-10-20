@@ -47,3 +47,21 @@ test('清空详情加载文字时保持空白，不自动替换为暂无资料',
   context.setText(element, "职掌原文");
   assert.equal(displayed, "职掌原文");
 });
+
+
+test('选中展开编制内的官职时保留所在机构，兼容多机构任职和待生效编制', () => {
+  const org = { id: 1, type: '机构' };
+  const otherOrg = { id: 2, type: '机构' };
+  const official = { id: 3, type: '官职' };
+  let edges = [{ official: 3, org: 2 }, { official: 3, org: 1 }];
+  const context = vm.createContext({
+    viewMode: { value: 'hierarchy' }, compositionFocusId: { value: null },
+    inlineDetailOfficialId: { value: 3 }, expandedDetailId: { value: 1 },
+    entityMap: new Map([[1, org], [2, otherOrg], [3, official]]),
+    selectedEntity: () => official, staffEdgesForView: () => edges,
+  });
+  vm.runInContext(source.match(/function graphFocusEntity\(\) \{[^]*?\n\}/)[0], context);
+  assert.equal(context.graphFocusEntity(), org);
+  edges = [];
+  assert.equal(context.graphFocusEntity(), org);
+});
