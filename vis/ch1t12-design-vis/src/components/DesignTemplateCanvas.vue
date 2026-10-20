@@ -4354,6 +4354,12 @@ function renderDynamicHierarchy(svg) {
       hierarchyPanY = Math.max(minPanY, Math.min(maxPanY, nextPanY));
     }
     layer.setAttribute("transform", `translate(${hierarchyPanX} ${hierarchyPanY})`);
+    // Fade only once actual content crosses this side of the clipping boundary.
+    // Ramp with overflow so a fully visible node never fades just for being near it.
+    const leftOverflow = Math.max(0, area.left - (contentLeft + hierarchyPanX));
+    const rightOverflow = Math.max(0, contentRight + hierarchyPanX - area.right);
+    gradient.firstElementChild.setAttribute("stop-opacity", String(1 - Math.min(1, leftOverflow / fadeWidth)));
+    gradient.lastElementChild.setAttribute("stop-opacity", String(1 - Math.min(1, rightOverflow / fadeWidth)));
     updatePanControls();
   };
   // 供键盘左右键平移使用；每次重绘都会以最新的边界重新挂载。
