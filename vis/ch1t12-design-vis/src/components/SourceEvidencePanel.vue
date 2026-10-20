@@ -209,10 +209,11 @@ a:hover { color: #4e2d10; }
 .is-docked blockquote,
 .is-docked .source-original,
 .is-docked .related-excerpts p {
-  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, "Songti SC", serif;
-  font-size: 12px;
+  /* 清刻本悦宋简体字库缺少常用繁体字，整段使用完整繁体宋体以避免逐字回退混排。 */
+  font-family: "Songti TC", "Adobe Song Std", "Noto Serif CJK TC", "Source Han Serif TC", serif;
+  font-size: 17px;
   font-weight: 400;
-  line-height: 1.5;
+  line-height: 1.9;
 }
 .relevance-filter { margin: 8px 0 12px; color: var(--reader-muted); font-size: 12px; }
 .relevance-filter-label { display: flex; align-items: center; gap: 8px; }
