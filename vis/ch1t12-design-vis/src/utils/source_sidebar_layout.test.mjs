@@ -6,7 +6,8 @@ test('native SVG viewport stays within artboard and reserves only its own width'
  assert.equal(open.y,64);assert.equal(open.height,960);
  assert.equal(open.x,1430);assert.equal(closed.x,1810);
  assert.equal(open.x+open.width,closed.x+closed.width);
- assert.equal(closed.width,20);assert.equal(closed.x-sourceMainRight(false),4);
+ assert.equal(closed.width,20);assert.equal(closed.height,64);
+ assert.equal(closed.y+closed.height/2,open.y+open.height/2);assert.equal(closed.x-sourceMainRight(false),4);
  assert.ok(sourceMainRight(true)<open.x);
 });
 test('evolution slot occupies its native evidence region',()=>{
