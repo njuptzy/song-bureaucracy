@@ -3862,8 +3862,12 @@ function appendSelectedNodeFrame(nodeGroup, bounds, label) {
 }
 
 // 双击观察对象保留独立的朱红外框，不与普通选中混用。
+const OBSERVED_FRAME_GAP = 5;
+const OBSERVED_FRAME_STROKE = 2.2;
+const NODE_VIEWPORT_OUTSET = OBSERVED_FRAME_GAP + OBSERVED_FRAME_STROKE / 2 + 3;
+
 function appendObservedNodeFrame(nodeGroup, bounds) {
-  const gap = 5;
+  const gap = OBSERVED_FRAME_GAP;
   const box = {
     x: bounds.x - gap,
     y: bounds.y - gap,
@@ -3883,7 +3887,7 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
     class: "observed-node-frame",
     fill: "none",
     stroke: "#a23a26",
-    "stroke-width": 2.2,
+    "stroke-width": OBSERVED_FRAME_STROKE,
   });
   nodeGroup.appendChild(frame);
 }
@@ -4380,8 +4384,8 @@ function renderDynamicHierarchy(svg) {
     }
   }
 
-  // 模板节点使用 2px 居中描边，滚动范围须包含外侧 1px，避免端点裁掉半边框。
-  const nodeStrokeOutset = 1;
+  // 视口边缘按观察红框的真实外沿计算，并留 3px 间隙，避免与裁剪边界重合。
+  const nodeStrokeOutset = NODE_VIEWPORT_OUTSET;
   const horizontalBounds = [...nodeLayout.values()].map((layout) => ({
     left: (layout.left ?? layout.x - (layout.width || 34) / 2) - nodeStrokeOutset,
     right: (layout.right ?? layout.x + (layout.width || 34) / 2) + nodeStrokeOutset,
@@ -4397,8 +4401,8 @@ function renderDynamicHierarchy(svg) {
   if (leftColumnFolded() && contentWidth <= viewportWidth) {
     minPan = maxPan = (area.left + area.right) / 2 - (contentLeft + contentRight) / 2;
   }
-  const contentTop = d3.min([...nodeLayout.values()], (layout) => layout.top) ?? area.top;
-  const contentBottom = d3.max([...nodeLayout.values()], (layout) => layout.bottom) ?? area.bottom;
+  const contentTop = (d3.min([...nodeLayout.values()], (layout) => layout.top) ?? area.top) - NODE_VIEWPORT_OUTSET;
+  const contentBottom = (d3.max([...nodeLayout.values()], (layout) => layout.bottom) ?? area.bottom) + NODE_VIEWPORT_OUTSET;
   const contentHeight = contentBottom - contentTop;
   const viewportHeight = area.bottom - area.top;
   const { minPan: minPanY, maxPan: maxPanY } = hierarchyPanBounds(
