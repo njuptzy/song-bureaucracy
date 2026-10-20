@@ -1962,7 +1962,7 @@ function renderLeftColumnFold(svg) {
     appendLeftColumnResizer(svg);
   }
   const centerY = (LEFT_FRAME_TOP + 1024) / 2;
-  const buttonX = leftColumnCollapsed ? LEFT_FRAME_LEFT : leftFrameRight() + 6;
+  const buttonX = leftColumnCollapsed ? LEFT_FRAME_LEFT : leftFrameRight() - 20;
   control.appendChild(svgElement("rect", {
     x: buttonX, y: centerY - 32, width: 20, height: 64, fill: "transparent",
   }));
