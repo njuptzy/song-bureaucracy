@@ -63,7 +63,7 @@ async function collapse() { collapsed.value = true; await nextTick(); tab.value?
 watch(() => props.request, request => { if (request) expand(); });
 </script>
 <style scoped>
-.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; border-left-color: rgb(86 57 5 / 30%); border-right-color: rgb(86 57 5 / 30%); box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
 .sidebar-resizer { position: absolute; z-index: 2; left: 0; top: 0; width: 7px; height: 100%; cursor: col-resize; touch-action: none; }
 .sidebar-resizer:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
 .source-sidebar.folded { border: 0; background: transparent; }
