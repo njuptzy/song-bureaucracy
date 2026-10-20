@@ -29,7 +29,7 @@
           </section>
           <div class="match-description">
             <span class="source-status" :class="{ 'match-exact': hasRelatedSource(item) }">{{ statusLabel(item) }}</span>
-            <span v-if="item.candidates?.some(candidate => highlightSpans(candidate).length)" class="highlight-key"><i aria-hidden="true"></i>相关文字</span>
+            <span v-if="item.candidates?.some(candidate => highlightSpans(candidate).length)" class="highlight-key"><i aria-hidden="true"></i>相关原句</span>
           </div>
           <p v-if="!item.candidates?.length" class="missing-source">{{ missingLabel(item.status) }}</p>
           <details v-for="(candidate, index) in item.candidates || []" :key="candidate.candidate_id" class="source-candidate" :open="index === 0">
@@ -39,8 +39,16 @@
               <span v-if="candidate.chapter_match === false" class="chapter-warning">卷次不符</span>
             </summary>
             <div class="candidate-content">
-              <p v-if="candidate.locator_browse" class="source-note">{{ candidate.topic_found ? '按所引卷次与词条名称找到相关段落。' : '展示所引卷正文，可在文中查阅相关内容。' }}</p>
-              <p class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
+              <p v-if="candidate.locator_browse && !relatedExcerpts(candidate).length" class="source-note">{{ candidate.topic_found ? '按所引卷次与词条名称找到相关段落。' : '展示所引卷正文，可在文中查阅相关内容。' }}</p>
+              <section v-if="relatedExcerpts(candidate).length" class="related-excerpts" aria-label="相关原句">
+                <h4>相关原句</h4>
+                <p v-for="(excerpt, n) in relatedExcerpts(candidate)" :key="n"><mark>{{ excerpt }}</mark></p>
+              </section>
+              <details v-if="relatedExcerpts(candidate).length" class="source-context">
+                <summary>查看上下文</summary>
+                <p class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
+              </details>
+              <p v-else class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
               <div class="source-provenance"><p>{{ candidate.edition || '版本未确认' }}<template v-if="candidate.source_revision"> · 修订号 {{ candidate.source_revision }}</template></p>
                 <a v-if="safeSourceUrl(candidate.source)" :href="safeSourceUrl(candidate.source)" target="_blank" rel="noopener noreferrer">来源网页<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12M9 13H3V7" /></svg></a>
               </div>
@@ -61,7 +69,9 @@ const data = ref(null), loading = ref(false), error = ref(''), closeButton = ref
 const readerBody = ref(null), resultRevision = ref(0);
 let controller;
 const labels = { corpus_missing: '所引卷次尚未收录', locator_only: '暂未找到相关段落', not_found_in_available_corpus: '已收录文本中暂未找到相关段落' };
-const highlightSpans = candidate => candidate.topic_spans?.length ? candidate.topic_spans : (candidate.alignment?.spans || []);
+const sentenceSpans = candidate => candidate.related_spans?.length ? candidate.related_spans : (candidate.alignment?.spans || []);
+const highlightSpans = candidate => sentenceSpans(candidate).length ? sentenceSpans(candidate) : (candidate.topic_spans || []);
+const relatedExcerpts = candidate => evidenceSegments(candidate.raw, sentenceSpans(candidate)).filter(segment => segment.highlighted).map(segment => segment.text);
 const hasRelatedSource = item => item.candidates?.some(candidate => candidate.topic_found || !candidate.locator_browse);
 const statusLabel = item => {
   if (item.candidates?.some(candidate => candidate.topic_found)) return '已找到词条相关原文';
@@ -149,6 +159,12 @@ details[open] .candidate-chevron { transform: rotate(90deg); }
 .candidate-rank { font-size: 12px; color: var(--reader-muted); flex: none; }
 .candidate-title { font-size: 15px; overflow-wrap: anywhere; }
 .chapter-warning { color: #943e2c; font-size: 12px; flex: none; }
+.related-excerpts { margin: 8px 0 14px; padding: 10px 12px; border-left: 2px solid #918069; background: rgb(217 215 169 / 16%); }
+.related-excerpts h4 { font: inherit; font-size: 12px; color: var(--reader-muted); margin-bottom: 8px; }
+.related-excerpts p { font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; font-size: 17px; line-height: 1.9; overflow-wrap: anywhere; }
+.related-excerpts p + p { margin-top: 10px; }
+.source-context > summary { font-size: 13px; color: var(--reader-muted); min-height: 32px; padding: 6px 0; list-style: disclosure-closed; display: list-item; margin-left: 14px; }
+.source-context[open] > summary { list-style: disclosure-open; }
 .source-original { white-space: pre-wrap; overflow-wrap: anywhere; font-family: "AdobeSongStd-Light", "Songti SC", "STSong", serif; font-size: 19px; line-height: 2.05; padding: 8px 0 24px; }
 mark { color: inherit; background: #efdcaa; padding: 2px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .source-provenance { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0 20px; font-size: 12px; color: var(--reader-muted); line-height: 1.7; }

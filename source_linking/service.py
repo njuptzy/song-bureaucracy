@@ -52,12 +52,12 @@ def lookup(path, text, book='', locator=''):
             result = conn.execute('SELECT payload FROM results WHERE run_id=? AND citation_id=?', (run[0],row['id'])).fetchone()
             payload = json.loads(result[0])
             if not payload.get('candidates') or row['status'] == 'locator_only':
-                payload['candidates'] = locator_passages(conn, citation, row['entry_title'])
+                payload['candidates'] = locator_passages(conn, citation, row['entry_title'], row['field_text'])
             items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'status':row['status']})
         return {'enabled':True,'items':items,'truncated':len(matches)>30,'run_id':run[0]}
 
 
-def locator_passages(conn, citation, title):
+def locator_passages(conn, citation, title, context=""):
     """Topic occurrences are browsing aids, never asserted quote/page matches."""
     from .alignment import normalize
     from .store import digest
@@ -106,5 +106,69 @@ def locator_passages(conn, citation, title):
             title=doc['title'], source=doc['source'], source_revision=doc['source_revision'],
             edition=doc['edition'], raw=raw[start:end], passage_start=start,
             chapter_match=True, alignment={'spans':[]},
-            locator_browse=True, topic_found=bool(topic_spans), topic_spans=topic_spans))
+            locator_browse=True, topic_found=bool(topic_spans), topic_spans=topic_spans,
+            related_spans=related_sentence_spans(raw[start:end], context, title)))
     return candidates
+
+
+# These are navigational suggestions, not quotation alignment or factual verification.
+_RELATED_STOP = frozenset("之其以于於为為而及与與在有无無也者所乃则則仍并並等各凡年月日一二三四五六七八九十千员員人")
+
+
+def related_sentence_spans(raw, context, title):
+    """Return bounded source sentences sharing substantive dictionary vocabulary.
+
+    Keep raw offsets/text unchanged, including editorial readings. Remove book
+    references and the entry name before scoring so a heading alone cannot make
+    an entire paragraph look like supporting evidence. This deliberately modest
+    lexical heuristic may miss paraphrases; returned spans are related text only.
+    """
+    from .alignment import normalize
+
+    def content(text):
+        text = re.sub(r"[（(][^()（）]*《[^()（）]*[)）]", "", text)
+        text = re.sub(r"《[^》]*》[^。；\n]*", "", text)
+        text = re.sub(r"[(（][^()（）]*[)）](?=\[)", "", text)
+        normalized, _ = normalize(text)
+        needle, _ = normalize(title)
+        return normalized.replace(needle, "") if needle else normalized
+
+    query = content(context)
+    query_chars = set(query) - _RELATED_STOP
+    if len(query_chars) < 3:
+        return []
+    query_pairs = {query[i:i + 2] for i in range(len(query) - 1)
+                   if not (set(query[i:i + 2]) & _RELATED_STOP)}
+    scored = []
+    # Newlines and sentence punctuation bound readable excerpts. Split unusually
+    # long enumeration sentences further, rather than lighting up a whole page.
+    for sentence in re.finditer(r"[^。！？；\n]+[。！？；]?", raw):
+        parts = (list(re.finditer(r"[^，,：:]+[，,：:]?", sentence[0]))
+                 if len(sentence[0]) > 160 else [None])
+        for part in parts:
+            start = sentence.start() + (part.start() if part else 0)
+            end = sentence.start() + (part.end() if part else len(sentence[0]))
+            while start < end and raw[start].isspace():
+                start += 1
+            segment = content(raw[start:end])
+            chars = set(segment) - _RELATED_STOP
+            shared = chars & query_chars
+            pairs = {segment[i:i + 2] for i in range(len(segment) - 1)} & query_pairs
+            # At least three distinct content characters; title-only hits and
+            # generic dates/staff counts cannot qualify. Three specific shared
+            # characters support paraphrases such as 軍/馬/藥; administrative
+            # vocabulary alone requires a contiguous three-character phrase.
+            if (end - start <= 240 and len(shared) >= 3
+                    and (len(shared - set("官监掌司设局诸令诏")) >= 3
+                         or any(segment[i:i + 3] in query
+                                and not (set(segment[i:i + 3]) & _RELATED_STOP)
+                                for i in range(len(segment) - 2)))):
+                scored.append((len(shared) + 2 * len(pairs), start, end))
+    selected, budget = [], 600
+    for _, start, end in sorted(scored, key=lambda item: (-item[0], item[1])):
+        if end - start <= budget:
+            selected.append({'start': start, 'end': end})
+            budget -= end - start
+        if len(selected) >= 4:
+            break
+    return sorted(selected, key=lambda span: span['start'])

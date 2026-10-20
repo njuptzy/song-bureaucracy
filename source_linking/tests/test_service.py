@@ -74,3 +74,46 @@ class ServiceTests(unittest.TestCase):
             self.assertNotIn('元丰库',c['raw'])
             self.assertEqual(raw[c['passage_start']:c['passage_start']+len(c['raw'])],c['raw'])
             conn.close()
+
+
+class RelatedSentenceTests(unittest.TestCase):
+    context = '监当局名。隶三司百官案(《宋会要·仪制》3之38)。掌收贮糖、蜂蜜、药物，以供禁军马匹食用。设监官三员(《宋会要·食货》52之13)。'
+
+    def selected(self, raw, context=None):
+        from source_linking.service import related_sentence_spans
+        spans = related_sentence_spans(raw, context or self.context, '药蜜库')
+        return [raw[s['start']:s['end']] for s in spans]
+
+    def test_loose_paraphrases_and_editorial_note_keep_original_text(self):
+        first = '在宣義坊，掌糖、蜜、藥物供馬，以京朝官、二班三人監管二班三人：疑當作「三班二人」。'
+        second = '真宗景德四年八月，詔藥蜜庫支諸班軍啖馬藥，每馬上槽時，將樣逐月一次上殿進呈訖散。'
+        unrelated = '自今藥蜜庫只差京、朝官各一員監掌，其監官、專、副，一年一替。'
+        raw = '藥蜜庫\n\n' + first + '\n' + second + '\n' + unrelated
+        self.assertEqual(self.selected(raw), [first, second])
+
+    def test_long_enumeration_only_related_clause(self):
+        clause = '百官案轄藥(密)[蜜]庫；'
+        raw = ('其他庫務不在此列，' * 30) + clause + ('別庫另有職掌，' * 30)
+        self.assertEqual(self.selected(raw), [clause])
+
+    def test_title_dates_counts_or_book_reference_are_not_evidence(self):
+        self.assertEqual(self.selected('药蜜库。三年五月，设官三人。宋会要辑稿仪制三。'), [])
+        self.assertEqual(self.selected('药蜜库掌库务。', '药蜜库（《宋会要·食货》52之13）。'), [])
+
+    def test_lookup_passes_dictionary_context_and_keeps_alignment_separate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'links.db'
+            conn = create(path)
+            citation = {'book': 'huiyao_shihuo', 'chapter': 52, 'locator_raw': '《宋会要·食货》52之13', 'quote_raw': ''}
+            conn.execute('INSERT INTO citations VALUES (?,?,?,?,?,?)', ('1', 1, '药蜜库', 'origin', self.context, json.dumps(citation)))
+            raw = '药蜜库\n在宣义坊，掌糖、蜜、药物供马，以京朝官、二班三人监管。'
+            conn.execute('INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)', ('doc', 'huiyao_shihuo', 52, '食货五十二', 'https://example.org', None, '网络录入', raw, 'hash'))
+            conn.execute("INSERT INTO runs(id,config,summary) VALUES (1,'{}','{}')")
+            conn.execute('INSERT INTO results VALUES (?,?,?,?)', (1, '1', 'locator_only', json.dumps({'candidates': []})))
+            conn.commit()
+            conn.close()
+            candidate = lookup(path, self.context, 'huiyao', citation['locator_raw'])['items'][0]['candidates'][0]
+            self.assertEqual(candidate['alignment']['spans'], [])
+            self.assertEqual(len(candidate['related_spans']), 1)
+            span = candidate['related_spans'][0]
+            self.assertIn('掌糖、蜜、药物供马', candidate['raw'][span['start']:span['end']])
