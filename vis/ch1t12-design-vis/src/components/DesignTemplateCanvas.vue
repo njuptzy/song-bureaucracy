@@ -681,7 +681,7 @@ const leftFrameRight = () => LEFT_FRAME_RIGHT_BASE + leftExtra();
 // 机构时间线折起时，“机构详情”标题紧接在时间线标题下（两标题基线相距 SECTION_HEADING_STEP），详情框随之上移。
 const detailPanelShift = () => (headerLayout().compact && timelinePanelCollapsed
   ? stripTitleY() + SECTION_HEADING_STEP - DETAIL_HEADING_BASE
-  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0));
+  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight());
 const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
@@ -1913,6 +1913,10 @@ const leftOptionsRow = () => (filterSectionActive()
     ? SECTION_HEADING_STEP
     : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0))
   : 0);
+// 筛选折起释放的高度优先给时间线：详情位置不动；时间线也折起时仍由详情接收。
+const filterReleasedHeight = () => filterSectionActive() && settingsPanelCollapsed
+  ? FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0) - SECTION_HEADING_STEP
+  : 0;
 // 设置控件是否露出（左栏折起或设置块折起时都藏）；“调整上下级”是 App 里的网页按钮，靠事件同步位置与显隐
 // 搜索结果列表展开时也暂藏（网页按钮浮在画布之上，会压住列表）
 let entitySearchListOpen = false;
@@ -2323,6 +2327,28 @@ function stripFocusFor(entity) {
 // 点一条记载即跳到该年，详情框随之换成该年截面并在最前列出所点记载；详情所在年份的记载以浅底标出。
 let stripScroll = null; // { entityId, top, focusKey }：重绘时保留列表滚动位置，所点或当年记载变化时滚到它
 
+// 时间线下的“牵涉机构”：changeRelations 按记载（时间点）归档，记下对方机构、方向与关系名。
+// 数据整体替换时重建。
+let stripRelationCache = { data: null, index: new Map() };
+function stripRelationIndex() {
+  const data = toRaw(props.data);
+  if (stripRelationCache.data === data) return stripRelationCache.index;
+  const index = new Map();
+  const push = (timepointId, entry) => {
+    if (timepointId == null) return;
+    if (!index.has(timepointId)) index.set(timepointId, []);
+    const list = index.get(timepointId);
+    if (!list.some((item) => item.otherId === entry.otherId && item.outgoing === entry.outgoing)) list.push(entry);
+  };
+  for (const relation of data?.changeRelations || []) {
+    const label = String(relation.display_relation_type || relation.relation_type || "关联").replace(/（[^）]*）|\([^)]*\)/g, "");
+    push(relation.source_timepoint_id, { otherId: relation.target, outgoing: true, label });
+    push(relation.target_timepoint_id, { otherId: relation.source, outgoing: false, label });
+  }
+  stripRelationCache = { data, index };
+  return index;
+}
+
 function renderEntityTimelineStrip(svg) {
   svg.querySelector(".entity-timeline-strip")?.remove();
   if (!["hierarchy", "composition"].includes(viewMode.value) || !headerLayout().compact || leftColumnFolded()) return;
@@ -2406,8 +2432,8 @@ function renderEntityTimelineStrip(svg) {
   };
 
   // 名称标签 + 存续与条数
-  const head = html("div", "display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin-bottom:4px;");
-  head.appendChild(html("span", "background:#918069;color:#fff;font-size:15px;padding:2px 8px;border-radius:4px;", entity.title));
+  const head = html("div", "display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin-bottom:6px;");
+  head.appendChild(html("span", "background:#918069;color:#fff;font-size:14px;line-height:1.5;padding:1px 8px;border-radius:3px;", entity.title));
   const lifespan = segments.map((segment) => `${segment.start}—${segment.end - 1}`).join("、");
   head.appendChild(html("span", "font-size:11px;color:#756156;", [lifespan && `存续 ${lifespan}`, `${events.length} 条记载`].filter(Boolean).join(" · ")));
   scroll.appendChild(head);
@@ -2416,27 +2442,56 @@ function renderEntityTimelineStrip(svg) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;", "没有记载"));
     return;
   }
-  // 竖线串起的记载
-  const list = html("div", "position:relative;margin-left:5px;padding-left:12px;border-left:2px solid #918069;");
+  // 照 TimeScape“选中人物信息”的结构：一条细竖线穿过各条记载的圆点；每条记载先一行“年份 + 原文纪年”，
+  // 再一行“类型标签 + 事件”，其下缩进列出这条记载牵涉的其他机构（分合、演变等，可点选跳过去）。
+  // 颜色沿用左栏：墨色 #563905、辅色 #918069、浅底 #e6dcd4。
+  const relationsByTimepoint = stripRelationIndex();
+  const LINE_X = 6, ROW_INDENT = 20, DOT = 9, DOT_CENTER_Y = 11;
+  const list = html("div", `position:relative;padding-left:${ROW_INDENT}px;`);
   scroll.appendChild(list);
   let focusRow = null;
-  for (const event of events) {
+  events.forEach((event, index) => {
     const isFocused = Boolean(focused && focused.ids.includes(event.id));
     const inYear = yearActive && event.year != null && Math.round(event.year) >= rangeStart && Math.round(event.year) <= rangeEnd;
     const dated = event.year != null;
-    const row = html("div", `position:relative;padding:2px 5px 4px;margin-bottom:2px;border-radius:4px;${dated ? "cursor:pointer;" : ""}`
-      + (isFocused ? "background:#e6dcd4;box-shadow:inset 2px 0 0 #563905;" : inYear ? "background:#e6dcd480;" : ""));
-    row.appendChild(html("span", `position:absolute;left:-19px;top:6px;width:8px;height:8px;border-radius:50%;background:${isFocused || inYear ? "#563905" : "#918069"};`));
+    const first = index === 0, last = index === events.length - 1;
+    const row = html("div", `position:relative;padding:3px 6px 6px;border-radius:3px;${dated ? "cursor:pointer;" : ""}`
+      + (isFocused ? "background:#e6dcd4;" : inYear ? "background:#e6dcd480;" : ""));
+    // 竖线分段画在每条记载里：首条从圆点开始，末条到圆点为止，连起来就是一条穿过各圆点的线
+    if (!(first && last)) {
+      row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - 0.75}px;width:1.5px;background:#918069;opacity:.55;`
+        + (first ? `top:${DOT_CENTER_Y}px;bottom:0;` : last ? `top:0;height:${DOT_CENTER_Y}px;` : "top:0;bottom:0;")));
+    }
+    row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - DOT / 2}px;top:${DOT_CENTER_Y - DOT / 2}px;`
+      + `width:${DOT}px;height:${DOT}px;border-radius:50%;box-sizing:border-box;`
+      + (isFocused || inYear ? "background:#563905;" : "background:#918069;")));
+    // 年份与原文纪年：同一行、同一颜色，年份略重
     const raw = String(event.item.raw_time || "").trim();
     const yearText = dated ? `${Math.round(event.year)}年` : "未详年份";
-    const date = html("div", "font-size:13px;font-weight:700;color:#918069;line-height:1.4;", yearText);
-    if (raw && raw !== yearText) date.appendChild(html("span", "font-weight:400;font-size:11.5px;color:#866d6d;margin-left:6px;", raw));
+    const date = html("div", "font-size:13px;line-height:16px;color:#918069;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;");
+    date.appendChild(html("span", "font-weight:700;", yearText));
+    if (raw && raw !== yearText) date.appendChild(html("span", "margin-left:8px;", raw));
     row.appendChild(date);
-    const body = html("div", "font-size:12px;line-height:1.55;color:#563905;");
-    const label = CONTRACT_EVENT_LABELS[event.kind];
-    if (label) body.appendChild(html("span", "display:inline-block;background:#563905;color:#fff;font-size:10.5px;line-height:1.45;padding:0 4px;border-radius:3px;margin-right:5px;vertical-align:1px;", label));
+    // 类型标签 + 事件
+    const body = html("div", "margin-top:3px;font-size:12.5px;line-height:1.6;color:#563905;");
+    const label = CONTRACT_EVENT_LABELS[event.kind] || "记载";
+    body.appendChild(html("span", "display:inline-block;background:#563905;color:#fff;font-size:11px;line-height:17px;padding:0 4px;border-radius:2px;margin-right:6px;vertical-align:1px;", label));
     body.appendChild(document.createTextNode(String(event.item.event || "未载事件").trim()));
     row.appendChild(body);
+    // 牵涉的其他机构：缩进小行，浅底标签写关系，后接对方名称（点选即选中该机构）
+    for (const relation of relationsByTimepoint.get(event.id) || []) {
+      const other = entityMap.get(relation.otherId);
+      if (!other) continue;
+      const sub = html("div", "display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;");
+      sub.appendChild(html("span", "flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;", relation.label));
+      const name = html("span", "color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;", `${relation.outgoing ? "→ " : "← "}${other.title}`);
+      name.addEventListener("click", (pointer) => {
+        pointer.stopPropagation();
+        selectLinkedEntity(other.id);
+      });
+      sub.appendChild(name);
+      row.appendChild(sub);
+    }
     if (dated) {
       row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#e6dcd4b3"; });
       row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#e6dcd480" : ""; });
@@ -2448,7 +2503,7 @@ function renderEntityTimelineStrip(svg) {
     }
     if (!focusRow && (isFocused || inYear)) focusRow = row;
     list.appendChild(row);
-  }
+  });
   // 滚动位置：同一机构保留原位；所点或当年记载变了，就把它滚到可见处
   const focusKey = focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
   const keep = stripScroll?.entityId === entity.id ? stripScroll : null;
