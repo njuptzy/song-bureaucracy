@@ -13,7 +13,6 @@
         </svg></h2>
       </header>
       <SourceEvidencePanel v-if="request" :request="request" docked @close="collapse" />
-      <div v-else class="sidebar-empty"><h3>查看引用的古籍原文</h3><p>点击辞典正文中带下划线的《宋史》《宋会要》引用，在这里阅读对应片段。</p><p class="sidebar-hint">收起侧栏后，当前原文仍会保留。</p></div>
     </div>
   </aside>
 </template>
