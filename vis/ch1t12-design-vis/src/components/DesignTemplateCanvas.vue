@@ -7329,6 +7329,25 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
     return;
   }
+  // 首屏不含辞典正文。“尚未加载”不能先被画成“原文未载”，再整块换成正文。
+  const detailStatus = props.data.entityDetailStatus?.[entity.id];
+  if (props.data.entityDetailStatus && detailStatus !== "loaded") {
+    const slots = layoutDetailHeader(svg, entity.title, selectedRangeLabel());
+    svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
+      .forEach((node) => { node.style.display = "none"; });
+    svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
+    const label = svg.querySelector("[data-detail-section-label='origin']");
+    if (label) {
+      label.style.display = "";
+      label.setAttribute("transform", `translate(100.33 ${DETAIL_PANEL_FIRST_LABEL_Y + slots.contentOffsetY})`);
+      setText(label, detailStatus === "error" ? "详情加载失败，请重新选择词条" : "加载中…");
+    }
+    const content = svg.querySelector(".detail-panel-scroll-content");
+    if (content) content.dataset.contentBottom = String(DETAIL_PANEL_FIRST_LABEL_Y + 25);
+    detailPanelScrollOffset = 0;
+    svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
+    return;
+  }
   const values = inlineDetailValues(entity);
   const nameTerms = entityNameHighlightTerms(entity);
   const staff = displayStaffFor(entity.id);

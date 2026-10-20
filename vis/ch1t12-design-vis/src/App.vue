@@ -425,6 +425,7 @@ function mergeEntityDetails(target, details) {
   return inheritNavigationDataIdentity(toRaw(target), {
     ...target,
     detailUpdateEntityId: Number(details.entityId),
+    entityDetailStatus: { ...(target.entityDetailStatus || {}), [entityId]: "loaded" },
     timepoints,
     changeRelations,
     timelineRelations,
@@ -462,6 +463,14 @@ async function loadEntityDetails(entityId) {
       applyPreview();
     } catch (reason) {
       revisionError.value = `词条详情加载失败：${reason.message}`;
+      if (baseData.value && requestVersion === dataVersion.value) {
+        baseData.value = inheritNavigationDataIdentity(toRaw(baseData.value), {
+          ...baseData.value,
+          detailUpdateEntityId: numericId,
+          entityDetailStatus: { ...(baseData.value.entityDetailStatus || {}), [numericId]: "error" },
+        });
+        applyPreview();
+      }
     } finally {
       pendingDetailRequests.delete(numericId);
     }
@@ -514,7 +523,7 @@ async function refreshData(force = false, { beforeFirstPaint = null } = {}) {
     const loaded = filterSongData(await fetchJson(dataUrl, "no-store"));
     // 首屏：等修订草稿预览一并就绪再赋值，画布只渲染一次，不会先画正式库再跳成草稿版。
     if (beforeFirstPaint) await beforeFirstPaint;
-    baseData.value = loaded;
+    baseData.value = { ...loaded, entityDetailStatus: {} };
     dataVersion.value = version;
     loadedDetailEntityIds.clear();
     pendingDetailRequests.clear();
