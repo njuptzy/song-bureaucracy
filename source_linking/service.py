@@ -53,6 +53,7 @@ def lookup(path, text, book='', locator=''):
             payload = json.loads(result[0])
             if not payload.get('candidates') or row['status'] == 'locator_only':
                 payload['candidates'] = locator_passages(conn, citation, row['entry_title'], row['field_text'])
+            payload['candidates'] = [verified_reading(c, row['field_text'], row['entry_title']) for c in payload.get('candidates', [])]
             items.append({**payload, **citation, 'id':row['id'], 'entry_title':row['entry_title'], 'entry_id':row['entry_id'], 'field':row['field'], 'status':row['status']})
         return {'enabled':True,'items':items,'truncated':len(matches)>30,'run_id':run[0]}
 
@@ -172,3 +173,28 @@ def related_sentence_spans(raw, context, title):
         if len(selected) >= 4:
             break
     return sorted(selected, key=lambda span: span['start'])
+
+
+def verified_reading(candidate, context, title):
+    """Apply a bounded, witnessed reading without changing the stored corpus.
+
+    Erudition, book 50032, reader page 22031, checked 2026-10-20.
+    Only the introductory sentence was collated; other text keeps its source.
+    """
+    old = '在宣义坊，掌糖、蜜、药物供马，以京朝官、二班三人监管二班三人：疑当作「三班二人」。。'
+    new = '在宣义坊，掌糖、蜜、药物供马，以京朝官二班三人监管。'
+    raw = candidate.get('raw', '')
+    if candidate.get('book') != 'huiyao_shihuo' or candidate.get('chapter') != 52 or old not in raw:
+        return candidate
+    from .alignment import normalize
+    corrected = raw.replace(old, new, 1)
+    normalized, offsets = normalize(corrected)
+    needle, _ = normalize(title)
+    topic_spans = [{'start': offsets[m.start()], 'end': offsets[m.end()-1]+1}
+                   for m in re.finditer(re.escape(needle), normalized)] if needle else []
+    return {**candidate, 'raw': corrected, 'original_raw': raw,
+            'alignment': {'spans': []}, 'topic_spans': topic_spans,
+            'related_spans': related_sentence_spans(corrected, context, title),
+            'reading_note': '首句已据爱如生录文核对（阅读器22031页）：二班三人；简体及标点为展示整理。其余段落沿用原来源。',
+            'verification_source': 'http://dh.ersjk.com/spring/front/jumpread',
+            'verification_date': '2026-10-20'}

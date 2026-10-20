@@ -49,6 +49,7 @@
                 <p class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
               </details>
               <p v-else class="source-original"><template v-for="(segment, n) in evidenceSegments(candidate.raw, highlightSpans(candidate))" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
+              <p v-if="candidate.reading_note" class="source-note">{{ candidate.reading_note }} <a :href="safeSourceUrl(candidate.verification_source)" target="_blank" rel="noopener noreferrer">爱如生录文</a></p>
               <div v-if="safeSourceUrl(candidate.source)" class="source-provenance">
                 <a v-if="safeSourceUrl(candidate.source)" :href="safeSourceUrl(candidate.source)" target="_blank" rel="noopener noreferrer">来源网页<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12M9 13H3V7" /></svg></a>
               </div>

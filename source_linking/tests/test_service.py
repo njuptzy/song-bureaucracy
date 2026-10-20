@@ -117,3 +117,19 @@ class RelatedSentenceTests(unittest.TestCase):
             self.assertEqual(len(candidate['related_spans']), 1)
             span = candidate['related_spans'][0]
             self.assertIn('掌糖、蜜、药物供马', candidate['raw'][span['start']:span['end']])
+
+
+class VerifiedReadingTests(unittest.TestCase):
+    def test_verified_sentence_and_offsets(self):
+        from source_linking.service import verified_reading
+        raw = '药蜜库\n在宣义坊，掌糖、蜜、药物供马，以京朝官、二班三人监管二班三人：疑当作「三班二人」。。\n诏药蜜库支诸班军啖马药。'
+        c = {'book': 'huiyao_shihuo', 'chapter': 52, 'raw': raw, 'alignment': {'spans': [{'start': 40, 'end': 70}]}}
+        updated = verified_reading(c, '收贮糖、蜂蜜、药物，以供禁军马匹食用。设监官三员。', '药蜜库')
+        self.assertNotIn('疑当作', updated['raw'])
+        self.assertIn('以京朝官二班三人监管。', updated['raw'])
+        self.assertEqual(updated['original_raw'], raw)
+        self.assertEqual(c['raw'], raw)
+        for span in updated['topic_spans']:
+            self.assertEqual(updated['raw'][span['start']:span['end']], '药蜜库')
+        self.assertTrue(updated['related_spans'])
+        self.assertEqual(verified_reading({**c, 'chapter': 51}, '', ''), {**c, 'chapter': 51})
