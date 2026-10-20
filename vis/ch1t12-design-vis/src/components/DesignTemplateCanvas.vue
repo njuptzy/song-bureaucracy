@@ -2271,7 +2271,10 @@ function renderEntityTimelineStrip(svg) {
   // 不借用原稿的 cls-41 / cls-5 类名——各画板的类名含义不同（编制画板里 cls-41 是竖排字），一律写明属性。
   const titleY = stripTitleY(), listTop = titleY + 22;
   // “机构详情”标题压在详情框标题（机构名）上方，详情框随 ENTITY_STRIP_HEIGHT 下移
-  const detailTitleY = DETAIL_HEADING_BASE + detailPanelShift();
+  // Collapsed details dock at the frame bottom, giving their height to the timeline.
+  const detailTitleY = detailPanelCollapsed
+    ? detailPanelBottom() + detailPanelShift() - 28
+    : DETAIL_HEADING_BASE + detailPanelShift();
   // 列表底到“详情”标题字顶（基线上约 18）只留约 8，与标题下划线到内容的间距相当
   const listBottom = detailTitleY - 26;
   const layer = svgElement("g", { class: "entity-timeline-strip", "font-family": LEFT_PANEL_FONT });
