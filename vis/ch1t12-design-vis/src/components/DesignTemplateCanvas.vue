@@ -1928,11 +1928,12 @@ function renderCategoryFoldToggle(svg) {
   svg.appendChild(toggle);
 }
 
-// 整个左栏的折叠：展开时在左栏右上角放“收起 ◂”；折起时藏起左栏全部内容，只留左侧一条窄竖条（“展开 ▸”）。
+// 左栏展开与收起均使用侧边中间的箭头按钮，折起时不保留竖条。
 function renderLeftColumnFold(svg) {
   svg.querySelector(".left-column-fold")?.remove();
   if (!["hierarchy", "composition"].includes(viewMode.value) || !headerLayout().compact) return;
   const flip = (event) => {
+    event.preventDefault();
     event.stopPropagation();
     leftColumnCollapsed = !leftColumnCollapsed;
     renderTemplate();
@@ -1957,27 +1958,19 @@ function renderLeftColumnFold(svg) {
       if (box.right < 470 && box.left >= 70 && box.top >= LEFT_FRAME_TOP - 4) element.style.display = "none";
     }
     svg.querySelector(".detail-panel-group")?.style.setProperty("display", "none");
-    const tabTop = LEFT_FRAME_TOP, tabBottom = 1024;
-    control.appendChild(svgElement("rect", { x: 79.61, y: tabTop, width: LEFT_TAB_WIDTH, height: tabBottom - tabTop, fill: "transparent" }));
-    control.appendChild(svgElement("polyline", {
-      points: `79.61 ${tabTop} 79.61 ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabTop} 79.61 ${tabTop}`,
-      fill: "none", stroke: "#563905", "stroke-width": 1,
-    }));
-    [..."展开", "▸"].forEach((char, index) => {
-      const text = svgElement("text", { x: 79.61 + LEFT_TAB_WIDTH / 2, y: tabTop + 26 + index * 16, fill: char === "▸" ? "#918069" : "#563905",
-        "font-size": char === "▸" ? 12 : 14, "text-anchor": "middle" });
-      text.textContent = char;
-      control.appendChild(text);
-    });
   } else {
-    // 与左栏第一个块标题“机构分类”同一行
-    const rowY = 95;
-    const label = svgElement("text", { x: leftFrameRight() - 8, y: rowY, fill: "#918069", "font-size": 12, "text-anchor": "end" });
-    label.textContent = "收起 ◂";
-    control.appendChild(svgElement("rect", { x: leftFrameRight() - 52, y: rowY - 17, width: 48, height: 24, fill: "transparent" }));
-    control.appendChild(label);
     appendLeftColumnResizer(svg);
   }
+  const centerY = (LEFT_FRAME_TOP + 1024) / 2;
+  control.appendChild(svgElement("rect", {
+    x: LEFT_FRAME_LEFT, y: centerY - 32, width: 20, height: 64, fill: "transparent",
+  }));
+  control.appendChild(svgElement("path", {
+    d: leftColumnCollapsed ? "M6 3 L11 8 L6 13" : "M10 3 L5 8 L10 13",
+    transform: `translate(${LEFT_FRAME_LEFT + 2} ${centerY - 8})`,
+    fill: "none", stroke: "#918069", "stroke-width": 1.4,
+    "pointer-events": "none",
+  }));
   control.addEventListener("click", flip);
   control.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") flip(event); });
   svg.appendChild(control);
