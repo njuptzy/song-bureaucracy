@@ -18,7 +18,7 @@ _ELLIPSIS = re.compile(r"…+|\.{3,}|⋯+")
 
 @lru_cache(maxsize=16384)
 def _convert(character: str) -> str:
-    return _CONVERTER.convert(character)
+    return _CONVERTER.convert("户" if character == "戸" else character)
 
 
 def normalize(text: str) -> tuple[str, list[int]]:

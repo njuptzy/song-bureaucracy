@@ -9,6 +9,13 @@ class AlignmentTests(unittest.TestCase):
         self.assertEqual(text, "枢密院A1军")
         self.assertEqual(offsets, [1, 2, 3, 5, 6, 7])
 
+    def test_household_variant_preserves_original_offsets(self):
+        raw = "戸部，掌天下戸口、稅賦之籍。"
+        text, offsets = normalize(raw)
+        self.assertEqual(text, "户部掌天下户口税赋之籍")
+        self.assertEqual(raw[offsets[0]:offsets[1] + 1], "戸部")
+        self.assertEqual(raw[offsets[5]], "戸")
+
     def test_compatibility_expansion(self):
         text, offsets = normalize("ﬃe\u0301")
         self.assertEqual(text, "ffié")
