@@ -679,9 +679,10 @@ let leftColumnExtra = (() => {
 const leftExtra = () => (headerLayout().compact && !leftColumnFolded() ? leftColumnExtra : 0);
 const leftFrameRight = () => LEFT_FRAME_RIGHT_BASE + leftExtra();
 // 机构时间线折起时，“机构详情”标题紧接在时间线标题下（两标题基线相距 SECTION_HEADING_STEP），详情框随之上移。
+let timelineUnusedHeight = 0;
 const detailPanelShift = () => (headerLayout().compact && timelinePanelCollapsed
   ? stripTitleY() + SECTION_HEADING_STEP - DETAIL_HEADING_BASE
-  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight());
+  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight() - (headerLayout().compact ? timelineUnusedHeight : 0));
 const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
@@ -2350,6 +2351,7 @@ function stripRelationIndex() {
 }
 
 function renderEntityTimelineStrip(svg) {
+  timelineUnusedHeight = 0;
   svg.querySelector(".entity-timeline-strip")?.remove();
   if (!["hierarchy", "composition"].includes(viewMode.value) || !headerLayout().compact || leftColumnFolded()) return;
   const left = 88, right = 444 + leftExtra();
@@ -2377,6 +2379,7 @@ function renderEntityTimelineStrip(svg) {
   };
   sectionHeading("时间线", titleY);
   sectionHeading("详情", detailTitleY);
+  const detailHeadingNodes = [...layer.children].slice(-2);
   svg.appendChild(layer);
   layer.appendChild(sectionFoldToggle({
     name: "时间线", baseline: titleY, arrowX: 156, collapsed: timelinePanelCollapsed,
@@ -2386,7 +2389,10 @@ function renderEntityTimelineStrip(svg) {
     name: "详情", baseline: detailTitleY, arrowX: 136, collapsed: detailPanelCollapsed,
     onFlip: () => { detailPanelCollapsed = !detailPanelCollapsed; },
   }));
-  svg.querySelector(".detail-panel-group")?.classList.toggle("is-section-collapsed", detailPanelCollapsed);
+  detailHeadingNodes.push(layer.lastElementChild);
+  const detailGroup = svg.querySelector(".detail-panel-group");
+  detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
+  detailGroup?.classList.toggle("is-section-collapsed", detailPanelCollapsed);
   if (timelinePanelCollapsed) return;
   const html = (tag, style = "", text = null) => {
     const element = document.createElementNS("http://www.w3.org/1999/xhtml", tag);
@@ -2398,11 +2404,27 @@ function renderEntityTimelineStrip(svg) {
   const scroll = html("div", `height:100%;overflow-y:auto;overflow-x:hidden;box-sizing:border-box;padding:2px 4px 2px 2px;font-family:${LEFT_PANEL_FONT};color:#563905;`);
   viewport.appendChild(scroll);
   layer.appendChild(viewport);
+  // 在同次绘制中量取自然内容高度，短列表把空白交给详情，长列表保持原有高度和滚动。
+  const fitTimelineContent = () => {
+    if (detailPanelCollapsed) return;
+    scroll.style.height = "auto";
+    const contentHeight = Math.ceil(scroll.scrollHeight);
+    scroll.style.height = "100%";
+    const available = listBottom - listTop;
+    timelineUnusedHeight = Math.max(0, available - contentHeight);
+    viewport.setAttribute("height", String(Math.max(0, available - timelineUnusedHeight)));
+    for (const node of detailHeadingNodes) {
+      const original = node.getAttribute("transform") || "";
+      node.setAttribute("transform", `translate(0 ${-timelineUnusedHeight}) ${original}`);
+    }
+    detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
+  };
   // 列表自己滚动，不带动画布的缩放与平移
   for (const type of ["wheel", "pointerdown", "mousedown", "dblclick"]) scroll.addEventListener(type, (event) => event.stopPropagation());
   const entity = selectedEntity();
   if (!entity) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;padding-top:6px;", "点选一个机构，这里列出它的逐条记载"));
+    fitTimelineContent();
     return;
   }
   // 存续段：逐年截面的出现/消失（与层级图同一口径）
@@ -2440,6 +2462,7 @@ function renderEntityTimelineStrip(svg) {
   // 时间线只依赖首屏已有的记载；辞典正文在详情展示，异步补全不改变列表高度。
   if (!events.length) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;", "没有记载"));
+    fitTimelineContent();
     return;
   }
   // 照 TimeScape“选中人物信息”的结构：一条细竖线穿过各条记载的圆点；每条记载先一行“年份 + 原文纪年”，
@@ -2504,6 +2527,7 @@ function renderEntityTimelineStrip(svg) {
     if (!focusRow && (isFocused || inYear)) focusRow = row;
     list.appendChild(row);
   });
+  fitTimelineContent();
   // 滚动位置：同一机构保留原位；所点或当年记载变了，就把它滚到可见处
   const focusKey = focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
   const keep = stripScroll?.entityId === entity.id ? stripScroll : null;
