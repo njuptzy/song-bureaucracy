@@ -41,7 +41,7 @@ button { cursor: pointer; color: #918069; font: inherit; background: transparent
 .sidebar-heading button { display: flex; align-items: center; gap: 2px; min-height: 24px; font-size: 12px; padding: 0; }
 button:hover { color: #351704; background: #eae4d8; }
 button:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
-.sidebar-tab { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 20px 4px; font-size: 14px; }
+.sidebar-tab { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 20px 1px; font-size: 14px; }
 .sidebar-tab span { writing-mode: vertical-rl; letter-spacing: 2px; }
 .sidebar-empty { padding: 18px 12px; overflow: auto; }
 h3 { font: 17px/1.6 FZQINGKBYSS-M--GB1-0, "Songti SC", serif; margin: 0 0 12px; }

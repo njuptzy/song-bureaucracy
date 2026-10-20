@@ -5,8 +5,10 @@ test('right panel shares artboard scale without shrinking the whole canvas',()=>
  const open=sourceSidebarStyle(1920,1080,false),closed=sourceSidebarStyle(1920,1080,true);
  assert.equal(open.transform,closed.transform);
  assert.equal(open.top,'64px'); assert.equal(open.height,'960px');
- assert.equal(open.left,'1430px'); assert.equal(closed.left,'1804px');
+ assert.equal(open.left,'1430px'); assert.equal(closed.left,'1810px');
  assert.ok(sourceMainRight(true)<sourceSidebarBounds(false).x);
+ assert.equal(sourceSidebarBounds(true).width,20);
+ assert.equal(sourceSidebarBounds(true).x-sourceMainRight(false),4);
 });
 test('letterboxed canvas keeps right panel aligned with artwork',()=>{
  const style=sourceSidebarStyle(1920,1400,false);
