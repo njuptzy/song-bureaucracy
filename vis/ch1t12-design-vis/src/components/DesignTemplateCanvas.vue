@@ -110,6 +110,7 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
+import { normalizeSectionSizes, clampSectionBoundary } from "../utils/left_section_resize.js";
 import { presenceSegments } from "../utils/entity_timeline_strip.js";
 import { CONTRACT_EVENT_LABELS } from "../utils/event_timeline.js";
 import {
@@ -678,9 +679,37 @@ const leftExtra = () => (headerLayout().compact && !leftColumnFolded() ? leftCol
 const leftFrameRight = () => LEFT_FRAME_RIGHT_BASE + leftExtra();
 // 机构时间线折起时，“机构详情”标题紧接在时间线标题下（两标题基线相距 SECTION_HEADING_STEP），详情框随之上移。
 let timelineUnusedHeight = 0;
+const LEFT_SECTION_SIZES_KEY = "song-left-section-sizes-v1";
+let leftSectionSizes = (() => {
+  try { return normalizeSectionSizes(JSON.parse(window.localStorage.getItem(LEFT_SECTION_SIZES_KEY))); }
+  catch { return normalizeSectionSizes(null); }
+})();
+let cancelSectionResize = null;
+const sectionOffset = (key) => {
+  if (!headerLayout().compact) return 0;
+  const baseTimeline = 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0);
+  const baseFilter = baseTimeline - leftOptionsRow();
+  const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0);
+  if (key === "category") {
+    if (categoryPanelCollapsed || settingsPanelCollapsed) return 0;
+    return clampSectionBoundary(leftSectionSizes.category, -26.8, 824 - filterMin - baseFilter) ?? 0;
+  }
+  if (key === "filter") {
+    if (settingsPanelCollapsed || timelinePanelCollapsed) return 0;
+    return clampSectionBoundary(leftSectionSizes.filter,
+      baseFilter + sectionOffset("category") + filterMin - baseTimeline, 824 - baseTimeline) ?? 0;
+  }
+  if (timelinePanelCollapsed || detailPanelCollapsed) return 0;
+  const baseDetail = DETAIL_HEADING_BASE + leftColumnShift() + leftCompact("detail") + ENTITY_STRIP_HEIGHT + filterReleasedHeight();
+  return clampSectionBoundary(leftSectionSizes.detail ?? 0,
+    baseTimeline + sectionOffset("filter") + 80 - baseDetail, 904 - baseDetail) ?? 0;
+};
+function saveSectionSizes() {
+  try { window.localStorage.setItem(LEFT_SECTION_SIZES_KEY, JSON.stringify(leftSectionSizes)); } catch { /* 会话内仍生效 */ }
+}
 const detailPanelShift = () => (headerLayout().compact && timelinePanelCollapsed
   ? stripTitleY() + SECTION_HEADING_STEP - DETAIL_HEADING_BASE
-  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight() - (headerLayout().compact ? timelineUnusedHeight : 0));
+  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight() + sectionOffset("detail") - (headerLayout().compact ? timelineUnusedHeight : 0));
 const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
@@ -1891,7 +1920,7 @@ const SECTION_HEADING_STEP = 14.4 + 12 + 18;
 // “机构详情”标题基线 = DETAIL_HEADING_BASE + detailPanelShift()（压在详情框机构名一行之上）
 const DETAIL_HEADING_BASE = 459.6;
 // “机构时间线”标题基线：机构分类折起时随之上移
-const stripTitleY = () => 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0);
+const stripTitleY = () => 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0) + sectionOffset("filter");
 const CATEGORY_FOLD = 117.4;
 const categoryFolded = () => headerLayout().compact && categoryPanelCollapsed;
 // 层级视图下“机构分类”之后是“设置”块：标题（在原“时间线”标题处）+ 一行四个设置控件（下划线下 10），
@@ -1921,7 +1950,7 @@ const filterReleasedHeight = () => filterSectionActive() && settingsPanelCollaps
 let entitySearchListOpen = false;
 const leftSettingsVisible = () => !leftColumnFolded() && !settingsPanelCollapsed && !entitySearchListOpen;
 // “设置”标题基线：紧接机构分类（随其折叠上移），即不计设置块时“时间线”标题所在处
-const settingsHeadingY = () => stripTitleY() - leftOptionsRow();
+const settingsHeadingY = () => stripTitleY() - sectionOffset("filter") - leftOptionsRow() + sectionOffset("category");
 // 设置控件的 y：细长标题栏下在“设置”下划线下 10，否则沿用标题栏布局
 const settingsControlY = () => (headerLayout().compact
   ? settingsHeadingY() + 14.4 + 10 + FILTER_SETTINGS_ROW
@@ -2349,8 +2378,98 @@ function stripRelationIndex() {
 }
 
 function timelineSpareHeight(available, contentHeight) {
-  const reserved = (categoryFolded() ? CATEGORY_FOLD : 0) + filterReleasedHeight();
-  return Math.max(0, available - contentHeight - reserved);
+  return Math.max(0, available - contentHeight);
+}
+
+function renderLeftSectionResizers(svg) {
+  svg.querySelector(".left-section-resizers")?.remove();
+  if (!headerLayout().compact || leftColumnFolded() || !["hierarchy", "composition"].includes(viewMode.value)) return;
+  const categoryHeading = [...svg.querySelectorAll("text")].find(node => normalizeText(node) === "机构分类");
+  const categoryY = position(categoryHeading)?.y ?? 98;
+  const filterY = settingsHeadingY(), timelineY = stripTitleY();
+  const detailY = DETAIL_HEADING_BASE + detailPanelShift();
+  const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0);
+  const specs = [
+    { key: "category", name: "机构分类与数据筛选", y: filterY, min: categoryY + 135, max: 824 - filterMin,
+      enabled: !categoryPanelCollapsed && !settingsPanelCollapsed },
+    { key: "filter", name: "数据筛选与时间线", y: timelineY, min: filterY + filterMin, max: 824,
+      enabled: !settingsPanelCollapsed && !timelinePanelCollapsed },
+    { key: "detail", name: "时间线与详情", y: detailY, min: timelineY + 80, max: 904,
+      enabled: !timelinePanelCollapsed && !detailPanelCollapsed },
+  ];
+  const layer = svgElement("g", { class: "left-section-resizers" });
+  svg.appendChild(layer);
+  for (const spec of specs) {
+    if (!spec.enabled || spec.max < spec.min) continue;
+    const y = spec.y - 29;
+    const group = svgElement("g", { role: "separator", tabindex: "0", cursor: "row-resize",
+      "aria-label": `调整${spec.name}高度`, "aria-orientation": "horizontal",
+      "aria-valuemin": spec.min, "aria-valuemax": spec.max, "aria-valuenow": spec.y });
+    const line = svgElement("line", { x1: 88, x2: leftFrameRight() - 12, y1: y, y2: y,
+      stroke: "#918069", "stroke-opacity": 0.2, "stroke-width": 1 });
+    group.append(line, svgElement("rect", { x: 84, y: y - 5, width: leftFrameRight() - 92,
+      height: 10, fill: "transparent", style: "touch-action:none" }));
+    group.addEventListener("mouseenter", () => line.setAttribute("stroke-opacity", "0.75"));
+    group.addEventListener("mouseleave", () => line.setAttribute("stroke-opacity", "0.2"));
+    const apply = (nextY) => {
+      const bounded = clampSectionBoundary(nextY, spec.min, spec.max);
+      if (bounded == null) return;
+      // 第一次接管第三边界从实际显示位置开始，避免短列表让出的高度突然弹回。
+      const base = sectionOffset(spec.key) - (spec.key === "detail" ? timelineUnusedHeight : 0);
+      leftSectionSizes[spec.key] = base + bounded - spec.y;
+      saveSectionSizes();
+      renderTemplate();
+    };
+    group.addEventListener("dblclick", event => {
+      event.preventDefault(); event.stopPropagation();
+      leftSectionSizes[spec.key] = spec.key === "detail" ? null : 0;
+      saveSectionSizes(); renderTemplate();
+    });
+    group.addEventListener("keydown", event => {
+      if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault(); event.stopPropagation();
+        apply(spec.y + (event.key === "ArrowUp" ? -1 : 1) * (event.shiftKey ? 20 : 5));
+      }
+    });
+    group.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.preventDefault(); event.stopPropagation();
+      cancelSectionResize?.();
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return;
+      const inverse = matrix.inverse();
+      const start = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse).y;
+      let next = spec.y;
+      const guide = line.cloneNode(true);
+      guide.setAttribute("stroke-opacity", "0.9"); guide.setAttribute("stroke-dasharray", "4 3");
+      layer.appendChild(guide);
+      const previousCursor = document.body.style.cursor;
+      const previousSelect = document.body.style.userSelect;
+      document.body.style.cursor = "row-resize"; document.body.style.userSelect = "none";
+      const move = pointer => {
+        if (pointer.pointerId !== event.pointerId) return;
+        const point = new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(inverse);
+        next = clampSectionBoundary(spec.y + point.y - start, spec.min, spec.max) ?? spec.y;
+        guide.setAttribute("y1", next - 29); guide.setAttribute("y2", next - 29);
+      };
+      const cleanup = () => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel); window.removeEventListener("blur", cleanup);
+        document.body.style.cursor = previousCursor; document.body.style.userSelect = previousSelect;
+        guide.remove(); cancelSectionResize = null;
+      };
+      const up = pointer => {
+        if (pointer.pointerId !== event.pointerId) return;
+        move(pointer); cleanup();
+        if (Math.abs(next - spec.y) > 0.5) apply(next);
+      };
+      const cancel = pointer => { if (pointer.pointerId === event.pointerId) cleanup(); };
+      cancelSectionResize = cleanup;
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel); window.addEventListener("blur", cleanup);
+    });
+    layer.appendChild(group);
+  }
 }
 
 function renderEntityTimelineStrip(svg) {
@@ -2409,12 +2528,12 @@ function renderEntityTimelineStrip(svg) {
   layer.appendChild(viewport);
   // 在同次绘制中量取自然内容高度，短列表把空白交给详情，长列表保持原有高度和滚动。
   const fitTimelineContent = () => {
-    if (detailPanelCollapsed) return;
+    if (detailPanelCollapsed || leftSectionSizes.detail !== null) return;
     scroll.style.height = "auto";
     const contentHeight = Math.ceil(scroll.scrollHeight);
     scroll.style.height = "100%";
     const available = listBottom - listTop;
-    // 分类和筛选折起释放的空间归时间线，不参与短列表向详情让出的空白。
+    // 先给时间线可用空间，实际内容用不完时再让给详情。
     timelineUnusedHeight = timelineSpareHeight(available, contentHeight);
     viewport.setAttribute("height", String(Math.max(0, available - timelineUnusedHeight)));
     for (const node of detailHeadingNodes) {
@@ -6452,6 +6571,13 @@ function setupDetailPanel(svg) {
   const updateScroll = () => {
     const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
     const viewportBottom = detailPanelViewportBottom();
+    // 自动分配与手动边界共用实际视口，不能保留重排前的裁剪/命中范围。
+    const clipHeight = Math.max(0, 352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension());
+    for (const element of [clipRect, fadeRect, mask, scrollHitArea, scrollTrack]) element?.setAttribute("height", String(clipHeight));
+    gradient.setAttribute("y2", String(DETAIL_PANEL_CONTENT_TOP + clipHeight));
+    const ratio = Math.min(0.5, fadeHeight / Math.max(1, clipHeight));
+    gradient.children[1].setAttribute("offset", String(ratio));
+    gradient.children[2].setAttribute("offset", String(1 - ratio));
     const maxScroll = Math.max(0, contentBottom - viewportBottom);
     detailPanelScrollOffset = Math.max(0, Math.min(maxScroll, detailPanelScrollOffset));
     scrollContent.setAttribute("transform", `translate(0 ${-detailPanelScrollOffset})`);
@@ -7452,7 +7578,10 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
   svg.querySelectorAll(".detail-scan-action").forEach((node) => node.remove());
   svg.querySelectorAll(".detail-original-block").forEach((node) => node.remove());
   svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
-  if (refreshTimeline) renderEntityTimelineStrip(svg);
+  if (refreshTimeline) {
+    renderEntityTimelineStrip(svg);
+    renderLeftSectionResizers(svg);
+  }
   if (isEvolutionCanvasMode()) {
     updateEvolutionDetails(svg);
     return;
@@ -11256,6 +11385,7 @@ async function loadSvgTemplate(url) {
 }
 
 async function renderTemplate() {
+  cancelSectionResize?.();
   const requestedMode = viewMode.value;
   const revision = ++renderRevision;
   const url = DESIGN_URL_BY_MODE[requestedMode] || HIERARCHY_DESIGN_URL;
@@ -11408,6 +11538,7 @@ onMounted(async () => {
   startNodeChangeWorker(props.data);
 });
 onUnmounted(() => {
+  cancelSectionResize?.();
   cancelReparentLayoutMotion?.();
   cancelReparentDrag?.();
   window.removeEventListener("keydown", onHierarchyKeydown);
