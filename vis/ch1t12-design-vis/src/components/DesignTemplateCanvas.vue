@@ -2584,8 +2584,8 @@ function renderEntityTimelineStrip(svg) {
     const inYear = yearActive && event.year != null && Math.round(event.year) >= rangeStart && Math.round(event.year) <= rangeEnd;
     const dated = event.year != null;
     const first = index === 0, last = index === events.length - 1;
-    const row = html("div", `position:relative;padding:3px 6px 6px;border-radius:3px;${dated ? "cursor:pointer;" : ""}`
-      + (isFocused ? "background:#e6dcd4;" : inYear ? "background:#e6dcd480;" : ""));
+    const row = html("div", `position:relative;padding:3px 6px 6px;border-radius:0;${dated ? "cursor:pointer;" : ""}`
+      + (isFocused ? "background:#91806914;box-shadow:inset 1px 0 #91806980;" : inYear ? "background:#9180690a;" : ""));
     // 竖线分段画在每条记载里：首条从圆点开始，末条到圆点为止，连起来就是一条穿过各圆点的线
     if (!(first && last)) {
       row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - 0.75}px;width:1.5px;background:#918069;opacity:.55;`
@@ -2622,8 +2622,8 @@ function renderEntityTimelineStrip(svg) {
       row.appendChild(sub);
     }
     if (dated) {
-      row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#e6dcd4b3"; });
-      row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#e6dcd480" : ""; });
+      row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#91806918"; });
+      row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#9180690a" : ""; });
       row.addEventListener("click", (pointer) => {
         pointer.stopPropagation();
         stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
