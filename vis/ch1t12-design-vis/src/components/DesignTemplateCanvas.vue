@@ -2348,6 +2348,11 @@ function stripRelationIndex() {
   return index;
 }
 
+function timelineSpareHeight(available, contentHeight) {
+  const reserved = (categoryFolded() ? CATEGORY_FOLD : 0) + filterReleasedHeight();
+  return Math.max(0, available - contentHeight - reserved);
+}
+
 function renderEntityTimelineStrip(svg) {
   timelineUnusedHeight = 0;
   svg.querySelector(".entity-timeline-strip")?.remove();
@@ -2409,7 +2414,8 @@ function renderEntityTimelineStrip(svg) {
     const contentHeight = Math.ceil(scroll.scrollHeight);
     scroll.style.height = "100%";
     const available = listBottom - listTop;
-    timelineUnusedHeight = Math.max(0, available - contentHeight);
+    // 分类和筛选折起释放的空间归时间线，不参与短列表向详情让出的空白。
+    timelineUnusedHeight = timelineSpareHeight(available, contentHeight);
     viewport.setAttribute("height", String(Math.max(0, available - timelineUnusedHeight)));
     for (const node of detailHeadingNodes) {
       const original = node.getAttribute("transform") || "";
