@@ -818,7 +818,7 @@ test("统称改名时旧实例同步退出而新实例按自身时间点进入",
   assert.equal(renamed.entityIds.has(4), true);
 });
 
-test("实例不继承统称的层级边，按自身证据作为独立节点保留", () => {
+test("统称不进树，其上级直接作为实例的上级（上级管到统称之后才挂）", () => {
   const data = {
     entities: [
       { id: 1, title: "军器监", type: "机构" },
@@ -844,7 +844,41 @@ test("实例不继承统称的层级边，按自身证据作为独立节点保�
   const affiliated = buildYearSnapshot(data, 1082);
   assert.equal(affiliated.entityIds.has(2), true);
   assert.equal(affiliated.entityIds.has(3), true);
-  assert.equal(affiliated.hierarchyEdges.length, 0);
+  assert.deepEqual(affiliated.hierarchyEdges.map((edge) => [edge.parent, edge.child]), [[1, 3]]);
+  assert.equal(buildYearSnapshot(data, 1080).hierarchyEdges.length, 0);
+});
+
+test("实例已有自己的上级时不派生统称上级", () => {
+  const data = {
+    entities: [
+      { id: 1, title: "盐铁", type: "机构" },
+      { id: 2, title: "三司盐铁诸案", type: "机构" },
+      { id: 3, title: "兵刑案", type: "机构" },
+      { id: 4, title: "司农寺", type: "机构" },
+    ],
+    timepoints: {
+      1: [timepoint(10, 960, "宋初")],
+      2: [timepoint(20, 960, "宋初")],
+      3: [timepoint(30, 960, "宋初")],
+      4: [timepoint(40, 960, "宋初")],
+    },
+    hierarchyEdges: [
+      { id: 50, parent: 1, child: 2, states: [{ subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+    collectiveEntityIds: [2],
+    collectiveInstanceEdges: [
+      { collective: 2, instance: 3, states: [{ subject_timepoint_id: 20, object_timepoint_id: 30 }] },
+    ],
+  };
+  assert.deepEqual(buildYearSnapshot(data, 970).hierarchyEdges.map((edge) => [edge.parent, edge.child]), [[1, 3]]);
+  // 截面索引按数据对象缓存，换一份数据对象再算
+  const withOwnParent = {
+    ...data,
+    hierarchyEdges: [...data.hierarchyEdges, { id: 51, parent: 4, child: 3, states: [{ subject_timepoint_id: 40, object_timepoint_id: 30 }] }],
+  };
+  assert.deepEqual(buildYearSnapshot(withOwnParent, 970).hierarchyEdges.map((edge) => [edge.parent, edge.child]), [[4, 3]]);
 });
 
 test("自身有明确起止的下级在上级罢废后仍在存续区间内保留，并标为上级未载", () => {

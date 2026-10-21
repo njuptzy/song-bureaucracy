@@ -112,6 +112,7 @@ import {
 import { buildCompositionModel } from "../utils/composition_model";
 import { normalizeSectionSizes, clampSectionBoundary } from "../utils/left_section_resize.js";
 import { presenceSegments } from "../utils/entity_timeline_strip.js";
+import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
 import { CONTRACT_EVENT_LABELS } from "../utils/event_timeline.js";
 import {
   fitCompositionBlock,
@@ -2355,6 +2356,14 @@ function stripFocusFor(entity) {
 // 点一条记载即跳到该年，详情框随之换成该年截面并在最前列出所点记载；详情所在年份的记载以浅底标出。
 let stripScroll = null; // { entityId, top, focusKey }：重绘时保留列表滚动位置，所点或当年记载变化时滚到它
 
+// 统称传到实例的派生设撤记载，数据整体替换时重建。
+let stripInheritedCache = { data: null, map: new Map() };
+function stripInheritedLifecycle() {
+  const data = toRaw(props.data);
+  if (stripInheritedCache.data !== data) stripInheritedCache = { data, map: collectiveLifecycleTimepoints(data) };
+  return stripInheritedCache.map;
+}
+
 // 时间线下的“牵涉机构”：changeRelations 按记载（时间点）归档，记下对方机构、方向与关系名。
 // 数据整体替换时重建。
 let stripRelationCache = { data: null, index: new Map() };
@@ -2552,7 +2561,8 @@ function renderEntityTimelineStrip(svg) {
   }
   // 记载：有纪年的按年份排，无纪年的列在最后
   const yearOf = (item) => (item.year_start == null || item.year_start === "" || !Number.isFinite(Number(item.year_start)) ? null : Number(item.year_start));
-  const events = (props.data.timepoints[String(entity.id)] || [])
+  // 统称的整体设撤传到本实例的派生记载（见 shared/collective_lifecycle.js）一并列出
+  const events = [...(props.data.timepoints[String(entity.id)] || []), ...(stripInheritedLifecycle().get(entity.id) || [])]
     .map((item) => ({ id: item.id, year: yearOf(item), kind: item.event_type, item }))
     .sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || (a.item.sort_order ?? 0) - (b.item.sort_order ?? 0));
   const focused = stripFocusFor(entity);
@@ -2607,6 +2617,19 @@ function renderEntityTimelineStrip(svg) {
     body.appendChild(html("span", "display:inline-block;background:#563905;color:#fff;font-size:11px;line-height:17px;padding:0 4px;border-radius:2px;margin-right:6px;vertical-align:1px;", label));
     body.appendChild(document.createTextNode(String(event.item.event || "未载事件").trim()));
     row.appendChild(body);
+    // 派生记载：注明来自哪个统称（点选可看该统称）
+    const inherited = event.item.inheritedFrom ? entityMap.get(event.item.inheritedFrom.collectiveId) : null;
+    if (inherited) {
+      const sub = html("div", "display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;");
+      sub.appendChild(html("span", "flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;", "随统称"));
+      const name = html("span", "color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;", inherited.title);
+      name.addEventListener("click", (pointer) => {
+        pointer.stopPropagation();
+        selectLinkedEntity(inherited.id);
+      });
+      sub.appendChild(name);
+      row.appendChild(sub);
+    }
     // 牵涉的其他机构：缩进小行，浅底标签写关系，后接对方名称（点选即选中该机构）
     for (const relation of relationsByTimepoint.get(event.id) || []) {
       const other = entityMap.get(relation.otherId);
@@ -3964,6 +3987,60 @@ function hierarchyTemplates(svg) {
 }
 
 // 选中态沿用原书脊轮廓，不额外叠加矩形底色或外围框。
+// 层级节点悬停时以自身中心放大一些（CSS 变换，不改节点的 transform 属性，移开即复原）。
+// 过渡只在进出悬停的那一下生效：层级动画逐帧改写节点的 transform 属性，若过渡常驻，
+// 每一帧位移都会被拖慢追赶，节点就会颤动。悬停期间节点若被移动，放大态跟着新位置即时更新。
+// 进出两端的变换写成同一串函数、只有 scale 数值不同：若一端是节点原本的单个 translate，
+// 浏览器会把绕中心缩放用的那对平移也一起插值，节点在过渡中途先横移再弹回（移到相邻节点时就是“颤”）。
+const NODE_HOVER_SCALE = 1.08;
+const NODE_HOVER_MS = 140;
+function bindNodeHoverZoom(nodeGroup, bounds) {
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  let hovered = false;
+  let settleTimer = null;
+  let observer = null;
+  const transformAt = (scale) => {
+    const base = (nodeGroup.getAttribute("transform") || "")
+      .replace(/translate\(\s*([-\d.e]+)[\s,]+([-\d.e]+)\s*\)/g, "translate($1px, $2px)");
+    return `${base} translate(${cx}px, ${cy}px) scale(${scale}) translate(${-cx}px, ${-cy}px)`;
+  };
+  const animateTo = (scale, done) => {
+    window.clearTimeout(settleTimer);
+    if (!nodeGroup.style.transform) {
+      // 起点先落成同结构的 scale(1)，再开过渡，保证只插值缩放
+      nodeGroup.style.transition = "";
+      nodeGroup.style.transform = transformAt(1);
+      nodeGroup.getBoundingClientRect();
+    }
+    nodeGroup.style.transition = `transform ${NODE_HOVER_MS}ms ease-out`;
+    nodeGroup.style.transform = transformAt(scale);
+    settleTimer = window.setTimeout(() => {
+      nodeGroup.style.transition = "";
+      done?.();
+    }, NODE_HOVER_MS + 20);
+  };
+  nodeGroup.addEventListener("mouseenter", () => {
+    hovered = true;
+    animateTo(NODE_HOVER_SCALE);
+    observer ??= new MutationObserver(() => {
+      if (!nodeGroup.style.transform) return;
+      window.clearTimeout(settleTimer);
+      nodeGroup.style.transition = "";
+      nodeGroup.style.transform = hovered ? transformAt(NODE_HOVER_SCALE) : "";
+    });
+    observer.observe(nodeGroup, { attributes: true, attributeFilter: ["transform"] });
+  });
+  nodeGroup.addEventListener("mouseleave", () => {
+    hovered = false;
+    animateTo(1, () => {
+      if (hovered) return;
+      nodeGroup.style.transform = "";
+      observer?.disconnect();
+    });
+  });
+}
+
 function appendSelectedNodeFrame(nodeGroup, bounds, label) {
   nodeGroup.classList.add("is-selected-entity");
   nodeGroup.setAttribute("aria-pressed", "true");
@@ -4854,6 +4931,7 @@ function renderDynamicHierarchy(svg) {
       hitArea.setAttribute("pointer-events", "all");
       hitArea.setAttribute("aria-hidden", "true");
       nodeGroup.insertBefore(hitArea, nodeGroup.firstChild);
+      if (!node.data.isGhost) bindNodeHoverZoom(nodeGroup, hitBounds);
     }
     if (hitBounds && (node.data.id === observedNodeId() || (!node.data.isGhost && isRenamedObserved(node.data.id)))) {
       appendObservedNodeFrame(nodeGroup, hitBounds);
@@ -5040,14 +5118,7 @@ function renderDynamicHierarchy(svg) {
       .on("click.dynamic-tree", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        // 单击稍等片刻再执行：展开会重排整棵树、节点移位，若立即执行，双击的第二下会落空。
-        // 等待期内同一节点再点一下即判为双击，只设为观察对象，不展开。
-        if (pendingNodeClick?.id === node.data.id) {
-          window.clearTimeout(pendingNodeClick.timer);
-          pendingNodeClick = null;
-          setObservedNode(node.data);
-          return;
-        }
+        // 双击设观察对象暂时停用：单击立即执行，不再等 NODE_DOUBLE_CLICK_MS 的双击判定。
         flushPendingNodeClick();
         const run = () => {
           // 阅读详情或手动展开不结束本步变化；只解除旧展开态的自动恢复。
@@ -5089,14 +5160,7 @@ function renderDynamicHierarchy(svg) {
           }
           refreshTemplate();
         };
-        pendingNodeClick = {
-          id: node.data.id,
-          run,
-          timer: window.setTimeout(() => {
-            pendingNodeClick = null;
-            run();
-          }, NODE_DOUBLE_CLICK_MS),
-        };
+        run();
       });
     nodeSelection.on("keydown.dynamic-tree", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
@@ -9080,9 +9144,10 @@ function setObservedNode(nodeData) {
 }
 
 // 观察对象：时间轴变化点、年内分段与编制高亮共同围绕的对象。点过的虚拟分组优先；
-// 否则为用户主动选中的机构——该机构某时不存在、选中被自动改到别处时仍保持不变。
+// 否则为明确设为观察的机构（变化点跳转等）——该机构某时不存在、选中被自动改到别处时仍保持不变。
+// 单击只是选中看详情，不进入观察（比较）模式，不再以 selectedId 兜底。
 function observedEntityId() {
-  return observationCleared.value || nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? selectedId.value);
+  return observationCleared.value || nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? null);
 }
 
 function observedNodeId() {
