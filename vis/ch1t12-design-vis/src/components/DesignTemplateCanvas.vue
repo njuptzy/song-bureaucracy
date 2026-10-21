@@ -110,6 +110,7 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
+import { searchNavigationYear } from "../utils/search_navigation.js";
 import { normalizeSectionSizes, clampSectionBoundary } from "../utils/left_section_resize.js";
 import { presenceSegments } from "../utils/entity_timeline_strip.js";
 import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
@@ -1290,7 +1291,7 @@ function renderNameHighlightBackground(element) {
   element.__nameHighlightBackground = background;
 }
 
-function selectLinkedEntity(entityId) {
+function selectLinkedEntity(entityId, { rebuild = false } = {}) {
   const target = entityMap.get(entityId);
   if (!target) return;
   detailPanelScrollOffset = 0;
@@ -1316,7 +1317,8 @@ function selectLinkedEntity(entityId) {
       if (org) focusHierarchyContext(org, true);
     }
   }
-  refreshTemplate({ rebindControls: viewMode.value !== "composition" });
+  if (rebuild) renderTemplate();
+  else refreshTemplate({ rebindControls: viewMode.value !== "composition" });
 }
 
 // 辞典原书页图：入口固定在详情区顶部，与时间轴视图共用同一查看器。
@@ -2222,6 +2224,28 @@ function searchEntities(query, limit = 30) {
     .map((hit) => hit.entity);
 }
 
+function locateSearchEntity(entity) {
+  const year = searchNavigationYear({
+    timepoints: props.data.timepoints[String(entity.id)] || [],
+    minYear: YEAR_MIN, maxYear: YEAR_MAX,
+    isVisible: candidate => yearSnapshot(candidate).entityIds.has(entity.id),
+  });
+  if (year != null) {
+    selectedRange.value = [year, year];
+    pendingRange.value = [year, year];
+    timelineSelectionActive.value = true;
+    intraYearMoment.value = null;
+    focusedTransition.value = null;
+  }
+  if (viewMode.value === "composition") {
+    const institutionId = entity.type === "机构" ? entity.id
+      : staffEdgesForView().find(edge => edge.official === entity.id)?.org;
+    if (institutionId != null) compositionFocusId.value = institutionId;
+  }
+  // 搜索统一回到首次出现，并让底部刷选与主图在同一次重绘中更新。
+  selectLinkedEntity(entity.id, { rebuild: year != null });
+}
+
 function appendEntitySearch(svg, layer, top) {
   const left = 88, width = 371 + leftExtra();
   const rowHeight = 24, listMax = 240;
@@ -2283,7 +2307,7 @@ function appendEntitySearch(svg, layer, top) {
   const choose = (entity) => {
     entitySearchQuery = entity.title;
     close();
-    selectLinkedEntity(entity.id);
+    locateSearchEntity(entity);
   };
   const close = () => {
     if (!viewport.isConnected) return;
@@ -2739,6 +2763,7 @@ function focusHierarchyContext(entity, revealPath = false, { expandSelf = false 
   );
   expandedInstitutionGroupIds = [lastExpandedInstitutionGroupId];
   if (revealPath) {
+    collapsedHierarchyIds.delete(`category:${category}`);
     const pathToExpand = expandSelf
       ? [...new Set([...context.path, entity.id])]
       : context.path.slice(0, -1);
