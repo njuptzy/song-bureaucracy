@@ -110,6 +110,7 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
+import { collectiveDictionaryTitles } from "../utils/collective_dictionary.js";
 import { searchNavigationYear } from "../utils/search_navigation.js";
 import { normalizeSectionSizes, clampSectionBoundary } from "../utils/left_section_resize.js";
 import { presenceSegments } from "../utils/entity_timeline_strip.js";
@@ -2834,8 +2835,27 @@ const DETAIL_PANEL_SECTION_KEYS = [
   ...DETAIL_PANEL_EXTRA_KEYS,
 ];
 
+const collectiveEntryCache = new Map();
+function collectiveDictionaryEntry(title) {
+  const direct = props.data.dictionary?.[title];
+  if (direct) return { ...direct, title };
+  if (collectiveEntryCache.has(title)) return collectiveEntryCache.get(title);
+  collectiveEntryCache.set(title, null);
+  fetch(`/api/dictionary/entry?title=${encodeURIComponent(title)}`, { cache: "no-store" })
+    .then(response => response.ok ? response.json() : null)
+    .then(entry => {
+      if (!entry || entry.error) return;
+      collectiveEntryCache.set(title, entry);
+      const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+      if (svg) updateDetails(svg, { refreshTimeline: false });
+    }).catch(() => collectiveEntryCache.delete(title));
+  return null;
+}
 function entityDictionary(entity) {
-  return resolveEntityDictionary(props.data, entity || {});
+  const resolved = resolveEntityDictionary(props.data, entity || {});
+  const collectiveEntries = collectiveDictionaryTitles(props.data, entity?.id)
+    .map(collectiveDictionaryEntry).filter(Boolean);
+  return { ...resolved, collectiveEntries };
 }
 
 // 详情栏原文中本实体名称的高亮词：全名；借用来源词条时再加 sourceMentions 用的
