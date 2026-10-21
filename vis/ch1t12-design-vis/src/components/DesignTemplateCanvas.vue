@@ -1135,6 +1135,33 @@ function setText(element, text) {
   element.replaceChildren(document.createTextNode(String(text ?? "")));
 }
 
+// 详情按实际裁剪视口与字体量宽，侧栏变宽后不再沿用固定字数。
+function detailLineEnd(element, text, offset, charsPerLine) {
+  const fallback = Math.min(text.length, offset + charsPerLine);
+  const viewport = element.closest?.(".detail-panel-scroll-viewport");
+  const clip = element.ownerSVGElement?.querySelector("#detail-panel-content-clip rect");
+  const matrix = element.getCTM?.();
+  const viewportMatrix = viewport?.getCTM();
+  if (!viewport || !clip || !matrix || !viewportMatrix) return fallback;
+  const right = Number(clip.getAttribute("x")) + Number(clip.getAttribute("width")) - 8;
+  const localRight = new DOMPoint(right, 0).matrixTransform(viewportMatrix).matrixTransform(matrix.inverse()).x;
+  if (!(localRight > 0)) return fallback;
+  const probe = svgElement("tspan", { visibility: "hidden" });
+  element.appendChild(probe);
+  try {
+    let low = offset + 1, high = text.length, best = low;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      probe.textContent = text.slice(offset, mid);
+      const width = probe.getComputedTextLength();
+      if (!(width > 0)) return fallback;
+      if (width <= localRight) { best = mid; low = mid + 1; }
+      else high = mid - 1;
+    }
+    return best;
+  } finally { probe.remove(); }
+}
+
 function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 7) {
   if (!element) return 0;
   element.__nameHighlightBackground?.remove();
@@ -1151,7 +1178,7 @@ function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 
     }
     let offset = 0;
     while (offset < normalized.length && lines.length < maxLines) {
-      let end = Math.min(normalized.length, offset + charsPerLine);
+      let end = detailLineEnd(element, normalized, offset, charsPerLine);
       while (end < normalized.length && closingPunctuation.test(normalized[end])) end += 1;
       let line = normalized.slice(offset, end);
       if (end < normalized.length && lines.length === maxLines - 1) line = `${line.slice(0, -1)}…`;
@@ -1197,7 +1224,7 @@ function wrapEvidenceText(
     const paragraphMask = evidenceHighlightMask(normalized, terms);
     let offset = 0;
     while (offset < normalized.length) {
-      let end = Math.min(normalized.length, offset + charsPerLine);
+      let end = detailLineEnd(element, normalized, offset, charsPerLine);
       while (end < normalized.length && closingPunctuation.test(normalized[end])) end += 1;
       lines.push({
         text: normalized.slice(offset, end),
