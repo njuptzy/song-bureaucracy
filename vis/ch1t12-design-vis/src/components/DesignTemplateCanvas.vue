@@ -5164,11 +5164,14 @@ function ensureGlobalUndoControl(svg) {
       "stroke-opacity": compact ? 0 : 0.42,
     });
     const label = svgElement("text", {
-      class: "cls-49",
+      class: "global-undo-label",
       x: compact ? undoX + 11 : 1847.53,
       y: compact ? headerLayout().viewLabelY : 98.84,
       "text-anchor": "middle",
     });
+    label.style.writingMode = "horizontal-tb";
+    label.style.textOrientation = "mixed";
+    label.style.fill = "#563905";
     label.style.fontFamily = "Arial, sans-serif";
     label.style.fontSize = compact ? "14px" : "17px";
     setText(label, "↶");
@@ -5349,6 +5352,30 @@ function stampCompositionItem(layer, item, geometry) {
   const labelRect = item.labelRect || rect;
   const group = svgElement("g", { class: `composition-item composition-${item.kind}` });
   group.style.cursor = "pointer";
+  const selected = item.id === selectedId.value;
+  group.setAttribute("role", "button");
+  group.setAttribute("tabindex", "0");
+  group.setAttribute("aria-label", item.title);
+  group.setAttribute("aria-pressed", String(selected));
+  // 只强调名称栏，避免将整个员额面积铺满选中色。
+  const selection = svgElement("rect", {
+    class: "composition-selection", x: labelRect.x, y: labelRect.y,
+    width: labelRect.width, height: labelRect.height,
+    fill: "#918069", "fill-opacity": selected ? 0.08 : 0,
+    stroke: "#918069", "stroke-opacity": selected ? 0.45 : 0,
+    "stroke-width": 0.8, "pointer-events": "none",
+  });
+  group.appendChild(selection);
+  const emphasize = (active) => selection.setAttribute("fill-opacity", selected ? "0.08" : active ? "0.06" : "0");
+  group.addEventListener("mouseenter", () => emphasize(true));
+  group.addEventListener("mouseleave", () => emphasize(false));
+  group.addEventListener("focus", () => emphasize(true));
+  group.addEventListener("blur", () => emphasize(false));
+  group.addEventListener("keydown", event => {
+    if (event.target !== group || !["Enter", " "].includes(event.key)) return;
+    event.preventDefault(); event.stopPropagation();
+    selectLinkedEntity(item.id);
+  });
   // 编制面积按员额：本机构员额未载（或无编制记录）时面积只是 1 人占位，名称栏铺淡斜线提示。
   if (item.quotaMissing) {
     group.appendChild(svgElement("rect", {
@@ -5396,9 +5423,7 @@ function stampCompositionItem(layer, item, geometry) {
       : geometry.columnTitleFontSize);
   // 先挂入 SVG，再按原字体实际宽度换行；不把文字测量反馈给布局。
   layer.appendChild(group);
-  const tooltip = svgElement("title");
-  tooltip.textContent = `${item.title}\n${item.staffText || ""}`;
-  group.appendChild(tooltip);
+
   // 窄格减少文字边距，原本容得下一字的格子仍能逐字换行。
   const paddingX = Math.min(4, Math.max(0, (labelRect.width - titleFontSize - 1) / 2));
   const textRect = {
@@ -5412,7 +5437,8 @@ function stampCompositionItem(layer, item, geometry) {
   });
   if (item.titlePlateRect && title.element) {
     const plate = svgElement("rect", {
-      class: "cls-8 composition-focus-title-plate",
+      class: "composition-focus-title-plate",
+      fill: "#918069", "fill-opacity": 0.06,
       x: Math.max(labelRect.x, textRect.x - 2), y: textRect.y - 2,
       width: Math.min(labelRect.width, title.width + 4), height: title.height + 4,
     });
@@ -6311,12 +6337,14 @@ function renderSelectedYearHeader(svg) {
   // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
   const headerCenterY = 78;
   const yearText = svgElement("text", {
-    class: "cls-49",
+    class: "selected-year-heading",
     x: 960,
     y: headerCenterY,
     "text-anchor": "middle",
     "dominant-baseline": "central",
   });
+  yearText.style.writingMode = "horizontal-tb";
+  yearText.style.textOrientation = "mixed";
   yearText.style.fontSize = "32px";
   yearText.style.fontFamily = LEFT_PANEL_FONT;
   yearText.style.fill = "#563905";
@@ -6382,7 +6410,7 @@ function bindEntityTexts(svg) {
   d3.select(svg)
     .selectAll("text")
     .each(function () {
-      if (this.closest(".dynamic-tree-layer, .dynamic-evolution-layer")) return;
+      if (this.closest(".dynamic-tree-layer, .dynamic-evolution-layer, .dynamic-composition-layer")) return;
       const entity = this.dataset.entityId
         ? entityMap.get(Number(this.dataset.entityId))
         : titleMap.get(normalizeText(this));
@@ -11717,6 +11745,8 @@ onUnmounted(() => {
 }
 
 .svg-mount :deep(.detail-evidence-action-text) {
+  writing-mode: horizontal-tb;
+  text-orientation: mixed;
   fill: #563905;
   font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;
   font-size: 12px;
@@ -11965,15 +11995,16 @@ onUnmounted(() => {
 
 .svg-mount :deep(.composition-institution-border) {
   fill: none;
-  stroke: #563905;
+  stroke: #918069;
+  stroke-opacity: 0.6;
 }
 
 .svg-mount :deep(.composition-level-1) {
-  stroke-width: 3px;
+  stroke-width: 1.15px;
 }
 
 .svg-mount :deep(.composition-level-2) {
-  stroke-width: 2px;
+  stroke-width: 1.15px;
 }
 
 .svg-mount :deep(.composition-level-3) {
