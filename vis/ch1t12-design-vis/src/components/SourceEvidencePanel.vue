@@ -49,7 +49,6 @@
         </article>
       </template>
     </div>
-    <footer class="reader-footer"><p>网络录入本 · 相关原文供对照查阅</p><span>{{ docked ? "Esc 收起" : "Esc 关闭" }}</span></footer>
   </aside>
 </template>
 <script setup>
@@ -171,14 +170,10 @@ a:hover { color: #4e2d10; }
 .reader-state p { line-height: 1.9; color: var(--reader-muted); max-width: 30em; }
 .retry-reader { margin-top: 22px; padding: 10px 18px; background: #eee4d4; border: 1px solid #bda78a; border-radius: 4px; }
 .retry-reader:hover { background: #e4d6c1; }
-.reader-footer { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 13px 32px; border-top: 1px solid var(--reader-rule); font-size: 11px; color: var(--reader-muted); line-height: 1.7; }
-.reader-footer span { flex: none; }
 @media (max-width: 700px) {
   .source-reader { inset: 8px; width: auto; border-radius: 5px; }
   .reader-header { padding: 20px; gap: 12px; }
   .source-reader-body { padding: 0 20px; }
-  .reader-footer { padding: 12px 20px; }
-  .reader-footer span { display: none; }
   .dictionary-excerpt { padding: 16px; }
   .source-original { font-size: 18px; }
   h2 { font-size: 25px; }
@@ -188,9 +183,7 @@ a:hover { color: #4e2d10; }
 .is-docked mark { background: #d9d7a9; }
 .is-docked .dictionary-excerpt { background: rgba(145,128,105,.10); }
 .is-docked a { color: var(--ink-2); }
-.is-docked .reader-footer { font-family: inherit; }
 .is-docked .source-reader-body { padding: 0 12px; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
-.is-docked .reader-footer { padding: 10px 12px; }
 .is-docked .source-original { font-family: inherit; font-size: 17px; line-height: 1.8; }
 .is-docked .evidence-entry { padding: 8px 0 12px; }
 .is-docked h3 { font-family: inherit; font-size: 18px; font-weight: 400; }
