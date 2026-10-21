@@ -5061,7 +5061,7 @@ function renderDynamicHierarchy(svg) {
 
     nodeGroup.style.cursor = "pointer";
 
-    if (compositionDetailButtonVisible({
+    if (inlineCompositionGeometry(node.data.id).staff.length > 0 && compositionDetailButtonVisible({
       isVirtual: node.data.isVirtual,
       isExpanded,
       isSelected: node.data.id === selectedId.value,
