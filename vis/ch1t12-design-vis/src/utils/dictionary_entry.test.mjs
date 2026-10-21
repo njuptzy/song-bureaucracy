@@ -168,3 +168,15 @@ test('借用来源词条仍按来源栏目顺序摘句，不展示整条或补�
   assert.equal(sections[1].text, '主辖支收司掌某事。');
   assert.equal(sections.some(x => x.text.includes('机构总掌')), false);
 });
+
+test("职掌内混入的明确编制标题不作为岗位职掌", async () => {
+  const { sourceMentions, separateDutyComposition } = await import('./dictionary_entry.js');
+  const entry = { title: '在京斗秤务', duty: '掌监制斗、秤。编制 设监斗秤务官二人。吏额有都料、专知官（《宋会要·职官》27之2）。' };
+  const split = separateDutyComposition(entry);
+  assert.equal(split.duty, '掌监制斗、秤。');
+  assert.match(split.composition, /都料/);
+  assert.deepEqual(sourceMentions(entry, '都料').duty, []);
+  assert.equal(sourceMentions(entry, '都料').composition.length, 1);
+  assert.match(entry.duty, /编制/);
+  assert.equal(separateDutyComposition({ duty: '掌编制文书。' }).duty, '掌编制文书。');
+});

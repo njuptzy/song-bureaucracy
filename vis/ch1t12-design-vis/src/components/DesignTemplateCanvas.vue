@@ -143,6 +143,7 @@ import {
   mergedSectionNote,
   resolveEntityDictionary,
   sourceMentions,
+  separateDutyComposition,
 } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
 import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
@@ -2832,7 +2833,7 @@ function inlineDetailValues(entity) {
   // 没有独立词条时借用来源词条：只摘出其中提到本实体的句子，按所在栏目放置并标明
   // 出处；来源词条讲的往往是别的机构（如“三司”条之于三司都主辖支收司），不能把它
   // 整段沿革、职掌挪给本实体。
-  const dictionary = via ? {} : (resolvedDictionary.entry || {});
+  const dictionary = via ? {} : separateDutyComposition(resolvedDictionary.entry || {});
   const mentions = { origin: [], duty: [], composition: [], other: [] };
   for (const entry of via ? resolvedDictionary.sourceEntries : []) {
     const found = sourceMentions(entry, entity.title);
@@ -7678,12 +7679,32 @@ function updateGroupChangeDetails(svg, group) {
 // 详情异步补全时只更新图内展开页文字，保留主图布局和编制滚动位置。
 function updateInlineOfficialPage(page) {
   const official = entityMap.get(Number(page.dataset.inlineOfficialPage));
-  const description = page.querySelector("text.cls-66");
-  if (!official || !description) return;
+  if (!official) return;
+  page.querySelector("text.cls-66")?.remove();
   const loaded = !props.data.entityDetailStatus || props.data.entityDetailStatus[official.id] === "loaded";
-  const text = loaded ? inlineDetailValues(official)[inlineDetailField.value] : "";
-  if (text) wrapVerticalText(description, text, 11, 12, 10.2);
-  else description.replaceChildren();
+  const text = loaded ? inlineDetailValues(official).duty : "正在载入…";
+  let content = page.querySelector("foreignObject.inline-duty-page");
+  if (!content) {
+    content = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+    content.setAttribute("class", "inline-duty-page");
+    content.setAttribute("x", "822.52");
+    content.setAttribute("y", String(INLINE_COMPOSITION.barY + 9));
+    content.setAttribute("width", String(INLINE_COMPOSITION.pageWidth - 20));
+    content.setAttribute("height", String(INLINE_COMPOSITION.barHeight - 18));
+    const box = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    box.style.cssText = `height:100%;display:flex;flex-direction:column;color:#351704;font-family:${LEFT_PANEL_FONT};font-size:10px;line-height:1.5;`;
+    const heading = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    heading.textContent = "执掌";
+    heading.style.cssText = "flex:none;font-size:11px;margin-bottom:4px;";
+    const body = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    body.className = "inline-duty-body";
+    body.style.cssText = "min-height:0;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;";
+    box.append(heading, body);
+    content.appendChild(box);
+    content.addEventListener("wheel", (event) => event.stopPropagation());
+    page.appendChild(content);
+  }
+  content.querySelector(".inline-duty-body").textContent = text;
   let title = page.querySelector(":scope > title");
   if (!title) {
     title = document.createElementNS("http://www.w3.org/2000/svg", "title");

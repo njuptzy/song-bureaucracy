@@ -131,11 +131,23 @@ export function mentionNames(title = "", sourceTitle = "") {
   return [...new Set(names)].filter((candidate) => candidate === name || !source.includes(candidate));
 }
 
+// OCR sometimes embeds an explicit 编制 heading in the 职掌 field.
+// Split only that heading for display; preserve the stored transcription.
+export function separateDutyComposition(entry = {}) {
+  const duty = String(entry.duty || "");
+  const heading = /(?:^|(?<=[。；）)])|\n)\s*编制(?:[：:]\s*|\s+)(?=设|置|官|吏|有)/u.exec(duty);
+  if (!heading) return entry;
+  const tail = duty.slice(heading.index).replace(/^\s*编制[：:]?\s*/, "");
+  return { ...entry, duty: duty.slice(0, heading.index).trim(),
+    composition: [entry.composition, tail].filter(Boolean).join("\n") };
+}
+
 const SENTENCE_END = /[。；]/;
 
 // 从来源词条中摘出提到本实体的整句（句首到句号或分号，不截断），按所在栏目归类
 // （本机构无独立词条时使用）。不把来源词条讲别的机构的整段沿革、职掌挪给本机构。
 export function sourceMentions(entry = {}, title = "") {
+  entry = separateDutyComposition(entry);
   const result = { origin: [], duty: [], composition: [], other: [] };
   const names = mentionNames(title, entry.title);
   const fields = [
