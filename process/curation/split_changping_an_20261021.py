@@ -29,7 +29,7 @@ def repair(path):
         db.execute('UPDATE Timepoints SET prev_id=NULL WHERE id=1022')
         reason = '依据司农寺条编制“设案一，即常平案”，将司农寺常平案与三司度支部常平案（实体530）拆分；现有证据不支持两者为同一实体或转隶，保留时间点及关系、引用ID，断开误串的时间链。司农寺前缀用于同名消歧。'
         for table, target in [('Entities',new_id), ('Timepoints',6162), ('Timepoints',1022), ('Relationships',5235)]:
-            db.execute('INSERT INTO BuildRecords(target_table,target_id,source_entry,source_page,decision) VALUES(?,?,?,?,?)', (table,target,'司农寺；常平案','358；135',reason))
+            db.execute('INSERT INTO BuildRecords(target_table,target_id,source_entry,source_page,decision) VALUES(?,?,?,?,?)', (table,target,'常平案' if target == 1022 else '司农寺','135' if target == 1022 else '358',reason))
         assert db.execute('SELECT * FROM Citations ORDER BY id').fetchall() == before_citations
         assert db.execute('PRAGMA foreign_key_check').fetchall() == before_fk
         assert not db.execute('SELECT t.id FROM Timepoints t JOIN Timepoints p ON p.id=t.prev_id WHERE t.id IN (6162,1022,15841) AND t.entity_id<>p.entity_id').fetchall()
