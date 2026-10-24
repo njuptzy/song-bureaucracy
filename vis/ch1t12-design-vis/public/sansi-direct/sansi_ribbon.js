@@ -12,7 +12,7 @@ const d3 = globalThis.d3;
 import { buildDirectGroups } from "./direct_groups.js?v=20261025j";
 import { buildDirectFocus } from "./direct_focus.js?v=semantics-1";
 import { relationKind, relationLabel, isMerge, isSplit } from "./data_semantics.js";
-import { layoutParentOf, parentIdsAt, canShareSuccessionRow, bundleRelations, sameMoment } from "./relation_geometry.js";
+import { layoutParentOf, parentIdsAt, createDepartmentResolver, canShareSuccessionRow, bundleRelations, sameMoment } from "./relation_geometry.js?v=department-2";
 import { rootFanGeometry } from "./direct_focus_layout.js?v=focus-fit-2";
 import { parentRenameBoundaries, continuousRectDash } from "./parent_rename_continuity.js?v=1";
 // 主项目的历史时间轴（重大事件、帝王、年号、年份）：原稿 SVG 与绑定代码原样拷自主项目，见 main-project/SOURCE.md
@@ -945,15 +945,7 @@ function render(raw, widthOverride = null) {
     ])].map((id) => model.orgById.get(id)).filter((parent) => parent && parent.id !== org.id);
     lastModel = model;
     directParentOf = parentOf;
-    const deptOf = (org) => {
-      const seen = new Set();
-      for (let node = parentOf(org); node && !seen.has(node.id); node = parentOf(node)) {
-        seen.add(node.id);
-        if (TRUNK_TITLES.has(node.title)) return null;
-        if (PRIMARY_KEYS.includes(node.title)) return node.title;
-      }
-      return null;
-    };
+    const deptOf = createDepartmentResolver(model.orgById, PRIMARY_KEYS, TRUNK_TITLES);
     const fixedTitles = new Set(primarySpecs.flatMap((spec) => (spec.items || []).map(([title]) => title)));
     const allOthers = raw.orgs.map((org) => model.orgById.get(org.id)).filter((org) => org && !primaryTitles.has(org.title));
     // 收展：三部下属看该部是否展开；其余下级看直接上级是否展开（且上级本身画出）；

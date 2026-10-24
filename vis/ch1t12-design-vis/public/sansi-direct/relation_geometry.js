@@ -21,6 +21,42 @@ export function parentIdsAt(org, moment) {
     .flatMap((span) => span.parents || []))];
 }
 
+// 一整条机构只有在各时期始终归属同一部时，才能整体嵌入该部。
+// 中间上级的隶属也随时间查询，不能把“曾经属于”或最长父链扩展至全时期。
+export function createDepartmentResolver(orgById, departmentTitles, rootTitles) {
+  const departments = new Set(departmentTitles), roots = new Set(rootTitles);
+  const boundaries = [...new Set([...orgById.values()].flatMap((org) => (org.intervals || [])
+    .flatMap((span) => [span.start, span.end])))].sort((a, b) => a - b);
+  const resolved = new Map();
+  const at = (org, moment, seen = new Set()) => {
+    if (seen.has(org.id)) return new Set([null]);
+    const active = (org.intervals || []).filter((span) => span.start <= moment && moment < span.end);
+    if (!active.length) return new Set([null]);
+    if (departments.has(org.title)) return new Set([org.title]);
+    if (roots.has(org.title)) return new Set([null]);
+    const parents = [...new Set(active.flatMap((span) => span.parents || []))]
+      .map((id) => orgById.get(id)).filter(Boolean);
+    if (!parents.length) return new Set([null]);
+    const path = new Set([...seen, org.id]);
+    return new Set(parents.flatMap((parent) => [...at(parent, moment, path)]));
+  };
+  return (org) => {
+    if (resolved.has(org.id)) return resolved.get(org.id);
+    const values = new Set();
+    for (const span of org.intervals || []) {
+      const cuts = [span.start, ...boundaries.filter((t) => t > span.start && t < span.end), span.end];
+      for (let i = 1; i < cuts.length; i++) {
+        if (cuts[i] <= cuts[i - 1]) continue;
+        for (const value of at(org, (cuts[i - 1] + cuts[i]) / 2)) values.add(value);
+        if (values.has(null) || values.size > 1) { resolved.set(org.id, null); return null; }
+      }
+    }
+    const result = values.size === 1 ? [...values][0] : null;
+    resolved.set(org.id, result);
+    return result;
+  };
+}
+
 export function canShareSuccessionRow(link, source, target) {
   if (!['rename', 'reorganize', 'merge', 'incorporate', 'split'].includes(relationKind(link))) return false;
   if (link.sameTime === false || (link.temporalStatus && link.temporalStatus !== 'exact')) return false;

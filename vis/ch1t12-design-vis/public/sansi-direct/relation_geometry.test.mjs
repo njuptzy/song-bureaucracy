@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bundleRelations, canShareSuccessionRow, layoutParentOf, parentIdsAt } from './relation_geometry.js';
+import { bundleRelations, canShareSuccessionRow, layoutParentOf, parentIdsAt, createDepartmentResolver } from './relation_geometry.js';
+import fs from 'node:fs';
 
 const link = (kind, attrs = {}) => ({ kind, semanticKind: kind, moment: 1000, x: 30, source: 1, target: 3, ...attrs });
 test('确认的同刻合并保留每一个来源，分拆保留每一个去向', () => {
@@ -37,4 +38,44 @@ test('相接区间本身不证明承接；明确关系也必须比较事发时�
     assert.equal(canShareSuccessionRow(link('rename', {temporalStatus}), a, b), false);
   }
   assert.equal(canShareSuccessionRow(link('rename'), {intervals: [{...a.intervals[0], displayOnly: true}]}, b), false);
+});
+
+test('跨期直属与部属、跨部归属都不能把整条历史嵌入某一部', () => {
+  const span = (start, end, parents) => ({start, end, parents});
+  const orgs = [
+    {id: 1, title: '根', intervals: [span(0, 100, [])]},
+    {id: 2, title: '甲部', intervals: [span(0, 100, [1])]},
+    {id: 3, title: '乙部', intervals: [span(0, 100, [1])]},
+    {id: 4, title: '中间机构', intervals: [span(0, 40, [2]), span(40, 100, [3])]},
+    {id: 5, title: '直属转部属', intervals: [span(0, 40, [1]), span(40, 100, [2])]},
+    {id: 6, title: '跨部下级', intervals: [span(0, 100, [4])]},
+    {id: 7, title: '后设下级', intervals: [span(50, 100, [4, 999])]},
+    {id: 8, title: '同部换父', intervals: [span(50, 60, [3]), span(60, 100, [4])]},
+    {id: 9, title: '循环', intervals: [span(0, 100, [9])]},
+  ];
+  const resolve = createDepartmentResolver(new Map(orgs.map((o) => [o.id, o])), ['甲部', '乙部'], ['根']);
+  assert.equal(resolve(orgs[4]), null);
+  assert.equal(resolve(orgs[5]), null);
+  assert.equal(resolve(orgs[6]), '乙部');
+  assert.equal(resolve(orgs[7]), '乙部');
+  assert.equal(resolve(orgs[8]), null);
+});
+
+test('实际三司数据：只纠正在京斗秤务的全时期部门归类，不改其他123个对象的分组判定', () => {
+  const data = JSON.parse(fs.readFileSync(new URL('./data.json', import.meta.url), 'utf8'));
+  const byId = new Map(data.orgs.map((o) => [o.id, o]));
+  const primary = ['盐铁', '度支', '户部'], roots = ['三司', '总计司'];
+  const resolve = createDepartmentResolver(byId, primary, roots);
+  const old = (org) => {
+    const seen = new Set();
+    for (let parent = layoutParentOf(org, byId); parent && !seen.has(parent.id); parent = layoutParentOf(parent, byId)) {
+      seen.add(parent.id);
+      if (roots.includes(parent.title)) return null;
+      if (primary.includes(parent.title)) return parent.title;
+    }
+    return null;
+  };
+  const children = data.orgs.filter((o) => !primary.includes(o.title) && !roots.includes(o.title));
+  assert.deepEqual(children.filter((o) => resolve(o) !== old(o)).map((o) => o.title), ['在京斗秤务']);
+  assert.equal(resolve(data.orgs.find((o) => o.title === '在京斗秤务')), null);
 });
