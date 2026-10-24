@@ -12,6 +12,7 @@ const d3 = globalThis.d3;
 import { buildDirectGroups } from "./direct_groups.js?v=20261025j";
 import { buildDirectFocus } from "./direct_focus.js?v=focus-fit-2";
 import { rootFanGeometry } from "./direct_focus_layout.js?v=focus-fit-2";
+import { parentRenameBoundaries, continuousRectDash } from "./parent_rename_continuity.js?v=1";
 // 主项目的历史时间轴（重大事件、帝王、年号、年份）：原稿 SVG 与绑定代码原样拷自主项目，见 main-project/SOURCE.md
 import { bindHierarchyHistory } from "./main-project/hierarchy_history.js";
 import { HISTORY_GEOMETRY } from "./main-project/history_geometry.js";
@@ -1691,8 +1692,11 @@ function render(raw, widthOverride = null) {
       }
       continue;
     }
+    const renamedParentEdges = DIRECT_ONLY ? parentRenameBoundaries(org, model.links) : new Set();
     let runLabeled = false;   // 相接的各段（只是隶属变化）算一段：开头写不下名字的，在其后第一个写得下的段补写
     org.intervals.forEach((interval, index) => {
+      const openLeft = renamedParentEdges.has(index);
+      const openRight = renamedParentEdges.has(index + 1);
       const fill = memberFill(item);
       const previous = org.intervals[index - 1];
       const x0 = x(interval.start);
@@ -1734,13 +1738,18 @@ function render(raw, widthOverride = null) {
         // 有下级的机构：画一个把下级都框进去的家族框（上级本行即框顶的标题条）
         const frameIn = contained ? NEST_PAD : 0;
         const span = contained ? enclosingSpan(item, interval.start, interval.end) : null;
-        const fx0 = span && Math.abs(x(span.start) - x0) < 1 ? frameIn : 0, fx1 = span && Math.abs(x(span.end) - x1) < 1 ? frameIn : 0;
+        const fx0 = !openLeft && span && Math.abs(x(span.start) - x0) < 1 ? frameIn : 0, fx1 = !openRight && span && Math.abs(x(span.end) - x1) < 1 ? frameIn : 0;
         // 直属版家族轮廓本是等高的矩形（见 familyPath），内缩时直接按其下缘画框
-        const deepest = DIRECT_ONLY ? Math.max(y1, ...frameMoments(band, interval).map((t) => familyBottom(band, org, t, y1))) : 0;
+        const frameBottom = (span) => Math.max(y1, ...frameMoments(band, span).map((t) => familyBottom(band, org, t, y1)));
+        const deepest = DIRECT_ONLY ? frameBottom(interval) : 0;
         const framePath = DIRECT_ONLY ? `M${x0 + fx0},${y0} H${x1 - fx1} V${deepest} H${x0 + fx0}${!contained && interval.start <= START + EPS ? "" : " Z"}` : familyPath(band, org, interval, y0, y1);
         bandLayer.append("path").attr("class", "contained-family-surface family-contour family-frame")
           .attr("data-depth", depth).attr("data-entity-id", org.id)
-          .attr("d", framePath).attr("fill", contained ? "transparent" : fill).attr("mask", `url(#${maskId})`);
+          .attr("d", framePath).attr("fill", contained ? "transparent" : fill).attr("mask", `url(#${maskId})`)
+          .style("stroke-dasharray", DIRECT_ONLY && (openLeft || openRight)
+            ? continuousRectDash(x1 - fx1 - x0 - fx0, deepest - y0,
+              openLeft ? frameBottom(previous) - y0 : 0,
+              openRight ? frameBottom(org.intervals[index + 1]) - y0 : 0) : null);
       }
 
       const continues = previous && Math.abs(previous.end - interval.start) < EPS;
@@ -1776,11 +1785,16 @@ function render(raw, widthOverride = null) {
         let ex1 = cut != null ? Math.min(sx1, x(cut)) : sx1;
         let nx0 = sx0;
         const outer = contained ? enclosingSpan(item, a, b) : null;
-        if (outer && Math.abs(x(outer.start) - nx0) < 1) nx0 += NEST_PAD;
-        if (outer && Math.abs(x(outer.end) - ex1) < 1) ex1 -= NEST_PAD;
+        if (outer && !(openLeft && index === 0) && Math.abs(x(outer.start) - nx0) < 1) nx0 += NEST_PAD;
+        if (outer && !(openRight && index + 2 === cuts.length) && Math.abs(x(outer.end) - ex1) < 1) ex1 -= NEST_PAD;
         if (ex1 - nx0 < 0.5) continue;
-        g.append("rect").attr("x", nx0).attr("y", rows.y0).attr("width", Math.max(1, ex1 - nx0)).attr("height", rows.y1 - rows.y0)
+        const rect = g.append("rect").attr("x", nx0).attr("y", rows.y0).attr("width", Math.max(1, ex1 - nx0)).attr("height", rows.y1 - rows.y0)
           .attr("fill", contained ? "transparent" : fill).call(openAtRoot, contained || index > 0 ? null : a);
+        // 上级改名已在上层标注：下级连续存续，前段右边和后段左边均不再描线。
+        const joinLeft = openLeft && index === 0;
+        const joinRight = openRight && index + 2 === cuts.length && Math.abs(ex1 - x1) < 0.5;
+        if (joinLeft || joinRight) rect.style("stroke-dasharray", continuousRectDash(
+          +rect.attr("width"), +rect.attr("height"), joinLeft || (!contained && a <= START + EPS), joinRight));
         // 中途并入后变粗的一段（如修造案并竹木案），在粗带起点重写名称
         const reFit = index > 0 ? fitItemLabel(item, org.title, sx1 - sx0 - (contained ? 28 + NEST_PAD : 8), rows.y1 - rows.y0 - 1) : null;
         if (reFit) appendLabel(textLayer, { x: sx0 + (contained ? 24 : 3), cy: contained ? memberCenter(item, a) : (rows.y0 + rows.y1) / 2, fit: reFit });
