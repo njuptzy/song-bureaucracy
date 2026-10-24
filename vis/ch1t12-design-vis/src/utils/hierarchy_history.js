@@ -251,14 +251,14 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         timelineDataLayer.appendChild(label);
       }
 
-      // 年号区间和起始竖线全部保留。起止年份跨度不足 4 年的年号不显示文字，
-      // 达到年限后再检查格宽，放不下完整名称则隐藏文字，避免密集省略号。
+      // 年号区间和起始竖线全部保留；按当前映射后的格宽显示完整名称。
+      // 鱼眼拉宽的短年号及时补出，压窄后放不下的隐藏，文字不跨相邻年号。
       const labelY = 982.24;
       const labelFontSize = 10;
       const eraLabels = layoutTimelineEraLabels(
         eraRecords,
         (year) => yearScale(Math.min(YEAR_MAX + 1, year)),
-        { minYears: 4, fontSize: labelFontSize, padding: 0 },
+        { fontSize: labelFontSize, padding: 2 },
       );
 
       for (const era of eraLabels) {
@@ -273,7 +273,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         separator.setAttribute("pointer-events", "none");
         timelineDataLayer.appendChild(separator);
 
-        if (!era.labelVisible || (!preserveDesignAxis && !historyNameFits(era.name, era.slotWidth, 10, 4))) continue;
+        if (!era.labelVisible || !historyNameFits(era.name, era.labelSlotWidth, labelFontSize, 0)) continue;
 
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", eraClass);

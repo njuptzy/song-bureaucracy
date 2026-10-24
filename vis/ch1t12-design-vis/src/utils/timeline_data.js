@@ -120,12 +120,11 @@ export function buildTimelineYearTicks(yearMin, yearMax, step = 10) {
 /**
  * 为年号文字分配各自的真实时间段。
  *
- * 年号的起止竖线和时间段始终保留；文字是否显示只由起止年份跨度决定，
- * 不因年号字数改变阈值。达到阈值但文字过长时，在自己的时间格内截成省略号，
- * 这样短年号不会被硬挤到邻近年号上方。
+ * 年号的起止竖线和时间段始终保留；默认按映射后的格宽显示完整名称。
+ * 局部拉宽后短年号也能显示，压窄后放不下的名称隐藏，不挤入相邻时间格。
  */
 export function layoutTimelineEraLabels(eras, xOf, options = {}) {
-  const minYears = Number(options.minYears) > 0 ? Number(options.minYears) : 4;
+  const minYears = Math.max(0, Number(options.minYears) || 0);
   const fontSize = Number(options.fontSize) > 0 ? Number(options.fontSize) : 10;
   const padding = Number.isFinite(Number(options.padding))
     ? Math.max(0, Number(options.padding))
@@ -158,14 +157,7 @@ export function layoutTimelineEraLabels(eras, xOf, options = {}) {
     const labelSlotWidth = Math.max(0, labelEndX - item.startX - padding * 2);
     const maxCharacters = Math.floor(labelSlotWidth / fontSize);
     const codePoints = Array.from(item.name);
-    let labelText = item.name;
-    if (maxCharacters <= 0) {
-      labelText = "";
-    } else if (codePoints.length > maxCharacters) {
-      labelText = maxCharacters === 1
-        ? "…"
-        : `${codePoints.slice(0, maxCharacters - 1).join("")}…`;
-    }
+    const labelText = codePoints.length <= maxCharacters ? item.name : "";
     item.labelSlotStartX = item.startX + padding;
     item.labelSlotEndX = Math.max(item.labelSlotStartX, labelEndX - padding);
     item.labelSlotWidth = labelSlotWidth;

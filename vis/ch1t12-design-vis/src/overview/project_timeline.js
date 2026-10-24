@@ -76,11 +76,11 @@ export function projectTimelineKeyboardRange(key, range, domain = [960, 1280]) {
 }
 
 // Export the label plan for invariant tests; production uses the same shared
-// helpers through bindHierarchyHistory, so the four-year rule stays identical.
+// helpers through bindHierarchyHistory, using the current mapped space for labels.
 export function projectTimelineLabelPlan(meta, range, width) {
   const { x } = projectTimelineScale(range, width);
   return {
-    eras: layoutTimelineEraLabels(normalizeTimelineEras(meta?.eras), x, { minYears: 4, fontSize: 10, padding: 0 }),
+    eras: layoutTimelineEraLabels(normalizeTimelineEras(meta?.eras), x, { fontSize: 10, padding: 2 }),
     reigns: layoutTimelineEmperorLabels(normalizeTimelineEmperorReigns(meta?.emperorReigns), x, { fontSize: 14.26, padding: 0 }),
   };
 }
