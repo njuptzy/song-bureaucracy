@@ -1904,8 +1904,11 @@ function render(raw, widthOverride = null) {
         itemLayer.append("path").attr("class", "band merge-source-surface")
           .datum({org: source.org, band, item: source}).attr("d", d).attr("fill", COLOR.institution);
       }
-      itemLayer.append("rect").attr("class", "band merge-result-surface")
+      // 合并结果与普通机构共用带有层级的分组，统一填充、边框和选中样式。
+      itemLayer.append("g").attr("class", "band")
+        .attr("data-depth", depthOf(target)).attr("data-entity-id", target.org.id)
         .datum({org: target.org, band, item: target})
+        .append("rect").attr("class", "merge-result-surface")
         .attr("x", join - .3).attr("y", top).attr("width", end - join + .3).attr("height", bottom - top)
         .attr("fill", DIRECT_ONLY ? "transparent" : COLOR.institution)
         .attr("stroke", DIRECT_ONLY ? "#918069" : null).attr("stroke-width", DIRECT_ONLY ? 0.8 : null);
