@@ -10,7 +10,9 @@
 const d3 = globalThis.d3;
 
 import { buildDirectGroups } from "./direct_groups.js?v=20261025j";
-import { buildDirectFocus } from "./direct_focus.js?v=focus-fit-2";
+import { buildDirectFocus } from "./direct_focus.js?v=semantics-1";
+import { relationKind, relationLabel, isMerge, isSplit } from "./data_semantics.js";
+import { layoutParentOf, parentIdsAt, canShareSuccessionRow, bundleRelations, sameMoment } from "./relation_geometry.js";
 import { rootFanGeometry } from "./direct_focus_layout.js?v=focus-fit-2";
 import { parentRenameBoundaries, continuousRectDash } from "./parent_rename_continuity.js?v=1";
 // 主项目的历史时间轴（重大事件、帝王、年号、年份）：原稿 SVG 与绑定代码原样拷自主项目，见 main-project/SOURCE.md
@@ -22,7 +24,7 @@ import {
   START, END, LEFT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, STRIPS, COLLECTIVE_ALIASES,
   escapeHtml, textWidth, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
   bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
-} from "./common.js?v=20261025j";
+} from "./common.js?v=semantics-1";
 
 // 分支版：上级以宽带包含下级；带内细带保留各自存续边界和真实分合。
 const BRANCH = document.body.dataset.layout === "branch";
@@ -326,16 +328,15 @@ let FOCUS_NAT = 0;
 let CTX_ROWS = [];
 let ALL_ROW_EXTRA = 0;     // 上下文与焦点都放足后仍有余，各行再平均加高
 function foundingNote(org, interval) {
-  if (interval.start <= START + EPS) return null;
-  const events = org.events.filter((event) => Math.abs(event.moment - interval.start) < 0.05);
-  // 区间只记到年、记载写到月的（行在三司太平兴国四年四月置），同年的设立记载也算
-  const event = events.find((e) => ["establish", "split", "restore", "reorganize", "rename"].includes(e.type)) || events[0]
-    || org.events.find((e) => (e.type === "establish" || /置/.test(e.event)) && Math.floor(e.moment) === Math.floor(interval.start + EPS));
+  if (interval.displayOnly || interval.start <= START + EPS) return null;
+  const event = org.events.find((event) => sameMoment(event.moment, interval.start)
+    && event.effect === "activate");
   if (!event) return null;
   const clauses = event.event.split(/[，；]/).filter(Boolean);
   let clause = clauses.find((c) => /[置设分改]/.test(c)) || clauses[0] || "";
   if (clause.length > 10 && /置/.test(clause)) clause = /创置/.test(clause) ? "创置" : "始置";
-  return { moment: interval.start, text: clause.length > 10 ? `${clause.slice(0, 9)}…` : clause, event };
+  const text = clause.length > 10 ? `${clause.slice(0, 9)}…` : clause;
+  return { moment: interval.start, text: `${text}${event.timeBasis?.status === 'inferred' ? '（推定）' : ''}`, event };
 }
 
 // 撤销（按例图平头截止）：取终点那一刻或同年的罢废记载，挑含“罢、废、撤、省、并”的一句作注
@@ -344,15 +345,15 @@ function foundingNote(org, interval) {
 function permanentlyAbolished(model, org) {
   const last = org.intervals.reduce((a, b) => (b.end > a.end ? b : a), org.intervals[0]);
   if (!last || last.end >= 1081.9 || last.exit?.kind !== "撤") return false;
-  if (!org.events.some((e) => e.type === "abolish" && Math.abs(e.moment - last.end) < 1.2)) return false;
-  return !model.links.some((link) => link.source === org.id && link.target !== org.id && Math.abs(link.moment - last.end) < 1.2);
+  if (!org.events.some((e) => e.type === "abolish" && e.effect === "deactivate" && sameMoment(e.moment, last.end))) return false;
+  return !model.links.some((link) => link.source === org.id && link.target !== org.id && sameMoment(link.moment, last.end));
 }
 
 // 终点注记：废罢、并入、合并三种终止一样标 ▲（编码统一：凡色带因本机构的记载而止，都注年份与原文短语）
 const ENDING_TYPES = new Set(["abolish", "incorporate", "merge"]);
 function abolishNote(org, interval) {
-  const event = org.events.find((e) => ENDING_TYPES.has(e.type) && Math.abs(e.moment - interval.end) < 0.05)
-    || org.events.find((e) => ENDING_TYPES.has(e.type) && Math.abs(e.moment - interval.end) < 1.2);
+  if (interval.displayOnly) return null;
+  const event = org.events.find((e) => e.effect === "deactivate" && ENDING_TYPES.has(e.type) && sameMoment(e.moment, interval.end));
   if (!event) return null;
   const clauses = event.event.split(/[，；（(]/).filter(Boolean);
   let clause = clauses.find((c) => /[罢废撤省并合]/.test(c)) || (event.type === "abolish" ? "罢" : "并入");
@@ -387,22 +388,9 @@ function staffNotes(model, org) {
   return notes;
 }
 
-// 宋初在场须有记载（宋初、北宋初、建隆、宋前期）。区间起于 960 而无此类记载的，
-// 只是缺年份时落在起点的默认值：不能据此从三司根部连出（按“有前身才连”的编码，根部连线表示宋初沿置）
-const songStartAttested = (org) => org.events.some((event) => event.moment <= START + EPS
-  && /宋初|建隆|宋前期/.test(event.time || "") && !/未载/.test(event.time || ""));
-
-// 宋初未见记载的：有设立、分置记载的（西染院开宝九年由染院分置、京西河洛抽税竹木务淳化至道间已设）从该记载起画；
-// 连设立记载也没有的（祗候库、药蜜库、催驱司、三司使厅）标“始设未载”，不画成宋初已有
-function trimUnattestedStarts(data) {
-  for (const org of data.orgs) {
-    if (!org.intervals.length || org.intervals[0].start > START + EPS || songStartAttested(org)) continue;
-    const founding = org.events.find((event) => event.moment > START + EPS && ["establish", "split"].includes(event.type));
-    if (!founding) { if (org.events.length) org.unattestedStart = true; continue; }
-    org.intervals = org.intervals.filter((span) => span.end > founding.moment + EPS);
-    if (org.intervals[0].start < founding.moment) Object.assign(org.intervals[0], { start: founding.moment, startLabel: founding.time });
-  }
-}
+// 由数据层依据真实记载标注，绘制层不再以“宋初”等关键词裁剪存续。
+const songStartAttested = (org) => org.startAttested === true
+  && org.intervals.some((span) => !span.displayOnly && span.start <= START + EPS);
 
 // 三部分治期间三司未撤：数据生成时已按三司连续存续处理（build/sanbu_continuity.mjs），这里不再补段
 const TRUNK_ROOT_TITLES = ["三司", "总计司"];
@@ -453,11 +441,10 @@ function layout(model, x) {
       const lastEnd = (org) => Math.max(...org.intervals.map((span) => span.end));
       // 承接：演变关系前者止、后者起于同一时刻，且同一上级
       const next = new Map(), prev = new Map();
-      for (const link of model.links) {
+      for (const link of [...model.links].sort((a, b) => a.id - b.id)) {
         const a = model.orgById.get(link.source), b = model.orgById.get(link.target);
         if (!a || !b || a === b || !memberIds.has(a.id) || !memberIds.has(b.id) || next.has(a.id) || prev.has(b.id)) continue;
-        if (Math.abs(lastEnd(a) - link.moment) > 0.6 || Math.abs(firstStart(b) - link.moment) > 0.6 || firstStart(b) < lastEnd(a) - 0.05) continue;
-        if (upper(a) !== upper(b)) continue;
+        if (!canShareSuccessionRow(link, a, b)) continue;
         next.set(a.id, b); prev.set(b.id, a);
       }
       const chainOf = (org) => { const list = [org]; for (let o = next.get(org.id); o && !list.includes(o); o = next.get(o.id)) list.push(o); return list; };
@@ -557,7 +544,7 @@ function layout(model, x) {
     const rowCount = spec.braid ? 0 : rows.length;
     // 每行的高：有二级机构的行加高到能容下二级字号
     const memberIds = new Set(band.items.map((item) => item.org.id));
-    const hasInternalMerge = lanes.length && model.links.some((link) => memberIds.has(link.source) && memberIds.has(link.target) && link.source !== link.target);
+    const hasInternalMerge = lanes.length && model.links.some((link) => isMerge(link) && memberIds.has(link.source) && memberIds.has(link.target) && link.source !== link.target);
     // 只放时间未定成员的行（虚线细条）略加高，名称不被上下虚线穿过
     const inRow = (row) => band.items.filter((item) => item.row0 <= row && row <= item.row1);
     const ctxRow = (row) => FOCUS_IDS && !inRow(row).some((item) => FOCUS_IDS.has(item.org.id));
@@ -579,14 +566,15 @@ function layout(model, x) {
         if (spec.existenceOnly) {
           // 概览隐藏演变轮廓，但每次出现仍须标明原因；不能只认 establish。
           item.notes = item.org.intervals.flatMap((span) => {
+            if (span.displayOnly) return [];
             if (item.org.intervals.some((other) => other !== span && Math.abs(other.end - span.start) < EPS)) return [];
             // 宋初在场的已由三司根部连线表达，不再标“960 始见”
             if (span.start <= START + EPS) return [];
             const event = item.org.events.find((e) => e.effect !== "deactivate"
               && ["establish", "merge", "restore", "split", "rename", "reorganize"].includes(e.type)
-              && Math.abs(e.moment - span.start) < 0.05);
+              && sameMoment(e.moment, span.start));
             const labels = { establish: "始置", merge: "合置", restore: "复置", split: "分置", rename: "改名", reorganize: "改置" };
-            return [{ moment: span.start, text: event ? labels[event.type] : "始见", onset: true,
+            return [{ moment: span.start, text: `${event ? labels[event.type] : '始见'}${span.startTemporalStatus === 'inferred' || event?.timeBasis?.status === 'inferred' ? '（推定）' : ''}`, onset: true,
               event: event || { time: span.startLabel || "时间未载", event: "此段存在记录的起点，不代表确切始置时间" } }];
           });
         }
@@ -949,14 +937,12 @@ function render(raw, widthOverride = null) {
     const PRIMARY_KEYS = ["盐铁", "度支", "户部"];
     const primarySpecs = BANDS.filter((spec) => spec.trunk || PRIMARY_KEYS.includes(spec.key));
     const primaryTitles = new Set(primarySpecs.flatMap((spec) => spec.lanes));
-    // 下级机构也画：每个机构挂在存续最久的上级下；上溯到三部的放回该部带内（与完整版同），
-    // 上溯到三司直属机构的随其归组、排在其下
-    const parentOf = (org) => {
-      const length = new Map();
-      for (const span of org.intervals) for (const id of span.parents) length.set(id, (length.get(id) || 0) + span.end - span.start);
-      const [id] = [...length].sort((a, b) => b[1] - a[1])[0] || [];
-      return id == null ? null : model.orgById.get(id) || null;
-    };
+    // 最长父关系只稳定行序与动画位置；实际隶属、焦点与深度另按各时段求取。
+    const parentOf = (org) => layoutParentOf(org, model.orgById);
+    const parentsOf = (org) => [...new Set([
+      ...org.intervals.flatMap((span) => span.parents || []),
+      ...(org.affiliationRecords || []).filter((record) => record.child === org.id).map((record) => record.parent),
+    ])].map((id) => model.orgById.get(id)).filter((parent) => parent && parent.id !== org.id);
     lastModel = model;
     directParentOf = parentOf;
     const deptOf = (org) => {
@@ -988,11 +974,11 @@ function render(raw, widthOverride = null) {
       || (id === sideState.selected && primaryTitles.has(model.orgById.get(id)?.title));
     const reachable = (org, seen = new Set()) => {
       if (reachMemo.has(org.id)) return reachMemo.get(org.id);
-      let result;
-      const parent = parentOf(org);
-      if (!parent || TRUNK_TITLES.has(parent.title) || seen.has(org.id)) result = true;
-      else if (primaryTitles.has(parent.title)) result = openNow(parent.id);
-      else { seen.add(org.id); result = openNow(parent.id) && isVisible(parent, seen); }
+      if (seen.has(org.id)) return false;
+      const path = new Set([...seen, org.id]);
+      const parents = parentsOf(org);
+      const result = !parents.length || parents.some((parent) => TRUNK_TITLES.has(parent.title)
+        || (openNow(parent.id) && (primaryTitles.has(parent.title) || isVisible(parent, path))));
       reachMemo.set(org.id, result);
       return result;
     };
@@ -1009,8 +995,7 @@ function render(raw, widthOverride = null) {
         if (focusKeep.has(org.id)) return true;
         if (seen.has(org.id) || (isUndatedMember(org) && !directState.showUndated)) return false;
         seen.add(org.id);
-        const parent = parentOf(org);
-        return Boolean(parent && openNow(parent.id) && reachableInFocus(parent, seen));
+        return parentsOf(org).some((parent) => openNow(parent.id) && reachableInFocus(parent, new Set(seen)));
       };
       const expandedFocus = buildDirectFocus({ orgs: model.orgs, links: model.links, selectedId: sideState.selected,
         parentOf, visibleIds: new Set(model.orgs.filter((org) => reachableInFocus(org)).map((org) => org.id)) });
@@ -1023,8 +1008,9 @@ function render(raw, widthOverride = null) {
     directState.hidden = new Map();
     for (const org of allOthers) {
       if (shownNow(org) || isUndatedMember(org)) continue;
-      const parent = parentOf(org);
-      if (parent && !TRUNK_TITLES.has(parent.title)) directState.hidden.set(parent.id, (directState.hidden.get(parent.id) || 0) + 1);
+      for (const parent of parentsOf(org)) if (!TRUNK_TITLES.has(parent.title)) {
+        directState.hidden.set(parent.id, (directState.hidden.get(parent.id) || 0) + 1);
+      }
     }
     const relevantUndated = allOthers.filter(isUndatedMember);
     directState.undatedHidden = relevantUndated.filter((org) => reachable(org) && !shownNow(org));
@@ -1309,7 +1295,7 @@ function render(raw, widthOverride = null) {
     const occupied = band.items.filter((item) => active.has(item.org.id) && item.org.id !== root.id);
     // A merged member occupies its incoming pair's center and combined height.
     for (const link of model.links) {
-      if (link.moment > moment || !active.has(link.target)) continue;
+      if (!isMerge(link) || link.temporalStatus !== 'exact' || link.moment > moment || !active.has(link.target)) continue;
       const source = itemByOrg.get(link.source);
       const target = itemByOrg.get(link.target);
       if (source?.band === band && target?.band === band && Math.abs(source.row0 - target.row0) === 1) occupied.push(source);
@@ -1585,6 +1571,7 @@ function render(raw, widthOverride = null) {
   const mergeOut = new Map();
   const absorbs = new Map();
   for (const link of model.links) {
+    if (!isMerge(link) || link.sameTime === false || link.temporalStatus !== 'exact') continue;
     const source = itemByOrg.get(link.source);
     const target = itemByOrg.get(link.target);
     if (!source || !target || source.band !== target.band || source.band.braid || source.band.existenceOnly || source === target) continue;
@@ -1592,11 +1579,7 @@ function render(raw, widthOverride = null) {
     if (source.row0 === target.row0) continue;
     // 并成的机构本就占着来源那一行（马步军粮料院占马军、步军两行）：也是延续
     if (source.row0 >= target.row0 && source.row1 <= target.row1) continue;
-    // 一分为几（粮料院分为三院、马步军粮料院复分）不是并入：各分支在自己的行上接着走
-    const sameMoment = (l) => Math.abs(l.moment - link.moment) < 0.02;
-    const fanOut = model.links.filter((l) => l.source === link.source && sameMoment(l) && itemByOrg.get(l.target)?.band === source.band).length;
-    const fanIn = model.links.filter((l) => l.target === link.target && sameMoment(l) && itemByOrg.get(l.source)?.band === source.band).length;
-    if (fanOut > 1 && fanIn === 1) continue;
+    // 合并已由证据分类；分支数只影响几何，不再反推合分含义。
     const adjacent = source.row0 === target.row1 + 1 || source.row1 === target.row0 - 1;
     mergeOut.set(`${link.source}:${link.moment.toFixed(3)}`, { target, adjacent });
     // 相邻并入：并入之后目标细带把来源那一行也占上，两条并成一条粗带
@@ -1639,12 +1622,12 @@ function render(raw, widthOverride = null) {
   // ── 层级靠嵌套表达：主带为第 1 层，带内机构第 2 层，其下级再逐层加深（直属版书脊配色下，层越深底越浅、边越细，见 CSS）；
   // 下级与上级起止重合的一端内缩 NEST_PAD，框套框看得出谁装着谁（只缩重合处，不改年份位置）
   // 按真实隶属定层：直属三司的（三部与各直属机构）为第 1 层，隶于三部的第 2 层，再下依次加一
-  const depthOf = (item, seen = new Set()) => {
+  const depthOf = (item, moment, seen = new Set()) => {
     if (seen.has(item.org.id)) return 2;
     seen.add(item.org.id);
-    const parentIds = item.org.intervals.flatMap((span) => span.parents);
-    const parent = parentIds.map((id) => itemByOrg.get(id)).find((other) => other && other.band === item.band);
-    if (parent) return depthOf(parent, seen) + 1;
+    const parentIds = parentIdsAt(item.org, moment);
+    const parents = parentIds.map((id) => itemByOrg.get(id)).filter((other) => other && other.band === item.band);
+    if (parents.length) return Math.min(...parents.map((parent) => depthOf(parent, moment, new Set(seen)))) + 1;
     return parentIds.some((id) => laneBand.get(id) === item.band && !item.band.trunk) ? 2 : 1;
   };
   // 时段内各成员起止切开的各小段的中点（家族框按其中最深处定下缘）
@@ -1674,7 +1657,7 @@ function render(raw, widthOverride = null) {
       // 首尾相接的区间（只是隶属变化）并成一条虚线框，免得接缝处的虚线端头叠成括号状
       const laneIds = new Set([...band.lanes, ...band.items.map((entry) => entry.org)].map((entry) => entry.id));
       const runs = [];
-      for (const span of org.intervals.filter((span) => span.parents.some((id) => laneIds.has(id)))) {
+      for (const span of org.intervals.filter((span) => (span.displayParents ?? span.parents).some((id) => laneIds.has(id)))) {
         const last = runs.at(-1);
         if (last && span.start - last.end < 0.05) last.end = Math.max(last.end, span.end);
         else runs.push({ start: span.start, end: span.end });
@@ -1718,7 +1701,7 @@ function render(raw, widthOverride = null) {
           }
         }
       }
-      const depth = depthOf(item);
+      const depth = depthOf(item, (interval.start + interval.end) / 2);
       if (descendants.size > 1 && (!contained || DIRECT_ONLY)) {
         const maskId = `family-mask-${org.id}-${index}`;
         const mask = defs.append("mask").attr("id", maskId).attr("maskUnits", "userSpaceOnUse")
@@ -1826,6 +1809,10 @@ function render(raw, widthOverride = null) {
           // 未载与带内时间未定成员同一画法（浅底虚线框），不用半透明色，免得和下级色混淆
           .attr("fill", COLOR.ink).attr("fill-opacity", 0.12).attr("stroke", COLOR.ink).attr("stroke-opacity", 0.7)
           .attr("stroke-dasharray", "4 3").attr("stroke-width", 0.9);
+      }
+      if (interval.startTemporalStatus === 'inferred' || interval.endTemporalStatus === 'inferred') {
+        g.attr('data-time-status', 'inferred').selectAll('rect').style('stroke-dasharray', '4 3');
+        g.append('title').text('此段起止含推定日期；原始纪年和推定依据见详情。');
       }
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
         const key = `${band.key}|${interval.start.toFixed(3)}`;
@@ -1965,10 +1952,9 @@ function render(raw, widthOverride = null) {
       const previous = org.intervals[index - 1];
       if (!previous) return;
       const gap = interval.start - previous.end;
-      // 只处理三司改称总计司、三部暂不设的那一段；机构自身废罢又复置（如开拆司 1075 年）不算
-      const mid = (previous.end + interval.start) / 2;
-      const underRenamedTrunk = trunk.lanes.slice(1).some((lane) => lane.intervals.some((span) => span.start <= mid && mid < span.end));
-      if (gap < 0.01 || gap > 2 || !underRenamedTrunk) return;
+      // 仅填补缺少本机构终止证据的显示中断；有自身废止、合并等终止则保留断档。
+      if (gap <= EPS || previous.exit?.semanticKind !== 'scope_exit'
+        || org.events.some((event) => event.effect === 'deactivate' && event.moment >= previous.end - EPS && event.moment < interval.start)) return;
       const gx0 = x(previous.end);
       const gx1 = x(interval.start);
       itemLayer.append("rect").attr("class", "parent-gap").attr("x", gx0 + 0.5).attr("y", item.y + 0.5)
@@ -1981,9 +1967,9 @@ function render(raw, widthOverride = null) {
       if (gapNoted.has(key)) return;
       gapNoted.add(key);
       // 缝里写得下才写（写不下由虚线框示意，悬停详情里有记载）；用墨色，浅色配色下色带色几近透明
-      if (gx1 - gx0 < textWidth("诸案存废未载", 10) + 4) return;
+      if (gx1 - gx0 < textWidth("隶属与存废未定", 10) + 4) return;
       textLayer.append("text").attr("x", (gx0 + gx1) / 2).attr("y", band.y + band.titleH / 2 + 12 * 0.36)
-        .attr("text-anchor", "middle").attr("font-size", 10).attr("fill", COLOR.ink).text("诸案存废未载");
+        .attr("text-anchor", "middle").attr("font-size", 10).attr("fill", COLOR.ink).text("隶属与存废未定");
     });
   }
 
@@ -2000,6 +1986,7 @@ function render(raw, widthOverride = null) {
   const farLinks = [];
   const isKnown = (id) => itemByOrg.has(id) || laneBand.has(id);
   for (const link of model.links) {
+    if (!Number.isFinite(link.moment) || ['undated', 'inferred'].includes(link.temporalStatus)) continue;
     const sources = isKnown(link.source) ? [link.source] : aliasIds(link.sourceTitle);
     const targets = isKnown(link.target) ? [link.target] : aliasIds(link.targetTitle);
     for (const source of sources) for (const target of targets) {
@@ -2014,17 +2001,19 @@ function render(raw, widthOverride = null) {
       const bandB = itemByOrg.get(target)?.band || laneBand.get(target);
       if (bandA === bandB && bandA?.braid) continue; // 辫带的分合由形状本身表达
       if (DIRECT_ONLY && (bandA?.trunk || bandB?.trunk)) continue; // 直属版三司只画左端根块，与三司的隶属已由出根连线表达
-      if (bandA === bandB && (laneBand.has(source) || laneBand.has(target))) continue; // 同一色带内换名，不是分合
-      if (bandA === bandB && (!DIRECT_ONLY || bandA?.lanes.length)) {   // 直属版三部主带内的分合由方框表达，不另画线
-        // 同一色带内：由分隔线收掉来表示（见带内下级），不另画线
+      if (bandA === bandB && mergeOut.has(`${source}:${link.moment.toFixed(3)}`)) {
+        // 已确认合并由合流框表达；其余关系仍保留连线，不能随主带一起隐藏。
         continue;
       } else {
         // 直属版各机构各占一行（同组也是分行排的），不在同一行就画竖线
         // 跨带：不画线，悬停时再显示
         // 直属版：竖直落在演变那一刻，前者止、后者起都在这条竖线上
-        farLinks.push({ source, target, x: mx, y0: a.y, y1: b.y,
+        farLinks.push({ ...link, source, target, x: mx,
+          x0: Number.isFinite(link.sourceMoment) ? x(link.sourceMoment) : mx,
+          x1: Number.isFinite(link.targetMoment) ? x(link.targetMoment) : mx,
+          y0: a.y, y1: b.y, h0: a.h, h1: b.h, moment: link.moment,
           d: DIRECT_ONLY ? `M${mx},${a.y} V${b.y}` : `M${mx - 16},${a.y} C${mx + 6},${a.y} ${mx - 6},${b.y} ${mx + 16},${b.y}`,
-          title: `${link.time}：${link.sourceTitle} → ${link.targetTitle}` });
+          title: `${link.time}：${link.sourceTitle} → ${link.targetTitle} · ${relationLabel(link)}${link.temporalStatus === 'anchored' ? '（模糊纪年定位）' : ''}\n${link.quotation || ''}` });
       }
     }
   }
@@ -2354,23 +2343,47 @@ function render(raw, widthOverride = null) {
   let appearClass = "appear";
   // 三档：faint 默认底图（细、淡），mid 焦点内其他机构之间的连线（次要），strong 选中或悬停机构自己的连线
   const LINK_STYLE = {
-    faint: { opacity: 0.65, width: 1.1, dash: "3 2", head: 5, half: 3, r: 1.8 },
-    mid: { opacity: 0.4, width: 1, dash: "3 3", head: 5, half: 3, r: 1.9 },
-    strong: { opacity: 1, width: 1.6, dash: "4 3", head: 7, half: 4, r: 2.6 },
+    faint: { opacity: 0.65, width: 1.1, dash: "3 2", head: 5, half: 3, r: 1.8, label: 9 },
+    mid: { opacity: 0.4, width: 1, dash: "3 3", head: 5, half: 3, r: 1.9, label: 10 },
+    strong: { opacity: 1, width: 1.6, dash: "4 3", head: 7, half: 4, r: 2.6, label: 12 },
   };
-  // 一束：同一时刻、流向同一目标的几条（合并），或同一来源流向几处的（分出），并成一根竖线：
-  // 来源各点一个圆点，目标各画一个箭头；目标（或来源）上下两侧都有的，按侧各画一段
+  const kindOf = (bundle) => {
+    const [link] = bundle.links;
+    if (isMerge(link)) return "合";
+    if (isSplit(link)) return "分";
+    return ({rename: "改名", reorganize: "改置", duty_transfer: "移交", affiliation_change: "改隶", unclassified: "待定"})[relationKind(link)] || "待定";
+  };
+  const linkLabel = (g, px, py, kind, st) => g.append("text").attr("class", "link-kind").attr("x", px).attr("y", py + 3.5)
+    .attr("text-anchor", "middle").attr("font-size", st.label).text(kind);
+  // 同一时刻、流向同一目标的几条（合），或同一来源流向几处的（分），并成一根竖线——
+  // 来源各点一个圆点，目标各画一个箭头；合画实线、分画虚线，每束只在箭头旁注一个字
   const drawBundle = (layer, bundle, level) => {
     const st = LINK_STYLE[level];
-    const g = layer.append("g").attr("opacity", st.opacity).attr("class", level === "faint" ? null : appearClass);
+    const kind = kindOf(bundle);
+    const g = layer.append("g").attr("opacity", st.opacity).attr("class", `${level === "faint" ? "" : appearClass} link-bundle`);
     g.append("title").text([...new Set(bundle.links.map((link) => link.title))].join("\n"));
     const px = bundle.x;
+    const uncertain = bundle.links.some((link) => relationKind(link) === "unclassified" || (link.temporalStatus && link.temporalStatus !== "exact"));
+    const dash = kind === "分" || uncertain ? st.dash : null;
+    const first = bundle.links[0];
+    if (bundle.links.length === 1 && Number.isFinite(first.x0) && Number.isFinite(first.x1) && first.sameTime === false) {
+      // 关系两端纪年不同：分别接到两端日期，不挪到较晚的一端伪装成同刻变化。
+      g.append("path").attr("d", `M${first.x0},${first.y0} L${first.x1},${first.y1}`)
+        .attr("fill", "none").attr("stroke", GOLD).attr("stroke-width", st.width).attr("stroke-dasharray", st.dash);
+      g.append("circle").attr("cx", first.x0).attr("cy", first.y0).attr("r", st.r).attr("fill", GOLD);
+      const angle = Math.atan2(first.y1 - first.y0, first.x1 - first.x0) * 180 / Math.PI;
+      g.append("path").attr("d", `M0,0 L${-st.head},${-st.half} L${-st.head},${st.half} Z`)
+        .attr("transform", `translate(${first.x1},${first.y1}) rotate(${angle})`).attr("fill", GOLD);
+      if (level !== "faint") linkLabel(g, (first.x0 + first.x1) / 2 - 12, (first.y0 + first.y1) / 2, kind, st);
+      return;
+    }
     const segment = (from, to, arrow) => {
       const dir = Math.sign(to - from) || 1;
       g.append("path").attr("d", `M${px},${from} V${arrow ? to - dir * (st.head - 1) : to}`).attr("fill", "none")
-        .attr("stroke", GOLD).attr("stroke-width", st.width).attr("stroke-dasharray", st.dash);
+        .attr("stroke", GOLD).attr("stroke-width", st.width).attr("stroke-dasharray", dash);
       if (arrow) g.append("path").attr("d", `M${px - st.half},${to - dir * st.head} L${px},${to} L${px + st.half},${to - dir * st.head} Z`).attr("fill", GOLD);
     };
+    let labelAt;
     if (bundle.kind === "merge") {
       const to = bundle.links[0].y1;
       for (const side of [-1, 1]) {
@@ -2378,31 +2391,24 @@ function render(raw, widthOverride = null) {
         if (ys.length) segment(side < 0 ? Math.min(...ys) : Math.max(...ys), to, true);
       }
       for (const link of bundle.links) g.append("circle").attr("cx", px).attr("cy", link.y0).attr("r", st.r).attr("fill", GOLD);
+      const near = bundle.links.map((link) => link.y0).reduce((best, y) => (Math.abs(y - to) < Math.abs(best - to) ? y : best));
+      labelAt = to + Math.sign(near - to) * Math.min(bundle.links[0].h1 / 2 + 8, Math.abs(near - to) / 2);
     } else {
       const from = bundle.links[0].y0;
       for (const side of [-1, 1]) {
         const ys = bundle.links.map((link) => link.y1).filter((y) => Math.sign(y - from) === side).sort((a, b) => (a - b) * side);
-        // 同侧几个目标：竖线一路画到最远的，途经的目标各画箭头
         ys.forEach((y, index) => segment(index ? ys[index - 1] : from, y, true));
       }
       g.append("circle").attr("cx", px).attr("cy", from).attr("r", st.r).attr("fill", GOLD);
+      const near = bundle.links.map((link) => link.y1).reduce((best, y) => (Math.abs(y - from) < Math.abs(best - from) ? y : best));
+      labelAt = from + Math.sign(near - from) * Math.min(bundle.links[0].h0 / 2 + 8, Math.abs(near - from) / 2);
     }
+    // 底图上的细线不注字（全图连线多，字一多就乱）；悬停、选中时才注
+    // 注在竖线左侧（此刻之前目标尚未开始，右侧起头处有名称与 ▲ 注记）
+    if (level !== "faint") linkLabel(g, px - 8, labelAt, kind, st);
   };
   // 把连线分束：先按（时刻、目标）并合并的，余下按（时刻、来源）并分出的，再余下的各自一束
-  const bundleLinks = (links) => {
-    const at = (link) => Math.round(link.x * 2) / 2;
-    const groups = d3.group(links, (link) => `${at(link)}>${link.target}`);
-    const bundles = [];
-    const rest = [];
-    for (const group of groups.values()) {
-      if (new Set(group.map((link) => link.source)).size > 1) bundles.push({ kind: "merge", x: group[0].x, links: group });
-      else rest.push(...group);
-    }
-    for (const group of d3.group(rest, (link) => `${at(link)}<${link.source}`).values()) {
-      bundles.push({ kind: group.length > 1 ? "split" : "merge", x: group[0].x, links: group });
-    }
-    return bundles;
-  };
+  const bundleLinks = bundleRelations;
   const shifted = (link) => ({ ...link, y0: link.y0 + rowShift(link.y0), y1: link.y1 + rowShift(link.y1) });
   if (DIRECT_ONLY) {
     const farLayer = root.insert("g", () => textLayer.node()).attr("class", "far-links").style("pointer-events", "none");
@@ -3194,7 +3200,7 @@ function renderLegend() {
   const directItems = [
     [`<rect width='30' height='14' rx='2' fill='${COLOR.trunk}'/>`, "三司（左端根块；各机构自此连出。三司使统领、三部分治、总计司等时期见顶部表头）"],
     [`<rect y='3' width='30' height='8' rx='1.5' fill='${COLOR.institution}'/>`, "一条色带即一个机构的存续，长短即有记载的起止；宋初在场的自三司根部连出，后设的平头起笔"],
-    [`<rect x='0.5' y='2.5' width='29' height='9' fill='${COLOR.institution}' fill-opacity='0.12' stroke='${COLOR.institution}' stroke-opacity='0.7' stroke-dasharray='4 3'/>`, "虚线浅框：时间未定或始设未载（长度取上级存续期，不是确切起止）"],
+    [`<rect x='0.5' y='2.5' width='29' height='9' fill='${COLOR.institution}' fill-opacity='0.12' stroke='${COLOR.institution}' stroke-opacity='0.7' stroke-dasharray='4 3'/>`, "虚线：时间未定或含推定边界；浅框长度仅用于排版，确切依据见详情"],
     [`<path d='M4,11 L10,11 L7,5 Z' fill='${NOTE_INK.selfDate}'/>`, "▲ 年份＋变化：始置、始见（首条记载）、分置、合置、复置、改名、废罢"],
     [`<rect x='0' y='4' width='22' height='7' fill='none' stroke='#918069' stroke-width='0.8'/><rect x='21' y='2' width='4' height='11' fill='#563905'/>`, "粗竖杠：彻底废置（无并入、改名或取代的后继）"],
     [`<text x='0' y='11' font-size='11' fill='#866d6d'>→ 某</text>`, "改隶去向（色带在此止于本图）"],
@@ -3363,12 +3369,9 @@ function applySideFocus() {
 }
 // 让某机构画出来：展开它的各级上级；直隶三司而时间未载的，展开“时间未载”
 function revealOrg(org) {
-  if (!directParentOf) return;
-  const seen = new Set();
-  for (let parent = directParentOf(org); parent && !seen.has(parent.id) && !TRUNK_ROOT_TITLES.includes(parent.title); parent = directParentOf(parent)) {
-    seen.add(parent.id);
-    directState.expanded.add(parent.id);
-  }
+  if (!lastModel) return;
+  const ancestors = buildDirectFocus({orgs: lastModel.orgs, links: [], selectedId: org.id, visibleIds: []});
+  for (const id of ancestors?.ids || []) if (id !== org.id && !TRUNK_ROOT_TITLES.includes(lastModel.orgById.get(id)?.title)) directState.expanded.add(id);
   if (isUndatedMember(org)) directState.showUndated = true;
 }
 // 聚焦的来路：从一个机构点到另一个时记下前一个；取消聚焦（再点、点空白、Esc、“取消聚焦”）退回前一个，
@@ -3689,7 +3692,6 @@ fetch("./data.json", { cache: "no-store" })
     .catch(() => ({}))
     .then((entries) => ({ ...data, entries })))
   .then((data) => {
-    trimUnattestedStarts(data);
     // ?select=机构名：打开时即点选该机构（核对与截图用）
     const askedSelect = new URLSearchParams(location.search).get("select");
     const selectedOrg = askedSelect && data.orgs.find((org) => org.title === askedSelect);
