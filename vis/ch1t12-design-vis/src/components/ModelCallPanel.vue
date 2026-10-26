@@ -12,9 +12,8 @@
     <div v-show="!folded" id="model-call-body" class="model-body">
       <template v-if="context?.entityId">
         <h3>{{ context.title || `机构 ${context.entityId}` }}<span>阶段划分</span></h3>
-        <p v-if="context.ready === false" class="model-muted">正在读取机构沿革，载入后可手动分析。</p>
-        <p v-if="context.configured" class="model-muted">使用已核对分期，无需模型调用。</p>
-        <p v-else class="model-muted">手动分析：点击下方按钮才会调用模型。</p>
+        <p v-if="context.ready === false" class="model-muted">正在读取沿革…</p>
+        <p v-if="context.configured" class="model-muted">已核对分期</p>
         <div class="model-status" :class="`status-${displayStatus}`" role="status" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
           <span>{{ state.loading && !payload ? '读取调用状态…' : modelCallStatusText(displayStatus) }}</span>

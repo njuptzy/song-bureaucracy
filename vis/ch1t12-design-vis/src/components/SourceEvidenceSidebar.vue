@@ -7,9 +7,8 @@
     <button v-show="!collapsed" ref="foldButton" class="sidebar-collapse" type="button" aria-label="收起古籍原文侧栏" :aria-expanded="!collapsed" aria-controls="source-sidebar-content" @click="collapse"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
     <div v-show="!collapsed" id="source-sidebar-content" class="sidebar-content">
       <ModelCallPanel :context="modelContext" @result="emit('model-result', $event)" />
-      <section v-if="focusEntities.length" class="focus-entities" aria-label="已聚焦机构详情切换">
+      <section v-if="focusEntities.length && (focusEntities.length > 1 || String(actionEntity?.id) !== String(focusEntities[0].id))" class="focus-entities" aria-label="已聚焦机构详情切换">
         <h3>已聚焦 · {{ focusEntities.length }}</h3>
-        <p class="focus-hint">点击名称切换详情，保留多选</p>
         <div class="focus-entity-list">
           <button v-for="entity in focusEntities" :key="entity.id" type="button"
             :class="{ active: entity.id === focusedId }" :aria-pressed="entity.id === focusedId"

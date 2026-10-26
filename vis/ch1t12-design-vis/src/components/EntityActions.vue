@@ -1,17 +1,15 @@
 <template>
   <section v-if="entity" class="entity-actions" aria-label="实体操作" @keydown.esc.stop="close">
-    <header><strong>{{ entity.title }}</strong><details ref="menu"><summary :aria-label="`${entity.title}的更多操作`" title="更多操作">⋯</summary><button type="button" :disabled="busy || locked" @click="prepare">删除实体</button></details></header>
+    <header><strong>{{ entity.title }}</strong><details ref="menu"><summary :aria-label="`${entity.title}的更多操作`" title="更多操作"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="3" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="13" cy="8" r="1"/></svg></summary><button type="button" :disabled="busy || locked" @click="prepare">删除实体</button></details></header>
     <div v-if="opened" class="delete-review" aria-live="polite">
       <h3>删除实体 · {{ entity.title }}</h3>
       <p v-if="loading">正在核对影响范围…</p>
       <template v-else-if="preview">
-        <p>将删除此实体及以下关联记录，其他实体保留。</p>
         <dl><template v-for="item in counts" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.count }}</dd></template></dl>
         <label>删除理由<textarea v-model="reason" rows="2" placeholder="说明为何删除此实体" /></label>
         <label>依据出处<input v-model="citation" placeholder="书名、词条或核查材料" /></label>
         <label>原文依据<textarea v-model="quotation" rows="3" placeholder="保留支持本次校订的原文" /></label>
-        <p class="hint">确认后仅加入草稿。正式删除需在草稿中提交，提交后可从历史恢复。</p>
-        <footer><button type="button" :disabled="busy" @click="close">取消</button><button type="button" class="confirm" :disabled="busy || locked || !reason.trim() || !citation.trim() || !quotation.trim()" @click="confirm">{{ busy ? '处理中…' : '确认加入删除草稿' }}</button></footer>
+        <footer><button type="button" :disabled="busy" @click="close">取消</button><button type="button" class="confirm" :disabled="busy || locked || !reason.trim() || !citation.trim() || !quotation.trim()" @click="confirm">{{ busy ? '处理中…' : '加入删除草稿' }}</button></footer>
       </template>
       <p v-if="localError || error" class="error" role="alert">{{ localError || error }}</p>
     </div>
@@ -48,8 +46,8 @@ function confirm() {
 <style scoped>
 .entity-actions { flex:none; margin:8px 10px; color:#563905; font:14px/1.6 FZQINGKBYSS-M--GB1-0,"Songti SC",serif; border-bottom:1px solid rgb(145 128 105 / 35%); padding-bottom:8px; }
 header { display:flex; align-items:center; gap:8px; justify-content:space-between; } strong { font-size:17px; font-weight:400; overflow-wrap:anywhere; }
-details { position:relative; flex:none; } summary { cursor:pointer; list-style:none; padding:0 8px; font-size:22px; line-height:26px; border-radius:3px; } summary::-webkit-details-marker { display:none; }
-details > button { position:absolute; z-index:5; right:0; top:100%; white-space:nowrap; background:#f4efe5; border:1px solid #cdbda8; padding:5px 12px; }
+details { position:relative; flex:none; } summary { cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; color:#918069; border-radius:0; } summary::-webkit-details-marker { display:none; }
+details > button { position:absolute; z-index:5; right:0; top:100%; white-space:nowrap; background:#f4efe5; border:1px solid #cdbda8; padding:3px 9px; border-radius:0; font-size:13px; box-shadow:none; }
 button,input,textarea { font:inherit; color:inherit; } button { cursor:pointer; border:1px solid #cdbda8; background:transparent; padding:3px 8px; border-radius:3px; } button:hover,summary:hover { background:#eae4d8; color:#351704; } button:disabled { opacity:.45; cursor:default; }
 button:focus-visible,summary:focus-visible { outline:1px solid #896137; outline-offset:2px; }
 h3 { margin:10px 0 4px; font-size:15px; font-weight:400; } p { margin:5px 0; font-size:13px; } dl { display:grid; grid-template-columns:1fr auto; gap:1px 10px; margin:8px 0; } dd { margin:0; font-variant-numeric:tabular-nums; }
