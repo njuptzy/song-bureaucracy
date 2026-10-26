@@ -1,0 +1,466 @@
+// 按实体 ID 从当前 core 和只读结果库生成沿革图，不读取三司示例或手编区间。
+// node scripts/build_institution_direct.mjs --root-id 608 --core http://127.0.0.1:8150/data/song-bureaucracy-core.json --entries-db /absolute/entries.db --output public/sansi-direct/data/taifusi/data.json
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { filterSongData } from '../src/utils/song_scope.js';
+import { buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives } from '../src/utils/snapshot.js';
+import { correctDirectData, readDatabaseEvidence } from './build_sansi_direct_semantics.mjs';
+import { temporalMoment } from './lib/direct_data_semantics.mjs';
+
+const EPS = 1e-7;
+const sorted = (values) => [...new Set(values)].sort((a, b) => a - b);
+const digest = (data) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+
+/** Conservative identity chain from explicit, simultaneous rename endpoints.
+ * This never treats the broad 前后演变 relation itself as identity. Ambiguous,
+ * approximate and mixed-operation records remain ordinary related evidence.
+ */
+export function rootRenameIdentity(core, rootId) {
+  const entities = new Map(core.entities.map(entity => [entity.id, entity]));
+  const points = new Map(Object.entries(core.timepoints || {}).flatMap(([owner, list]) =>
+    list.map(point => [point.id, { point, owner: Number(owner) }])));
+  const dated = [], potential = [];
+  const precisionKey = point => JSON.stringify([point.year_start, point.year_end ?? point.year_start,
+    point.month ?? null, Boolean(point.is_leap_month), point.day ?? null]);
+  // Year-only and day-specific records may refer to the same event. Such a
+  // competing successor is ambiguous, not permission to prefer the precise one.
+  const datesOverlap = (...records) => {
+    if (records.some(point => point?.time_type !== 'exact' || !Number.isFinite(point.year_start)
+      || (point.year_end ?? point.year_start) !== point.year_start)) return false;
+    if (new Set(records.map(point => point.year_start)).size > 1) return false;
+    if (new Set(records.map(point => point.month).filter(value => value != null)).size > 1) return false;
+    if (new Set(records.filter(point => point.month != null).map(point => Boolean(point.is_leap_month))).size > 1) return false;
+    return new Set(records.map(point => point.day).filter(value => value != null)).size <= 1;
+  };
+  for (const edge of core.evolutionEdges || []) {
+    if (edge.source === edge.target || entities.get(edge.source)?.type !== '机构' || entities.get(edge.target)?.type !== '机构') continue;
+    for (const state of edge.states || []) {
+      const a = points.get(state.subject_timepoint_id), b = points.get(state.object_timepoint_id);
+      const source = a?.point, target = b?.point;
+      // Check both the container and the explicit owner, when supplied.
+      if (a?.owner !== edge.source || b?.owner !== edge.target
+        || (source.entity_id != null && Number(source.entity_id) !== edge.source)
+        || (target.entity_id != null && Number(target.entity_id) !== edge.target)) continue;
+      if (!datesOverlap(source, target)) continue;
+      const moment = temporalMoment(source), targetMoment = temporalMoment(target);
+      const candidate = { relationId: state.id ?? edge.id, source: edge.source, target: edge.target,
+        sourceTimepointId: source.id, targetTimepointId: target.id, moment,
+        sourceTime: source.raw_time || source.time, targetTime: target.raw_time || target.time,
+        sourcePoint: source, targetPoint: target };
+      potential.push(candidate);
+      if (moment != null && targetMoment != null && Math.abs(moment - targetMoment) <= EPS
+        && precisionKey(source) === precisionKey(target)) dated.push(candidate);
+    }
+  }
+  const outgoing = new Map(), incoming = new Map();
+  const append = (index, key, value) => { if (!index.has(key)) index.set(key, []); index.get(key).push(value); };
+  for (const edge of potential) { append(outgoing, edge.source, edge); append(incoming, edge.target, edge); }
+  const conflicts = (edge, others, otherEndpoint) => others.some(other => other[otherEndpoint] !== edge[otherEndpoint]
+    && datesOverlap(edge.sourcePoint, edge.targetPoint, other.sourcePoint, other.targetPoint));
+  const conflictingOperation = /改置|合并|合併|并入|並入|併入|并归|並歸|归并|歸併|分置|分为|分為|分出|析出|拆分|分拆|移交/;
+  const accepted = dated.filter(edge => edge.sourcePoint.event_type === 'rename' && edge.targetPoint.event_type === 'rename'
+    && edge.sourcePoint.lifecycle_effect === 'deactivate' && ['activate', 'preserve'].includes(edge.targetPoint.lifecycle_effect)
+    && !conflictingOperation.test(`${edge.sourcePoint.event || ''} ${edge.targetPoint.event || ''}`)
+    && !conflicts(edge, outgoing.get(edge.source), 'target') && !conflicts(edge, incoming.get(edge.target), 'source'));
+  const adjacent = new Map();
+  for (const edge of accepted) { append(adjacent, edge.source, edge.target); append(adjacent, edge.target, edge.source); }
+  const ids = new Set([Number(rootId)]), queue = [Number(rootId)];
+  for (let i = 0; i < queue.length; i += 1) for (const next of adjacent.get(queue[i]) || []) {
+    if (!ids.has(next)) { ids.add(next); queue.push(next); }
+  }
+  return { ids: [Number(rootId), ...sorted([...ids].filter(id => id !== Number(rootId)))],
+    evidence: accepted.filter(edge => ids.has(edge.source) && ids.has(edge.target)).map(({ sourcePoint, targetPoint, ...edge }) => edge) };
+}
+
+/** Historical reachability chooses candidates, never asserts their simultaneous existence.
+ * Related endpoints are context only: traversing through a common successor (e.g. 户部)
+ * must not import all of that successor's children into the selected institution.
+ */
+export function collectInstitutionScope(core, rootId, { maxDepth = null } = {}) {
+  const entities = new Map(core.entities.map((entity) => [entity.id, entity]));
+  const root = entities.get(Number(rootId));
+  if (!root || root.type !== '机构') throw new Error(`机构 ID ${rootId} 不存在或不是机构`);
+  if (maxDepth != null && (!Number.isSafeInteger(maxDepth) || maxDepth < 0)) throw new Error('depth 必须是非负整数；省略时包含全部下属层级');
+  const children = new Map();
+  const points = new Map(Object.values(core.timepoints || {}).flat().map((point) => [point.id, point]));
+  const hierarchy = hierarchyEdgesThroughCollectives(core.hierarchyEdges || [], core.collectiveEntityIds || [], core.collectiveInstanceEdges || [], points);
+  const collective = new Set(core.collectiveEntityIds || []);
+  for (const edge of hierarchy) {
+    if (entities.get(edge.child)?.type !== '机构') continue;
+    if (!children.has(edge.parent)) children.set(edge.parent, new Set());
+    children.get(edge.parent).add(edge.child);
+  }
+  // Traverse once with a visited map. Full historical reachability is independent
+  // of the optional display depth, so a bounded export can report every omission.
+  const identity = rootRenameIdentity(core, root.id);
+  const rootIdentityIds = new Set(identity.ids);
+  const allDepth = new Map(identity.ids.map(id => [id, 0]));
+  const queue = [...identity.ids];
+  for (let index = 0; index < queue.length; index += 1) {
+    const parent = queue[index];
+    for (const child of sorted(children.get(parent) || [])) if (!allDepth.has(child)) {
+      allDepth.set(child, allDepth.get(parent) + 1); queue.push(child);
+    }
+  }
+  const depth = new Map([...allDepth].filter(([, level]) => maxDepth == null || level <= maxDepth));
+  const excludedByDepth = [...allDepth].filter(([id]) => !depth.has(id))
+    .map(([id, hierarchyDepth]) => ({ id, title: entities.get(id)?.title || String(id), hierarchyDepth }))
+    .sort((a, b) => a.hierarchyDepth - b.hierarchyDepth || a.id - b.id);
+  const family = new Set(depth.keys());
+  const related = new Set();
+  for (const edge of core.evolutionEdges || []) {
+    if (!family.has(edge.source) && !family.has(edge.target)) continue;
+    for (const id of [edge.source, edge.target]) if (!family.has(id) && !collective.has(id) && entities.get(id)?.type === '机构') related.add(id);
+  }
+  const officials = new Set((core.staffEdges || []).filter((edge) => family.has(edge.org)).map((edge) => edge.official));
+  return { root, rootIdentityIds, rootIdentityEvidence: identity.evidence, family, related, depth, excludedByDepth, officials, hierarchy, orgIds: sorted([...family, ...related]) };
+}
+
+export function resolveInstitutionRange(core, scope, { start, end } = {}) {
+  // A reused office title can belong to unrelated institutions centuries apart.
+  // Its full record chain is evidence, not the selected institution's time window;
+  // staffing dates enter below through the relationships bound to this family.
+  const moments = [...scope.family].flatMap((id) => core.timepoints[String(id)] || [])
+    .map(temporalMoment).filter((moment) => moment != null && moment >= 960 && moment < 1280);
+  // An incoming relationship may be dated by its external parent's endpoint.
+  // Include just those endpoint records, not the external entity's full history;
+  // otherwise a valid later snapshot can be clipped before it is evaluated.
+  const points = new Map(Object.values(core.timepoints || {}).flat().map((point) => [point.id, point]));
+  const relatedEdges = [
+    ...scope.hierarchy.filter((edge) => scope.family.has(edge.child)),
+    ...(core.staffEdges || []).filter((edge) => scope.family.has(edge.org)),
+    ...(core.evolutionEdges || []).filter((edge) => scope.family.has(edge.source) || scope.family.has(edge.target)),
+  ];
+  for (const edge of relatedEdges) for (const state of edge.states || []) {
+    for (const id of [state.subject_timepoint_id, state.object_timepoint_id]) {
+      const moment = temporalMoment(points.get(id));
+      if (moment != null && moment >= 960 && moment < 1280) moments.push(moment);
+    }
+  }
+  const lower = start == null ? (moments.length ? Math.floor(Math.min(...moments)) : 960) : Number(start);
+  const upper = end == null ? (moments.length ? Math.min(1280, Math.floor(Math.max(...moments)) + 1) : 1280) : Number(end);
+  if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower >= upper) throw new Error('start/end 必须为递增年份；end 为显示范围的右开端点');
+  return [lower, upper];
+}
+
+// Candidate reachability is deliberately broad. Refine only after evaluating
+// membership: a former child's later history must not stretch its old parent's
+// window. Boundary inclusion retains the very event that moves a child out.
+function refineInstitutionRange(core, scope, orgIntervals, broadRange, options) {
+  const [broadStart, broadEnd] = broadRange;
+  const moments = [];
+  const add = (moment) => {
+    if (moment != null && Number.isFinite(moment) && moment >= 960 && moment < 1280) moments.push(moment);
+  };
+  const inScope = (id, moment) => moment != null && (orgIntervals.get(id) || [])
+    .some(span => moment >= span.start - EPS && moment <= span.end + EPS);
+  const points = new Map(Object.entries(core.timepoints || {}).flatMap(([owner, list]) =>
+    list.map(point => [point.id, { point, owner: Number(owner) }])));
+  for (const id of scope.family) {
+    for (const point of core.timepoints[String(id)] || []) {
+      const moment = temporalMoment(point);
+      // Root evidence can explicitly describe consequences after abolition.
+      if (scope.rootIdentityIds.has(id) || inScope(id, moment)) add(moment);
+    }
+    for (const span of orgIntervals.get(id) || []) {
+      // Artificial sweep limits are not historical entry/exit evidence.
+      if (span.start > broadStart + EPS) add(span.start);
+      if (span.end < broadEnd - EPS) add(span.end);
+    }
+  }
+  const edges = [
+    ...scope.hierarchy.filter(edge => scope.family.has(edge.child)),
+    ...(core.staffEdges || []).filter(edge => scope.family.has(edge.org)),
+    ...(core.evolutionEdges || []).filter(edge => scope.family.has(edge.source) || scope.family.has(edge.target)),
+  ];
+  for (const edge of edges) for (const state of edge.states || []) {
+    const endpoints = [points.get(state.subject_timepoint_id), points.get(state.object_timepoint_id)].filter(Boolean);
+    const endpointMoments = endpoints.map(({ point }) => temporalMoment(point));
+    const directRoot = [edge.parent, edge.child, edge.org, edge.source, edge.target]
+      .some(id => scope.rootIdentityIds.has(id));
+    // A later relationship can reuse an old endpoint record. Scope is evaluated
+    // at the state's effective moment (the later dated endpoint), not separately
+    // at each endpoint's own date, matching the shared snapshot assignment rule.
+    const datedMoments = endpoints.map(({ point }) => timepointMoment(point)).filter(moment => moment != null);
+    const effectiveMoment = datedMoments.length ? Math.max(...datedMoments) : null;
+    const scoped = endpoints.some(({ owner }) => scope.family.has(owner) && inScope(owner, effectiveMoment));
+    // Keep both dates of an accepted state: they are separate pieces of evidence,
+    // not permission to silently replace the relationship with a single date.
+    if (directRoot || scoped) endpointMoments.forEach(add);
+  }
+  if (!moments.length) return broadRange; // Undated evidence remains explicitly undated.
+  const start = options.start == null ? Math.max(broadStart, Math.floor(Math.min(...moments))) : broadStart;
+  const end = options.end == null ? Math.min(broadEnd, Math.floor(Math.max(...moments)) + 1) : broadEnd;
+  return start < end ? [start, end] : broadRange;
+}
+
+export function buildInstitutionSkeleton(raw, rootId, options = {}) {
+  const data = filterSongData(raw);
+  const scope = collectInstitutionScope(data, Number(rootId), options);
+  let [start, end] = resolveInstitutionRange(data, scope, options);
+  const entityById = new Map(data.entities.map((entity) => [entity.id, entity]));
+  const titleOf = (id) => entityById.get(id)?.title || String(id);
+  const pointById = new Map(Object.entries(data.timepoints).flatMap(([id, points]) => points.map((point) => [point.id, { ...point, entity_id: Number(id) }])));
+  const moments = new Set([start]);
+  // Incoming parent evidence can change a child's assignment even when the child's
+  // own point is undated; include both endpoints as snapshot evaluation candidates.
+  const orgSet = new Set(scope.orgIds);
+  const relevantEdges = [...scope.hierarchy.filter((edge) => orgSet.has(edge.child)),
+    ...data.staffEdges.filter((edge) => scope.family.has(edge.org)),
+    ...data.evolutionEdges.filter((edge) => orgSet.has(edge.source) || orgSet.has(edge.target))];
+  const candidatePoints = new Set([...scope.orgIds, ...scope.officials].flatMap((id) => (data.timepoints[String(id)] || []).map((point) => point.id)));
+  for (const edge of relevantEdges) for (const state of edge.states || []) {
+    candidatePoints.add(state.subject_timepoint_id); candidatePoints.add(state.object_timepoint_id);
+  }
+  for (const id of candidatePoints) {
+    const moment = timepointMoment(pointById.get(id));
+    if (moment != null && moment >= start && moment < end) moments.add(moment);
+  }
+  const orgIntervals = new Map(scope.orgIds.map((id) => [id, []]));
+  const staffIntervals = new Map();
+  const openOrg = new Map();
+  const openStaff = new Map();
+  const momentLabels = new Map();
+  for (const id of candidatePoints) {
+    const point = pointById.get(id); const moment = timepointMoment(point);
+    if (moment != null && point?.time) {
+      const key = moment.toFixed(6);
+      if (!momentLabels.has(key)) momentLabels.set(key, point.time);
+    }
+  }
+  const label = (moment) => momentLabels.get(moment?.toFixed(6)) || `${Math.floor(moment)}年`;
+  const allMoments = [...moments].sort((a, b) => a - b);
+  for (const moment of allMoments) {
+    const snapshot = buildMomentSnapshot(data, moment);
+    const parentsOf = new Map();
+    for (const edge of snapshot.hierarchyEdges) {
+      if (!parentsOf.has(edge.child)) parentsOf.set(edge.child, []);
+      parentsOf.get(edge.child).push(edge.parent);
+    }
+    const familyNow = new Set([...scope.rootIdentityIds].filter(id => snapshot.entityIds.has(id)));
+    const activeChildren = new Map();
+    for (const edge of snapshot.hierarchyEdges) {
+      if (!scope.family.has(edge.child)) continue;
+      if (!activeChildren.has(edge.parent)) activeChildren.set(edge.parent, []);
+      activeChildren.get(edge.parent).push(edge.child);
+    }
+    const activeQueue = [...familyNow];
+    for (let index = 0; index < activeQueue.length; index += 1) {
+      for (const child of activeChildren.get(activeQueue[index]) || []) if (!familyNow.has(child)) {
+        familyNow.add(child); activeQueue.push(child);
+      }
+    }
+    const visible = new Set([...familyNow, ...[...scope.related].filter((id) => snapshot.entityIds.has(id))]);
+    for (const id of visible) {
+      const parents = sorted(parentsOf.get(id) || []);
+      const current = openOrg.get(id);
+      if (current && JSON.stringify(current.parents) === JSON.stringify(parents)) continue;
+      if (current) current.end = moment;
+      const interval = { start: moment, end, parents, parentTitles: parents.map(titleOf), exit: null };
+      orgIntervals.get(id).push(interval); openOrg.set(id, interval);
+    }
+    for (const [id, interval] of openOrg) if (!visible.has(id)) {
+      interval.end = moment;
+      // Enrichment checks this entity's own evidence before making any abolition claim.
+      interval.exit = { kind: '移出', semanticKind: 'scope_exit', to: sorted(parentsOf.get(id) || []).map((parent) => ({ id: parent, title: titleOf(parent) })) };
+      openOrg.delete(id);
+    }
+    const currentStaff = new Map();
+    for (const edge of snapshot.staffEdges) if (familyNow.has(edge.org) && scope.officials.has(edge.official)) {
+      const key = `${edge.org}:${edge.official}`;
+      currentStaff.set(key, { org: edge.org, official: edge.official, quota: edge.staff_quota ?? '', type: edge.staff_type || '' });
+    }
+    for (const [key, staff] of currentStaff) {
+      const current = openStaff.get(key);
+      if (current && current.quota === staff.quota && current.type === staff.type) continue;
+      if (current) current.end = moment;
+      const interval = { start: moment, end, quota: staff.quota, type: staff.type };
+      if (!staffIntervals.has(key)) staffIntervals.set(key, []);
+      staffIntervals.get(key).push(interval); openStaff.set(key, interval);
+    }
+    for (const [key, interval] of openStaff) if (!currentStaff.has(key)) { interval.end = moment; openStaff.delete(key); }
+  }
+  if (options.start == null || options.end == null) {
+    const refined = refineInstitutionRange(data, scope, orgIntervals, [start, end], options);
+    if (refined[0] !== start || refined[1] !== end) {
+      [start, end] = refined;
+      // The first sweep already resolves every state inside the narrower window.
+      // Clip its intervals rather than recomputing all graph snapshots a second time.
+      for (const intervals of [orgIntervals, staffIntervals]) for (const [id, spans] of intervals) {
+        intervals.set(id, spans.filter(span => span.end > start + EPS && span.start < end - EPS)
+          .map(span => ({ ...span, start: Math.max(start, span.start), end: Math.min(end, span.end),
+            ...(Object.hasOwn(span, 'exit') && span.end >= end ? { exit: null } : {}) })));
+      }
+    }
+  }
+  const eventsOf = (id) => (raw.timepoints[String(id)] || []).map((point) => ({
+    id: point.id, moment: temporalMoment(point), time: point.time, event: point.event,
+    month: point.month ?? null, leap: Boolean(point.is_leap_month), day: point.day ?? null,
+    type: point.event_type, effect: point.lifecycle_effect, quotes: [],
+  }));
+  const relationPoints = (edges) => edges.flatMap((edge) => (edge.states || []).flatMap((state) =>
+    [pointById.get(state.subject_timepoint_id), pointById.get(state.object_timepoint_id)]).filter(Boolean));
+  const noSnapshotReason = (points, edges = []) => {
+    const dated = points.map(temporalMoment).filter((moment) => moment != null);
+    for (const edge of edges) for (const period of edge.periods || []) {
+      if (Number.isFinite(period.start)) dated.push(period.start);
+      if (Number.isFinite(period.end)) dated.push(period.end);
+    }
+    if (!dated.length) return null;
+    const outside = dated.every((moment) => moment < start || moment >= end);
+    return { status: outside ? 'outside_range' : 'no_visible_snapshot',
+      reason: outside ? '定年记载均在所选范围外，且范围内没有有效截面' : '存在定年记载，但所选机构范围内没有有效截面',
+      range: [start, end], evidenceTimepointIds: sorted(points.filter((point) => temporalMoment(point) != null).map((point) => point.id)) };
+  };
+  const orgs = scope.orgIds.map((id) => {
+    let intervals = orgIntervals.get(id).filter((interval) => interval.end > interval.start + EPS);
+    const incoming = scope.hierarchy.filter((edge) => edge.child === id && scope.family.has(edge.parent));
+    const displayOmission = !intervals.length ? noSnapshotReason([...(raw.timepoints[String(id)] || []), ...relationPoints(incoming)], incoming) : null;
+    if (!intervals.length && !displayOmission) {
+      // No dated, in-scope snapshot: retain the evidence as an explicitly undated
+      // display strip. Its width is not the institution's lifespan or affiliation.
+      const parents = sorted(incoming.map((edge) => edge.parent));
+      intervals = [{ start, end, parents: [], parentTitles: [], displayParents: parents,
+        displayOnly: true, attested: ['年月未定'], exit: null,
+        startLabel: '年月未定', endLabel: '年月未定' }];
+    }
+    const events = eventsOf(id);
+    const ownLabel = (moment) => events.find((event) => event.moment != null && Math.abs(event.moment - moment) < EPS)?.time || label(moment);
+    return { id, title: titleOf(id), entityType: '机构', hierarchyDepth: scope.depth.get(id) ?? null,
+      scopeRole: scope.rootIdentityIds.has(id) ? 'root' : scope.family.has(id) ? 'descendant' : 'related',
+      collectiveProvenance: incoming.filter((edge) => edge.viaCollective != null).map((edge) => ({ parent: edge.parent, collective: edge.viaCollective, relationIds: sorted((edge.states || []).flatMap((state) => state.sourceRelationIds || [])) })),
+      undated: intervals.length > 0 && intervals.every((interval) => interval.displayOnly), displayOmission,
+      intervals: intervals.map((interval) => ({ ...interval, startLabel: interval.startLabel || ownLabel(interval.start), endLabel: interval.end === end ? '显示范围结束' : interval.endLabel || ownLabel(interval.end) })),
+      events: events.filter((event) => event.moment != null && event.moment >= start && event.moment < end).sort((a, b) => a.moment - b.moment || a.id - b.id),
+      undatedEvents: events.filter((event) => event.moment == null),
+      outsideRangeEvents: events.filter((event) => event.moment != null && (event.moment < start || event.moment >= end)),
+    };
+  });
+  const staff = [...staffIntervals].map(([key, intervals]) => {
+    const [org, official] = key.split(':').map(Number);
+    return { id: key, org, official, title: titleOf(official), intervals: intervals.map((span) => ({ ...span, startLabel: label(span.start), endLabel: span.end === end ? '显示范围结束' : label(span.end) })) };
+  });
+  // Keep undated staffing rather than silently dropping officials from the selected scope.
+  for (const edge of data.staffEdges.filter((item) => scope.family.has(item.org))) {
+    if (staff.some((item) => item.org === edge.org && item.official === edge.official)) continue;
+    const key = `${edge.org}:${edge.official}`;
+    const matchingEdges = data.staffEdges.filter((item) => item.org === edge.org && item.official === edge.official);
+    const displayOmission = noSnapshotReason(relationPoints(matchingEdges), matchingEdges);
+    staff.push({ id: key, org: edge.org, official: edge.official, title: titleOf(edge.official), undated: !displayOmission, displayOmission,
+      intervals: displayOmission ? [] : [{ start, end, startLabel: '年月未定', endLabel: '年月未定', displayOnly: true, quota: edge.staff_quota ?? '', type: edge.staff_type || '' }] });
+  }
+  const links = [];
+  for (const edge of data.evolutionEdges) {
+    if (!scope.family.has(edge.source) && !scope.family.has(edge.target)) continue;
+    if (!orgSet.has(edge.source) || !orgSet.has(edge.target)) continue;
+    for (const state of edge.states || []) {
+      const source = pointById.get(state.subject_timepoint_id); const target = pointById.get(state.object_timepoint_id);
+      const sourceMoment = temporalMoment(source); const targetMoment = temporalMoment(target);
+      // Endpoints may describe different events; evidence enrichment resolves the relationship date.
+      const moment = null;
+      links.push({ id: state.id, source: edge.source, target: edge.target, sourceTitle: titleOf(edge.source), targetTitle: titleOf(edge.target),
+        moment, time: source?.time || target?.time || '年月未定', kind: 'unclassified', event: target?.event || source?.event || '',
+        displayMoment: moment, sourceMoment, targetMoment, dated: moment != null });
+    }
+  }
+  return { meta: { generated: new Date().toISOString(), range: [start, end],
+    case: { rootIds: [scope.root.id], rootIdentityIds: [...scope.rootIdentityIds], rootTitle: scope.root.title, start, end, maxDepth: options.maxDepth ?? null },
+    generator: 'build_institution_direct.mjs', sourceCoreSha256: digest(raw),
+    scope: { rootIdentityEvidence: scope.rootIdentityEvidence, hierarchyDepth: options.maxDepth ?? null, depthMode: options.maxDepth == null ? 'all' : 'bounded', excludedByDepth: scope.excludedByDepth, relatedEndpointHops: 1, relatedEndpointsExpandChildren: false, evaluatedMoments: allMoments.length },
+    rangeEndIsDisplayCutoff: true,
+    note: '由当前数据与共享截面引擎重新生成。区间是截面显示段；年月未定关系仅作虚线范围，不是确切存续。关系两端纪年分别保留。' },
+    roots: [...scope.rootIdentityIds], orgs, staff, links,
+    officials: Object.fromEntries(sorted(scope.officials).map((id) => [id, titleOf(id)])) };
+}
+
+export function enrichInstitutionData(skeleton, core, evidence) {
+  const out = correctDirectData(skeleton, core, evidence);
+  const points = new Map(evidence.timepoints.map((point) => [point.id, point]));
+  // Keep complete office histories independently of staffing placement. A generic
+  // office title may be shared by several institutions: these are evidence records,
+  // not automatically changes of each institution's establishment.
+  const officialIds = sorted(new Set(out.staff.map((item) => item.official)));
+  out.officialDetails = Object.fromEntries(officialIds.map((id) => {
+    const entity = core.entities.find((item) => item.id === id) || { id, title: out.officials[id], type: '官职' };
+    const normalized = new Map((core.timepoints[String(id)] || []).map((point) => [point.id, point]));
+    const timepoints = evidence.timepoints.filter((point) => point.entity_id === id).map((point) => ({
+      ...point, ...normalized.get(point.id), moment: temporalMoment({ ...point, ...normalized.get(point.id) }), quotation: point.quotation || '',
+      citations: evidence.citations[`T${point.id}`] || [],
+    })).sort((a, b) => (temporalMoment(a) ?? Infinity) - (temporalMoment(b) ?? Infinity) || a.id - b.id);
+    return [id, { ...entity, timepoints, staffingIds: out.staff.filter((item) => item.official === id).map((item) => item.id),
+      scopeNote: '官职实体完整记载；是否适用于本机构须结合对应编制关系证据核对' }];
+  }));
+  for (const org of out.orgs) {
+    for (const span of org.intervals.filter((item) => item.displayOnly)) {
+      const records = org.affiliationRecords || [];
+      span.displayParents = sorted([...(span.displayParents || []), ...records.map((record) => record.parent)].filter((id) => out.orgs.some((item) => item.id === id)));
+      span.affiliationRecords = records;
+      span.evidenceRelationIds = records.map((record) => record.relationId);
+    }
+    org.outsideRangeEvents = (org.outsideRangeEvents || []).map((event) => ({ ...event, quotation: points.get(event.id)?.quotation || '', quotes: evidence.citations[`T${event.id}`] || [] }));
+  }
+  for (const staff of out.staff) {
+    staff.records = Object.values(out.relationEvidence).filter((relation) => relation.relationType === '编制隶属' && relation.source === staff.org && relation.target === staff.official)
+      .map((relation) => ({ relationId: relation.id, quota: relation.staffQuota, type: relation.staffType, sourceTime: relation.sourceTime, targetTime: relation.targetTime, timeBasis: relation.timeBasis, evidenceKey: relation.evidenceKey }));
+    for (const span of staff.intervals) if (staff.undated || span.displayOnly) {
+      span.displayOnly = true;
+      span.displaySpan = { start: span.start, end: span.end, basis: 'undated_evidence', isHistoricalInterval: false };
+      span.timeBasis = { status: 'display_only', isHistoricalInterval: false };
+      const quotas = new Set(staff.records.map((record) => String(record.quota ?? '')));
+      if (quotas.size > 1) { span.quota = ''; span.note = '多条未定年员额记载，详见各条编制关系证据'; }
+    }
+  }
+  return out;
+}
+
+export async function fetchInstitutionEntries(data, origin) {
+  const entries = {};
+  const failed = [];
+  const pending = [...data.orgs];
+  await Promise.all(Array.from({ length: Math.min(6, pending.length) }, async () => {
+    while (pending.length) {
+      const org = pending.shift();
+      try {
+        const response = await fetch(`${origin}/api/details/entity/${org.id}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const details = await response.json();
+        const list = Object.entries(details.dictionary || {}).map(([title, entry]) => ({
+          title, page: entry.page || '', text: entry.text || entry.summary || '',
+          fields: Object.fromEntries((entry.orderedSections || []).map((section) => [section.label, section.text])),
+          own: title === org.title,
+        }));
+        entries[org.title] = [...(entries[org.title] || []), ...list];
+      } catch (error) { failed.push({ id: org.id, title: org.title, reason: error.message }); }
+    }
+  }));
+  if (failed.length) throw new Error(`词条原文读取失败，未写出不完整的原文文件：${JSON.stringify(failed)}`);
+  return entries;
+}
+
+async function main() {
+  const options = {};
+  for (let i = 2; i < process.argv.length; i += 2) {
+    const name = process.argv[i]; const value = process.argv[i + 1];
+    if (!name.startsWith('--') || value == null) throw new Error('参数格式为 --root-id 608 --core URL --entries-db PATH --output PATH');
+    options[name.slice(2)] = value;
+  }
+  if (!options['root-id'] || !options['entries-db'] || !options.output) throw new Error('必须提供 --root-id、--entries-db、--output');
+  const source = options.core || 'http://127.0.0.1:8150/data/song-bureaucracy-core.json';
+  const raw = /^https?:/.test(source) ? await (await fetch(source)).json() : JSON.parse(fs.readFileSync(source, 'utf8'));
+  const skeleton = buildInstitutionSkeleton(raw, Number(options['root-id']), { maxDepth: options.depth == null ? null : Number(options.depth), start: options.start, end: options.end });
+  const collectiveRelationIds = sorted(skeleton.orgs.flatMap((org) => org.collectiveProvenance.flatMap((item) => item.relationIds)));
+  // Include both original relationships behind a derived collective membership.
+  const evidenceRequest = { ...skeleton, links: [...skeleton.links, ...collectiveRelationIds.map((id) => ({ id }))] };
+  const evidenceVisibility = { ...raw, evolutionEdges: [...raw.evolutionEdges, ...(raw.collectiveInstanceEdges || [])] };
+  const evidence = readDatabaseEvidence(options['entries-db'], evidenceRequest, evidenceVisibility);
+  const data = enrichInstitutionData(skeleton, raw, evidence);
+  const origin = options['details-origin'] || (/^https?:/.test(source) ? new URL(source).origin : null);
+  const entries = origin ? await fetchInstitutionEntries(data, origin) : null;
+  fs.mkdirSync(path.dirname(path.resolve(options.output)), { recursive: true });
+  fs.writeFileSync(options.output, JSON.stringify(data));
+  if (entries) fs.writeFileSync(options['entries-output'] || options.output.replace(/\.json$/, '.entries.json'), JSON.stringify(entries));
+  console.log(JSON.stringify({ root: data.meta.case, ...data.meta.semantics.diagnostics.counts, entries: entries ? Object.keys(entries).length : null, evaluatedMoments: data.meta.scope.evaluatedMoments, output: path.resolve(options.output) }, null, 2));
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((error) => { console.error(error); process.exitCode = 1; });
