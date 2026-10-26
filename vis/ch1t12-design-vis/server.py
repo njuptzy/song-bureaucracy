@@ -1855,6 +1855,10 @@ class Handler(BaseHTTPRequestHandler):
             except (FileNotFoundError, OSError, RuntimeError) as exc:
                 self._send_json(404, {"error": str(exc)})
             return
+        delete_entity_match = re.fullmatch(r"/api/revisions/entities/([0-9]+)/delete-preview", path)
+        if delete_entity_match:
+            self._revision_call(lambda: get_revision_store().delete_entity_preview(int(delete_entity_match.group(1))))
+            return
         if path == "/api/revisions/state":
             self._revision_call(lambda: get_revision_store().state())
             return

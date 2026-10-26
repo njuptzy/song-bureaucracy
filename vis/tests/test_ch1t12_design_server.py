@@ -351,6 +351,51 @@ class Ch1t12DesignServerContractTest(unittest.TestCase):
         self.assertEqual(relation["source_time"]["year_start"], 983)
         self.assertEqual(relation["target_time"]["year_start"], 994)
 
+    def test_entity_delete_preview_route_reports_scope_without_database_or_draft_writes(self):
+        from vis.tests.test_revision_store import make_database
+
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "entries.db"
+            make_database(database)
+            previous_store = SERVER._revision_store
+            store = SERVER.RevisionStore(database, SERVER._normalized_time_payload)
+            SERVER._revision_store = store
+            with sqlite3.connect(database) as formal:
+                original = list(formal.iterdump())
+            original_state = store.state()
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), SERVER.Handler)
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            connection = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+            try:
+                connection.request("GET", "/api/revisions/entities/1/delete-preview")
+                response = connection.getresponse()
+                preview = json.loads(response.read())
+                self.assertEqual(response.status, 200)
+                self.assertEqual(preview["entity"]["id"], 1)
+                self.assertEqual(preview["entity"]["title"], "甲司")
+                self.assertEqual(preview["counts"], {
+                    "Entities": 1, "Timepoints": 2, "Relationships": 2,
+                    "Citations": 2, "NormalizedTimes": 2, "BuildRecords": 1,
+                    "TimelineEvents": 0, "MergeSources": 0,
+                })
+                self.assertEqual(preview["total"], 10)
+                self.assertEqual(preview["updated_records"], 2)
+                connection.request("GET", "/api/revisions/entities/999/delete-preview")
+                response = connection.getresponse()
+                missing = json.loads(response.read())
+                self.assertEqual(response.status, 404)
+                self.assertEqual(missing["code"], "ROW_NOT_FOUND")
+                self.assertEqual(store.state(), original_state)
+                with sqlite3.connect(database) as formal:
+                    self.assertEqual(list(formal.iterdump()), original)
+            finally:
+                connection.close()
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=5)
+                SERVER._revision_store = previous_store
+
     def test_revision_routes_persist_small_draft_patch_without_touching_formal_database(self):
         from vis.tests.test_revision_store import make_database
 

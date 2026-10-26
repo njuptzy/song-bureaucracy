@@ -16,6 +16,7 @@
             @click="emit('focus-entity', entity.id)">{{ entity.title }}</button>
         </div>
       </section>
+      <EntityActions :entity="actionEntity" :busy="revisionBusy" :locked="revisionState?.edit_locked" :error="revisionError" @delete="emit('entity-delete', $event)" />
       <CbdbOfficePanel :entity-ids="cbdbEntityIds" @pick-posting="cbdbPick = $event" />
       <EntityRelationsPanel :data="relationData" :entity-ids="cbdbEntityIds"
         :state="revisionState" :busy="revisionBusy" :error="revisionError" :commits="revisionCommits"
@@ -34,7 +35,8 @@
   </aside>
 </template>
 <script setup>
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import EntityActions from './EntityActions.vue';
 import SourceEvidencePanel from './SourceEvidencePanel.vue';
 import CbdbOfficePanel from './CbdbOfficePanel.vue';
 import EntityRelationsPanel from './EntityRelationsPanel.vue';
@@ -43,7 +45,13 @@ import ModelCallPanel from './ModelCallPanel.vue';
 import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from '../utils/source_sidebar_layout.js';
 // cbdbEntityIds：当前详情里的实体（选中关系时为两端），右栏顶部列出它们在 CBDB 中的任官记录
 const props = defineProps({ revisionState: { type: Object, default: null }, revisionBusy: Boolean, revisionError: { type: String, default: "" }, revisionCommits: { type: Array, default: () => [] }, focusEntities: { type: Array, default: () => [] }, focusedId: { type: Number, default: null }, relationData: { type: Object, default: () => ({}) }, width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null }, cbdbEntityIds: { type: Array, default: () => [] }, modelContext: { type: Object, default: null } });
-const emit = defineEmits(['collapse-change', 'width-change', 'model-result', 'focus-entity', 'relation-save', 'relation-workspace', 'relation-remove', 'relation-commit', 'relation-history', 'relation-restore']);
+const emit = defineEmits(['collapse-change', 'width-change', 'model-result', 'focus-entity', 'relation-save', 'relation-workspace', 'relation-remove', 'relation-commit', 'relation-history', 'relation-restore', 'entity-delete']);
+// Only offer destructive actions for one explicitly displayed entity, never both relationship endpoints.
+const actionEntity = computed(() => {
+  const focused = props.focusEntities.find(item => String(item.id) === String(props.focusedId));
+  const id = focused?.id ?? (props.cbdbEntityIds.length === 1 ? props.cbdbEntityIds[0] : null);
+  return (props.relationData?.entities || []).find(item => String(item.id) === String(id)) || null;
+});
 const sidebar = ref(null);
 let stopResize = () => {};
 function resetWidth() { emit('width-change', SOURCE_SIDEBAR_DEFAULT_WIDTH); }

@@ -22,7 +22,7 @@ except ModuleNotFoundError:
     from vis.backend.timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event
 
 EDITABLE_FIELDS = {
-    # 实体本身不直接改字段，只支持把重复实体合并进另一个实体（action=merge），
+    # 实体本身不直接改字段，支持合并重复实体（merge）、可恢复删除（delete），
     # 以及新增官职实体（action=insert），用于补原文明载而库中缺失的官职（如
     # 只写“某司吏额若干人”而未抽出官职的整体吏额）。
     "Entities": set(),
@@ -42,9 +42,10 @@ EVENT_TYPES = {
 }
 LIFECYCLE_EFFECTS = {"activate", "preserve", "deactivate", "ignore"}
 SUPPORTED_TABLES = (
-    "Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents", "BuildRecords",
+    "Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents", "BuildRecords", "MergeSources",
 )
 ROW_KEYS = {
+    "MergeSources": "rowid",
     "TimelineEvents": "id",
     "BuildRecords": "id",
     "Entities": "id",
@@ -396,7 +397,8 @@ class RevisionStore:
                 if not self._table_exists(entries, table):
                     continue
                 key_name = ROW_KEYS[table]
-                for row in entries.execute(f'SELECT * FROM "{table}"'):
+                projection = 'rowid AS rowid, *' if table == 'MergeSources' else '*'
+                for row in entries.execute(f'SELECT {projection} FROM "{table}"'):
                     item = dict(row)
                     state[table][token(item[key_name])] = item
         for operation in operations if operations is not None else self._draft_operations(draft_connection):
@@ -480,8 +482,10 @@ class RevisionStore:
                         f"新增实体不可填写字段：{', '.join(sorted(invalid))}", code="FIELD_NOT_EDITABLE"
                     )
                 return
+            if action == "delete":
+                return
             if action != "merge":
-                raise RevisionError("实体只支持合并（merge）与新增官职（insert）", code="INVALID_ACTION")
+                raise RevisionError("实体只支持合并、删除与新增官职", code="INVALID_ACTION")
             if not isinstance(after, dict) or after.get("into") is None:
                 raise RevisionError("合并操作须在 after.into 指定并入的实体", code="MISSING_AFTER")
             return
@@ -588,6 +592,8 @@ class RevisionStore:
                 state, group_id=group_id, action="insert", table=table,
                 target_id=target_id, after=after, automatic=False, reason=reason,
             ))
+        elif table == "Entities" and action == "delete":
+            operations.extend(self._expand_entity_delete(state, group_id, target_id, reason))
         elif table == "Entities":
             operations.extend(self._expand_entity_merge(state, group_id, target_id, after_input["into"], reason))
         elif table == "TimelineEvents":
@@ -782,6 +788,77 @@ class RevisionStore:
                     state, group_id=group_id, action="insert", table="Citations",
                     target_id=citation_id, after=citation_after, automatic=True, reason=reason,
                 ))
+        return operations
+
+    def delete_entity_preview(self, entity_id) -> dict:
+        """Read the exact deletion scope against the current draft without changing it."""
+        with self._lock, self._revision_connection() as connection:
+            self._assert_editable_state(connection)
+            state = self._materialize(connection)
+            entity = dict(state["Entities"].get(token(entity_id)) or {})
+            operations = self._expand_entity_delete(state, "preview", entity_id, "")
+            counts = {table: 0 for table in SUPPORTED_TABLES}
+            for operation in operations:
+                if operation["action"] == "delete":
+                    counts[operation["target_table"]] += 1
+            return {"entity": entity, "counts": counts,
+                    "total": sum(counts.values()),
+                    "updated_records": sum(op["action"] == "update" for op in operations)}
+
+    def _expand_entity_delete(self, state: dict, group_id: str, entity_id, reason: str) -> list[dict]:
+        """Delete only this entity and facts that depend on it, reversibly as one group."""
+        if token(entity_id) not in state["Entities"]:
+            raise RevisionError("实体不存在或已在草稿中删除", code="ROW_NOT_FOUND", status=404)
+        deleted = {table: set() for table in SUPPORTED_TABLES}
+        deleted["Entities"].add(token(entity_id))
+        deleted["Timepoints"] = {key for key, row in state["Timepoints"].items()
+                                  if token(row.get("entity_id")) == token(entity_id)}
+        deleted["Relationships"] = {key for key, row in state["Relationships"].items()
+                                    if any(token(row.get(field)) in deleted["Timepoints"]
+                                           for field in ("subject_id", "object_id"))}
+        deleted["NormalizedTimes"] = set(state["NormalizedTimes"]) & deleted["Timepoints"]
+        for key, row in state["TimelineEvents"].items():
+            records = json.loads(row.get("source_record_ids") or "[]")
+            source_key = str(row.get("source_key") or "")
+            if (any(token(row.get(field)) == token(entity_id)
+                    for field in ("entity_id", "source_entity_id", "target_entity_id"))
+                    or any(token(record.get("id")) in deleted.get(record.get("table"), set())
+                           for record in records if isinstance(record, dict))
+                    or (source_key.startswith("T") and source_key[1:] in deleted["Timepoints"])
+                    or (source_key.startswith("R") and source_key[1:] in deleted["Relationships"])):
+                deleted["TimelineEvents"].add(key)
+        for key, row in state["Citations"].items():
+            if token(row.get("target_id")) in deleted.get(row.get("target_table"), set()):
+                deleted["Citations"].add(key)
+        for table, field in (("BuildRecords", "target_id"), ("MergeSources", "merged_id")):
+            for key, row in state[table].items():
+                if token(row.get(field)) in deleted.get(row.get("target_table"), set()):
+                    deleted[table].add(key)
+        operations = []
+        # Clear chain pointers before deleting points, so immediate SQLite FK checks
+        # pass. Reversing the operation order restores rows before their links.
+        for key, row in list(state["Timepoints"].items()):
+            changes = {field: None for field in ("prev_id", "succ_id")
+                       if row.get(field) is not None and
+                       (key in deleted["Timepoints"] or token(row[field]) in deleted["Timepoints"])}
+            if changes:
+                operations.append(self._new_operation(state, group_id=group_id, action="update",
+                    table="Timepoints", target_id=row["id"], after=changes, automatic=True, reason=reason))
+        for key, row in list(state["TimelineEvents"].items()):
+            if key in deleted["TimelineEvents"]:
+                continue
+            ids = json.loads(row.get("event_evidence_ids") or "[]")
+            remaining = [value for value in ids if token(value) not in deleted["Citations"]]
+            if remaining != ids:
+                operations.append(self._new_operation(state, group_id=group_id, action="update",
+                    table="TimelineEvents", target_id=row["id"],
+                    after={"event_evidence_ids": canonical_json(remaining)}, automatic=True, reason=reason))
+        for table in ("MergeSources", "BuildRecords", "Citations", "TimelineEvents",
+                      "Relationships", "NormalizedTimes", "Timepoints", "Entities"):
+            for key in sorted(deleted[table]):
+                operations.append(self._new_operation(state, group_id=group_id, action="delete",
+                    table=table, target_id=state[table][key][ROW_KEYS[table]], after=None,
+                    automatic=table != "Entities", reason=reason))
         return operations
 
     def _expand_entity_merge(self, state: dict, group_id: str, source_id, into_id, reason: str) -> list[dict]:
@@ -1467,8 +1544,9 @@ class RevisionStore:
             current = None
             if operation["action"] in {"update", "delete"}:
                 resolved_id = self._resolve_temp(target_id, temp_ids)
+                projection = 'rowid AS rowid, *' if table == 'MergeSources' else '*'
                 current_row = connection.execute(
-                    f'SELECT * FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
+                    f'SELECT {projection} FROM data."{table}" WHERE "{key_name}"=?', (resolved_id,)
                 ).fetchone()
                 current = dict(current_row) if current_row else None
                 if current is None:
@@ -1483,6 +1561,8 @@ class RevisionStore:
                 elif is_temp(target_id):
                     insert_row[key_name] = temp_ids[target_id]
                 columns = [column for column in self._columns(connection, table, "data") if column in insert_row]
+                if table == "MergeSources" and "rowid" in insert_row:
+                    columns.insert(0, "rowid")
                 placeholders = ",".join("?" for _ in columns)
                 cursor = connection.execute(
                     f'INSERT INTO data."{table}" ({",".join(chr(34)+column+chr(34) for column in columns)}) '

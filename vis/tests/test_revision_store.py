@@ -464,6 +464,81 @@ class RevisionStoreTest(unittest.TestCase):
             })
         self.assertEqual(error.exception.code, "DRAFT_VALIDATION_FAILED")
 
+    def test_entity_delete_preview_draft_commit_and_full_restore(self):
+        from vis.backend.timeline_contract import SCHEMA
+        database = self.root / "delete-entity.db"
+        make_database(database)
+        with sqlite3.connect(database) as connection:
+            connection.executescript(SCHEMA)
+            connection.execute("CREATE TABLE MergeSources (target_table TEXT, source_group TEXT, source_id INTEGER, merged_id INTEGER, action TEXT, PRIMARY KEY(target_table,source_group,source_id))")
+            connection.executemany("INSERT INTO MergeSources VALUES (?,?,?,?,?)", [
+                ("Entities", "test", 1, 1, "insert"),
+                ("Timepoints", "test", 10, 10, "insert"),
+                ("Entities", "test", 2, 2, "insert"),
+            ])
+            connection.execute("INSERT INTO Citations VALUES (1002,'Entities',1,'原文','甲司','',0)")
+            connection.execute("INSERT INTO BuildRecords VALUES (2,'Timepoints',10,'#1','1','测试')")
+            connection.execute("INSERT INTO BuildRecords VALUES (3,'Entities',2,'#2','2','保留')")
+            for key, entity, records, evidence in [
+                ("T10", 1, '[]', '[1000]'),
+                ("R100", 2, '[]', '[1001]'),
+                ("custom", 2, '[{"table":"Timepoints","id":11}]', '[]'),
+                ("T20", 2, '[]', '[1000]'),
+            ]:
+                connection.execute("INSERT INTO TimelineEvents(source_key,entity_id,event_type,time_type,review_status,source_record_ids,event_evidence_ids) VALUES (?,?,'observed','unknown','pending',?,?)", (key,entity,records,evidence))
+        store = REVISION.RevisionStore(database, normalize_time)
+        def rows():
+            with sqlite3.connect(database) as connection:
+                return {table: connection.execute(f'SELECT rowid,* FROM "{table}" ORDER BY rowid').fetchall() for table in REVISION.SUPPORTED_TABLES}
+        original = rows()
+        baseline = store.state()["baseline"]
+        before_state = store.state()
+        impact = store.delete_entity_preview(1)
+        self.assertEqual(impact["counts"], {"Entities": 1, "Timepoints": 2, "Relationships": 2, "Citations": 3, "NormalizedTimes": 2, "TimelineEvents": 3, "BuildRecords": 2, "MergeSources": 2})
+        self.assertEqual(store.state(), before_state)
+        self.assertEqual(rows(), original)
+        store.add_group({"label": "删除误建机构", "reason": "原文为乐工分类", "operations": [{"action": "delete", "target_table": "Entities", "target_id": 1, "evidence": self.existing_evidence(1002)}]})
+        preview = store.preview()
+        self.assertTrue(preview["validation"]["valid"])
+        self.assertEqual(preview["patch"]["entities"]["delete"], [1])
+        self.assertEqual(rows(), original)
+        with self.assertRaises(REVISION.RevisionError):
+            store.delete_entity_preview(1)
+        store.undo()
+        self.assertEqual(store.delete_entity_preview(1)["counts"], impact["counts"])
+        store.redo()
+        store.commit("删除误建机构并保留证据")
+        with sqlite3.connect(database) as connection:
+            self.assertEqual(connection.execute("SELECT id FROM Entities ORDER BY id").fetchall(), [(2,), (3,)])
+            self.assertEqual(connection.execute("SELECT id FROM Timepoints ORDER BY id").fetchall(), [(20,), (30,)])
+            self.assertEqual(connection.execute("SELECT source_key,event_evidence_ids FROM TimelineEvents").fetchall(), [("T20", "[]")])
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+        store.restore(baseline)
+        self.assertEqual(rows(), original)
+
+    def test_entity_delete_new_evidence_and_delete_commit_restore(self):
+        payload = {"reason": "这是分类而非机构", "operations": [{
+            "action": "delete", "target_table": "Entities", "target_id": 1,
+            "evidence": [{"mode": "new", "citation": "原书", "quotation": "甲司", "note": "误建实体"}],
+        }]}
+        group = self.store.add_group(payload)
+        self.store.remove_group(group["group_id"])
+        self.assertEqual(self.store.preview()["patch"]["entities"]["delete"], [])
+        self.store.add_group(payload)
+        commit = self.store.commit("删除误建实体")["commit"]["hash"]
+        self.store.delete_commit(commit)
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM Entities").fetchone()[0], 3)
+            self.assertEqual(connection.execute("SELECT succ_id FROM Timepoints WHERE id=10").fetchone()[0], 11)
+            self.assertEqual(connection.execute("SELECT count(*) FROM Citations").fetchone()[0], 2)
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_entity_delete_unknown_entity_rejected(self):
+        with self.assertRaises(REVISION.RevisionError) as raised:
+            self.store.delete_entity_preview(999)
+        self.assertEqual(raised.exception.code, "ROW_NOT_FOUND")
+
     def test_delete_timepoint_expands_dependencies_and_restore_recreates_exact_state(self):
         baseline = self.store.state()["baseline"]
         self.store.add_group({
