@@ -8,6 +8,7 @@
     GET /data/song-bureaucracy-core.json  返回首屏结构数据
     GET /api/details/entity/{id}          按机构或官职返回原文与引文
     GET /api/details/relation/{id}        按关系返回其构建来源词条原文
+    GET /api/institution-evolution/{id}   按机构生成沿革图数据（只读，内存缓存）
     GET /api/data                         兼容旧客户端的完整 JSON
     GET /           dist/index.html（需先 pnpm build）
 """
@@ -36,6 +37,9 @@ sys.path.insert(0, str(REPO_ROOT / "vis/backend"))
 # added to sys.path. Importing it earlier broke `unittest discover -s vis/tests`
 # from the repository root, which loads this module via importlib by path.
 from dictionary_pages import entry_pages, page_image  # noqa: E402
+from institution_evolution import InstitutionEvolutionService, InstitutionEvolutionError  # noqa: E402
+from phase_evidence import build_phase_evidence_package
+from phase_summary import PhaseSummaryService, PhaseSummaryError
 from normalize_times import (  # noqa: E402
     ERA_YEARS,
     REFERENCE_SOURCES,
@@ -59,6 +63,9 @@ from evidence_review import (  # noqa: E402
 ENTRIES_DB = REPO_ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
 EVIDENCE_REVIEWS_DB = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
 DICT_DB = REPO_ROOT / "data/database/song_bureaucracy_dictionary_ch1t12.db"
+# CBDB 宋代官名与任官记录（只读，旁证用）：data/external/cbdb/cbdb_*.sqlite3，缺失时接口返回 enabled=false
+from cbdb_offices import CbdbOffices, find_cbdb_database  # noqa: E402
+CBDB = CbdbOffices(find_cbdb_database(REPO_ROOT))
 DICT_TABLE = "chapter1t12"
 DIST_DIR = HERE / "dist"
 DESIGN_DIR = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /svg格式"
@@ -1652,6 +1659,48 @@ def get_composite_events_payload(
         return composite_cache[cache_key]
 
 
+_institution_evolution_service = InstitutionEvolutionService(
+    script=HERE / "scripts/build_institution_direct.mjs",
+    entries_db=lambda: ENTRIES_DB,
+    fingerprint=lambda: _database_fingerprint(),
+    core_payload=lambda: get_core_payload(),
+    entity_details=lambda entity_id: get_entity_details_payload(entity_id),
+)
+
+
+def get_institution_evolution_payload(entity_id: int) -> bytes:
+    return _institution_evolution_service.get(entity_id)
+
+
+_phase_summary_services = {}
+_phase_summary_lock = threading.Lock()
+
+
+def get_phase_summary_payload(entity_id: int, *, generate=False, force=False, calls=False) -> dict:
+    package = json.loads(get_phase_evidence_payload(entity_id))
+    cache_path = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.phase-summaries.db")
+    with _phase_summary_lock:
+        service = _phase_summary_services.get(str(cache_path))
+        if service is None:
+            service = PhaseSummaryService(cache_path)
+            _phase_summary_services[str(cache_path)] = service
+    result = service.calls(package) if calls else service.get(package, generate=generate, force=force)
+    if package["sourceVersion"] != _database_fingerprint():
+        raise InstitutionEvolutionError("数据已更新，请重试", status=409,
+                                        code="source_changed", retryable=True)
+    return {**result, "rootEntityId": entity_id, "sourceVersion": package["sourceVersion"]}
+
+
+def get_phase_evidence_payload(entity_id: int) -> bytes:
+    version = _database_fingerprint()
+    bundle = json.loads(get_institution_evolution_payload(entity_id))
+    package = build_phase_evidence_package(bundle["data"], bundle["entries"], source_version=version)
+    if _database_fingerprint() != version:
+        raise InstitutionEvolutionError("数据已更新，请重试", status=409,
+                                        code="source_changed", retryable=True)
+    return json.dumps(package, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
 def get_entity_details_payload(entity_id: int) -> bytes:
     fingerprint = _database_fingerprint()
     with _cache_lock:
@@ -1844,6 +1893,35 @@ class Handler(BaseHTTPRequestHandler):
                 cache_control=cache_control,
             )
             return
+        calls_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases/calls", path)
+        if calls_match:
+            try:
+                self._send_json(200, get_phase_summary_payload(int(calls_match.group(1)), calls=True))
+            except (PhaseSummaryError, InstitutionEvolutionError) as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "模型调用记录暂时不可用", "code": "call_history_failed", "retryable": True})
+            return
+        phase_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases", path)
+        if phase_match:
+            try:
+                self._send_json(200, get_phase_summary_payload(int(phase_match.group(1))))
+            except (PhaseSummaryError, InstitutionEvolutionError) as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "阶段摘要暂时不可用", "code": "phase_failed", "retryable": True})
+            return
+        evolution_match = re.fullmatch(r"/api/institution-evolution/(\d+)(/phase-evidence)?", path)
+        if evolution_match:
+            try:
+                payload_fn = get_phase_evidence_payload if evolution_match.group(2) else get_institution_evolution_payload
+                self._send(200, payload_fn(int(evolution_match.group(1))),
+                           "application/json; charset=utf-8", cache_control="no-store")
+            except InstitutionEvolutionError as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "沿革数据暂时无法生成", "code": "generation_failed", "retryable": True})
+            return
         detail_match = re.fullmatch(r"/api/details/entity/(\d+)", path)
         if detail_match:
             try:
@@ -1859,6 +1937,28 @@ class Handler(BaseHTTPRequestHandler):
                         else "no-store"
                     ),
                 )
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+            return
+        cbdb_match = re.fullmatch(r"/api/cbdb/entity/(\d+)", path)
+        if cbdb_match:
+            try:
+                entity_id = int(cbdb_match.group(1))
+                connection = _connect(ENTRIES_DB)
+                try:
+                    row = connection.execute("SELECT title FROM Entities WHERE id = ?", (entity_id,)).fetchone()
+                finally:
+                    connection.close()
+                if row is None:
+                    raise ValueError(f"实体不存在: {entity_id}")
+                self._send_json(200, CBDB.entity_payload(entity_id, row[0]))
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+            return
+        cbdb_posting_match = re.fullmatch(r"/api/cbdb/posting/(\d+)/(\d+)", path)
+        if cbdb_posting_match:
+            try:
+                self._send_json(200, CBDB.posting_record(int(cbdb_posting_match.group(1)), int(cbdb_posting_match.group(2))))
             except Exception as exc:  # noqa: BLE001
                 self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
             return
@@ -2025,6 +2125,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        phase_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases", path)
+        if phase_match:
+            origin = self.headers.get("Origin", "")
+            if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site" or (origin and urlparse(origin).netloc != self.headers.get("Host", "")):
+                self._send_json(403, {"error": "不允许跨站生成阶段摘要", "code": "forbidden"})
+                return
+            try:
+                body = self._read_json()
+                force = body.get("force", False)
+                if not isinstance(force, bool):
+                    self._send_json(400, {"error": "force 必须为布尔值", "code": "invalid_force", "retryable": False})
+                    return
+                self._send_json(200, get_phase_summary_payload(int(phase_match.group(1)), generate=True, force=force))
+            except RevisionError as exc:
+                self._send_json(exc.status, exc.payload())
+            except (PhaseSummaryError, InstitutionEvolutionError) as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "阶段生成失败，请重试", "code": "phase_failed", "retryable": True})
+            return
         if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
             timeline_review = path == "/api/timeline-evidence-review"
             target_field = "timeline_event_id" if timeline_review else "timepoint_id"

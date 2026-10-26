@@ -19,12 +19,15 @@
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :model-context="isEvolutionView ? null : modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="sansiFocusEntities" :focused-id="sansiFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </CoarseTimelineCanvas>
     <DesignTemplateCanvas
       v-else-if="data"
       ref="canvasRef"
       :data="data"
+      :data-version="dataVersion"
+      :model-result="modelResult"
+      @model-context="modelContext = $event"
       :initial-state="canvasState"
       :revision-panel-active="revisionPanelVisible || editMode"
       :edit-mode="editMode"
@@ -43,7 +46,7 @@
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :request="sourceRequest" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :model-context="isEvolutionView ? null : modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="sansiFocusEntities" :focused-id="sansiFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </DesignTemplateCanvas>
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
     <HierarchyRelationEditor v-if="data && canvasReady && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
@@ -96,6 +99,7 @@ import { COMPACT_HEADER_LAYOUT } from './utils/hierarchy_animation.js';
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRaw, watch } from "vue";
 import { inheritNavigationDataIdentity } from "./utils/navigation_data_identity.js";
 import SourceEvidenceSidebar from './components/SourceEvidenceSidebar.vue';
+import { focusIdsFromCanvas } from "./utils/multi_focus_panels.js";
 import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH } from './utils/source_sidebar_layout.js';
 const sourceSidebarWidth = ref((() => {
   try { const saved = localStorage.getItem('song-source-sidebar-width-v1'); return saved === null ? SOURCE_SIDEBAR_DEFAULT_WIDTH : clampSourceSidebarWidth(Number(saved)); }
@@ -103,6 +107,10 @@ const sourceSidebarWidth = ref((() => {
 })());
 watch(sourceSidebarWidth, width => { try { localStorage.setItem('song-source-sidebar-width-v1', String(width)); } catch {} });
 const sourceRequest = shallowRef(null);
+const modelContext = shallowRef(null);
+const modelResult = shallowRef(null);
+// 右栏 CBDB 任官记录对应的实体：选中机构/官职时为它；选中关系时为关系两端
+const cbdbEntityIds = shallowRef([]);
 const sourceSidebarCollapsed = ref(true);
 const canvasReady = ref(false);
 function openSourceReference(request) { sourceRequest.value = request; }
@@ -123,9 +131,23 @@ const loadError = ref("");
 const initialCanvasState = readCanvasState();
 const routeQuery = new URLSearchParams(window.location.search);
 const routeEntity = Number(routeQuery.get("entity"));
-const canvasState = ref(routeQuery.get("view") === "evolution"
-  ? { ...initialCanvasState, viewMode: "evolution", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
+// ?view=sansi：三司图视图，借层级视图的画板与左栏，主区盖三司沿革图（见 DesignTemplateCanvas）
+const routeView = routeQuery.get("view");
+const canvasState = ref(["evolution", "sansi"].includes(routeView)
+  ? { ...initialCanvasState, viewMode: routeView === "sansi" ? "hierarchy" : "evolution", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
   : initialCanvasState);
+const sansiFocusIds = computed(() => focusIdsFromCanvas(canvasState.value));
+const sidebarEntityIds = computed(() => sansiFocusIds.value ?? cbdbEntityIds.value);
+const sansiFocusedId = computed(() => canvasState.value?.sansiViewState?.focusedId ?? canvasState.value?.selectedId ?? null);
+const sansiFocusEntities = computed(() => {
+  const titles = new Map((data.value?.entities || []).map(entity => [Number(entity.id), entity.title]));
+  return (sansiFocusIds.value || []).map(id => ({ id, title: titles.get(id) || `机构 ${id}` }));
+});
+function showFocusedEntity(id) {
+  if (!sansiFocusIds.value?.includes(Number(id))) return;
+  sourceRequest.value = null; // Do not leave another institution's source open after switching details.
+  canvasRef.value?.focusSansiEntity?.(Number(id), { preserve: true });
+}
 const revisionState = ref(null);
 const revisionPreview = ref(null);
 const revisionDrawer = ref("");
@@ -323,6 +345,12 @@ function undoCanvasNavigation() {
 function handleSelectionChange(selection) {
   selectedFact.value = selection;
   if (selection?.entityId != null) void loadEntityDetails(selection.entityId);
+  (selection?.relatedEntityIds || []).forEach((entityId) => void loadEntityDetails(entityId));
+  if (selection?.kind === "relation" && selection.entityId != null) {
+    cbdbEntityIds.value = [...new Set([...(selection.relatedEntityIds || []), selection.entityId].map(Number))];
+  } else if (!selection && activeDetailEntityId != null) {
+    cbdbEntityIds.value = [activeDetailEntityId];
+  }
   const relationIds = [...new Set([
     ...(selection?.kind === "relation" ? [selection.id] : []),
     ...(selection?.item?.evidenceKeys || []).map((key) => /^R(\d+)$/.exec(String(key))?.[1]),
@@ -358,7 +386,14 @@ function handleDetailEntityChange(entityId) {
     ? Number(entityId)
     : null;
   if (activeDetailEntityId != null) void loadEntityDetails(activeDetailEntityId);
+  cbdbEntityIds.value = activeDetailEntityId != null ? [activeDetailEntityId] : [];
 }
+
+// Load every selected institution, so relationship/CBDB panels follow the set,
+// not just the last institution whose details happen to be open.
+watch([sansiFocusIds, dataVersion], ([ids]) => {
+  if (ids) ids.forEach(id => void loadEntityDetails(id));
+}, { immediate: true });
 
 const DESIGN_ASSET_VERSION = encodeURIComponent(__APP_BUILD_ID__);
 
@@ -579,13 +614,21 @@ async function runRevisionAction(callback) {
   }
 }
 
-async function addOperation(payload) {
+async function addRelationOperation(payload) {
+  await addOperation(payload, { openDrawer: false });
+}
+
+async function loadRelationHistory() {
+  try { await loadCommits(); } catch (reason) { revisionError.value = reason.message; }
+}
+
+async function addOperation(payload, { openDrawer = true } = {}) {
   try {
     const result = await runRevisionAction(() => revisionPost("/api/revisions/draft/operations", payload));
     revisionPreview.value = result.preview;
     revisionState.value = result.preview.state;
     applyPreview(result.preview);
-    revisionDrawer.value = "workspace";
+    if (openDrawer) revisionDrawer.value = "workspace";
     selectedFact.value = null;
   } catch { /* error is displayed by runRevisionAction */ }
 }
@@ -605,13 +648,17 @@ async function removeGroup(groupId) {
   } catch { /* displayed */ }
 }
 
-async function commitDraft(summary) {
+async function commitRelationDraft(summary) {
+  await commitDraft(summary, { openDrawer: false });
+}
+
+async function commitDraft(summary, { openDrawer = true } = {}) {
   try {
     await runRevisionAction(() => revisionPost("/api/revisions/commit", { summary }));
     revisionPreview.value = null;
     await refreshData(true);
     await Promise.all([refreshRevision(), loadCommits()]);
-    revisionDrawer.value = "history";
+    if (openDrawer) revisionDrawer.value = "history";
     editMode.value = false;
     selectedFact.value = null;
     cancelConnection();

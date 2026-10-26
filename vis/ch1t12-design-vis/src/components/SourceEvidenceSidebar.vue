@@ -6,22 +6,44 @@
     </button>
     <button v-show="!collapsed" ref="foldButton" class="sidebar-collapse" type="button" aria-label="收起古籍原文侧栏" :aria-expanded="!collapsed" aria-controls="source-sidebar-content" @click="collapse"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
     <div v-show="!collapsed" id="source-sidebar-content" class="sidebar-content">
+      <ModelCallPanel :context="modelContext" @result="emit('model-result', $event)" />
+      <section v-if="focusEntities.length" class="focus-entities" aria-label="已聚焦机构详情切换">
+        <h3>已聚焦 · {{ focusEntities.length }}</h3>
+        <p class="focus-hint">点击名称切换详情，保留多选</p>
+        <div class="focus-entity-list">
+          <button v-for="entity in focusEntities" :key="entity.id" type="button"
+            :class="{ active: entity.id === focusedId }" :aria-pressed="entity.id === focusedId"
+            @click="emit('focus-entity', entity.id)">{{ entity.title }}</button>
+        </div>
+      </section>
+      <CbdbOfficePanel :entity-ids="cbdbEntityIds" @pick-posting="cbdbPick = $event" />
+      <EntityRelationsPanel :data="relationData" :entity-ids="cbdbEntityIds"
+        :state="revisionState" :busy="revisionBusy" :error="revisionError" :commits="revisionCommits"
+        @save="emit('relation-save', $event)" @workspace="emit('relation-workspace', $event)"
+        @remove="emit('relation-remove', $event)" @commit="emit('relation-commit', $event)"
+        @history="emit('relation-history')" @restore="emit('relation-restore', $event)" />
       <header class="sidebar-heading">
         <h2 id="source-reader-title"><svg class="sidebar-title-art" width="190" height="57" viewBox="0 0 190 57" role="img" aria-label="古籍原文">
           <text x="0" y="34.41">古籍原文</text>
           <line x1="1.65" x2="174.4" y1="48.81" y2="48.81" />
         </svg></h2>
       </header>
-      <SourceEvidencePanel v-if="request" :request="request" docked @close="collapse" />
+      <CbdbPostingRecord v-if="cbdbPick" :pick="cbdbPick" :can-return="Boolean(request)" @close="cbdbPick = null" />
+      <SourceEvidencePanel v-else-if="request" :request="request" docked @close="collapse" />
     </div>
   </aside>
 </template>
 <script setup>
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import SourceEvidencePanel from './SourceEvidencePanel.vue';
+import CbdbOfficePanel from './CbdbOfficePanel.vue';
+import EntityRelationsPanel from './EntityRelationsPanel.vue';
+import CbdbPostingRecord from './CbdbPostingRecord.vue';
+import ModelCallPanel from './ModelCallPanel.vue';
 import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from '../utils/source_sidebar_layout.js';
-const props = defineProps({ width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null } });
-const emit = defineEmits(['collapse-change', 'width-change']);
+// cbdbEntityIds：当前详情里的实体（选中关系时为两端），右栏顶部列出它们在 CBDB 中的任官记录
+const props = defineProps({ revisionState: { type: Object, default: null }, revisionBusy: Boolean, revisionError: { type: String, default: "" }, revisionCommits: { type: Array, default: () => [] }, focusEntities: { type: Array, default: () => [] }, focusedId: { type: Number, default: null }, relationData: { type: Object, default: () => ({}) }, width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null }, cbdbEntityIds: { type: Array, default: () => [] }, modelContext: { type: Object, default: null } });
+const emit = defineEmits(['collapse-change', 'width-change', 'model-result', 'focus-entity', 'relation-save', 'relation-workspace', 'relation-remove', 'relation-commit', 'relation-history', 'relation-restore']);
 const sidebar = ref(null);
 let stopResize = () => {};
 function resetWidth() { emit('width-change', SOURCE_SIDEBAR_DEFAULT_WIDTH); }
@@ -63,14 +85,17 @@ watch(collapsed, value => {
 async function expand() { collapsed.value = false; await nextTick(); foldButton.value?.focus(); }
 async function collapse() { collapsed.value = true; await nextTick(); tab.value?.focus(); }
 watch(() => props.request, request => { if (request) expand(); });
+// 点选的任官记录占用古籍原文区，换了词条或实体就让回给词典原文
+const cbdbPick = ref(null);
+watch(() => [props.request, props.cbdbEntityIds], () => { cbdbPick.value = null; });
 </script>
 <style scoped>
 .source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; border-left-color: rgb(86 57 5 / 30%); border-right-color: rgb(86 57 5 / 30%); box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
 .sidebar-resizer { position: absolute; z-index: 2; left: 0; top: 0; width: 7px; height: 100%; cursor: col-resize; touch-action: none; }
 .sidebar-resizer:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
 .source-sidebar.folded { border: 0; background: transparent; }
-.sidebar-content { padding-right: 20px; height: 100%; display: flex; flex-direction: column; min-height: 0; }
-.sidebar-content > :deep(.source-reader) { flex: 1; height: auto; }
+.sidebar-content { padding-right: 20px; height: 100%; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #cdbda8 transparent; }
+.sidebar-content > :deep(.source-reader) { flex: 1; height: auto; min-height: 160px; }
 /* Match the native left section headings (24.45 × 0.82 and 172.75-unit rule). */
 .sidebar-heading { flex: none; margin: 0 7.27px; }
 h2 { margin: 0; line-height: 0; }
@@ -86,4 +111,10 @@ button:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
 h3 { font: 17px/1.6 FZQINGKBYSS-M--GB1-0, "Songti SC", serif; margin: 0 0 12px; }
 p { font-size: 15px; line-height: 1.8; margin: 0 0 16px; }
 .sidebar-hint { color: var(--taupe); font-size: 12px; }
+.focus-entities { flex: none; padding: 10px 12px 8px; border-bottom: 1px solid rgb(145 128 105 / 35%); }
+.focus-entities h3 { margin: 0 0 3px; font-size: 16px; }
+.focus-hint { margin: 0 0 5px; color: #786657; font-size: 12px; line-height: 1.5; }
+.focus-entity-list { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.focus-entity-list button { padding: 2px 4px; font-size: 14px; line-height: 1.5; text-align: left; border-bottom: 1px solid transparent; }
+.focus-entity-list button.active { color: #563905; border-bottom-color: #918069; }
 </style>
