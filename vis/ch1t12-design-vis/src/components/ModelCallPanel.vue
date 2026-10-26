@@ -20,12 +20,13 @@
           <span v-if="elapsedText" class="model-muted">{{ elapsedText }}</span>
           <span v-if="payload?.cached" class="model-muted">已缓存</span>
         </div>
-        <p v-if="model" class="model-meta">模型：<span>{{ model }}</span></p>
         <p v-if="progressText && displayStatus === 'pending'" class="model-muted">{{ progressText }}</p>
         <p v-if="state.error || state.actionError || callError" class="model-error" role="alert">{{ state.error || state.actionError || callError }}</p>
         <div class="model-actions">
           <button type="button" :disabled="!canRetry" @click="monitor.retry()">{{ retryLabel }}</button>
-          <button type="button" :disabled="state.loading" @click="monitor.refresh()">刷新状态</button>
+          <button type="button" :disabled="state.loading" @click="monitor.refresh()">刷新</button>
+          <button type="button" :aria-expanded="open === 'prompt'" :disabled="!messages.length" @click="open = open === 'prompt' ? null : 'prompt'">Prompt</button>
+          <button type="button" :aria-expanded="open === 'answer'" :disabled="!selectedCall && !showCachedResult" @click="open = open === 'answer' ? null : 'answer'">回答</button>
         </div>
         <label v-if="calls.length > 1" class="model-history">调用记录
           <select v-model="selectedId" aria-label="选择模型调用记录">
@@ -34,10 +35,6 @@
         </label>
         <p v-else-if="selectedCall?.startedAt" class="model-muted">{{ callTime(selectedCall.startedAt) }}<template v-if="selectedCall.historical"> · 较早数据版本</template></p>
         <p v-if="!calls.length && payload?.hasResult" class="model-muted">已有缓存结果，但未保存当次调用的 Prompt 和原始答案。<template v-if="payload.cachedResult">可查看缓存阶段结果。</template></p>
-        <div class="model-inspect-actions">
-          <button type="button" :aria-expanded="open === 'prompt'" :disabled="!messages.length" @click="open = open === 'prompt' ? null : 'prompt'">查看 Prompt</button>
-          <button type="button" :aria-expanded="open === 'answer'" :disabled="!selectedCall && !showCachedResult" @click="open = open === 'answer' ? null : 'answer'">返回答案</button>
-        </div>
         <div v-if="open === 'prompt'" class="model-inspector" tabindex="0" aria-label="模型 Prompt">
           <p class="inspect-note">{{ promptView.label }}</p>
           <section v-for="(message, index) in messages" :key="index" class="model-message">
@@ -79,10 +76,9 @@ const selectedCall = computed(() => calls.value.find(call => String(call.id) ===
 const latest = computed(() => calls.value.find(call => !call.historical) || calls.value[0]);
 const displayStatus = computed(() => state.value.retrying || payload.value?.status === 'pending' ? 'pending'
   : state.value.actionError ? 'error' : payload.value?.status || (state.value.error ? 'error' : 'missing'));
-const model = computed(() => payload.value?.model || latest.value?.model || '');
 const callError = computed(() => displayStatus.value === 'error' && latest.value?.error ? modelCallError(latest.value.error) : '');
 const canRetry = computed(() => props.context?.entityId && props.context.ready !== false && !props.context.configured && !state.value.loading && !state.value.retrying && displayStatus.value !== 'pending');
-const retryLabel = computed(() => state.value.retrying || displayStatus.value === 'pending' ? '正在分析…' : displayStatus.value === 'error' ? '重试' : payload.value?.hasResult || calls.value.length ? '重新生成' : '开始分析');
+const retryLabel = computed(() => state.value.retrying || displayStatus.value === 'pending' ? '分析中' : displayStatus.value === 'error' ? '重试' : payload.value?.hasResult || calls.value.length ? '重试' : '分析');
 const progressText = computed(() => {
   const progress = payload.value?.progress;
   if (!progress) return '';
@@ -127,7 +123,6 @@ p { margin: 4px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .status-pending .status-dot { background: #896137; }
 .model-muted { color: #918069; }
 .model-error { color: #a0432e; }
-.model-meta span { font-family: "Songti SC", serif; }
 button, select { color: #563905; font: inherit; background: transparent; border: 1px solid #b7aa91; border-radius: 0; }
 button { cursor: pointer; padding: 3px 9px; font-size: 12px; line-height: 1.5; }
 button:not(.model-fold):hover:not(:disabled), button:not(.model-fold)[aria-expanded="true"] { background: #eae4d8; }
@@ -135,7 +130,8 @@ button:disabled { opacity: .48; cursor: default; }
 button:focus-visible, select:focus-visible, .model-inspector:focus-visible { outline: 1px solid #896137; outline-offset: 2px; }
 .model-fold { border: 0; color: #918069; background: transparent; }
 .model-fold:hover { color: #351704; }
-.model-actions, .model-inspect-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.model-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 8px 0; }
+.model-actions button { min-width: 0; padding: 3px 2px; white-space: nowrap; }
 .model-history { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; color: #918069; font-size: 12px; }
 select { width: 100%; min-width: 0; padding: 3px 4px; font-size: 12px; }
 .model-inspector { margin-top: 6px; padding: 7px 8px; border-top: 1px solid #b7aa91; background: rgb(234 228 216 / 30%); max-height: 190px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
