@@ -99,3 +99,42 @@ test('one selected entity keeps existing institution or official defaults', () =
  assert.deepEqual(relationCreateSelection(selectionData,[3],'前后演变'),{relation_type:'前后演变',subjectEntityId:3,objectEntityId:''});
  assert.deepEqual(relationCreateSelection(selectionData,[3],'上下级机构'),{relation_type:'上下级机构',subjectEntityId:'',objectEntityId:''});
 });
+
+test('endpoint options include pre-Song rows once and exclude deletion ghosts', () => {
+ const expanded={...data,timepoints:{...data.timepoints,1:[...data.timepoints[1],{id:'deleted:90',_revision_status:'deleted'},{id:'before:91',_revision_status:'before'}]},preSongTimepoints:{1:[{id:10,time:'duplicate'},{id:9,raw_time:'唐武德中',event:'设置'}]}};
+ const options=relationEndpointOptions(expanded);
+ assert.equal(options.filter(point=>point.id===10).length,1);
+ assert.equal(options.find(point=>point.id===9).label,'甲 · 唐武德中 · 设置 [9]');
+ assert.equal(options.some(point=>String(point.id).includes(':')),false);
+});
+test('new source timepoint and relation share original evidence in one ordered group', () => {
+ const result=buildRelationCreate({...createArgs,newTimepoints:{subject_id:{entity_id:1,time:' 宋初 ',event:' 见于记载 '}}});
+ assert.equal(result.operations.length,2);
+ const [point,relation]=result.operations;
+ assert.equal(point.target_table,'Timepoints');
+ assert.match(point.target_id,/^tmp:/);
+ assert.deepEqual(point.after,{entity_id:1,time:'宋初',event:'见于记载',event_type:'record',lifecycle_effect:'preserve',quotation:'甲领乙'});
+ assert.equal(relation.after.subject_id,point.target_id);
+ assert.equal(relation.after.object_id,20);
+ assert.deepEqual(relation.evidence,point.evidence);
+});
+test('both endpoints can be newly recorded for entities without existing timepoints', () => {
+ const empty={...data,timepoints:{}};
+ const result=buildRelationCreate({...createArgs,data:empty,newTimepoints:{subject_id:{entity_id:1,time:'唐代',event:'有记载'},object_id:{entity_id:2,time:'宋前期',event:'隶属甲'}}});
+ assert.equal(result.operations.length,3);
+ const [source,target,relation]=result.operations;
+ assert.notEqual(source.target_id,target.target_id);
+ assert.equal(relation.after.subject_id,source.target_id);
+ assert.equal(relation.after.object_id,target.target_id);
+ assert.equal(source.after.time,'唐代');
+ assert.equal(target.after.time,'宋前期');
+ assert.ok(result.operations.every(op=>op.evidence[0].quotation==='甲领乙'));
+});
+test('new point validation rejects missing entity, date or event', () => {
+ for(const point of [{entity_id:999,time:'宋初',event:'记载'},{entity_id:1,time:'',event:'记载'},{entity_id:1,time:'宋初',event:' '}]) assert.throws(()=>buildRelationCreate({...createArgs,newTimepoints:{subject_id:point}}),/不存在|填写/);
+});
+test('same-entity same-date new endpoints reuse identity and cannot form self relation', () => {
+ assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'前后演变'},newTimepoints:{subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋初',event:'乙'}}}),/同一时间点/);
+ const result=buildRelationCreate({...createArgs,form:{relation_type:'前后演变'},newTimepoints:{subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋末',event:'乙'}}});
+ assert.equal(result.operations.length,3);
+});

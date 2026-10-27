@@ -4,7 +4,7 @@
 export function createEntityRelationIndex(data) {
   const entities = new Map((data?.entities || []).map(entity => [String(entity.id), entity]));
   const points = new Map(), owners = new Map();
-  for (const [ownerId, list] of Object.entries(data?.timepoints || {})) {
+  for (const [ownerId, list] of [...Object.entries(data?.preSongTimepoints || {}), ...Object.entries(data?.timepoints || {})]) {
     for (const point of list || []) {
       const id = String(point.id);
       points.set(id, point);

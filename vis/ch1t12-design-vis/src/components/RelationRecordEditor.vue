@@ -7,7 +7,11 @@
     <template v-if="action === 'update'">
       <label v-for="endpoint in endpoints" :key="endpoint.key">{{ endpoint.label }}
         <select v-model="owners[endpoint.key]" :disabled="busy" @change="chooseOwner(endpoint.key)"><option value="">选择实体</option><option v-for="entity in entitiesFor(endpoint.key)" :key="entity.id" :value="String(entity.id)">{{ entity.title }}</option></select>
-        <select v-model="form[endpoint.key]" :disabled="busy"><option value="">选择时间点</option><option v-for="point in pointsFor(endpoint.key)" :key="point.id" :value="point.id">{{ point.label }}</option></select>
+        <select v-model="form[endpoint.key]" :disabled="busy"><option value="">选择时间点</option><option v-if="create" value="__new__">＋ 新建时间点</option><option v-for="point in pointsFor(endpoint.key)" :key="point.id" :value="point.id">{{ point.label }}</option></select>
+        <template v-if="create && form[endpoint.key] === '__new__'">
+          <input v-model="newPoints[endpoint.key].time" :disabled="busy" aria-label="新时间点纪年" placeholder="纪年，如元丰三年、宋初" required />
+          <textarea v-model="newPoints[endpoint.key].event" :disabled="busy" aria-label="新时间点记载" rows="2" placeholder="该时间点的记载" required />
+        </template>
       </label>
       <template v-if="kind === '编制隶属'"><label>员额<input v-model="form.staff_quota" :disabled="busy" placeholder="未载留空，保留原文数量" /></label><label>人员类型<input v-model="form.staff_type" :disabled="busy" placeholder="官、吏等原有分类" /></label></template>
     </template>
@@ -27,6 +31,7 @@ const props = defineProps({ relation: { type: Object, required: true }, data: { 
 const emit = defineEmits(['save', 'cancel']);
 const action = ref('update'), reason = ref(''), error = ref('');
 const form = reactive({ subject_id: '', object_id: '', staff_quota: '', staff_type: '', relation_type: '上下级机构' });
+const newPoints = reactive({ subject_id: {time:'',event:''}, object_id: {time:'',event:''} });
 const owners = reactive({ subject_id: '', object_id: '' });
 const proofMode = ref('existing'), citationId = ref(''), newCitation = ref(''), newQuotation = ref('');
 const endpoints = [{ key: 'subject_id', label: '来源实体与时间点' }, { key: 'object_id', label: '目标实体与时间点' }];
@@ -48,17 +53,18 @@ const citations = computed(() => props.data.citations?.[`R${props.relation.id}`]
 const selectedCitation = computed(() => citations.value.find(item => String(item.id) === String(citationId.value)));
 function entitiesFor(key) {
   const relationKind = kind.value;
-  const type = relationKind === '上下级机构' ? '机构' : relationKind === '编制隶属' ? (key === 'subject_id' ? '机构' : '官职') : relationKind === '前后演变' ? (props.create ? (key === 'object_id' ? points.value.find(p => String(p.entityId) === owners.subject_id)?.entityType : null) : originalSourceType.value) : null;
-  return (props.data.entities || []).filter(entity => (!type || entity.type === type) && entityIdsWithPoints.value.has(String(entity.id)));
+  const type = relationKind === '上下级机构' ? '机构' : relationKind === '编制隶属' ? (key === 'subject_id' ? '机构' : '官职') : relationKind === '前后演变' ? (props.create ? (key === 'object_id' ? (props.data.entities || []).find(e => String(e.id) === owners.subject_id)?.type : null) : originalSourceType.value) : null;
+  return (props.data.entities || []).filter(entity => (!type || entity.type === type) && (props.create || entityIdsWithPoints.value.has(String(entity.id))));
 }
 function pointsFor(key) { return pointsByOwner.value.get(owners[key]) || []; }
-function chooseOwner(key) { form[key] = props.create ? '' : pointsFor(key)[0]?.id ?? ''; if (props.create && key === 'subject_id' && kind.value === '前后演变' && !entitiesFor('object_id').some(entity => String(entity.id) === owners.object_id)) { owners.object_id=''; form.object_id=''; } }
+function chooseOwner(key) { newPoints[key]={time:'',event:''}; form[key] = props.create ? '' : pointsFor(key)[0]?.id ?? ''; if (props.create && key === 'subject_id' && kind.value === '前后演变' && !entitiesFor('object_id').some(entity => String(entity.id) === owners.object_id)) { owners.object_id=''; form.object_id=''; } }
 function swapEndpoints() {
   [owners.subject_id, owners.object_id] = [owners.object_id, owners.subject_id];
   [form.subject_id, form.object_id] = [form.object_id, form.subject_id];
+  [newPoints.subject_id, newPoints.object_id] = [newPoints.object_id, newPoints.subject_id];
 }
 function resetEndpoints() {
-  for (const key of ['subject_id','object_id']) { owners[key]=''; form[key]=''; }
+  for (const key of ['subject_id','object_id']) { owners[key]=''; form[key]=''; newPoints[key]={time:'',event:''}; }
   const selection=relationCreateSelection(props.data, selectionIds.value, kind.value);
   owners.subject_id=selection.subjectEntityId == null ? '' : String(selection.subjectEntityId);
   owners.object_id=selection.objectEntityId == null ? '' : String(selection.objectEntityId);
@@ -77,7 +83,7 @@ watch(() => [props.relation.id, props.create, selectionIds.value.join(',')], () 
 function save() {
   error.value = '';
   try {
-    if (props.create) { emit('save', buildRelationCreate({data: props.data, form, reason: reason.value, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
+    if (props.create) { emit('save', buildRelationCreate({data: props.data, form, newTimepoints: Object.fromEntries(['subject_id','object_id'].filter(key => form[key] === '__new__').map(key => [key, {entity_id: owners[key], ...newPoints[key]}])), reason: reason.value, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
     emit('save', buildRelationEdit({ relation: props.relation, data: props.data, action: action.value, form, reason: reason.value,
     evidence: proofMode.value === 'existing' ? { mode: 'existing', citation_id: citationId.value } : { mode: 'new', citation: newCitation.value, quotation: newQuotation.value } })); }
   catch (failure) { error.value = failure.message; }

@@ -4,10 +4,15 @@ export function relationEditable(type) {
 }
 export function relationEndpointOptions(data) {
   const entities = new Map((data?.entities || []).map(item => [String(item.id), item]));
-  return Object.entries(data?.timepoints || {}).flatMap(([entityId, points]) => points.map(point => ({
-    ...point, entityId: /^\d+$/.test(entityId) ? Number(entityId) : entityId, entityType: entities.get(entityId)?.type,
-    entityTitle: entities.get(entityId)?.title || `实体 ${entityId}`,
-    label: `${entities.get(entityId)?.title || entityId} · ${point.raw_time || point.time || '时间未载'} · ${point.event || '记载'} [${point.id}]`,
+  const seen = new Set();
+  return ['timepoints', 'preSongTimepoints'].flatMap(bucket => Object.entries(data?.[bucket] || {}).flatMap(([entityId, points]) => (points || []).flatMap(point => {
+    if (point.id == null || seen.has(String(point.id)) || ['deleted', 'before'].includes(point._revision_status)) return [];
+    seen.add(String(point.id));
+    return [{
+      ...point, entityId: /^\d+$/.test(entityId) ? Number(entityId) : entityId, entityType: entities.get(entityId)?.type,
+      entityTitle: entities.get(entityId)?.title || `实体 ${entityId}`,
+      label: `${entities.get(entityId)?.title || entityId} · ${point.raw_time || point.time || '时间未载'} · ${point.event || '记载'} [${point.id}]`,
+    }];
   })));
 }
 export function buildRelationEdit({ relation, data, action = 'update', form = {}, reason, evidence }) {
@@ -51,14 +56,36 @@ export function buildRelationEdit({ relation, data, action = 'update', form = {}
   return { label: `${action === 'delete' ? '删除' : '修改'}${relation.relation_type}关系 #${relation.id}`, reason: String(reason).trim(), operations: [operation] };
 }
 
-export function buildRelationCreate({ data, form = {}, reason, evidence }) {
+export function buildRelationCreate({ data, form = {}, reason, evidence, newTimepoints = {} }) {
   const type = form.relation_type;
   if (!relationEditable(type)) throw new Error('请选择支持的关系类型');
   if (!String(reason || '').trim()) throw new Error('请填写添加理由');
   if (evidence?.mode !== 'new' || !String(evidence.citation || '').trim() || !String(evidence.quotation || '').trim()) throw new Error('请填写出处和逐字引文');
   const proof = { mode: 'new', citation: String(evidence.citation).trim(), quotation: String(evidence.quotation).trim(), note: String(evidence.note || '').trim() };
-  const points = relationEndpointOptions(data).filter(point => !['deleted', 'before'].includes(point._revision_status));
-  const find = key => points.find(point => String(point.id) === String(form[key]) && (/^tmp:[\w-]+$/.test(String(point.id)) || (Number.isSafeInteger(Number(point.id)) && Number(point.id) > 0)));
+  const points = relationEndpointOptions(data);
+  const endpointIds = { subject_id: form.subject_id, object_id: form.object_id };
+  const operations = [], created = new Map();
+  const entities = new Map((data?.entities || []).filter(entity => !['deleted', 'before'].includes(entity._revision_status)).map(entity => [String(entity.id), entity]));
+  for (const key of ['subject_id', 'object_id']) {
+    const input = newTimepoints?.[key];
+    if (!input) continue;
+    const entity = entities.get(String(input.entity_id));
+    if (!entity || !['机构', '官职'].includes(entity.type)) throw new Error('新增时间点的实体不存在');
+    const time = String(input.time || '').trim(), event = String(input.event || '').trim();
+    if (!time || !event) throw new Error('请填写新增时间点的原始纪年和事件');
+    const identity = JSON.stringify([String(entity.id), time]);
+    let point = created.get(identity);
+    if (!point) {
+      const id = `tmp:${globalThis.crypto.randomUUID()}`;
+      const after = {entity_id: entity.id, time, event, event_type: 'record', lifecycle_effect: 'preserve', quotation: proof.quotation};
+      operations.push({action: 'insert', target_table: 'Timepoints', target_id: id, after, evidence: [proof]});
+      point = {id, ...after, entityId: entity.id, entityType: entity.type};
+      created.set(identity, point);
+      points.push(point);
+    }
+    endpointIds[key] = point.id;
+  }
+  const find = key => points.find(point => String(point.id) === String(endpointIds[key]) && (/^tmp:[\w-]+$/.test(String(point.id)) || (Number.isSafeInteger(Number(point.id)) && Number(point.id) > 0)));
   const source = find('subject_id'), target = find('object_id');
   if (!source || !target) throw new Error('请选择有效的来源和目标时间点');
   if (String(source.id) === String(target.id)) throw new Error('来源和目标不能是同一时间点');
@@ -73,7 +100,7 @@ export function buildRelationCreate({ data, form = {}, reason, evidence }) {
   }
   const existing = [...(data?.timelineRelations || []), ...(data?.changeRelations || [])];
   if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.quotation || '').trim() === after.quotation && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
-  return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [{ action: 'insert', target_table: 'Relationships', after, evidence: [proof] }] };
+  return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: [proof] }] };
 }
 
 // Only preselect entities; historical timepoints remain an explicit user choice.
