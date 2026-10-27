@@ -6,6 +6,7 @@
       <button class="relations-fold" type="button" :aria-expanded="!folded" :title="folded ? '展开关系' : '收起关系'" @click="folded = !folded">
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path :d="folded ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
       </button>
+      <button class="relations-add" type="button" :disabled="busy || state?.edit_locked" @click="adding = !adding; folded = false; editingId = null">{{ adding ? '取消添加' : '添加关系' }}</button>
     </header>
     <div v-show="!folded" class="relations-body">
       <div class="relations-filters">
@@ -24,6 +25,7 @@
         </select>
       </label>
       </div>
+      <RelationRecordEditor v-if="adding" create :initial-entity-id="selectedIds[0]" :relation="{}" :data="data" :busy="busy" @save="saveRelation" @cancel="adding = false" />
       <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
       <details class="relation-workspace">
         <summary>草稿与恢复<span v-if="state?.draft?.group_count"> · {{ state.draft.group_count }} 组待提交</span></summary>
@@ -66,7 +68,7 @@
             <p v-if="selectedIds.length > 1" class="relation-scope">{{ relation.focusScope === 'internal' ? '所选机构之间' : relation.focusScope === 'external' ? '与其他实体关联' : '端点未明' }}</p>
             <p class="relation-endpoints"><span v-if="!selectedType" class="relation-type">{{ relation.type }}</span> {{ relation.sourceTitle }} → {{ relation.targetTitle }}</p>
             <p class="relation-time" title="来源纪年 → 目标纪年；相同时只显示一次">{{ relation.sourceTime === relation.targetTime ? relation.sourceTime : `${relation.sourceTime} → ${relation.targetTime}` }}<template v-if="relation.staffType"> · {{ relation.staffType }}</template><template v-if="relation.staffQuota != null && relation.staffQuota !== ''"> · 员额 {{ relation.staffQuota }}</template></p>
-            <button v-if="relationEditable(rawRelation(relation.id)?.relation_type)" class="relation-edit" :disabled="busy || state?.edit_locked" @click="editingId = editingId === relation.id ? null : relation.id">{{ editingId === relation.id ? '收起编辑' : '编辑' }}</button>
+            <button v-if="relationEditable(rawRelation(relation.id)?.relation_type)" class="relation-edit" :disabled="busy || state?.edit_locked" @click="adding = false; editingId = editingId === relation.id ? null : relation.id">{{ editingId === relation.id ? '收起编辑' : '编辑' }}</button>
             <RelationRecordEditor v-if="editingId === relation.id && rawRelation(relation.id)" :key="relation.id"
               :relation="rawRelation(relation.id)" :data="data" :busy="busy"
               @save="saveRelation" @cancel="editingId = null" />
@@ -94,6 +96,7 @@ import { uniqueFocusRelationGroups } from '../utils/multi_focus_panels.js';
 const props = defineProps({ state: { type: Object, default: null }, busy: Boolean, error: { type: String, default: "" }, commits: { type: Array, default: () => [] }, data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['save', 'workspace', 'remove', 'commit', 'history', 'restore']);
 const editingId = ref(null);
+const adding = ref(false);
 const saving = ref(false);
 // Data/detail hydration replaces the snapshot. Focus changes reuse its index,
 // without traversing thousands of reactive timepoints for each selected entity.
@@ -102,7 +105,7 @@ const rawRelation = id => relationIndex.value.rawRelations.get(String(id));
 function saveRelation(payload) { saving.value = true; emit('save', payload); }
 watch(() => props.busy, (busy, previous) => {
   if (previous && !busy && saving.value) {
-    if (!props.error) editingId.value = null;
+    if (!props.error) { editingId.value = null; adding.value = false; }
     saving.value = false;
   }
 });
@@ -136,7 +139,7 @@ const filteredGroups = computed(() => groups.value.map(group => ({ ...group, tot
   rows: group.rows.filter(row => (!selectedType.value || row.type === selectedType.value)
     && (!selectedScope.value || row.focusScope === selectedScope.value)),
 })));
-watch(() => props.entityIds.map(Number).join(','), () => { selectedType.value = ''; selectedScope.value = ''; editingId.value = null; });
+watch(() => props.entityIds.map(Number).join(','), () => { selectedType.value = ''; selectedScope.value = ''; editingId.value = null; adding.value = false; });
 watch(relationTypes, types => { if (selectedType.value && !types.includes(selectedType.value)) selectedType.value = ''; });
 const sourcesOf = relation => [...new Set(relation.citations.map(item => item.citation).filter(Boolean))];
 const notesOf = relation => [...new Set(relation.citations.map(item => item.note).filter(Boolean))];
@@ -149,6 +152,7 @@ h2 { margin: 13px 0 0; color: #563905; font: 400 20.049px/26px FZQINGKBYSS-M--GB
 .relations-title-rule { position: absolute; left: 0; top: 0; pointer-events: none; }
 .relations-title-rule line { stroke: #351704; stroke-width: 0.82; }
 .relations-fold { flex: none; margin-top: 22px; width: 18px; height: 18px; padding: 0; display: flex; align-items: center; justify-content: center; color: #918069; background: transparent; border: 0; cursor: pointer; }
+.relations-add { margin: 18px 0 0 auto; position: relative; font-size: 12px; white-space: nowrap; }
 .relations-fold:hover { color: #351704; }
 .relations-fold:focus-visible { outline: 1px solid #896137; outline-offset: 1px; }
 .relations-body { overflow: auto; max-height: 320px; min-height: 0; padding: 0 12px 10px; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; color: var(--ink, #402b1d); scrollbar-width: thin; scrollbar-color: #cdbda8 transparent; overflow-wrap: anywhere; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRelationEdit, relationEndpointOptions, relationEditable } from './relation_edit.js';
+import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable } from './relation_edit.js';
 const data = {
   entities: [{ id: 1, title: '甲', type: '机构' }, { id: 2, title: '乙', type: '机构' }, { id: 3, title: '丙', type: '官职' }],
   timepoints: { 1: [{ id: 10, time: '宋初' }, { id: 11, raw_time: '元丰三年', event: '改隶' }], 2: [{ id: 20, time: '宋前期' }], 3: [{ id: 30, time: '宋前期' }] },
@@ -49,4 +49,29 @@ test('endpoint options use raw source dates and names without inferred times', (
   const options = relationEndpointOptions(data);
   assert.equal(options.find(item => item.id === 11).label, '甲 · 元丰三年 · 改隶 [11]');
   assert.equal(options.find(item => item.id === 30).entityType, '官职');
+});
+
+const createArgs = { data, form: { relation_type: '上下级机构', subject_id: 10, object_id: 20 }, reason: '补录原文', evidence: { mode: 'new', citation: '辞典', quotation: '甲领乙' } };
+test('create builds a sourced insertion without an invented database ID', () => {
+ const result=buildRelationCreate(createArgs);
+ assert.deepEqual(result.operations[0], {action:'insert',target_table:'Relationships',after:{relation_type:'上下级机构',subject_id:10,object_id:20,quotation:'甲领乙'},evidence:[{mode:'new',citation:'辞典',quotation:'甲领乙',note:''}]});
+});
+test('create validates evidence, endpoints and relationship direction', () => {
+ for(const patch of [{reason:''},{evidence:{mode:'existing',citation_id:7}},{form:{...createArgs.form,subject_id:''}},{form:{...createArgs.form,object_id:30}},{form:{...createArgs.form,object_id:11}},{form:{...createArgs.form,relation_type:'统称与实例'}}]) assert.throws(()=>buildRelationCreate({...createArgs,...patch}));
+ assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'编制隶属',subject_id:30,object_id:10}}),/机构指向官职/);
+ assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'前后演变',subject_id:10,object_id:30}}),/相同实体类型/);
+});
+test('create preserves draft endpoints and excludes deleted preview ghosts', () => {
+ const draft={...data,timepoints:{...data.timepoints,2:[{id:'tmp:new-point',time:'宋初'},{id:'deleted:20',_revision_status:'deleted'}]}};
+ assert.equal(buildRelationCreate({...createArgs,data:draft,form:{...createArgs.form,object_id:'tmp:new-point'}}).operations[0].after.object_id,'tmp:new-point');
+ assert.throws(()=>buildRelationCreate({...createArgs,data:draft,form:{...createArgs.form,object_id:'deleted:20'}}),/有效/);
+});
+test('create rejects identical existing evidence records but permits distinct evidence', () => {
+ const existing={...data,timelineRelations:[{...relation,quotation:'甲领乙'}]};
+ assert.throws(()=>buildRelationCreate({...createArgs,data:existing}),/已存在/);
+ assert.equal(buildRelationCreate({...createArgs,data:existing,evidence:{...createArgs.evidence,quotation:'乙属甲'}}).operations[0].after.quotation,'乙属甲');
+});
+test('create staff quota keeps original prose and records both endpoint types', () => {
+ const result=buildRelationCreate({...createArgs,form:{relation_type:'编制隶属',subject_id:10,object_id:30,staff_quota:'一至二员',staff_type:'官'}});
+ assert.equal(result.operations[0].after.staff_quota,'一至二员');
 });

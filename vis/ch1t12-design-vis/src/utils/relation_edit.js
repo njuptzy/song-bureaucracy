@@ -5,7 +5,7 @@ export function relationEditable(type) {
 export function relationEndpointOptions(data) {
   const entities = new Map((data?.entities || []).map(item => [String(item.id), item]));
   return Object.entries(data?.timepoints || {}).flatMap(([entityId, points]) => points.map(point => ({
-    ...point, entityId: Number(entityId), entityType: entities.get(entityId)?.type,
+    ...point, entityId: /^\d+$/.test(entityId) ? Number(entityId) : entityId, entityType: entities.get(entityId)?.type,
     entityTitle: entities.get(entityId)?.title || `实体 ${entityId}`,
     label: `${entities.get(entityId)?.title || entityId} · ${point.raw_time || point.time || '时间未载'} · ${point.event || '记载'} [${point.id}]`,
   })));
@@ -49,4 +49,29 @@ export function buildRelationEdit({ relation, data, action = 'update', form = {}
     if (!Object.keys(operation.after).length && proof.mode !== 'new') throw new Error('关系字段尚未修改');
   }
   return { label: `${action === 'delete' ? '删除' : '修改'}${relation.relation_type}关系 #${relation.id}`, reason: String(reason).trim(), operations: [operation] };
+}
+
+export function buildRelationCreate({ data, form = {}, reason, evidence }) {
+  const type = form.relation_type;
+  if (!relationEditable(type)) throw new Error('请选择支持的关系类型');
+  if (!String(reason || '').trim()) throw new Error('请填写添加理由');
+  if (evidence?.mode !== 'new' || !String(evidence.citation || '').trim() || !String(evidence.quotation || '').trim()) throw new Error('请填写出处和逐字引文');
+  const proof = { mode: 'new', citation: String(evidence.citation).trim(), quotation: String(evidence.quotation).trim(), note: String(evidence.note || '').trim() };
+  const points = relationEndpointOptions(data).filter(point => !['deleted', 'before'].includes(point._revision_status));
+  const find = key => points.find(point => String(point.id) === String(form[key]) && (/^tmp:[\w-]+$/.test(String(point.id)) || (Number.isSafeInteger(Number(point.id)) && Number(point.id) > 0)));
+  const source = find('subject_id'), target = find('object_id');
+  if (!source || !target) throw new Error('请选择有效的来源和目标时间点');
+  if (String(source.id) === String(target.id)) throw new Error('来源和目标不能是同一时间点');
+  if (type === '上下级机构' && (source.entityType !== '机构' || target.entityType !== '机构')) throw new Error('上下级关系两端必须都是机构');
+  if (type === '上下级机构' && source.entityId === target.entityId) throw new Error('机构不能作为自己的上级');
+  if (type === '编制隶属' && (source.entityType !== '机构' || target.entityType !== '官职')) throw new Error('编制隶属必须由机构指向官职');
+  if (type === '前后演变' && source.entityType !== target.entityType) throw new Error('前后演变两端须为相同实体类型');
+  const after = { relation_type: type, subject_id: source.id, object_id: target.id, quotation: proof.quotation };
+  if (type === '编制隶属') {
+    after.staff_quota = String(form.staff_quota ?? '').trim() || null;
+    after.staff_type = String(form.staff_type ?? '').trim() || null;
+  }
+  const existing = [...(data?.timelineRelations || []), ...(data?.changeRelations || [])];
+  if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.quotation || '').trim() === after.quotation && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
+  return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [{ action: 'insert', target_table: 'Relationships', after, evidence: [proof] }] };
 }
