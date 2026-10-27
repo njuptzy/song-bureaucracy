@@ -249,7 +249,7 @@ const props = defineProps({
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids"]);
 const sourceSidebarTarget = shallowRef(null);
 let sourceSidebarViewport = null;
 const reparentDragLabel = ref("");
@@ -1277,6 +1277,8 @@ let sansiLastSent;
 let sansiLastReceived;
 // 隐藏预画的沿革图已发来的就绪消息，进入沿革视图时再处理
 let sansiPendingCase = null;
+// A new canvas must not inherit candidates from the previously mounted graph.
+watch(currentSnapshot, snapshot => { if (!sansiActive.value) emit("relation-entity-ids", [...(snapshot?.entityIds || [])]); }, { immediate: true });
 let sansiPrewarmTimer = 0;
 // 进入沿革视图的同一刻（随后那次重绘之前）同步接手预画好的图，免得就绪处理再整页重绘一遍
 watch(sansiActive, (active) => {
@@ -1284,6 +1286,7 @@ watch(sansiActive, (active) => {
   if (active && !sansiCaseReady && Number(pending?.rootId) === sansiCase.value.rootId) applySansiCase(pending, { render: false });
 }, { flush: "sync" });
 watch(sansiActive, (active) => {
+  emit("relation-entity-ids", active ? (Number(sansiPendingCase?.rootId) === sansiCase.value.rootId ? (sansiPendingCase?.relationEntityIds || []) : []) : [...(currentSnapshot.value?.entityIds || [])]);
   clearTimeout(sansiPrewarmTimer);
   if (active) return;
   // 退出后把刚看的图留作预画，再进同一机构不用重载
@@ -1304,6 +1307,7 @@ watch(selectedId, (entityId) => {
   }, SANSI_PREWARM_MS);
 });
 watch(sansiFrameKey, () => {
+  if (sansiActive.value) emit("relation-entity-ids", []);
   sansiPendingCase = null;
   cancelSansiSelectionTimer();
   sansiCaseReady = false;
@@ -1412,6 +1416,7 @@ function postSansiViewState() {
 function applySansiCase(data, { render = true } = {}) {
   const { start, end, rootId } = data;
   if (Number(rootId) !== sansiCase.value.rootId || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  emit("relation-entity-ids", Array.isArray(data.relationEntityIds) ? data.relationEntityIds : []);
   const rangeChanged = start !== sansiYearRange.value[0] || end !== sansiYearRange.value[1];
   sansiYearRange.value = [start, end];
   const firstReady = !sansiCaseReady;

@@ -103,6 +103,7 @@
   </div>
 </template>
 <script setup>
+import { timelineRelationCandidates } from '../../public/sansi-direct/relation_candidates.js';
 import {normalizeTimelineEvent} from '../utils/revision_patch.js';
 import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
 import { sourceSidebarBounds, SOURCE_SIDEBAR_DEFAULT_WIDTH } from '../utils/source_sidebar_layout.js';
@@ -137,7 +138,7 @@ const nativeSourceSidebarStyle = computed(() => {
  const b=sourceSidebarBounds(!props.sourcePanelOpen,true,props.sourcePanelWidth);
  return {position:'absolute',left:`${b.x}px`,top:`${b.y}px`,width:`${b.width}px`,height:`${b.height}px`};
 });
-const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
+const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change','relation-entity-ids']);
 const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStorage));
 // 与层级画板同步的细长标题栏：栏底线在 y=64，泳道上沿随之上移 59（168 → 109）；
 // 时间轴框上方留出 26px 放“取消选择”，因此泳道只加高 33。
@@ -206,6 +207,7 @@ const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,quer
 function asset(name){return assets[`../assets/latest-timeline/${name}.svg`];}
 const index=computed(()=>timelineIndex(props.data));
 const model=computed(()=>buildCoarseTimeline(props.data,focusId.value,index.value));
+watch(model, value => emit('relation-entity-ids', timelineRelationCandidates(value)), { immediate: true });
 const selected=computed(()=>model.value.records.find(r=>r.key===selectedKey.value));
 // 选中一个时间点或时间段时，落在它覆盖范围内的记录一并高亮；
 // 关闭依据面板与校订面板后不再虚化其他记录。

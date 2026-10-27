@@ -25,7 +25,7 @@
         </select>
       </label>
       </div>
-      <RelationRecordEditor v-if="adding" create :initial-entity-ids="selectedIds" :relation="{}" :data="data" :busy="busy" @save="saveRelation" @cancel="adding = false" />
+      <RelationRecordEditor :candidate-entity-ids="candidateEntityIds" v-if="adding" create :initial-entity-ids="selectedIds" :relation="{}" :data="data" :busy="busy" @save="saveRelation" @cancel="adding = false" />
       <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
       <details class="relation-workspace">
         <summary>草稿与恢复<span v-if="state?.draft?.group_count"> · {{ state.draft.group_count }} 组待提交</span></summary>
@@ -69,7 +69,7 @@
             <p class="relation-endpoints"><span v-if="!selectedType" class="relation-type">{{ relation.type }}</span> {{ relation.sourceTitle }} → {{ relation.targetTitle }}</p>
             <p class="relation-time" title="来源纪年 → 目标纪年；相同时只显示一次">{{ relation.sourceTime === relation.targetTime ? relation.sourceTime : `${relation.sourceTime} → ${relation.targetTime}` }}<template v-if="relation.staffType"> · {{ relation.staffType }}</template><template v-if="relation.staffQuota != null && relation.staffQuota !== ''"> · 员额 {{ relation.staffQuota }}</template></p>
             <button v-if="relationEditable(rawRelation(relation.id)?.relation_type)" class="relation-edit" :disabled="busy || state?.edit_locked" @click="adding = false; editingId = editingId === relation.id ? null : relation.id">{{ editingId === relation.id ? '收起编辑' : '编辑' }}</button>
-            <RelationRecordEditor v-if="editingId === relation.id && rawRelation(relation.id)" :key="relation.id"
+            <RelationRecordEditor :candidate-entity-ids="candidateEntityIds" v-if="editingId === relation.id && rawRelation(relation.id)" :key="relation.id"
               :relation="rawRelation(relation.id)" :data="data" :busy="busy"
               @save="saveRelation" @cancel="editingId = null" />
             <details class="relation-evidence">
@@ -93,7 +93,7 @@ import RelationRecordEditor from './RelationRecordEditor.vue';
 import { relationEditable, relationEndpointOptions } from '../utils/relation_edit.js';
 import { createEntityRelationIndex } from '../utils/entity_relation_details.js';
 import { uniqueFocusRelationGroups } from '../utils/multi_focus_panels.js';
-const props = defineProps({ state: { type: Object, default: null }, busy: Boolean, error: { type: String, default: "" }, commits: { type: Array, default: () => [] }, data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] } });
+const props = defineProps({ candidateEntityIds: { type: Array, default: () => [] }, state: { type: Object, default: null }, busy: Boolean, error: { type: String, default: "" }, commits: { type: Array, default: () => [] }, data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['save', 'workspace', 'remove', 'commit', 'history', 'restore']);
 const editingId = ref(null);
 const adding = ref(false);

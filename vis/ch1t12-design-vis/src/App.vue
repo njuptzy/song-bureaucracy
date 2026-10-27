@@ -11,6 +11,7 @@
       :drawer="revisionDrawer"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
+      @relation-entity-ids="relationEntityIds = $event"
       @selection-change="handleSelectionChange"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
@@ -19,7 +20,7 @@
       @toggle-edit="toggleEditMode"
       @toggle-drawer="toggleDrawer"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :model-context="isEvolutionView ? null : modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="sansiFocusEntities" :focused-id="sansiFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :model-context="isEvolutionView ? null : modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="sansiFocusEntities" :focused-id="sansiFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :relation-entity-ids="relationEntityIds" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </CoarseTimelineCanvas>
     <DesignTemplateCanvas
       v-else-if="data"
@@ -42,11 +43,12 @@
       @ready-change="canvasReady = $event"
       @source-reference="openSourceReference"
       @state-change="handleCanvasStateChange"
+      @relation-entity-ids="relationEntityIds = $event"
       @selection-change="handleSelectionChange"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :model-context="isEvolutionView ? null : modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="sansiFocusEntities" :focused-id="sansiFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :model-context="isEvolutionView ? null : modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="sansiFocusEntities" :focused-id="sansiFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :relation-entity-ids="relationEntityIds" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </DesignTemplateCanvas>
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
     <HierarchyRelationEditor v-if="data && canvasReady && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
@@ -126,6 +128,7 @@ import { revisionDelete, revisionPost, revisionRequest } from "./utils/revision_
 
 const baseData = ref(null);
 const data = ref(null);
+const relationEntityIds = ref([]);
 const dataVersion = ref("");
 const loadError = ref("");
 const initialCanvasState = readCanvasState();

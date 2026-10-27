@@ -1,3 +1,4 @@
+import { institutionRelationCandidates } from './relation_candidates.js';
 import { buildExternalEndpointGroups } from "./external_endpoints.js";
 import { lifespanTitle, hasLocatedRecord } from "./lifespan_evidence.js";
 import { loadTimelineBootstrap } from "./timeline_bootstrap.js?v=parallel-1";
@@ -4232,7 +4233,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: EMBED })
     // 嵌入时告诉原项目本图画的是哪个机构、时间范围（原项目据此对齐时间轴、定位根机构）
     const rootOrg = data.orgs.find((org) => org.title === CONFIG.root[0]);
     if (EMBED) window.parent.postMessage({ type: "sansi:case", rootId: rootOrg?.id ?? null, rootTitle: CONFIG.rootLabel,
-      hasConfiguredPhases: CONFIG.hasConfiguredPhases, start: CONFIG.range[0], end: CONFIG.range[1] }, window.location.origin);
+      relationEntityIds: institutionRelationCandidates(data), hasConfiguredPhases: CONFIG.hasConfiguredPhases, start: CONFIG.range[0], end: CONFIG.range[1] }, window.location.origin);
     if (sideState.selected != null) sideState.focusIds.add(sideState.selected);
     draw(data);
       notifyDirectViewState(true);

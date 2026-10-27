@@ -6,7 +6,8 @@
     <p v-if="!create" class="editor-type">{{ relation.relation_type }} · #{{ relation.id }}</p>
     <template v-if="action === 'update'">
       <label v-for="endpoint in endpoints" :key="endpoint.key">{{ endpoint.label }}
-        <select v-model="owners[endpoint.key]" :disabled="busy" @change="chooseOwner(endpoint.key)"><option value="">选择实体</option><option v-for="entity in entitiesFor(endpoint.key)" :key="entity.id" :value="String(entity.id)">{{ entity.title }}</option></select>
+        <input v-model="entityQueries[endpoint.key]" type="search" :disabled="busy" :aria-label="`搜索${endpoint.key === 'subject_id' ? '来源' : '目标'}实体`" placeholder="搜索当前图中的实体" />
+        <select v-model="owners[endpoint.key]" :disabled="busy" @change="chooseOwner(endpoint.key)"><option value="">选择实体</option><option v-if="owners[endpoint.key] && !filteredEntitiesFor(endpoint.key).some(entity => String(entity.id) === owners[endpoint.key])" :value="owners[endpoint.key]" hidden>{{ selectedEntityTitle(endpoint.key) }}</option><option v-if="!filteredEntitiesFor(endpoint.key).length" disabled>无匹配实体</option><option v-for="entity in filteredEntitiesFor(endpoint.key)" :key="entity.id" :value="String(entity.id)">{{ entity.title }}</option></select>
         <select v-model="form[endpoint.key]" :disabled="busy"><option value="">选择时间点</option><option v-if="create" value="__new__">＋ 新建时间点</option><option v-for="point in pointsFor(endpoint.key)" :key="point.id" :value="point.id">{{ point.label }}</option></select>
         <template v-if="create && form[endpoint.key] === '__new__'">
           <input v-model="newPoints[endpoint.key].time" :disabled="busy" aria-label="新时间点纪年" placeholder="纪年，如元丰三年、宋初" required />
@@ -26,11 +27,14 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationCreateSelection } from '../utils/relation_edit.js';
-const props = defineProps({ relation: { type: Object, required: true }, data: { type: Object, required: true }, busy: Boolean, create: Boolean, initialEntityId: { type: [Number, String], default: null }, initialEntityIds: { type: Array, default: () => [] } });
+const props = defineProps({ relation: { type: Object, required: true }, data: { type: Object, required: true }, busy: Boolean, create: Boolean, initialEntityId: { type: [Number, String], default: null }, initialEntityIds: { type: Array, default: () => [] }, candidateEntityIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['save', 'cancel']);
 const action = ref('update'), reason = ref(''), error = ref('');
 const form = reactive({ subject_id: '', object_id: '', staff_quota: '', staff_type: '', relation_type: '上下级机构' });
 const newPoints = reactive({ subject_id: {time:'',event:''}, object_id: {time:'',event:''} });
+const entityQueries = reactive({subject_id:'',object_id:''});
+const candidateIds = computed(() => new Set(props.candidateEntityIds.map(String)));
+const scopedEntities = computed(() => (props.data.entities || []).filter(entity => candidateIds.value.has(String(entity.id))));
 const owners = reactive({ subject_id: '', object_id: '' });
 const proofMode = ref('existing'), citationId = ref(''), newCitation = ref(''), newQuotation = ref('');
 const endpoints = [{ key: 'subject_id', label: '来源实体与时间点' }, { key: 'object_id', label: '目标实体与时间点' }];
@@ -53,17 +57,23 @@ const selectedCitation = computed(() => citations.value.find(item => String(item
 function entitiesFor(key) {
   const relationKind = kind.value;
   const type = relationKind === '上下级机构' ? '机构' : relationKind === '编制隶属' ? (key === 'subject_id' ? '机构' : '官职') : relationKind === '前后演变' ? (props.create ? (key === 'object_id' ? (props.data.entities || []).find(e => String(e.id) === owners.subject_id)?.type : null) : originalSourceType.value) : null;
-  return (props.data.entities || []).filter(entity => (!type || entity.type === type) && (props.create || entityIdsWithPoints.value.has(String(entity.id))));
+  return scopedEntities.value.filter(entity => (!type || entity.type === type) && (props.create || entityIdsWithPoints.value.has(String(entity.id))));
+}
+function selectedEntityTitle(key) { return (props.data.entities || []).find(entity => String(entity.id) === owners[key])?.title || ''; }
+function filteredEntitiesFor(key) {
+  const query=entityQueries[key].trim().toLocaleLowerCase();
+  return entitiesFor(key).filter(entity => !query || `${entity.title} ${entity.id}`.toLocaleLowerCase().includes(query));
 }
 function pointsFor(key) { return pointsByOwner.value.get(owners[key]) || []; }
 function chooseOwner(key) { newPoints[key]={time:'',event:''}; form[key] = props.create ? '' : pointsFor(key)[0]?.id ?? ''; if (props.create && key === 'subject_id' && kind.value === '前后演变' && !entitiesFor('object_id').some(entity => String(entity.id) === owners.object_id)) { owners.object_id=''; form.object_id=''; } }
 function swapEndpoints() {
+  entityQueries.subject_id=''; entityQueries.object_id='';
   [owners.subject_id, owners.object_id] = [owners.object_id, owners.subject_id];
   [form.subject_id, form.object_id] = [form.object_id, form.subject_id];
   [newPoints.subject_id, newPoints.object_id] = [newPoints.object_id, newPoints.subject_id];
 }
 function resetEndpoints() {
-  for (const key of ['subject_id','object_id']) { owners[key]=''; form[key]=''; newPoints[key]={time:'',event:''}; }
+  for (const key of ['subject_id','object_id']) { entityQueries[key]=''; owners[key]=''; form[key]=''; newPoints[key]={time:'',event:''}; }
   const selection=relationCreateSelection(props.data, selectionIds.value, kind.value);
   owners.subject_id=selection.subjectEntityId == null ? '' : String(selection.subjectEntityId);
   owners.object_id=selection.objectEntityId == null ? '' : String(selection.objectEntityId);
@@ -86,6 +96,7 @@ function relationDescription() {
 function save() {
   error.value = '';
   try {
+    if (action.value !== 'delete' && ['subject_id','object_id'].some(key => !candidateIds.value.has(owners[key]))) throw new Error('请选择当前图中的实体');
     if (props.create) { emit('save', buildRelationCreate({data: props.data, form, newTimepoints: Object.fromEntries(['subject_id','object_id'].filter(key => form[key] === '__new__').map(key => [key, {entity_id: owners[key], time: newPoints[key].time, event: relationDescription()}])), reason: `手动添加${kind.value}关系`, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
     emit('save', buildRelationEdit({ relation: props.relation, data: props.data, action: action.value, form, reason: reason.value,
     evidence: proofMode.value === 'existing' ? { mode: 'existing', citation_id: citationId.value } : { mode: 'new', citation: newCitation.value, quotation: newQuotation.value } })); }
