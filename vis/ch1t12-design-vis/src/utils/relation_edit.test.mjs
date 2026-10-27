@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildRelationEdit, relationEndpointOptions, relationEditable } from './relation_edit.js';
+const data = {
+  entities: [{ id: 1, title: '甲', type: '机构' }, { id: 2, title: '乙', type: '机构' }, { id: 3, title: '丙', type: '官职' }],
+  timepoints: { 1: [{ id: 10, time: '宋初' }, { id: 11, raw_time: '元丰三年', event: '改隶' }], 2: [{ id: 20, time: '宋前期' }], 3: [{ id: 30, time: '宋前期' }] },
+  citations: { R100: [{ id: 7, citation: '辞典', quotation: '在某院内' }], R101: [{ id: 8 }] },
+};
+const relation = { id: 100, subject_id: 10, object_id: 20, relation_type: '上下级机构' };
+const args = { relation, data, form: { subject_id: 11, object_id: 20 }, reason: '核对原文', evidence: { mode: 'existing', citation_id: 7 } };
+test('changes timepoint endpoint, retaining relation identity and own evidence', () => {
+  const result = buildRelationEdit(args);
+  assert.equal(result.reason, '核对原文');
+  assert.deepEqual(result.operations, [{ action: 'update', target_table: 'Relationships', target_id: 100, after: { subject_id: 11 }, evidence: [{ mode: 'existing', citation_id: 7 }] }]);
+});
+test('deleting mistaken containment edge requires no replacement endpoint and preserves audit evidence', () => {
+  const result = buildRelationEdit({ ...args, action: 'delete', form: {}, reason: '地点关系误当隶属' });
+  assert.equal(result.operations[0].action, 'delete');
+  assert.equal('after' in result.operations[0], false);
+  assert.deepEqual(result.operations[0].evidence, [{ mode: 'existing', citation_id: 7 }]);
+});
+test('blocks unsupported kinds, invalid IDs, wrong entity types and self hierarchy', () => {
+  assert.equal(relationEditable('统称与实例'), false);
+  assert.equal(relationEditable('演变·合并'), false);
+  assert.throws(() => buildRelationEdit({ ...args, form: { subject_id: 'NaN', object_id: 20 } }), /有效/);
+  assert.throws(() => buildRelationEdit({ ...args, form: { subject_id: 30, object_id: 20 } }), /机构/);
+  assert.throws(() => buildRelationEdit({ ...args, form: { subject_id: 10, object_id: 11 } }), /自己的上级/);
+});
+test('requires own citation and actual changes; does not leak source evidence from another relation', () => {
+  assert.throws(() => buildRelationEdit({ ...args, evidence: { mode: 'existing', citation_id: 8 } }), /本条关系/);
+  assert.throws(() => buildRelationEdit({ ...args, reason: ' ' }), /修改理由/);
+  assert.throws(() => buildRelationEdit({ ...args, form: relation }), /尚未修改/);
+  assert.throws(() => buildRelationEdit({ ...args, evidence: { mode: 'new', citation: '书名' } }), /逐字引文/);
+});
+test('new evidence can amend support without silently changing relation type', () => {
+  const result = buildRelationEdit({ ...args, form: { ...relation, relation_type: '编制隶属' }, evidence: { mode: 'new', citation: ' 史料 ', quotation: ' 原文 ' } });
+  assert.deepEqual(result.operations[0].after, {});
+  assert.deepEqual(result.operations[0].evidence, [{ mode: 'new', citation: '史料', quotation: '原文', note: '' }]);
+});
+test('staff quota preserves ranges, zero and text while blank becomes null', () => {
+  const staff = { ...relation, relation_type: '编制隶属', object_id: 30, staff_quota: 1, staff_type: '官' };
+  for (const [input, expected] of [['1-2', '1-2'], [0, '0'], ['与乙合计六员', '与乙合计六员'], ['', null]]) {
+    const result = buildRelationEdit({ ...args, relation: staff, form: { ...staff, staff_quota: input } });
+    assert.equal(result.operations[0].after.staff_quota, expected);
+  }
+  assert.throws(() => buildRelationEdit({ ...args, relation: staff, form: { ...staff, object_id: 20 } }), /机构指向官职/);
+});
+test('endpoint options use raw source dates and names without inferred times', () => {
+  const options = relationEndpointOptions(data);
+  assert.equal(options.find(item => item.id === 11).label, '甲 · 元丰三年 · 改隶 [11]');
+  assert.equal(options.find(item => item.id === 30).entityType, '官职');
+});
