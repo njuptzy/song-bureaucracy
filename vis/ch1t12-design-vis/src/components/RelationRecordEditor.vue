@@ -5,14 +5,20 @@
     <button v-if="create && kind !== '编制隶属'" type="button" :disabled="busy || !owners.subject_id || !owners.object_id" @click="swapEndpoints">交换方向</button>
     <p v-if="!create" class="editor-type">{{ relation.relation_type }} · #{{ relation.id }}</p>
     <template v-if="action === 'update'">
-      <label v-for="endpoint in endpoints" :key="endpoint.key">{{ endpoint.label }}
-        <input v-model="entityQueries[endpoint.key]" type="search" :disabled="busy" :aria-label="`搜索${endpoint.key === 'subject_id' ? '来源' : '目标'}实体`" placeholder="搜索当前图中的实体" />
-        <select v-model="owners[endpoint.key]" :disabled="busy" @change="chooseOwner(endpoint.key)"><option value="">选择实体</option><option v-if="owners[endpoint.key] && !filteredEntitiesFor(endpoint.key).some(entity => String(entity.id) === owners[endpoint.key])" :value="owners[endpoint.key]" hidden>{{ selectedEntityTitle(endpoint.key) }}</option><option v-if="!filteredEntitiesFor(endpoint.key).length" disabled>无匹配实体</option><option v-for="entity in filteredEntitiesFor(endpoint.key)" :key="entity.id" :value="String(entity.id)">{{ entity.title }}</option></select>
+      <div v-for="endpoint in endpoints" :key="endpoint.key" class="endpoint-field"><span>{{ endpoint.label }}</span>
+        <details class="entity-picker" @keydown.esc.prevent="$event.currentTarget.open = false">
+          <summary :aria-label="`选择${endpoint.key === 'subject_id' ? '来源' : '目标'}实体`">{{ selectedEntityTitle(endpoint.key) || '选择实体' }}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></summary>
+          <input v-model="entityQueries[endpoint.key]" type="search" :disabled="busy" :aria-label="`搜索${endpoint.key === 'subject_id' ? '来源' : '目标'}实体`" placeholder="搜索名称或编号" />
+          <div class="entity-options">
+            <button v-for="entity in filteredEntitiesFor(endpoint.key)" :key="entity.id" type="button" :disabled="busy" :class="{active:String(entity.id) === owners[endpoint.key]}" @click="selectEntity(endpoint.key, entity.id, $event)">{{ entity.title }}</button>
+            <p v-if="!filteredEntitiesFor(endpoint.key).length" class="editor-note">无匹配实体</p>
+          </div>
+        </details>
         <select v-model="form[endpoint.key]" :disabled="busy"><option value="">选择时间点</option><option v-if="create" value="__new__">＋ 新建时间点</option><option v-for="point in pointsFor(endpoint.key)" :key="point.id" :value="point.id">{{ point.label }}</option></select>
         <template v-if="create && form[endpoint.key] === '__new__'">
           <input v-model="newPoints[endpoint.key].time" :disabled="busy" aria-label="新时间点纪年" placeholder="纪年，如元丰三年、宋初" required />
         </template>
-      </label>
+      </div>
       <details v-if="kind === '编制隶属'" :open="!create" class="optional-fields"><summary>编制补充（选填）</summary><label>员额<input v-model="form.staff_quota" :disabled="busy" placeholder="未载留空，保留原文数量" /></label><label>人员类型<input v-model="form.staff_type" :disabled="busy" placeholder="官、吏等原有分类" /></label></details>
     </template>
     <p v-else class="editor-note">提交后移除此关系及其引用；修订历史保留修改前记录，可在历史中恢复。实体和时间点不会删除。</p>
@@ -64,6 +70,10 @@ function filteredEntitiesFor(key) {
   const query=entityQueries[key].trim().toLocaleLowerCase();
   return entitiesFor(key).filter(entity => !query || `${entity.title} ${entity.id}`.toLocaleLowerCase().includes(query));
 }
+function selectEntity(key, id, event) {
+  owners[key]=String(id); chooseOwner(key); entityQueries[key]='';
+  const picker=event.currentTarget.closest('details'); if(picker)picker.open=false;
+}
 function pointsFor(key) { return pointsByOwner.value.get(owners[key]) || []; }
 function chooseOwner(key) { newPoints[key]={time:'',event:''}; form[key] = props.create ? '' : pointsFor(key)[0]?.id ?? ''; if (props.create && key === 'subject_id' && kind.value === '前后演变' && !entitiesFor('object_id').some(entity => String(entity.id) === owners.object_id)) { owners.object_id=''; form.object_id=''; } }
 function swapEndpoints() {
@@ -104,8 +114,8 @@ function save() {
 }
 </script>
 <style scoped>
-.relation-editor { margin: 7px 0; padding: 9px 8px; border: 1px solid #91806966; color: #563905; font: 13px/1.6 FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
-label { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; min-width: 0; }
+.relation-editor { margin: 5px 0 8px; padding: 6px 0; border: 0; border-top: 1px dotted #91806966; color: #563905; font: 13px/1.6 FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+label, .endpoint-field { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; min-width: 0; }
 input, select, textarea { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid #91806966; border-radius: 2px; background: transparent; color: inherit; font: inherit; padding: 3px 5px; }
 textarea { resize: vertical; }
 p { margin: 5px 0; }
@@ -118,5 +128,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .optional-fields summary { cursor: pointer; color: #786657; }
 .editor-type, .editor-note { color: #786657; font-size: 12px; }
 .editor-quotation { white-space: pre-wrap; overflow-wrap: anywhere; }
+.entity-picker { min-width:0; border:1px solid #91806966; border-radius:2px; }
+.entity-picker summary { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:3px 5px; list-style:none; cursor:pointer; }
+.entity-picker summary::-webkit-details-marker { display:none; }
+.entity-picker summary:hover { background:#eae4d8; }
+.entity-picker summary:focus-visible { outline:1px solid #896137; outline-offset:1px; }
+.entity-picker[open] summary { border-bottom:1px solid #91806944; }
+.entity-picker input { width:calc(100% - 10px); margin:5px; }
+.entity-options { max-height:132px; overflow:auto; scrollbar-width:thin; scrollbar-color:#cdbda8 transparent; padding:0 4px 4px; }
+.entity-options button { display:block; width:100%; text-align:left; padding:3px 5px; border:0; }
+.entity-options button:hover, .entity-options button.active { background:#eae4d8; }
+.entity-picker svg { flex:none; color:#918069; }
 .editor-error { color: #9d3d2c; }
 </style>
