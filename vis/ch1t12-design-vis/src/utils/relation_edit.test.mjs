@@ -138,3 +138,30 @@ test('same-entity same-date new endpoints reuse identity and cannot form self re
  const result=buildRelationCreate({...createArgs,form:{relation_type:'前后演变'},newTimepoints:{subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋末',event:'乙'}}});
  assert.equal(result.operations.length,3);
 });
+
+
+test('new relation evidence is optional and blank evidence does not invent a citation', () => {
+ for (const evidence of [undefined, null, {}, {mode:'new'}, {mode:'new',citation:' ',quotation:' '}]) {
+   const operation=buildRelationCreate({...createArgs,evidence}).operations[0];
+   assert.deepEqual(operation.evidence,[]);
+   assert.equal(operation.after.quotation,'');
+ }
+});
+test('new relation preserves either source-only or quotation-only evidence', () => {
+ for(const [evidence,expected] of [[{mode:'new',citation:' 辞典 '},{mode:'new',citation:'辞典',quotation:'',note:''}],[{mode:'new',quotation:' 甲领乙 '},{mode:'new',citation:'',quotation:'甲领乙',note:''}]]) {
+  const operation=buildRelationCreate({...createArgs,evidence}).operations[0];
+  assert.deepEqual(operation.evidence,[expected]);
+  assert.equal(operation.after.quotation,expected.quotation);
+ }
+ assert.throws(()=>buildRelationCreate({...createArgs,evidence:{mode:'existing',citation_id:7}}),/不支持/);
+});
+test('new timepoints share optional or partial evidence without synthesized text', () => {
+ const newTimepoints={subject_id:{entity_id:1,time:'宋初',event:'记载'}};
+ for(const evidence of [undefined,{mode:'new',citation:'辞典'},{mode:'new',quotation:'甲领乙'}]) {
+  const [point,relation]=buildRelationCreate({...createArgs,newTimepoints,evidence}).operations;
+  assert.deepEqual(point.evidence,relation.evidence);
+  assert.equal(point.after.quotation,evidence?.quotation || '');
+  assert.equal(relation.after.quotation,evidence?.quotation || '');
+  if(!evidence)assert.deepEqual(point.evidence,[]);
+ }
+});

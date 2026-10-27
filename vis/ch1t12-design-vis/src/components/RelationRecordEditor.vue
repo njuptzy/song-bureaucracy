@@ -10,16 +10,15 @@
         <select v-model="form[endpoint.key]" :disabled="busy"><option value="">选择时间点</option><option v-if="create" value="__new__">＋ 新建时间点</option><option v-for="point in pointsFor(endpoint.key)" :key="point.id" :value="point.id">{{ point.label }}</option></select>
         <template v-if="create && form[endpoint.key] === '__new__'">
           <input v-model="newPoints[endpoint.key].time" :disabled="busy" aria-label="新时间点纪年" placeholder="纪年，如元丰三年、宋初" required />
-          <textarea v-model="newPoints[endpoint.key].event" :disabled="busy" aria-label="新时间点记载" rows="2" placeholder="该时间点的记载" required />
         </template>
       </label>
-      <template v-if="kind === '编制隶属'"><label>员额<input v-model="form.staff_quota" :disabled="busy" placeholder="未载留空，保留原文数量" /></label><label>人员类型<input v-model="form.staff_type" :disabled="busy" placeholder="官、吏等原有分类" /></label></template>
+      <details v-if="kind === '编制隶属'" :open="!create" class="optional-fields"><summary>编制补充（选填）</summary><label>员额<input v-model="form.staff_quota" :disabled="busy" placeholder="未载留空，保留原文数量" /></label><label>人员类型<input v-model="form.staff_type" :disabled="busy" placeholder="官、吏等原有分类" /></label></details>
     </template>
     <p v-else class="editor-note">提交后移除此关系及其引用；修订历史保留修改前记录，可在历史中恢复。实体和时间点不会删除。</p>
-    <label>{{ create ? '添加理由' : '修改理由' }}<textarea v-model="reason" :disabled="busy" rows="2" :placeholder="create ? '说明添加依据' : '说明为何调整或删除这条关系'" required /></label>
+    <label v-if="!create">修改理由<textarea v-model="reason" :disabled="busy" rows="2" :placeholder="create ? '说明添加依据' : '说明为何调整或删除这条关系'" required /></label>
     <label v-if="!create">原文依据<select v-model="proofMode" :disabled="busy"><option v-if="citations.length" value="existing">使用本条关系已有引文</option><option value="new">补充史料依据</option></select></label>
     <template v-if="proofMode === 'existing'"><label>选择引文<select v-model="citationId" :disabled="busy"><option v-for="citation in citations" :key="citation.id" :value="citation.id">{{ citation.citation || '出处未载' }} · {{ citation.quotation || '引文未载' }}</option></select></label><p class="editor-quotation">{{ selectedCitation?.quotation }}</p></template>
-    <template v-else><label>出处<input v-model="newCitation" :disabled="busy" placeholder="书名、卷次与页码" /></label><label>逐字引文<textarea v-model="newQuotation" :disabled="busy" rows="3" /></label></template>
+    <component :is="create ? 'details' : 'div'" v-else class="optional-fields"><summary v-if="create">补充依据（选填）</summary><label>出处<input v-model="newCitation" :disabled="busy" placeholder="书名、卷次与页码" /></label><label>逐字引文<textarea v-model="newQuotation" :disabled="busy" rows="3" /></label></component>
     <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
     <div class="editor-actions"><button type="submit" :disabled="busy">{{ busy ? '正在保存…' : '加入草稿' }}</button><button type="button" :disabled="busy" @click="$emit('cancel')">取消</button></div>
   </form>
@@ -80,10 +79,14 @@ watch(() => [props.relation.id, props.create, selectionIds.value.join(',')], () 
     proofMode.value='new'; resetEndpoints();
   }
 }, { immediate: true });
+function relationDescription() {
+  const title = key => (props.data.entities || []).find(entity => String(entity.id) === owners[key])?.title || '';
+  return `${kind.value}记载：${title('subject_id')} → ${title('object_id')}`;
+}
 function save() {
   error.value = '';
   try {
-    if (props.create) { emit('save', buildRelationCreate({data: props.data, form, newTimepoints: Object.fromEntries(['subject_id','object_id'].filter(key => form[key] === '__new__').map(key => [key, {entity_id: owners[key], ...newPoints[key]}])), reason: reason.value, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
+    if (props.create) { emit('save', buildRelationCreate({data: props.data, form, newTimepoints: Object.fromEntries(['subject_id','object_id'].filter(key => form[key] === '__new__').map(key => [key, {entity_id: owners[key], time: newPoints[key].time, event: relationDescription()}])), reason: `手动添加${kind.value}关系`, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
     emit('save', buildRelationEdit({ relation: props.relation, data: props.data, action: action.value, form, reason: reason.value,
     evidence: proofMode.value === 'existing' ? { mode: 'existing', citation_id: citationId.value } : { mode: 'new', citation: newCitation.value, quotation: newQuotation.value } })); }
   catch (failure) { error.value = failure.message; }
@@ -100,6 +103,8 @@ button { border: 0; border-bottom: 1px solid transparent; background: transparen
 button:hover, button.active { color: #351704; border-bottom-color: #918069; }
 button:disabled { cursor: default; opacity: .5; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 1px solid #896137; outline-offset: 1px; }
+.optional-fields { margin: 6px 0; }
+.optional-fields summary { cursor: pointer; color: #786657; }
 .editor-type, .editor-note { color: #786657; font-size: 12px; }
 .editor-quotation { white-space: pre-wrap; overflow-wrap: anywhere; }
 .editor-error { color: #9d3d2c; }

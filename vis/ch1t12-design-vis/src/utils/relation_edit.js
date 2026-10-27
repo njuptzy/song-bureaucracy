@@ -60,8 +60,9 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
   const type = form.relation_type;
   if (!relationEditable(type)) throw new Error('请选择支持的关系类型');
   if (!String(reason || '').trim()) throw new Error('请填写添加理由');
-  if (evidence?.mode !== 'new' || !String(evidence.citation || '').trim() || !String(evidence.quotation || '').trim()) throw new Error('请填写出处和逐字引文');
-  const proof = { mode: 'new', citation: String(evidence.citation).trim(), quotation: String(evidence.quotation).trim(), note: String(evidence.note || '').trim() };
+  if (evidence?.mode != null && evidence.mode !== 'new') throw new Error('新增关系不支持引用已有关系证据');
+  const proof = { mode: 'new', citation: String(evidence?.citation ?? '').trim(), quotation: String(evidence?.quotation ?? '').trim(), note: String(evidence?.note ?? '').trim() };
+  const proofs = proof.citation || proof.quotation || proof.note ? [proof] : [];
   const points = relationEndpointOptions(data);
   const endpointIds = { subject_id: form.subject_id, object_id: form.object_id };
   const operations = [], created = new Map();
@@ -78,7 +79,7 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
     if (!point) {
       const id = `tmp:${globalThis.crypto.randomUUID()}`;
       const after = {entity_id: entity.id, time, event, event_type: 'record', lifecycle_effect: 'preserve', quotation: proof.quotation};
-      operations.push({action: 'insert', target_table: 'Timepoints', target_id: id, after, evidence: [proof]});
+      operations.push({action: 'insert', target_table: 'Timepoints', target_id: id, after, evidence: proofs});
       point = {id, ...after, entityId: entity.id, entityType: entity.type};
       created.set(identity, point);
       points.push(point);
@@ -100,7 +101,7 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
   }
   const existing = [...(data?.timelineRelations || []), ...(data?.changeRelations || [])];
   if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.quotation || '').trim() === after.quotation && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
-  return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: [proof] }] };
+  return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: proofs }] };
 }
 
 // Only preselect entities; historical timepoints remain an explicit user choice.

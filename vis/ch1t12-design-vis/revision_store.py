@@ -944,10 +944,13 @@ class RevisionStore:
         return int(year) if isinstance(year, int) else -10**6
 
     def _normalize_evidence(self, state: dict, request: list, operation_request: dict) -> list[dict]:
+        target_table = operation_request.get("target_table")
+        optional = operation_request.get("action") == "insert" and target_table in {"Timepoints", "Relationships"}
+        if optional and (request is None or request == []):
+            return []
         if not isinstance(request, list) or not request:
             raise RevisionError("每项人工修改必须关联证据", code="EVIDENCE_REQUIRED")
         result = []
-        target_table = operation_request.get("target_table")
         target_id = operation_request.get("target_id")
         for item in request:
             if not isinstance(item, dict):
@@ -975,7 +978,9 @@ class RevisionStore:
             elif mode == "new":
                 citation = str(item.get("citation") or "").strip()
                 quotation = str(item.get("quotation") or "").strip()
-                if not citation or not quotation:
+                if optional and not citation and not quotation:
+                    continue
+                if not optional and (not citation or not quotation):
                     raise RevisionError("新增证据必须填写出处和逐字引文", code="EVIDENCE_INCOMPLETE")
                 result.append({
                     "mode": "new",

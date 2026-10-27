@@ -534,6 +534,58 @@ class RevisionStoreTest(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count(*) FROM Citations").fetchone()[0], 2)
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_new_points_and_relation_allow_optional_evidence_and_restore(self):
+        cases = [None, [], [{"mode": "new", "citation": "", "quotation": "", "note": "仅备注"}],
+                 [{"mode": "new", "citation": "《测试志》"}],
+                 [{"mode": "new", "quotation": "乙司隶甲司"}]]
+        for evidence in cases:
+            with self.subTest(evidence=evidence):
+                database, store = self.fresh_store([])
+                def rows():
+                    with sqlite3.connect(database) as connection:
+                        return {table: connection.execute(f'SELECT * FROM "{table}" ORDER BY 1').fetchall()
+                                for table in ("Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "BuildRecords")}
+                original = rows()
+                baseline = store.state()["baseline"]
+                operations = [{"action": "insert", "target_table": "Timepoints", "target_id": f"tmp:{key}",
+                               "after": {"entity_id": entity, "time": "1005年", "event": "隶属记载",
+                                         "event_type": "record", "lifecycle_effect": "preserve"}}
+                              for key, entity in (("a", 1), ("b", 2))]
+                operations.append({"action": "insert", "target_table": "Relationships", "target_id": "tmp:r",
+                                   "after": {"subject_id": "tmp:a", "object_id": "tmp:b", "relation_type": "上下级机构"}})
+                payload = {"operations": operations}
+                if evidence is not None:
+                    payload["evidence"] = evidence
+                store.add_group(payload)
+                self.assertTrue(store.preview()["validation"]["valid"])
+                self.assertEqual(rows(), original)
+                store.commit("补录关系")
+                expected = evidence[0] if evidence and (evidence[0].get("citation") or evidence[0].get("quotation")) else None
+                with sqlite3.connect(database) as connection:
+                    citations = connection.execute("SELECT citation,quotation FROM Citations WHERE id>1001").fetchall()
+                    self.assertEqual(citations, [(expected.get("citation", ""), expected.get("quotation", ""))] * 3 if expected else [])
+                    self.assertEqual(connection.execute("SELECT quotation FROM Relationships WHERE id>101").fetchone()[0], expected.get("quotation", "") if expected else "")
+                    self.assertEqual(connection.execute("SELECT event_type,lifecycle_effect FROM Timepoints WHERE id>30").fetchall(), [("record", "preserve")] * 2)
+                    self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+                store.restore(baseline)
+                self.assertEqual(rows(), original)
+
+    def test_existing_fact_changes_still_require_complete_evidence(self):
+        requests = [
+            {"action": "update", "target_table": "Timepoints", "target_id": 10, "after": {"event": "校正"}},
+            {"action": "delete", "target_table": "Timepoints", "target_id": 10},
+            {"action": "update", "target_table": "Relationships", "target_id": 100, "after": {"quotation": "校正"}},
+            {"action": "delete", "target_table": "Relationships", "target_id": 100},
+            {"action": "delete", "target_table": "Entities", "target_id": 1},
+        ]
+        for request in requests:
+            for evidence in (None, [], [{"mode": "new", "citation": "仅出处"}], [{"mode": "new", "quotation": "仅引文"}]):
+                with self.subTest(request=request, evidence=evidence):
+                    with self.assertRaises(REVISION.RevisionError) as raised:
+                        self.store.add_group({"operations": [request], "evidence": evidence})
+                    self.assertEqual(raised.exception.code, "EVIDENCE_REQUIRED" if not evidence else "EVIDENCE_INCOMPLETE")
+        self.assertEqual(self.store.state()["draft"]["group_count"], 0)
+
     def test_entity_delete_unknown_entity_rejected(self):
         with self.assertRaises(REVISION.RevisionError) as raised:
             self.store.delete_entity_preview(999)
