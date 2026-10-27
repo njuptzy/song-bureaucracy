@@ -75,3 +75,31 @@ export function buildRelationCreate({ data, form = {}, reason, evidence }) {
   if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.quotation || '').trim() === after.quotation && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
   return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [{ action: 'insert', target_table: 'Relationships', after, evidence: [proof] }] };
 }
+
+// Only preselect entities; historical timepoints remain an explicit user choice.
+export function relationCreateSelection(data, ids = [], type = null) {
+  const entities = new Map((data?.entities || []).filter(entity => ['机构', '官职'].includes(entity.type)
+    && !['deleted', 'before'].includes(entity._revision_status)).map(entity => [String(entity.id), entity]));
+  const selected = [...new Set((Array.isArray(ids) ? ids : []).map(String))]
+    .map(id => entities.get(id)).filter(Boolean);
+  const automaticType = selected.length === 1 && selected[0].type === '官职' ? '编制隶属'
+    : selected.length === 2 && selected[0].type !== selected[1].type ? '编制隶属'
+    : selected.length === 2 && selected.every(entity => entity.type === '官职') ? '前后演变'
+    : '上下级机构';
+  const result = { relation_type: type ?? automaticType, subjectEntityId: '', objectEntityId: '' };
+  if (!relationEditable(result.relation_type) || !selected.length || selected.length > 2) return result;
+  if (selected.length === 1) {
+    const entity = selected[0];
+    if (result.relation_type === '编制隶属') result[entity.type === '机构' ? 'subjectEntityId' : 'objectEntityId'] = entity.id;
+    else if (result.relation_type === '前后演变' || entity.type === '机构') result.subjectEntityId = entity.id;
+    return result;
+  }
+  let [source, target] = selected;
+  if (result.relation_type === '编制隶属') {
+    if (source.type === target.type) return result;
+    if (source.type === '官职') [source, target] = [target, source];
+  } else if (result.relation_type === '上下级机构') {
+    if (source.type !== '机构' || target.type !== '机构') return result;
+  } else if (source.type !== target.type) return result;
+  return { ...result, subjectEntityId: source.id, objectEntityId: target.id };
+}

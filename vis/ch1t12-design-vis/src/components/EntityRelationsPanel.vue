@@ -25,7 +25,7 @@
         </select>
       </label>
       </div>
-      <RelationRecordEditor v-if="adding" create :initial-entity-id="selectedIds[0]" :relation="{}" :data="data" :busy="busy" @save="saveRelation" @cancel="adding = false" />
+      <RelationRecordEditor v-if="adding" create :initial-entity-ids="selectedIds" :relation="{}" :data="data" :busy="busy" @save="saveRelation" @cancel="adding = false" />
       <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
       <details class="relation-workspace">
         <summary>草稿与恢复<span v-if="state?.draft?.group_count"> · {{ state.draft.group_count }} 组待提交</span></summary>
@@ -139,7 +139,7 @@ const filteredGroups = computed(() => groups.value.map(group => ({ ...group, tot
   rows: group.rows.filter(row => (!selectedType.value || row.type === selectedType.value)
     && (!selectedScope.value || row.focusScope === selectedScope.value)),
 })));
-watch(() => props.entityIds.map(Number).join(','), () => { selectedType.value = ''; selectedScope.value = ''; editingId.value = null; adding.value = false; });
+watch(() => props.entityIds.map(Number).join(','), () => { selectedType.value = ''; selectedScope.value = ''; editingId.value = null; if (!selectedIds.value.length) adding.value = false; });
 watch(relationTypes, types => { if (selectedType.value && !types.includes(selectedType.value)) selectedType.value = ''; });
 const sourcesOf = relation => [...new Set(relation.citations.map(item => item.citation).filter(Boolean))];
 const notesOf = relation => [...new Set(relation.citations.map(item => item.note).filter(Boolean))];

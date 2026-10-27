@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable } from './relation_edit.js';
+import { relationCreateSelection, buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable } from './relation_edit.js';
 const data = {
   entities: [{ id: 1, title: '甲', type: '机构' }, { id: 2, title: '乙', type: '机构' }, { id: 3, title: '丙', type: '官职' }],
   timepoints: { 1: [{ id: 10, time: '宋初' }, { id: 11, raw_time: '元丰三年', event: '改隶' }], 2: [{ id: 20, time: '宋前期' }], 3: [{ id: 30, time: '宋前期' }] },
@@ -74,4 +74,28 @@ test('create rejects identical existing evidence records but permits distinct ev
 test('create staff quota keeps original prose and records both endpoint types', () => {
  const result=buildRelationCreate({...createArgs,form:{relation_type:'编制隶属',subject_id:10,object_id:30,staff_quota:'一至二员',staff_type:'官'}});
  assert.equal(result.operations[0].after.staff_quota,'一至二员');
+});
+
+const selectionData = { ...data, entities: [...data.entities, {id:4,title:'丁',type:'官职'}] };
+test('two selected entities set the automatic relationship type and preserve institution order', () => {
+ assert.deepEqual(relationCreateSelection(selectionData,[2,1]), {relation_type:'上下级机构',subjectEntityId:2,objectEntityId:1});
+ for(const ids of [[1,3],[3,1]]) assert.deepEqual(relationCreateSelection(selectionData,ids),{relation_type:'编制隶属',subjectEntityId:1,objectEntityId:3});
+ assert.deepEqual(relationCreateSelection(selectionData,[4,3]),{relation_type:'前后演变',subjectEntityId:4,objectEntityId:3});
+});
+test('explicit relation type fills only compatible selected entity pairs', () => {
+ assert.deepEqual(relationCreateSelection(selectionData,[2,1],'前后演变'),{relation_type:'前后演变',subjectEntityId:2,objectEntityId:1});
+ assert.deepEqual(relationCreateSelection(selectionData,[3,1],'编制隶属'),{relation_type:'编制隶属',subjectEntityId:1,objectEntityId:3});
+ for(const [ids,type] of [[[1,3],'上下级机构'],[[1,3],'前后演变'],[[1,2],'编制隶属'],[[3,4],'上下级机构'],[[1,2],'非法类型']]) assert.deepEqual(relationCreateSelection(selectionData,ids,type),{relation_type:type,subjectEntityId:'',objectEntityId:''});
+});
+test('selection deduplicates valid IDs and does not guess a pair from three entities', () => {
+ assert.deepEqual(relationCreateSelection(selectionData,['1',1,2,999,null]),{relation_type:'上下级机构',subjectEntityId:1,objectEntityId:2});
+ assert.deepEqual(relationCreateSelection(selectionData,[1,2,3]),{relation_type:'上下级机构',subjectEntityId:'',objectEntityId:''});
+ assert.deepEqual(relationCreateSelection(selectionData,[1,2,3],'前后演变'),{relation_type:'前后演变',subjectEntityId:'',objectEntityId:''});
+ assert.deepEqual(relationCreateSelection(selectionData,[999]),{relation_type:'上下级机构',subjectEntityId:'',objectEntityId:''});
+});
+test('one selected entity keeps existing institution or official defaults', () => {
+ assert.deepEqual(relationCreateSelection(selectionData,[1]),{relation_type:'上下级机构',subjectEntityId:1,objectEntityId:''});
+ assert.deepEqual(relationCreateSelection(selectionData,[3]),{relation_type:'编制隶属',subjectEntityId:'',objectEntityId:3});
+ assert.deepEqual(relationCreateSelection(selectionData,[3],'前后演变'),{relation_type:'前后演变',subjectEntityId:3,objectEntityId:''});
+ assert.deepEqual(relationCreateSelection(selectionData,[3],'上下级机构'),{relation_type:'上下级机构',subjectEntityId:'',objectEntityId:''});
 });
