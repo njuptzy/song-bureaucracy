@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { relationCreateSelection, buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable } from './relation_edit.js';
+import { relationCreateSelection, buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable, endpointDefaults } from './relation_edit.js';
 const data = {
   entities: [{ id: 1, title: '甲', type: '机构' }, { id: 2, title: '乙', type: '机构' }, { id: 3, title: '丙', type: '官职' }],
   timepoints: { 1: [{ id: 10, time: '宋初' }, { id: 11, raw_time: '元丰三年', event: '改隶' }], 2: [{ id: 20, time: '宋前期' }], 3: [{ id: 30, time: '宋前期' }] },
@@ -26,11 +26,13 @@ test('blocks unsupported kinds, invalid IDs, wrong entity types and self hierarc
   assert.throws(() => buildRelationEdit({ ...args, form: { subject_id: 30, object_id: 20 } }), /机构/);
   assert.throws(() => buildRelationEdit({ ...args, form: { subject_id: 10, object_id: 11 } }), /自己的上级/);
 });
-test('requires own citation and actual changes; does not leak source evidence from another relation', () => {
+test('reason and evidence are optional; never leaks evidence from another relation', () => {
   assert.throws(() => buildRelationEdit({ ...args, evidence: { mode: 'existing', citation_id: 8 } }), /本条关系/);
-  assert.throws(() => buildRelationEdit({ ...args, reason: ' ' }), /修改理由/);
   assert.throws(() => buildRelationEdit({ ...args, form: relation }), /尚未修改/);
-  assert.throws(() => buildRelationEdit({ ...args, evidence: { mode: 'new', citation: '书名' } }), /逐字引文/);
+  const bare = buildRelationEdit({ ...args, reason: ' ', evidence: null });
+  assert.equal(bare.reason, '修改上下级机构关系');
+  assert.deepEqual(bare.operations[0].evidence, []);
+  assert.deepEqual(buildRelationEdit({ ...args, evidence: { mode: 'new', citation: '书名' } }).operations[0].evidence[0].citation, '书名');
 });
 test('new evidence can amend support without silently changing relation type', () => {
   const result = buildRelationEdit({ ...args, form: { ...relation, relation_type: '编制隶属' }, evidence: { mode: 'new', citation: ' 史料 ', quotation: ' 原文 ' } });
@@ -56,8 +58,9 @@ test('create builds a sourced insertion without an invented database ID', () => 
  const result=buildRelationCreate(createArgs);
  assert.deepEqual(result.operations[0], {action:'insert',target_table:'Relationships',after:{relation_type:'上下级机构',subject_id:10,object_id:20,quotation:'甲领乙'},evidence:[{mode:'new',citation:'辞典',quotation:'甲领乙',note:''}]});
 });
-test('create validates evidence, endpoints and relationship direction', () => {
- for(const patch of [{reason:''},{evidence:{mode:'existing',citation_id:7}},{form:{...createArgs.form,subject_id:''}},{form:{...createArgs.form,object_id:30}},{form:{...createArgs.form,object_id:11}},{form:{...createArgs.form,relation_type:'统称与实例'}}]) assert.throws(()=>buildRelationCreate({...createArgs,...patch}));
+test('create validates evidence, endpoints and relationship direction; reason is optional', () => {
+ assert.equal(buildRelationCreate({...createArgs,reason:''}).reason,'');
+ for(const patch of [{evidence:{mode:'existing',citation_id:7}},{form:{...createArgs.form,subject_id:''}},{form:{...createArgs.form,object_id:30}},{form:{...createArgs.form,object_id:11}},{form:{...createArgs.form,relation_type:'统称与实例'}}]) assert.throws(()=>buildRelationCreate({...createArgs,...patch}));
  assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'编制隶属',subject_id:30,object_id:10}}),/机构指向官职/);
  assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'前后演变',subject_id:10,object_id:30}}),/相同实体类型/);
 });
@@ -135,8 +138,21 @@ test('new point validation rejects missing entity, date or event', () => {
 });
 test('same-entity same-date new endpoints reuse identity and cannot form self relation', () => {
  assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'前后演变'},newTimepoints:{subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋初',event:'乙'}}}),/同一时间点/);
- const result=buildRelationCreate({...createArgs,form:{relation_type:'前后演变'},newTimepoints:{subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋末',event:'乙'}}});
+ const result=buildRelationCreate({...createArgs,form:{relation_type:'前后演变',relation_subtype:'演变·改称'},newTimepoints:{subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋末',event:'乙'}}});
  assert.equal(result.operations.length,3);
+});
+test('前后演变的变化类型选填，填了须有效；新建端点带上所填的事件类型与机构状态', () => {
+ const points={subject_id:{entity_id:1,time:'宋初',event:'甲'},object_id:{entity_id:1,time:'宋末',event:'乙'}};
+ assert.equal('relation_subtype' in buildRelationCreate({...createArgs,form:{relation_type:'前后演变'},newTimepoints:points}).operations.at(-1).after,false);
+ assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'前后演变',relation_subtype:'记载'},newTimepoints:points}),/变化类型/);
+ const typed={subject_id:{...points.subject_id,...endpointDefaults('演变·合并','subject_id')},object_id:{...points.object_id,...endpointDefaults('演变·合并','object_id')}};
+ const result=buildRelationCreate({...createArgs,form:{relation_type:'前后演变',relation_subtype:'演变·合并'},newTimepoints:typed});
+ const [source,target,relation]=result.operations;
+ assert.equal(relation.after.relation_subtype,'演变·合并');
+ assert.deepEqual([source.after.event_type,source.after.lifecycle_effect],['merge','deactivate']);
+ assert.deepEqual([target.after.event_type,target.after.lifecycle_effect],['merge','activate']);
+ assert.throws(()=>buildRelationCreate({...createArgs,form:{relation_type:'前后演变',relation_subtype:'演变·合并'},newTimepoints:{...typed,object_id:{...typed.object_id,lifecycle_effect:'x'}}}),/无效/);
+ assert.deepEqual(endpointDefaults('','object_id'),{event_type:'record',lifecycle_effect:'preserve'});
 });
 
 

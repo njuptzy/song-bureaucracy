@@ -88,6 +88,8 @@ export function hierarchyEdgesThroughCollectives(edges, collectiveEntityIds = []
             subject_timepoint_id: parentState.subject_timepoint_id ?? null,
             object_timepoint_id: memberState.object_timepoint_id ?? null,
             ...(Number.isFinite(effectiveYear) ? { effective_year: effectiveYear } : {}),
+            // 依据：上级→统称、统称→实例两条原始关系，供层级图查看关系依据
+            sourceRelationIds: [parentState.id ?? parentEdge.id, memberState.id ?? membership.id].filter((id) => id != null),
           };
           if (edge.states.some((item) => item.id === state.id)) continue;
           edge.states.push(state);
@@ -339,6 +341,9 @@ function indexRelationStates(edges, timepointById, keyForEdge) {
       moments.get(effectiveYear).items.push({
         ...edge, id: state.id,
         effective_year: Math.floor(effectiveYear), effective_moment: effectiveYear,
+        ...(state.sourceRelationIds ? { sourceRelationIds: state.sourceRelationIds } : {}),
+        subject_timepoint_id: state.subject_timepoint_id ?? null,
+        object_timepoint_id: state.object_timepoint_id ?? null,
       });
       order += 1;
     }

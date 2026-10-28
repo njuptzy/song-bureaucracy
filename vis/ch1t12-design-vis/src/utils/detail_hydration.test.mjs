@@ -28,6 +28,8 @@ test('快速从甲切到乙，甲的详情迟到不刷新乙的面板', () => {
     rebuildDataIndexes() { indexUpdates++; }, selectedId: { value: 13 },
     svgMountRef: { value: { querySelector: () => ({}) } },
     updateDetails() { updates++; },
+    sansiActive: { value: false },
+    hierarchySelectedLink: { value: null }, stripSelectedRelation: { value: null }, sansiEventFocus: null,
   });
   vm.runInContext(`(${callback})({detailUpdateEntityId: 12})`, context);
   assert.equal(updates, 0);
@@ -64,4 +66,17 @@ test('选中展开编制内的官职时保留所在机构，兼容多机构任�
   assert.equal(context.graphFocusEntity(), org);
   edges = [];
   assert.equal(context.graphFocusEntity(), org);
+});
+
+test('多选中非活动机构的原文补载完成也刷新详情', () => {
+  let updates = 0;
+  const context = vm.createContext({
+    rebuildDataIndexes() {}, selectedId: { value: 13 },
+    sansiActive: { value: true }, sansiCase: { value: { rootId: 60 } },
+    sansiViewStates: { value: { 60: { focusIds: [12, 13] } } },
+    svgMountRef: { value: { querySelector: () => ({}) } },
+    updateDetails() { updates++; },
+  });
+  vm.runInContext(`(${callback})({detailUpdateEntityId: 12})`, context);
+  assert.equal(updates, 1);
 });

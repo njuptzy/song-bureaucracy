@@ -46,6 +46,7 @@ test('单击展开保持变化标记，关闭某个自动编制卡不影响其�
     stepReveal: {value: {changes, closedCompositionIds: [3]}},
     observedEntityId: () => 1, currentSnapshot: {value: {staffEdges: []}},
     stepRevealBase: {}, node: {data: {isVirtual: true}}, event: {}, toggleVirtualNode() {},
+    hierarchySelectedLink: {value: null}, stripSelectedRelation: {value: null},
   });
   assert.equal(context.stepCompositionOfficials(3).size, 0);
   assert.deepEqual([...context.stepCompositionOfficials(4)], [11]);

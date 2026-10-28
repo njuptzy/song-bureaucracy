@@ -181,3 +181,29 @@ test("观察对象与选中机构分开保存，非法值不写入", () => {
   assert.equal(sanitizeCanvasState({ observedId: null }).observedId, null);
   assert.equal("observedId" in sanitizeCanvasState({ selectedId: 174, observedId: "abc" }), false);
 });
+
+
+test("月内导航时刻随单年快照持久化并可显式清除", () => {
+  const storage = memoryStorage();
+  const state = { viewMode: "hierarchy", selectedRange: [983, 983], intraYearMoment: 983.25 };
+  assert.equal(writeCanvasState(state, storage), true);
+  assert.deepEqual(readCanvasState(storage), state);
+  assert.equal(writeCanvasState({ ...state, intraYearMoment: null }, storage), true);
+  assert.deepEqual(readCanvasState(storage), { ...state, intraYearMoment: null });
+});
+
+test("月内时刻拒绝跨年范围、年份不匹配和非法值", () => {
+  for (const input of [
+    { selectedRange: [983, 984], intraYearMoment: 983.25 },
+    { selectedRange: [983, 983], intraYearMoment: 984.25 },
+    { selectedRange: [983, 983], intraYearMoment: 982.999 },
+    { selectedRange: [983, 983], intraYearMoment: "983.25" },
+    { selectedRange: [983, 983], intraYearMoment: NaN },
+    { selectedRange: [983, 983], intraYearMoment: Infinity },
+    { selectedRange: [983, 983], intraYearMoment: -Infinity },
+    { intraYearMoment: 983.25 },
+  ]) {
+    const state = sanitizeCanvasState({ viewMode: "hierarchy", ...input });
+    assert.equal(Object.hasOwn(state, "intraYearMoment"), false);
+  }
+});

@@ -13,6 +13,7 @@
       @state-change="handleCanvasStateChange"
       @relation-entity-ids="relationEntityIds = $event"
       @selection-change="handleSelectionChange"
+      @details-request="(request) => request.entityIds.forEach((id) => void loadEntityDetails(id))"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
       @layout-change="updateResizablePanel"
@@ -27,6 +28,7 @@
       ref="canvasRef"
       :data="data"
       :data-version="dataVersion"
+      :draft-version="draftVersion"
       :model-result="modelResult"
       @model-context="modelContext = $event"
       :initial-state="canvasState"
@@ -45,6 +47,7 @@
       @state-change="handleCanvasStateChange"
       @relation-entity-ids="relationEntityIds = $event"
       @selection-change="handleSelectionChange"
+      @details-request="(request) => request.entityIds.forEach((id) => void loadEntityDetails(id))"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
     >
@@ -152,6 +155,11 @@ function showFocusedEntity(id) {
   canvasRef.value?.focusSansiEntity?.(Number(id), { preserve: true });
 }
 const revisionState = ref(null);
+// 草稿的版本（含撤回、重做位置）：变了就让沿革图重新取“正式库 + 草稿”的预览数据
+const draftVersion = computed(() => {
+  const draft = revisionState.value?.draft;
+  return draft?.group_count ? `${draft.cursor}:${(draft.groups || []).map(group => group.group_id).join(",")}` : "";
+});
 const revisionPreview = ref(null);
 const revisionDrawer = ref("");
 const revisionFocus=ref(null);
@@ -203,7 +211,6 @@ function chooseHierarchyRelation(id) {
 async function previewHierarchyReparent({ reason, quotation, citation }) {
   const proposal = hierarchyProposal.value;
   if (!proposal || revisionBusy.value) return;
-  if (!reason?.trim()) { hierarchyReparentError.value = "请填写修改理由。"; return; }
   // 提交前重新检查当前截面，避免面板打开后切换年份造成过期操作。
   const fresh = canvasRef.value?.proposeHierarchyReparent?.(proposal.parentId, proposal.relationId, proposal.childId);
   if (!fresh) return;
@@ -217,10 +224,9 @@ async function previewHierarchyReparent({ reason, quotation, citation }) {
       const evidence = quotation?.trim() || citation?.trim()
         ? [{ mode: "new", quotation: quotation?.trim() || "", citation: citation?.trim() || "" }]
         : existing.filter(row => row.id != null).map(row => ({ mode: "existing", citation_id: row.id }));
-      if (!evidence.length) throw new Error("原关系没有可复用引用，请填写出处和逐字引文。");
       const result = await revisionPost("/api/revisions/draft/operations", {
         label: `${proposal.childTitle}：${proposal.oldParentTitle} → ${proposal.parentTitle}`,
-        reason: reason.trim(), operations: [{ action: "update", target_table: "Relationships",
+        reason: reason?.trim() || "", operations: [{ action: "update", target_table: "Relationships",
           target_id: proposal.relationId, after: { subject_id: proposal.subjectTimepointId }, evidence }],
       });
       revisionPreview.value = result.preview;

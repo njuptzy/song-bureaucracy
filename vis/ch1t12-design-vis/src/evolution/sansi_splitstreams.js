@@ -3,8 +3,9 @@
 //   排序：组内兄弟次序按 Dobler & Nöllenburg (2024) 中位数启发式减少交叉，分组先后与三部次序不动；
 //   定位：Dobler et al. (2026) 线性规划使带子上下摆动最少（HiGHS 求解）；
 //   绘制：按 temporal treemap / 嵌套流的管道画法——每个机构一条带，下级被上级四周的边包住，
-//         颜色只编码层级深度（外深内浅），带子有轻微阴影；新设、撤销画圆头，从上级内部长出或收回；
-//         分合画成平滑的分叉与汇流；悬停的机构以橙色高亮。
+//         颜色只编码层级深度（外深内浅），带子有轻微阴影；
+//         照 SplitStreams 原版（Bolte et al. 2020，github.com/CadanoX/SplitStreams）：新设、撤销从上级兄弟之间的缝里长出、收回，
+//         分合画成同一条带的分叉与汇流；悬停的机构以橙色高亮。
 
 import * as d3 from "d3";
 import loadHighs from "highs";
@@ -68,7 +69,6 @@ function render(raw, highs) {
   const chart = svg.append("g");
   const gridLayer = chart.append("g");
   const layers = d3.range(maxDepth + 1).map(() => chart.append("g").attr("filter", "url(#tube-shadow)"));
-  const linkLayer = chart.append("g").attr("filter", "url(#tube-shadow)");
   const labelLayer = chart.append("g").style("pointer-events", "none");
   const overlay = chart.append("g");
 
@@ -82,29 +82,81 @@ function render(raw, highs) {
     return xb - xa > 2 * ease + 6 ? [xa + ease, xb - ease] : [(xa + xb) / 2, (xa + xb) / 2];
   });
 
-  // ── 分合：画成一根与带子同粗的管子，从前一机构的位置平滑弯到后一机构的位置，压在所有带子之上，
-  //    两端圆头没入前后机构的带内——像参考图里那条斜穿过去的白线，隶属与归并的去向一眼可见
-  const LINK_TUBE = 8;
+  const area = d3.area().x((point) => point[0]).y0((point) => point[1]).y1((point) => point[2]).curve(d3.curveBumpX);
+
+  // ── 分合（照 SplitStreams 原版）：前后两机构画成同一条带的分叉与汇流——一块与带子同色的面，
+  //    上下沿各用横向切线的曲线从前一机构的位置接到后一机构的位置。两端都是一进一出的（改置、改名）整条带接过去；
+  //    后者原已在任的（并入）只汇入它中线处一条与来者同厚的口子，前者仍在任的（分出）只从它中线处分出同厚的一股。
+  const linkedIn = new Set();   // `${s}:${id}`：该时段起头由分合接入
+  const linkedOut = new Set();  // `${s}:${id}`：该时段收尾由分合接出
+  let gradientCount = 0;
   tt.edges.forEach((list, s) => {
     for (const edge of list) {
       if (edge.kind !== "link") continue;
       const u = recAt(s, edge.u);
       const v = recAt(s + 1, edge.v);
-      const yu = topAt(s, edge.u) + anchorOffset(u);
-      const yv = topAt(s + 1, edge.v) + anchorOffset(v);
-      const x0 = Math.max(x(slices[s].a) + 4, knots[s][1] - EASE);
-      const x1 = Math.min(x(slices[s + 1].b) - 4, knots[s + 1][0] + EASE);
-      const cx = (x0 + x1) / 2;
-      linkLayer.append("path").attr("class", "link-tube")
-        .attr("d", `M${x0},${yu} C${cx},${yu} ${cx},${yv} ${x1},${yv}`)
-        .attr("fill", "none").attr("stroke", fillOf(u.node.children.length ? v.node : u.node))
-        .attr("stroke-width", Math.min(LINK_TUBE, u.alpha, v.alpha)).attr("stroke-linecap", "round")
+      const uEnds = !recAt(s + 1, edge.u);
+      const vStarts = !recAt(s, edge.v);
+      if (uEnds) linkedOut.add(`${s}:${edge.u}`);
+      if (vStarts) linkedIn.add(`${s + 1}:${edge.v}`);
+      const thickness = Math.min(u.alpha, v.alpha);
+      const span = (step, id, rec, whole) => {
+        const top = topAt(step, id);
+        if (whole) return [top, top + rec.alpha];
+        const mid = top + anchorOffset(rec);
+        const y0 = Math.max(top, Math.min(mid - thickness / 2, top + rec.alpha - thickness));
+        return [y0, y0 + thickness];
+      };
+      const [u0, u1] = span(s, edge.u, u, uEnds);
+      const [v0, v1] = span(s + 1, edge.v, v, vStarts);
+      const x0 = knots[s][1];
+      const x1 = knots[s + 1][0];
+      const fillU = fillOf(u.node);
+      const fillV = fillOf(v.node);
+      let paint = fillU;
+      if (fillU !== fillV) {
+        const id = `link-gradient-${gradientCount += 1}`;
+        const gradient = defs.append("linearGradient").attr("id", id).attr("gradientUnits", "userSpaceOnUse")
+          .attr("x1", x0).attr("x2", x1).attr("y1", 0).attr("y2", 0);
+        gradient.append("stop").attr("offset", 0).attr("stop-color", fillU);
+        gradient.append("stop").attr("offset", 1).attr("stop-color", fillV);
+        paint = `url(#${id})`;
+      }
+      // 归到承接的那条带：悬停、点击与它一起
+      const owner = vStarts ? v.node : u.node;
+      // 跨距大的（上下移动超过两端较厚者的两倍，如勾院在各部与合并后的勾院之间）压到最外一层下级带之下，
+      // 只在各带之间的缝里露出，不横穿遮住途经的机构；跨距小的照旧压在同层带上
+      const shift = Math.abs((v0 + v1) / 2 - (u0 + u1) / 2);
+      const far = shift > 2 * Math.max(u1 - u0, v1 - v0);
+      const target = far ? layers[Math.min(1, layers.length - 1)] : layers[Math.max(u.depth, v.depth)];
+      (far ? target.insert("path", ":first-child") : target.append("path")).attr("class", "band link")
+        .attr("d", area([[x0, u0, u1], [x1, v0, v1]])).attr("fill", paint)
+        .datum({ item: owner, base: paint })
         .append("title").text(`${hits[s].get(edge.u)?.org.title || ""} → ${hits[s + 1].get(edge.v)?.org.title || ""}`);
     }
   });
 
-  // ── 色带：按段画（在任为实色，暂罢而下级仍在为浅色），外层先画、内层压上；设立、撤销处为圆头
-  const area = d3.area().x((point) => point[0]).y0((point) => point[1]).y1((point) => point[2]).curve(d3.curveBumpX);
+  // ── 设立、撤销（照 SplitStreams 原版）：从最近一个前一时段仍在的上级里、兄弟之间的缝中长出，
+  //    撤销时收回到后一时段该上级兄弟之间的缝里。新设的几级一同长出时，按最外一级的中线找缝，同出一点。
+  //    返回缝的纵坐标；连上级也找不到（最外一层）时返回 null，退回圆头。
+  const seamAt = (item, s, step) => {
+    let outer = item;
+    while (outer.parent && !recAt(step, outer.parent.id)) outer = outer.parent;
+    const anchor = outer.parent && recAt(step, outer.parent.id);
+    if (!anchor) return null;
+    const outerRec = recAt(s, outer.id);
+    const mid = topAt(s, outer.id) + outerRec.alpha / 2;
+    const top = topAt(step, anchor.id);
+    const kids = anchor.children.map((id) => ({ y0: topAt(step, id), y1: topAt(step, id) + recAt(step, id).alpha }))
+      .sort((a, b) => a.y0 - b.y0);
+    if (!kids.length) return top + anchor.alpha / 2;
+    const index = kids.findIndex((kid) => mid <= (kid.y0 + kid.y1) / 2);
+    if (index === 0) return (top + kids[0].y0) / 2;
+    if (index === -1) return (kids.at(-1).y1 + top + anchor.alpha) / 2;
+    return (kids[index - 1].y1 + kids[index].y0) / 2;
+  };
+
+  // ── 色带：按段画（在任为实色，暂罢而下级仍在为浅色），外层先画、内层压上
   for (const item of nodes) {
     const runs = [];
     for (let s = 0; s < S; s += 1) {
@@ -117,19 +169,29 @@ function render(raw, highs) {
     const layer = layers[item.depth];
     const fill = fillOf(item);
     for (const run of runs) {
-      // 设立、撤销、并入、分出处一律圆头
-      const capStart = run.active && run.s0 > 0 && !recAt(run.s0 - 1, item.id);
-      const capEnd = run.active && run.s1 < S - 1 && !recAt(run.s1 + 1, item.id);
+      // 起头：图首或在任状态切换处平头；由分合接入的从过渡处接上；其余新设的从上级缝里长出，找不到上级的画圆头
+      const fresh = run.s0 > 0 && !recAt(run.s0 - 1, item.id);
+      const gone = run.s1 < S - 1 && !recAt(run.s1 + 1, item.id);
+      const startKind = !fresh ? "flat" : linkedIn.has(`${run.s0}:${item.id}`) ? "link" : "grow";
+      const endKind = !gone ? "flat" : linkedOut.has(`${run.s1}:${item.id}`) ? "link" : "grow";
+      const seamStart = startKind === "grow" ? seamAt(item, run.s0, run.s0 - 1) : null;
+      const seamEnd = endKind === "grow" ? seamAt(item, run.s1, run.s1 + 1) : null;
+      const capStart = startKind === "grow" && seamStart == null;
+      const capEnd = endKind === "grow" && seamEnd == null;
       const radius = (s) => Math.min(CAP, recAt(s, item.id).alpha / 2);
       const points = [];
+      if (seamStart != null) points.push([knots[run.s0 - 1][1], seamStart, seamStart]);
       for (let s = run.s0; s <= run.s1; s += 1) {
         const rec = recAt(s, item.id);
         const y0 = topAt(s, item.id);
-        const left = s === run.s0 ? x(slices[s].a) + (capStart ? radius(s) : 0) : knots[s][0];
-        const right = s === run.s1 ? x(slices[s].b) - (capEnd ? radius(s) : 0) : knots[s][1];
+        const left = s !== run.s0 ? knots[s][0]
+          : startKind === "flat" ? x(slices[s].a) : capStart ? x(slices[s].a) + radius(s) : knots[s][0];
+        const right = s !== run.s1 ? knots[s][1]
+          : endKind === "flat" ? x(slices[s].b) : capEnd ? x(slices[s].b) - radius(s) : knots[s][1];
         points.push([left, y0, y0 + rec.alpha]);
         if (right > left + 0.5) points.push([right, y0, y0 + rec.alpha]);
       }
+      if (seamEnd != null) points.push([knots[run.s1 + 1][0], seamEnd, seamEnd]);
       const datum = { item, base: fill };
       const group = layer.append("g").attr("fill-opacity", run.active ? 1 : FAINT);
       group.append("path").attr("class", "band").attr("d", area(points)).attr("fill", fill).datum(datum);
@@ -170,7 +232,9 @@ function render(raw, highs) {
         if (!parent) continue;
         const font = fontOf(item, parent);
         const w = textWidth(title, font.size) + font.spacing * [...title].length;
-        const capped = s === run.s0 && s > 0 && !recAt(s - 1, item.id);
+        // 新设的从缝里长出（或分合接入），平段从过渡之后开始；最外层无上级可依的仍是圆头
+        const fresh = s === run.s0 && s > 0 && !recAt(s - 1, item.id);
+        const capped = fresh && !linkedIn.has(`${s}:${item.id}`) && seamAt(item, s, s - 1) == null;
         const px = s === 0 ? x(slices[0].a) + 5 : capped ? x(slices[s].a) + Math.min(CAP, rec.alpha / 2) + 4 : knots[s][0] + 4;
         if (px - lastX < LABEL_REPEAT) continue;
         if (x(slices[run.s1].b) - px < w + 6) break;
@@ -272,7 +336,7 @@ function renderLegend() {
   const ramp = DEPTH_FILL.slice(0, 4).map((color, index) => `<rect x='0' y='${index * 2}' width='30' height='${14 - index * 4}' rx='${(14 - index * 4) / 2}' fill='${color}'/>`).join("");
   const items = [
     [ramp, "外层深、内层浅：下级被上级包在里面"],
-    [`<rect x='0' y='2' width='30' height='10' rx='5' fill='${DEPTH_FILL[3]}'/>`, "圆头：设立、撤销"],
+    [`<rect width='30' height='14' fill='${DEPTH_FILL[1]}'/><rect y='1' width='30' height='3' fill='${DEPTH_FILL[2]}'/><path d='M0,7 C6,7 6,5 12,5 L30,5 L30,12 L12,12 C6,12 6,7 0,7 Z' fill='${DEPTH_FILL[2]}'/>`, "从上级兄弟之间的缝里长出、收回：设立、撤销"],
     [`<rect width='12' height='5' fill='${DEPTH_FILL[2]}'/><path d='M8,0 C18,0 18,4 30,4 L30,9 C18,9 18,5 8,5 Z' fill='${DEPTH_FILL[2]}'/><rect y='9' width='30' height='5' fill='${DEPTH_FILL[1]}'/>`, "分叉、汇流：分合与改置"],
     [`<rect width='30' height='12' fill='${DEPTH_FILL[0]}' fill-opacity='${FAINT}'/>`, "浅色：本机构暂罢，下级仍在"],
     [`<rect x='0' y='2' width='30' height='10' rx='5' fill='${HIGHLIGHT}'/>`, "悬停高亮"],

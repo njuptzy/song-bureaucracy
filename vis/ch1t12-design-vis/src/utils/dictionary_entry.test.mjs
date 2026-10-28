@@ -180,3 +180,14 @@ test("职掌内混入的明确编制标题不作为岗位职掌", async () => {
   assert.match(entry.duty, /编制/);
   assert.equal(separateDutyComposition({ duty: '掌编制文书。' }).duty, '掌编制文书。');
 });
+
+test('互见：识别“参‘某’条”“见‘某’条”，排除本条', async () => {
+  const { crossReferencedTitles } = await import('./dictionary_entry.js');
+  assert.deepEqual(crossReferencedTitles(['北宋京师四大御花园之一。参“四园苑”条。', '详见“三司”条；又见“四园苑”条。'], '琼林苑'), ['四园苑', '三司']);
+  assert.deepEqual(crossReferencedTitles(['参“琼林苑”条'], '琼林苑'), []);
+});
+
+test('互见：“据‘某’条”同样识别', async () => {
+  const { crossReferencedTitles } = await import('./dictionary_entry.js');
+  assert.deepEqual(crossReferencedTitles(['据“在京斗秤务”条：吏额有都料、专知官'], '都料'), ['在京斗秤务']);
+});

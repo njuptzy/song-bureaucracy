@@ -1,4 +1,37 @@
 // The editor sends ordinary revision operations, never writes the live database.
+// 前后演变的变化类型（存于 Relationships.relation_subtype，与 revision_store.RELATION_SUBTYPES 一致），
+// 以及新建端点时间点时按类型带出的默认事件类型与机构状态（来源、目标各一）
+export const RELATION_SUBTYPES = [
+  { value: '演变·改称', label: '改称', eventType: 'rename', source: 'deactivate', target: 'activate' },
+  { value: '演变·改置', label: '改置', eventType: 'reorganize', source: 'deactivate', target: 'activate' },
+  { value: '演变·分拆', label: '分拆', eventType: 'split', source: 'preserve', target: 'activate' },
+  { value: '演变·合并', label: '合并', eventType: 'merge', source: 'deactivate', target: 'activate' },
+  { value: '演变·并入', label: '并入', eventType: 'incorporate', source: 'deactivate', target: 'preserve' },
+  { value: '职掌·移交', label: '职掌移交', eventType: 'duty_transfer', source: 'preserve', target: 'preserve' },
+];
+export const EVENT_TYPE_OPTIONS = [
+  { value: 'establish', label: '建置' }, { value: 'restore', label: '复置' }, { value: 'abolish', label: '罢废' },
+  { value: 'rename', label: '改称' }, { value: 'reorganize', label: '改置' }, { value: 'merge', label: '合并' },
+  { value: 'split', label: '分拆' }, { value: 'incorporate', label: '并入' }, { value: 'duty_transfer', label: '职掌移交' },
+  { value: 'affiliation_change', label: '隶属变化' }, { value: 'staffing_change', label: '编制变化' }, { value: 'record', label: '一般记载' },
+];
+// 机构状态独立于事件类型：只有启用/罢废决定存续线的起止。
+export const LIFECYCLE_EFFECT_OPTIONS = [
+  { value: 'activate', label: '启用（存续开始）' }, { value: 'preserve', label: '普通记载（延续）' },
+  { value: 'deactivate', label: '罢废（存续结束）' }, { value: 'ignore', label: '拟议未行（不计入）' },
+];
+// 新建端点时间点的默认事件类型与机构状态；side 为 subject_id（来源）或 object_id（目标）
+export function endpointDefaults(subtype, side) {
+  const item = RELATION_SUBTYPES.find(entry => entry.value === subtype);
+  return item ? { event_type: item.eventType, lifecycle_effect: side === 'subject_id' ? item.source : item.target } : { event_type: 'record', lifecycle_effect: 'preserve' };
+}
+// 变化类型选填：留空记为未分类
+function checkedSubtype(value) {
+  const subtype = String(value ?? '').trim();
+  if (!subtype) return null;
+  if (!RELATION_SUBTYPES.some(item => item.value === subtype)) throw new Error('变化类型无效');
+  return subtype;
+}
 export function relationEditable(type) {
   return ['上下级机构', '编制隶属', '前后演变'].includes(type);
 }
@@ -18,17 +51,17 @@ export function relationEndpointOptions(data) {
 export function buildRelationEdit({ relation, data, action = 'update', form = {}, reason, evidence }) {
   if (!relation || !relationEditable(relation.relation_type)) throw new Error('此关系类型暂不支持编辑');
   if (!['update', 'delete'].includes(action)) throw new Error('不支持的修改操作');
-  if (!String(reason || '').trim()) throw new Error('请填写修改理由');
-  let proof;
-  if (evidence?.mode === 'existing') {
+  // 理由、依据都选填：不写理由时按操作自动生成，不选依据就不附证据
+  const why = String(reason || '').trim() || `${action === 'delete' ? '删除' : '修改'}${relation.relation_type}关系`;
+  let proof = null;
+  if (evidence?.mode === 'existing' && evidence.citation_id != null && evidence.citation_id !== '') {
     const match = (data?.citations?.[`R${relation.id}`] || []).find(item => String(item.id) === String(evidence.citation_id));
     if (!match) throw new Error('请选择本条关系的原文依据');
     proof = { mode: 'existing', citation_id: match.id };
-  } else if (evidence?.mode === 'new') {
-    if (!String(evidence.citation || '').trim() || !String(evidence.quotation || '').trim()) throw new Error('请填写出处和逐字引文');
-    proof = { mode: 'new', citation: String(evidence.citation).trim(), quotation: String(evidence.quotation).trim(), note: String(evidence.note || '').trim() };
-  } else throw new Error('请选择修订依据');
-  const operation = { action, target_table: 'Relationships', target_id: relation.id, evidence: [proof] };
+  } else if (evidence?.mode === 'new' && (String(evidence.citation || '').trim() || String(evidence.quotation || '').trim())) {
+    proof = { mode: 'new', citation: String(evidence.citation || '').trim(), quotation: String(evidence.quotation || '').trim(), note: String(evidence.note || '').trim() };
+  }
+  const operation = { action, target_table: 'Relationships', target_id: relation.id, evidence: proof ? [proof] : [] };
   if (action === 'update') {
     const points = relationEndpointOptions(data);
     const values = {};
@@ -45,21 +78,21 @@ export function buildRelationEdit({ relation, data, action = 'update', form = {}
     if (type === '上下级机构' && source.entityId === target.entityId) throw new Error('机构不能作为自己的上级');
     if (type === '编制隶属' && (source.entityType !== '机构' || target.entityType !== '官职')) throw new Error('编制隶属必须由机构指向官职');
     if (type === '前后演变' && source.entityType !== target.entityType) throw new Error('前后演变两端须为相同实体类型');
+    if (type === '前后演变') values.relation_subtype = checkedSubtype(form.relation_subtype);
     if (type === '编制隶属') {
       // Historical quotas can be prose or ranges; never coerce them into NaN.
       values.staff_quota = String(form.staff_quota ?? '').trim() || null;
       values.staff_type = String(form.staff_type ?? '').trim() || null;
     }
     operation.after = Object.fromEntries(Object.entries(values).filter(([key, value]) => String(value ?? '') !== String(relation[key] ?? '')));
-    if (!Object.keys(operation.after).length && proof.mode !== 'new') throw new Error('关系字段尚未修改');
+    if (!Object.keys(operation.after).length && proof?.mode !== 'new') throw new Error('关系字段尚未修改');
   }
-  return { label: `${action === 'delete' ? '删除' : '修改'}${relation.relation_type}关系 #${relation.id}`, reason: String(reason).trim(), operations: [operation] };
+  return { label: `${action === 'delete' ? '删除' : '修改'}${relation.relation_type}关系 #${relation.id}`, reason: why, operations: [operation] };
 }
 
 export function buildRelationCreate({ data, form = {}, reason, evidence, newTimepoints = {} }) {
   const type = form.relation_type;
   if (!relationEditable(type)) throw new Error('请选择支持的关系类型');
-  if (!String(reason || '').trim()) throw new Error('请填写添加理由');
   if (evidence?.mode != null && evidence.mode !== 'new') throw new Error('新增关系不支持引用已有关系证据');
   const proof = { mode: 'new', citation: String(evidence?.citation ?? '').trim(), quotation: String(evidence?.quotation ?? '').trim(), note: String(evidence?.note ?? '').trim() };
   const proofs = proof.citation || proof.quotation || proof.note ? [proof] : [];
@@ -78,7 +111,9 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
     let point = created.get(identity);
     if (!point) {
       const id = `tmp:${globalThis.crypto.randomUUID()}`;
-      const after = {entity_id: entity.id, time, event, event_type: 'record', lifecycle_effect: 'preserve', quotation: proof.quotation};
+      const eventType = input.event_type || 'record', effect = input.lifecycle_effect || 'preserve';
+      if (!EVENT_TYPE_OPTIONS.some(item => item.value === eventType) || !LIFECYCLE_EFFECT_OPTIONS.some(item => item.value === effect)) throw new Error('新增时间点的事件类型或机构状态无效');
+      const after = {entity_id: entity.id, time, event, event_type: eventType, lifecycle_effect: effect, quotation: proof.quotation};
       operations.push({action: 'insert', target_table: 'Timepoints', target_id: id, after, evidence: proofs});
       point = {id, ...after, entityId: entity.id, entityType: entity.type};
       created.set(identity, point);
@@ -95,13 +130,14 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
   if (type === '编制隶属' && (source.entityType !== '机构' || target.entityType !== '官职')) throw new Error('编制隶属必须由机构指向官职');
   if (type === '前后演变' && source.entityType !== target.entityType) throw new Error('前后演变两端须为相同实体类型');
   const after = { relation_type: type, subject_id: source.id, object_id: target.id, quotation: proof.quotation };
+  if (type === '前后演变' && checkedSubtype(form.relation_subtype)) after.relation_subtype = checkedSubtype(form.relation_subtype);
   if (type === '编制隶属') {
     after.staff_quota = String(form.staff_quota ?? '').trim() || null;
     after.staff_type = String(form.staff_type ?? '').trim() || null;
   }
   const existing = [...(data?.timelineRelations || []), ...(data?.changeRelations || [])];
   if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.quotation || '').trim() === after.quotation && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
-  return { label: `新增${type}关系`, reason: String(reason).trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: proofs }] };
+  return { label: `新增${type}关系`, reason: String(reason ?? '').trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: proofs }] };
 }
 
 // Only preselect entities; historical timepoints remain an explicit user choice.

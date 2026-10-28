@@ -38,10 +38,10 @@ function relationPayload(row, points, revisionStatus = "") {
     target_timepoint_id: row.object_id,
     source_time: normalizedTime(sourcePoint),
     target_time: normalizedTime(targetPoint),
-    display_relation_type: row.relation_type === "前后演变"
+    display_relation_type: row.relation_type === "前后演变" && !row.relation_subtype
       ? "前后演变（未分类）"
       : row.relation_subtype || row.relation_type,
-    classification_status: row.relation_type === "前后演变" ? "unclassified" : "classified",
+    classification_status: row.relation_type === "前后演变" && !row.relation_subtype ? "unclassified" : "classified",
     evidence_key: `R${row.id}`,
     _revision_status: revisionStatus || row._revision_status || "",
   };

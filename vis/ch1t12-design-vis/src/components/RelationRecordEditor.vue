@@ -5,6 +5,7 @@
     <button v-if="create && kind !== '编制隶属'" type="button" :disabled="busy || !owners.subject_id || !owners.object_id" @click="swapEndpoints">交换方向</button>
     <p v-if="!create" class="editor-type">{{ relation.relation_type }} · #{{ relation.id }}</p>
     <template v-if="action === 'update'">
+      <label v-if="kind === '前后演变'">变化类型<select v-model="form.relation_subtype" :disabled="busy" @change="applySubtypeDefaults"><option value="">未分类（选填）</option><option v-for="item in RELATION_SUBTYPES" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
       <div v-for="endpoint in endpoints" :key="endpoint.key" class="endpoint-field"><span>{{ endpoint.label }}</span>
         <details class="entity-picker" @keydown.esc.prevent="$event.currentTarget.open = false">
           <summary :aria-label="`选择${endpoint.key === 'subject_id' ? '来源' : '目标'}实体`">{{ selectedEntityTitle(endpoint.key) || '选择实体' }}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></summary>
@@ -17,27 +18,34 @@
         <select v-model="form[endpoint.key]" :disabled="busy"><option value="">选择时间点</option><option v-if="create" value="__new__">＋ 新建时间点</option><option v-for="point in pointsFor(endpoint.key)" :key="point.id" :value="point.id">{{ point.label }}</option></select>
         <template v-if="create && form[endpoint.key] === '__new__'">
           <input v-model="newPoints[endpoint.key].time" :disabled="busy" aria-label="新时间点纪年" placeholder="纪年，如元丰三年、宋初" required />
+          <div class="point-types">
+            <label>事件类型<select v-model="newPoints[endpoint.key].event_type" :disabled="busy"><option v-for="item in EVENT_TYPE_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
+            <label>机构状态<select v-model="newPoints[endpoint.key].lifecycle_effect" :disabled="busy"><option v-for="item in LIFECYCLE_EFFECT_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
+          </div>
         </template>
       </div>
       <details v-if="kind === '编制隶属'" :open="!create" class="optional-fields"><summary>编制补充（选填）</summary><label>员额<input v-model="form.staff_quota" :disabled="busy" placeholder="未载留空，保留原文数量" /></label><label>人员类型<input v-model="form.staff_type" :disabled="busy" placeholder="官、吏等原有分类" /></label></details>
     </template>
     <p v-else class="editor-note">提交后移除此关系及其引用；修订历史保留修改前记录，可在历史中恢复。实体和时间点不会删除。</p>
-    <label v-if="!create">修改理由<textarea v-model="reason" :disabled="busy" rows="2" :placeholder="create ? '说明添加依据' : '说明为何调整或删除这条关系'" required /></label>
-    <label v-if="!create">原文依据<select v-model="proofMode" :disabled="busy"><option v-if="citations.length" value="existing">使用本条关系已有引文</option><option value="new">补充史料依据</option></select></label>
+    <label v-if="!create">修改理由（选填）<textarea v-model="reason" :disabled="busy" rows="2" placeholder="可留空" /></label>
+    <label v-if="!create">原文依据（选填）<select v-model="proofMode" :disabled="busy"><option value="none">不附依据</option><option v-if="citations.length" value="existing">使用本条关系已有引文</option><option value="new">补充史料依据</option></select></label>
     <template v-if="proofMode === 'existing'"><label>选择引文<select v-model="citationId" :disabled="busy"><option v-for="citation in citations" :key="citation.id" :value="citation.id">{{ citation.citation || '出处未载' }} · {{ citation.quotation || '引文未载' }}</option></select></label><p class="editor-quotation">{{ selectedCitation?.quotation }}</p></template>
-    <component :is="create ? 'details' : 'div'" v-else class="optional-fields"><summary v-if="create">补充依据（选填）</summary><label>出处<input v-model="newCitation" :disabled="busy" placeholder="书名、卷次与页码" /></label><label>逐字引文<textarea v-model="newQuotation" :disabled="busy" rows="3" /></label></component>
+    <component :is="create ? 'details' : 'div'" v-else-if="create || proofMode === 'new'" class="optional-fields"><summary v-if="create">补充依据（选填）</summary><label>出处<input v-model="newCitation" :disabled="busy" placeholder="书名、卷次与页码" /></label><label>逐字引文<textarea v-model="newQuotation" :disabled="busy" rows="3" /></label></component>
     <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
     <div class="editor-actions"><button type="submit" :disabled="busy">{{ busy ? '正在保存…' : '加入草稿' }}</button><button type="button" :disabled="busy" @click="$emit('cancel')">取消</button></div>
   </form>
 </template>
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
-import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationCreateSelection } from '../utils/relation_edit.js';
+import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationCreateSelection, RELATION_SUBTYPES, EVENT_TYPE_OPTIONS, LIFECYCLE_EFFECT_OPTIONS, endpointDefaults } from '../utils/relation_edit.js';
 const props = defineProps({ relation: { type: Object, required: true }, data: { type: Object, required: true }, busy: Boolean, create: Boolean, initialEntityId: { type: [Number, String], default: null }, initialEntityIds: { type: Array, default: () => [] }, candidateEntityIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['save', 'cancel']);
 const action = ref('update'), reason = ref(''), error = ref('');
-const form = reactive({ subject_id: '', object_id: '', staff_quota: '', staff_type: '', relation_type: '上下级机构' });
-const newPoints = reactive({ subject_id: {time:'',event:''}, object_id: {time:'',event:''} });
+const form = reactive({ subject_id: '', object_id: '', staff_quota: '', staff_type: '', relation_type: '上下级机构', relation_subtype: '' });
+// 新建端点时间点：纪年之外，事件类型与机构状态按变化类型带出默认值，可再改
+const blankPoint = key => ({ time: '', event: '', ...endpointDefaults(form.relation_subtype, key) });
+const newPoints = reactive({ subject_id: blankPoint('subject_id'), object_id: blankPoint('object_id') });
+function applySubtypeDefaults() { for (const key of ['subject_id', 'object_id']) Object.assign(newPoints[key], endpointDefaults(form.relation_subtype, key)); }
 const entityQueries = reactive({subject_id:'',object_id:''});
 const candidateIds = computed(() => new Set(props.candidateEntityIds.map(String)));
 const scopedEntities = computed(() => (props.data.entities || []).filter(entity => candidateIds.value.has(String(entity.id))));
@@ -75,25 +83,26 @@ function selectEntity(key, id, event) {
   const picker=event.currentTarget.closest('details'); if(picker)picker.open=false;
 }
 function pointsFor(key) { return pointsByOwner.value.get(owners[key]) || []; }
-function chooseOwner(key) { newPoints[key]={time:'',event:''}; form[key] = props.create ? '' : pointsFor(key)[0]?.id ?? ''; if (props.create && key === 'subject_id' && kind.value === '前后演变' && !entitiesFor('object_id').some(entity => String(entity.id) === owners.object_id)) { owners.object_id=''; form.object_id=''; } }
+function chooseOwner(key) { newPoints[key]=blankPoint(key); form[key] = props.create ? '' : pointsFor(key)[0]?.id ?? ''; if (props.create && key === 'subject_id' && kind.value === '前后演变' && !entitiesFor('object_id').some(entity => String(entity.id) === owners.object_id)) { owners.object_id=''; form.object_id=''; } }
 function swapEndpoints() {
   entityQueries.subject_id=''; entityQueries.object_id='';
   [owners.subject_id, owners.object_id] = [owners.object_id, owners.subject_id];
   [form.subject_id, form.object_id] = [form.object_id, form.subject_id];
   [newPoints.subject_id, newPoints.object_id] = [newPoints.object_id, newPoints.subject_id];
+  applySubtypeDefaults();
 }
 function resetEndpoints() {
-  for (const key of ['subject_id','object_id']) { entityQueries[key]=''; owners[key]=''; form[key]=''; newPoints[key]={time:'',event:''}; }
+  for (const key of ['subject_id','object_id']) { entityQueries[key]=''; owners[key]=''; form[key]=''; newPoints[key]=blankPoint(key); }
   const selection=relationCreateSelection(props.data, selectionIds.value, kind.value);
   owners.subject_id=selection.subjectEntityId == null ? '' : String(selection.subjectEntityId);
   owners.object_id=selection.objectEntityId == null ? '' : String(selection.objectEntityId);
 }
 watch(() => [props.relation.id, props.create, selectionIds.value.join(',')], () => {
   action.value = 'update'; reason.value = ''; error.value = '';
-  for (const key of ['subject_id', 'object_id', 'staff_quota', 'staff_type']) form[key] = props.relation[key] ?? '';
+  for (const key of ['subject_id', 'object_id', 'staff_quota', 'staff_type', 'relation_subtype']) form[key] = props.relation[key] ?? '';
   for (const key of ['subject_id', 'object_id']) owners[key] = String(points.value.find(point => String(point.id) === String(form[key]))?.entityId ?? '');
   citationId.value = citations.value[0]?.id ?? '';
-  proofMode.value = citations.value.length ? 'existing' : 'new'; newCitation.value = ''; newQuotation.value = '';
+  proofMode.value = 'none'; newCitation.value = ''; newQuotation.value = '';
   if (props.create) {
     form.relation_type=relationCreateSelection(props.data, selectionIds.value).relation_type;
     proofMode.value='new'; resetEndpoints();
@@ -101,15 +110,16 @@ watch(() => [props.relation.id, props.create, selectionIds.value.join(',')], () 
 }, { immediate: true });
 function relationDescription() {
   const title = key => (props.data.entities || []).find(entity => String(entity.id) === owners[key])?.title || '';
-  return `${kind.value}记载：${title('subject_id')} → ${title('object_id')}`;
+  const subtype = RELATION_SUBTYPES.find(item => item.value === form.relation_subtype)?.label;
+  return `${subtype || kind.value}：${title('subject_id')} → ${title('object_id')}`;
 }
 function save() {
   error.value = '';
   try {
     if (action.value !== 'delete' && ['subject_id','object_id'].some(key => !candidateIds.value.has(owners[key]))) throw new Error('请选择当前图中的实体');
-    if (props.create) { emit('save', buildRelationCreate({data: props.data, form, newTimepoints: Object.fromEntries(['subject_id','object_id'].filter(key => form[key] === '__new__').map(key => [key, {entity_id: owners[key], time: newPoints[key].time, event: relationDescription()}])), reason: `手动添加${kind.value}关系`, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
+    if (props.create) { emit('save', buildRelationCreate({data: props.data, form, newTimepoints: Object.fromEntries(['subject_id','object_id'].filter(key => form[key] === '__new__').map(key => [key, {entity_id: owners[key], time: newPoints[key].time, event: relationDescription(), event_type: newPoints[key].event_type, lifecycle_effect: newPoints[key].lifecycle_effect}])), reason: `手动添加${kind.value}关系`, evidence: {mode:'new',citation:newCitation.value,quotation:newQuotation.value}})); return; }
     emit('save', buildRelationEdit({ relation: props.relation, data: props.data, action: action.value, form, reason: reason.value,
-    evidence: proofMode.value === 'existing' ? { mode: 'existing', citation_id: citationId.value } : { mode: 'new', citation: newCitation.value, quotation: newQuotation.value } })); }
+    evidence: proofMode.value === 'existing' ? { mode: 'existing', citation_id: citationId.value } : proofMode.value === 'new' ? { mode: 'new', citation: newCitation.value, quotation: newQuotation.value } : null })); }
   catch (failure) { error.value = failure.message; }
 }
 </script>
@@ -140,4 +150,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .entity-options button:hover, .entity-options button.active { background:#eae4d8; }
 .entity-picker svg { flex:none; color:#918069; }
 .editor-error { color: #9d3d2c; }
+.point-types { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.point-types label { margin: 0; }
 </style>

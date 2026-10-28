@@ -6,10 +6,10 @@
       <p v-if="loading">正在核对影响范围…</p>
       <template v-else-if="preview">
         <dl><template v-for="item in counts" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.count }}</dd></template></dl>
-        <label>删除理由<textarea v-model="reason" rows="2" placeholder="说明为何删除此实体" /></label>
-        <label>依据出处<input v-model="citation" placeholder="书名、词条或核查材料" /></label>
-        <label>原文依据<textarea v-model="quotation" rows="3" placeholder="保留支持本次校订的原文" /></label>
-        <footer><button type="button" :disabled="busy" @click="close">取消</button><button type="button" class="confirm" :disabled="busy || locked || !reason.trim() || !citation.trim() || !quotation.trim()" @click="confirm">{{ busy ? '处理中…' : '加入删除草稿' }}</button></footer>
+        <label>删除理由（选填）<textarea v-model="reason" rows="2" placeholder="说明为何删除此实体" /></label>
+        <label>依据出处（选填）<input v-model="citation" placeholder="书名、词条或核查材料" /></label>
+        <label>原文依据（选填）<textarea v-model="quotation" rows="3" placeholder="保留支持本次校订的原文" /></label>
+        <footer><button type="button" :disabled="busy" @click="close">取消</button><button type="button" class="confirm" :disabled="busy || locked" @click="confirm">{{ busy ? '处理中…' : '加入删除草稿' }}</button></footer>
       </template>
       <p v-if="localError || error" class="error" role="alert">{{ localError || error }}</p>
     </div>

@@ -239,7 +239,19 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
     }
 
     if (eraRecords.length) {
+      // 比例尺分段变形（三司图聚焦鱼眼）时，压窄段的年份标签会挤在一起：从左往右放，离上一个不足 MIN_GAP 的不写，末年始终保留
+      const MIN_GAP = 40;
+      const shown = [];
       for (const year of yearLabels ?? tickPlan.labels) {
+        if (shown.length && yearScale(year) - yearScale(shown.at(-1)) < MIN_GAP) continue;
+        shown.push(year);
+      }
+      const lastYear = (yearLabels ?? tickPlan.labels).at(-1);
+      if (lastYear != null && shown.at(-1) !== lastYear) {
+        if (shown.length > 1 && yearScale(lastYear) - yearScale(shown.at(-1)) < MIN_GAP) shown.pop();
+        shown.push(lastYear);
+      }
+      for (const year of shown) {
         const x = yearScale(year);
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", yearTickClass);

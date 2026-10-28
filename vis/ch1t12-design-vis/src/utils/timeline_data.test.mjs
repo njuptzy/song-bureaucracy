@@ -281,3 +281,52 @@ test("帝王分隔线绑定下一位即位年且短区间不与相邻名称重�
   assert.equal(layout[2].boundaryYear, 1086);
   assert.equal(layout[2].labelText, "神宗");
 });
+
+test("独立页实际绑定：单年年号随格宽显示，保留样式也不能绕过边界留白", async () => {
+  const modules = await Promise.all([
+    import("./hierarchy_history.js"),
+    import("../../public/sansi-direct/main-project/hierarchy_history.js"),
+  ]);
+  // 只模拟绑定器使用的 SVG 接口，实际调用两个生产绑定函数。
+  class SvgNode {
+    constructor(tag) {
+      this.tagName = tag; this.children = []; this.attributes = new Map(); this.textContent = "";
+      this.style = { setProperty() {} };
+      this.classList = { add: name => this.setAttribute("class", name) };
+    }
+    setAttribute(name, value) { this.attributes.set(name, String(value)); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
+    querySelectorAll(tag) { return this.children.flatMap(child => [ ...(child.tagName === tag ? [child] : []), ...child.querySelectorAll(tag) ]); }
+    querySelector(tag) { return this.querySelectorAll(tag)[0] ?? null; }
+  }
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElementNS: (_ns, tag) => new SvgNode(tag) };
+  try {
+    for (const scale of [12, 22, 40]) for (const preserveDesignAxis of [false, true]) {
+      const results = modules.map(({ bindHierarchyHistory }) => {
+        const svg = new SvgNode("svg");
+        const triangle = svg.appendChild(new SvgNode("path"));
+        triangle.setAttribute("d", "M837.34,1027.81");
+        const marker = svg.appendChild(new SvgNode("text"));
+        marker.setAttribute("transform", "translate(0 1035.22)"); marker.textContent = "1109年";
+        bindHierarchyHistory(svg, {
+          meta: { eras: [{ name: "乾兴", start: 1022, end: 1022 }, { name: "天圣", start: 1023, end: 1027 }] },
+          yearScale: year => (year - 1022) * scale, YEAR_MIN: 1022, YEAR_MAX: 1027, preserveDesignAxis,
+        });
+        const labels = svg.querySelectorAll("text").filter(n => n.getAttribute("y") === "982.24")
+          .map(n => ({ text: n.textContent, x: n.getAttribute("x") }));
+        const boundaries = svg.querySelectorAll("line").filter(n => n.getAttribute("y1") === "973.55")
+          .map(n => Number(n.getAttribute("x1")));
+        return { labels, boundaries };
+      });
+      assert.deepEqual(results[1], results[0]);
+      assert.equal(results[1].labels.some(n => n.text === "乾兴"), scale >= 24);
+      assert.ok(results[1].labels.every(n => !n.text.includes("…")));
+      assert.deepEqual(results[1].boundaries, [0, scale]);
+    }
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document;
+    else globalThis.document = oldDocument;
+  }
+});

@@ -30,7 +30,7 @@ test('折叠时拖动后重新展开，分界重新受最小高度约束', () =>
     contentShift: () => -68, CATEGORY_FOLD:117.4, FILTER_SEARCH_BLOCK:89.6, FILTER_SETTINGS_ROW:32,
     ENTITY_STRIP_HEIGHT:128, DETAIL_HEADING_BASE:459.6, clampSectionBoundary,
     viewMode:{value:'hierarchy'}, categoryPanelCollapsed:true, settingsPanelCollapsed:true,
-    timelinePanelCollapsed:false, detailPanelCollapsed:false,
+    timelinePanelCollapsed:false, detailPanelCollapsed:false, timelineAbsent:() => false,
     leftSectionSizes:{category:100, filter:-150, detail:-250},
   };
   state.categoryFolded = () => state.categoryPanelCollapsed;

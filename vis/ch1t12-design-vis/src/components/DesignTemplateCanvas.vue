@@ -238,6 +238,7 @@ import { buildCompositeEvolutionModel } from "../utils/composite_evolution_model
 const props = defineProps({
   data: { type: Object, required: true },
   dataVersion: { type: String, default: "" },
+  draftVersion: { type: String, default: "" },
   modelResult: { type: Object, default: null },
   initialState: { type: Object, default: null },
   sourcePanelWidth: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH },
@@ -249,7 +250,7 @@ const props = defineProps({
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request"]);
 const sourceSidebarTarget = shallowRef(null);
 let sourceSidebarViewport = null;
 const reparentDragLabel = ref("");
@@ -545,6 +546,9 @@ let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
 // 左栏机构时间线上点中的记载：{ entityId, year, ids }；详情框据此列出该年记载。
 let stripFocus = null;
+// 沿革图里点中的事件图标（或时间线里点中的记载）：{ entityId, ids（本机构的时间点）, relationIds }；
+// 左栏时间线高亮并滚到这几条，详情显示这条记载及其原文
+let sansiEventFocus = null;
 const collapsedHierarchyIds = new Set();
 let expandedHierarchyPath = [];
 let hierarchyPanX = 0;
@@ -660,7 +664,6 @@ const yearScale = d3.scaleLinear()
   .clamp(true);
 let TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 // 沿革案例共用原项目时间轴；确切范围由 iframe 的数据元信息回传。
-// 左端为根机构及其弧形连线预留空间，不改变年份之间的坐标约定。
 const SANSI_CASES = DIRECT_CASES;
 function sansiDescriptorFor(entityId) {
   const entity = (props.data?.entities || []).find(item => item.id === Number(entityId));
@@ -684,16 +687,15 @@ const sansiCase = computed(() => (sansiEntity.value?.key === sansiCaseKey.value 
 const SANSI_PREWARM_MS = 300;
 const sansiPrewarm = shallowRef(null);
 const sansiFrameCase = computed(() => (sansiActive.value ? sansiCase.value : sansiPrewarm.value));
-const sansiFrameKey = computed(() => !sansiFrameCase.value ? null : sansiFrameCase.value.key === "sansi"
-  ? "sansi" : `${sansiFrameCase.value.key}:${props.dataVersion}`);
-// 三司使用已核对的案例数据；通用适配尚未复现其改名与分合语义，不能替换。
-const sansiFrameSrc = computed(() => !sansiFrameCase.value ? "about:blank" : sansiFrameCase.value.key === "sansi"
-  ? "./sansi-direct/direct.html?embed=1&ui=destination-paper-2&case=sansi"
+// 各机构（含三司）都按主库实时数据出图；主库或草稿变化时重新取数（有草稿时服务端按“主库 + 草稿”生成）
+const sansiFrameKey = computed(() => !sansiFrameCase.value ? null : `${sansiFrameCase.value.key}:${props.dataVersion}:${props.draftVersion}`);
+const sansiFrameSrc = computed(() => !sansiFrameCase.value ? "about:blank"
   : `./sansi-direct/direct.html?embed=1&ui=destination-paper-2&entity=${sansiFrameCase.value.rootId}`);
 const sansiYearRange = ref([sansiCase.value.start, sansiCase.value.end]);
 const sansiModelStatus = shallowRef(null);
 let sansiWarp = null;   // 沿革图聚焦时的横向鱼眼（sansi:warp），见 applyTimelineFrame
-const SANSI_AXIS_INSET = 86;   // 约等于三司根块加弧线的宽（22 + 56）再留几像素
+// 沿革图左侧只留根机构外框的内边距与框线（直属版已无根块与出根弧线），图向左铺满
+const SANSI_AXIS_INSET = 10;
 function applyTimelineFrame() {
   TIMELINE_FRAME_RIGHT = sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth);
   TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
@@ -1378,6 +1380,160 @@ function postSansiAxis() {
   const at = (year) => new DOMPoint(yearScale(year), 0).matrixTransform(matrix).x - left;
   frame.contentWindow.postMessage({ type: "sansi:axis", left: at(sansiYearRange.value[0]), right: at(sansiYearRange.value[1]) }, window.location.origin);
 }
+// 关系编号落到本机构自己的那条记载（编制隶属等关系的一端是本机构的时间点）
+function entityTimepointIds(entityId) {
+  return new Set((props.data.timepoints?.[String(entityId)] || []).map((point) => Number(point.id)));
+}
+// 时间点属于哪个实体（草稿里新建的时间点编号是“tmp:…”字符串，按字符串比对）
+function timepointOwner(timepointId) {
+  return Object.entries(props.data.timepoints || {})
+    .find(([, list]) => list.some((item) => String(item.id) === String(timepointId)))?.[0];
+}
+function timepointsOfRelations(entityId, relationIds = []) {
+  const own = entityTimepointIds(entityId);
+  const wanted = new Set(relationIds.map(Number));
+  return (props.data.timelineRelations || []).filter((row) => wanted.has(Number(row.id)))
+    .flatMap((row) => [row.subject_id ?? row.source_timepoint_id, row.object_id ?? row.target_timepoint_id])
+    .map(Number).filter((id) => own.has(id));
+}
+function relationIdsAtTimepoint(timepointId) {
+  return (props.data.timelineRelations || []).filter((row) => Number(row.subject_id ?? row.source_timepoint_id) === Number(timepointId)
+    || Number(row.object_id ?? row.target_timepoint_id) === Number(timepointId)).map((row) => Number(row.id));
+}
+// 详情要列各方原文：职官一方与关系另一端的引文按实体补载（补载后详情自动重画）
+function sansiEventEntityIds(focus) {
+  const pointIds = [...(focus.ids || []), ...(focus.others || []).map((item) => item.id)].map(String);
+  const relationEnds = (props.data.timelineRelations || [])
+    .filter((row) => pointIds.includes(String(row.subject_id)) || pointIds.includes(String(row.object_id)))
+    .flatMap((row) => [row.subject_id, row.object_id]).map(timepointOwner);
+  return [...new Set([focus.entityId, ...(focus.others || []).map((item) => item.owner), ...relationEnds]
+    .map(Number).filter(Number.isFinite))];
+}
+function requestSansiEventDetails(focus) {
+  emit("details-request", { entityIds: sansiEventEntityIds(focus) });
+}
+function onSansiEventMessage(data) {
+  const entityId = Number(data.entityId);
+  if (!entityMap.has(entityId)) return;
+  const own = entityTimepointIds(entityId);
+  // 编制 ◆ 只带关系编号：关系在本机构一端的记载常被几条编制共用，取与图标同年的那条；
+  // 都不同年时，取本机构当年的记载；当年没有记载才退回关系端点
+  const yearOf = (id) => Number((props.data.timepoints?.[String(entityId)] || []).find((point) => Number(point.id) === id)?.year_start);
+  const viaRelations = timepointsOfRelations(entityId, data.relationIds || []);
+  const sameYear = data.year == null ? viaRelations : viaRelations.filter((id) => yearOf(id) === Number(data.year));
+  // 图标自带职官一方的记载时（如编制 ■ 罢某使），本机构只取与它同一天的记载；同年别的月份是另一件事，不一并列出
+  const dateOf = (point) => point?.raw_time || point?.time;
+  const iconDates = new Set((data.timepointIds || []).filter((id) => !own.has(Number(id)))
+    .map((id) => dateOf(props.data.timepoints?.[timepointOwner(id)]?.find((point) => String(point.id) === String(id)))).filter(Boolean));
+  const sameDate = (id) => !iconDates.size
+    || iconDates.has(dateOf((props.data.timepoints?.[String(entityId)] || []).find((point) => Number(point.id) === id)));
+  const yearPoints = data.year == null ? [] : [...own].filter((id) => yearOf(id) === Number(data.year) && sameDate(id));
+  // 当年本机构没有记载的（编制变化只记在职官一方），时间线不硬选别年的条目，详情改列职官一方那条记载
+  // 图标自己记着本机构的哪条记载时就只取那条，不再按年份补别的记载
+  const iconOwn = (data.timepointIds || []).some((id) => own.has(Number(id)));
+  const related = iconOwn ? [] : sameYear.length ? sameYear : yearPoints;
+  const ids = [...new Set([...(data.timepointIds || []).map(Number).filter((id) => own.has(id)), ...related])];
+  // 职官一方的记载：图标自带的（编制 ◆ 记下职位自己的置、复置、罢），加上关系另一端与图标同年（相差一年内）的；
+  // 详情把机构与职官两侧的记载一并列出
+  const yearOfPoint = (item) => Number(props.data.timepoints?.[String(item.owner)]?.find((point) => String(point.id) === String(item.id))?.year_start);
+  const near = (item) => data.year == null || Math.abs(yearOfPoint(item) - Number(data.year)) <= 1;
+  const others = [...new Map([
+    ...(data.timepointIds || []).filter((id) => !own.has(Number(id))).map((id) => ({ id, owner: Number(timepointOwner(id)) })),
+    ...(props.data.timelineRelations || [])
+      .filter((row) => (data.relationIds || []).map(Number).includes(Number(row.id)))
+      .flatMap((row) => [row.subject_id, row.object_id]).filter((id) => !own.has(Number(id)))
+      .map((id) => ({ id, owner: Number(timepointOwner(id)) })).filter(near),
+  ].filter((item) => item.owner).map((item) => [String(item.id), item])).values()];
+  if (!ids.length && !others.length) return;
+  // 详情只列图标本身所记的那条（左栏时间线仍可定位到本机构同日的记载）；
+  // 编制图标只带关系时，所记的是职官一方的那条
+  const primary = (data.timepointIds?.length ? data.timepointIds : others.map((item) => item.id)).map(String);
+  sansiEventFocus = { entityId, ids, others, primary, relationIds: (data.relationIds || []).map(Number) };
+  requestSansiEventDetails(sansiEventFocus);
+  stripSelectedRelation.value = null;
+  hierarchySelectedLink.value = null;
+  detailPanelScrollOffset = 0;
+  sansiLastReceived = entityId;
+  sansiLastSent = entityId;
+  const year = Number.isFinite(Number(data.year)) && data.year != null ? Number(data.year) : null;
+  // 时间轴跳到这个事件的年份（与点左栏时间线记载同一做法），左栏时间线随之定位到这几条
+  stripFocus = year != null && ids.length ? { entityId, year, ids } : null;
+  if (year != null) {
+    cancelSansiSelectionTimer();
+    commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entityId; } });
+  } else if (selectedId.value === entityId) {
+    const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+    if (svg) updateDetails(svg);
+  } else scheduleSansiSelection(entityId);
+}
+function postSansiEventLink(type, timepointIds, year = null) {
+  sansiFrameRef.value?.contentWindow?.postMessage({ type, timepointIds, year,
+    relationIds: timepointIds.flatMap(relationIdsAtTimepoint) }, window.location.origin);
+}
+// 引文常是整条词条释文：只留写到这条记载年份的句子（按年号纪年“淳化三年”等匹配），
+// 一句被另一句包含的（同一句带与不带出处）只留较完整的；匹配不到年份时保留全文
+function relevantQuotation(text, rawTime) {
+  const key = /([\u4e00-\u9fff]{2}(?:元|[〇一二三四五六七八九十]+)年)/.exec(String(rawTime || "").replace(/^[北南]宋/, ""))?.[1];
+  const clauses = String(text || "").split(/(?<=[。；])/).map((item) => item.replace(/^[①-⑳\s]+/, "").trim()).filter(Boolean);
+  const picked = key ? clauses.filter((item) => item.includes(key)) : [];
+  const kept = picked.length ? picked : clauses;
+  const bare = (item) => item.replace(/（[^）]*）|\([^)]*\)/g, "").replace(/[，。；、：“”\s]/g, "");
+  // 另一句包含本句且更完整（正文更长，或正文相同而带出处），或与前面某句完全相同，本句即删
+  const covers = (other, item) => bare(other).includes(bare(item))
+    && (bare(other).length > bare(item).length || other.length > item.length);
+  return kept.filter((item, index) => !kept.some((other, j) => j !== index && (covers(other, item) || (other === item && j < index))))
+    .join("").replace(/；$/, "。");
+}
+// 详情：一条记载（时间、事件、类型、存废影响、原文、出处，及这一刻牵涉的关系）
+function sansiEventDetailPayload() {
+  const focus = sansiEventFocus;
+  if (!focus || selectedId.value !== focus.entityId) return null;
+  const entity = entityMap.get(focus.entityId);
+  // 职官一方的记载是图标本身所记的事，排在前面；本机构同日的记载随后
+  const points = [
+    ...(focus.others || []).map((item) => ({ ...(props.data.timepoints?.[String(item.owner)] || []).find((point) => String(point.id) === String(item.id)), owner: item.owner }))
+      .filter((point) => point.id != null),
+    ...(props.data.timepoints?.[String(focus.entityId)] || []).filter((point) => focus.ids.includes(Number(point.id))),
+  ].filter((point) => !focus.primary?.length || focus.primary.includes(String(point.id)));
+  if (!entity || !points.length) return null;
+  const effects = { activate: "启用（存续开始）", deactivate: "罢废（存续结束）", preserve: "普通记载（延续）", ignore: "拟议未行" };
+  // 几条记载常引同一段原文：已列过的不再重复
+  const shown = new Set();
+  const fresh = (text) => (shown.has(text) ? false : (shown.add(text), true));
+  const sections = points.flatMap((point) => {
+    const evidence = evidenceLines(`T${point.id}`, point.quotation || "");
+    const quotation = evidence.quotation.startsWith("当前记录没有") ? evidence.quotation
+      : relevantQuotation(evidence.quotation, point.raw_time || point.time);
+    const evidenceFresh = fresh(quotation);
+    // 草稿里新建的关系与时间点编号是“tmp:…”字符串，按字符串比对
+    const relations = (props.data.timelineRelations || []).filter((row) => String(row.subject_id ?? row.source_timepoint_id) === String(point.id)
+      || String(row.object_id ?? row.target_timepoint_id) === String(point.id));
+    const relationText = relations.map((row) => {
+      // 两端机构：演变关系自带两端；其余按端点时间点所属的机构查
+      const change = (props.data.changeRelations || []).find((item) => String(item.id) === String(row.id));
+      const ends = (change ? [change.source, change.target] : [timepointOwner(row.subject_id), timepointOwner(row.object_id)])
+        .map((id) => entityMap.get(Number(id))?.title || "未载");
+      const quota = row.staff_quota != null && row.staff_quota !== "" ? `（${row.staff_quota}员）` : "";
+      const kind = row.relation_subtype || change?.relation_subtype || String(change?.display_relation_type || row.relation_type).replace(/（[^）]*）/g, "");
+      return `${kind}：${ends.join(" → ")}${quota}`;
+    }).join("；");
+    return [
+      { label: point.owner ? `${entityMap.get(point.owner)?.title || ""}记载：` : "记载：", value: `${point.raw_time || point.time || "年月未载"}　${String(point.event || "未载事件").trim()}` },
+      { label: "类型：", value: `${CONTRACT_EVENT_LABELS[point.event_type] || "记载"}；${effects[point.lifecycle_effect] || "普通记载（延续）"}` },
+      ...(relationText ? [{ label: "牵涉关系：", value: relationText }] : []),
+      ...(evidenceFresh ? [{ label: "原文：", value: quotation }, { label: "出处：", value: evidence.source }]
+        : [{ label: "原文：", value: "同上（见前条原文）" }]),
+    ];
+  });
+  return { title: `${entity.title}的记载`, year: points.map((point) => point.raw_time || point.time).filter(Boolean).join("、") || "年月未载",
+    yearBelowTitle: true, sections };
+}
+// 改选别的机构：放下事件联动（图上高亮一并取消）
+watch(selectedId, (id) => {
+  if (!sansiEventFocus || sansiEventFocus.entityId === id) return;
+  sansiEventFocus = null;
+  sansiFrameRef.value?.contentWindow?.postMessage({ type: "sansi:event-focus", timepointIds: [], relationIds: [] }, window.location.origin);
+});
 function postSansiSelection(force = false, restoring = false) {
   const frame = sansiFrameRef.value?.contentWindow;
   const id = selectedId.value ?? null;
@@ -1444,6 +1600,10 @@ function onSansiMessage(event) {
   if (event.source !== sansiFrameRef.value?.contentWindow || event.origin !== window.location.origin) return;
   if (event.data?.type === "sansi:case") sansiPendingCase = event.data;
   if (!sansiActive.value) return;
+  if (event.data?.type === "sansi:event" || event.data?.type === "sansi:event-hover") {
+    onSansiEventMessage(event.data);
+    return;
+  }
   if (event.data?.type === "sansi:view-state") {
     if (!sansiActive.value || Number(event.data.rootId) !== sansiCase.value.rootId) return;
     const rootId = sansiCase.value.rootId;
@@ -1511,7 +1671,8 @@ watch(() => props.data, (data) => {
   if (detailOnly) {
     const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
     // 选着层级连线时，补载的是关系两端或统称的详情/关系来源，同样要重画关系依据
-    if (svg && (Number(data.detailUpdateEntityId) === Number(selectedId.value) || (sansiActive.value && sansiViewStates.value[sansiCase.value.rootId]?.focusIds?.includes(Number(data.detailUpdateEntityId))) || hierarchySelectedLink.value || stripSelectedRelation.value)) {
+    if (svg && (Number(data.detailUpdateEntityId) === Number(selectedId.value) || (sansiActive.value && sansiViewStates.value[sansiCase.value.rootId]?.focusIds?.includes(Number(data.detailUpdateEntityId))) || hierarchySelectedLink.value || stripSelectedRelation.value
+      || (sansiEventFocus && sansiEventEntityIds(sansiEventFocus).includes(Number(data.detailUpdateEntityId))))) {
       updateDetails(svg, { refreshTimeline: false });
     }
     return;
@@ -3128,8 +3289,9 @@ function renderEntityTimelineStrip(svg) {
   const list = html("div", `position:relative;padding-left:${ROW_INDENT}px;`);
   scroll.appendChild(list);
   let focusRow = null;
+  const eventFocused = sansiActive.value && sansiEventFocus?.entityId === entity.id ? sansiEventFocus : null;
   events.forEach((event, index) => {
-    const isFocused = Boolean(focused && focused.ids.includes(event.id));
+    const isFocused = Boolean(focused && focused.ids.includes(event.id)) || Boolean(eventFocused?.ids.includes(Number(event.id)));
     const inYear = yearActive && event.year != null && Math.round(event.year) >= rangeStart && Math.round(event.year) <= rangeEnd;
     const dated = event.year != null;
     const first = index === 0, last = index === events.length - 1;
@@ -3187,6 +3349,23 @@ function renderEntityTimelineStrip(svg) {
       sub.appendChild(name);
       row.appendChild(sub);
     }
+    row.dataset.timepointId = String(event.id);
+    // 沿革图联动：悬停这条记载，图上对应的事件图标高亮；点选则保持高亮，详情显示这条记载
+    if (sansiActive.value) {
+      const rowYear = event.year == null ? null : Math.round(event.year);
+      row.addEventListener("mouseenter", () => postSansiEventLink("sansi:event-highlight", [Number(event.id)], rowYear));
+      row.addEventListener("mouseleave", () => postSansiEventLink("sansi:event-highlight", []));
+      row.addEventListener("click", () => {
+        stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
+        sansiEventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id) };
+        requestSansiEventDetails(sansiEventFocus);
+        stripSelectedRelation.value = null;
+        detailPanelScrollOffset = 0;
+        postSansiEventLink("sansi:event-focus", [Number(event.id)], rowYear);
+        const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+        if (svg) updateDetails(svg);
+      }, { capture: true });
+    }
     if (dated) {
       row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#91806918"; });
       row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#9180690a" : ""; });
@@ -3201,7 +3380,7 @@ function renderEntityTimelineStrip(svg) {
   });
   fitTimelineContent();
   // 滚动位置：同一机构保留原位；所点或当年记载变了，就把它滚到可见处
-  const focusKey = focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
+  const focusKey = eventFocused ? `event:${eventFocused.ids.join(",")}` : focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
   const keep = stripScroll?.entityId === entity.id ? stripScroll : null;
   stripScroll = { entityId: entity.id, top: keep?.top ?? 0, focusKey };
   scroll.scrollTop = keep?.top ?? 0;
@@ -8495,6 +8674,13 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
   if (viewMode.value === "timetree" && timetreeSelectedRelation.value) {
     updateEvolutionDetails(svg, relationDetailPayload(timetreeSelectedRelation.value));
     return;
+  }
+  if (viewMode.value === "hierarchy" && sansiActive.value && sansiEventFocus && !stripSelectedRelation.value) {
+    const payload = sansiEventDetailPayload();
+    if (payload) {
+      updateEvolutionDetails(svg, payload);
+      return;
+    }
   }
   if (viewMode.value === "hierarchy" && stripSelectedRelation.value) {
     const payload = stripRelationDetailPayload();

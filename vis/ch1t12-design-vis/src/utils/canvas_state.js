@@ -96,6 +96,18 @@ export function sanitizeCanvasState(value) {
     }
   }
 
+  // 月内时刻只属于单年快照，不能跨年或从字符串猜测。
+  if (value.intraYearMoment === null) {
+    state.intraYearMoment = null;
+  } else {
+    const moment = finiteNumber(value.intraYearMoment);
+    if (moment != null
+      && state.selectedRange?.[0] === state.selectedRange?.[1]
+      && Math.floor(moment) === state.selectedRange?.[0]) {
+      state.intraYearMoment = moment;
+    }
+  }
+
   if (Array.isArray(value.timelineWindow) && value.timelineWindow.length===2 && value.timelineWindow.every(Number.isFinite)) {
     state.timelineWindow=normalizeWindow(value.timelineWindow);
   }

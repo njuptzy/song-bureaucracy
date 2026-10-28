@@ -203,3 +203,17 @@ export function entityOriginalSections(resolved = {}, entityTitle = "") {
   }
   return result;
 }
+
+// 原文中“参‘某’条”“见‘某’条”“据‘某’条”之类的互见：返回被参词条名（去重，排除本条自身）。
+const CROSS_REFERENCE = /(?:参见|参看|详见|另见|参|见|据)\s*[“"]([^”"\n]{1,24})[”"]\s*条/g;
+export function crossReferencedTitles(texts = [], ownTitle = "") {
+  const own = String(ownTitle || "").trim();
+  const titles = [];
+  for (const text of texts) {
+    for (const match of String(text || "").matchAll(CROSS_REFERENCE)) {
+      const title = match[1].trim();
+      if (title && title !== own && !titles.includes(title)) titles.push(title);
+    }
+  }
+  return titles;
+}
