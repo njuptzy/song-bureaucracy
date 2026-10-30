@@ -17,6 +17,7 @@ import requests
 from bs4 import BeautifulSoup
 
 UA = "SongBureaucracyResearch/1.0 (public historical text archival)"
+PARSER_VERSION = 2
 ROOT = Path(__file__).resolve().parents[1]
 DIGITS = {c: i for i, c in enumerate("〇一二三四五六七八九")}
 DIGITS.update({"○": 0, "零": 0})
@@ -36,11 +37,16 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def title_key(text):
+    return re.sub(r'[\s"·/]', '', text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "data/historical_sources/song_officials")
     parser.add_argument("--delay", type=float, default=1.0)
     parser.add_argument("--supplements", action="store_true", help="Include selection, finance, military and geography chapters")
+    parser.add_argument("--all-huiyao", action="store_true", help="Archive every available Huiyao chapter, with a separate officials subset")
     args = parser.parse_args()
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
@@ -84,7 +90,7 @@ def main():
     for a in soup.select('a[href^="/book/songhuiyaojigao/"]'):
         title = a.get_text(strip=True)
         url = urljoin(index_url, a["href"])
-        if title.startswith(prefixes) and url not in seen:
+        if (args.all_huiyao or title.startswith(prefixes)) and url not in seen:
             core = title.startswith("职官")
             key = f"职官{number(title):02d}" if core else re.sub(r'[\s"/]', "", title)
             jobs.append({"book": "宋会要辑稿", "title": title, "key": key,
@@ -100,7 +106,7 @@ def main():
     for vol, section in songshi:
         jobs.append({"book": "宋史", "title": f"卷{vol}·{section}", "key": f"卷{vol:03d}",
                      "section": section, "volume": vol, "source": "维基文库",
-                     "url": f"https://zh.wikisource.org/wiki/宋史/卷{vol}", "parser": "wikisource"})
+                     "url": f"https://zh.wikisource.org/wiki/宋史/卷{vol:03d}", "parser": "wikisource"})
     records = []
     for i, job in enumerate(jobs, 1):
         directory = out / job["book"]
@@ -109,27 +115,40 @@ def main():
         txt = directory / (job["key"] + ".txt")
         meta = directory / (job["key"] + ".json")
         record = dict(job)
+        saved = {}
         try:
             if meta.exists() and raw.exists() and txt.exists():
                 saved = json.loads(meta.read_text(encoding="utf-8"))
-                if saved.get("status") == "downloaded" and saved["text_sha256"] == sha(txt.read_bytes()) and saved["raw_sha256"] == sha(raw.read_bytes()):
+                if saved.get("status") == "downloaded" and saved.get("url") == job["url"] and saved.get("parser_version") == PARSER_VERSION and saved["text_sha256"] == sha(txt.read_bytes()) and saved["raw_sha256"] == sha(raw.read_bytes()):
                     records.append(saved)
                     continue
-            r = fetch(job["url"])
-            page = BeautifulSoup(r.text, "html.parser")
+            if saved.get("status") == "downloaded" and saved.get("url") == job["url"] and raw.exists() and saved.get("raw_sha256") == sha(raw.read_bytes()):
+                html_bytes = raw.read_bytes()
+            else:
+                html_bytes = fetch(job["url"]).content
+            html_text = html_bytes.decode("utf-8")
+            page = BeautifulSoup(html_text, "html.parser")
+            heading = page.select_one("#chapter-title" if job["parser"] == "shicihui" else "#firstHeading")
+            expected_title = job["title"] if job["parser"] == "shicihui" else f"宋史/卷{job['volume']:03d}"
+            if heading is None or title_key(expected_title) not in title_key(heading.get_text()):
+                raise ValueError("网页标题与请求章节不符")
             content = page.select_one("#chapter-text" if job["parser"] == "shicihui" else "#mw-content-text .mw-parser-output")
             if content is None:
                 raise ValueError("正文 selector 未找到")
             if job["parser"] == "wikisource":
-                for node in content.select("script,style,.mw-editsection,.ws-header,.noprint,.navbox,.catlinks"):
+                for node in content.select("script,style,.mw-editsection,.ws-header,.noprint,.navbox,.catlinks,.licenseContainer,.licensetpl"):
                     node.decompose()
-            text = content.get_text("\n", strip=True)
-            if len(text) < 500:
-                raise ValueError(f"正文过短: {len(text)}")
-            raw.write_bytes(r.content)
+                for node in content.select("p,h1,h2,h3,h4,li,tr"):
+                    node.append("\n\n")
+            text = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", content.get_text("", strip=False)).strip()
+            if not text:
+                raise ValueError("正文为空")
+            raw.write_bytes(html_bytes)
             txt.write_text(text + "\n", encoding="utf-8")
-            revision = re.search(r'"wgRevisionId":(\d+)', r.text)
-            record.update(status="downloaded", characters=len(text), retrieved_at=datetime.now(timezone.utc).isoformat(),
+            revision = re.search(r'"wgRevisionId":(\d+)', html_text)
+            record.update(status="downloaded", parser_version=PARSER_VERSION, characters=len(text),
+                          warnings=["正文少于500字，可能残缺，需核对底本"] if len(text) < 500 else [],
+                          retrieved_at=saved.get("retrieved_at", datetime.now(timezone.utc).isoformat()),
                           raw_path=str(raw.relative_to(out)), text_path=str(txt.relative_to(out)),
                           raw_sha256=sha(raw.read_bytes()), text_sha256=sha(txt.read_bytes()),
                           revision_id=int(revision[1]) if revision else None,
@@ -151,12 +170,41 @@ def main():
             for record in entries:
                 handle.write(f"\n\n===== {record['title']} =====\n来源：{record['url']}\n\n")
                 handle.write((out / record["text_path"]).read_text(encoding="utf-8"))
+        with (out / f"{book}_职官专集.txt").open("w", encoding="utf-8") as handle:
+            for record in entries:
+                if record["section"] == "职官":
+                    handle.write(f"\n\n===== {record['title']} =====\n来源：{record['url']}\n\n")
+                    handle.write((out / record["text_path"]).read_text(encoding="utf-8"))
     present = {r["volume"] for r in records if r["book"] == "宋会要辑稿" and r["section"] == "职官" and r["status"] == "downloaded"}
     coverage = {"huiyao_expected_zhiguan_volumes": 79, "huiyao_downloaded_zhiguan_volumes": sorted(present),
                 "huiyao_missing_zhiguan_volumes": sorted(set(range(1, 80)) - present),
                 "failed": [r for r in records if r["status"] == "failed"],
                 "downloaded_pages": sum(r["status"] == "downloaded" for r in records),
                 "characters": sum(r.get("characters", 0) for r in records)}
+    coverage["huiyao_section_coverage"] = {}
+    for section, expected in {"职官": 79, "选举": 34, "食货": 70, "兵": 29, "方域": 21}.items():
+        found = set()
+        for record in records:
+            if record["book"] == "宋会要辑稿" and record["status"] == "downloaded" and record["title"].startswith(section):
+                found.add(number(record["title"][len(section):]))
+        coverage["huiyao_section_coverage"][section] = {"expected": expected, "downloaded": sorted(found), "missing": sorted(set(range(1, expected + 1)) - found)}
+    coverage["songshi_section_coverage"] = {}
+    for section in sorted({j["section"] for j in jobs if j["book"] == "宋史"}):
+        expected = {j["volume"] for j in jobs if j["book"] == "宋史" and j["section"] == section}
+        found = {r["volume"] for r in records if r["book"] == "宋史" and r["section"] == section and r["status"] == "downloaded"}
+        coverage["songshi_section_coverage"][section] = {"expected": sorted(expected), "downloaded": sorted(found), "missing": sorted(expected - found)}
+    hashes = {}
+    duplicates = []
+    for record in records:
+        if record["status"] == "downloaded":
+            key = record["text_sha256"]
+            if key in hashes:
+                duplicates.append([hashes[key], record["url"]])
+            hashes[key] = record["url"]
+    coverage["duplicate_text_warnings"] = duplicates
+    coverage["short_text_warnings"] = [{"title": r["title"], "url": r["url"], "characters": r["characters"]}
+                                       for r in records if r.get("warnings")]
+    coverage["quality_boundary"] = "已校验请求标题、非空正文、散列和已列分卷覆盖；未逐字对照影印本，网站目录及单卷正文仍可能缺失。除上述会要五门外，其他门类尚未校验原书卷数。"
     (out / "coverage.json").write_text(json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(coverage, ensure_ascii=False, indent=2))
 
