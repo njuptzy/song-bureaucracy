@@ -17,7 +17,7 @@ import requests
 from bs4 import BeautifulSoup
 
 UA = "SongBureaucracyResearch/1.0 (public historical text archival)"
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 ROOT = Path(__file__).resolve().parents[1]
 DIGITS = {c: i for i, c in enumerate("〇一二三四五六七八九")}
 DIGITS.update({"○": 0, "零": 0})
@@ -39,6 +39,26 @@ def sha(data):
 
 def title_key(text):
     return re.sub(r'[\s"·/]', '', text)
+
+
+def clean_huiyao_trailing_heading(text, current_title):
+    """Remove a different chapter's heading appended by the transcription site.
+
+    Interior headings, same-chapter headings, and historical wording are retained.
+    The original response remains in the raw HTML archive.
+    """
+    lines = text.rstrip().splitlines()
+    if not lines:
+        return text, None
+    section = r"(?:帝系|后妃|崇儒|道释|礼|乐|瑞异|方域|蕃夷|兵|食货|刑法|选举|仪制|舆服|运历|职官)"
+    match = re.search(
+        rf"{section}\s+宋会要辑稿\s*(?P<title>(?:又)?{section}\s*[〇○零一二三四五六七八九十百]+)(?:\s+.*)?$",
+        lines[-1].strip(),
+    )
+    if match and title_key(match['title']) != title_key(current_title):
+        prefix = lines[-1].strip()[:match.start()].rstrip()
+        return '\n'.join(lines[:-1] + ([prefix] if prefix else [])).rstrip(), match[0]
+    return text, None
 
 
 def main():
@@ -141,12 +161,16 @@ def main():
                 for node in content.select("p,h1,h2,h3,h4,li,tr"):
                     node.append("\n\n")
             text = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", content.get_text("", strip=False)).strip()
+            removed_heading = None
+            if job["parser"] == "shicihui":
+                text, removed_heading = clean_huiyao_trailing_heading(text, job["title"])
             if not text:
                 raise ValueError("正文为空")
             raw.write_bytes(html_bytes)
             txt.write_text(text + "\n", encoding="utf-8")
             revision = re.search(r'"wgRevisionId":(\d+)', html_text)
             record.update(status="downloaded", parser_version=PARSER_VERSION, characters=len(text),
+                          removed_trailing_heading=removed_heading,
                           warnings=["正文少于500字，可能残缺，需核对底本"] if len(text) < 500 else [],
                           retrieved_at=saved.get("retrieved_at", datetime.now(timezone.utc).isoformat()),
                           raw_path=str(raw.relative_to(out)), text_path=str(txt.relative_to(out)),
