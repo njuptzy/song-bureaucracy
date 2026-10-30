@@ -152,6 +152,24 @@ def readable_gaps(text):
     return ''.join(f'〔未释字 U+{ord(c):04X}〕' if pua(c) else c for c in text)
 
 
+def finish_corroborated_repairs(text, reference):
+    """Retry strict anchors after adjacent source artifacts have been repaired.
+
+    Every pass still requires the same independent 12+12 unique match. Each
+    accepted edit removes one PUA, so convergence is finite; never derive a
+    global codepoint mapping from previously accepted substitutions.
+    """
+    changes = []
+    while True:
+        revised, local = corroborated_repairs(
+            text, reference, kinds=('private_use_character',))
+        if not local:
+            return text, changes
+        assert sum(map(pua, revised)) < sum(map(pua, text))
+        text = revised
+        changes.extend(local)
+
+
 def normalize_known_source_expansion(text, source, reference):
     """Repair the established transcription-specific 本州 -> 本州岛 expansion.
 
@@ -212,6 +230,8 @@ def render_document(row):
     for note in row['editorial_notes']:
         if note.get('original_note'):
             lines.append('【校记】' + note['original_note'])
+        elif note.get('display_text'):
+            lines.append('【整理说明】' + note['display_text'])
     for variant in row['variants']:
         lines.append('【异文待核】' + variant['reading'] + '；' + variant['comparison'])
     return '\n'.join(lines)
@@ -263,6 +283,14 @@ def main():
         text, normalized = normalize_known_source_expansion(
             text, source, references.get(volume_key(source['title'])))
         local += normalized
+        text, additional = finish_corroborated_repairs(
+            text, references.get(volume_key(source['title'])))
+        local += additional
+        for note in notes:
+            if note.get('original_note'):
+                text += '\n【校记】' + note['original_note'] + '\n'
+            elif note.get('display_text'):
+                text += '\n【整理说明】' + note['display_text'] + '\n'
         chapter = {'title': source['title'], 'key': source['key'], 'volume_key': volume_key(source['title']),
                    'source_text_path': source['text_path'], 'source_sha256': before_sha,
                    'source_url': source['url'], 'text_path': f'修订版/分卷/{source["key"]}.txt',
@@ -292,6 +320,22 @@ def main():
         chapters.append(chapter)
     assert len(chapters) == 367
     save(out/'分卷索引.json', chapters)
+    unresolved = defaultdict(list)
+    for chapter in chapters:
+        reading = (base/chapter['text_path']).read_text()
+        for match in re.finditer(r'〔未释字 U\+([0-9A-F]+)〕', reading):
+            unresolved[match[1]].append({
+                'chapter': chapter['key'], 'text_path': chapter['text_path'],
+                'reading_offset': match.start(),
+                'context': reading[max(0, match.start()-40):match.end()+40],
+            })
+    save(out/'未释字符定位.json', {
+        'note': '按码位定位，不代表同一码位对应同一汉字；可能包含组合字形或排版符号。位置为修订TXT的Unicode字符偏移。',
+        'occurrences': sum(map(len, unresolved.values())),
+        'distinct_codepoints': len(unresolved),
+        'codepoints': [{'codepoint': 'U+'+code, 'count': len(items), 'locations': items}
+                       for code, items in sorted(unresolved.items(), key=lambda pair: (-len(pair[1]), pair[0]))],
+    })
     save(out/'逐项修订记录.json', logs)
     save(out/'人工核对记录.json', list(patches.values()))
     with (out/'记录.jsonl').open('w') as handle:
@@ -328,6 +372,11 @@ def main():
                'unresolved_place_expansions':sum(r['unresolved_place_expansions'] for r in chapters),
                'limits':'跨电子来源校订；原始资料保留；未确认的缺字和异文不猜改；刑法8卷页冲突仍保留。'}
     save(out/'修订汇总.json', summary)
+    coverage_path = base/'coverage.json'
+    if coverage_path.exists():
+        coverage = load(coverage_path)
+        coverage['curated_edition'] = {'path': '修订版/使用说明.md', **summary}
+        save(coverage_path, coverage)
     print(json.dumps(summary, ensure_ascii=False))
 
 
