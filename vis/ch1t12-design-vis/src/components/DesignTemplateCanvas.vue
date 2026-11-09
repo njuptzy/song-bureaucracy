@@ -128,7 +128,7 @@ import { presenceSegments } from "../utils/entity_timeline_strip.js";
 import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
 import { entityRoleLetter } from "../utils/entity_role_badge.js";
 import { compareTimelineEvents, timelineChainPositions } from "../utils/timeline_order.js";
-import { basisParagraphs, relationMentionNames, relationBasisHighlightTerms } from "../utils/relation_basis.js";
+import { basisParagraphs, relationMentionNames, relationBasisHighlightTerms, timepointBasisHighlightTerms } from "../utils/relation_basis.js";
 import { CONTRACT_EVENT_LABELS } from "../utils/event_timeline.js";
 import {
   fitCompositionBlock,
@@ -6926,15 +6926,23 @@ function relationBasisPayload({ source: parent, target: child, via = null, relat
   if (!parent && !child) return null;
   const keys = relationIds.map((id) => `R${id}`);
   const parties = [parent, child, via].filter(Boolean);
-  const evidenceKeys = new Set(keys);
+  const pointIds = new Set();
   for (const row of props.data.timelineRelations || []) {
     if (!relationIds.some(id => String(id) === String(row.id))) continue;
     for (const pointId of [row.subject_id, row.object_id]) {
-      if (pointId != null) evidenceKeys.add(`T${pointId}`);
+      if (pointId != null) pointIds.add(pointId);
     }
   }
-  const quotations = [...evidenceKeys].flatMap(key =>
-    (props.data.citations?.[key] || []).map(citation => citation.quotation).filter(Boolean));
+  const quotationsFor = key => (props.data.citations?.[key] || []).map(citation => citation.quotation).filter(Boolean);
+  const relationQuotations = keys.flatMap(quotationsFor);
+  const highlightsFor = (text, sourceTitle = "") => [
+    ...relationBasisHighlightTerms(text, parties.flatMap(entity => relationMentionNames(entity.title, sourceTitle)), relationQuotations),
+    ...[...pointIds].flatMap(id => {
+      const ownerId = timepointOwner(id);
+      const entityTitle = (entityMap.get(ownerId) || entityMap.get(Number(ownerId)))?.title || "";
+      return timepointBasisHighlightTerms(text, timepointRowById.get(id), quotationsFor(`T${id}`), { entityTitle, sourceTitle });
+    }),
+  ];
   const sourceEntries = [];
   const seen = new Set();
   for (const id of relationIds) {
@@ -6957,7 +6965,7 @@ function relationBasisPayload({ source: parent, target: child, via = null, relat
     const text = String(entry.originalText || entry.text || "").trim();
     const own = parties.find((entity) => entity.title === entry.title) || null;
     const paragraphs = paragraphsFor(text, entry.title, own);
-    excerptHighlights.push(...relationBasisHighlightTerms(text, [], [...paragraphs, ...quotations]));
+    excerptHighlights.push(...highlightsFor(text, entry.title));
     const page = entry.page == null || entry.page === "" ? "" : `第${entry.page}页`;
     return `${paragraphs.length ? paragraphs.join("\n") : text}\n——《宋代官制辞典》${page}“${entry.title || "未题名词条"}”条`;
   }).filter(Boolean);
@@ -6968,10 +6976,9 @@ function relationBasisPayload({ source: parent, target: child, via = null, relat
       : "正在读取该关系的来源词条原文…";
   const originalSection = (entity) => {
     if (!entity) return [];
-    const text = entityDictionaryOriginal(entityDictionary(entity));
-    const highlights = text ? relationBasisHighlightTerms(text, [], [
-      ...paragraphsFor(text, entity.title, entity), ...quotations,
-    ]) : [];
+    const resolved = entityDictionary(entity);
+    const text = entityDictionaryOriginal(resolved);
+    const highlights = text ? highlightsFor(text, resolved.via?.title || entity.title) : [];
     return [{
       label: `${entity.title}原文：`,
       value: text || "未匹配到辞典词条。",

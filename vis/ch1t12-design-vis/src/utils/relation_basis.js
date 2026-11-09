@@ -25,12 +25,22 @@ export function basisParagraphs(text, names = []) {
     .filter((paragraph) => paragraph && !paragraph.startsWith("——") && terms.some((term) => paragraph.includes(term)));
 }
 
-// 名称匹配以外，当前关系及其端点时间的逐字引文也属于定位依据。
-// 只保留能在这份原文找到的引文，不把其他时间点或模型意见混入。
+// 摘录范围可以是整段，高亮范围必须独立：仅在选中记录的引文中找命中词的句子。
+// 不因正文出现实体名就整段上色，也不把一条引文中的其他机构/年代一起高亮。
 export function relationBasisHighlightTerms(text, names = [], quotations = []) {
   const normalized = String(text || '').replace(/\s+/g, ' ').trim();
-  return evidenceHighlightTerms([
-    ...basisParagraphs(text, names),
-    ...quotations,
-  ]).filter(term => normalized.includes(term));
+  const terms = names.map(name => String(name || '').trim()).filter(Boolean);
+  if (!terms.length) return [];
+  const sentences = quotations.flatMap(quotation => String(quotation || '').match(/[^。！？；\n]+[。！？；]?/g) || []);
+  return evidenceHighlightTerms(sentences)
+    .filter(sentence => normalized.includes(sentence) && terms.some(term => sentence.includes(term)));
+}
+
+// 时间点引文按该点的原始纪年选句，而不是把该点挂载的职责等全部引用上色。
+export function timepointBasisHighlightTerms(text, point, quotations = [], { entityTitle = "", sourceTitle = "" } = {}) {
+  const times = [point?.time, point?.raw_time].map(value => String(value || '').trim())
+    .filter(value => value && !['未知', '未详', '不详', '宋代', '北宋', '南宋'].includes(value));
+  const terms = [...new Set(times.flatMap(time => [time, time.replace(/^(?:北宋|南宋|宋朝)/, '')]).filter(Boolean))];
+  return relationBasisHighlightTerms(text, terms, quotations)
+    .filter(sentence => !entityTitle || sourceTitle === entityTitle || sentence.includes(entityTitle));
 }
