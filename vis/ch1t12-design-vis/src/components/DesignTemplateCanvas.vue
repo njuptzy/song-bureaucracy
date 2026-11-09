@@ -5620,7 +5620,7 @@ function renderDynamicHierarchy(svg) {
     .map((edge) => [`${edge.parent}:${edge.child}`, edge]));
   const appendLink = (points, endpoints = null, rawPoints = null, relation = endpoints) => {
     const edge = relation ? snapshotEdgeByPair.get(`${relation.sourceId}:${relation.targetId}`) : null;
-    const encoding = edge ? hierarchyTimeEncoding(edge, timepointRowById, relationRows) : null;
+    const encoding = edge ? hierarchyTimeEncoding(edge, timepointRowById, relationRows, entityMap) : null;
     const segments = rawPoints?.length ? hierarchyTimeSegments(rawPoints, encoding?.bounded) : [{ points: null, dashed: false }];
     const polylines = segments.map(segment => {
       const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
@@ -6864,7 +6864,7 @@ function hierarchyLinkDetailPayload() {
     via,
     relationIds: hierarchyLinkRelationIds(edge),
     relationLabel: via ? `上下级机构（经统称“${via.title}”）` : "上下级机构",
-    timeEvidence: hierarchyTimeEncoding(edge, timepointRowById, new Map((props.data.timelineRelations || []).map(row => [String(row.id), row]))).description,
+    timeEvidence: hierarchyTimeEncoding(edge, timepointRowById, new Map((props.data.timelineRelations || []).map(row => [String(row.id), row])), entityMap).description,
   });
 }
 

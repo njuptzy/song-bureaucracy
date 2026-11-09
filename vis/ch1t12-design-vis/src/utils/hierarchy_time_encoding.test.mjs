@@ -44,6 +44,13 @@ test('同一聚合边的当前状态决定线型，后续明确记载不受早�
 test('宋初与淳化元年只解释990的计算来源，不添加分类和通用说明',()=>{
   const lookup=new Map([[1,{id:1,time:'宋初',time_type:'bounded',year_start:960,year_end:960}],
     [2,{id:2,time:'北宋淳化元年',time_type:'exact',year_start:990,year_end:990}]]);
-  const result=hierarchyTimeEncoding({...edge(1,2),effective_year:990},lookup);
-  assert.equal(result.description,'“宋初”按规则取960年；“北宋淳化元年”对应990年；取两端较晚年份，为990年。');
+  const result=hierarchyTimeEncoding({...edge(1,2),parent:406,child:3116,effective_year:990},lookup,new Map(),new Map([[406,{title:'三司'}],[3116,{title:'大通门水磨务'}]]));
+  assert.equal(result.description,'“三司”的“宋初”按规则取960年；“大通门水磨务”的“北宋淳化元年”对应990年；取两端较晚年份，为990年。');
+});
+
+test('改名沿用关系标注纪年记录的原机构，不误写成后继机构',()=>{
+  const result=hierarchyTimeEncoding({...edge(1,2),parent:9,child:2,carriedFrom:1},points,new Map(),new Map([[1,{title:'原机构'}],[2,{title:'下属机构'}],[9,{title:'后继机构'}]]));
+  assert.match(result.description,/“原机构”的“原文1”/);
+  assert.match(result.description,/“下属机构”的“原文2”/);
+  assert.doesNotMatch(result.description,/后继机构/);
 });

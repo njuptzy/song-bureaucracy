@@ -1,5 +1,5 @@
 // 使用本年截面选中的关系状态，不用聚合边其他年代的 periods 给本年贴标签。
-export function hierarchyTimeEncoding(edge, points, relations = new Map()) {
+export function hierarchyTimeEncoding(edge, points, relations = new Map(), entities = new Map()) {
   const ids = new Set([edge?.subject_timepoint_id, edge?.object_timepoint_id].filter(id => id != null));
   let missingSource = false;
   // 统称展开还依赖中间来源的时间，不能只看派生边的新两端。
@@ -13,13 +13,21 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map()) {
   const bounded = types.includes('bounded');
   const incomplete = missingSource || !rows.length || types.some(type => !['exact', 'range', 'bounded'].includes(type));
   const label = bounded ? '含模糊纪年' : types.includes('range') ? '含区间纪年' : incomplete ? '纪年依据不完整' : '纪年明确';
-  const endpointRows = [edge?.subject_timepoint_id, edge?.object_timepoint_id]
-    .filter(id => id != null).map(id => points.get(id) ?? points.get(Number(id)) ?? points.get(String(id)));
+  const endpoints = [
+    { id: edge?.subject_timepoint_id, entityId: edge?.carriedFrom ?? edge?.parent, role: '上级端' },
+    { id: edge?.object_timepoint_id, entityId: edge?.child, role: '下级端' },
+  ].filter(endpoint => endpoint.id != null).map(endpoint => {
+    const row = points.get(endpoint.id) ?? points.get(Number(endpoint.id)) ?? points.get(String(endpoint.id));
+    const ownerId = row?.entity_id ?? endpoint.entityId;
+    const entity = entities.get(ownerId) ?? entities.get(Number(ownerId)) ?? entities.get(String(ownerId));
+    return { row, owner: entity?.title ? `“${entity.title}”的` : `${endpoint.role}的` };
+  });
+  const endpointRows = endpoints.map(endpoint => endpoint.row);
   const calculable = row => ['exact', 'range', 'bounded'].includes(row?.time_type) && Number.isFinite(row?.year_start);
   const yearOf = row => row.time_type === 'bounded' ? (row.year_end ?? row.year_start) : row.year_start;
-  const inputs = [...new Set(endpointRows.map(row => {
-    if (!row) return '时间记录未加载';
-    const raw = `“${row.time || '纪年未载'}”`;
+  const inputs = endpoints.map(({ row, owner }) => {
+    if (!row) return `${owner}时间记录未加载`;
+    const raw = `${owner}“${row.time || '纪年未载'}”`;
     if (!calculable(row)) return `${raw}未定年，不参与计算`;
     const year = yearOf(row);
     if (row.time_type === 'bounded') {
@@ -30,7 +38,7 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map()) {
     return row.time_type === 'range' && row.year_end !== row.year_start
       ? `${raw}为${row.year_start}—${row.year_end}年，取起点${year}年`
       : `${raw}对应${year}年`;
-  }))];
+  });
   const years = endpointRows.filter(calculable).map(yearOf);
   const effective = edge?.effective_year;
   let result = '';
