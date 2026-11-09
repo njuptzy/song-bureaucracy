@@ -398,7 +398,7 @@ test("有纪年演变形成复归循环时不会在恢复当年再次删除原�
   assert.equal(buildYearSnapshot(data, 1080).entityIds.has(1), true);
 });
 
-test("改隶后的新上级罢废时不会自动回退到旧上级，断档下级暂不显示", () => {
+test("改隶后的新上级罢废时不会自动回退到旧上级，下级保留但不伪造隶属", () => {
   const data = {
     entities: [
       { id: 1, title: "旧上级", type: "机构" },
@@ -424,11 +424,12 @@ test("改隶后的新上级罢废时不会自动回退到旧上级，断档下�
   assert.equal(buildYearSnapshot(data, 1015).hierarchyEdges[0]?.parent, 2);
   const detached = buildYearSnapshot(data, 1020);
   assert.equal(detached.hierarchyEdges.length, 0);
-  assert.equal(detached.entityIds.has(3), false);
+  assert.equal(detached.entityIds.has(3), true);
+  assert.equal(detached.unparentedIds.has(3), true);
   assert.equal(detached.entityIds.has(1), true);
 });
 
-test("层级断档会递归隐藏依附机构，但不影响从未有上级的中央机构", () => {
+test("上级罢废不连带隐藏下级及后代，下级自身罢废仍生效", () => {
   const data = {
     entities: [
       { id: 1, title: "临时上级", type: "机构" },
@@ -441,7 +442,10 @@ test("层级断档会递归隐藏依附机构，但不影响从未有上级的�
         timepoint(10, 1000, "始置", { lifecycle_effect: "activate" }),
         timepoint(11, 1010, "废罢", { prev_id: 10, lifecycle_effect: "deactivate" }),
       ],
-      2: [timepoint(20, 1000, "始置", { lifecycle_effect: "activate" })],
+      2: [
+        timepoint(20, 1000, "始置", { lifecycle_effect: "activate" }),
+        timepoint(21, 1020, "废罢", { prev_id: 20, lifecycle_effect: "deactivate" }),
+      ],
       3: [timepoint(30, 1000, "始置", { lifecycle_effect: "activate" })],
       4: [timepoint(40, 1000, "始置", { lifecycle_effect: "activate" })],
     },
@@ -454,9 +458,16 @@ test("层级断档会递归隐藏依附机构，但不影响从未有上级的�
   };
   const snapshot = buildYearSnapshot(data, 1010);
   assert.equal(snapshot.entityIds.has(1), false);
-  assert.equal(snapshot.entityIds.has(2), false);
-  assert.equal(snapshot.entityIds.has(3), false);
+  assert.equal(snapshot.entityIds.has(2), true);
+  assert.equal(snapshot.entityIds.has(3), true);
   assert.equal(snapshot.entityIds.has(4), true);
+  assert.deepEqual([...snapshot.unparentedIds], [2]);
+  assert.deepEqual(snapshot.hierarchyEdges.map((edge) => [edge.parent, edge.child]), [[2, 3]]);
+  const afterChildAbolition = buildYearSnapshot(data, 1020);
+  assert.equal(afterChildAbolition.entityIds.has(2), false);
+  assert.equal(afterChildAbolition.entityIds.has(3), true);
+  assert.deepEqual([...afterChildAbolition.unparentedIds], [3]);
+  assert.equal(afterChildAbolition.hierarchyEdges.length, 0);
 });
 
 test("同一通用官职可以同时作为多个机构的编制", () => {
@@ -505,7 +516,7 @@ test("同一通用官职可以同时作为多个机构的编制", () => {
   );
 });
 
-test("新上级关系生效后，层级断档机构自动恢复显示", () => {
+test("层级断档机构持续显示，新上级关系生效后恢复连线", () => {
   const data = {
     entities: [
       { id: 1, title: "旧上级", type: "机构" },
@@ -530,13 +541,14 @@ test("新上级关系生效后，层级断档机构自动恢复显示", () => {
     staffEdges: [],
     evolutionEdges: [],
   };
-  assert.equal(buildYearSnapshot(data, 1015).entityIds.has(2), false);
+  assert.equal(buildYearSnapshot(data, 1015).entityIds.has(2), true);
+  assert.equal(buildYearSnapshot(data, 1015).unparentedIds.has(2), true);
   const restored = buildYearSnapshot(data, 1020);
   assert.equal(restored.entityIds.has(2), true);
   assert.equal(restored.hierarchyEdges[0]?.parent, 3);
 });
 
-test("存在未来上级关系的机构在关系生效前不提升为中央根节点", () => {
+test("存在未来上级关系的机构在关系生效前保留并标上级未载", () => {
   const data = {
     entities: [
       { id: 1, title: "中央机构", type: "机构" },
@@ -556,12 +568,15 @@ test("存在未来上级关系的机构在关系生效前不提升为中央根�
   };
   const beforeAffiliation = buildYearSnapshot(data, 1015);
   assert.equal(beforeAffiliation.entityIds.has(1), true);
-  assert.equal(beforeAffiliation.entityIds.has(2), false);
+  assert.equal(beforeAffiliation.entityIds.has(2), true);
+  assert.equal(beforeAffiliation.unparentedIds.has(2), true);
+  assert.equal(beforeAffiliation.hierarchyEdges.length, 0);
   assert.equal(beforeAffiliation.entityIds.has(3), false);
 
   const affiliated = buildYearSnapshot(data, 1020);
   assert.equal(affiliated.entityIds.has(2), true);
   assert.equal(affiliated.hierarchyEdges[0]?.parent, 3);
+  assert.equal(affiliated.unparentedIds.has(2), false);
 });
 
 test("附属机构关系叠加于基本隶属且随临时上级退出", () => {
@@ -748,8 +763,9 @@ test("自身有明确起止的下级在上级罢废后仍在存续区间内保�
   assert.equal(during.entityIds.has(1), false);
   assert.equal(during.entityIds.has(2), true);
   assert.equal(during.unparentedIds.has(2), true);
-  // 没有自身撤销记载的下级仍随上级连带隐去。
-  assert.equal(during.entityIds.has(3), false);
+  // 上级撤销不能替代下级自身的撤销证据。
+  assert.equal(during.entityIds.has(3), true);
+  assert.equal(during.unparentedIds.has(3), true);
   // 到自身撤销时刻即退出。
   assert.equal(buildYearSnapshot(data, 986).entityIds.has(2), false);
   // 上级存续时不标上级未载。
@@ -868,13 +884,14 @@ test("上级缺席期间设立的下级不随上级连带隐去，标上级未�
   const during = buildYearSnapshot(data, 995);
   assert.equal(during.entityIds.has(2), true);
   assert.equal(during.unparentedIds.has(2), true);
-  // 上级在时设立、无撤销记载的下级，上级缺席时仍连带隐去。
-  assert.equal(during.entityIds.has(3), false);
+  // 无论下级设立时上级是否在场，都独立判断下级存续。
+  assert.equal(during.entityIds.has(3), true);
+  assert.equal(during.unparentedIds.has(3), true);
   const restored = buildYearSnapshot(data, 1005);
   assert.equal(restored.unparentedIds.has(2), false);
   assert.equal(restored.hierarchyEdges.some((edge) => edge.child === 2 && edge.parent === 1), true);
   assert.equal(buildYearSnapshot(data, 985).entityIds.has(2), false);
-  // 上级复设后下级已挂回；上级再次罢废时按常规连带隐去，不再豁免。
+  // 上级再次罢废也不改变下级的自身存续。
   // 截面索引按数据对象缓存，改数据须用新对象。
   const later = {
     ...data,
@@ -883,7 +900,8 @@ test("上级缺席期间设立的下级不随上级连带隐去，标上级未�
       1: [...data.timepoints[1], timepoint(13, 1082, "罢三司", { prev_id: 12, lifecycle_effect: "deactivate" })],
     },
   };
-  assert.equal(buildYearSnapshot(later, 1090).entityIds.has(2), false);
+  assert.equal(buildYearSnapshot(later, 1090).entityIds.has(2), true);
+  assert.equal(buildYearSnapshot(later, 1090).unparentedIds.has(2), true);
 });
 
 test("上级改名期间原下级挂到新名之下，旧名复称后挂回", () => {
@@ -928,7 +946,7 @@ test("上级改名期间原下级挂到新名之下，旧名复称后挂回", ()
 });
 
 test("一对一演变不是改名时下级不转挂，旧名改名后又复置则不再沿用旧改名", () => {
-  // 三司职事归户部（并入，不是改名）：下级随三司罢废。
+  // 三司职事归户部（并入，不是改名）：下级保留，但不能自动转挂户部。
   const merged = {
     entities: [
       { id: 1, title: "三司", type: "机构" },
@@ -946,7 +964,9 @@ test("一对一演变不是改名时下级不转挂，旧名改名后又复置�
     staffEdges: [],
     evolutionEdges: [{ source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] }],
   };
-  assert.equal(buildYearSnapshot(merged, 1090).entityIds.has(3), false);
+  assert.equal(buildYearSnapshot(merged, 1090).entityIds.has(3), true);
+  assert.equal(buildYearSnapshot(merged, 1090).unparentedIds.has(3), true);
+  assert.equal(buildYearSnapshot(merged, 1090).hierarchyEdges.length, 0);
 
   // 国子监 989 年改国子学、994 年复为国子监；1129 年并入礼部而退出时不能再挂到国子学。
   const school = {
@@ -972,7 +992,9 @@ test("一对一演变不是改名时下级不转挂，旧名改名后又复置�
     evolutionEdges: [{ source: 1, target: 2, states: [{ subject_timepoint_id: 11, object_timepoint_id: 20 }] }],
   };
   assert.equal(buildYearSnapshot(school, 990).hierarchyEdges.some((edge) => edge.parent === 2 && edge.child === 3), true);
-  assert.equal(buildYearSnapshot(school, 1130).entityIds.has(3), false);
+  assert.equal(buildYearSnapshot(school, 1130).entityIds.has(3), true);
+  assert.equal(buildYearSnapshot(school, 1130).unparentedIds.has(3), true);
+  assert.equal(buildYearSnapshot(school, 1130).hierarchyEdges.length, 0);
 });
 
 test("官职一对一改名后新名沿用旧名所在机构的编制，复旧名后回到旧名；换阶多对一不沿用", () => {
@@ -1017,4 +1039,42 @@ test("官职一对一改名后新名沿用旧名所在机构的编制，复旧�
     .filter((edge) => edge.org === 1).map((edge) => [edge.official, edge.carriedFrom ?? null]);
   assert.deepEqual(officials(1115), [[3, 2]]);
   assert.deepEqual(officials(1127), [[2, null]]);
+});
+
+test("客省式无纪年上级关系不遮蔽自身有纪年的存续证据", () => {
+  const data = {
+    entities: [
+      { id: 1, title: "台察", type: "机构" },
+      { id: 2, title: "客省", type: "机构" },
+    ],
+    timepoints: {
+      1: [
+        timepoint(10, null, "客省隶台察", { time_type: "undated" }),
+        timepoint(11, 1000, "见存", { lifecycle_effect: "preserve" }),
+      ],
+      2: [
+        timepoint(20, null, "先后隶台察、中书省", { time_type: "undated" }),
+        timepoint(21, 1058, "编制定额", { event_type: "staffing_change", lifecycle_effect: "preserve" }),
+      ],
+    },
+    hierarchyEdges: [
+      { id: 40, parent: 1, child: 2, periods: [], states: [{ id: 40, subject_timepoint_id: 10, object_timepoint_id: 20 }] },
+    ],
+    staffEdges: [],
+    evolutionEdges: [],
+  };
+  assert.equal(buildYearSnapshot(data, 1057).entityIds.has(2), false);
+  const snapshot = buildYearSnapshot(data, 1058);
+  assert.equal(snapshot.entityIds.has(1), true);
+  assert.equal(snapshot.entityIds.has(2), true);
+  assert.equal(snapshot.unparentedIds.has(2), true);
+  assert.equal(snapshot.independentIds.has(2), false);
+  assert.equal(snapshot.hierarchyEdges.length, 0);
+
+  // 上级实体未加载也不能抹去下级自身有纪年的证据。
+  const missingParent = { ...data, entities: [data.entities[1]], timepoints: { 2: data.timepoints[2] } };
+  const partial = buildYearSnapshot(missingParent, 1058);
+  assert.equal(partial.entityIds.has(2), true);
+  assert.equal(partial.unparentedIds.has(2), true);
+  assert.equal(partial.hierarchyEdges.length, 0);
 });

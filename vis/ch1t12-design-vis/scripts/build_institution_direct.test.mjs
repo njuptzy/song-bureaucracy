@@ -70,7 +70,8 @@ test('单独打开下级机构时，范围覆盖入边上级端点，不漏掉�
   assert.deepEqual(out.meta.range, [1001, 1003]);
   const root = out.orgs.find((org) => org.id === 2);
   assert.equal(root.displayOmission, null);
-  assert.deepEqual(root.intervals.map((span) => [span.start, span.end, span.parents]), [[1002, 1003, [1]]]);
+  // 自身见存早于上级关系生效：先保留无有效上级的一段，再展示真实隶属。
+  assert.deepEqual(root.intervals.map((span) => [span.start, span.end, span.parents]), [[1001, 1002, []], [1002, 1003, [1]]]);
   assert.deepEqual(out.orgs.map((org) => org.id), [2]);
   // Explicit user bounds still win, even if they exclude the relationship date.
   assert.deepEqual(buildInstitutionSkeleton(data, 2, { start: 1001, end: 1002 }).meta.range, [1001, 1002]);
