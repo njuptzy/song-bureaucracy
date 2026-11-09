@@ -1110,7 +1110,7 @@ function enterSansiView(entityId = null, sourceView = viewMode.value) {
   restoredSansiSelection = null;
   if (viewModeLocked.value) return;
   const focus = evolutionEntryEntity(entityId);
-  if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
+  if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构或官职，再查看沿革。"; return; }
   evolutionEntryNotice.value = "";
   // 官职沿用独立事件视图，不伪装成沿革图根机构。
   if (focus?.type === "官职") {
@@ -7954,10 +7954,20 @@ function bindVirtualNodeVisibilityControl(svg) {
 function enterEvolutionView({ entityId = null, sourceView = viewMode.value } = {}) {
   if (viewModeLocked.value) return;
   const focus = evolutionEntryEntity(entityId);
-  if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
+  if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构或官职，再查看沿革。"; return; }
   evolutionEntryNotice.value = "";
-  if (focus.type !== "机构") { evolutionEntryNotice.value = "沿革图目前只支持机构，请选择一个机构。"; return; }
-  enterSansiView(focus.id, sourceView);
+  if (focus.type === "官职") {
+    selectedId.value = focus.id;
+    setEvolutionEntryContext(focus.id, sourceView);
+    sansiOn.value = false;
+    sansiWarp = null;
+    evolutionMode.value = "single";
+    evolutionEntityIds.value = [focus.id];
+    selectedEvolutionItem.value = null;
+    viewMode.value = "evolution";
+    return;
+  }
+  if (focus.type === "机构") enterSansiView(focus.id, sourceView);
 }
 
 function evolutionSelectedYear() {

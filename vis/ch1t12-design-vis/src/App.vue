@@ -142,6 +142,18 @@ const routeView = routeQuery.get("view");
 const canvasState = ref(["evolution", "sansi"].includes(routeView)
   ? { ...initialCanvasState, viewMode: "hierarchy", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
   : initialCanvasState);
+// 官职 timeline 的进入、内部换对象、返回及撤回都同步 URL，避免刷新回到旧机构。
+watch(canvasState, (state, previous) => {
+  if (state?.viewMode !== "evolution" && previous?.viewMode !== "evolution") return;
+  const url = new URL(window.location.href);
+  url.searchParams.set("view", state.sansiView ? "sansi" : state.viewMode);
+  const id = state.sansiView ? state.sansiEntityId : state.selectedId;
+  if (id != null) url.searchParams.set("entity", String(id));
+  else url.searchParams.delete("entity");
+  url.searchParams.delete("case");
+  url.searchParams.delete("org");
+  window.history.replaceState(window.history.state, "", url);
+});
 const sansiFocusIds = computed(() => focusIdsFromCanvas(canvasState.value));
 const sidebarEntityIds = computed(() => sansiFocusIds.value ?? cbdbEntityIds.value);
 const sansiFocusedId = computed(() => canvasState.value?.sansiViewState?.focusedId ?? canvasState.value?.selectedId ?? null);
@@ -568,6 +580,14 @@ async function refreshData(force = false, { beforeFirstPaint = null } = {}) {
     const loaded = filterSongData(await fetchJson(dataUrl, "no-store"));
     // 首屏：等修订草稿预览一并就绪再赋值，画布只渲染一次，不会先画正式库再跳成草稿版。
     if (beforeFirstPaint) await beforeFirstPaint;
+    // 数据加载后才能区分官职 timeline 与机构沿革，保留机构既有入口。
+    if (!baseData.value && routeView === "evolution") {
+      const focusId = routeEntity > 0 ? routeEntity : canvasState.value?.selectedId;
+      if (loaded.entities.some(entity => Number(entity.id) === Number(focusId) && entity.type === "官职")) {
+        canvasState.value = { ...canvasState.value, viewMode: "evolution", sansiView: false,
+          selectedId: Number(focusId), evolutionEntityIds: [Number(focusId)] };
+      }
+    }
     baseData.value = { ...loaded, entityDetailStatus: {} };
     dataVersion.value = version;
     loadedDetailEntityIds.clear();

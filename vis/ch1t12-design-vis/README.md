@@ -6,7 +6,7 @@
 
 - `src/App.vue`、`src/components/DesignTemplateCanvas.vue`：层级、编制与导航。
 - `public/sansi-direct/`：机构沿革图，按机构 ID 读取实时数据。
-- `src/components/CoarseTimelineCanvas.vue`：保留的四层事件视图实现；当前正常官职入口提示沿革图仅支持机构，并未开放此路径。
+- `src/components/CoarseTimelineCanvas.vue`：官职四层 timeline；选中官职后点击演变视图进入，支持地址刷新恢复及按当前年份返回层级归属。
 - `server.py`：静态资源、数据查询、人工修订、原文关联及模型核验 API。
 - `revision_store.py`：草稿及正式提交；`evidence_review.py` 与 `phase_summary.py`：模型辅助证据核验与阶段分析。
 - `scripts/build_institution_direct.mjs`、`build_sansi_direct_semantics.mjs`、`scripts/lib/`：实时沿革数据构建。
