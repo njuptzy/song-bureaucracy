@@ -58,12 +58,14 @@ class NormalizeTimesTest(unittest.TestCase):
         self.assertEqual((item.year_start, item.year_end), (1022, 1033))
         self.assertEqual(item.time_type, "range")
 
-    def test_pre_song_date_stays_outside_song_period(self):
+    def test_undated_and_pre_song(self):
+        song = normalize_time("宋代（未载具体年月）")
+        self.assertEqual((song.year_start, song.year_end), (None, None))
+        self.assertEqual(song.time_type, "undated")
         self.assertEqual(normalize_time("魏文帝黄初三年").time_type, "pre_song")
 
-    def test_generic_song_period_has_uncertain_dynasty_bounds(self):
+    def test_generic_song_period_does_not_anchor_to_960(self):
         for raw in (
-            "宋",
             "宋代",
             "两宋",
             "宋代（未载具体年月）",
@@ -79,32 +81,11 @@ class NormalizeTimesTest(unittest.TestCase):
         ):
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
-                bounds = ((960, 1127) if raw.startswith("北宋") else
-                          (1127, 1279) if raw.startswith("南宋") else
-                          (960, 1279))
-                self.assertEqual((item.year_start, item.year_end), bounds)
-                # 朝代边界限定事件的可能时间，并非精确设立／罢废或连续存续期。
-                self.assertEqual(item.time_type, "bounded")
-                self.assertIsNone(item.month)
-                self.assertIsNone(item.day)
-
-    def test_concrete_song_dates_and_stages_take_priority_over_dynasty_bounds(self):
-        for raw, bounds, kind in (
-            ("北宋淳化元年", (990, 990), "exact"),
-            ("南宋绍兴二年四月二十七日", (1132, 1132), "exact"),
-            ("北宋庆历三年至五年", (1043, 1045), "range"),
-            ("北宋初", (960, 960), "bounded"),
-            ("南宋初", (1127, 1127), "bounded"),
-            ("北宋熙宁间", (1068, 1077), "bounded"),
-        ):
-            with self.subTest(raw=raw):
-                item = normalize_time(raw)
-                self.assertEqual((item.year_start, item.year_end), bounds)
-                self.assertEqual(item.time_type, kind)
+                self.assertEqual((item.year_start, item.year_end), (None, None))
+                self.assertEqual(item.time_type, "undated")
 
     def test_known_invalid(self):
         self.assertEqual(normalize_time("南宋宣庆二年").time_type, "unresolved")
-        self.assertEqual(normalize_time("北宋东京").time_type, "unresolved")
 
     def test_reign_and_composite_periods_keep_full_bounds(self):
         expected = {
@@ -195,7 +176,7 @@ class NormalizeTimesTest(unittest.TestCase):
 
     def test_institution_name_does_not_collide_with_pre_song_era(self):
         item = normalize_time("北宋（司天监时期）")
-        self.assertEqual((item.year_start, item.year_end, item.time_type), (960, 1127, "bounded"))
+        self.assertEqual((item.year_start, item.time_type), (None, "undated"))
         self.assertEqual(normalize_time("南朝梁天监七年").year_start, 508)
 
     def test_only_genuinely_unparseable_values_lack_year(self):

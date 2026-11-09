@@ -21,7 +21,7 @@ DEFAULT_SOURCE = ROOT / "vis/data/song_bureaucracy_best.db"
 DEFAULT_OUTPUT = ROOT / "vis/data/song_bureaucracy_visualization.db"
 DEFAULT_REPORT = ROOT / "vis/reports/time-normalization-report.md"
 
-NORMALIZATION_VERSION = "1.6.0"
+NORMALIZATION_VERSION = "1.5.1"
 REFERENCE_SOURCES = {
     "year_era_table": (
         "教育部《重编国语辞典修订本》附录：中国历代年号表（宋，960—1279）",
@@ -544,9 +544,7 @@ def make_undated(note: str) -> Normalized:
 
 
 def is_generic_song_period(raw: str) -> bool:
-    """Whether ``raw`` only identifies a Song dynasty period, without an exact date."""
-    if raw == "宋":
-        return True
+    """Whether ``raw`` only says Song dynasty, without a temporal boundary."""
     if not raw.startswith(("宋代", "两宋", "北宋", "南宋")):
         return False
     generic_named_periods = {
@@ -599,16 +597,10 @@ def normalize_time(raw: str) -> Normalized:
             make_sort_order(year, None, 0, None), "exact", note,
         )
 
-    # 朝代时期给出事件可能发生的范围，不等于精确始设年或整个时期连续存续。
-    # 与“熙宁间”一样保留两端，供前端从下界以可能存在状态显示。
+    # 裸写“宋代/北宋/南宋”只限定朝代，不能证明事件发生于朝代起点；
+    # 只有“宋初/南宋初”等明确指向边界的表达才进入下方锚点规则。
     if is_generic_song_period(raw):
-        if raw.startswith("北宋"):
-            start, end, label = 960, 1127, "北宋"
-        elif raw.startswith("南宋"):
-            start, end, label = 1127, 1279, "南宋"
-        else:
-            start, end, label = 960, 1279, "宋代"
-        return make_bounded_range(start, end, f"仅知属于{label}，以朝代起止约束可能发生范围")
+        return make_undated("仅知属于宋代，未载可用于年份截面的具体时间")
 
     named_range = NAMED_TIME_RANGES.get(raw)
     if named_range:
@@ -833,8 +825,8 @@ def write_normalized_times(output: Path, source: Path) -> dict[str, int]:
             "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source_database": str(source),
             "rule_summary": (
-                "年号换算公元年；原文明示起止的时间为range；宋代、两宋、北宋、南宋等时期"
-                "表达保留朝代起止范围并标为bounded；宋初、帝王在位期、改制前后及其他有边界的"
+                "年号换算公元年；原文明示起止的时间为range；宋代、两宋、北宋、南宋等无边界"
+                "表达保留为undated；宋初、帝王在位期、改制前后及其他有边界的"
                 "模糊阶段词取可审计的起始或事件边界年作为bounded锚点；"
                 "宋前年号与朝代源流保留为pre_song但同时写入数值年；"
                 "非法年号年次不退化为年号范围；"
@@ -924,8 +916,8 @@ def refresh_normalized_times(output: Path) -> tuple[dict[str, int], dict[tuple[s
             "normalization_version": NORMALIZATION_VERSION,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "rule_summary": (
-                "年号换算公元年；原文明示起止的时间为range；宋代、两宋、北宋、南宋等时期"
-                "表达保留朝代起止范围并标为bounded；宋初、帝王在位期、改制前后及其他有边界的"
+                "年号换算公元年；原文明示起止的时间为range；宋代、两宋、北宋、南宋等无边界"
+                "表达保留为undated；宋初、帝王在位期、改制前后及其他有边界的"
                 "模糊阶段词取可审计的起始或事件边界年作为bounded锚点；"
                 "宋前年号与朝代源流保留为pre_song但同时写入数值年；"
                 "非法年号年次不退化为年号范围；"

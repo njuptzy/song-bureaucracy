@@ -289,20 +289,6 @@ class Ch1t12DesignServerContractTest(unittest.TestCase):
         self.assertIsInstance(payload["sort_order"], int)
         self.assertEqual(payload["time_type"], "exact")
 
-    def test_normalized_time_payload_keeps_dynasty_period_as_bounded(self):
-        for raw, bounds in (
-            ("北宋", (960, 1127)),
-            ("南宋（未载具体年月）", (1127, 1279)),
-            ("宋代", (960, 1279)),
-        ):
-            with self.subTest(raw=raw):
-                payload = SERVER._normalized_time_payload(raw)
-                self.assertEqual(payload["raw_time"], raw)
-                self.assertEqual((payload["year_start"], payload["year_end"]), bounds)
-                self.assertEqual(payload["time_type"], "bounded")
-                self.assertIsNone(payload["month"])
-                self.assertIsNone(payload["day"])
-
     def test_legacy_schema_emits_atomic_unclassified_change_relations(self):
         connection = make_connection()
         try:
