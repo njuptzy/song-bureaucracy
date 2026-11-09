@@ -1,3 +1,4 @@
+import { evidenceHighlightTerms } from "./evidence_highlight.js";
 import { mentionNames } from "./dictionary_entry.js";
 
 // 关系详情里的“依据段”：原文中字面点到关系另一端名称的整段（按原文换行分段，如正文、编制、别称各为一段），
@@ -22,4 +23,14 @@ export function basisParagraphs(text, names = []) {
     .split("\n")
     .map((paragraph) => paragraph.trim())
     .filter((paragraph) => paragraph && !paragraph.startsWith("——") && terms.some((term) => paragraph.includes(term)));
+}
+
+// 名称匹配以外，当前关系及其端点时间的逐字引文也属于定位依据。
+// 只保留能在这份原文找到的引文，不把其他时间点或模型意见混入。
+export function relationBasisHighlightTerms(text, names = [], quotations = []) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  return evidenceHighlightTerms([
+    ...basisParagraphs(text, names),
+    ...quotations,
+  ]).filter(term => normalized.includes(term));
 }
