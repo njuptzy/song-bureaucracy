@@ -4828,13 +4828,11 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
 }
 
 function renderDynamicHierarchy(svg) {
-  svg.querySelector(".hierarchy-time-legend")?.remove();
   const templates = hierarchyTemplates(svg);
   // 沿革图复用画板导航和左栏，不再把旧层级树画在透明 iframe 后面。
   // 仍调用 hierarchyTemplates 隐藏原设计稿节点，退出沿革态后按原路径重建树。
   if (sansiActive.value) {
     svg.querySelector(".dynamic-tree-viewport")?.remove();
-    svg.querySelector(".hierarchy-time-legend")?.remove();
     return;
   }
   if (!templates) return;
@@ -4861,9 +4859,6 @@ function renderDynamicHierarchy(svg) {
   const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
-  // 为纪年图例预留独立空间，不覆盖节点或随树平移。
-  const timeLegendHeight = 40;
-  area.bottom -= timeLegendHeight;
   const depthGap = 150;
   const institutionDepthY = 295 + contentShift();
   const compositionGeometries = new Map();
@@ -5980,18 +5975,6 @@ function renderDynamicHierarchy(svg) {
     layer.appendChild(mark);
   }
   svg.appendChild(viewport);
-  const timeLegend = svgElement("g", { class: "hierarchy-time-legend" });
-  timeLegend.appendChild(svgElement("line", {
-    x1: area.left + 8, x2: area.left + 32, y1: area.bottom + 14, y2: area.bottom + 14,
-    stroke: "#756156", "stroke-width": 1.2, "stroke-dasharray": "5 3",
-  }));
-  const label = svgElement("text", { x: area.left + 40, y: area.bottom + 18, fill: "#563905", "font-size": 11 });
-  label.textContent = "下级端短虚线：含模糊纪年";
-  timeLegend.appendChild(label);
-  const note = svgElement("text", { x: area.left + 8, y: area.bottom + 34, fill: "#756156", "font-size": 10 });
-  note.textContent = "悬停或点击查看原始纪年与计算年；线型不代表可信度。";
-  timeLegend.appendChild(note);
-  svg.appendChild(timeLegend);
 }
 
 function ensureGlobalUndoControl(svg) {
@@ -11290,7 +11273,6 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
   if (viewMode.value === "hierarchy") {
     cancelHierarchyTransition(svg);
     svg.querySelector(".dynamic-tree-viewport")?.remove();
-    svg.querySelector(".hierarchy-time-legend")?.remove();
     svg.querySelectorAll(
       "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-'], [data-tree-fade-def]"
     ).forEach((clipPath) => clipPath.remove());
