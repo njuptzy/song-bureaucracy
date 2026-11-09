@@ -4799,12 +4799,13 @@ function appendSelectedNodeFrame(nodeGroup, bounds, label) {
 
 // 虚线沿用机构书脊的原有轮廓；两层重叠描边一并处理，避免底层实线露出。
 function stylePossibleInstitutionNode(nodeGroup, entityId, label) {
-  if (!currentSnapshot.value?.possibleEntityIds?.has(entityId)) return;
-  nodeGroup.classList.add("is-possible-entity");
-  nodeGroup.dataset.existence = "possible";
+  const possible = Boolean(currentSnapshot.value?.possibleEntityIds?.has(entityId));
+  nodeGroup.classList.toggle("is-possible-entity", possible);
+  if (possible) nodeGroup.dataset.existence = "possible";
+  else delete nodeGroup.dataset.existence;
   const spine = label?.parentElement;
   spine?.querySelectorAll("polygon.cls-25, g.cls-81 > polygon.cls-33")
-    .forEach(outline => outline.classList.add("possible-existence-outline"));
+    .forEach(outline => outline.classList.toggle("possible-existence-outline", possible));
 }
 
 // 双击观察对象保留独立的朱红外框，不与普通选中混用。
