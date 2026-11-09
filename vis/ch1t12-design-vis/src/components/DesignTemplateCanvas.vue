@@ -4670,6 +4670,7 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
       || (stepCompositionOfficials(entity.id).size ? '编制变化' : null);
     if (mark) appendStepChangeFrame(card, INLINE_TITLE_POLYGON_BOUNDS, mark);
   }
+  if (!nodeData?.isGhost) stylePossibleInstitutionNode(card, entity.id, titleLabel);
   layer.appendChild(card);
 }
 
@@ -4794,6 +4795,16 @@ function appendSelectedNodeFrame(nodeGroup, bounds, label) {
     label.querySelectorAll("tspan").forEach(span => { span.style.fill = "#351704"; });
     label.style.fontWeight = "600";
   }
+}
+
+// 虚线沿用机构书脊的原有轮廓；两层重叠描边一并处理，避免底层实线露出。
+function stylePossibleInstitutionNode(nodeGroup, entityId, label) {
+  if (!currentSnapshot.value?.possibleEntityIds?.has(entityId)) return;
+  nodeGroup.classList.add("is-possible-entity");
+  nodeGroup.dataset.existence = "possible";
+  const spine = label?.parentElement;
+  spine?.querySelectorAll("polygon.cls-25, g.cls-81 > polygon.cls-33")
+    .forEach(outline => outline.classList.add("possible-existence-outline"));
 }
 
 // 双击观察对象保留独立的朱红外框，不与普通选中混用。
@@ -5734,6 +5745,7 @@ function renderDynamicHierarchy(svg) {
       nodeGroup.setAttribute("aria-pressed", String(node.data.id === selectedId.value));
       // 选着一条上下级连线时不再突出某个机构，免得把关系详情误读成该机构的详情
       if (node.data.id === selectedId.value && !hierarchySelectedLink.value && !stripSelectedRelation.value) appendSelectedNodeFrame(nodeGroup, hitBounds, label);
+      stylePossibleInstitutionNode(nodeGroup, node.data.id, label);
     }
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (compositionFor(node)) {
@@ -11673,6 +11685,13 @@ onUnmounted(() => {
   stroke: #a0432e;
   stroke-width: 3.2px;
   pointer-events: none;
+}
+
+.svg-mount :deep(.possible-existence-outline),
+.svg-mount :deep(.is-possible-entity > .observed-node-frame),
+.svg-mount :deep(.is-possible-entity > .jump-highlight-ring),
+.svg-mount :deep(.is-possible-entity > .jump-highlight-halo) {
+  stroke-dasharray: 4 3;
 }
 
 .svg-mount :deep(.jump-highlight-halo) {

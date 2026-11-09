@@ -100,7 +100,8 @@ test("前序模糊时间点上的关系证据不能越过后继废罢事件复�
     },
     timepoint(11, 1075, "废罢", { prev_id: 10, lifecycle_effect: "deactivate" }),
   ], hierarchyEdges);
-  assert.equal(buildYearSnapshot(data, 1074).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1074).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1074).possibleEntityIds.has(1), true);
   assert.equal(buildYearSnapshot(data, 1080).entityIds.has(1), false);
 });
 
@@ -158,17 +159,99 @@ test("模糊时段的存废变化到区间上界才保守生效", () => {
   assert.equal(buildYearSnapshot(data, 1015).entityIds.has(1), false);
 });
 
-test("模糊时段普通见存记载在计算上界生效且保留时间精度", () => {
+test("模糊时段普通见存从下界可能存在，到上界确认存在且保留原始精度", () => {
   const entity = { id: 1, title: "某院", type: "机构" };
   const data = dataFor(entity, [{
     ...timepoint(10, 1010, "掌管文书收发"),
     year_end: 1015,
     time_type: "bounded",
   }]);
-  assert.equal(buildYearSnapshot(data, 1014).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1009).entityIds.has(1), false);
+  for (const year of [1010, 1014]) {
+    const possible = buildYearSnapshot(data, year);
+    assert.equal(possible.entityIds.has(1), true);
+    assert.equal(possible.possibleEntityIds.has(1), true);
+  }
   const snapshot = buildYearSnapshot(data, 1015);
   assert.equal(snapshot.entityIds.has(1), true);
+  assert.equal(snapshot.possibleEntityIds.has(1), false);
   assert.equal(snapshot.currentTimepointByEntity.get(1)?.time_type, "bounded");
+});
+
+test("熙宁间见存早于区间上界罢废时，罢前可能存在、罢后不复活", () => {
+  const entity = { id: 1, title: "编修诸司敕式所", type: "机构" };
+  const data = dataFor(entity, [
+    timepoint(10, 1068, "编修诸司敕式", {
+      time: "北宋熙宁间", year_end: 1077, time_type: "bounded",
+      event_type: "record", lifecycle_effect: "preserve", succ_id: 11,
+    }),
+    timepoint(11, 1075, "废罢，并入详定一司敕令所", {
+      time: "北宋熙宁八年九月", month: 9, prev_id: 10,
+      event_type: "incorporate", lifecycle_effect: "deactivate",
+    }),
+  ]);
+  assert.equal(buildYearSnapshot(data, 1067).entityIds.has(1), false);
+  for (const moment of [1068, 1074.9999, 1075.5]) {
+    const snapshot = buildMomentSnapshot(data, moment);
+    assert.equal(snapshot.entityIds.has(1), true);
+    assert.equal(snapshot.possibleEntityIds.has(1), true);
+    assert.equal(snapshot.currentTimepointByEntity.get(1)?.id, 10);
+  }
+  for (const moment of [1075.9, 1077, 1080]) {
+    const snapshot = buildMomentSnapshot(data, moment);
+    assert.equal(snapshot.entityIds.has(1), false);
+    assert.equal(snapshot.possibleEntityIds.has(1), false);
+  }
+  // 查询未来截面后回查旧年，缓存不得把确定或罢废状态带回可能存在期。
+  for (const year of [1077, 1068, 1075, 1074, 1067, 1074]) {
+    const snapshot = buildYearSnapshot(data, year);
+    assert.equal(snapshot.entityIds.has(1), year >= 1068 && year < 1075);
+    assert.equal(snapshot.possibleEntityIds.has(1), year >= 1068 && year < 1075);
+  }
+});
+
+test("明确见存能提前确认存在，后续模糊见存不降级", () => {
+  const data = dataFor({ id: 1, title: "某院", type: "机构" }, [
+    timepoint(10, 1068, "掌管文书", { year_end: 1077, time_type: "bounded", succ_id: 11 }),
+    timepoint(11, 1070, "记载编制", { prev_id: 10, succ_id: 12 }),
+    timepoint(12, 1072, "仍掌文书", { prev_id: 11, year_end: 1079, time_type: "bounded" }),
+  ]);
+  assert.equal(buildYearSnapshot(data, 1069).possibleEntityIds.has(1), true);
+  for (const year of [1070, 1072, 1077, 1080]) {
+    const snapshot = buildYearSnapshot(data, year);
+    assert.equal(snapshot.entityIds.has(1), true);
+    assert.equal(snapshot.possibleEntityIds.has(1), false);
+  }
+});
+
+test("模糊设立从下界可能存在，到上界确认存在", () => {
+  const data = dataFor({ id: 1, title: "某院", type: "机构" }, [
+    timepoint(10, 1010, "始置", {
+      year_end: 1015, time_type: "bounded", event_type: "establish", lifecycle_effect: "activate",
+    }),
+  ]);
+  assert.equal(buildYearSnapshot(data, 1009).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1010).possibleEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1014).possibleEntityIds.has(1), true);
+  const confirmed = buildYearSnapshot(data, 1015);
+  assert.equal(confirmed.entityIds.has(1), true);
+  assert.equal(confirmed.possibleEntityIds.has(1), false);
+});
+
+test("确切关系证据能确认此前仅可能存在的机构", () => {
+  const data = dataFor({ id: 1, title: "某院", type: "机构" }, [
+    timepoint(10, 1068, "掌管文书", { year_end: 1077, time_type: "bounded" }),
+    timepoint(11, null, "下辖某局", { time_type: "undated" }),
+  ], [{
+    id: 30, parent: 1, child: 2, periods: [],
+    states: [{ id: 30, subject_timepoint_id: 11, object_timepoint_id: 20 }],
+  }]);
+  data.timepoints[2] = [timepoint(20, 1070, "隶属某院")];
+  assert.equal(buildYearSnapshot(data, 1069).possibleEntityIds.has(1), true);
+  const confirmed = buildYearSnapshot(data, 1070);
+  assert.equal(confirmed.entityIds.has(1), true);
+  assert.equal(confirmed.possibleEntityIds.has(1), false);
+  assert.equal(confirmed.hierarchyEdges.length, 1);
 });
 
 test("北宋初沿置从计算锚点见存，明确罢废后模糊普通记载不复活", () => {
@@ -186,7 +269,9 @@ test("北宋初沿置从计算锚点见存，明确罢废后模糊普通记载�
   ]);
   assert.equal(buildYearSnapshot(data, 959).entityIds.has(1), false);
   assert.equal(buildYearSnapshot(data, 960).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 960).possibleEntityIds.has(1), true);
   assert.equal(buildYearSnapshot(data, 980).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 980).possibleEntityIds.has(1), true);
   assert.equal(buildYearSnapshot(data, 981).entityIds.has(1), false);
   assert.equal(buildYearSnapshot(data, 990).entityIds.has(1), false);
 });
