@@ -181,3 +181,22 @@ sqlite3 data/database/song_bureaucracy_entries_v0612.db '.tables'
 ## 主线整合后的补取写入依赖
 
 `entry_writer.py` 是从旧逐批脚本目录迁入的事务写入辅助组件，由 `vis/backend/apply_supplement_candidates.py` 使用；原 `process/extract` 批次脚本不再维护。补取生成候选本身不自动写回正式库。写入工具应先在一致性副本上试写并核对证据，正式写入仍须备份。
+
+## 关系全项复核试跑（只生成候选）
+
+`relation_review.py` 复用补取的模型连接，逐条复核关系实体、方向、类型、时间、证据、同实体对重复和编制。必须显式给出关系 ID；不提供默认全量入口。先查看小样本效果，再决定是否扩大范围。
+
+```bash
+python3 agent-v0612/relation_review.py \
+  --entries-db /absolute/path/entries.db \
+  --dictionary-db /absolute/path/dictionary.db \
+  --output /absolute/path/relation-review/candidates.db \
+  --ids 989,5439 --workers 2 \
+  --llm-helper vis/backend/rejudge_event_types.py --execute
+```
+
+不加 `--execute` 只保存请求计划。输入库只读；输出库保留完整输入、原始回答、历次回答和候选，旁边的 `results.jsonl`、`progress.json` 表示最近一次运行。更改模型或提示词产生新缓存键，旧回答仍在 SQLite 中。没有正式写回入口。
+
+关系原始端点是时间点 ID，输入同时提供解析后的实体 ID。起止判断区分直接证据、推定、未知和冲突；见存时间与始置、纪年精度与置信度分别保存。置信度仅为模型自评。`completed` 只表示结构及引文字面校验通过，不代表历史判断正确；所有候选仍需审阅。重复检查仅覆盖输入的同实体对记录。
+
+验证：`python3 -m unittest discover -s agent-v0612 -p 'test_relation*.py'`。
