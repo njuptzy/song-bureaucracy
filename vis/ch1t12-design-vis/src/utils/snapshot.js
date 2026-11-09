@@ -707,9 +707,9 @@ function entityPresence(index, year) {
           currentState = timepoint;
           continue;
         }
-        // bounded 普通记载只能说明“事件发生在某段内”，不足以单独确定某一年的存在；
-        // 但其中明确的设置/罢废转换仍会在区间上界年生效。
-        else if (exists == null && timepoint.time_type !== "bounded") exists = true;
+        // bounded 记载沿用计算生效时刻，时间精度不否定其存续证据。
+        // 仅补足尚未判定的存在状态，不能覆盖此前明确的罢废。
+        else if (exists == null) exists = true;
         currentState = timepoint;
       }
       // 有界：其后（晚于当前时刻、不早于该次设立）还有自身的明确撤销。

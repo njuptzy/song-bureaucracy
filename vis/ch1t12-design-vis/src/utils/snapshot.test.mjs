@@ -158,14 +158,37 @@ test("模糊时段的存废变化到区间上界才保守生效", () => {
   assert.equal(buildYearSnapshot(data, 1015).entityIds.has(1), false);
 });
 
-test("单独一条模糊时段普通记载不足以断言实体存在", () => {
+test("模糊时段普通见存记载在计算上界生效且保留时间精度", () => {
   const entity = { id: 1, title: "某院", type: "机构" };
   const data = dataFor(entity, [{
     ...timepoint(10, 1010, "掌管文书收发"),
     year_end: 1015,
     time_type: "bounded",
   }]);
-  assert.equal(buildYearSnapshot(data, 1015).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1014).entityIds.has(1), false);
+  const snapshot = buildYearSnapshot(data, 1015);
+  assert.equal(snapshot.entityIds.has(1), true);
+  assert.equal(snapshot.currentTimepointByEntity.get(1)?.time_type, "bounded");
+});
+
+test("北宋初沿置从计算锚点见存，明确罢废后模糊普通记载不复活", () => {
+  const entity = { id: 1, title: "吏部尚书铨", type: "机构" };
+  const data = dataFor(entity, [
+    timepoint(10, 960, "沿置，掌七品以下文臣选授", {
+      time: "北宋初", time_type: "bounded", event_type: "record", lifecycle_effect: "preserve", succ_id: 11,
+    }),
+    timepoint(11, 981, "废罢，为差遣院所代", {
+      prev_id: 10, succ_id: 12, event_type: "abolish", lifecycle_effect: "deactivate",
+    }),
+    timepoint(12, 990, "追述旧制掌选授之事", {
+      prev_id: 11, time_type: "bounded", event_type: "record", lifecycle_effect: "preserve",
+    }),
+  ]);
+  assert.equal(buildYearSnapshot(data, 959).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 960).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 980).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 981).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 990).entityIds.has(1), false);
 });
 
 test("首次普通的同时代记载仍可作为存在证据", () => {
