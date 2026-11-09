@@ -73,7 +73,7 @@ python3 vis/backend/normalize_times.py \
 
 - `NormalizedTimes`：每个时间节点的年份、月日、排序值和解析类型。
 - `TimeNormalizationMetadata`：版本、生成时间、规则说明和资料来源。
-- `vis/reports/time-normalization-report.md`：本次运行结果和待复核清单。
+- `vis/reports/time-normalization-report.md`：执行标准化命令时生成的运行结果和待复核清单；旧库的过期报告已清理，该文件不必常驻仓库。
 
 ## 测试命令
 
