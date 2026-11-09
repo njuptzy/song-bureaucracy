@@ -13,19 +13,37 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map()) {
   const bounded = types.includes('bounded');
   const incomplete = missingSource || !rows.length || types.some(type => !['exact', 'range', 'bounded'].includes(type));
   const label = bounded ? '含模糊纪年' : types.includes('range') ? '含区间纪年' : incomplete ? '纪年依据不完整' : '纪年明确';
-  const evidence = [...new Set(rows.map(row => {
+  const endpointRows = [edge?.subject_timepoint_id, edge?.object_timepoint_id]
+    .filter(id => id != null).map(id => points.get(id) ?? points.get(Number(id)) ?? points.get(String(id)));
+  const calculable = row => ['exact', 'range', 'bounded'].includes(row?.time_type) && Number.isFinite(row?.year_start);
+  const yearOf = row => row.time_type === 'bounded' ? (row.year_end ?? row.year_start) : row.year_start;
+  const inputs = [...new Set(endpointRows.map(row => {
     if (!row) return '时间记录未加载';
-    const precision = ({exact:'明确纪年',bounded:'模糊纪年',range:'区间纪年',undated:'年代未明',unresolved:'尚未解析',pre_song:'宋前资料'})[row.time_type] || '年代待核';
-    return `${row.time || '原始纪年未载'}（${precision}）`;
+    const raw = `“${row.time || '纪年未载'}”`;
+    if (!calculable(row)) return `${raw}未定年，不参与计算`;
+    const year = yearOf(row);
+    if (row.time_type === 'bounded') {
+      return row.year_end != null && row.year_end !== row.year_start
+        ? `${raw}按${row.year_start}—${row.year_end}年解析，取上界${year}年`
+        : `${raw}按规则取${year}年`;
+    }
+    return row.time_type === 'range' && row.year_end !== row.year_start
+      ? `${raw}为${row.year_start}—${row.year_end}年，取起点${year}年`
+      : `${raw}对应${year}年`;
   }))];
+  const years = endpointRows.filter(calculable).map(yearOf);
+  const effective = edge?.effective_year;
+  let result = '';
+  if (Number.isFinite(effective)) {
+    result = edge?.viaCollective != null
+      ? `统称展开取来源关系与实例纪年中较晚者，为${effective}年`
+      : years.length && Math.max(...years) === effective
+        ? `${years.length > 1 ? '取两端较晚年份' : '取可定年的一端'}，为${effective}年`
+        : `该关系采用${effective}年`;
+  }
   return { bounded, label, incomplete, dash: bounded ? '5 3' : '',
-    description: [label, ...evidence,
-      missingSource ? '部分来源关系的时间记录未加载。' : '',
-      Number.isFinite(edge?.effective_year) ? `本年截面采用的生效计算年：${edge.effective_year}年。` : '',
-      bounded ? '计算年不等于史料明确记载的发生年。' : '',
-      edge?.viaCollective != null ? '该关系经统称展开。' : '',
-      edge?.carriedFrom != null ? '该关系沿用改名前的归属。' : '',
-      '线型仅标识是否含模糊纪年，不表示关系可信度。'].filter(Boolean).join('\n') };
+    description: [...inputs, result].filter(Boolean).join('；') + (inputs.length || result ? '。' : '') };
+
 }
 
 // 只编码下级端的独占线段，父端竖线及兄弟共享横线保持原样。

@@ -10,7 +10,7 @@ test('bounded才用短虚线，其他纪年保留不同文字依据，不伪称�
   assert.equal(bounded.dash,'5 3');
   assert.match(bounded.description,/原文2/);
   assert.match(bounded.description,/1005年/);
-  assert.match(bounded.description,/不等于史料/);
+  assert.match(bounded.description,/1000—1005年解析，取上界1005年/);
   assert.equal(hierarchyTimeEncoding(edge(1,1),points).label,'纪年明确');
   assert.equal(hierarchyTimeEncoding(edge(1,3),points).label,'含区间纪年');
   assert.equal(hierarchyTimeEncoding(edge(1,4),points).label,'纪年依据不完整');
@@ -31,7 +31,7 @@ test('统称展开检查中间来源，来源未加载时不误称明确纪年',
   assert.equal(hierarchyTimeEncoding(derived,points,new Map([['20',{subject_id:1,object_id:2}]])).bounded,true);
   const missing=hierarchyTimeEncoding(derived,points);
   assert.equal(missing.label,'纪年依据不完整');
-  assert.match(missing.description,/未加载/);
+  assert.equal(missing.incomplete,true);
 });
 test('同一聚合边的当前状态决定线型，后续明确记载不受早期bounded污染',()=>{
   const data={entities:[{id:1,type:'机构'},{id:2,type:'机构'}],timepoints:{1:[point(1,'exact',1000)],2:[point(2,'bounded',1000,1005),{...point(3,'exact',1010),entity_id:2,event_type:'record',lifecycle_effect:'preserve'}]},hierarchyEdges:[{id:10,parent:1,child:2,periods:[{start:1005,time_type:'bounded'},{start:1010,time_type:'exact'}],states:[{id:10,subject_timepoint_id:1,object_timepoint_id:2},{id:11,subject_timepoint_id:1,object_timepoint_id:3}]}]};
@@ -39,4 +39,11 @@ test('同一聚合边的当前状态决定线型，后续明确记载不受早�
   assert.equal(buildYearSnapshot(data,1004).hierarchyEdges.length,0);
   assert.equal(hierarchyTimeEncoding(buildYearSnapshot(data,1005).hierarchyEdges[0],lookup).bounded,true);
   assert.equal(hierarchyTimeEncoding(buildYearSnapshot(data,1010).hierarchyEdges[0],lookup).bounded,false);
+});
+
+test('宋初与淳化元年只解释990的计算来源，不添加分类和通用说明',()=>{
+  const lookup=new Map([[1,{id:1,time:'宋初',time_type:'bounded',year_start:960,year_end:960}],
+    [2,{id:2,time:'北宋淳化元年',time_type:'exact',year_start:990,year_end:990}]]);
+  const result=hierarchyTimeEncoding({...edge(1,2),effective_year:990},lookup);
+  assert.equal(result.description,'“宋初”按规则取960年；“北宋淳化元年”对应990年；取两端较晚年份，为990年。');
 });
