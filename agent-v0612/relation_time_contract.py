@@ -6,14 +6,16 @@ assessment of its stated decision, including an ``unknown`` decision.
 """
 import json
 import math
+import re
+from relation_calendar import calendar_reference, validate_calendar_claim, exact_year
 
-CONTRACT_VERSION = "relation-review-v2"
+CONTRACT_VERSION = "relation-review-v4"
 SUPPORTS = ("supported", "uncertain", "unsupported", "conflict")
 SEMANTICS = ("state_interval", "transition_event", "taxonomic", "unclear")
 STATUSES = ("direct", "inferred", "unknown", "conflict", "not_applicable")
 PRECISIONS = ("exact", "range", "fuzzy", "relative", "undated")
 GRANULARITIES = ("day", "month", "year")
-OBSERVATION_ROLES = ("first_attested", "not_before", "not_after", "transition")
+OBSERVATION_ROLES = ("first_attested", "not_before", "not_after", "transition", "attested")
 EVIDENCE_ROLES = ("relation", "relation_start", "relation_end", "entity_lifecycle",
                   "inference_premise", "observation", "conflict")
 REVIEW_FIELDS = ("relation_id", "relation_support", "temporal_semantics", "start",
@@ -36,6 +38,7 @@ ASSESSMENT_FIELDS = {
 
 def build_messages(bundle):
     """Return deterministic messages using complete supplied sources/context."""
+    bundle = {**bundle, "calendar_reference": calendar_reference(bundle)}
     schema = {
         "reviews": [{
             "relation_id": "必须逐一使用输入relations中的整数id",
@@ -60,6 +63,14 @@ def build_messages(bundle):
     item["episodes"] = [{"start": "与start同结构", "end": "与start同结构", "reason": "为何需拆分此段"}]
     item["assessment"] = {key: list(value) for key, value in ASSESSMENT_FIELDS.items()}
     prompt = (
+        "即位/即位之初的换算只使用accession_year，不能把整个在位期当作起始范围；若不认为关系可定在即位年，标未知或保留无数字的推定，不借用在位终年。"
+        "明确年次所修饰的事件发生在该年，不代表该事件之后发生的另一事项也在该年；某年改制后等表达保留relative及无数字边界，不能删去‘后’来制造exact。"
+        "纪年换算必须遵守calendar_reference：这只是换算参考，不是关系证据；禁止凭模型记忆补公元年。没有安全换算时保留raw_time且数值为空。"
+        "先比较时间约束是否可同时成立，再判冲突；两个不同的‘某时之后’可同时满足，不能仅因文字或界限不同判conflict。两次事件也不能未经同一事件核对即判冲突。"
+        "staffing仅编制隶属适用；官职上下级的副贰角色放relation_type.proposed_subtype与理由，staffing不适用。"
+        "quantity_kind individual指单一官职本身的定额（即使有多人），total仅多职共享合计或兵员单位总额；严禁把合计配给各单职。"
+        "见存可用observations.role=attested；first_attested仅用于材料中可确定的最早见存，不得把多次见存都称首次。"
+        "episodes每段可另带alternatives数组，结构与顶层alternatives相同；起止对象内部禁止嵌套alternatives。"
         "逐条全面复核输入relations的实体对应、方向、类型、时间、证据、重复和编制，只输出JSON，顶层仅reviews。每条输入关系恰好一项，不漏未定年，不添加输入外关系。"
         "assessment六项都必须回答，每项有reason/confidence/evidence。endpoints和direction和relation_type的verdict为correct/incorrect/uncertain；"
         "本库Relationships.subject_id/object_id依法外键连接Timepoints.id，不是Entities.id，这是合法既定模型，绝不能判为schema错误或建议把raw subject_id/object_id改成实体ID。"
@@ -178,7 +189,11 @@ def validate_result(result, bundle):
             if alternative and status in ("conflict", "not_applicable"):
                 issue(rid, "invalid_alternative", path + "候选本身不得是conflict或not_applicable")
             string_list(obj.get("assumptions"), rid, path + ".assumptions", status == "inferred")
+        for error in validate_calendar_claim(obj):
+            issue(rid, "calendar_mismatch", path + ": " + error)
         raw_time = obj.get("raw_time")
+        if isinstance(raw_time, str) and exact_year(raw_time) is None and any(type(obj.get(k)) is int for k in ("earliest_year", "latest_year")):
+            issue(rid, "calendar_unverified", path + "数值纪年未通过独立换算，不能当已验证年份", "warning")
         if raw_time is not None and (not isinstance(raw_time, str) or not raw_time.strip()):
             issue(rid, "invalid_raw_time", path + ".raw_time必须为非空字符串或null")
         precision = obj.get("precision")
@@ -238,6 +253,24 @@ def validate_result(result, bundle):
                 issue(rid, "observation_missing_evidence_role", path + "证据须明确用于观察或约束")
             if role == "first_attested" and "observation" not in roles:
                 issue(rid, "first_attested_missing_direct_observation", path + "首次见存须有直接表明该年该关系的observation证据，实体存在或推理不能替代")
+
+    def check_conflicts(container, rid, path):
+        alternatives = container.get("alternatives", [])
+        if not isinstance(alternatives, list):
+            issue(rid, "invalid_alternatives", path + "候选必须为数组")
+            return
+        for boundary in ("start", "end"):
+            claim = container.get(boundary)
+            if not isinstance(claim, dict) or claim.get("status") != "conflict":
+                continue
+            candidates = [x for x in alternatives if isinstance(x, dict) and x.get("boundary", "start") == boundary]
+            if len(candidates) < 2:
+                issue(rid, "conflict_missing_alternatives", path + boundary + "冲突须保留至少两个候选")
+            times = [x.get("raw_time") for x in candidates]
+            if len(times) >= 2 and all(isinstance(t, str) and re.search(r"(?:之后|以后|后)$", t) for t in times):
+                issue(rid, "compatible_lower_bounds", path + boundary + "候选均为时间下界，不能单凭下界不同断言冲突；须另证事件互斥", "warning")
+            else:
+                issue(rid, "conflict_requires_review", path + boundary + "需人工确认候选确属同一事件且不可相容", "warning")
 
     def assessment(obj, rid):
         if not isinstance(obj, dict):
@@ -370,6 +403,7 @@ def validate_result(result, bundle):
                 continue
             for j, entry in enumerate(entries):
                 time_claim(entry, rid, f"{section}[{j}]", observation=section == "observations", alternative=section == "alternatives")
+        check_conflicts(review, rid, "review")
         alternatives = review.get("alternatives") if isinstance(review.get("alternatives"), list) else []
         for boundary in ("start", "end"):
             claim = review.get(boundary) if isinstance(review.get(boundary), dict) else {}
@@ -379,15 +413,20 @@ def validate_result(result, bundle):
         if not isinstance(episodes, list):
             issue(rid, "invalid_episodes", "episodes必须为数组")
         else:
+            if len(episodes) > 1:
+                issue(rid, "multi_episode_boundary_review", "多段关系须逐段读取；顶层end不保证为最终终止，须复核汇总边界", "warning")
             for j, episode in enumerate(episodes):
                 if not isinstance(episode, dict):
                     issue(rid, "invalid_episode", "episode必须为对象")
                     continue
-                fields(episode, ("start", "end", "reason"), (), rid, f"episodes[{j}]")
+                fields(episode, ("start", "end", "reason"), ("alternatives",), rid, f"episodes[{j}]")
                 if not isinstance(episode.get("reason"), str) or not episode["reason"].strip():
                     issue(rid, "missing_reason", "episode须说明分段理由")
                 time_claim(episode.get("start"), rid, f"episodes[{j}].start")
                 time_claim(episode.get("end"), rid, f"episodes[{j}].end")
+                check_conflicts(episode, rid, f"episodes[{j}]")
+                for k, alt in enumerate(episode.get("alternatives", []) if isinstance(episode.get("alternatives", []), list) else []):
+                    time_claim(alt, rid, f"episodes[{j}].alternatives[{k}]", alternative=True)
                 first, last = episode.get("start"), episode.get("end")
                 if isinstance(first, dict) and isinstance(last, dict):
                     lo, hi = first.get("earliest_year"), last.get("latest_year")

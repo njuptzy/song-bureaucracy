@@ -21,7 +21,7 @@ class RelationTimeContractTests(unittest.TestCase):
 
     def claim(self, status="direct", year=980, boundary="start"):
         known = status in ("direct", "inferred")
-        return {"status": status, "raw_time": "太平兴国五年" if known else None,
+        return {"status": status, "raw_time": {979: "太平兴国四年", 980: "太平兴国五年", 990: "淳化元年", 1000: "咸平三年"}.get(year, "太平兴国五年") if known else None,
                 "precision": "exact" if known else "undated",
                 "earliest_year": year if known else None, "latest_year": year if known else None,
                 "confidence": 0.8, "reason": "本条原文明说起始关系，按原纪年判断。" if known else "所给来源未载关系终止。",
@@ -46,7 +46,7 @@ class RelationTimeContractTests(unittest.TestCase):
                 }}
 
     def codes(self, review):
-        return {i["code"] for i in validate_result({"reviews": [review]}, self.bundle)}
+        return {i["code"] for i in validate_result({"reviews": [review]}, self.bundle) if i["severity"] == "error"}
 
     def test_valid_complete_review_and_deterministic_prompt(self):
         self.assertEqual(self.codes(self.review()), set())
@@ -110,6 +110,7 @@ class RelationTimeContractTests(unittest.TestCase):
         r = self.review(); r["start"]["latest_year"] = 981
         self.assertIn("invalid_exact", self.codes(r))
         r["start"]["precision"] = "range"
+        r["start"]["raw_time"] = "太平兴国五年至六年"
         self.assertEqual(self.codes(r), set())
         r["start"]["latest_year"] = None
         self.assertTrue({"one_sided_start", "invalid_range"} <= self.codes(r))
@@ -193,6 +194,7 @@ class RelationTimeContractTests(unittest.TestCase):
         r["episodes"] = [{"start": self.claim(year=980), "end": self.claim(year=990, boundary="end"), "reason": "第一次存续。"},
                          {"start": self.claim(year=1000), "end": self.claim("unknown"), "reason": "明确复设。"}]
         self.assertEqual(self.codes(r), set())
+        self.assertTrue(any(i["code"] == "multi_episode_boundary_review" for i in validate_result({"reviews": [r]}, self.bundle)))
         r["episodes"][0]["end"] = self.claim(year=979, boundary="end")
         self.assertIn("reversed_episode", self.codes(r))
 
@@ -212,7 +214,7 @@ class RelationTimeContractTests(unittest.TestCase):
         prompt = build_messages(self.bundle)[0]["content"]
         self.assertIn("依法外键连接Timepoints.id", prompt)
         self.assertIn("仅时间点选错但实体没错", prompt)
-        self.assertEqual(CONTRACT_VERSION, "relation-review-v2")
+        self.assertEqual(CONTRACT_VERSION, "relation-review-v4")
 
     def test_lifecycle_is_valid_for_lower_bound_not_first_attested(self):
         r = self.review(); r["start"] = self.claim("unknown")
@@ -241,6 +243,29 @@ class RelationTimeContractTests(unittest.TestCase):
             r["observations"].append(obs)
         self.assertEqual(self.codes(r), set())
         self.assertIn("下界A之后与较晚下界B之后可以同时成立", build_messages(self.bundle)[0]["content"])
+
+    def test_calendar_error_is_rejected_inside_episode(self):
+        r = self.review()
+        r["episodes"] = [{"start": self.claim(), "end": self.claim("unknown"), "reason": "测试"}]
+        r["episodes"][0]["start"].update(raw_time="北宋英宗即位之初", earliest_year=1067, latest_year=1067)
+        self.assertIn("calendar_mismatch", self.codes(r))
+        r["episodes"][0]["start"].update(earliest_year=1063, latest_year=1063)
+        self.assertNotIn("calendar_mismatch", self.codes(r))
+
+    def test_two_after_bounds_are_not_a_conflict(self):
+        r = self.review(); r["start"] = self.claim("conflict")
+        r["alternatives"] = [self.claim(), self.claim()]
+        for a, t in zip(r["alternatives"], ("端拱后", "雍熙四年后")):
+            a.update(raw_time=t, precision="relative", earliest_year=None, latest_year=None)
+        self.assertIn("compatible_lower_bounds", {i["code"] for i in validate_result({"reviews": [r]}, self.bundle) if i["severity"] == "warning"})
+        r["episodes"] = [{"start": r["start"], "end": self.claim("unknown"), "reason": "复归", "alternatives": r["alternatives"]}]
+        self.assertIn("compatible_lower_bounds", {i["code"] for i in validate_result({"reviews": [r]}, self.bundle) if i["severity"] == "warning"})
+
+    def test_fuzzy_numeric_anchor_remains_unverified(self):
+        r = self.review()
+        r["start"].update(raw_time="元丰改制后", precision="fuzzy", earliest_year=1082, latest_year=1082)
+        issues = validate_result({"reviews": [r]}, self.bundle)
+        self.assertTrue(any(i["code"] == "calendar_unverified" and i["severity"] == "warning" for i in issues))
 
     def test_validation_does_not_modify_inputs(self):
         result = {"reviews": [self.review()]}
