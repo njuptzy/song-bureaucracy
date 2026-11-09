@@ -61,6 +61,7 @@ import {
   timepointMoment,
   YEAR_END_FRACTION,
 } from "../utils/snapshot";
+import { hierarchyTimeEncoding, hierarchyTimeSegments } from "../utils/hierarchy_time_encoding.js";
 import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../utils/intra_year_stages";
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
 import { stepCarriedStaffItems, stepChangeEntityIds, stepEvidenceItems } from "../utils/step_evidence.js";
@@ -4827,11 +4828,13 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
 }
 
 function renderDynamicHierarchy(svg) {
+  svg.querySelector(".hierarchy-time-legend")?.remove();
   const templates = hierarchyTemplates(svg);
   // 沿革图复用画板导航和左栏，不再把旧层级树画在透明 iframe 后面。
   // 仍调用 hierarchyTemplates 隐藏原设计稿节点，退出沿革态后按原路径重建树。
   if (sansiActive.value) {
     svg.querySelector(".dynamic-tree-viewport")?.remove();
+    svg.querySelector(".hierarchy-time-legend")?.remove();
     return;
   }
   if (!templates) return;
@@ -4858,6 +4861,9 @@ function renderDynamicHierarchy(svg) {
   const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
+  // 为纪年图例预留独立空间，不覆盖节点或随树平移。
+  const timeLegendHeight = 40;
+  area.bottom -= timeLegendHeight;
   const depthGap = 150;
   const institutionDepthY = 295 + contentShift();
   const compositionGeometries = new Map();
@@ -5614,26 +5620,36 @@ function renderDynamicHierarchy(svg) {
     }, { passive: false });
 
   // 当年截面里的上下级关系，按“上级:下级”查找，供连线点选查看依据。
+  const relationRows = new Map((props.data.timelineRelations || []).map(row => [String(row.id), row]));
   const snapshotEdgeByPair = new Map((currentSnapshot.value?.hierarchyEdges || [])
     .map((edge) => [`${edge.parent}:${edge.child}`, edge]));
   const appendLink = (points, endpoints = null, rawPoints = null, relation = endpoints) => {
-    const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    polyline.setAttribute("class", "cls-26 dynamic-tree-link");
-    polyline.setAttribute("points", points);
-    if (endpoints) {
-      polyline.dataset.sourceEntityId = String(endpoints.sourceId);
-      polyline.dataset.targetEntityId = String(endpoints.targetId);
-    }
-    polyline.style.pointerEvents = "none";
-    const selectedLink = hierarchySelectedLink.value;
-    if (relation && selectedLink?.parentId === relation.sourceId && selectedLink?.childId === relation.targetId) {
-      polyline.classList.add("is-selected-relation");
-      polyline.style.stroke = "#563905";
-      polyline.style.strokeWidth = "2.4px";
-    }
-    layer.appendChild(polyline);
     const edge = relation ? snapshotEdgeByPair.get(`${relation.sourceId}:${relation.targetId}`) : null;
-    if (edge && rawPoints?.length >= 2) appendLinkHitArea(layer, polyline, rawPoints.slice(-2), edge);
+    const encoding = edge ? hierarchyTimeEncoding(edge, timepointRowById, relationRows) : null;
+    const segments = rawPoints?.length ? hierarchyTimeSegments(rawPoints, encoding?.bounded) : [{ points: null, dashed: false }];
+    const polylines = segments.map(segment => {
+      const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      polyline.setAttribute("class", "cls-26 dynamic-tree-link");
+      polyline.setAttribute("points", segment.points ? segment.points.map(point => point.join(",")).join(" ") : points);
+      if (endpoints) {
+        polyline.dataset.sourceEntityId = String(endpoints.sourceId);
+        polyline.dataset.targetEntityId = String(endpoints.targetId);
+      }
+      if (segment.dashed) {
+        polyline.dataset.timePrecision = "bounded";
+        polyline.style.strokeDasharray = encoding.dash;
+      }
+      polyline.style.pointerEvents = "none";
+      const selectedLink = hierarchySelectedLink.value;
+      if (relation && selectedLink?.parentId === relation.sourceId && selectedLink?.childId === relation.targetId) {
+        polyline.classList.add("is-selected-relation");
+        polyline.style.stroke = "#563905";
+        polyline.style.strokeWidth = "2.4px";
+      }
+      layer.appendChild(polyline);
+      return polyline;
+    });
+    if (edge && rawPoints?.length >= 2) appendLinkHitArea(layer, polylines, rawPoints.slice(-2), edge, encoding);
   };
 
   // 平移后重新计算同一套路由，节点与所有连线端点保持同步。
@@ -5964,6 +5980,18 @@ function renderDynamicHierarchy(svg) {
     layer.appendChild(mark);
   }
   svg.appendChild(viewport);
+  const timeLegend = svgElement("g", { class: "hierarchy-time-legend" });
+  timeLegend.appendChild(svgElement("line", {
+    x1: area.left + 8, x2: area.left + 32, y1: area.bottom + 14, y2: area.bottom + 14,
+    stroke: "#756156", "stroke-width": 1.2, "stroke-dasharray": "5 3",
+  }));
+  const label = svgElement("text", { x: area.left + 40, y: area.bottom + 18, fill: "#563905", "font-size": 11 });
+  label.textContent = "下级端短虚线：含模糊纪年";
+  timeLegend.appendChild(label);
+  const note = svgElement("text", { x: area.left + 8, y: area.bottom + 34, fill: "#756156", "font-size": 10 });
+  note.textContent = "悬停或点击查看原始纪年与计算年；线型不代表可信度。";
+  timeLegend.appendChild(note);
+  svg.appendChild(timeLegend);
 }
 
 function ensureGlobalUndoControl(svg) {
@@ -6756,7 +6784,7 @@ function evidenceLines(key, fallbackQuotation = "") {
 }
 
 // 层级连线的点选区：只取连线落到下级的那一竖段（同级各线在此不重叠），加宽透明描边便于点中。
-function appendLinkHitArea(layer, polyline, segment, edge) {
+function appendLinkHitArea(layer, polylines, segment, edge, encoding) {
   const hit = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
   hit.setAttribute("class", "dynamic-tree-link-hit");
   hit.setAttribute("points", segment.map((point) => point.join(",")).join(" "));
@@ -6768,18 +6796,25 @@ function appendLinkHitArea(layer, polyline, segment, edge) {
   const parent = entityMap.get(edge.parent);
   const child = entityMap.get(edge.child);
   const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-  title.textContent = `查看依据：${parent?.title || edge.parent} → ${child?.title || edge.child}`;
+  title.textContent = `查看依据：${parent?.title || edge.parent} → ${child?.title || edge.child}\n${encoding.description}`;
+  hit.setAttribute("role", "button");
+  hit.setAttribute("tabindex", "0");
+  hit.setAttribute("aria-label", title.textContent);
+  hit.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectHierarchyLink(edge);
+  });
   hit.appendChild(title);
-  const selected = () => polyline.classList.contains("is-selected-relation");
+  const selected = () => polylines.some(polyline => polyline.classList.contains("is-selected-relation"));
   hit.addEventListener("mouseenter", () => {
     if (selected()) return;
-    polyline.style.stroke = "#563905";
-    polyline.style.strokeWidth = "2px";
+    polylines.forEach(polyline => { polyline.style.stroke = "#563905"; polyline.style.strokeWidth = "2px"; });
   });
   hit.addEventListener("mouseleave", () => {
     if (selected()) return;
-    polyline.style.removeProperty("stroke");
-    polyline.style.removeProperty("stroke-width");
+    polylines.forEach(polyline => { polyline.style.removeProperty("stroke"); polyline.style.removeProperty("stroke-width"); });
   });
   hit.addEventListener("click", (event) => {
     event.preventDefault();
@@ -6846,6 +6881,7 @@ function hierarchyLinkDetailPayload() {
     via,
     relationIds: hierarchyLinkRelationIds(edge),
     relationLabel: via ? `上下级机构（经统称“${via.title}”）` : "上下级机构",
+    timeEvidence: hierarchyTimeEncoding(edge, timepointRowById, new Map((props.data.timelineRelations || []).map(row => [String(row.id), row]))).description,
   });
 }
 
@@ -6903,7 +6939,7 @@ function revealHierarchyEntities(entities) {
   expandedInstitutionGroupIds = [...new Set(institutionGroups)];
 }
 
-function relationBasisPayload({ source: parent, target: child, via = null, relationIds, relationLabel }) {
+function relationBasisPayload({ source: parent, target: child, via = null, relationIds, relationLabel, timeEvidence = null }) {
   if (!parent && !child) return null;
   const keys = relationIds.map((id) => `R${id}`);
   const parties = [parent, child, via].filter(Boolean);
@@ -6953,6 +6989,7 @@ function relationBasisPayload({ source: parent, target: child, via = null, relat
     yearBelowTitle: true,
     sections: [
       { label: "关系：", value: relationLabel },
+      ...(timeEvidence ? [{ label: "纪年依据：", value: timeEvidence }] : []),
       { label: "依据原文：", value: excerptText },
       ...(excerpts.length || !loaded ? [] : [{ label: "出处：", value: evidenceLinesForKeys(keys).source }]),
       ...originalSection(parent),
@@ -11253,6 +11290,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
   if (viewMode.value === "hierarchy") {
     cancelHierarchyTransition(svg);
     svg.querySelector(".dynamic-tree-viewport")?.remove();
+    svg.querySelector(".hierarchy-time-legend")?.remove();
     svg.querySelectorAll(
       "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-'], [data-tree-fade-def]"
     ).forEach((clipPath) => clipPath.remove());
