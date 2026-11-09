@@ -66,3 +66,18 @@ test("来源与端点的同篇词条只显示一次并保留角色",()=>{
 test("同名但明确不同页的词条不混并",()=>{
  assert.equal(mergedRelationshipEntries({},[],[{title:'同名',page:1,text:'甲'},{title:'同名',page:2,text:'乙'}]).length,2);
 });
+
+test('plain 模式不加来源词条标题行，正文末尾注出自哪一条', () => {
+  const data = { relationshipSources: { 7: [{ entries: [{ id: 1, title: '甲案', page: '135', text: '隶三司度支部。' }] }],
+    8: [{ entries: [{ id: 2, title: '乙案', page: '134', text: '诸案统罢。' }] }] } };
+  const result = relationshipSourceOriginal(data, ['R7', 'R8'], { plain: true });
+  assert.equal(result.count, 2);
+  assert.equal(result.text, '隶三司度支部。\n——《宋代官制辞典》第135页“甲案”条\n\n诸案统罢。\n——《宋代官制辞典》第134页“乙案”条');
+});
+
+test('plain 模式下词条有分项时正文标“正文：”', () => {
+  const data = { relationshipSources: { 9: [{ entries: [{ id: 3, title: '两税案', page: '135',
+    text: '隶三司户部。', originalText: '隶三司户部。\n别称：户税案。' }] }] } };
+  assert.equal(relationshipSourceOriginal(data, ['R9'], { plain: true }).text,
+    '正文：隶三司户部。\n别称：户税案。\n——《宋代官制辞典》第135页“两税案”条');
+});

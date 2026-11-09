@@ -15,9 +15,9 @@ const source = process.argv[2] || "http://127.0.0.1:8050/data/song-bureaucracy-c
 const output = process.argv[3] || path.join(HERE, "../public/data/sansi-evolution.json");
 
 // 三司主线：三司与改名后的总计司、三部、左右计。其余机构凡某一时刻挂在它们之下即纳入。
-const ROOT_TITLES = ["三司", "总计司", "盐铁", "度支", "户部", "左计司", "右计司"];
-const START = 960;
-const END = 1083;
+// 换别的机构时由环境变量指定起点机构与时间范围（088d 的 build/engine.mjs 按机构配置设好再调本脚本）
+const ROOT_TITLES = process.env.SANSI_ROOTS ? process.env.SANSI_ROOTS.split(",") : ["三司", "总计司", "盐铁", "度支", "户部", "左计司", "右计司"];
+const [START, END] = process.env.SANSI_RANGE ? process.env.SANSI_RANGE.split(",").map(Number) : [960, 1083];
 
 const raw = /^https?:/.test(source)
   ? await (await fetch(source)).json()

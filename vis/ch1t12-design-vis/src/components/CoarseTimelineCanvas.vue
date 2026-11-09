@@ -2,8 +2,8 @@
   <div ref="host" class="coarse-timeline" @keydown.esc="closeOverlays">
     <div class="timeline-stage" :class="{'is-resizing':resizing}" :style="stageStyle">
       <header class="timeline-header">
-        <div class="project-title"><span class="project-logo"><img v-for="(name,i) in ['logo3','logo2','logo1','logo4']" :key="name" :src="asset(name)" :class="`part-${i}`" alt="" /></span><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span><svg class="dynasty-arrows" viewBox="659.5 74.4 22.4 9" aria-hidden="true"><path opacity=".3" d="M659.98,79.27l6.38,3.79c.3.18.68-.04.68-.38v-7.58c0-.35-.38-.56-.68-.38l-6.38,3.79c-.29.17-.29.6,0,.77Z"/><path d="M681.41,78.5l-6.38-3.79c-.3-.18-.68.04-.68.38v7.58c0,.35.38.56.68.38l6.38-3.79c.29-.17.29-.6,0-.77Z"/></svg></div>
-        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="446" y="32" text-anchor="start" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
+        <div class="project-title"><span class="project-name">中国古代职官体系</span><span class="project-dash">-</span><span class="project-dynasty">宋朝</span><svg class="dynasty-arrows" viewBox="659.5 74.4 22.4 9" aria-hidden="true"><path opacity=".3" d="M659.98,79.27l6.38,3.79c.3.18.68-.04.68-.38v-7.58c0-.35-.38-.56-.68-.38l-6.38,3.79c-.29.17-.29.6,0,.77Z"/><path d="M681.41,78.5l-6.38-3.79c-.3-.18-.68.04-.68.38v7.58c0,.35.38.56.68.38l6.38-3.79c.29-.17.29-.6,0-.77Z"/></svg></div>
+        <svg class="header-year" viewBox="0 0 1721.7 64" aria-label="当前时间"><text x="50%" y="32" text-anchor="middle" dominant-baseline="central">{{ headerYearLabel }}</text></svg>
         <nav class="view-controls" aria-label="视图切换">
           <button class="active">演变视图</button><button :title="'在' + hierarchyJumpYear + '年层级图中定位「' + hierarchyJumpTarget.title + '」'" @click="navigate('hierarchy')">返回层级</button><button @click="navigate('composition')">编制视图</button>
           <button class="undo-control" :disabled="!globalUndoAvailable" aria-label="撤回" @click="$emit('global-undo')">↶</button><span class="control-divider"></span>
@@ -23,7 +23,7 @@
         <g v-if="selectionVisible && selectedTimeRange" class="selected-range"><rect :x="x(selectedTimeRange[0])" y="13" :width="x(selectedTimeRange[1])-x(selectedTimeRange[0])" height="15" fill="#918069" fill-opacity=".15"/><line v-for="year in selectedTimeRange" :key="year" :x1="x(year)" :x2="x(year)" y1="13" y2="28"/></g>
         <g v-else-if="selectionVisible" class="selected-year" :transform="`translate(${x(currentYear)},0)`"><line y1="13" y2="28"/></g>
       </svg></div>
-      <div class="scope-heading">{{ model.focus?.type }} · 单体及直接关联</div>
+      <div class="scope-heading">{{ model.focus ? `${model.focus.type} · 单体及直接关联` : '当前对象已从数据中移除，可选择其他对象或撤回草稿' }}</div>
       <div class="lanes" :class="{'without-undated':!visibility.undated,'has-record-selection':focusActive}">
 
         <section v-for="(lane,laneIndex) in renderedLanes" :key="lane.id" class="lane" :data-lane="lane.id" :style="{'--lane-height':`${laneHeights[laneIndex]}px`}">
@@ -87,7 +87,7 @@
           <div v-else class="original-scroll" ref="originalScroll"><template v-if="selected && recordDetailsOpen"><header class="record-context"><p>事件时间：{{ currentEventTime(selected) }}</p><details class="source-time"><summary>来源记录时间</summary><p>{{ selected.date.raw || '未载' }}</p></details><details :key="selected.key" class="event-description"><summary>事件说明</summary><p>{{ selected.description }}</p></details><p>事件类型：{{ selected.label }}</p><p class="record-subject">主体实体：<b>{{ subjectEntity ? `${subjectEntity.title}（${subjectEntity.id}）` : '未载' }}</b><template v-if="selected.kind==='relation' && (selected.source || selected.target)"> · 关系两端：{{ selected.source?.title || '对象未载' }} → {{ selected.target?.title || '对象未载' }}</template></p><p class="record-id">记录编号：{{ selected.key }}<template v-if="selected.contract"> · TimelineEvents #{{ selected.contract.id }}<template v-if="selected.contract.source_key">（{{ selected.contract.source_key }}）</template></template><template v-if="sourceRecordLabels.length"> · 来源记录 {{ sourceRecordLabels.join('、') }}</template></p><div class="hierarchy-record-jump"><button type="button" class="hierarchy-record-jump-btn" @click="jumpToHierarchyTarget"><span class="jump-icon">↳</span> 在 {{ hierarchyJumpYear }} 年层级图中定位「{{ hierarchyJumpTarget.title }}」</button></div><p v-if="focusHistory.length || jumpTargets.length" class="focus-jump"><button v-if="focusHistory.length" type="button" class="jump-back" @click="backToPreviousFocus">← 返回 {{ focusHistory[focusHistory.length-1].title }}</button><button v-for="target in jumpTargets" :key="target.id" type="button" @click="jumpToEntity(target.id)">前往 {{ target.title }} 视图 →</button></p>
 <p v-if="selected.edited" class="revision-tag">人工修订{{ selected.editedFields && selected.editedFields.length ? `：${selected.editedFields.join('、')}` : '' }}</p><p v-if="selected.inheritedFrom" class="inherit-tag">承自 {{ selected.inheritedFrom.title }}（{{ selected.inheritedFrom.key }} · {{ selected.inheritedFrom.year != null ? selected.inheritedFrom.year + '年' : '年代未详' }}：{{ selected.inheritedFrom.description || '改名' }}）</p><div class="endpoint-page-links" v-if="relationshipEntries.some(e=>e.imagePages?.length) || evidenceEntries.some(e=>e.imagePages.length)"><div v-for="entry in relationshipEntries.filter(e=>e.imagePages?.length)" :key="`${entry.title}:${entry.page}`"><span>{{ entry.title }}</span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div><div v-for="entry in evidenceEntries.filter(e=>e.imagePages.length)" :key="`cited:${entry.title}`"><span>{{ entry.title }}<small>引文出处</small></span><DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></div></div></header><section class="quotations"><p v-if="!citations.length">{{ selected.raw.quotation || '当前记录没有可展示的逐字引文。' }}</p><MergedEvidenceMatrix v-if="reviewFields.length && citationEntries.length" :field-names="reviewFields" :entries="citationEntries" :timeline-event="selected.contract" :pending="citationPending" :busy="reviewAllBusy" :lifecycle="selected.contract ? lifecyclePoint : null" @review-all="reviewAllCitations" @edit-field="$emit('edit-field',$event)" @locate="locateTimepoint" /><CitationEvidence v-for="citation in citations" :key="`${selected.key}:${citation.id}`" :ref="el=>{if(el)citationRefs[citation.id]=el;}" :show-checks="false" @edit-field="$emit('edit-field',$event)" @state-change="citationStates[`${$event.timelineEventId}:${$event.citationId}`]=$event.state" :citation="citation" :timeline-event="selected.contract" :timepoint-id="citation.reviewTimepointId" :event-text="index.points.get(String(citation.reviewTimepointId))?.event || ''" /></section><template v-if="relationEvidenceKeys.length"><p v-if="relationOriginal.status!=='matched'" class="panel-note">{{ relationOriginal.text }}</p><section v-for="(entry,i) in relationshipEntries" :key="i" class="relation-original"><h3 class="source-title">{{ entry.title }} <DictionaryPageButtons :pages="entry.imagePages" :entry-title="entry.title" /></h3><p class="source-meta">{{ entry.roles.join(' · ') }}<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></p><div class="source-text"><HighlightedText :text="entry.text" :terms="citationTextHighlights" fallback="正在读取词条原文…" /></div></section></template></template>
 
-            <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text"><HighlightedText :text="originalText" :terms="citationTextHighlights" :fallback="entryLoading ? `正在读取「${entryLoading}」词条…` : '正在读取辞典原文…'" /></div>
+            <h3 v-if="selected && recordDetailsOpen && !relationEvidenceKeys.length" class="source-title">{{ sourceTitle }}原文</h3><div v-if="!recordDetailsOpen || !relationEvidenceKeys.length" class="source-text"><HighlightedText :text="originalText" :terms="citationTextHighlights" :fallback="!model.focus ? '当前对象已从数据中移除。' : entryLoading ? `正在读取「${entryLoading}」词条…` : '正在读取辞典原文…'" /></div>
             <template v-for="entry in evidenceEntries" :key="entry.title"><h3 class="source-title evidence-title">{{ entry.title }}原文<small>引文出处<template v-if="entry.page"> · 第 {{ entry.page }} 页</template></small><DictionaryPageButtons v-if="entry.imagePages.length" :pages="entry.imagePages" :entry-title="entry.title" /></h3><div class="source-text"><HighlightedText :text="entry.text" :terms="citationTextHighlights" :fallback="entry.missing ? '辞典中没有这一条词条的原文。' : '正在读取词条原文…'" /></div></template>
           </div>
           <footer class="source-footer">向下滚动阅读全文</footer>
@@ -98,12 +98,15 @@
           <section v-if="reviewResult || aiMessage" class="ai-result" role="status"><button class="result-close" aria-label="关闭辅助结果" @click="reviewResult=null;aiMessage=''">×</button><template v-if="reviewResult"><p v-for="(section,i) in reviewSections" :key="i"><b>{{ section.label }}</b>{{ section.value }}</p></template><p v-else>{{ aiMessage }}</p></section>
         </section>
       </aside>
+      <div class="native-source-sidebar" :style="nativeSourceSidebarStyle"><slot name="source-sidebar" /></div>
     </div>
   </div>
 </template>
 <script setup>
+import { timelineRelationCandidates } from '../../public/sansi-direct/relation_candidates.js';
 import {normalizeTimelineEvent} from '../utils/revision_patch.js';
 import {DESIGN_CANVAS,fitDesignCanvas} from '../utils/design_canvas.js';
+import { sourceSidebarBounds, SOURCE_SIDEBAR_DEFAULT_WIDTH } from '../utils/source_sidebar_layout.js';
 import { computed, onMounted, onBeforeUnmount, ref, reactive, watch } from 'vue';
 import { layoutTimelineAnnotations, annotationLeaderPaths, layoutLifecycleEndLabels } from '../utils/timeline_annotations.js';
 import HighlightedText from './HighlightedText.vue';
@@ -130,8 +133,12 @@ import MergedEvidenceMatrix from './MergedEvidenceMatrix.vue';
 import { reviewFieldNames } from '../utils/evidence_merge.js';
 import { backingTimepointId } from '../utils/event_timeline.js';
 import { uniqueEvidenceCitations, requestEvidenceReview, evidenceReviewSections } from '../utils/evidence_review.js';
-const props=defineProps({data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
-const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change']);
+const props=defineProps({sourcePanelWidth:{type:Number,default:SOURCE_SIDEBAR_DEFAULT_WIDTH},sourcePanelOpen:{type:Boolean,default:false},data:{type:Object,required:true},initialState:{type:Object,default:null},editMode:Boolean,drawer:{type:String,default:''},globalUndoAvailable:Boolean});
+const nativeSourceSidebarStyle = computed(() => {
+ const b=sourceSidebarBounds(!props.sourcePanelOpen,true,props.sourcePanelWidth);
+ return {position:'absolute',left:`${b.x}px`,top:`${b.y}px`,width:`${b.width}px`,height:`${b.height}px`};
+});
+const emit=defineEmits(['edit-field','state-change','selection-change','detail-entity-change','global-undo','toggle-edit','toggle-drawer','layout-change','relation-entity-ids']);
 const panes=reactive(readLayout(typeof localStorage==='undefined'?null:localStorage));
 // 与层级画板同步的细长标题栏：栏底线在 y=64，泳道上沿随之上移 59（168 → 109）；
 // 时间轴框上方留出 26px 放“取消选择”，因此泳道只加高 33。
@@ -200,6 +207,7 @@ const assets=import.meta.glob('../assets/latest-timeline/*.svg',{eager:true,quer
 function asset(name){return assets[`../assets/latest-timeline/${name}.svg`];}
 const index=computed(()=>timelineIndex(props.data));
 const model=computed(()=>buildCoarseTimeline(props.data,focusId.value,index.value));
+watch(model, value => emit('relation-entity-ids', timelineRelationCandidates(value)), { immediate: true });
 const selected=computed(()=>model.value.records.find(r=>r.key===selectedKey.value));
 // 选中一个时间点或时间段时，落在它覆盖范围内的记录一并高亮；
 // 关闭依据面板与校订面板后不再虚化其他记录。
@@ -602,6 +610,7 @@ function jumpToEntity(entityId){
  pendingLocateKey.value=mirror;
 }
 function backToPreviousFocus(){
+ focusHistory.value=focusHistory.value.filter(item=>index.value.entities.has(String(item.id)));
  const last=focusHistory.value[focusHistory.value.length-1];
  if(!last)return;
  focusHistory.value=focusHistory.value.slice(0,-1);
@@ -634,7 +643,7 @@ function toggleLayer(key){if(key!=='undated' && visibility[key] && Object.entrie
 function restoreCanvasState(state){timelineWindow.value=normalizeWindow(state.timelineWindow);Object.assign(visibility,{evolution:true,affiliation:true,staff:true,duty:true,undated:true},state.timelineVisibility);selectionActive.value=state.timelineSelectionActive!==false;recordDetailsOpen.value=state.recordDetailsOpen===true;pendingOpen.value=state.pendingOpen===true;focusId.value=state.selectedId;currentYear.value=state.selectedRange?.[0]||960;selectedKey.value=state.selectedEvolutionItem?.timeline_event_id?`V${state.selectedEvolutionItem.timeline_event_id}`:state.selectedEvolutionItem?`${state.selectedEvolutionItem.kind==='timepoint'?'T':'R'}${state.selectedEvolutionItem.id}`:'';emit('state-change',state);emit('detail-entity-change',focusId.value);}
 defineExpose({restoreCanvasState,locateTimepoint});
 function closeOverlays(){searchOpen.value=false;filterMenu.value='';sortMenu.value='';pendingOpen.value=false;}
-function exportAudit(){const content={schema:'song-timeline-events/v1',entity:model.value.focus,counts:model.value.totals,intervals:model.value.lanes.flatMap(l=>l.rows.flatMap(row=>row.intervals.map(s=>({...s,lane:l.id,row:row.key})))),records:model.value.records.map(r=>({event:r.contract || null,source_table:r.kind==='timepoint'?'Timepoints':'Relationships',source_id:r.sourceId ?? r.id,lane:r.lane,auxiliary:!!r.auxiliary,review_status:r.review,reason:r.reason,date:r.date,personnel:r.personnel,personnel_evidence:r.personnelEvidence,interval_start_evidence:r.intervalStartEvidence,interval_reason:r.intervalReason,raw:r.raw,citations:props.data.citations?.[r.key] || []}))};const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`${model.value.focus.title}-泳道粗分类.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function exportAudit(){if(!model.value.focus)return;const content={schema:'song-timeline-events/v1',entity:model.value.focus,counts:model.value.totals,intervals:model.value.lanes.flatMap(l=>l.rows.flatMap(row=>row.intervals.map(s=>({...s,lane:l.id,row:row.key})))),records:model.value.records.map(r=>({event:r.contract || null,source_table:r.kind==='timepoint'?'Timepoints':'Relationships',source_id:r.sourceId ?? r.id,lane:r.lane,auxiliary:!!r.auxiliary,review_status:r.review,reason:r.reason,date:r.date,personnel:r.personnel,personnel_evidence:r.personnelEvidence,interval_start_evidence:r.intervalStartEvidence,interval_reason:r.intervalReason,raw:r.raw,citations:props.data.citations?.[r.key] || []}))};const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`${model.value.focus.title}-泳道粗分类.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const aiQuestion=ref('');
 function explainSelected(){aiMessage.value=selected.value?`${selected.value.description}\n${selected.value.reason}\n${selected.value.date.basis}\n当前为待核记录。`:'请先在泳道中选择一条记录。';}
 function proposeEdit(){if(!props.editMode)emit('toggle-edit');}
@@ -650,7 +659,30 @@ watch(()=>[selected.value?.key,selected.value?.date.start,selected.value?.date.e
  if(selectionActive.value)currentYear.value=Math.round((next[1]+next[2])/2);
  emitState();
 });
-watch(model,()=>{
+watch(model,(next,previous)=>{
+ // 草稿可以移除当前对象或当前记录；同步清除详情，保留对象 ID 以便撤回草稿后恢复。
+ focusHistory.value=focusHistory.value.filter(item=>index.value.entities.has(String(item.id)));
+ if(!next.focus){
+  selectedKey.value='';
+  recordDetailsOpen.value=false;
+  pendingOpen.value=false;
+  pendingLocateKey.value='';
+  emit('selection-change',null);
+  emit('detail-entity-change',null);
+  emitState('evolution',{selectedId:null,evolutionEntityIds:[],selectedEvolutionItem:null});
+  return;
+ }
+ if(!previous?.focus){
+  emit('detail-entity-change',next.focus.id);
+  emitState();
+ }
+ if(selectedKey.value && !next.records.some(record=>record.key===selectedKey.value)){
+  selectedKey.value='';
+  recordDetailsOpen.value=false;
+  emit('selection-change',null);
+  emit('detail-entity-change',next.focus.id);
+  emitState();
+ }
  const key=pendingLocateKey.value;
  if(!key)return;
  pendingLocateKey.value='';

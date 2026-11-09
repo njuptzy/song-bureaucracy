@@ -51,7 +51,7 @@ export const COMPACT_HEADER_LAYOUT = Object.freeze({
   hierarchyViewLabelX: 1683.5,
   compositionViewX: 1727.5,
   compositionViewLabelX: 1771.5,
-  undoX: 1517,
+  undoX: 1487.5,
   compact: true,
 });
 

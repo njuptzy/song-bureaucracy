@@ -127,7 +127,7 @@ test("年份刻度以服务端实际范围为边界", () => {
   assert.deepEqual(buildTimelineYearTicks(960, 1279, 10).slice(-3), [1260, 1270, 1279]);
 });
 
-test("过短年号隐藏文字但保留真实时间段", () => {
+test("格宽不足时隐藏年号文字但保留真实时间段", () => {
   const eras = [
     { name: "建隆", start: 960, end: 963 },
     { name: "开宝", start: 968, end: 976 },
@@ -137,7 +137,7 @@ test("过短年号隐藏文字但保留真实时间段", () => {
     padding: 2,
   });
   assert.equal(layout[0].labelVisible, false);
-  assert.equal(layout[0].labelHiddenReason, "short-range");
+  assert.equal(layout[0].labelHiddenReason, "no-room");
   assert.equal(layout[0].spanYears, 3);
   assert.equal(layout[0].startX, 3840);
   assert.equal(layout[0].endX, 3856);
@@ -146,7 +146,7 @@ test("过短年号隐藏文字但保留真实时间段", () => {
   assert.equal(layout[1].labelText, "开宝");
 });
 
-test("达到四年阈值后不因年号字数隐藏，过长文字只截成省略号", () => {
+test("长年号放不下完整名称时隐藏，不以省略号挤入时间格", () => {
   const layout = layoutTimelineEraLabels([
     { name: "甲乙丙丁", start: 1, end: 6 },
   ], (year) => year * 4, {
@@ -155,8 +155,8 @@ test("达到四年阈值后不因年号字数隐藏，过长文字只截成省�
     padding: 2,
   });
   assert.equal(layout[0].spanYears, 5);
-  assert.equal(layout[0].labelVisible, true);
-  assert.equal(layout[0].labelText, "甲…");
+  assert.equal(layout[0].labelVisible, false);
+  assert.equal(layout[0].labelText, "");
 });
 
 test("乾德起止年份跨度五年时完整显示，不被错误当作短年号", () => {
@@ -179,6 +179,51 @@ test("景祐起止年份跨度四年时显示文字", () => {
   ], (year) => year * 4.14, { minYears: 4, padding: 0 });
   assert.equal(layout[0].spanYears, 4);
   assert.equal(layout[0].labelVisible, true);
+});
+
+test("局部拉宽后雍熙与端拱显示完整名称，压窄后隐藏且日期不变", () => {
+  const eras = [
+    { name: "雍熙", start: 984, end: 987 },
+    { name: "端拱", start: 988, end: 989 },
+  ];
+  const options = { fontSize: 10, padding: 2 };
+  const narrow = layoutTimelineEraLabels(eras, (year) => (year - 984) * 3, options);
+  assert.ok(narrow.every((era) => !era.labelVisible));
+  const positions = new Map([[984, 0], [986, 30], [988, 140], [990, 220]]);
+  const wide = layoutTimelineEraLabels(eras, (year) => positions.get(year), options);
+  assert.deepEqual(wide.map((era) => era.labelText), ["雍熙", "端拱"]);
+  assert.ok(wide.every((era) => era.labelVisible));
+  assert.deepEqual(wide.map(({ start, end }) => ({ start, end })), eras.map(({ start, end }) => ({ start, end })));
+  assert.equal(wide[0].labelX, 70); // 使用映射后两端中点，不能用x(986)=30。
+  assert.equal(wide[1].startX, 140);
+});
+
+test("仅有一年的年号在放大后也能显示", () => {
+  const [era] = layoutTimelineEraLabels([{ name: "乾兴", start: 1022, end: 1022 }], (year) => (year - 1022) * 40);
+  assert.equal(era.spanYears, 0);
+  assert.equal(era.labelVisible, true);
+  assert.equal(era.labelText, "乾兴");
+});
+
+test("共享交界年按下一年号起点裁剪可用宽度，不借用相邻格", () => {
+  const positions = new Map([[1, 0], [5, 18], [6, 100], [9, 150]]);
+  const [first, next] = layoutTimelineEraLabels([
+    { name: "甲乙", start: 1, end: 5 }, { name: "丙丁", start: 5, end: 8 },
+  ], (year) => positions.get(year), { padding: 2 });
+  assert.equal(first.slotWidth, 100);
+  assert.equal(first.labelSlotWidth, 14);
+  assert.equal(first.labelVisible, false);
+  assert.equal(next.startX, 18);
+  assert.equal(next.labelVisible, true);
+});
+
+test("独立沿革页和主项目使用相同的年号显示规则", async () => {
+  const standalone = await import("../../public/sansi-direct/main-project/timeline_data.js");
+  const eras = [{ name: "端拱", start: 988, end: 989 }, { name: "淳化", start: 990, end: 994 }];
+  for (const scale of [3, 20]) {
+    const x = (year) => (year - 988) * scale;
+    assert.deepEqual(standalone.layoutTimelineEraLabels(eras, x), layoutTimelineEraLabels(eras, x));
+  }
 });
 
 test("可见年号在自己的时间格内，不与相邻文字相撞", () => {
@@ -235,4 +280,53 @@ test("帝王分隔线绑定下一位即位年且短区间不与相邻名称重�
   assert.equal(layout[1].labelX, (1063 * 4 + 1067 * 4) / 2);
   assert.equal(layout[2].boundaryYear, 1086);
   assert.equal(layout[2].labelText, "神宗");
+});
+
+test("独立页实际绑定：单年年号随格宽显示，保留样式也不能绕过边界留白", async () => {
+  const modules = await Promise.all([
+    import("./hierarchy_history.js"),
+    import("../../public/sansi-direct/main-project/hierarchy_history.js"),
+  ]);
+  // 只模拟绑定器使用的 SVG 接口，实际调用两个生产绑定函数。
+  class SvgNode {
+    constructor(tag) {
+      this.tagName = tag; this.children = []; this.attributes = new Map(); this.textContent = "";
+      this.style = { setProperty() {} };
+      this.classList = { add: name => this.setAttribute("class", name) };
+    }
+    setAttribute(name, value) { this.attributes.set(name, String(value)); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
+    querySelectorAll(tag) { return this.children.flatMap(child => [ ...(child.tagName === tag ? [child] : []), ...child.querySelectorAll(tag) ]); }
+    querySelector(tag) { return this.querySelectorAll(tag)[0] ?? null; }
+  }
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElementNS: (_ns, tag) => new SvgNode(tag) };
+  try {
+    for (const scale of [12, 22, 40]) for (const preserveDesignAxis of [false, true]) {
+      const results = modules.map(({ bindHierarchyHistory }) => {
+        const svg = new SvgNode("svg");
+        const triangle = svg.appendChild(new SvgNode("path"));
+        triangle.setAttribute("d", "M837.34,1027.81");
+        const marker = svg.appendChild(new SvgNode("text"));
+        marker.setAttribute("transform", "translate(0 1035.22)"); marker.textContent = "1109年";
+        bindHierarchyHistory(svg, {
+          meta: { eras: [{ name: "乾兴", start: 1022, end: 1022 }, { name: "天圣", start: 1023, end: 1027 }] },
+          yearScale: year => (year - 1022) * scale, YEAR_MIN: 1022, YEAR_MAX: 1027, preserveDesignAxis,
+        });
+        const labels = svg.querySelectorAll("text").filter(n => n.getAttribute("y") === "982.24")
+          .map(n => ({ text: n.textContent, x: n.getAttribute("x") }));
+        const boundaries = svg.querySelectorAll("line").filter(n => n.getAttribute("y1") === "973.55")
+          .map(n => Number(n.getAttribute("x1")));
+        return { labels, boundaries };
+      });
+      assert.deepEqual(results[1], results[0]);
+      assert.equal(results[1].labels.some(n => n.text === "乾兴"), scale >= 24);
+      assert.ok(results[1].labels.every(n => !n.text.includes("…")));
+      assert.deepEqual(results[1].boundaries, [0, scale]);
+    }
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document;
+    else globalThis.document = oldDocument;
+  }
 });

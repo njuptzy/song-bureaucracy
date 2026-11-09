@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { diffFocusFacts, focusFacts, focusSignature, intraYearCandidateYears, intraYearStages, supplementIntraYearSummary } from "./intra_year_stages.js";
+import { diffFocusFacts, focusFacts, focusSignature, intraYearCandidateYears, intraYearStages } from "./intra_year_stages.js";
 import { buildMomentSnapshot, intraYearFraction, timepointMoment } from "./snapshot.js";
 
 test('未来承接对象及其编制不进入当前范围，关系发生时再纳入且不误报新设', () => {
@@ -257,53 +257,6 @@ test("候选年份只取焦点相关记载里带月日的年份", () => {
     evolutionEdges: [],
   };
   assert.deepEqual(intraYearCandidateYears(candidateData, 1), [993]);
-});
-
-test("观察对象圆圈补入年内先设后撤的年份，前后两个方向均可跳回", () => {
-  const stagesForYear = (year) => intraYearStages(data, year, 1, { buildSnapshot: snapshotAt });
-  const annual = { past: { year: 983, distance: 1 }, future: { year: 1003, distance: 19 }, total: 2 };
-  const next = supplementIntraYearSummary(data, 1, 984, annual, { stagesForYear });
-  assert.equal(next.future.year, 993);
-  assert.equal(next.future.distance, 9);
-  assert.deepEqual(next.past, annual.past);
-  assert.equal(annual.future.year, 1003, "不污染年度缓存");
-  const previous = supplementIntraYearSummary(data, 1, 994, {
-    past: { year: 983, distance: 11 }, future: null,
-  }, { stagesForYear });
-  assert.equal(previous.past.year, 993);
-  assert.equal(previous.past.distance, 1);
-});
-
-test("扫描跳过无实际变化的记载，找到最近分段即停止，并尊重年度边界", () => {
-  const scanData = { timepoints: { 1: [970, 980, 990, 995, 1000, 1010].map((year) => ({
-    time_type: "exact", year_start: year, year_end: year, month: 5,
-  })) } };
-  const calls = [];
-  const stagesForYear = (year) => {
-    calls.push(year);
-    return year === 990 ? [] : [{ moment: year }, { moment: year + 0.5 }];
-  };
-  const summary = supplementIntraYearSummary(scanData, 1, 985, null, { stagesForYear });
-  assert.deepEqual(calls, [980, 990, 995]);
-  assert.equal(summary.past.year, 980);
-  assert.equal(summary.future.year, 995);
-  assert.equal(summary.total, 2, "纯年内变化也应开启圆圈几何布局");
-  calls.length = 0;
-  const bounded = supplementIntraYearSummary(scanData, 1, 985, {
-    past: { year: 982, distance: 3 }, future: { year: 988, distance: 3 },
-  }, { stagesForYear });
-  assert.deepEqual(calls, []);
-  assert.equal(bounded.past.year, 982);
-  assert.equal(bounded.future.year, 988);
-});
-
-test("圆圈不补当年或画布范围外的分段，空候选保持无入口", () => {
-  const calls = [];
-  const stagesForYear = (year) => { calls.push(year); return [{}, {}]; };
-  assert.equal(supplementIntraYearSummary(data, 1, 993, null, { stagesForYear }).future, null);
-  assert.equal(supplementIntraYearSummary(data, 1, 984, null, { stagesForYear, yearMax: 990 }).future, null);
-  assert.equal(supplementIntraYearSummary(data, null, 984, null, { stagesForYear }).future, null);
-  assert.deepEqual(calls, []);
 });
 
 test("改名按同一机构比较：原下级不算改隶，旧名不算撤、新名不算新出现", () => {

@@ -197,7 +197,8 @@ test('tree preview rewires only the selected edge, preserves descendants, and re
   h.calls.animations[0].options.onFinish();
   assert.deepEqual(h.calls.emitted.at(-1), ['hierarchy-drag-state', false]);
   assert.deepEqual([...h.sandbox.stepVisibleEntityIds].sort(), [1, 2, 3, 4]);
-  assert.equal(h.sandbox.spaceAwareExpansion.value, true);
+  // 已展开分支始终保留，预览不再改动“利用空间展开”开关。
+  assert.equal(h.sandbox.spaceAwareExpansion.value, false);
   h.sandbox.applyReparentLayout({ relationId: 10, parentId: 5, childId: 1 });
   assert.equal(h.calls.cancelled, 1);
   assert.equal(h.sandbox.previewEdges()[0].parent, 5);
@@ -227,6 +228,6 @@ test('saving a preview as a draft retains its expanded layout when the temporary
   assert.equal(h.sandbox.previewEdges()[0].parent, 2);
   assert.equal(h.calls.restored.length, 0);
   assert.equal(h.sandbox.stepVisibleEntityIds, expandedVisible);
-  assert.equal(h.sandbox.spaceAwareExpansion.value, true);
+  assert.equal(h.sandbox.spaceAwareExpansion.value, false);
   assert.equal(h.calls.cancelled, 1);
 });

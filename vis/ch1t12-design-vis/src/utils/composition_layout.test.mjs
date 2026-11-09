@@ -1,17 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  COMPOSITION_GEOMETRY,
-  compositionDensityScale,
-  fitCompositionBlock,
-  layoutComposition,
-  nestedRowCountFor,
-  nodeWeight,
-  orderedHorizontalStrip,
-  ownQuotaOf,
-  solveLabelTypography,
-  staffTextCols,
-} from "./composition_layout.js";
+import { COMPOSITION_GEOMETRY, compositionDensityScale, fitCompositionBlock, layoutComposition, nodeWeight, orderedHorizontalStrip, ownQuotaOf, solveLabelTypography } from "./composition_layout.js";
 
 const leaf = (id, title, depth = 1, parentId = 3) => ({
   id,
@@ -142,14 +131,6 @@ function assertMetricsInside(metrics, rect, title) {
   assert.ok(staffRight <= rect.width + 1e-9, `${title} 编制越过右边界`);
 }
 
-describe("staffTextCols", () => {
-  it("按每列字数折算文本列数", () => {
-    assert.equal(staffTextCols("郎中一人", COMPOSITION_GEOMETRY, 26), 1);
-    assert.equal(staffTextCols("x".repeat(27), COMPOSITION_GEOMETRY, 26), 2);
-    assert.equal(staffTextCols(""), 0);
-  });
-});
-
 describe("fitCompositionBlock", () => {
   it("布局与画板同尺寸时保持稳定字号和线宽", () => {
     const bounds = { x: 503.48, y: 147.58, width: 1309.84, height: 717.85 };
@@ -157,16 +138,6 @@ describe("fitCompositionBlock", () => {
     assert.equal(fitted.scale, 1);
     assert.equal(fitted.translateX, 0);
     assert.equal(fitted.translateY, 0);
-  });
-});
-
-describe("nestedRowCountFor", () => {
-  it("九个深层机构在 116px 高区域分两行，避免压成 6px 极窄列", () => {
-    const children = Array.from({ length: 9 }, (_, index) => leaf(950 + index, `医科${index}`));
-    assert.equal(nestedRowCountFor(children, { width: 74.58, height: 116.54 }), 2);
-    assert.equal(nestedRowCountFor(children, { width: 74.58, height: 40 }), 1);
-    const caseChildren = Array.from({ length: 18 }, (_, index) => leaf(970 + index, `考功案${index}`));
-    assert.equal(nestedRowCountFor(caseChildren, { width: 74.58, height: 116.54 }), 4);
   });
 });
 

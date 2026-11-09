@@ -9,7 +9,7 @@
 .timeline-header{position:absolute;left:16px;top:12px;width:1888px;height:64px;display:flex;align-items:center;justify-content:space-between;}
 .timeline-header::after{content:'';position:absolute;left:-12px;right:-12px;top:72px;border-top:1px solid #918069;}
 .project-title{position:relative;width:604px;height:53.35px;font-size:42.86px;white-space:nowrap;}
-.project-name{position:absolute;left:107.01px;top:3.35px;}.project-dash{position:absolute;left:468.78px;top:2px;}.project-dynasty{position:absolute;left:495.87px;top:0;}
+.project-name{position:absolute;left:0;top:3.35px;}.project-dash{position:absolute;left:361.77px;top:2px;}.project-dynasty{position:absolute;left:388.86px;top:3.35px;}
 .project-logo{position:absolute;left:0;top:0;width:94px;height:53.35px;display:inline-block;}
 .project-logo img{position:absolute;top:10.73px;height:41.6px;}.project-logo .part-0{left:0;width:35.02px;}.project-logo .part-1{left:22.3px;width:36.17px;}.project-logo .part-2{left:51.14px;width:41.59px;}.project-logo .part-3{left:45.08px;top:11.26px;width:5.34px;height:9.22px;}
 .view-controls{display:flex;gap:12px;align-items:center;font-size:18px;height:34px;}
@@ -179,7 +179,7 @@
 .timeline-header .revision-controls{width:270px;height:32px;grid-template-columns:100px 85px 85px;font-size:14px;}
 .timeline-header::after{top:72px;}
 
-.dynasty-arrows{position:absolute;left:578.65px;top:21.08px;width:22.4px;height:9px;fill:#351704;pointer-events:none;}
+.dynasty-arrows{position:absolute;left:471.64px;top:21.08px;width:22.4px;height:9px;fill:#351704;pointer-events:none;}
 
 .row-name.with-personnel button{display:flex;align-items:center;justify-content:center;gap:5px;left:8px;right:8px;}
 .row-personnel{display:flex;align-items:center;gap:2px;flex-shrink:0;}

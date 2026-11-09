@@ -40,13 +40,24 @@ export function layoutAxisYearLabels({years, x, width, measure, scale=1, selecte
 }
 
 // Both axes consume this plan, keeping the same dates at the same density.
-export function adaptiveHistoryTicks(range,width){
- const [start,end]=range,span=end-start;
- if(!(span>0&&width>0))return {labels:[],ticks:[],majorStep:1};
- const majorStep=[1,2,5,10,20,50,100,200,500,1000].find(n=>n*width/span>=38)||1000;
- const minorStep=majorStep<=5?1:majorStep===10?5:majorStep===20?5:majorStep/5;
- const labels=buildTimelineYearTicks(start,end,majorStep).filter((y,i,a)=>i===0||i===a.length-1||((y-start)*width/span>=38&&(end-y)*width/span>=38));
- return {labels,ticks:buildTimelineYearTicks(start,end,minorStep),majorStep};
+export function adaptiveHistoryTicks(range, width) {
+  const [start, end] = range, span = end - start;
+  if (!Number.isFinite(span) || !Number.isFinite(width) || !(span > 0 && width > 0)) {
+    return {labels: [], ticks: [], majorStep: 1};
+  }
+  // Four Arabic digits plus 年 at the original 10.03-unit font, with a small gap.
+  // Coordinates and font sizes use the same SVG units, so viewBox scaling preserves spacing.
+  const labelWidth = year => (String(year).length * .65 + 1) * 10.03;
+  const minSpacing = Math.max(38, labelWidth(start) + 4, labelWidth(end) + 4);
+  const majorStep = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
+    .find(n => n * width / span >= minSpacing) || 1000;
+  const minorStep = majorStep <= 5 ? 1 : majorStep <= 20 ? 5 : majorStep / 5;
+  const candidates = buildTimelineYearTicks(start, end, majorStep);
+  const labels = candidates.filter((year, index) => index === 0 || (
+    (year - start) * width / span >= minSpacing
+    && (year === end || (end - year) * width / span >= minSpacing)
+  ));
+  return {labels, ticks: buildTimelineYearTicks(start, end, minorStep), majorStep};
 }
 
 // Keep complete names within their own date interval, without ellipsis clutter.

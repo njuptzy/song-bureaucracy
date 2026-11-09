@@ -138,3 +138,56 @@ test("单独显示辞典正文时补回词头", async () => {
   const resolved = resolveEntityDictionary(data, { id: 1, title: "药蜜库" });
   assert.ok(entityDictionaryOriginal(resolved).startsWith("【药蜜库】监当局名"));
 });
+
+test('原文栏目顺序采用词条自身顺序，保留合写标题和非常规字段', async () => {
+  const { entityOriginalSections } = await import('./dictionary_entry.js');
+  const entry = {
+    title: '某官', page: 1, text: '官名。', origin: '旧映射不应重复出现。',
+    orderedSections: [
+      { label: '品位', text: '正五品。' },
+      { label: '职掌、沿革', text: '掌某事，宋初设置。' },
+      { label: '附考', text: '另见某书。' },
+    ],
+  };
+  const sections = entityOriginalSections({ entry }, '某官');
+  assert.deepEqual(sections.map(x => x.label), ['', '品位', '职掌、沿革', '附考', '出处']);
+  assert.equal(sections[0].text, '官名。');
+  assert.equal(dictionaryEntryText(entry), '官名。\n品位：正五品。\n职掌、沿革：掌某事，宋初设置。\n附考：另见某书。');
+  assert.equal(sections.filter(x => x.text.includes('掌某事')).length, 1);
+});
+
+test('借用来源词条仍按来源栏目顺序摘句，不展示整条或补空栏目', async () => {
+  const { entityOriginalSections } = await import('./dictionary_entry.js');
+  const entry = { title: '三司', text: '机构名。', orderedSections: [
+    { label: '编制', text: '三司使一人。主辖支收司掌某事。' },
+    { label: '职掌', text: '机构总掌财政。' },
+    { label: '附考', text: '主辖支收司后罢。' },
+  ] };
+  const sections = entityOriginalSections({ via: {}, sourceEntries: [entry] }, '三司主辖支收司');
+  assert.deepEqual(sections.map(x => x.label), ['', '编制', '附考', '出处']);
+  assert.equal(sections[1].text, '主辖支收司掌某事。');
+  assert.equal(sections.some(x => x.text.includes('机构总掌')), false);
+});
+
+test("职掌内混入的明确编制标题不作为岗位职掌", async () => {
+  const { sourceMentions, separateDutyComposition } = await import('./dictionary_entry.js');
+  const entry = { title: '在京斗秤务', duty: '掌监制斗、秤。编制 设监斗秤务官二人。吏额有都料、专知官（《宋会要·职官》27之2）。' };
+  const split = separateDutyComposition(entry);
+  assert.equal(split.duty, '掌监制斗、秤。');
+  assert.match(split.composition, /都料/);
+  assert.deepEqual(sourceMentions(entry, '都料').duty, []);
+  assert.equal(sourceMentions(entry, '都料').composition.length, 1);
+  assert.match(entry.duty, /编制/);
+  assert.equal(separateDutyComposition({ duty: '掌编制文书。' }).duty, '掌编制文书。');
+});
+
+test('互见：识别“参‘某’条”“见‘某’条”，排除本条', async () => {
+  const { crossReferencedTitles } = await import('./dictionary_entry.js');
+  assert.deepEqual(crossReferencedTitles(['北宋京师四大御花园之一。参“四园苑”条。', '详见“三司”条；又见“四园苑”条。'], '琼林苑'), ['四园苑', '三司']);
+  assert.deepEqual(crossReferencedTitles(['参“琼林苑”条'], '琼林苑'), []);
+});
+
+test('互见：“据‘某’条”同样识别', async () => {
+  const { crossReferencedTitles } = await import('./dictionary_entry.js');
+  assert.deepEqual(crossReferencedTitles(['据“在京斗秤务”条：吏额有都料、专知官'], '都料'), ['在京斗秤务']);
+});

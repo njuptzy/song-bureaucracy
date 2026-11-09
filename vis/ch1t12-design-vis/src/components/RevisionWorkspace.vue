@@ -136,6 +136,10 @@
                 <button type="button" :class="{ active: action === 'delete' }" @click="action = 'delete'">删除</button>
               </div>
               <div v-if="action === 'update'" class="relation-endpoints">
+                <label v-if="isEvolutionRelationForm" class="field field-wide"><span>变化类型</span><select v-model="relationForm.relation_subtype">
+                  <option value="">未分类（选填）</option>
+                  <option v-for="item in RELATION_SUBTYPES" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select></label>
                 <label class="field field-wide"><span>{{ isStaffRelationSelection ? '所属机构时间点' : '来源时间点' }}</span><select v-model="relationForm.subject_id">
                   <option v-for="point in compatibleSourceTimepoints" :key="point.id" :value="point.id">{{ point.label }}</option>
                 </select></label>
@@ -188,6 +192,12 @@
             <label class="field field-wide"><span>关系类型</span>
               <select v-model="connectRelationType">
                 <option v-for="type in INSERTABLE_RELATION_TYPES" :key="type" :value="type">{{ type }}</option>
+              </select>
+            </label>
+            <label v-if="connectRelationType === '前后演变'" class="field field-wide"><span>变化类型</span>
+              <select v-model="connectRelationSubtype">
+                <option value="">未分类（选填）</option>
+                <option v-for="item in RELATION_SUBTYPES" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
             </label>
             <template v-if="connectRelationType === '编制隶属'">
@@ -283,6 +293,7 @@ import { computed, reactive, ref, watch, nextTick } from "vue";
 import {rememberRevisionForm,recalledRevisionForm,forgetRevisionForm} from '../utils/revision_form_cache.js';
 import {revisionCommitSummary} from '../utils/revision_patch.js';
 import { revisionPost } from "../utils/revision_api";
+import { RELATION_SUBTYPES, EVENT_TYPE_OPTIONS as eventTypeOptions, LIFECYCLE_EFFECT_OPTIONS as lifecycleEffectOptions } from "../utils/relation_edit.js";
 
 const props = defineProps({
   editMode: { type: Boolean, default: false },
@@ -310,27 +321,6 @@ const timepointActions = [
   { value: "insert", label: "新增相邻" },
   { value: "delete", label: "删除" },
 ];
-const eventTypeOptions = [
-  { value: "establish", label: "建置" },
-  { value: "restore", label: "复置" },
-  { value: "abolish", label: "罢废" },
-  { value: "rename", label: "改称" },
-  { value: "reorganize", label: "改置" },
-  { value: "merge", label: "合并" },
-  { value: "split", label: "分拆" },
-  { value: "incorporate", label: "并入" },
-  { value: "duty_transfer", label: "职掌移交" },
-  { value: "affiliation_change", label: "隶属变化" },
-  { value: "staffing_change", label: "编制变化" },
-  { value: "record", label: "一般记载" },
-];
-// 机构状态独立于事件类型：只有这里的启用/罢废决定存续线的起止。
-const lifecycleEffectOptions = [
-  { value: "activate", label: "启用（存续开始）" },
-  { value: "preserve", label: "普通记载（延续）" },
-  { value: "deactivate", label: "罢废（存续结束）" },
-  { value: "ignore", label: "拟议未行（不计入）" },
-];
 const action = ref("update");
 const insertPosition = ref("after");
 const reason = ref("");
@@ -345,6 +335,7 @@ const connectReason = ref("");
 // 连接两个时间点时可新增的关系类型（与 revision_store.INSERTABLE_RELATION_TYPES 一致）。
 const INSERTABLE_RELATION_TYPES = ["前后演变", "编制隶属"];
 const connectRelationType = ref("前后演变");
+const connectRelationSubtype = ref("");
 const connectStaffQuota = ref("");
 const connectStaffType = ref("");
 const connectQuotation = ref("");
@@ -364,7 +355,11 @@ const relationForm = reactive({
   object_id: null,
   staff_quota: "",
   staff_type: "",
+  relation_type: "",
+  relation_subtype: "",
 });
+// 前后演变（含旧的“演变·…”写法）编辑时须写明变化类型
+const isEvolutionRelationForm = computed(() => relationForm.relation_type === "前后演变" || String(relationForm.relation_type || "").startsWith("演变·"));
 const evidence = reactive({ citation: "", quotation: "", note: "" });
 let normalizeTimer = null;
 
@@ -507,6 +502,7 @@ watch(() => [props.connectSource?.id, props.connectTarget?.id], () => {
     : "前后演变";
   connectStaffQuota.value = "";
   connectStaffType.value = "";
+  connectRelationSubtype.value = "";
 });
 
 const connectLabel = computed(() => {
@@ -558,6 +554,8 @@ function resetSelection(selection,restore=false) {
     relationForm.object_id = values.object_id ?? item.targetTimepointId ?? item.target_timepoint_id;
     relationForm.staff_quota = values.staff_quota ?? "";
     relationForm.staff_type = values.staff_type ?? "";
+    relationForm.relation_type = values.relation_type ?? item.relation_type ?? item.relationType ?? "";
+    relationForm.relation_subtype = values.relation_subtype ?? item.relation_subtype ?? item.relationSubtype ?? "";
   }
   if (existingEvidence.value.length) {
     evidenceMode.value = "existing";
@@ -657,8 +655,9 @@ function submitSelection() {
       action: action.value, target_table: "Relationships", target_id: id,
       ...(action.value === "update" ? {
         after: isStaffRelationSelection.value
-          ? { ...relationForm }
-          : { subject_id: relationForm.subject_id, object_id: relationForm.object_id },
+          ? { subject_id: relationForm.subject_id, object_id: relationForm.object_id, staff_quota: relationForm.staff_quota, staff_type: relationForm.staff_type }
+          : { subject_id: relationForm.subject_id, object_id: relationForm.object_id,
+            ...(isEvolutionRelationForm.value ? { relation_subtype: relationForm.relation_subtype } : {}) },
       } : {}),
     };
   }
@@ -668,10 +667,8 @@ function submitSelection() {
   if(!operations.length){localError.value='字段尚未修改';return;}
   // 每条操作检查自己的依据：改机构状态时会自动带上该时间点自己的引用，
   // 这时就不该再逼用户去填“出处+引文”（否则点“加入草稿”会被客户端拦下、什么都不提交）。
-  const badEvidence=operations.some(op=>(op.evidence||[]).some(item=>item.mode==='new'
-    ?(!item.citation||!String(item.citation).trim()||!item.quotation||!String(item.quotation).trim())
-    :!item.citation_id));
-  if(badEvidence){localError.value=evidenceMode.value==='existing'?'请选择修订依据':'请填写出处和逐字引文';return;}
+  // 依据选填：出处、引文都空着或没选已有证据的，就不附证据
+  for(const op of operations)op.evidence=(op.evidence||[]).filter(item=>item.mode==='new'?String(item.citation||'').trim()||String(item.quotation||'').trim():item.citation_id!=null&&item.citation_id!=='');
   emit("add-operation", {
     label: `${action.value === "insert" ? "新增" : action.value === "delete" ? "删除" : "修改"}${isTimelineSelection.value ? "事件字段" : isTimepointSelection.value ? "时间点" : isStaffRelationSelection.value ? "编制关系" : "演变关系"}`,
     reason: reason.value,
@@ -701,6 +698,7 @@ function submitConnection() {
         subject_id: originalPointId(props.connectSource),
         object_id: originalPointId(props.connectTarget),
         relation_type: relationType,
+        ...(relationType === "前后演变" && connectRelationSubtype.value ? { relation_subtype: connectRelationSubtype.value } : {}),
         quotation: connectQuotation.value || connectEvidence.quotation,
         ...(isStaff ? {
           staff_quota: quota === "" ? null : Number(quota),

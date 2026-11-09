@@ -3,7 +3,8 @@ function relationIdFromKey(key) {
   return match ? Number(match[1]) : null;
 }
 
-export function relationshipSourceOriginal(data = {}, evidenceKeys = []) {
+// plain：不加“【来源词条n】”与书名页码标题行，每段正文末尾注一行“——《宋代官制辞典》第n页“某”条”。
+export function relationshipSourceOriginal(data = {}, evidenceKeys = [], { plain = false } = {}) {
   const relationIds = [...new Set(
     (evidenceKeys || []).map(relationIdFromKey).filter((id) => id != null),
   )];
@@ -27,6 +28,7 @@ export function relationshipSourceOriginal(data = {}, evidenceKeys = []) {
   const records = relationIds.flatMap((id) => sources[String(id)] || []);
   const seenEntries = new Set();
   const originals = [];
+  const bodies = [];
   records.forEach((record) => {
     (record.entries || []).forEach((entry) => {
       const text = String(entry.originalText || entry.text || "").trim();
@@ -36,8 +38,15 @@ export function relationshipSourceOriginal(data = {}, evidenceKeys = []) {
       seenEntries.add(key);
       const page = entry.page == null || entry.page === "" ? "" : `（第${entry.page}页）`;
       originals.push(`《宋代官制辞典》“${entry.title || "未题名词条"}”${page}\n${text}`);
+      // 词条另有“别称：”“编制：”等分项时，正文也标“正文：”，免得正文看起来像无标注的附属文字
+      const main = String(entry.text || "").trim();
+      const labeled = main && text !== main && text.startsWith(main) ? `正文：${text}` : text;
+      bodies.push(`${labeled}\n——《宋代官制辞典》${entry.page == null || entry.page === "" ? "" : `第${entry.page}页`}“${entry.title || "未题名词条"}”条`);
     });
   });
+  if (originals.length && plain) {
+    return { status: "matched", count: bodies.length, text: bodies.join("\n\n") };
+  }
   if (originals.length) {
     return {
       status: "matched",

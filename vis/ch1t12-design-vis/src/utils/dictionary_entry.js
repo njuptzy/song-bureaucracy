@@ -16,6 +16,12 @@ export function dictionaryEntryText(dictionary = {}) {
   const parts = [];
   const head = String(dictionary.text || "").trim();
   if (head) parts.push(head);
+  if (Array.isArray(dictionary.orderedSections)) {
+    for (const { label, text } of dictionary.orderedSections) {
+      if (String(text || "").trim()) parts.push(`${label}：${String(text).trim()}`);
+    }
+    return parts.join("\n");
+  }
   const merged = dictionary.mergedSections || {};
   for (const [key, label] of ORIGINAL_SECTION_ORDER) {
     const value = String(dictionary[key] || "").trim();
@@ -125,11 +131,23 @@ export function mentionNames(title = "", sourceTitle = "") {
   return [...new Set(names)].filter((candidate) => candidate === name || !source.includes(candidate));
 }
 
+// OCR sometimes embeds an explicit 编制 heading in the 职掌 field.
+// Split only that heading for display; preserve the stored transcription.
+export function separateDutyComposition(entry = {}) {
+  const duty = String(entry.duty || "");
+  const heading = /(?:^|(?<=[。；）)])|\n)\s*编制(?:[：:]\s*|\s+)(?=设|置|官|吏|有)/u.exec(duty);
+  if (!heading) return entry;
+  const tail = duty.slice(heading.index).replace(/^\s*编制[：:]?\s*/, "");
+  return { ...entry, duty: duty.slice(0, heading.index).trim(),
+    composition: [entry.composition, tail].filter(Boolean).join("\n") };
+}
+
 const SENTENCE_END = /[。；]/;
 
 // 从来源词条中摘出提到本实体的整句（句首到句号或分号，不截断），按所在栏目归类
 // （本机构无独立词条时使用）。不把来源词条讲别的机构的整段沿革、职掌挪给本机构。
 export function sourceMentions(entry = {}, title = "") {
+  entry = separateDutyComposition(entry);
   const result = { origin: [], duty: [], composition: [], other: [] };
   const names = mentionNames(title, entry.title);
   const fields = [
@@ -158,4 +176,44 @@ export function sourceMentions(entry = {}, title = "") {
     for (const { start, end } of sentences) result[bucket].push(text.slice(start, end).trim());
   }
   return result;
+}
+
+
+// 按已保存词条的原始字段顺序供详情绘制；没有独立词条时只保留提到本实体的句子。
+export function entityOriginalSections(resolved = {}, entityTitle = "") {
+  const ownEntries = resolved.via ? (resolved.sourceEntries || []) : (resolved.entry ? [resolved.entry] : []);
+  const collectiveEntries = (resolved.collectiveEntries || []).filter(entry => !ownEntries.some(own => own.title === entry.title && own.page === entry.page));
+  const entries = [...ownEntries, ...collectiveEntries];
+  const result = [];
+  for (const entry of entries) {
+    const collective = collectiveEntries.includes(entry);
+    const sections = [{ label: "", text: entry.text || "" }, ...(entry.orderedSections || [])];
+    const blocks = sections.flatMap(({ label, text }) => {
+      const body = String(text || "").trim();
+      if (!body) return [];
+      const shown = resolved.via && !collective
+        ? sourceMentions({ title: entry.title, text: body }, entityTitle).other.join("\n")
+        : body;
+      return shown ? [{ label: String(label || ""), text: shown, entry }] : [];
+    });
+    if (!blocks.length) continue;
+    if (resolved.via || collective) result.push({ label: "", text: collective ? `“${entry.title}”条原文：` : `据“${entry.title}”条：`, entry });
+    result.push(...blocks);
+    result.push({ label: "出处", text: entrySourceLabel(entry), entry, source: true });
+  }
+  return result;
+}
+
+// 原文中“参‘某’条”“见‘某’条”“据‘某’条”之类的互见：返回被参词条名（去重，排除本条自身）。
+const CROSS_REFERENCE = /(?:参见|参看|详见|另见|参|见|据)\s*[“"]([^”"\n]{1,24})[”"]\s*条/g;
+export function crossReferencedTitles(texts = [], ownTitle = "") {
+  const own = String(ownTitle || "").trim();
+  const titles = [];
+  for (const text of texts) {
+    for (const match of String(text || "").matchAll(CROSS_REFERENCE)) {
+      const title = match[1].trim();
+      if (title && title !== own && !titles.includes(title)) titles.push(title);
+    }
+  }
+  return titles;
 }

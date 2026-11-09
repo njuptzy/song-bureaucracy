@@ -1,7 +1,7 @@
 // Shared original hierarchy SVG binding. Keep the two views on the same renderer.
 import {adaptiveHistoryTicks, historyNameFits} from './history_labels.js';
 import {MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMajorEventLabels, majorEventTooltip} from './major_events.js';
-import {normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels, buildTimelineYearTicks} from './timeline_data.js';
+import {normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels} from './timeline_data.js';
 function normalizeText(element) { return (element.textContent || '').replace(/\s+/g, '').trim(); }
 function position(element) { const m=/translate\(([-.\d]+)[ ,]([-.\d]+)/.exec(element.getAttribute('transform')||''); return m ? {x:+m[1],y:+m[2]} : null; }
 function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis}) {
@@ -101,8 +101,9 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
 
 export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END = YEAR_MAX + 1, yearLabels, preserveDesignAxis = false}) {
   const tickPlan=adaptiveHistoryTicks([YEAR_MIN,YEAR_MAX],yearScale(YEAR_MAX)-yearScale(YEAR_MIN));
-  // 固定设计画板保留原稿刻度；可缩放的 timeline 继续使用自适应刻度。
-  if (!preserveDesignAxis) {
+  // 刻度密度跟随可用轴宽；preserveDesignAxis 只保留帝号、年号与事件样式。
+  const tickLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  tickLayer.classList.add("timeline-year-ticks");
   const tickTemplate=svg.querySelector('line[y1="1018"]')?.cloneNode(true);
   for(const line of svg.querySelectorAll('line')){
     if(+line.getAttribute('y2')===1023.75 && +line.getAttribute('x1')===+line.getAttribute('x2'))line.remove();
@@ -110,10 +111,10 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
   if(tickTemplate)for(const year of tickPlan.ticks){
     const line=tickTemplate.cloneNode(true),x=yearScale(year);
     line.setAttribute('x1',x);line.setAttribute('x2',x);
-    line.setAttribute('y1',year%tickPlan.majorStep===0?'1015.56':'1018');
-    line.setAttribute('data-year-tick',year);svg.appendChild(line);
+    line.setAttribute('y1',tickPlan.labels.includes(year)?'1015.56':'1018');
+    line.setAttribute('data-year-tick',year);tickLayer.appendChild(line);
   }
-  }
+  svg.appendChild(tickLayer);
   const originalTriangle = [...svg.querySelectorAll("path")].find(
     (path) => (path.getAttribute("d") || "").startsWith("M837.34,1027.81")
   );
@@ -238,7 +239,19 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
     }
 
     if (eraRecords.length) {
-      for (const year of yearLabels ?? (preserveDesignAxis ? buildTimelineYearTicks(YEAR_MIN, YEAR_MAX, 10) : tickPlan.labels)) {
+      // 比例尺分段变形（三司图聚焦鱼眼）时，压窄段的年份标签会挤在一起：从左往右放，离上一个不足 MIN_GAP 的不写，末年始终保留
+      const MIN_GAP = 40;
+      const shown = [];
+      for (const year of yearLabels ?? tickPlan.labels) {
+        if (shown.length && yearScale(year) - yearScale(shown.at(-1)) < MIN_GAP) continue;
+        shown.push(year);
+      }
+      const lastYear = (yearLabels ?? tickPlan.labels).at(-1);
+      if (lastYear != null && shown.at(-1) !== lastYear) {
+        if (shown.length > 1 && yearScale(lastYear) - yearScale(shown.at(-1)) < MIN_GAP) shown.pop();
+        shown.push(lastYear);
+      }
+      for (const year of shown) {
         const x = yearScale(year);
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", yearTickClass);
@@ -250,14 +263,14 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         timelineDataLayer.appendChild(label);
       }
 
-      // 年号区间和起始竖线全部保留。起止年份跨度不足 4 年的年号不显示文字，
-      // 达到年限后再检查格宽，放不下完整名称则隐藏文字，避免密集省略号。
+      // 年号区间和起始竖线全部保留；按当前映射后的格宽显示完整名称。
+      // 鱼眼拉宽的短年号及时补出，压窄后放不下的隐藏，文字不跨相邻年号。
       const labelY = 982.24;
       const labelFontSize = 10;
       const eraLabels = layoutTimelineEraLabels(
         eraRecords,
         (year) => yearScale(Math.min(YEAR_MAX + 1, year)),
-        { minYears: 4, fontSize: labelFontSize, padding: 0 },
+        { fontSize: labelFontSize, padding: 2 },
       );
 
       for (const era of eraLabels) {
@@ -272,7 +285,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         separator.setAttribute("pointer-events", "none");
         timelineDataLayer.appendChild(separator);
 
-        if (!era.labelVisible || (!preserveDesignAxis && !historyNameFits(era.name, era.slotWidth, 10, 4))) continue;
+        if (!era.labelVisible || !historyNameFits(era.name, era.labelSlotWidth, labelFontSize, 0)) continue;
 
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.setAttribute("class", eraClass);

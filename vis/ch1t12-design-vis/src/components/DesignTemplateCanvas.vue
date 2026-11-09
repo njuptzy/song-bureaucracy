@@ -4,6 +4,7 @@
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
     <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
+    <Teleport v-if="sourceSidebarTarget" :to="sourceSidebarTarget"><slot name="source-sidebar" /></Teleport>
     <DictionaryPageButtons ref="scanViewerRef" hide-trigger :pages="scanView.pages" :entry-title="scanView.title"
       :placement-box="scanPlacementBox" />
     <div v-if="reparentDragLabel" class="hierarchy-drag-label" :style="reparentDragStyle">{{ reparentDragLabel }}</div>
@@ -29,8 +30,13 @@
       </div>
       <p v-else class="compare-hint">{{ YEAR_MIN }}–{{ YEAR_MAX }}</p>
     </div>
+    <iframe v-if="sansiFrameCase" :key="sansiFrameKey" ref="sansiFrameRef" class="sansi-frame" :style="sansiFrameStyle"
+      :src="sansiFrameSrc" :title="`宋代${sansiFrameCase.title}机构设置沿革`" @load="postSansiAxis(); postSansiViewState()"></iframe>
+    <button v-if="sansiJump" type="button" class="sansi-hierarchy-jump" :style="sansiJump.style"
+      :title="sansiJump.tip" @click="leaveSansiView">↳ 在 {{ sansiJump.year }} 年层级图中定位「{{ sansiJump.title }}」</button>
+    <span v-if="evolutionEntryNotice" class="focus-navigation-status" role="status">{{ evolutionEntryNotice }}</span>
     <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
-    <span v-if="focusNavigationStatus.startsWith('正在') || focusNavigationStatus.includes('失败')"
+    <span v-if="focusNavigationStatus.includes('失败')"
       class="focus-navigation-status" role="status">{{ focusNavigationStatus }}</span>
   </div>
 </template>
@@ -39,15 +45,19 @@
 import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
-import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
+import { shallowRef, computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import * as d3 from "d3";
+import { sanitizeSansiViewState } from '../utils/sansi_view_state.js';
+import { sourceMainRight, sourceSidebarBounds, SOURCE_SIDEBAR_DEFAULT_WIDTH } from '../utils/source_sidebar_layout.js';
+import { decorateSourceReferences } from '../utils/source_links';
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
 import {
   buildMomentSnapshot,
   buildYearSnapshot,
   hierarchyEdgesWithoutCollectives,
+  staffChangeEvents,
   timepointMoment,
   YEAR_END_FRACTION,
 } from "../utils/snapshot";
@@ -59,13 +69,17 @@ import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
   entityInstitutionGroup,
+  groupInstitutionRootIds,
   institutionGroupId,
 } from "../utils/central_groups";
+import { applyWrapLayout } from "../utils/hierarchy_wrap.js";
 import {
-  buildSubordinateGroupNodes,
-  subordinateGroupFor,
-  subordinateGroupId,
-} from "../utils/subordinate_groups";
+  CHANGE_WINDOW_YEARS,
+  changeInterest,
+  planAutoExpansion,
+  STAFF_ADDED_SCALE,
+  STAFF_UPDATED_SCALE,
+} from "../utils/auto_expansion.js";
 import {
   anchorBranchToGroup,
   buildHierarchyEdgeIndex,
@@ -84,7 +98,6 @@ import {
   virtualBusY,
 } from "../utils/hierarchy_layout";
 import {
-  collapseInstitutionGroups,
   compositionDetailButtonVisible,
   expansionAfterLayout,
   expansionAnchorId,
@@ -107,37 +120,35 @@ import {
   compositionSliderGeometry,
 } from "../utils/composition_scroll";
 import { buildCompositionModel } from "../utils/composition_model";
+import { collectiveDictionaryTitles } from "../utils/collective_dictionary.js";
+import { searchNavigationYear } from "../utils/search_navigation.js";
+import { normalizeSectionSizes, clampSectionBoundary } from "../utils/left_section_resize.js";
 import { presenceSegments } from "../utils/entity_timeline_strip.js";
+import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
+import { entityRoleLetter } from "../utils/entity_role_badge.js";
+import { compareTimelineEvents, timelineChainPositions } from "../utils/timeline_order.js";
+import { basisParagraphs, relationMentionNames } from "../utils/relation_basis.js";
 import { CONTRACT_EVENT_LABELS } from "../utils/event_timeline.js";
 import {
   fitCompositionBlock,
   layoutComposition,
   COMPOSITION_GEOMETRY,
 } from "../utils/composition_layout";
-import { buildEvolutionLanes, buildEvolutionModel } from "../utils/evolution_model";
-import { layoutEvolutionModel } from "../utils/evolution_layout";
-import { windowEvolutionModel } from "../utils/evolution_window";
-import {
-  compositeEventDetailHeader,
-  compositeEventSelection,
-  evolutionComparisonAfterAdd,
-  evolutionDetailSelection,
-} from "../utils/evolution_selection";
 import {
   evolutionSelectionComparison,
-  formatYearOffset,
   resolveHierarchyReturnContext,
   resolveHierarchyReturnContexts,
-  staffEdgesForEvolutionTimepoint,
 } from "../utils/evolution_context";
 import {
+  crossReferencedTitles,
   entityDictionaryOriginal,
-  withHeadword,
+  entityOriginalSections,
   entrySourceLabel,
   mentionNames,
   mergedSectionNote,
   resolveEntityDictionary,
   sourceMentions,
+  separateDutyComposition,
 } from "../utils/dictionary_entry";
 import { deferredStaffFor } from "../utils/deferred_staff";
 import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats } from "../utils/governance_seats";
@@ -150,53 +161,21 @@ import {
   nodeStateForYear,
 } from "../utils/node_change_timeline";
 import { groupChangeTimeline } from "../utils/group_change_marks";
-import { timepointContextSections } from "../utils/evolution_detail_metadata";
 import { relationshipSourceOriginal } from "../utils/relationship_source";
 import {
   evidenceHighlightMask,
   evidenceHighlightTerms,
 } from "../utils/evidence_highlight";
-import { relationOriginalSections } from "../utils/relation_detail_sections";
 import {
   uniqueEvidenceCitations,
-  evidenceReviewButtonLabel,
-  evidenceReviewDictionaryHighlights,
-  evidenceReviewKey,
-  evidenceReviewQuotationHighlights,
-  evidenceReviewSections,
-  requestCachedEvidenceReview,
-  requestEvidenceReview,
 } from "../utils/evidence_review";
 import {
   compareInstitutionIdsBySourceOrder,
   compareInstitutionsBySourceOrder,
 } from "../utils/institution_order";
 import { orderForMoveEdges } from "../utils/diff_layout_order.js";
-import { renderEvolutionOverlay } from "../renderers/evolution_renderer";
-import { renderTimetreeOverlay } from "../renderers/timetree_renderer";
-import {
-  buildTimetreeRows,
-  defaultTimetreeExpandedKeys,
-  timetreeCategoryKey,
-  timetreeLaneEntityIds,
-  toggleTimetreeExpansion,
-} from "../utils/timetree_model";
-import {
-  clampTimetreeScroll,
-  layoutTimetreeEvents,
-  layoutTimetreeRelations,
-  layoutTimetreeSegments,
-  TIMETREE_GEOMETRY,
-  timetreeLayoutSpan,
-  timetreeEventsForLane,
-  timetreeRelationEndpointIds,
-  timetreeRelationsForEntity,
-  timetreeYearToX,
-} from "../utils/timetree_layout";
 import { formatStandardTime } from "../utils/time_format";
 import {
-  formatTimelineEmperor,
-  formatTimelineRegnalYear,
   formatTimelineSelectionHeader,
   normalizeTimelineEras,
   normalizeTimelineEmperorReigns,
@@ -218,11 +197,15 @@ import {
   changesForEntity,
   resolveTransitionSelection,
 } from "../utils/transition_model";
-import { buildCompositeEvolutionModel } from "../utils/composite_evolution_model";
 
 const props = defineProps({
   data: { type: Object, required: true },
+  dataVersion: { type: String, default: "" },
+  draftVersion: { type: String, default: "" },
+  modelResult: { type: Object, default: null },
   initialState: { type: Object, default: null },
+  sourcePanelWidth: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH },
+  sourcePanelOpen: { type: Boolean, default: false },
   revisionPanelActive: { type: Boolean, default: false },
   editMode: { type: Boolean, default: false },
   hierarchyReparentEnabled: { type: Boolean, default: false },
@@ -230,7 +213,9 @@ const props = defineProps({
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 });
-const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout"]);
+const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request"]);
+const sourceSidebarTarget = shallowRef(null);
+let sourceSidebarViewport = null;
 const reparentDragLabel = ref("");
 const reparentDragStyle = ref({});
 let cancelReparentDrag = null;
@@ -409,12 +394,14 @@ const hostRef = ref(null);
 const svgMountRef = ref(null);
 const loading = ref(true);
 const error = ref("");
-const VIEW_MODES = ["hierarchy", "composition", "evolution"];
+const VIEW_MODES = ["hierarchy", "composition"];
 const viewMode = ref(VIEW_MODES.includes(props.fixedViewMode)
   ? props.fixedViewMode
-  : VIEW_MODES.includes(initialState.viewMode)
-    ? initialState.viewMode
-    : "hierarchy");
+  : new URLSearchParams(window.location.search).get("view") === "sansi"
+    ? "hierarchy"
+    : VIEW_MODES.includes(initialState.viewMode)
+      ? initialState.viewMode
+      : "hierarchy");
 const viewModeLocked = computed(() => VIEW_MODES.includes(props.fixedViewMode));
 // 层级/编制画板使用细长标题栏（见 COMPACT_HEADER_LAYOUT），下方内容随之上移 contentShift。
 const headerLayout = () => headerLayoutFor(viewMode.value);
@@ -472,6 +459,12 @@ const timetreeScroll = ref(0);
 const timetreeSelectedEventId = ref(null);
 const timetreeSelectedRelationId = ref(null);
 const timetreeSelectedRelation = ref(null);
+// 层级图中选中的上下级连线（看这条关系的依据）：{ parentId, childId }
+const hierarchySelectedLink = ref(null);
+// 左栏时间线里点选的关系（分合、演变等 changeRelations 一条）：层级展开到两端，详情显示这条关系
+const stripSelectedRelation = ref(null);
+// 选着上下级连线时，时间线不属于任何一端：整块（标题、折叠钮、列表）不画，详情顶上来
+const timelineAbsent = () => viewMode.value === "hierarchy" && hierarchySelectedLink.value != null;
 const selectedRange = ref(Array.isArray(initialState.selectedRange)
   ? initialState.selectedRange.slice(0, 2)
   : [1080, 1080]);
@@ -498,7 +491,9 @@ const inlineDetailOfficialId = ref(null);
 // 层级树展开状态多为非响应式变量，每次重绘后同步一份快照供持久化，
 // 刷新页面后据此恢复原有展开界面。
 const persistedHierarchyExpansion = ref(null);
-const spaceAwareExpansion = ref(initialState.spaceAwareExpansion ?? false);
+// “展开”开关（沿用状态键 spaceAwareExpansion）：开启时利用空间——切换年份按变化自动展开、
+// 下级过多时错位分两行；关闭时严格按层级一行排布、不自动展开。两种状态下手动展开的分支都会保留。
+const spaceAwareExpansion = ref(initialState.spaceAwareExpansion ?? true);
 const showVirtualNodes = ref(initialState.showVirtualNodes !== false);
 const hierarchyAnimationEnabled = ref(false);
 const svgCache = new Map();
@@ -506,15 +501,19 @@ const hierarchyTemplateCache = new WeakMap();
 const yearSnapshotCache = new Map();
 let yearSnapshotDataIdentity = null;
 // 年内分段：选中单一年份时，可按月日查看该年内某一时刻的截面；null 表示年末。
-const intraYearMoment = ref(null);
+const intraYearMoment = ref(initialState.intraYearMoment ?? null);
 const intraYearStagesCache = new Map();
 // 观察对象（机构）：双击节点设定，与单击选中分开；时间轴变化点、年内分段与编制高亮
 // 都围绕它。该机构某时不存在、选中被自动改到别处时也不变。
 const intraYearAnchorId = ref(initialState.observedId ?? null);
+const observationCleared = ref(initialState.observationCleared === true);
 let detailPanelScrollOffset = 0;
 let pendingDetailSectionKey = null;
 // 左栏机构时间线上点中的记载：{ entityId, year, ids }；详情框据此列出该年记载。
 let stripFocus = null;
+// 沿革图里点中的事件图标（或时间线里点中的记载）：{ entityId, ids（本机构的时间点）, relationIds }；
+// 左栏时间线高亮并滚到这几条，详情显示这条记载及其原文
+let sansiEventFocus = null;
 const collapsedHierarchyIds = new Set();
 let expandedHierarchyPath = [];
 let hierarchyPanX = 0;
@@ -528,8 +527,11 @@ let hierarchyEdgeIndexCache = {
 };
 let expandedInstitutionGroupIds = [];
 let lastExpandedInstitutionGroupId = null;
-let expandedSubordinateGroupIds = [];
-let lastExpandedSubordinateGroupId = null;
+// 不同制度组的分支之间的最小空档：比组内兄弟间距（18）略宽即可，保持紧凑；
+// 分组靠标题随本组移动、各组总线互不相连来区分。
+const INSTITUTION_BRANCH_GAP = 30;
+// 最近一次层级渲染的空间尺寸，供切换年份时的自动展开估算宽度与层高。
+let lastHierarchyGeometry = null;
 let inlineCompositionScrollOffset = 0;
 let renderRevision = 0;
 let lastExpandedHierarchyId = null;
@@ -549,64 +551,6 @@ let reduceMotionQuery = null;
 const expandedChangeEvidenceKeys = new Set();
 const transitionTrackItemKeyCache = new WeakMap();
 
-// 服务器接口仍兼容旧的 institution/duty 键；进入新综合时间线前统一
-// 映射为下属机构/职责泳道，避免异步返回后把新泳道重新覆盖成旧结构。
-function normalizeCompositeBands(bands) {
-  if (!bands || typeof bands !== "object") return bands;
-  const subordinate = bands.subordinate || bands.institution || [];
-  const responsibility = bands.responsibility || bands.duty || [];
-  const remap = (items, lane) => (items || []).map((event) => ({
-    ...event,
-    band: lane,
-    laneType: lane,
-  }));
-  return {
-    main: remap(bands.main, "main"),
-    subordinate: remap(subordinate, "subordinate"),
-    staff: remap(bands.staff, "staff"),
-    responsibility: remap(responsibility, "responsibility"),
-  };
-}
-
-function requestCompositeEvents(focusEntityId, year) {
-  if (focusEntityId == null) return;
-  const normalizedYear = Number.isFinite(Number(year)) ? Math.round(Number(year)) : "all";
-  const key = `${focusEntityId}:${normalizedYear}`;
-  if (compositeEventCache.has(key)) return;
-  const params = new URLSearchParams({
-    focus_entity_id: String(focusEntityId),
-    include_details: "1",
-  });
-  if (normalizedYear !== "all") params.set("year", String(normalizedYear));
-  const pending = fetch(`/api/composite-events?${params.toString()}`, { cache: "no-store" })
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.json();
-    })
-    .catch(() => {
-      compositeEventCache.set(key, { error: true });
-      if (compositeEvolutionModelCacheKey === key) refreshTemplate();
-      return null;
-    })
-    .then((result) => {
-      if (!result) return null;
-      compositeEventCache.set(key, result);
-      if (compositeEvolutionModelCacheKey === key && compositeEvolutionModelCache) {
-        compositeEvolutionModelCache.bands = normalizeCompositeBands(result.bands)
-          || compositeEvolutionModelCache.bands;
-        compositeEvolutionModelCache.bandEvents = Object.values(compositeEvolutionModelCache.bands)
-          .flat();
-        // 新焦点的异步事件到达时必须直接可见。此前整带误触会留下
-        // 折叠状态，造成接口已有几十条记录而画面看似为空。
-        compositeExpandedBands.value = new Set(["subordinate", "staff", "responsibility"]);
-        compositeBandScrollOffsets.value = { subordinate: 0, staff: 0, responsibility: 0 };
-        refreshTemplate();
-      }
-      return result;
-    });
-  compositeEventCache.set(key, pending);
-}
-
 const YEAR_MIN = props.data.meta?.yearMin ?? 960;
 const YEAR_MAX = props.data.meta?.yearMax ?? 1279;
 const TIMELINE_SCALE_END = YEAR_MAX + 1;
@@ -617,11 +561,11 @@ const TIMELINE_SCALE_END = YEAR_MAX + 1;
 // 时间轴去掉左侧行名与右侧编码信息图例后，框线与层级/编制区域（503.48–1813.32）左右对齐；
 // 刻度两端各留 TIMELINE_AXIS_INSET，原稿静态刻度按 designTimelineX 线性换算到新坐标。
 // 左界随左栏收窄 24 左移；整个左栏折起时再随主区左移（见 applyTimelineFrame，每次重建画板前调用）。
-const TIMELINE_FRAME_RIGHT = 1813.32;
+let TIMELINE_FRAME_RIGHT = 1813.32;
 const TIMELINE_AXIS_INSET = 24;
 let TIMELINE_FRAME_LEFT = 503.48 - 24;
 let TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
-const TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
+let TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
 const designTimelineX = (x) => TIMELINE_X_MIN
   + (x - HISTORY_GEOMETRY.startX) * (TIMELINE_X_MAX - TIMELINE_X_MIN) / (HISTORY_GEOMETRY.endX - HISTORY_GEOMETRY.startX);
 const yearScale = d3.scaleLinear()
@@ -629,10 +573,43 @@ const yearScale = d3.scaleLinear()
   .range([TIMELINE_X_MIN, TIMELINE_X_MAX])
   .clamp(true);
 let TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
+// 沿革图共用原项目时间轴；各机构一律按机构 ID 实时出图，确切范围由 iframe 的数据元信息回传。
+const NO_SANSI_CASE = Object.freeze({ key: "", title: "", rootId: null, start: YEAR_MIN, end: 1280 });
+function sansiDescriptorFor(entityId) {
+  const entity = (props.data?.entities || []).find(item => item.id === Number(entityId));
+  if (!entity || entity.type !== "机构") return null;
+  return { key: `entity-${entity.id}`, title: entity.title, rootId: entity.id, start: 960, end: 1280 };
+}
+const initialSansiParams = new URLSearchParams(window.location.search);
+const initialSansiEntity = sansiDescriptorFor(initialSansiParams.get("entity") || initialState.sansiEntityId);
+const sansiEntity = ref(initialSansiEntity);
+const evolutionEntryNotice = ref("");
+const sansiCaseKey = ref(initialSansiEntity?.key || "");
+const sansiCase = computed(() => (sansiEntity.value?.key === sansiCaseKey.value ? sansiEntity.value : null) || NO_SANSI_CASE);
+// 详情补载和草稿预览不更改正式数据版本，不能因此反复卸载沿革图。
+// 预画：未进沿革视图时，选中的机构约 0.3 秒后就在隐藏的沿革图里取数、画好；
+// 进入沿革视图若正是这个机构，直接显示同一个 iframe，不再重新加载。
+const SANSI_PREWARM_MS = 300;
+const sansiPrewarm = shallowRef(null);
+const sansiFrameCase = computed(() => (sansiActive.value ? sansiCase.value : sansiPrewarm.value));
+// 各机构（含三司）都按主库实时数据出图；主库或草稿变化时重新取数（有草稿时服务端按“主库 + 草稿”生成）
+const sansiFrameKey = computed(() => !sansiFrameCase.value ? null : `${sansiFrameCase.value.key}:${props.dataVersion}:${props.draftVersion}`);
+const sansiFrameSrc = computed(() => !sansiFrameCase.value ? "about:blank"
+  : `./sansi-direct/direct.html?embed=1&ui=destination-paper-2&entity=${sansiFrameCase.value.rootId}`);
+const sansiYearRange = ref([sansiCase.value.start, sansiCase.value.end]);
+const sansiModelStatus = shallowRef(null);
+let sansiWarp = null;   // 沿革图聚焦时的横向鱼眼（sansi:warp），见 applyTimelineFrame
+// 沿革图左侧只留根机构外框的内边距与框线（直属版已无根块与出根弧线），图向左铺满
+const SANSI_AXIS_INSET = 10;
 function applyTimelineFrame() {
+  TIMELINE_FRAME_RIGHT = sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth);
+  TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
   TIMELINE_FRAME_LEFT = mainAreaLeft() + 3.48;
-  TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + TIMELINE_AXIS_INSET;
-  yearScale.range([TIMELINE_X_MIN, TIMELINE_X_MAX]);
+  TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + (sansiActive.value ? SANSI_AXIS_INSET : TIMELINE_AXIS_INSET);
+  // 三司图聚焦时横向鱼眼：时间线照三司图传来的分段比例重画（年份 → 0—1），与图逐年对齐
+  const warp = sansiActive.value ? sansiWarp : null;
+  yearScale.domain(warp ? warp.years : sansiActive.value ? sansiYearRange.value : [YEAR_MIN, TIMELINE_SCALE_END]);
+  yearScale.range(warp ? warp.fr.map((f) => TIMELINE_X_MIN + f * (TIMELINE_X_MAX - TIMELINE_X_MIN)) : [TIMELINE_X_MIN, TIMELINE_X_MAX]);
   TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
 }
 
@@ -647,24 +624,62 @@ const ENTITY_STRIP_HEIGHT = 128;
 const LEFT_FRAME_TOP = 64;
 const LEFT_FRAME_LEFT = 79.61; // 与标题栏底线左端对齐，左上角才接得上
 // 右边外移，离主区（左界 479.5）只留 12，不再空出原来的 28；详情正文宽度不变，滚动条随右边外移
-// 左栏右边（即与主区之间的分割线）可拖动：leftColumnExtra 为比默认 467.5 多出的宽度（细长标题栏且左栏展开时生效），
+// 左栏右边（即与主区之间的分割线）可拖动：leftColumnExtra 为相对原稿右界 467.5 的偏移（允许负值）（细长标题栏且左栏展开时生效），
 // 主区、时间轴、编制区左界与详情正文每行字数随之变化；拖完按缓存整张重建。宽度记在本机浏览器里。
 const LEFT_FRAME_RIGHT_BASE = 467.5;
+const LEFT_COLUMN_EXTRA_MIN = -120;
+const LEFT_COLUMN_EXTRA_DEFAULT = -80;
 const LEFT_COLUMN_EXTRA_MAX = 600;
+const LEFT_COLUMN_WIDTH_KEY = "song-left-column-extra-v2";
 let leftColumnExtra = (() => {
   try {
-    const saved = Number(window.localStorage.getItem("song-left-column-extra"));
-    return Number.isFinite(saved) ? Math.max(0, Math.min(LEFT_COLUMN_EXTRA_MAX, saved)) : 0;
+    const stored = window.localStorage.getItem(LEFT_COLUMN_WIDTH_KEY);
+    const legacy = Number(window.localStorage.getItem("song-left-column-extra"));
+    const saved = stored === null ? (legacy > 0 ? legacy : LEFT_COLUMN_EXTRA_DEFAULT) : Number(stored);
+    return Number.isFinite(saved)
+      ? Math.max(LEFT_COLUMN_EXTRA_MIN, Math.min(LEFT_COLUMN_EXTRA_MAX, saved))
+      : LEFT_COLUMN_EXTRA_DEFAULT;
   } catch {
-    return 0;
+    return LEFT_COLUMN_EXTRA_DEFAULT;
   }
 })();
 const leftExtra = () => (headerLayout().compact && !leftColumnFolded() ? leftColumnExtra : 0);
 const leftFrameRight = () => LEFT_FRAME_RIGHT_BASE + leftExtra();
 // 机构时间线折起时，“机构详情”标题紧接在时间线标题下（两标题基线相距 SECTION_HEADING_STEP），详情框随之上移。
-const detailPanelShift = () => (headerLayout().compact && timelinePanelCollapsed
+let timelineUnusedHeight = 0;
+const LEFT_SECTION_SIZES_KEY = "song-left-section-sizes-v1";
+let leftSectionSizes = (() => {
+  try { return normalizeSectionSizes(JSON.parse(window.localStorage.getItem(LEFT_SECTION_SIZES_KEY))); }
+  catch { return normalizeSectionSizes(null); }
+})();
+let cancelSectionResize = null;
+const sectionOffset = (key) => {
+  if (!headerLayout().compact) return 0;
+  const baseTimeline = 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0);
+  const baseFilter = baseTimeline - leftOptionsRow();
+  const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0);
+  if (key === "category") {
+    if (categoryPanelCollapsed || settingsPanelCollapsed) return 0;
+    return clampSectionBoundary(leftSectionSizes.category, -26.8, 824 - filterMin - baseFilter) ?? 0;
+  }
+  if (key === "filter") {
+    if (settingsPanelCollapsed || timelinePanelCollapsed || timelineAbsent()) return 0;
+    return clampSectionBoundary(leftSectionSizes.filter,
+      baseFilter + sectionOffset("category") + filterMin - baseTimeline, 824 - baseTimeline) ?? 0;
+  }
+  if (timelinePanelCollapsed || timelineAbsent() || detailPanelCollapsed) return 0;
+  const baseDetail = DETAIL_HEADING_BASE + leftColumnShift() + leftCompact("detail") + ENTITY_STRIP_HEIGHT + filterReleasedHeight();
+  return clampSectionBoundary(leftSectionSizes.detail ?? 0,
+    baseTimeline + sectionOffset("filter") + 80 - baseDetail, 904 - baseDetail) ?? 0;
+};
+function saveSectionSizes() {
+  try { window.localStorage.setItem(LEFT_SECTION_SIZES_KEY, JSON.stringify(leftSectionSizes)); } catch { /* 会话内仍生效 */ }
+}
+const detailPanelShift = () => (headerLayout().compact && timelineAbsent()
+  ? stripTitleY() - DETAIL_HEADING_BASE
+  : headerLayout().compact && timelinePanelCollapsed
   ? stripTitleY() + SECTION_HEADING_STEP - DETAIL_HEADING_BASE
-  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0));
+  : leftColumnShift() + leftCompact("detail") + (headerLayout().compact ? ENTITY_STRIP_HEIGHT : 0) + filterReleasedHeight() + sectionOffset("detail") - (headerLayout().compact ? timelineUnusedHeight : 0));
 const detailPanelBottom = () => 1024 - detailPanelShift();
 const detailPanelExtension = () => detailPanelBottom() - DETAIL_PANEL_DESIGN_BOTTOM;
 const detailPanelViewportBottom = () => 872 + detailPanelExtension();
@@ -674,6 +689,7 @@ const LEFT_COLUMN_NARROW = 24;
 const DETAIL_PANEL_RIGHT = 475.49 - LEFT_COLUMN_NARROW;
 const detailPanelRight = () => DETAIL_PANEL_RIGHT + leftExtra();
 // 每行字数随左栏加宽增加（正文字距约 13.4）；每次重建画板前由 applyLeftColumnWidth 更新
+const DETAIL_CONTENT_LEFT_SHIFT = 12;
 const DETAIL_CHARS_BASE = 25;
 let DETAIL_CHARS_PER_LINE = DETAIL_CHARS_BASE;
 function applyLeftColumnWidth() {
@@ -685,10 +701,9 @@ const DETAIL_PANEL_BOUNDS = {
   width: 393.72 - LEFT_COLUMN_NARROW,
   height: 1024 - 497.57,
 };
-// 设计稿正文裁剪框从 y=524.81 开始；原首行基线 536.92 只留约 12px，
-// 大字号标签的字面上沿会被裁掉。统一增加 8px 顶部安全区，所有详情状态
-// 和滚动定位共用同一基线。
-const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
+// 正文向标题收紧 12px，同时保留首行字面上沿的裁剪安全区。
+const DETAIL_PANEL_CONTENT_TOP = 512.81;
+const DETAIL_PANEL_FIRST_LABEL_Y = 532.92;
 
 // 原画板4-02右侧完整制度构成区域。进入具体机构后，该机构按原稿“省级总框”
 // 语法使用整块空间，不再把中书/门下示例区当成独立静态内容保留。
@@ -697,7 +712,7 @@ const DETAIL_PANEL_FIRST_LABEL_Y = 544.92;
 const compositionContentBounds = () => {
   const x = mainAreaLeft() + 3.48;
   // 下界随时间轴控件下移而下延到 TREE_AREA_BOTTOM_COMPACT
-  return { x, y: 147.58 - 59, width: 1813.32 - x, height: TREE_AREA_BOTTOM_COMPACT - (147.58 - 59) };
+  return { x, y: 147.58 - 59, width: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth) - x, height: TREE_AREA_BOTTOM_COMPACT - (147.58 - 59) };
 };
 
 let entityMap = new Map();
@@ -709,6 +724,8 @@ let timepointRowById = new Map();
 let institutionGroupNames = { 中央机构: CENTRAL_GROUP_NAMES };
 
 function rebuildDataIndexes(data) {
+  // 索引由数据整体替换时重建，无需为数万条静态记录逐字段访问响应式代理。
+  data = toRaw(data);
   entityMap = new Map((data?.entities || []).map((entity) => [entity.id, entity]));
   collectiveEntityIds = new Set(data?.collectiveEntityIds || []);
   seatEntityIds = governanceSeatEntityIds(data?.timepoints);
@@ -741,10 +758,8 @@ function captureHierarchyExpansion() {
     expandedHierarchyPath: [...expandedHierarchyPath],
     collapsedHierarchyIds: [...collapsedHierarchyIds],
     expandedInstitutionGroupIds: [...expandedInstitutionGroupIds],
-    expandedSubordinateGroupIds: [...expandedSubordinateGroupIds],
     lastExpandedHierarchyId,
     lastExpandedInstitutionGroupId,
-    lastExpandedSubordinateGroupId,
     expandedDetailId: expandedDetailId.value,
     inlineDetailOfficialId: inlineDetailOfficialId.value,
   };
@@ -762,10 +777,8 @@ function applyHierarchyExpansion(saved) {
   collapsedHierarchyIds.clear();
   (saved.collapsedHierarchyIds || []).forEach((id) => collapsedHierarchyIds.add(id));
   expandedInstitutionGroupIds = [...(saved.expandedInstitutionGroupIds || [])];
-  expandedSubordinateGroupIds = [...(saved.expandedSubordinateGroupIds || [])];
   lastExpandedHierarchyId = saved.lastExpandedHierarchyId ?? null;
   lastExpandedInstitutionGroupId = saved.lastExpandedInstitutionGroupId ?? null;
-  lastExpandedSubordinateGroupId = saved.lastExpandedSubordinateGroupId ?? null;
   expandedDetailId.value = saved.expandedDetailId ?? null;
   inlineDetailOfficialId.value = saved.inlineDetailOfficialId ?? null;
   inlineCompositionScrollOffset = 0;
@@ -836,12 +849,10 @@ function applyReparentLayout(proposal, before = null) {
   };
   reparentLayoutProposal.value = proposal;
   // 预览走正式树布局：为新增下级及其整棵子树分配槽位，空间不足则滚动。
-  spaceAwareExpansion.value = true;
   const expanded = captureHierarchyExpansion();
   focusHierarchyContext(entityMap.get(proposal.parentId), true, { expandSelf: true });
   expandedHierarchyPath = [...new Set([...expanded.expandedHierarchyPath, ...expandedHierarchyPath])];
   expandedInstitutionGroupIds = [...new Set([...expanded.expandedInstitutionGroupIds, ...expandedInstitutionGroupIds])];
-  expandedSubordinateGroupIds = [...new Set([...expanded.expandedSubordinateGroupIds, ...expandedSubordinateGroupIds])];
   if (stepVisibleEntityIds) stepVisibleEntityIds = new Set([...stepVisibleEntityIds, proposal.childId, proposal.parentId,
     ...hierarchySubtreeIds(proposal.childId)]);
   hierarchyPanTransitionOverride = { x: hierarchyPanX, y: hierarchyPanY };
@@ -877,7 +888,7 @@ function currentIntraYearStages() {
 }
 
 function intraYearStagesFor(year) {
-  const anchor = entityMap.get(intraYearAnchorId.value ?? selectedId.value);
+  const anchor = entityMap.get(observedEntityId());
   if (!anchor || anchor.type !== "机构") return [];
   const key = `${year}:${anchor.id}`;
   if (!intraYearStagesCache.has(key)) {
@@ -893,10 +904,6 @@ function currentCanvasYear() {
     : YEAR_MIN;
 }
 
-function evolutionEntryYear() {
-  return evolutionEntryContext.value?.entryYear ?? currentCanvasYear();
-}
-
 function setEvolutionEntryContext(entityId, sourceView) {
   const year = currentCanvasYear();
   evolutionEntryContext.value = {
@@ -906,8 +913,21 @@ function setEvolutionEntryContext(entityId, sourceView) {
     sourceView: sourceView || viewMode.value,
   };
 }
+// 三司图视图开关：顶栏“演变视图”即进入三司图（见下方三司图视图一节）；?view=sansi 直接打开
+const sansiOn = ref(new URLSearchParams(window.location.search).get("view") === "sansi" || initialState.sansiView === true);
+let restoredSansiSelection = null;
+const sansiViewStates = ref({});
+if (initialState.sansiViewState && Number.isSafeInteger(Number(initialState.sansiEntityId))) {
+  sansiViewStates.value[Number(initialState.sansiEntityId)] = sanitizeSansiViewState(initialState.sansiViewState);
+}
+let replaceSansiInitialState = false;
+let replaceSansiDetailState = false;
 const persistedCanvasState = computed(() => ({
   viewMode: viewMode.value,
+  sansiView: sansiOn.value,
+  sansiCase: sansiCaseKey.value,
+  sansiEntityId: sansiCase.value.rootId,
+  sansiViewState: sansiViewStates.value[sansiCase.value.rootId] || sanitizeSansiViewState(null),
   evolutionMode: evolutionMode.value,
   evolutionEntityIds: [...evolutionEntityIds.value],
   selectedEvolutionItem: selectedEvolutionItem.value
@@ -918,6 +938,8 @@ const persistedCanvasState = computed(() => ({
   timelineSelectionActive: timelineSelectionActive.value,
   selectedId: selectedId.value,
   observedId: intraYearAnchorId.value,
+  intraYearMoment: intraYearMoment.value,
+  observationCleared: observationCleared.value,
   compositeExpandedEntityIds: [...compositeExpandedEntityIds.value],
   compositeExpandedBands: [...compositeExpandedBands.value],
   compositionFocusId: compositionFocusId.value,
@@ -929,14 +951,27 @@ const persistedCanvasState = computed(() => ({
 
 function restoreCanvasState(state) {
   if (!state || typeof state !== "object") return;
+  cancelSansiSelectionTimer();
+  const previousFrameKey = sansiFrameKey.value;
   const nextViewMode = viewModeLocked.value
     ? props.fixedViewMode
     : VIEW_MODES.includes(state.viewMode)
       ? state.viewMode
       : viewMode.value;
-  const viewChanged = nextViewMode !== viewMode.value;
+  const viewChanged = nextViewMode !== viewMode.value || Boolean(state.sansiView) !== sansiOn.value;
 
+  restoredSansiSelection = state.sansiView === true
+    ? { rootId: Number(state.sansiEntityId), selectedId: state.selectedId ?? null } : null;
   viewMode.value = nextViewMode;
+  sansiOn.value = nextViewMode === "hierarchy" && state.sansiView === true;
+  const restoredSansiEntity = sansiDescriptorFor(state.sansiEntityId);
+  if (restoredSansiEntity) {
+    sansiEntity.value = restoredSansiEntity;
+    sansiCaseKey.value = restoredSansiEntity.key;
+  }
+  if (state.sansiViewState) {
+    sansiViewStates.value[sansiCase.value.rootId] = sanitizeSansiViewState(state.sansiViewState);
+  }
   evolutionMode.value = state.evolutionMode === "compare" ? "compare" : "single";
   evolutionEntityIds.value = Array.isArray(state.evolutionEntityIds)
     ? state.evolutionEntityIds.slice(0, 4)
@@ -957,9 +992,13 @@ function restoreCanvasState(state) {
   ].sort((a, b) => a - b);
   selectedRange.value = normalizedRange;
   pendingRange.value = [...normalizedRange];
+  intraYearMoment.value = Number.isFinite(state.intraYearMoment)
+    && normalizedRange[0] === normalizedRange[1]
+    && Math.floor(state.intraYearMoment) === normalizedRange[0] ? state.intraYearMoment : null;
   timelineSelectionActive.value = state.timelineSelectionActive !== false;
   selectedId.value = state.selectedId ?? null;
   intraYearAnchorId.value = state.observedId ?? null;
+  observationCleared.value = state.observationCleared === true;
   if (Array.isArray(state.compositeExpandedEntityIds)) {
     compositeExpandedEntityIds.value = new Set(state.compositeExpandedEntityIds);
   }
@@ -991,22 +1030,33 @@ function restoreCanvasState(state) {
     lastExpandedHierarchyId = null;
   }
 
-  if (!viewChanged) {
-    flushTimelineRefresh(true);
+  evolutionEntryNotice.value = "";
+  syncSansiRoute(sansiOn.value && nextViewMode === "hierarchy");
+  if (viewChanged) renderTemplate();
+  else flushTimelineRefresh(true);
+  if (sansiOn.value && sansiCaseReady && previousFrameKey === sansiFrameKey.value) {
+    restoredSansiSelection = null;
+    postSansiSelection(true, true);
+    postSansiViewState();
   }
 }
 
-defineExpose({ restoreCanvasState, proposeHierarchyReparent });
+defineExpose({ restoreCanvasState, proposeHierarchyReparent, focusSansiEntity });
 
 // 由演变视图一键跳转而来时，挂载期间的状态同步只替换当前记录，不单独入栈，
 // 这样右上角撤回一次即可回到跳转前的演变视图。
 let replaceHistoryOnSync = Boolean(initialState.hierarchyJump);
-watch(persistedCanvasState, (state) => emit("state-change", state, { replace: replaceHistoryOnSync }), {
+watch(persistedCanvasState, (state) => {
+  emit("state-change", state, { replace: replaceHistoryOnSync || replaceSansiInitialState || replaceSansiDetailState });
+  replaceSansiInitialState = false;
+  replaceSansiDetailState = false;
+}, {
   immediate: true,
   deep: true,
 });
 
 watch(selectedId, (entityId) => {
+  evolutionEntryNotice.value = "";
   if (jumpHighlightId.value != null && entityId !== jumpHighlightId.value) {
     jumpHighlightId.value = null;
     jumpHighlightOfficialId.value = null;
@@ -1017,8 +1067,524 @@ watch(inlineDetailOfficialId, (officialId) => {
     jumpHighlightOfficialId.value = null;
   }
 });
+// 选中的机构一变（搜索、点节点、时间线跳转等），就退出“看关系”的状态，详情回到机构
+watch(selectedId, () => {
+  hierarchySelectedLink.value = null;
+  stripSelectedRelation.value = null;
+});
 watch(selectedId, (entityId) => emit("detail-entity-change", entityId), {
   immediate: true,
+});
+
+// ── 三司图视图（?view=sansi）：沿用层级视图的整张画板与左栏（机构分类、数据筛选、时间线、详情及其折叠、拖宽），
+// 主区（左栏右界到主区右界、标题栏以下到左栏框底）盖上三司直属机构沿革图（public/sansi-direct，嵌入模式）。
+// 选中互通：图中点选机构 → 左栏时间线、详情随之切换；左栏搜索等选中机构 → 图中随之聚焦。
+const sansiActive = computed(() => sansiOn.value && viewMode.value === "hierarchy" && sansiCase.value.rootId != null);
+watch(() => [sansiActive.value, sansiCaseKey.value, props.dataVersion, sansiModelStatus.value], () => {
+  const status = sansiModelStatus.value;
+  const ready = status?.entityId === sansiCase.value.rootId && status?.version === props.dataVersion;
+  emit('model-context', sansiActive.value ? {
+    entityId: sansiCase.value.rootId, title: sansiCase.value.title,
+    version: props.dataVersion, ready, configured: ready && status.configured,
+  } : null);
+}, { immediate: true });
+// 离开层级视图（进编制视图等）即退出三司图
+watch(viewMode, (mode) => { if (mode !== "hierarchy") { sansiOn.value = false; sansiWarp = null; } });
+function syncSansiRoute(active) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("view", active ? "sansi" : viewMode.value);
+  const entityId = active ? sansiCase.value.rootId : selectedId.value;
+  if (entityMap.has(entityId)) url.searchParams.set("entity", String(entityId));
+  else url.searchParams.delete("entity");
+  url.searchParams.delete("case");
+  url.searchParams.delete("org");
+  window.history.replaceState(window.history.state, "", url);
+}
+function evolutionEntryEntity(entityId = null) {
+  // 只使用明确选择；层级页面不能借用旧编制焦点或分类中的第一个机构。
+  if (entityId != null) return entityMap.get(entityId) || null;
+  return entityMap.get(selectedId.value)
+    || (viewMode.value === "composition" ? entityMap.get(compositionFocusId.value) : null) || null;
+}
+function enterSansiView(entityId = null, sourceView = viewMode.value) {
+  restoredSansiSelection = null;
+  if (viewModeLocked.value) return;
+  const focus = evolutionEntryEntity(entityId);
+  if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
+  evolutionEntryNotice.value = "";
+  // 官职沿用独立事件视图，不伪装成沿革图根机构。
+  if (focus?.type === "官职") {
+    enterEvolutionView({ entityId: focus.id, sourceView });
+    return;
+  }
+  const descriptor = sansiDescriptorFor(focus?.id);
+  if (!descriptor) return;
+  // 正常进入先看全貌；详情仍显示入口机构。撤回走独立的状态恢复路径。
+  sansiViewStates.value[descriptor.rootId] = sanitizeSansiViewState({
+    ...sansiViewStates.value[descriptor.rootId], focusIds: [], focusedId: null,
+  });
+  selectedId.value = descriptor.rootId;
+  setEvolutionEntryContext(descriptor.rootId, sourceView);
+  sansiEntity.value = descriptor;
+  sansiCaseKey.value = descriptor.key;
+  sansiOn.value = true;
+  syncSansiRoute(true);
+  if (viewMode.value !== "hierarchy") viewMode.value = "hierarchy";
+  else renderTemplate();
+}
+function leaveSansiView() {
+  const target = sansiHierarchyTarget();
+  sansiOn.value = false;
+  sansiWarp = null;
+  syncSansiRoute(false);
+  if (target) openHierarchyFromEvolution({ ...target, reason: "sansi-entry" });
+  renderTemplate();
+}
+// 沿革图 → 层级图的落点：机构取图中当前选中的（选中官职则由层级图换成所属机构）；
+// 年份取时间轴上选定的单一年份（点事件图标、左栏记载都会把时间轴移到该年），
+// 该机构那年不存在或未选定单一年份时，退回它最早存在的年份。
+function sansiHierarchyTarget() {
+  const entity = entityMap.get(selectedId.value) || entityMap.get(sansiCase.value.rootId);
+  if (!entity) return null;
+  const visible = (year) => yearSnapshot(year).entityIds.has(entity.id);
+  const chosen = singleSelectedYear();
+  const year = chosen != null && visible(chosen) ? chosen : searchNavigationYear({
+    timepoints: props.data.timepoints[String(entity.id)] || [],
+    minYear: YEAR_MIN, maxYear: YEAR_MAX, isVisible: visible,
+  }) ?? chosen;
+  return { entityId: entity.id, year };
+}
+// 沿革图右下角（图例行右侧空白）的跳转按钮，随选中机构与时间轴年份更新
+const sansiJump = computed(() => {
+  const frame = sansiFrameStyle.value;
+  if (!sansiActive.value || frame.display === "none" || frame.left == null) return null;
+  const target = sansiHierarchyTarget();
+  const entity = target && entityMap.get(target.entityId);
+  if (!entity || target.year == null) return null;
+  const right = window.innerWidth - (parseFloat(frame.left) + parseFloat(frame.width));
+  return {
+    year: target.year, title: entity.title,
+    tip: `切到层级图：${target.year}年截面，展开并选中「${entity.title}」`,
+    style: { bottom: `${window.innerHeight - parseFloat(frame.top) - parseFloat(frame.height) + 4}px`, right: `${right + 10}px` },
+  };
+});
+const sansiFrameRef = ref(null);
+const sansiFrameStyle = ref({ display: "none" });
+let sansiCaseReady = false;
+const SANSI_FRAME_BOTTOM = 905;   // 紧挨底部时间线上框线（约 909）
+const SANSI_ANIMATION_MS = 750;   // 三司图点选后行移动画约 0.6 秒
+let sansiSelectTimer = 0;
+let sansiSelectionToken = 0;
+function cancelSansiSelectionTimer() {
+  clearTimeout(sansiSelectTimer);
+  sansiSelectTimer = 0;
+  sansiSelectionToken += 1;
+}
+function scheduleSansiSelection(id) {
+  cancelSansiSelectionTimer();
+  if (id == null) return;
+  const token = sansiSelectionToken;
+  const rootId = sansiCase.value.rootId;
+  sansiSelectTimer = setTimeout(() => {
+    if (token !== sansiSelectionToken || !sansiActive.value || rootId !== sansiCase.value.rootId) return;
+    sansiSelectTimer = 0;
+    if (id !== selectedId.value) {
+      const state = sansiViewStates.value[rootId];
+      // A focus action already created its navigation entry. Updating its
+      // delayed detail panel completes that entry instead of adding a second one.
+      replaceSansiDetailState = Boolean(state && Array.isArray(state.focusIds) && state.focusedId === id);
+      selectLinkedEntity(id);
+    }
+  }, SANSI_ANIMATION_MS);
+}
+let sansiLastSent;
+let sansiLastReceived;
+// 隐藏预画的沿革图已发来的就绪消息，进入沿革视图时再处理
+let sansiPendingCase = null;
+// A new canvas must not inherit candidates from the previously mounted graph.
+watch(currentSnapshot, snapshot => { if (!sansiActive.value) emit("relation-entity-ids", [...(snapshot?.entityIds || [])]); }, { immediate: true });
+let sansiPrewarmTimer = 0;
+// 进入沿革视图的同一刻（随后那次重绘之前）同步接手预画好的图，免得就绪处理再整页重绘一遍
+watch(sansiActive, (active) => {
+  const pending = sansiPendingCase;
+  if (active && !sansiCaseReady && Number(pending?.rootId) === sansiCase.value.rootId) applySansiCase(pending, { render: false });
+}, { flush: "sync" });
+watch(sansiActive, (active) => {
+  emit("relation-entity-ids", active ? (Number(sansiPendingCase?.rootId) === sansiCase.value.rootId ? (sansiPendingCase?.relationEntityIds || []) : []) : [...(currentSnapshot.value?.entityIds || [])]);
+  clearTimeout(sansiPrewarmTimer);
+  if (active) return;
+  // 退出后把刚看的图留作预画，再进同一机构不用重载
+  sansiPrewarm.value = sansiCase.value;
+  cancelSansiSelectionTimer();
+  sansiCaseReady = false;
+  sansiLastSent = undefined;
+  sansiLastReceived = undefined;
+});
+watch(selectedId, (entityId) => {
+  clearTimeout(sansiPrewarmTimer);
+  if (sansiActive.value) return;
+  sansiPrewarmTimer = setTimeout(() => {
+    const descriptor = sansiActive.value ? null : sansiDescriptorFor(entityId);
+    if (!descriptor || descriptor.key === sansiPrewarm.value?.key) return;
+    sansiPrewarm.value = descriptor;
+    nextTick(positionSansiFrame);
+  }, SANSI_PREWARM_MS);
+});
+watch(sansiFrameKey, () => {
+  if (sansiActive.value) emit("relation-entity-ids", []);
+  sansiPendingCase = null;
+  cancelSansiSelectionTimer();
+  sansiCaseReady = false;
+  sansiLastSent = undefined;
+  sansiLastReceived = undefined;
+  sansiWarp = null;
+  sansiYearRange.value = [sansiCase.value.start, sansiCase.value.end];
+  if (sansiActive.value) { syncSansiRoute(true); renderTemplate(); }
+});
+function positionSansiFrame() {
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  const matrix = svg?.getScreenCTM();
+  if (!sansiFrameCase.value || !matrix) {
+    sansiFrameStyle.value = { display: "none" };
+    return;
+  }
+  const a = new DOMPoint(mainAreaLeft(), LEFT_FRAME_TOP).matrixTransform(matrix);
+  const b = new DOMPoint(TIMELINE_FRAME_RIGHT, SANSI_FRAME_BOTTOM).matrixTransform(matrix);
+  // 预画时与正式显示同位同尺寸（图按此尺寸排好），只是不可见、不接收指针
+  const hidden = sansiActive.value ? {} : { visibility: "hidden", pointerEvents: "none" };
+  sansiFrameStyle.value = { left: `${a.x}px`, top: `${a.y}px`, width: `${b.x - a.x}px`, height: `${Math.max(0, b.y - a.y)}px`, ...hidden };
+  postSansiAxis();
+}
+// 时间线上标出聚焦时被拉宽的时段：浅色底，读者看得出这几段的刻度是放大过的
+function markSansiWarp(svg) {
+  svg.querySelector(".sansi-warp-bands")?.remove();
+  const warp = sansiActive.value ? sansiWarp : null;
+  if (!warp) return;
+  const base = (warp.fr.at(-1) - warp.fr[0]) / (warp.years.at(-1) - warp.years[0]);
+  const layer = svgElement("g", { class: "sansi-warp-bands", "pointer-events": "none" });
+  for (let i = 1; i < warp.years.length; i += 1) {
+    const density = (warp.fr[i] - warp.fr[i - 1]) / (warp.years[i] - warp.years[i - 1]);
+    if (density < base * 1.15) continue;
+    const x0 = yearScale(warp.years[i - 1]), x1 = yearScale(warp.years[i]);
+    layer.appendChild(svgElement("rect", { x: x0, y: SANSI_FRAME_BOTTOM + 4, width: Math.max(0.5, x1 - x0), height: 1024 - SANSI_FRAME_BOTTOM - 4,
+      fill: "#918069", "fill-opacity": 0.14 }));
+  }
+  svg.appendChild(layer);
+}
+// Focus changes only the horizontal year mapping. Keep the mounted diagram,
+// detail reader and controls; rebuilding the whole design here blocks the
+// iframe's animation on the same main thread.
+function refreshSansiWarpTimeline() {
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  if (!svg) { renderTemplate(); return; }
+  applyTimelineFrame();
+  // The first history binding consumes the design's tick lines. Preserve one
+  // runtime tick as a donor before removing the old generated timeline layers.
+  const tickTemplate = svg.querySelector('.timeline-year-ticks line[y1="1018"]')?.cloneNode(true)
+    || svg.querySelector('.timeline-year-ticks line')?.cloneNode(true);
+  svg.querySelectorAll(".timeline-year-ticks, .timeline-major-events, .timeline-data-labels, .timeline-range-control")
+    .forEach(node => node.remove());
+  if (tickTemplate) {
+    tickTemplate.setAttribute("y1", "1018");
+    svg.appendChild(tickTemplate);
+  }
+  bindTimelineRange(svg);
+  tickTemplate?.remove();
+  markSansiWarp(svg);
+}
+// 沿革图横轴与底部时间线逐年对齐：发送当前案例起止年份在 iframe 内的横坐标
+function postSansiAxis() {
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  const matrix = svg?.getScreenCTM();
+  const frame = sansiFrameRef.value;
+  if (!sansiActive.value || !matrix || !frame?.contentWindow) return;
+  const left = parseFloat(sansiFrameStyle.value.left) || 0;
+  const at = (year) => new DOMPoint(yearScale(year), 0).matrixTransform(matrix).x - left;
+  frame.contentWindow.postMessage({ type: "sansi:axis", left: at(sansiYearRange.value[0]), right: at(sansiYearRange.value[1]) }, window.location.origin);
+}
+// 关系编号落到本机构自己的那条记载（编制隶属等关系的一端是本机构的时间点）
+function entityTimepointIds(entityId) {
+  return new Set((props.data.timepoints?.[String(entityId)] || []).map((point) => Number(point.id)));
+}
+// 时间点属于哪个实体（草稿里新建的时间点编号是“tmp:…”字符串，按字符串比对）
+function timepointOwner(timepointId) {
+  return Object.entries(props.data.timepoints || {})
+    .find(([, list]) => list.some((item) => String(item.id) === String(timepointId)))?.[0];
+}
+function timepointsOfRelations(entityId, relationIds = []) {
+  const own = entityTimepointIds(entityId);
+  const wanted = new Set(relationIds.map(Number));
+  return (props.data.timelineRelations || []).filter((row) => wanted.has(Number(row.id)))
+    .flatMap((row) => [row.subject_id ?? row.source_timepoint_id, row.object_id ?? row.target_timepoint_id])
+    .map(Number).filter((id) => own.has(id));
+}
+function relationIdsAtTimepoint(timepointId) {
+  return (props.data.timelineRelations || []).filter((row) => Number(row.subject_id ?? row.source_timepoint_id) === Number(timepointId)
+    || Number(row.object_id ?? row.target_timepoint_id) === Number(timepointId)).map((row) => Number(row.id));
+}
+// 详情要列各方原文：职官一方与关系另一端的引文按实体补载（补载后详情自动重画）
+function sansiEventEntityIds(focus) {
+  const pointIds = [...(focus.ids || []), ...(focus.others || []).map((item) => item.id)].map(String);
+  const relationEnds = (props.data.timelineRelations || [])
+    .filter((row) => pointIds.includes(String(row.subject_id)) || pointIds.includes(String(row.object_id)))
+    .flatMap((row) => [row.subject_id, row.object_id]).map(timepointOwner);
+  return [...new Set([focus.entityId, ...(focus.others || []).map((item) => item.owner), ...relationEnds]
+    .map(Number).filter(Number.isFinite))];
+}
+function requestSansiEventDetails(focus) {
+  emit("details-request", { entityIds: sansiEventEntityIds(focus) });
+}
+function onSansiEventMessage(data) {
+  const entityId = Number(data.entityId);
+  if (!entityMap.has(entityId)) return;
+  const own = entityTimepointIds(entityId);
+  // 编制 ◆ 只带关系编号：关系在本机构一端的记载常被几条编制共用，取与图标同年的那条；
+  // 都不同年时，取本机构当年的记载；当年没有记载才退回关系端点
+  const yearOf = (id) => Number((props.data.timepoints?.[String(entityId)] || []).find((point) => Number(point.id) === id)?.year_start);
+  const viaRelations = timepointsOfRelations(entityId, data.relationIds || []);
+  const sameYear = data.year == null ? viaRelations : viaRelations.filter((id) => yearOf(id) === Number(data.year));
+  // 图标自带职官一方的记载时（如编制 ■ 罢某使），本机构只取与它同一天的记载；同年别的月份是另一件事，不一并列出
+  const dateOf = (point) => point?.raw_time || point?.time;
+  const iconDates = new Set((data.timepointIds || []).filter((id) => !own.has(Number(id)))
+    .map((id) => dateOf(props.data.timepoints?.[timepointOwner(id)]?.find((point) => String(point.id) === String(id)))).filter(Boolean));
+  const sameDate = (id) => !iconDates.size
+    || iconDates.has(dateOf((props.data.timepoints?.[String(entityId)] || []).find((point) => Number(point.id) === id)));
+  const yearPoints = data.year == null ? [] : [...own].filter((id) => yearOf(id) === Number(data.year) && sameDate(id));
+  // 当年本机构没有记载的（编制变化只记在职官一方），时间线不硬选别年的条目，详情改列职官一方那条记载
+  // 图标自己记着本机构的哪条记载时就只取那条，不再按年份补别的记载
+  const iconOwn = (data.timepointIds || []).some((id) => own.has(Number(id)));
+  const related = iconOwn ? [] : sameYear.length ? sameYear : yearPoints;
+  const ids = [...new Set([...(data.timepointIds || []).map(Number).filter((id) => own.has(id)), ...related])];
+  // 职官一方的记载：图标自带的（编制 ◆ 记下职位自己的置、复置、罢），加上关系另一端与图标同年（相差一年内）的；
+  // 详情把机构与职官两侧的记载一并列出
+  const yearOfPoint = (item) => Number(props.data.timepoints?.[String(item.owner)]?.find((point) => String(point.id) === String(item.id))?.year_start);
+  const near = (item) => data.year == null || Math.abs(yearOfPoint(item) - Number(data.year)) <= 1;
+  const others = [...new Map([
+    ...(data.timepointIds || []).filter((id) => !own.has(Number(id))).map((id) => ({ id, owner: Number(timepointOwner(id)) })),
+    ...(props.data.timelineRelations || [])
+      .filter((row) => (data.relationIds || []).map(Number).includes(Number(row.id)))
+      .flatMap((row) => [row.subject_id, row.object_id]).filter((id) => !own.has(Number(id)))
+      .map((id) => ({ id, owner: Number(timepointOwner(id)) })).filter(near),
+  ].filter((item) => item.owner).map((item) => [String(item.id), item])).values()];
+  if (!ids.length && !others.length) return;
+  // 详情只列图标本身所记的那条（左栏时间线仍可定位到本机构同日的记载）；
+  // 编制图标只带关系时，所记的是职官一方的那条
+  const primary = (data.timepointIds?.length ? data.timepointIds : others.map((item) => item.id)).map(String);
+  sansiEventFocus = { entityId, ids, others, primary, relationIds: (data.relationIds || []).map(Number) };
+  requestSansiEventDetails(sansiEventFocus);
+  stripSelectedRelation.value = null;
+  hierarchySelectedLink.value = null;
+  detailPanelScrollOffset = 0;
+  sansiLastReceived = entityId;
+  sansiLastSent = entityId;
+  const year = Number.isFinite(Number(data.year)) && data.year != null ? Number(data.year) : null;
+  // 时间轴跳到这个事件的年份（与点左栏时间线记载同一做法），左栏时间线随之定位到这几条
+  stripFocus = year != null && ids.length ? { entityId, year, ids } : null;
+  if (year != null) {
+    cancelSansiSelectionTimer();
+    commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entityId; } });
+  } else if (selectedId.value === entityId) {
+    const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+    if (svg) updateDetails(svg);
+  } else scheduleSansiSelection(entityId);
+}
+function postSansiEventLink(type, timepointIds, year = null) {
+  sansiFrameRef.value?.contentWindow?.postMessage({ type, timepointIds, year,
+    relationIds: timepointIds.flatMap(relationIdsAtTimepoint) }, window.location.origin);
+}
+// 引文常是整条词条释文：只留写到这条记载年份的句子（按年号纪年“淳化三年”等匹配），
+// 一句被另一句包含的（同一句带与不带出处）只留较完整的；匹配不到年份时保留全文
+function relevantQuotation(text, rawTime) {
+  const key = /([\u4e00-\u9fff]{2}(?:元|[〇一二三四五六七八九十]+)年)/.exec(String(rawTime || "").replace(/^[北南]宋/, ""))?.[1];
+  const clauses = String(text || "").split(/(?<=[。；])/).map((item) => item.replace(/^[①-⑳\s]+/, "").trim()).filter(Boolean);
+  const picked = key ? clauses.filter((item) => item.includes(key)) : [];
+  const kept = picked.length ? picked : clauses;
+  const bare = (item) => item.replace(/（[^）]*）|\([^)]*\)/g, "").replace(/[，。；、：“”\s]/g, "");
+  // 另一句包含本句且更完整（正文更长，或正文相同而带出处），或与前面某句完全相同，本句即删
+  const covers = (other, item) => bare(other).includes(bare(item))
+    && (bare(other).length > bare(item).length || other.length > item.length);
+  return kept.filter((item, index) => !kept.some((other, j) => j !== index && (covers(other, item) || (other === item && j < index))))
+    .join("").replace(/；$/, "。");
+}
+// 详情：一条记载（时间、事件、类型、存废影响、原文、出处，及这一刻牵涉的关系）
+function sansiEventDetailPayload() {
+  const focus = sansiEventFocus;
+  if (!focus || selectedId.value !== focus.entityId) return null;
+  const entity = entityMap.get(focus.entityId);
+  // 职官一方的记载是图标本身所记的事，排在前面；本机构同日的记载随后
+  const points = [
+    ...(focus.others || []).map((item) => ({ ...(props.data.timepoints?.[String(item.owner)] || []).find((point) => String(point.id) === String(item.id)), owner: item.owner }))
+      .filter((point) => point.id != null),
+    ...(props.data.timepoints?.[String(focus.entityId)] || []).filter((point) => focus.ids.includes(Number(point.id))),
+  ].filter((point) => !focus.primary?.length || focus.primary.includes(String(point.id)));
+  if (!entity || !points.length) return null;
+  const effects = { activate: "启用（存续开始）", deactivate: "罢废（存续结束）", preserve: "普通记载（延续）", ignore: "拟议未行" };
+  // 几条记载常引同一段原文：已列过的不再重复
+  const shown = new Set();
+  const fresh = (text) => (shown.has(text) ? false : (shown.add(text), true));
+  const sections = points.flatMap((point) => {
+    const evidence = evidenceLines(`T${point.id}`, point.quotation || "");
+    const quotation = evidence.quotation.startsWith("当前记录没有") ? evidence.quotation
+      : relevantQuotation(evidence.quotation, point.raw_time || point.time);
+    const evidenceFresh = fresh(quotation);
+    // 草稿里新建的关系与时间点编号是“tmp:…”字符串，按字符串比对
+    const relations = (props.data.timelineRelations || []).filter((row) => String(row.subject_id ?? row.source_timepoint_id) === String(point.id)
+      || String(row.object_id ?? row.target_timepoint_id) === String(point.id));
+    const relationText = relations.map((row) => {
+      // 两端机构：演变关系自带两端；其余按端点时间点所属的机构查
+      const change = (props.data.changeRelations || []).find((item) => String(item.id) === String(row.id));
+      const ends = (change ? [change.source, change.target] : [timepointOwner(row.subject_id), timepointOwner(row.object_id)])
+        .map((id) => entityMap.get(Number(id))?.title || "未载");
+      const quota = row.staff_quota != null && row.staff_quota !== "" ? `（${row.staff_quota}员）` : "";
+      const kind = row.relation_subtype || change?.relation_subtype || String(change?.display_relation_type || row.relation_type).replace(/（[^）]*）/g, "");
+      return `${kind}：${ends.join(" → ")}${quota}`;
+    }).join("；");
+    return [
+      { label: point.owner ? `${entityMap.get(point.owner)?.title || ""}记载：` : "记载：", value: `${point.raw_time || point.time || "年月未载"}　${String(point.event || "未载事件").trim()}` },
+      { label: "类型：", value: `${CONTRACT_EVENT_LABELS[point.event_type] || "记载"}；${effects[point.lifecycle_effect] || "普通记载（延续）"}` },
+      ...(relationText ? [{ label: "牵涉关系：", value: relationText }] : []),
+      ...(evidenceFresh ? [{ label: "原文：", value: quotation }, { label: "出处：", value: evidence.source }]
+        : [{ label: "原文：", value: "同上（见前条原文）" }]),
+    ];
+  });
+  return { title: `${entity.title}的记载`, year: points.map((point) => point.raw_time || point.time).filter(Boolean).join("、") || "年月未载",
+    yearBelowTitle: true, sections };
+}
+// 改选别的机构：放下事件联动（图上高亮一并取消）
+watch(selectedId, (id) => {
+  if (!sansiEventFocus || sansiEventFocus.entityId === id) return;
+  sansiEventFocus = null;
+  sansiFrameRef.value?.contentWindow?.postMessage({ type: "sansi:event-focus", timepointIds: [], relationIds: [] }, window.location.origin);
+});
+function postSansiSelection(force = false, restoring = false) {
+  const frame = sansiFrameRef.value?.contentWindow;
+  const id = selectedId.value ?? null;
+  if (!frame || !sansiCaseReady || (!force && (id === sansiLastSent || id === sansiLastReceived))) return;
+  const state = sansiViewStates.value[sansiCase.value.rootId];
+  if (force && !restoring && Array.isArray(state?.focusIds)) {
+    // A late iframe load restores the complete focus state, including an empty
+    // collection. The detail panel can still show an entity outside that state.
+    postSansiViewState();
+    return;
+  }
+  sansiLastSent = id;
+  frame.postMessage({ type: "sansi:select", id, restoring, preserveFocus: false }, window.location.origin);
+}
+// Sidebar member navigation changes the detail target without replacing the
+// iframe's focus collection. Ordinary external entity selection still replaces it.
+function focusSansiEntity(id, { preserve = true } = {}) {
+  if (!sansiActive.value || !sansiCaseReady || !Number.isSafeInteger(id) || id <= 0) return false;
+  cancelSansiSelectionTimer();
+  sansiLastSent = id;
+  sansiLastReceived = id;
+  if (selectedId.value !== id) selectLinkedEntity(id);
+  sansiFrameRef.value?.contentWindow?.postMessage({ type: "sansi:select", id,
+    preserveFocus: preserve === true, restoring: false }, window.location.origin);
+  return true;
+}
+function postSansiViewState() {
+  const state = sansiViewStates.value[sansiCase.value.rootId];
+  if (!state || !sansiActive.value) return;
+  sansiFrameRef.value?.contentWindow?.postMessage({
+    type: "sansi:restore-view-state", rootId: sansiCase.value.rootId,
+    state: sanitizeSansiViewState(state),
+  }, window.location.origin);
+}
+// 沿革图就绪（sansi:case）：对齐时间轴范围、定位根机构。预画的隐藏图在进入沿革视图时补做。
+function applySansiCase(data, { render = true } = {}) {
+  const { start, end, rootId } = data;
+  if (Number(rootId) !== sansiCase.value.rootId || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  emit("relation-entity-ids", Array.isArray(data.relationEntityIds) ? data.relationEntityIds : []);
+  const rangeChanged = start !== sansiYearRange.value[0] || end !== sansiYearRange.value[1];
+  sansiYearRange.value = [start, end];
+  const firstReady = !sansiCaseReady;
+  if (rangeChanged || firstReady) sansiWarp = null;
+  sansiCaseReady = true;
+  sansiModelStatus.value = { entityId: Number(rootId), version: props.dataVersion,
+    configured: data.hasConfiguredPhases === true };
+  if (firstReady) {
+    if (restoredSansiSelection?.rootId === Number(rootId)) {
+      // 撤回恢复的子机构选择不能被 iframe 的首次就绪消息覆盖。
+      selectedId.value = restoredSansiSelection.selectedId;
+      restoredSansiSelection = null;
+      postSansiSelection(true, true);
+    } else {
+      sansiLastSent = Number(rootId);
+      sansiLastReceived = Number(rootId);
+      selectLinkedEntity(Number(rootId));
+    }
+    postSansiViewState();
+  }
+  if (render && sansiActive.value && (rangeChanged || firstReady)) renderTemplate();
+  else postSansiAxis();
+}
+function onSansiMessage(event) {
+  if (event.source !== sansiFrameRef.value?.contentWindow || event.origin !== window.location.origin) return;
+  if (event.data?.type === "sansi:case") sansiPendingCase = event.data;
+  if (!sansiActive.value) return;
+  if (event.data?.type === "sansi:event" || event.data?.type === "sansi:event-hover") {
+    onSansiEventMessage(event.data);
+    return;
+  }
+  if (event.data?.type === "sansi:view-state") {
+    if (!sansiActive.value || Number(event.data.rootId) !== sansiCase.value.rootId) return;
+    const rootId = sansiCase.value.rootId;
+    if (event.data.initial === true && sansiViewStates.value[rootId]) {
+      postSansiViewState();
+      return;
+    }
+    const next = sanitizeSansiViewState(event.data.state);
+    const previous = sansiViewStates.value[rootId] || sanitizeSansiViewState(null);
+    if (JSON.stringify(next) === JSON.stringify(previous)) {
+      if (!sansiViewStates.value[rootId]) sansiViewStates.value[rootId] = next;
+      return;
+    }
+    replaceSansiInitialState = event.data.initial === true;
+    sansiViewStates.value[rootId] = next;
+    const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+    if (svg) updateDetails(svg, { refreshTimeline: false });
+    return;
+  }
+  if (event.data?.type === "sansi:case") {
+    applySansiCase(event.data);
+    return;
+  }
+  if (!sansiCaseReady) return;
+  if (event.data?.type === "sansi:warp") {
+    sansiWarp = event.data.warp || null;
+    if (sansiActive.value) refreshSansiWarpTimeline();
+    return;
+  }
+  if (event.data?.type === "sansi:external-relation") {
+    const id = Number(event.data.id), source = Number(event.data.source), target = Number(event.data.target);
+    const relation = props.data.timelineRelations?.find(row => Number(row.id) === id);
+    if (!sansiActive.value || !relation || !entityMap.has(source) || !entityMap.has(target)) return;
+    cancelSansiSelectionTimer();
+    hierarchySelectedLink.value = null;
+    stripSelectedRelation.value = { ...relation, id, source, target };
+    emit("selection-change", { kind: "relation", id, entityId: source,
+      relatedEntityIds: [target], item: { evidenceKeys: [`R${id}`] } });
+    detailPanelScrollOffset = 0;
+    const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+    if (svg) updateDetails(svg, { refreshTimeline: false });
+    return;
+  }
+  if (event.data?.type !== "sansi:selected") return;
+  const id = event.data.id ?? null;
+  sansiLastReceived = id;
+  sansiLastSent = id;
+  // 左栏（及盖在下面的层级画板）重排约 0.2 秒，与三司图的点选动画同在一个线程：等动画放完再更新，免得动画卡顿
+  scheduleSansiSelection(id); // null 取消旧任务，左栏仍留着最后看的机构。
+}
+watch(selectedId, () => {
+  // 左栏搜索、年份导航等较新的选择，必须取消尚未落地的 iframe 点击。
+  cancelSansiSelectionTimer();
+  postSansiSelection();
+});
+watch(() => props.modelResult, payload => {
+  if (!sansiActive.value || !sansiCaseReady || Number(payload?.entityId) !== sansiCase.value.rootId) return;
+  sansiFrameRef.value?.contentWindow?.postMessage({ type: 'sansi:phase-result',
+    entityId: payload.entityId, result: payload.result }, window.location.origin);
 });
 
 watch(() => props.data, (data) => {
@@ -1026,7 +1592,11 @@ watch(() => props.data, (data) => {
   const detailOnly = data?.detailUpdateEntityId != null && !data?.revisionPreview;
   if (detailOnly) {
     const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-    if (svg) updateDetails(svg);
+    // 选着层级连线时，补载的是关系两端或统称的详情/关系来源，同样要重画关系依据
+    if (svg && (Number(data.detailUpdateEntityId) === Number(selectedId.value) || (sansiActive.value && sansiViewStates.value[sansiCase.value.rootId]?.focusIds?.includes(Number(data.detailUpdateEntityId))) || hierarchySelectedLink.value || stripSelectedRelation.value
+      || (sansiEventFocus && sansiEventEntityIds(sansiEventFocus).includes(Number(data.detailUpdateEntityId))))) {
+      updateDetails(svg, { refreshTimeline: false });
+    }
     return;
   }
   navigationStep.value = null;
@@ -1080,11 +1650,39 @@ function findTextAt(svg, x, y, tolerance = 1) {
 
 function setText(element, text) {
   if (!element) return;
-  element.replaceChildren(document.createTextNode(text || "暂无资料"));
+  element.replaceChildren(document.createTextNode(String(text ?? "")));
+}
+
+// 详情按实际裁剪视口与字体量宽，侧栏变宽后不再沿用固定字数。
+function detailLineEnd(element, text, offset, charsPerLine) {
+  const fallback = Math.min(text.length, offset + charsPerLine);
+  const viewport = element.closest?.(".detail-panel-scroll-viewport");
+  const clip = element.ownerSVGElement?.querySelector("#detail-panel-content-clip rect");
+  const matrix = element.getCTM?.();
+  const viewportMatrix = viewport?.getCTM();
+  if (!viewport || !clip || !matrix || !viewportMatrix) return fallback;
+  const right = Number(clip.getAttribute("x")) + Number(clip.getAttribute("width")) - 8;
+  const localRight = new DOMPoint(right, 0).matrixTransform(viewportMatrix).matrixTransform(matrix.inverse()).x;
+  if (!(localRight > 0)) return fallback;
+  const probe = svgElement("tspan", { visibility: "hidden" });
+  element.appendChild(probe);
+  try {
+    let low = offset + 1, high = text.length, best = low;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      probe.textContent = text.slice(offset, mid);
+      const width = probe.getComputedTextLength();
+      if (!(width > 0)) return fallback;
+      if (width <= localRight) { best = mid; low = mid + 1; }
+      else high = mid - 1;
+    }
+    return best;
+  } finally { probe.remove(); }
 }
 
 function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 7) {
   if (!element) return 0;
+  element.__nameHighlightBackground?.remove();
   const content = String(text || "暂无资料").replace(/\r\n?/g, "\n").trim();
   const lines = [];
   const closingPunctuation = /[，。；：！？、〉》）】」』]/;
@@ -1098,7 +1696,7 @@ function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 
     }
     let offset = 0;
     while (offset < normalized.length && lines.length < maxLines) {
-      let end = Math.min(normalized.length, offset + charsPerLine);
+      let end = detailLineEnd(element, normalized, offset, charsPerLine);
       while (end < normalized.length && closingPunctuation.test(normalized[end])) end += 1;
       let line = normalized.slice(offset, end);
       if (end < normalized.length && lines.length === maxLines - 1) line = `${line.slice(0, -1)}…`;
@@ -1117,6 +1715,7 @@ function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 
     tspan.textContent = line;
     element.appendChild(tspan);
   }
+  decorateSourceReferences(element, content, request => emit("source-reference", request));
   return lines.length;
 }
 
@@ -1143,7 +1742,7 @@ function wrapEvidenceText(
     const paragraphMask = evidenceHighlightMask(normalized, terms);
     let offset = 0;
     while (offset < normalized.length) {
-      let end = Math.min(normalized.length, offset + charsPerLine);
+      let end = detailLineEnd(element, normalized, offset, charsPerLine);
       while (end < normalized.length && closingPunctuation.test(normalized[end])) end += 1;
       lines.push({
         text: normalized.slice(offset, end),
@@ -1180,10 +1779,35 @@ function wrapEvidenceText(
       element.appendChild(tspan);
     });
   });
+  decorateSourceReferences(element, content, request => emit("source-reference", request));
+  renderNameHighlightBackground(element);
   return lines.length;
 }
 
-function selectLinkedEntity(entityId) {
+function renderNameHighlightBackground(element) {
+  element.__nameHighlightBackground?.remove();
+  const spans = [...element.querySelectorAll("tspan.detail-name-highlight")];
+  if (!spans.length || !element.parentNode) return;
+  const background = svgElement("g", {
+    class: "detail-name-highlight-background",
+    transform: element.getAttribute("transform") || "",
+    "pointer-events": "none", "aria-hidden": "true",
+  });
+  for (const span of spans) {
+    const box = span.getBBox();
+    if (!box.width || !span.getNumberOfChars()) continue;
+    const fontSize = Number.parseFloat(getComputedStyle(span).fontSize) || 14;
+    const baseline = span.getStartPositionOfChar(0).y;
+    background.appendChild(svgElement("rect", {
+      x: box.x - 1.5, y: baseline - fontSize * 0.85 - 1,
+      width: box.width + 3, height: fontSize + 3, rx: 1.5,
+    }));
+  }
+  element.parentNode.insertBefore(background, element);
+  element.__nameHighlightBackground = background;
+}
+
+function selectLinkedEntity(entityId, { rebuild = false } = {}) {
   const target = entityMap.get(entityId);
   if (!target) return;
   detailPanelScrollOffset = 0;
@@ -1209,10 +1833,11 @@ function selectLinkedEntity(entityId) {
       if (org) focusHierarchyContext(org, true);
     }
   }
-  refreshTemplate({ rebindControls: viewMode.value !== "composition" });
+  if (rebuild) renderTemplate();
+  else refreshTemplate({ rebindControls: viewMode.value !== "composition" });
 }
 
-// 辞典原书页图：详情栏“出处”一行的“查看原图”入口，与时间轴视图共用同一查看器。
+// 辞典原书页图：入口固定在详情区顶部，与时间轴视图共用同一查看器。
 const scanViewerRef = ref(null);
 const scanView = ref({ pages: [], title: "" });
 function openDictionaryScan(entry) {
@@ -1476,15 +2101,92 @@ function detailHeaderSlots(svg) {
   return { title, year };
 }
 
+// 关系详情（上级 → 下级）两端各带类型徽标：下级名称前留出一段横向空位（tspan dx），量出位置后把徽标画在空位上。
+const ENDPOINT_ICON_GAP = 28;
+const DETAIL_TITLE_FONT_SIZE = 18;
+const DETAIL_ICON_SIZE = 20;
+const DETAIL_ICON_X = 99.85;
+const DETAIL_TITLE_X = DETAIL_ICON_X + DETAIL_ICON_SIZE + 8;
+
+function entityTypeLetter(entity) {
+  return entityRoleLetter(entity, {
+    staffEdges: currentSnapshot.value?.staffEdges || [],
+    allStaffEdges: props.data?.staffEdges || [],
+    timepoints: props.data?.timepoints?.[String(entity?.id)] || [],
+    year: currentSnapshot.value?.year ?? null,
+    collectiveIds: collectiveEntityIds,
+  });
+}
+
+function detailTypeIcon(letterText, x, centerY, color, ariaLabel) {
+  const icon = svgElement("g", {
+    class: "detail-entity-type-icon",
+    transform: `translate(${-DETAIL_CONTENT_LEFT_SHIFT} 0)`,
+    role: "img", "aria-label": ariaLabel,
+  });
+  icon.appendChild(svgElement("rect", {
+    x, y: centerY - DETAIL_ICON_SIZE / 2, width: DETAIL_ICON_SIZE, height: DETAIL_ICON_SIZE, rx: 3, fill: color,
+  }));
+  const letter = svgElement("text", {
+    x: x + DETAIL_ICON_SIZE / 2, y: centerY, "text-anchor": "middle",
+    "dominant-baseline": "central", fill: "#fff",
+    "font-size": 14, "font-family": LEFT_PANEL_FONT,
+  });
+  letter.textContent = letterText;
+  icon.appendChild(letter);
+  return icon;
+}
+
 function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const slots = detailHeaderSlots(svg);
-  setText(slots.title, titleText);
+  // 详情标题须小于栏目标题“详情”（24.45 × 0.82 ≈ 20），模板原为 22 号，反而更大
+  slots.title?.style.setProperty("font-size", `${DETAIL_TITLE_FONT_SIZE}px`);
+  const endpoints = Array.isArray(options.endpoints) && options.endpoints.length === 2 && options.endpoints.every(Boolean)
+    ? options.endpoints : null;
+  const endpointPrefix = endpoints ? `${endpoints[0].title} → ` : "";
+  if (endpoints && slots.title) {
+    const tail = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+    tail.setAttribute("dx", String(ENDPOINT_ICON_GAP));
+    tail.textContent = endpoints[1].title;
+    slots.title.replaceChildren(document.createTextNode(endpointPrefix), tail);
+  } else {
+    setText(slots.title, titleText);
+  }
   setText(slots.year, yearText);
+  // 保留机构名称，仅隐藏旁边的制度截面描述。
+  slots.title?.style.removeProperty("display");
+  slots.year?.style.setProperty("display", "none");
   clearTextWidthConstraint(slots.title);
   clearTextWidthConstraint(slots.year);
   if (!slots.title || !slots.year) return { ...slots, contentOffsetY: 0 };
 
-  slots.title.setAttribute("transform", "translate(99.85 505.87)");
+  svg.querySelectorAll(".detail-entity-type-icon").forEach((node) => node.remove());
+  const entityType = (endpoints ? endpoints[0] : options.entity)?.type;
+  const hasTypeIcon = entityType === "机构" || entityType === "官职";
+  if (hasTypeIcon) {
+    const titleBox = slots.title.getBBox();
+    const centerY = 505.87 + titleBox.y + titleBox.height / 2;
+    const titleColor = getComputedStyle(slots.title).fill || "#563905";
+    const first = endpoints ? endpoints[0] : options.entity;
+    const letter = entityTypeLetter(first) || (entityType === "机构" ? "机" : "官");
+    slots.title.parentNode.insertBefore(
+      detailTypeIcon(letter, DETAIL_ICON_X, centerY, titleColor, letter === "吏" ? "吏" : letter === "统" ? "统称" : entityType),
+      slots.title,
+    );
+    if (endpoints) {
+      // 第二端徽标落在占位空格上（标题位置先按有徽标排好再量）
+      slots.title.setAttribute("transform", `translate(${DETAIL_TITLE_X - DETAIL_CONTENT_LEFT_SHIFT} 505.87)`);
+      const before = slots.title.getSubStringLength(0, endpointPrefix.length);
+      const second = endpoints[1];
+      const secondLetter = entityTypeLetter(second) || (second.type === "机构" ? "机" : "官");
+      slots.title.parentNode.insertBefore(
+        detailTypeIcon(secondLetter, DETAIL_TITLE_X + before + (ENDPOINT_ICON_GAP - DETAIL_ICON_SIZE) / 2, centerY, titleColor,
+          secondLetter === "吏" ? "吏" : secondLetter === "统" ? "统称" : second.type),
+        slots.title,
+      );
+    }
+  }
+  slots.title.setAttribute("transform", `translate(${(hasTypeIcon ? DETAIL_TITLE_X : DETAIL_ICON_X) - DETAIL_CONTENT_LEFT_SHIFT} 505.87)`);
   slots.year.setAttribute("transform", "translate(189.74 502.91)");
   const layout = detailHeaderLayout({
     titleWidth: slots.title.getComputedTextLength(),
@@ -1500,6 +2202,15 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
     // 细长标题栏下，详情框向上延伸，把机构分类、机构时间线、机构详情三块一并框住；
     // 机构名一行留在框内。左边外移到 LEFT_FRAME_LEFT，给各块标题留出与右侧相当的空隙。
     const frameTop = LEFT_FRAME_TOP - detailPanelShift();
+    // 顶边由左栏自身闭合，不依赖标题栏底线的长度或偏移。
+    if (panelGroup && !panelGroup.__frameTopLine) {
+      panelGroup.__frameTopLine = svgElement("line", { class: "left-column-top-border", stroke: "#563905", "stroke-width": 1.15 });
+      panelGroup.appendChild(panelGroup.__frameTopLine);
+    }
+    panelGroup?.__frameTopLine?.setAttribute("x1", LEFT_FRAME_LEFT);
+    panelGroup?.__frameTopLine?.setAttribute("x2", leftFrameRight());
+    panelGroup?.__frameTopLine?.setAttribute("y1", frameTop);
+    panelGroup?.__frameTopLine?.setAttribute("y2", frameTop);
     // 左边与右侧分割线调浅；底边保持原深色（顶边是标题栏底线，也是原色）。
     // 原稿两条折线：左折线只留左边，右折线改作底边，分割线另画一条。
     panelGroup?.__topLeftBorder?.setAttribute("points", `${LEFT_FRAME_LEFT} ${frameTop} ${LEFT_FRAME_LEFT} ${detailPanelBottom()}`);
@@ -1524,7 +2235,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   }
   return {
     ...slots,
-    contentOffsetY: layout.stacked ? 20 : 0,
+    contentOffsetY: 0,
   };
 }
 
@@ -1791,6 +2502,7 @@ const CATEGORY_COLLAPSE = 128 * (1 - CATEGORY_BUTTON_SCALE);
 // 切换时整张画板按缓存重建。
 let categoryPanelCollapsed = false;
 let timelinePanelCollapsed = false;
+let detailPanelCollapsed = false;
 // 整个左栏可折起（细长标题栏下）：折起后左栏只剩一条窄竖条（点它展开），
 // 层级树与编制区的左界从 476 移到 COLLAPSED_MAIN_LEFT，空间给右边的树；底部时间轴不动。
 let leftColumnCollapsed = false;
@@ -1803,7 +2515,7 @@ const SECTION_HEADING_STEP = 14.4 + 12 + 18;
 // “机构详情”标题基线 = DETAIL_HEADING_BASE + detailPanelShift()（压在详情框机构名一行之上）
 const DETAIL_HEADING_BASE = 459.6;
 // “机构时间线”标题基线：机构分类折起时随之上移
-const stripTitleY = () => 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0);
+const stripTitleY = () => 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0) + sectionOffset("filter");
 const CATEGORY_FOLD = 117.4;
 const categoryFolded = () => headerLayout().compact && categoryPanelCollapsed;
 // 层级视图下“机构分类”之后是“设置”块：标题（在原“时间线”标题处）+ 一行四个设置控件（下划线下 10），
@@ -1814,6 +2526,9 @@ const categoryFolded = () => headerLayout().compact && categoryPanelCollapsed;
 const FILTER_SEARCH_HEIGHT = 24;
 const FILTER_SEARCH_BLOCK = 89.6;
 const FILTER_SETTINGS_ROW = 32;
+// 四个纯文字控件等宽排成一行，最窄左栏也保留原字号。
+const settingsButtonWidth = () => Math.min(122 * 0.68, (371 + leftExtra() - 3 * 6) / 4);
+const settingsButtonX = (index) => 88 + index * (settingsButtonWidth() + 6);
 let settingsPanelCollapsed = false;
 const filterSectionActive = () => headerLayout().compact && ["hierarchy", "composition"].includes(viewMode.value);
 const leftOptionsRow = () => (filterSectionActive()
@@ -1821,19 +2536,28 @@ const leftOptionsRow = () => (filterSectionActive()
     ? SECTION_HEADING_STEP
     : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0))
   : 0);
+// 筛选折起释放的高度优先给时间线：详情位置不动；时间线也折起时仍由详情接收。
+const filterReleasedHeight = () => filterSectionActive() && settingsPanelCollapsed
+  ? FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0) - SECTION_HEADING_STEP
+  : 0;
 // 设置控件是否露出（左栏折起或设置块折起时都藏）；“调整上下级”是 App 里的网页按钮，靠事件同步位置与显隐
 // 搜索结果列表展开时也暂藏（网页按钮浮在画布之上，会压住列表）
 let entitySearchListOpen = false;
 const leftSettingsVisible = () => !leftColumnFolded() && !settingsPanelCollapsed && !entitySearchListOpen;
 // “设置”标题基线：紧接机构分类（随其折叠上移），即不计设置块时“时间线”标题所在处
-const settingsHeadingY = () => stripTitleY() - leftOptionsRow();
+const settingsHeadingY = () => stripTitleY() - sectionOffset("filter") - leftOptionsRow() + sectionOffset("category");
 // 设置控件的 y：细长标题栏下在“设置”下划线下 10，否则沿用标题栏布局
 const settingsControlY = () => (headerLayout().compact
   ? settingsHeadingY() + 14.4 + 10 + FILTER_SETTINGS_ROW
   : headerLayout().settingsY);
 let lastSettingsLayoutKey = "";
 function emitSettingsLayout() {
-  const layout = { visible: leftSettingsVisible(), y: settingsControlY() };
+  const layout = {
+    visible: leftSettingsVisible(),
+    x: settingsButtonX(3),
+    width: settingsButtonWidth(),
+    y: settingsControlY(),
+  };
   const key = JSON.stringify(layout);
   if (key === lastSettingsLayoutKey) return;
   lastSettingsLayoutKey = key;
@@ -1871,7 +2595,7 @@ function arrangeLeftPanel(svg) {
     const center = box ? box.x + box.width / 2 : 0;
     const dx = box ? LEFT_COMPACT.columnLeft + pitch * (CATEGORY_NAMES.indexOf(category) + 0.5) - center : 0;
     group.setAttribute("transform", box
-      ? `translate(${dx} ${shift + LEFT_COMPACT.buttons}) translate(${center} ${box.y}) scale(${CATEGORY_BUTTON_SCALE}) translate(${-center} ${-box.y})`
+      ? `translate(${dx} ${shift + LEFT_COMPACT.buttons}) translate(${center} ${box.y}) scale(${Math.min(CATEGORY_BUTTON_SCALE, (pitch - 4) / box.width)}) translate(${-center} ${-box.y})`
       : `translate(0 ${shift})`);
     group.style.display = categoryFolded() ? "none" : "";
   }
@@ -1894,11 +2618,12 @@ function renderCategoryFoldToggle(svg) {
   svg.appendChild(toggle);
 }
 
-// 整个左栏的折叠：展开时在左栏右上角放“收起 ◂”；折起时藏起左栏全部内容，只留左侧一条窄竖条（“展开 ▸”）。
+// 左栏展开与收起均使用侧边中间的箭头按钮，折起时不保留竖条。
 function renderLeftColumnFold(svg) {
   svg.querySelector(".left-column-fold")?.remove();
   if (!["hierarchy", "composition"].includes(viewMode.value) || !headerLayout().compact) return;
   const flip = (event) => {
+    event.preventDefault();
     event.stopPropagation();
     leftColumnCollapsed = !leftColumnCollapsed;
     renderTemplate();
@@ -1923,27 +2648,20 @@ function renderLeftColumnFold(svg) {
       if (box.right < 470 && box.left >= 70 && box.top >= LEFT_FRAME_TOP - 4) element.style.display = "none";
     }
     svg.querySelector(".detail-panel-group")?.style.setProperty("display", "none");
-    const tabTop = LEFT_FRAME_TOP, tabBottom = 1024;
-    control.appendChild(svgElement("rect", { x: 79.61, y: tabTop, width: LEFT_TAB_WIDTH, height: tabBottom - tabTop, fill: "transparent" }));
-    control.appendChild(svgElement("polyline", {
-      points: `79.61 ${tabTop} 79.61 ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabBottom} ${79.61 + LEFT_TAB_WIDTH} ${tabTop}`,
-      fill: "none", stroke: "#563905", "stroke-width": 1,
-    }));
-    [..."展开", "▸"].forEach((char, index) => {
-      const text = svgElement("text", { x: 79.61 + LEFT_TAB_WIDTH / 2, y: tabTop + 26 + index * 16, fill: char === "▸" ? "#918069" : "#563905",
-        "font-size": char === "▸" ? 12 : 14, "text-anchor": "middle" });
-      text.textContent = char;
-      control.appendChild(text);
-    });
   } else {
-    // 与左栏第一个块标题“机构分类”同一行
-    const rowY = 95;
-    const label = svgElement("text", { x: leftFrameRight() - 8, y: rowY, fill: "#918069", "font-size": 12, "text-anchor": "end" });
-    label.textContent = "收起 ◂";
-    control.appendChild(svgElement("rect", { x: leftFrameRight() - 52, y: rowY - 17, width: 48, height: 24, fill: "transparent" }));
-    control.appendChild(label);
     appendLeftColumnResizer(svg);
   }
+  const centerY = (LEFT_FRAME_TOP + 1024) / 2;
+  const buttonX = leftColumnCollapsed ? LEFT_FRAME_LEFT : leftFrameRight() - 20;
+  control.appendChild(svgElement("rect", {
+    x: buttonX, y: centerY - 32, width: 20, height: 64, fill: "transparent",
+  }));
+  control.appendChild(svgElement("path", {
+    d: leftColumnCollapsed ? "M6 3 L11 8 L6 13" : "M10 3 L5 8 L10 13",
+    transform: `translate(${buttonX + 2} ${centerY - 8})`,
+    fill: "none", stroke: "#918069", "stroke-width": 1.4,
+    "pointer-events": "none",
+  }));
   control.addEventListener("click", flip);
   control.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") flip(event); });
   svg.appendChild(control);
@@ -1956,9 +2674,10 @@ function appendLeftColumnResizer(svg) {
   const handle = svgElement("rect", { class: "left-column-resizer", x: x - 5, y: LEFT_FRAME_TOP, width: 10,
     height: 1024 - LEFT_FRAME_TOP, fill: "transparent", cursor: "col-resize" });
   handle.appendChild(svgElement("title", {}));
-  handle.firstChild.textContent = "拖动调整左栏宽度";
+  handle.firstChild.textContent = "左右拖动调整左栏宽度，双击恢复默认";
+  handle.style.touchAction = "none";
   const toSvgX = (event) => new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
-  const clampX = (value) => Math.max(LEFT_FRAME_RIGHT_BASE, Math.min(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MAX, value));
+  const clampX = (value) => Math.max(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MIN, Math.min(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MAX, value));
   handle.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1975,7 +2694,7 @@ function appendLeftColumnResizer(svg) {
       window.removeEventListener("pointercancel", up);
       guide.remove();
       leftColumnExtra = Math.round(clampX(toSvgX(upEvent)) - LEFT_FRAME_RIGHT_BASE);
-      try { window.localStorage.setItem("song-left-column-extra", String(leftColumnExtra)); } catch { /* 存不了就只在本次生效 */ }
+      try { window.localStorage.setItem(LEFT_COLUMN_WIDTH_KEY, String(leftColumnExtra)); } catch { /* 存不了就只在本次生效 */ }
       renderTemplate();
     };
     // 拖动在窗口上跟踪，指针离开 10 宽的把手也不断
@@ -1985,8 +2704,8 @@ function appendLeftColumnResizer(svg) {
   });
   handle.addEventListener("dblclick", (event) => {
     event.stopPropagation();
-    leftColumnExtra = 0;
-    try { window.localStorage.setItem("song-left-column-extra", "0"); } catch { /* 同上 */ }
+    leftColumnExtra = LEFT_COLUMN_EXTRA_DEFAULT;
+    try { window.localStorage.setItem(LEFT_COLUMN_WIDTH_KEY, String(leftColumnExtra)); } catch { /* 同上 */ }
     renderTemplate();
   });
   svg.appendChild(handle);
@@ -2023,6 +2742,8 @@ function renderLeftPanelSummary(svg) {
 // （用 visibility，不碰各控件自己按视图切换的 display）。
 function renderSettingsSection(svg) {
   svg.querySelector(".left-settings-section")?.remove();
+  svg.querySelector(".entity-search-results")?.remove();
+  entitySearchListOpen = false;
   emitSettingsLayout();
   const active = filterSectionActive() && !leftColumnFolded();
   const headingY = settingsHeadingY();
@@ -2067,6 +2788,28 @@ function searchEntities(query, limit = 30) {
     .map((hit) => hit.entity);
 }
 
+function locateSearchEntity(entity) {
+  const year = searchNavigationYear({
+    timepoints: props.data.timepoints[String(entity.id)] || [],
+    minYear: YEAR_MIN, maxYear: YEAR_MAX,
+    isVisible: candidate => yearSnapshot(candidate).entityIds.has(entity.id),
+  });
+  if (year != null) {
+    selectedRange.value = [year, year];
+    pendingRange.value = [year, year];
+    timelineSelectionActive.value = true;
+    intraYearMoment.value = null;
+    focusedTransition.value = null;
+  }
+  if (viewMode.value === "composition") {
+    const institutionId = entity.type === "机构" ? entity.id
+      : staffEdgesForView().find(edge => edge.official === entity.id)?.org;
+    if (institutionId != null) compositionFocusId.value = institutionId;
+  }
+  // 搜索统一回到首次出现，并让底部刷选与主图在同一次重绘中更新。
+  selectLinkedEntity(entity.id, { rebuild: year != null });
+}
+
 function appendEntitySearch(svg, layer, top) {
   const left = 88, width = 371 + leftExtra();
   const rowHeight = 24, listMax = 240;
@@ -2079,74 +2822,132 @@ function appendEntitySearch(svg, layer, top) {
   };
   const box = html("div", `position:relative;width:100%;height:100%;font-family:${LEFT_PANEL_FONT};color:#563905;`);
   const input = html("input", "box-sizing:border-box;width:100%;height:"
-    + `${FILTER_SEARCH_HEIGHT}px;padding:2px 8px;border:.8px solid #563905;border-radius:0;background:transparent;`
+    + `${FILTER_SEARCH_HEIGHT}px;padding:2px 28px 2px 8px;border:.8px solid #563905;border-radius:0;background:transparent;`
     + `font:inherit;font-size:12px;color:#563905;outline:none;`);
   input.setAttribute("type", "search");
+  input.classList.add("entity-search-input");
   input.setAttribute("placeholder", "搜索机构或官职");
   input.setAttribute("aria-label", "搜索机构或官职");
   input.value = entitySearchQuery;
-  const list = html("div", `position:absolute;left:0;right:0;top:${FILTER_SEARCH_HEIGHT - 1}px;max-height:${listMax}px;overflow-y:auto;`
-    + "box-sizing:border-box;border:.8px solid #563905;background:#f5f3ec;display:none;");
+  const clearButton = html("button");
+  clearButton.classList.add("entity-search-clear");
+  clearButton.setAttribute("type", "button");
+  clearButton.setAttribute("aria-label", "清除搜索");
+  clearButton.hidden = !input.value;
+  const clearIcon = svgElement("svg", { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": "true" });
+  clearIcon.appendChild(svgElement("path", { d: "M2 2L8 8M8 2L2 8", fill: "none", stroke: "currentColor", "stroke-width": 1 }));
+  clearButton.appendChild(clearIcon);
+  // 结果列表独立置顶；移动包含输入框的 SVG 会令正在输入的控件失焦。
+  const popup = svgElement("foreignObject", {
+    class: "entity-search-results", x: left, y: top + FILTER_SEARCH_HEIGHT - 1,
+    width, height: 0, visibility: "hidden",
+  });
+  const list = html("div", `width:100%;height:100%;overflow-y:auto;font-family:${LEFT_PANEL_FONT};color:#563905;`
+    + "box-sizing:border-box;border:.8px solid #563905;");
+  list.classList.add("entity-search-list");
   list.setAttribute("role", "listbox");
-  box.append(input, list);
+  list.id = "entity-search-options";
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-expanded", "false");
+  box.appendChild(input);
+  box.appendChild(clearButton);
   viewport.appendChild(box);
   layer.appendChild(viewport);
-  for (const type of ["wheel", "pointerdown", "mousedown", "click", "dblclick"]) box.addEventListener(type, (event) => event.stopPropagation());
+  popup.appendChild(list);
+  svg.appendChild(popup);
+  for (const container of [box, list]) {
+    for (const type of ["wheel", "pointerdown", "mousedown", "click", "dblclick"]) {
+      container.addEventListener(type, (event) => event.stopPropagation());
+    }
+  }
+  // 鼠标选择候选项时保持输入焦点，避免 blur 先于 click 关闭列表。
+  list.addEventListener("mousedown", (event) => event.preventDefault());
 
   let results = [];
   let activeIndex = -1;
+  let composing = false;
   const choose = (entity) => {
     entitySearchQuery = entity.title;
-    entitySearchListOpen = false;
-    selectLinkedEntity(entity.id);
+    close();
+    locateSearchEntity(entity);
   };
   const close = () => {
-    list.style.display = "none";
-    viewport.setAttribute("height", FILTER_SEARCH_HEIGHT);
+    if (!viewport.isConnected) return;
+    popup.setAttribute("visibility", "hidden");
+    popup.setAttribute("height", "0");
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
     entitySearchListOpen = false;
     emitSettingsLayout();
+  };
+  const paintActive = () => {
+    for (const [index, row] of [...list.querySelectorAll('[role="option"]')].entries()) {
+      const active = index === activeIndex;
+      row.style.background = active ? "#a5a68d4d" : "";
+      row.setAttribute("aria-selected", String(active));
+    }
+    if (results[activeIndex]) input.setAttribute("aria-activedescendant", `entity-search-option-${activeIndex}`);
+    else input.removeAttribute("aria-activedescendant");
   };
   const paint = () => {
     list.replaceChildren();
     results.forEach((entity, index) => {
       const row = html("div", `display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:3px 8px;cursor:pointer;`
-        + `font-size:12px;line-height:${rowHeight - 6}px;${index === activeIndex ? "background:#e6dcd4;" : ""}`);
+        + `font-size:12px;line-height:${rowHeight - 6}px;`);
       row.setAttribute("role", "option");
+      row.id = `entity-search-option-${index}`;
       row.appendChild(html("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", entity.title));
       const tag = entity.type === "机构" ? `机构 · ${entityCategory(entity)}` : "官职";
       row.appendChild(html("span", "flex:none;font-size:11px;color:#918069;", tag));
-      row.addEventListener("mouseenter", () => { activeIndex = index; paint(); });
+      row.addEventListener("mouseenter", () => { activeIndex = index; paintActive(); });
       row.addEventListener("click", (event) => { event.stopPropagation(); choose(entity); });
       list.appendChild(row);
     });
+    paintActive();
     if (!results.length && input.value.trim()) list.appendChild(html("div", "padding:4px 8px;font-size:12px;color:#756156;", "没有匹配的机构或官职"));
     const open = Boolean(input.value.trim()) && document.activeElement === input;
-    list.style.display = open ? "" : "none";
+    popup.setAttribute("visibility", open ? "visible" : "hidden");
+    input.setAttribute("aria-expanded", String(open));
     if (entitySearchListOpen !== open) {
       entitySearchListOpen = open;
       emitSettingsLayout();
     }
     const listHeight = open ? Math.min(listMax, Math.max(1, results.length) * rowHeight + 2) : 0;
-    viewport.setAttribute("height", FILTER_SEARCH_HEIGHT + listHeight);
-    // 列表浮在其他左栏内容之上
-    if (open) svg.appendChild(layer);
+    popup.setAttribute("height", String(listHeight));
+    // 只移动结果列表，输入框始终保持原 DOM 位置与焦点。
+    if (open) svg.appendChild(popup);
   };
   const update = () => {
     entitySearchQuery = input.value;
+    clearButton.hidden = !input.value;
+    if (composing) return;
     results = searchEntities(input.value);
     activeIndex = results.length ? 0 : -1;
     paint();
   };
   input.addEventListener("input", update);
+  clearButton.addEventListener("mousedown", (event) => event.preventDefault());
+  clearButton.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+    update();
+  });
   input.addEventListener("focus", update);
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; update(); });
+  input.addEventListener("blur", () => setTimeout(() => {
+    if (document.activeElement !== input) close();
+  }, 150));
   input.addEventListener("keydown", (event) => {
     event.stopPropagation();
+    if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!results.length) return;
       activeIndex = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
-      paint();
+      paintActive();
       list.children[activeIndex]?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter") {
       event.preventDefault();
@@ -2171,7 +2972,133 @@ function stripFocusFor(entity) {
 // 点一条记载即跳到该年，详情框随之换成该年截面并在最前列出所点记载；详情所在年份的记载以浅底标出。
 let stripScroll = null; // { entityId, top, focusKey }：重绘时保留列表滚动位置，所点或当年记载变化时滚到它
 
+// 统称传到实例的派生设撤记载，数据整体替换时重建。
+let stripInheritedCache = { data: null, map: new Map() };
+function stripInheritedLifecycle() {
+  const data = toRaw(props.data);
+  if (stripInheritedCache.data !== data) stripInheritedCache = { data, map: collectiveLifecycleTimepoints(data) };
+  return stripInheritedCache.map;
+}
+
+// 时间线下的“牵涉机构”：changeRelations 按记载（时间点）归档，记下对方机构、方向与关系名。
+// 数据整体替换时重建。
+let stripRelationCache = { data: null, index: new Map() };
+function stripRelationIndex() {
+  const data = toRaw(props.data);
+  if (stripRelationCache.data === data) return stripRelationCache.index;
+  const index = new Map();
+  const push = (timepointId, entry) => {
+    if (timepointId == null) return;
+    if (!index.has(timepointId)) index.set(timepointId, []);
+    const list = index.get(timepointId);
+    if (!list.some((item) => item.otherId === entry.otherId && item.outgoing === entry.outgoing)) list.push(entry);
+  };
+  for (const relation of data?.changeRelations || []) {
+    const label = String(relation.display_relation_type || relation.relation_type || "关联").replace(/（[^）]*）|\([^)]*\)/g, "");
+    push(relation.source_timepoint_id, { otherId: relation.target, outgoing: true, label, relation });
+    push(relation.target_timepoint_id, { otherId: relation.source, outgoing: false, label, relation });
+  }
+  stripRelationCache = { data, index };
+  return index;
+}
+
+function timelineSpareHeight(available, contentHeight) {
+  return Math.max(0, available - contentHeight);
+}
+
+function renderLeftSectionResizers(svg) {
+  svg.querySelector(".left-section-resizers")?.remove();
+  if (!headerLayout().compact || leftColumnFolded() || !["hierarchy", "composition"].includes(viewMode.value)) return;
+  const categoryHeading = [...svg.querySelectorAll("text")].find(node => normalizeText(node) === "机构分类");
+  const categoryY = position(categoryHeading)?.y ?? 98;
+  const filterY = settingsHeadingY(), timelineY = stripTitleY();
+  const detailY = DETAIL_HEADING_BASE + detailPanelShift();
+  const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0);
+  const specs = [
+    { key: "category", name: "机构分类与数据筛选", y: filterY, min: categoryY + 135, max: 824 - filterMin,
+      enabled: !categoryPanelCollapsed && !settingsPanelCollapsed },
+    { key: "filter", name: "数据筛选与时间线", y: timelineY, min: filterY + filterMin, max: 824,
+      enabled: !settingsPanelCollapsed && !timelinePanelCollapsed && !timelineAbsent() },
+    { key: "detail", name: "时间线与详情", y: detailY, min: timelineY + 80, max: 904,
+      enabled: !timelinePanelCollapsed && !timelineAbsent() && !detailPanelCollapsed },
+  ];
+  const layer = svgElement("g", { class: "left-section-resizers" });
+  svg.appendChild(layer);
+  for (const spec of specs) {
+    if (!spec.enabled || spec.max < spec.min) continue;
+    const y = spec.y - 29;
+    const group = svgElement("g", { role: "separator", tabindex: "0", cursor: "row-resize",
+      "aria-label": `调整${spec.name}高度`, "aria-orientation": "horizontal",
+      "aria-valuemin": spec.min, "aria-valuemax": spec.max, "aria-valuenow": spec.y });
+    const line = svgElement("line", { x1: 88, x2: leftFrameRight() - 12, y1: y, y2: y,
+      stroke: "#918069", "stroke-opacity": 0.2, "stroke-width": 1 });
+    group.append(line, svgElement("rect", { x: 84, y: y - 5, width: leftFrameRight() - 92,
+      height: 10, fill: "transparent", style: "touch-action:none" }));
+    group.addEventListener("mouseenter", () => line.setAttribute("stroke-opacity", "0.75"));
+    group.addEventListener("mouseleave", () => line.setAttribute("stroke-opacity", "0.2"));
+    const apply = (nextY) => {
+      const bounded = clampSectionBoundary(nextY, spec.min, spec.max);
+      if (bounded == null) return;
+      // 第一次接管第三边界从实际显示位置开始，避免短列表让出的高度突然弹回。
+      const base = sectionOffset(spec.key) - (spec.key === "detail" ? timelineUnusedHeight : 0);
+      leftSectionSizes[spec.key] = base + bounded - spec.y;
+      saveSectionSizes();
+      renderTemplate();
+    };
+    group.addEventListener("dblclick", event => {
+      event.preventDefault(); event.stopPropagation();
+      leftSectionSizes[spec.key] = spec.key === "detail" ? null : 0;
+      saveSectionSizes(); renderTemplate();
+    });
+    group.addEventListener("keydown", event => {
+      if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault(); event.stopPropagation();
+        apply(spec.y + (event.key === "ArrowUp" ? -1 : 1) * (event.shiftKey ? 20 : 5));
+      }
+    });
+    group.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.preventDefault(); event.stopPropagation();
+      cancelSectionResize?.();
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return;
+      const inverse = matrix.inverse();
+      const start = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse).y;
+      let next = spec.y;
+      const guide = line.cloneNode(true);
+      guide.setAttribute("stroke-opacity", "0.9"); guide.setAttribute("stroke-dasharray", "4 3");
+      layer.appendChild(guide);
+      const previousCursor = document.body.style.cursor;
+      const previousSelect = document.body.style.userSelect;
+      document.body.style.cursor = "row-resize"; document.body.style.userSelect = "none";
+      const move = pointer => {
+        if (pointer.pointerId !== event.pointerId) return;
+        const point = new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(inverse);
+        next = clampSectionBoundary(spec.y + point.y - start, spec.min, spec.max) ?? spec.y;
+        guide.setAttribute("y1", next - 29); guide.setAttribute("y2", next - 29);
+      };
+      const cleanup = () => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel); window.removeEventListener("blur", cleanup);
+        document.body.style.cursor = previousCursor; document.body.style.userSelect = previousSelect;
+        guide.remove(); cancelSectionResize = null;
+      };
+      const up = pointer => {
+        if (pointer.pointerId !== event.pointerId) return;
+        move(pointer); cleanup();
+        if (Math.abs(next - spec.y) > 0.5) apply(next);
+      };
+      const cancel = pointer => { if (pointer.pointerId === event.pointerId) cleanup(); };
+      cancelSectionResize = cleanup;
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel); window.addEventListener("blur", cleanup);
+    });
+    layer.appendChild(group);
+  }
+}
+
 function renderEntityTimelineStrip(svg) {
+  timelineUnusedHeight = 0;
   svg.querySelector(".entity-timeline-strip")?.remove();
   if (!["hierarchy", "composition"].includes(viewMode.value) || !headerLayout().compact || leftColumnFolded()) return;
   const left = 88, right = 444 + leftExtra();
@@ -2180,7 +3107,10 @@ function renderEntityTimelineStrip(svg) {
   // 不借用原稿的 cls-41 / cls-5 类名——各画板的类名含义不同（编制画板里 cls-41 是竖排字），一律写明属性。
   const titleY = stripTitleY(), listTop = titleY + 22;
   // “机构详情”标题压在详情框标题（机构名）上方，详情框随 ENTITY_STRIP_HEIGHT 下移
-  const detailTitleY = DETAIL_HEADING_BASE + detailPanelShift();
+  // Collapsed details dock at the frame bottom, giving their height to the timeline.
+  const detailTitleY = detailPanelCollapsed
+    ? detailPanelBottom() + detailPanelShift() - 28
+    : DETAIL_HEADING_BASE + detailPanelShift();
   // 列表底到“详情”标题字顶（基线上约 18）只留约 8，与标题下划线到内容的间距相当
   const listBottom = detailTitleY - 26;
   const layer = svgElement("g", { class: "entity-timeline-strip", "font-family": LEFT_PANEL_FONT });
@@ -2194,14 +3124,26 @@ function renderEntityTimelineStrip(svg) {
     layer.appendChild(heading);
     layer.appendChild(svgElement("line", { x1: 88.53, x2: 261.28, y1: baseline + 14.4, y2: baseline + 14.4, stroke: "#351704", "stroke-width": 0.82 }));
   };
-  sectionHeading("时间线", titleY);
+  const absent = timelineAbsent();
+  if (!absent) sectionHeading("时间线", titleY);
   sectionHeading("详情", detailTitleY);
+  const detailHeadingNodes = [...layer.children].slice(-2);
   svg.appendChild(layer);
+  if (!absent) {
+    layer.appendChild(sectionFoldToggle({
+      name: "时间线", baseline: titleY, arrowX: 156, collapsed: timelinePanelCollapsed,
+      onFlip: () => { timelinePanelCollapsed = !timelinePanelCollapsed; },
+    }));
+  }
   layer.appendChild(sectionFoldToggle({
-    name: "时间线", baseline: titleY, arrowX: 156, collapsed: timelinePanelCollapsed,
-    onFlip: () => { timelinePanelCollapsed = !timelinePanelCollapsed; },
+    name: "详情", baseline: detailTitleY, arrowX: 136, collapsed: detailPanelCollapsed,
+    onFlip: () => { detailPanelCollapsed = !detailPanelCollapsed; },
   }));
-  if (timelinePanelCollapsed) return;
+  detailHeadingNodes.push(layer.lastElementChild);
+  const detailGroup = svg.querySelector(".detail-panel-group");
+  detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
+  detailGroup?.classList.toggle("is-section-collapsed", detailPanelCollapsed);
+  if (timelinePanelCollapsed || absent) return;
   const html = (tag, style = "", text = null) => {
     const element = document.createElementNS("http://www.w3.org/1999/xhtml", tag);
     if (style) element.setAttribute("style", style);
@@ -2212,77 +3154,143 @@ function renderEntityTimelineStrip(svg) {
   const scroll = html("div", `height:100%;overflow-y:auto;overflow-x:hidden;box-sizing:border-box;padding:2px 4px 2px 2px;font-family:${LEFT_PANEL_FONT};color:#563905;`);
   viewport.appendChild(scroll);
   layer.appendChild(viewport);
+  // 在同次绘制中量取自然内容高度，短列表把空白交给详情，长列表保持原有高度和滚动。
+  const fitTimelineContent = () => {
+    if (detailPanelCollapsed || leftSectionSizes.detail !== null) return;
+    scroll.style.height = "auto";
+    const contentHeight = Math.ceil(scroll.scrollHeight);
+    scroll.style.height = "100%";
+    const available = listBottom - listTop;
+    // 先给时间线可用空间，实际内容用不完时再让给详情。
+    timelineUnusedHeight = timelineSpareHeight(available, contentHeight);
+    viewport.setAttribute("height", String(Math.max(0, available - timelineUnusedHeight)));
+    for (const node of detailHeadingNodes) {
+      const original = node.getAttribute("transform") || "";
+      node.setAttribute("transform", `translate(0 ${-timelineUnusedHeight}) ${original}`);
+    }
+    detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
+  };
   // 列表自己滚动，不带动画布的缩放与平移
   for (const type of ["wheel", "pointerdown", "mousedown", "dblclick"]) scroll.addEventListener(type, (event) => event.stopPropagation());
   const entity = selectedEntity();
   if (!entity) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;padding-top:6px;", "点选一个机构，这里列出它的逐条记载"));
+    fitTimelineContent();
     return;
-  }
-  // 存续段：逐年截面的出现/消失（与层级图同一口径）
-  let segments = [];
-  if (entity.type === "机构" && nodeChangeTimeline) {
-    nodeChangeInitialState ??= nodeStateForYear(toRaw(props.data), YEAR_MIN);
-    segments = presenceSegments({
-      initiallyPresent: nodeChangeInitialState.ids.has(entity.id),
-      changes: nodeChangeTimeline.get(entity.id) || [],
-      yearMin: YEAR_MIN,
-      yearMax: YEAR_MAX,
-    });
   }
   // 记载：有纪年的按年份排，无纪年的列在最后
   const yearOf = (item) => (item.year_start == null || item.year_start === "" || !Number.isFinite(Number(item.year_start)) ? null : Number(item.year_start));
-  const events = (props.data.timepoints[String(entity.id)] || [])
+  // 统称的整体设撤传到本实例的派生记载（见 shared/collective_lifecycle.js）一并列出
+  const ownPoints = props.data.timepoints[String(entity.id)] || [];
+  const chainPositions = timelineChainPositions(ownPoints);
+  const events = [...ownPoints, ...(stripInheritedLifecycle().get(entity.id) || [])]
     .map((item) => ({ id: item.id, year: yearOf(item), kind: item.event_type, item }))
-    .sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity) || (a.item.sort_order ?? 0) - (b.item.sort_order ?? 0));
+    .sort((a, b) => compareTimelineEvents(a, b, chainPositions));
   const focused = stripFocusFor(entity);
   const [rangeStart, rangeEnd] = selectedRange.value;
   const yearActive = timelineSelectionActive.value && !(rangeStart === YEAR_MIN && rangeEnd === YEAR_MAX);
   const jumpTo = (year, ids = null) => {
+    stripSelectedRelation.value = null;
     stripFocus = ids ? { entityId: entity.id, year, ids } : null;
     detailPanelScrollOffset = 0;
     // 换年时截面规则可能把选择移到继承机构（如三司罢后转到户部）；从时间线跳转时仍看这个机构。
     commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entity.id; } });
   };
 
-  // 名称标签 + 存续与条数
-  const head = html("div", "display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin-bottom:4px;");
-  head.appendChild(html("span", "background:#918069;color:#fff;font-size:15px;padding:2px 8px;border-radius:4px;", entity.title));
-  const lifespan = segments.map((segment) => `${segment.start}—${segment.end - 1}`).join("、");
-  head.appendChild(html("span", "font-size:11px;color:#756156;", [lifespan && `存续 ${lifespan}`, `${events.length} 条记载`].filter(Boolean).join(" · ")));
-  scroll.appendChild(head);
-  // 简介：取词条沿革的前两句，不另撰
-  const origin = String(inlineDetailValues(entity).origin || "").replace(/^【[^】]*】/, "").trim();
-  const intro = origin.split(/(?<=[。；])/).slice(0, 2).join("");
-  if (intro) scroll.appendChild(html("div", "font-size:12px;line-height:1.5;margin-bottom:6px;", intro));
+  // 时间线只依赖首屏已有的记载；辞典正文在详情展示，异步补全不改变列表高度。
   if (!events.length) {
     scroll.appendChild(html("div", "font-size:12px;color:#756156;", "没有记载"));
+    fitTimelineContent();
     return;
   }
-  // 竖线串起的记载
-  const list = html("div", "position:relative;margin-left:5px;padding-left:12px;border-left:2px solid #918069;");
+  // 照 TimeScape“选中人物信息”的结构：一条细竖线穿过各条记载的圆点；每条记载先一行“年份 + 原文纪年”，
+  // 再一行“类型标签 + 事件”，其下缩进列出这条记载牵涉的其他机构（分合、演变等，可点选跳过去）。
+  // 颜色沿用左栏：墨色 #563905、辅色 #918069、浅底 #e6dcd4。
+  const relationsByTimepoint = stripRelationIndex();
+  const LINE_X = 6, ROW_INDENT = 20, DOT = 9, DOT_CENTER_Y = 11;
+  const list = html("div", `position:relative;padding-left:${ROW_INDENT}px;`);
   scroll.appendChild(list);
   let focusRow = null;
-  for (const event of events) {
-    const isFocused = Boolean(focused && focused.ids.includes(event.id));
+  const eventFocused = sansiActive.value && sansiEventFocus?.entityId === entity.id ? sansiEventFocus : null;
+  events.forEach((event, index) => {
+    const isFocused = Boolean(focused && focused.ids.includes(event.id)) || Boolean(eventFocused?.ids.includes(Number(event.id)));
     const inYear = yearActive && event.year != null && Math.round(event.year) >= rangeStart && Math.round(event.year) <= rangeEnd;
     const dated = event.year != null;
-    const row = html("div", `position:relative;padding:2px 5px 4px;margin-bottom:2px;border-radius:4px;${dated ? "cursor:pointer;" : ""}`
-      + (isFocused ? "background:#e6dcd4;box-shadow:inset 2px 0 0 #563905;" : inYear ? "background:#e6dcd480;" : ""));
-    row.appendChild(html("span", `position:absolute;left:-19px;top:6px;width:8px;height:8px;border-radius:50%;background:${isFocused || inYear ? "#563905" : "#918069"};`));
+    const first = index === 0, last = index === events.length - 1;
+    const row = html("div", `position:relative;padding:3px 6px 6px;border-radius:0;${dated ? "cursor:pointer;" : ""}`
+      + (isFocused ? "background:#91806914;box-shadow:inset 1px 0 #91806980;" : inYear ? "background:#9180690a;" : ""));
+    // 竖线分段画在每条记载里：首条从圆点开始，末条到圆点为止，连起来就是一条穿过各圆点的线
+    if (!(first && last)) {
+      row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - 0.75}px;width:1.5px;background:#918069;opacity:.55;`
+        + (first ? `top:${DOT_CENTER_Y}px;bottom:0;` : last ? `top:0;height:${DOT_CENTER_Y}px;` : "top:0;bottom:0;")));
+    }
+    row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - DOT / 2}px;top:${DOT_CENTER_Y - DOT / 2}px;`
+      + `width:${DOT}px;height:${DOT}px;border-radius:50%;box-sizing:border-box;`
+      + (isFocused || inYear ? "background:#563905;" : "background:#918069;")));
+    // 年份与原文纪年：同一行、同一颜色，年份略重
     const raw = String(event.item.raw_time || "").trim();
     const yearText = dated ? `${Math.round(event.year)}年` : "未详年份";
-    const date = html("div", "font-size:13px;font-weight:700;color:#918069;line-height:1.4;", yearText);
-    if (raw && raw !== yearText) date.appendChild(html("span", "font-weight:400;font-size:11.5px;color:#866d6d;margin-left:6px;", raw));
+    const date = html("div", "font-size:13px;line-height:16px;color:#918069;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;");
+    date.appendChild(html("span", "font-weight:700;", yearText));
+    if (raw && raw !== yearText) date.appendChild(html("span", "margin-left:8px;", raw));
     row.appendChild(date);
-    const body = html("div", "font-size:12px;line-height:1.55;color:#563905;");
-    const label = CONTRACT_EVENT_LABELS[event.kind];
-    if (label) body.appendChild(html("span", "display:inline-block;background:#563905;color:#fff;font-size:10.5px;line-height:1.45;padding:0 4px;border-radius:3px;margin-right:5px;vertical-align:1px;", label));
+    // 类型标签 + 事件
+    const body = html("div", "margin-top:3px;font-size:12.5px;line-height:1.6;color:#563905;");
+    const label = CONTRACT_EVENT_LABELS[event.kind] || "记载";
+    body.appendChild(html("span", "display:inline-block;background:#563905;color:#fff;font-size:11px;line-height:17px;padding:0 4px;border-radius:2px;margin-right:6px;vertical-align:1px;", label));
     body.appendChild(document.createTextNode(String(event.item.event || "未载事件").trim()));
     row.appendChild(body);
+    // 派生记载：注明来自哪个统称（点选可看该统称）
+    const inherited = event.item.inheritedFrom ? entityMap.get(event.item.inheritedFrom.collectiveId) : null;
+    if (inherited) {
+      const sub = html("div", "display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;");
+      sub.appendChild(html("span", "flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;", "随统称"));
+      const name = html("span", "color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;", inherited.title);
+      name.addEventListener("click", (pointer) => {
+        pointer.stopPropagation();
+        selectLinkedEntity(inherited.id);
+      });
+      sub.appendChild(name);
+      row.appendChild(sub);
+    }
+    // 牵涉的其他机构：缩进小行，浅底标签写关系，后接对方名称（点选即选中该机构）
+    for (const relation of relationsByTimepoint.get(event.id) || []) {
+      const other = entityMap.get(relation.otherId);
+      if (!other) continue;
+      const sub = html("div", "display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;");
+      sub.appendChild(html("span", "flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;", relation.label));
+      const selectedRelation = stripSelectedRelation.value?.id === relation.relation?.id;
+      if (selectedRelation) sub.style.background = "#e6dcd4b3";
+      const name = html("span", `color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;${selectedRelation ? "font-weight:600;" : ""}`, `${relation.outgoing ? "→ " : "← "}${other.title}`);
+      name.title = "查看这条关系：层级展开到两端，详情显示依据";
+      name.addEventListener("click", (pointer) => {
+        pointer.stopPropagation();
+        stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
+        selectStripRelation(relation.relation, event.year == null ? null : Math.round(event.year));
+      });
+      sub.appendChild(name);
+      row.appendChild(sub);
+    }
+    row.dataset.timepointId = String(event.id);
+    // 沿革图联动：悬停这条记载，图上对应的事件图标高亮；点选则保持高亮，详情显示这条记载
+    if (sansiActive.value) {
+      const rowYear = event.year == null ? null : Math.round(event.year);
+      row.addEventListener("mouseenter", () => postSansiEventLink("sansi:event-highlight", [Number(event.id)], rowYear));
+      row.addEventListener("mouseleave", () => postSansiEventLink("sansi:event-highlight", []));
+      row.addEventListener("click", () => {
+        stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
+        sansiEventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id) };
+        requestSansiEventDetails(sansiEventFocus);
+        stripSelectedRelation.value = null;
+        detailPanelScrollOffset = 0;
+        postSansiEventLink("sansi:event-focus", [Number(event.id)], rowYear);
+        const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+        if (svg) updateDetails(svg);
+      }, { capture: true });
+    }
     if (dated) {
-      row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#e6dcd4b3"; });
-      row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#e6dcd480" : ""; });
+      row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#91806918"; });
+      row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#9180690a" : ""; });
       row.addEventListener("click", (pointer) => {
         pointer.stopPropagation();
         stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
@@ -2291,9 +3299,10 @@ function renderEntityTimelineStrip(svg) {
     }
     if (!focusRow && (isFocused || inYear)) focusRow = row;
     list.appendChild(row);
-  }
+  });
+  fitTimelineContent();
   // 滚动位置：同一机构保留原位；所点或当年记载变了，就把它滚到可见处
-  const focusKey = focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
+  const focusKey = eventFocused ? `event:${eventFocused.ids.join(",")}` : focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
   const keep = stripScroll?.entityId === entity.id ? stripScroll : null;
   stripScroll = { entityId: entity.id, top: keep?.top ?? 0, focusKey };
   scroll.scrollTop = keep?.top ?? 0;
@@ -2306,11 +3315,11 @@ function renderEntityTimelineStrip(svg) {
     if (!visible) scroll.scrollTop = target;
   }
   stripScroll.top = scroll.scrollTop;
-  // 列表上下边缘：还有内容被截在外面的一侧渐隐 18px，不让半行字被生硬切开
+  // 列表上下边缘：还有内容被截在外面的一侧渐隐 6px，不让半行字被生硬切开
   const fadeEdges = () => {
     const fadeTop = scroll.scrollTop > 1;
     const fadeBottom = scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1;
-    const mask = `linear-gradient(to bottom, ${fadeTop ? "transparent 0, #000 18px" : "#000 0"}, ${fadeBottom ? "#000 calc(100% - 18px), transparent 100%" : "#000 100%"})`;
+    const mask = `linear-gradient(to bottom, ${fadeTop ? "transparent 0, #000 6px" : "#000 0"}, ${fadeBottom ? "#000 calc(100% - 6px), transparent 100%" : "#000 100%"})`;
     scroll.style.maskImage = mask;
     scroll.style.webkitMaskImage = mask;
   };
@@ -2346,34 +3355,12 @@ function focusHierarchyContext(entity, revealPath = false, { expandSelf = false 
   );
   expandedInstitutionGroupIds = [lastExpandedInstitutionGroupId];
   if (revealPath) {
+    collapsedHierarchyIds.delete(`category:${category}`);
     const pathToExpand = expandSelf
       ? [...new Set([...context.path, entity.id])]
       : context.path.slice(0, -1);
     expandedHierarchyPath = pathToExpand;
     lastExpandedHierarchyId = entity.id ?? expandedHierarchyPath.at(-1) ?? null;
-    const nextSubordinateGroupIds = spaceAwareExpansion.value ? [...expandedSubordinateGroupIds] : [];
-    for (let index = 0; index < context.path.length - 1; index += 1) {
-      const parent = entityMap.get(context.path[index]);
-      const child = entityMap.get(context.path[index + 1]);
-      const group = subordinateGroupFor(parent?.title, child?.title);
-      if (!group) continue;
-      const groupId = subordinateGroupId(parent.id, group);
-      nextSubordinateGroupIds.push(groupId);
-      lastExpandedSubordinateGroupId = groupId;
-    }
-    if (expandSelf) {
-      const childEdges = childrenFor(entity.id);
-      for (const edge of childEdges) {
-        const child = entityMap.get(edge.child);
-        const group = subordinateGroupFor(entity?.title, child?.title);
-        if (group) {
-          const groupId = subordinateGroupId(entity.id, group);
-          nextSubordinateGroupIds.push(groupId);
-          lastExpandedSubordinateGroupId = groupId;
-        }
-      }
-    }
-    expandedSubordinateGroupIds = [...new Set(nextSubordinateGroupIds)];
     hierarchyPanFocusId = entity.id;
   }
   return context;
@@ -2392,6 +3379,114 @@ function hierarchyRootEntities(category) {
   );
 }
 
+// 切换年份后按当年前后的结构变化自动展开层级（算法见 utils/auto_expansion.js）。
+// 单元树与 categoryForestData 的分组规则一致，但全部展开，供规划函数挑选。
+function autoExpandHierarchyForYear(year) {
+  const geometry = lastHierarchyGeometry;
+  const category = selectedCategory.value;
+  if (!geometry || !structuralChangeIndex || !category || !CATEGORY_NAMES.includes(category)) return false;
+  const virtualWidth = (title) => Math.max(geometry.emperorWidth, String(title || "").length * 17.14 + 24);
+  const placed = new Set();
+  const entityUnit = (id) => {
+    const entity = entityMap.get(id);
+    if (!entity || placed.has(id)) return null;
+    placed.add(id);
+    const childIds = childrenFor(id)
+      .map((edge) => edge.child)
+      .filter((childId) => !placed.has(childId))
+      .sort(compareInstitutionIds);
+    return {
+      id,
+      kind: "entity",
+      width: 34,
+      children: childIds.map(entityUnit).filter(Boolean),
+    };
+  };
+  const rootIds = hierarchyRootEntities(category).map((entity) => entity.id).sort(compareInstitutionIds);
+  const pseudoRootId = `category:${category}`;
+  const groups = showVirtualNodes.value
+    ? groupInstitutionRootIds(rootIds, entityMap, category, institutionGroupNames[category] || [])
+      .map(({ group, rootIds: groupRootIds }) => {
+        const id = institutionGroupId(category, group);
+        return {
+          id,
+          kind: "group",
+          width: virtualWidth(group),
+          centerX: geometry.groupCenters.get(id),
+          children: groupRootIds.map(entityUnit).filter(Boolean),
+        };
+      })
+    : [{ id: pseudoRootId, kind: "group", width: 0, children: rootIds.map(entityUnit).filter(Boolean) }];
+
+  // 官职的变化记到它所属的机构上；已撤的机构记到它此刻仍在的上级上。
+  const staffOrgs = new Map();
+  for (const edge of staffEdgesForView()) {
+    if (!staffOrgs.has(edge.official)) staffOrgs.set(edge.official, []);
+    staffOrgs.get(edge.official).push(edge.org);
+  }
+  const allParents = new Map();
+  for (const edge of props.data.hierarchyEdges || []) {
+    if (!allParents.has(edge.child)) allParents.set(edge.child, []);
+    allParents.get(edge.child).push(edge.parent);
+  }
+  const resolveEntity = (id) => {
+    if (placed.has(id)) return [id];
+    if (staffOrgs.has(id)) return staffOrgs.get(id).filter((org) => placed.has(org));
+    return (allParents.get(id) || []).filter((parent) => placed.has(parent));
+  };
+  const changes = structuralChangeIndex.changes
+    .filter((change) => Math.abs(change.eventYear - year) <= CHANGE_WINDOW_YEARS)
+    .map((change) => ({
+      eventYear: change.eventYear,
+      entityIds: [...change.sourceIds, ...change.targetIds, change.previousParentId, change.nextParentId],
+    }));
+  for (const event of staffChangeEvents(toRaw(props.data))) {
+    if (Math.abs(event.year - year) > CHANGE_WINDOW_YEARS) continue;
+    changes.push({
+      eventYear: event.year,
+      entityIds: [event.org],
+      scale: event.first ? STAFF_ADDED_SCALE : STAFF_UPDATED_SCALE,
+    });
+  }
+  const interest = changeInterest(changes, year, { resolveEntity });
+  // 当前选中的机构也算一点关注，保证它所在的路径优先露出。
+  if (selectedId.value != null && placed.has(selectedId.value)) {
+    interest.set(selectedId.value, (interest.get(selectedId.value) || 0) + 0.5);
+  }
+
+  const planInput = {
+    groups,
+    interest,
+    previous: new Set([...expandedInstitutionGroupIds, ...expandedHierarchyPath]),
+    open: showVirtualNodes.value ? [] : [pseudoRootId],
+    geometry: {
+      // 估算比实际排布略紧（表亲间距、卡片描边），两侧各留一点余量。
+      left: geometry.left + 24,
+      right: geometry.right - 24,
+      sibling: 18,
+      cousin: 30,
+      branchGap: INSTITUTION_BRANCH_GAP,
+      maxY: geometry.maxY,
+      rowStep: geometry.entityStep,
+      step: (parentKind, childKind) => (
+        childKind === "subgroup" ? geometry.intoSubgroupStep
+          : parentKind === "subgroup" ? geometry.outOfSubgroupStep
+            : geometry.entityStep
+      ),
+    },
+  };
+  const plan = planAutoExpansion(planInput);
+  collapsedHierarchyIds.delete(pseudoRootId);
+  expandedInstitutionGroupIds = plan.institutionGroupIds.filter((id) => id !== pseudoRootId);
+  expandedHierarchyPath = plan.hierarchyPath;
+  lastExpandedInstitutionGroupId = expandedInstitutionGroupIds[0] ?? null;
+  lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
+  // 规划结果按画布宽度估算，平移归零即可整体看到。
+  hierarchyPanX = 0;
+  hierarchyPanY = 0;
+  return true;
+}
+
 function categoryFocus(category) {
   const roots = hierarchyRootEntities(category);
   return [...roots].sort(compareInstitutionsBySourceOrder)[0] || null;
@@ -2407,7 +3502,6 @@ const INLINE_DETAIL_FIELDS = [
   { key: "origin", label: "职源与沿革文本：" },
   { key: "aliases", label: "简称与别名：" },
   { key: "duty", label: "执掌：" },
-  { key: "children", label: "下级机构：" },
   { key: "office", label: "衙署：" },
   { key: "composition", label: "编制文本：" },
 ];
@@ -2417,8 +3511,27 @@ const DETAIL_PANEL_SECTION_KEYS = [
   ...DETAIL_PANEL_EXTRA_KEYS,
 ];
 
+const collectiveEntryCache = new Map();
+function collectiveDictionaryEntry(title) {
+  const direct = props.data.dictionary?.[title];
+  if (direct) return { ...direct, title };
+  if (collectiveEntryCache.has(title)) return collectiveEntryCache.get(title);
+  collectiveEntryCache.set(title, null);
+  fetch(`/api/dictionary/entry?title=${encodeURIComponent(title)}`, { cache: "no-store" })
+    .then(response => response.ok ? response.json() : null)
+    .then(entry => {
+      if (!entry || entry.error) return;
+      collectiveEntryCache.set(title, entry);
+      const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+      if (svg) updateDetails(svg, { refreshTimeline: false });
+    }).catch(() => collectiveEntryCache.delete(title));
+  return null;
+}
 function entityDictionary(entity) {
-  return resolveEntityDictionary(props.data, entity || {});
+  const resolved = resolveEntityDictionary(props.data, entity || {});
+  const collectiveEntries = collectiveDictionaryTitles(props.data, entity?.id)
+    .map(collectiveDictionaryEntry).filter(Boolean);
+  return { ...resolved, collectiveEntries };
 }
 
 // 详情栏原文中本实体名称的高亮词：全名；借用来源词条时再加 sourceMentions 用的
@@ -2434,6 +3547,8 @@ function entityNameHighlightTerms(entity) {
 }
 
 const ENTITY_NAME_HIGHLIGHT = { className: "detail-name-highlight", tooltip: "本实体名称" };
+// 层级关系详情的依据句：与机构详情里的名称高亮同一样式（浅黄底），不用红色下划线
+const BASIS_SENTENCE_HIGHLIGHT = { className: "detail-name-highlight", tooltip: "作为依据的原文句子" };
 
 function inlineDetailValues(entity) {
   const resolvedDictionary = entityDictionary(entity);
@@ -2441,7 +3556,7 @@ function inlineDetailValues(entity) {
   // 没有独立词条时借用来源词条：只摘出其中提到本实体的句子，按所在栏目放置并标明
   // 出处；来源词条讲的往往是别的机构（如“三司”条之于三司都主辖支收司），不能把它
   // 整段沿革、职掌挪给本实体。
-  const dictionary = via ? {} : (resolvedDictionary.entry || {});
+  const dictionary = via ? {} : separateDutyComposition(resolvedDictionary.entry || {});
   const mentions = { origin: [], duty: [], composition: [], other: [] };
   for (const entry of via ? resolvedDictionary.sourceEntries : []) {
     const found = sourceMentions(entry, entity.title);
@@ -2493,16 +3608,12 @@ function inlineDetailValues(entity) {
   // 事件摘要是抽取结果而非辞典原文：只在完全没有词条时放进沿革栏并注明，
   // 绝不填进“职掌”。
   const eventOrigin = !hasDictionary && events ? `（无辞典原文，以下为抽取的事件摘要）${events}` : "";
-  // 词条正文（释义，常含设置与沿革，如“①官司名，隶三司。太平兴国五年……”）
-  // 没有单列字段，放在沿革栏开头；合写栏只注明见哪一栏，不重复贴同一段原文。
+  // 词条开头释义单独显示在名称下方；沿革栏仅保留原书的沿革字段。
   const lead = String(dictionary.text || "").trim();
-  // 正文不重复词头，开头补上，读得出说的是哪个机构。
-  const dictionaryOrigin = withHeadword(
-    resolvedDictionary.entry?.title,
-    [lead, dictionary.origin].filter(Boolean).join("\n"),
-  );
+  const dictionaryOrigin = String(dictionary.origin || "").trim();
   const merged = (key) => mergedSectionNote(dictionary, key);
   return {
+    definition: lead,
     source: source || "当前实体未匹配到辞典词条。",
     origin: currentTimepoint.detail_origin || dictionaryOrigin
       || mentionText("other", "origin")
@@ -2542,6 +3653,11 @@ function graphFocusEntity() {
   }
   const selected = selectedEntity();
   if (selected?.type === "机构") return selected;
+  // 点击编制官职只切换详情，主图仍保留点击所在的机构上下文。
+  if (selected && selected.id === inlineDetailOfficialId.value) {
+    const expandedInstitution = entityMap.get(expandedDetailId.value);
+    if (expandedInstitution?.type === "机构") return expandedInstitution;
+  }
   const affiliation = staffEdgesForView().find((edge) => edge.official === selected?.id);
   return affiliation
     ? entityMap.get(affiliation.org)
@@ -2595,23 +3711,13 @@ function hierarchyTreeData(rootId, depth = 0, visiting = new Set()) {
   const childTree = (id, childDepth) => stepVisibleEntityIds && !stepVisibleEntityIds.has(id) ? null : (ghostTag.has(id)
     ? ghostTreeNode(id, ghostTag.get(id))
     : hierarchyTreeData(id, childDepth, nextVisiting));
-  const groupedChildren = shouldExpand
-    && showVirtualNodes.value
-    ? buildSubordinateGroupNodes({
-      parent: entity,
-      childIds: childIdsWithGhosts,
-      entityMap,
-      expandedGroupIds: expandedSubordinateGroupIds,
-      treeForChild: (id) => childTree(id, depth + 2),
-    })
-    : null;
   const shownChildren = shouldExpand ? childIdsWithGhosts : [];
   return {
     id: rootId,
     title: entity.title,
     childCount: allChildren.length,
     hiddenCount: shouldExpand ? 0 : allChildren.length,
-    children: groupedChildren || shownChildren
+    children: shownChildren
       .map((id) => childTree(id, depth + 1))
       .filter(Boolean),
   };
@@ -2638,13 +3744,6 @@ function renderExpansionCandidate() {
 function renderInstitutionGroupCandidate() {
   expandedInstitutionGroupIds = institutionGroupsAfterLayout({
     candidateIds: expandedInstitutionGroupIds,
-  });
-  refreshTemplate();
-}
-
-function renderSubordinateGroupCandidate() {
-  expandedSubordinateGroupIds = institutionGroupsAfterLayout({
-    candidateIds: expandedSubordinateGroupIds,
   });
   refreshTemplate();
 }
@@ -2977,9 +4076,7 @@ function appendCompositionNodeButton(nodeGroup, {
   bookIcon.setAttribute("transform", "scale(0.62)");
   bookIcon.setAttribute("opacity", "0.9");
 
-  const title = document.createElementNS(SVG_NS, "title");
-  title.textContent = titleText;
-  button.append(hitArea, surface, bookIcon, title);
+  button.append(hitArea, surface, bookIcon);
   d3.select(button)
     .on("pointerdown.composition-action", (event) => event.stopPropagation())
     .on("click.composition-action", onActivate)
@@ -3429,11 +4526,28 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
         + (edge.deferredSuffix === "始见" ? "" : "若原文员额为概述性记载，锚定时间可能偏晚，待核。");
       group.appendChild(hintTitle);
     }
+    group.classList.toggle("inline-official-selected", isSelected);
+    group.setAttribute("aria-pressed", String(isSelected));
+    group.setAttribute("role", "button");
+    if (isSelected) {
+      for (const bar of group.querySelectorAll("rect.cls-15")) {
+        bar.style.fill = "#d9c5a2";
+        bar.style.fillOpacity = "1";
+        bar.style.stroke = "#795325";
+        bar.style.strokeWidth = "2";
+        bar.style.opacity = "1";
+      }
+      label.style.fill = "#563905";
+      label.style.fontWeight = "700";
+      label.style.opacity = "1";
+    }
     d3.select(group).on("click.inline-official", (event) => {
       event.preventDefault();
       event.stopPropagation();
       expandedDetailId.value = entity.id;
       inlineDetailOfficialId.value = isSelected ? null : edge.official;
+      selectedId.value = isSelected ? entity.id : edge.official;
+      detailPanelScrollOffset = 0;
       inlineDetailField.value = "duty";
       refreshTemplate();
     });
@@ -3481,10 +4595,8 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
       `translate(${812.52 + INLINE_COMPOSITION.pageWidth - 12} ${INLINE_COMPOSITION.barY + 10})`
     );
     description.style.fontSize = "9px";
-    wrapVerticalText(description, values[inlineDetailField.value], 11, 12, 10.2);
-    const descriptionTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    descriptionTitle.textContent = `${selectedOfficial.title}：${values[inlineDetailField.value]}`;
-    pageTemplate.appendChild(descriptionTitle);
+    pageTemplate.dataset.inlineOfficialPage = String(selectedOfficial.id);
+    updateInlineOfficialPage(pageTemplate);
     compositionContent.appendChild(pageTemplate);
   }
 
@@ -3546,6 +4658,9 @@ function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeD
     const spine = titleLabel?.parentElement;
     if (spine) styleGhostNode(spine, INLINE_TITLE_POLYGON_BOUNDS, nodeData);
   }
+  if (!nodeData?.isGhost && entity.id === selectedId.value) {
+    appendSelectedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS, titleLabel);
+  }
   if (entity.id === observedEntityId() || (!nodeData?.isGhost && isRenamedObserved(entity.id))) {
     appendObservedNodeFrame(card, INLINE_TITLE_POLYGON_BOUNDS);
   }
@@ -3605,10 +4720,88 @@ function hierarchyTemplates(svg) {
   return templates;
 }
 
-// 观察对象的节点外描一圈朱红边框（与时间轴撤销点、编制“新”标同色），
-// 与普通选中（深色填充）区分；不拦截点击。
+// 选中态沿用原书脊轮廓，不额外叠加矩形底色或外围框。
+// 层级节点悬停时以自身中心放大一些（CSS 变换，不改节点的 transform 属性，移开即复原）。
+// 过渡只在进出悬停的那一下生效：层级动画逐帧改写节点的 transform 属性，若过渡常驻，
+// 每一帧位移都会被拖慢追赶，节点就会颤动。悬停期间节点若被移动，放大态跟着新位置即时更新。
+// 进出两端的变换写成同一串函数、只有 scale 数值不同：若一端是节点原本的单个 translate，
+// 浏览器会把绕中心缩放用的那对平移也一起插值，节点在过渡中途先横移再弹回（移到相邻节点时就是“颤”）。
+const NODE_HOVER_SCALE = 1.08;
+const NODE_HOVER_MS = 140;
+function bindNodeHoverZoom(nodeGroup, bounds) {
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  let hovered = false;
+  let settleTimer = null;
+  let observer = null;
+  const transformAt = (scale) => {
+    const base = (nodeGroup.getAttribute("transform") || "")
+      .replace(/translate\(\s*([-\d.e]+)[\s,]+([-\d.e]+)\s*\)/g, "translate($1px, $2px)");
+    return `${base} translate(${cx}px, ${cy}px) scale(${scale}) translate(${-cx}px, ${-cy}px)`;
+  };
+  const animateTo = (scale, done) => {
+    window.clearTimeout(settleTimer);
+    if (!nodeGroup.style.transform) {
+      // 起点先落成同结构的 scale(1)，再开过渡，保证只插值缩放
+      nodeGroup.style.transition = "";
+      nodeGroup.style.transform = transformAt(1);
+      nodeGroup.getBoundingClientRect();
+    }
+    nodeGroup.style.transition = `transform ${NODE_HOVER_MS}ms ease-out`;
+    nodeGroup.style.transform = transformAt(scale);
+    settleTimer = window.setTimeout(() => {
+      nodeGroup.style.transition = "";
+      done?.();
+    }, NODE_HOVER_MS + 20);
+  };
+  nodeGroup.addEventListener("mouseenter", () => {
+    hovered = true;
+    animateTo(NODE_HOVER_SCALE);
+    observer ??= new MutationObserver(() => {
+      if (!nodeGroup.style.transform) return;
+      window.clearTimeout(settleTimer);
+      nodeGroup.style.transition = "";
+      nodeGroup.style.transform = hovered ? transformAt(NODE_HOVER_SCALE) : "";
+    });
+    observer.observe(nodeGroup, { attributes: true, attributeFilter: ["transform"] });
+  });
+  nodeGroup.addEventListener("mouseleave", () => {
+    hovered = false;
+    animateTo(1, () => {
+      if (hovered) return;
+      nodeGroup.style.transform = "";
+      observer?.disconnect();
+    });
+  });
+}
+
+function appendSelectedNodeFrame(nodeGroup, bounds, label) {
+  nodeGroup.classList.add("is-selected-entity");
+  nodeGroup.setAttribute("aria-pressed", "true");
+  const spine = label?.parentElement?.querySelector("polygon") || nodeGroup.querySelector("polygon");
+  if (spine) {
+    spine.style.fill = "#d8c5a0";
+    spine.style.fillOpacity = "1";
+    spine.style.stroke = "#563905";
+    spine.style.strokeWidth = "1.8px";
+    spine.style.strokeOpacity = "1";
+  }
+  if (label) {
+    // 原稿文字排在透明 polygon 之前；加底色后必须把文字提升到同组最上层。
+    label.parentNode.appendChild(label);
+    label.style.fill = "#351704";
+    label.querySelectorAll("tspan").forEach(span => { span.style.fill = "#351704"; });
+    label.style.fontWeight = "600";
+  }
+}
+
+// 双击观察对象保留独立的朱红外框，不与普通选中混用。
+const OBSERVED_FRAME_GAP = 5;
+const OBSERVED_FRAME_STROKE = 2.2;
+const NODE_VIEWPORT_OUTSET = OBSERVED_FRAME_GAP + OBSERVED_FRAME_STROKE / 2 + 3;
+
 function appendObservedNodeFrame(nodeGroup, bounds) {
-  const gap = 5;
+  const gap = OBSERVED_FRAME_GAP;
   const box = {
     x: bounds.x - gap,
     y: bounds.y - gap,
@@ -3628,17 +4821,19 @@ function appendObservedNodeFrame(nodeGroup, bounds) {
     class: "observed-node-frame",
     fill: "none",
     stroke: "#a23a26",
-    "stroke-width": 2.2,
+    "stroke-width": OBSERVED_FRAME_STROKE,
   });
-  const title = svgElement("title");
-  title.textContent = "观察对象：时间轴变化点与年内分段围绕此处（双击其他节点可更换）";
-  frame.appendChild(title);
   nodeGroup.appendChild(frame);
 }
 
 function renderDynamicHierarchy(svg) {
-  svg.querySelector(".hierarchy-year-marker")?.remove();
   const templates = hierarchyTemplates(svg);
+  // 沿革图复用画板导航和左栏，不再把旧层级树画在透明 iframe 后面。
+  // 仍调用 hierarchyTemplates 隐藏原设计稿节点，退出沿革态后按原路径重建树。
+  if (sansiActive.value) {
+    svg.querySelector(".dynamic-tree-viewport")?.remove();
+    return;
+  }
   if (!templates) return;
   const {
     templateGroup,
@@ -3659,66 +4854,8 @@ function renderDynamicHierarchy(svg) {
   svg.__diffOrderStats = diffOrder.stats && { ...diffOrder.stats, ms: performance.now() - orderStart };
   const data = diffOrder.root;
   ghostIdsWithMoveArrow = new Set(diffOrder.edges.map(({ ghost }) => ghost.id));
-  const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
-  const yearLabel = formatTimelineSelectionHeader({
-    selectionActive: timelineSelectionActive.value,
-    range: selectedRange.value,
-    rangeLabel: selectedRangeLabel(),
-    eras: props.data.meta?.eras,
-    reigns: props.data.meta?.emperorReigns,
-  });
-  // 有年内分段时，停在年末也标出最后一段的日期，逐段步进时标题日期不会忽有忽无。
-  const stageLabel = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity)?.label || "";
-  // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
-  // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
-  const headerCenterY = 78;
-  const yearText = svgElement("text", {
-    class: "cls-49",
-    x: 960,
-    y: headerCenterY,
-    "text-anchor": "middle",
-    "dominant-baseline": "central",
-  });
-  yearText.style.fontSize = "32px";
-  setText(yearText, yearLabel);
-  if (stageLabel) {
-    // 月日继承时间标题的字体、字号和颜色，作为同一行完整纪年居中显示。
-    const stageSpan = svgElement("tspan");
-    stageSpan.textContent = ` · ${stageLabel}`;
-    yearText.appendChild(stageSpan);
-  }
-  yearMarker.appendChild(yearText);
-  svg.appendChild(yearMarker);
-  // 以实际字框和右侧控件界定标题空间，长月日整体等比例缩小，不能压住品牌标题。
-  const screenMatrix = svg.getScreenCTM();
-  if (screenMatrix) {
-    const inverse = screenMatrix.inverse();
-    const svgX = (x, y) => new DOMPoint(x, y).matrixTransform(inverse).x;
-    const brand = [...svg.querySelectorAll('text')].find((text) => normalizeText(text) === '宋朝');
-    const controls = svg.querySelector('.space-aware-expansion-control');
-    const brandBox = brand?.getBoundingClientRect();
-    const controlBox = controls?.getBoundingClientRect();
-    const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
-    const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
-    if (headerLayout().compact) {
-      // 细长标题栏：年份紧跟品牌标题左对齐，右侧留给年内分段；过长时等比例缩小。
-      const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
-      yearText.setAttribute("text-anchor", "start");
-      yearText.setAttribute("x", String(compactLeft));
-      yearText.setAttribute("y", String(headerLayout().centerY));
-      yearText.style.fontSize = "24px";
-      const maxWidth = Math.min(330, right - compactLeft);
-      const width = yearText.getBBox().width;
-      if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
-    } else {
-      const availableWidth = Math.max(1, right - left);
-      const textWidth = yearText.getBBox().width;
-      yearText.setAttribute('x', String((left + right) / 2));
-      if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
-    }
-  }
   const root = d3.hierarchy(data);
-  const area = { left: mainAreaLeft(), right: 1830, top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
+  const area = { left: mainAreaLeft(), right: sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth), top: 130 + contentShift(), bottom: headerLayout().compact ? TREE_AREA_BOTTOM_COMPACT : 850 };
   // 变化气泡位于子节点上方；为真实层级之间预留独立空隙，
   // 避免第三层气泡侵入第二层节点的底部区域。
   const depthGap = 150;
@@ -3753,6 +4890,13 @@ function renderDynamicHierarchy(svg) {
   d3.tree()
     .nodeSize([52, depthGap])
     .separation(hierarchyCardSeparation(root, nodeLeftExtent, nodeRightExtent))(root);
+  // 下级过多时错位分成两行（连线从上一行的缝隙直落），并重新紧排受影响的祖先，见 hierarchy_wrap.js。
+  // 关闭“利用空间展开”时不分行，严格按层级一行排布。
+  applyWrapLayout(root, {
+    leftExtent: nodeLeftExtent,
+    rightExtent: nodeRightExtent,
+    ...(spaceAwareExpansion.value ? {} : { max: Infinity }),
+  });
   const hierarchyNodes = root.descendants();
 
   // 制度组是稳定导航层，必须完整铺在中央区域；下方机构树单独按当前组定位。
@@ -3792,10 +4936,8 @@ function renderDynamicHierarchy(svg) {
       continue;
     }
     const branchNodes = expandedInstitutionGroupNode.descendants().slice(1);
-    const anchorId = expansionAnchorId(
-      expandedHierarchyPath,
-      spaceAwareExpansion.value || expandedInstitutionGroupNodes.length > 1
-    );
+    // 已展开的分支始终全部保留，不再以单条展开路径为锚点。
+    const anchorId = expansionAnchorId(expandedHierarchyPath, true);
     const branchFocus = branchNodes.find((node) => node.data.id === anchorId);
     if (branchFocus) focusedBranchNode = branchFocus;
     const minOffset = d3.min(
@@ -3863,9 +5005,42 @@ function renderDynamicHierarchy(svg) {
   dragSurface.style.cursor = "grab";
   viewport.appendChild(dragSurface);
 
+  // Keep the fade in viewport coordinates while the tree pans beneath it.
+  // Alpha masking reveals the existing paper texture on both sidebar edges.
+  const fadeWidth = Math.min(8, (area.right - area.left) / 4);
+  const gradient = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+  gradient.id = "dynamic-tree-edge-gradient";
+  gradient.setAttribute("data-tree-fade-def", "");
+  gradient.setAttribute("gradientUnits", "userSpaceOnUse");
+  gradient.setAttribute("x1", String(area.left));
+  gradient.setAttribute("x2", String(area.right));
+  const edgeRatio = fadeWidth / (area.right - area.left);
+  for (const [offset, opacity] of [[0, 0], [edgeRatio, 1], [1 - edgeRatio, 1], [1, 0]]) {
+    const stop = document.createElementNS("http://www.w3.org/2000/svg", "stop");
+    stop.setAttribute("offset", String(offset));
+    stop.setAttribute("stop-color", "white");
+    stop.setAttribute("stop-opacity", String(opacity));
+    gradient.appendChild(stop);
+  }
+  const edgeMask = document.createElementNS("http://www.w3.org/2000/svg", "mask");
+  edgeMask.id = "dynamic-tree-edge-mask";
+  edgeMask.setAttribute("data-tree-fade-def", "");
+  edgeMask.setAttribute("maskUnits", "userSpaceOnUse");
+  edgeMask.setAttribute("maskContentUnits", "userSpaceOnUse");
+  edgeMask.style.maskType = "alpha";
+  const fadeRect = clipRect.cloneNode();
+  for (const attribute of ["x", "y", "width", "height"]) {
+    edgeMask.setAttribute(attribute, clipRect.getAttribute(attribute));
+  }
+  fadeRect.setAttribute("fill", "url(#dynamic-tree-edge-gradient)");
+  edgeMask.appendChild(fadeRect);
+  defs?.append(gradient, edgeMask);
+  const fadedContent = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  fadedContent.setAttribute("mask", "url(#dynamic-tree-edge-mask)");
+  viewport.appendChild(fadedContent);
   const layer = document.createElementNS("http://www.w3.org/2000/svg", "g");
   layer.classList.add("dynamic-tree-layer");
-  viewport.appendChild(layer);
+  fadedContent.appendChild(layer);
 
   const nodeVerticalOffsets = (node) => {
     if (node.data.isVirtual) {
@@ -3896,7 +5071,7 @@ function renderDynamicHierarchy(svg) {
         parentOffsets.bottom,
         childOffsets.top,
         24,
-      ));
+      ) + node.wrapRow * (childOffsets.bottom - childOffsets.top + 24));
     }
   }
 
@@ -3913,17 +5088,28 @@ function renderDynamicHierarchy(svg) {
     else if (node.depth === 0) y = (147.15 + contentShift());
     else if (node.depth === 1) y = 221.11 + contentShift();
     else if (node.depth === 2) y = institutionDepthY;
-    else if (node.data.isSubordinateGroup || node.parent.data.isSubordinateGroup) {
-      y = nextHierarchyLayerY(
-        hierarchyLayerY(node.parent),
-        nodeVerticalOffsets(node.parent).bottom,
-        nodeVerticalOffsets(node).top,
-        realLayerClearance,
-      );
-    } else y = hierarchyLayerY(node.parent) + depthGap;
+    else y = hierarchyLayerY(node.parent) + depthGap;
+    // 分行排布的第 n 行再往下错 n 层。
+    if (showVirtualNodes.value) y += node.wrapRow * depthGap;
     layerYCache.set(node, y);
     return y;
   };
+  {
+    const card = nodeVerticalOffsets({ data: {} });
+    const virtualHalf = Number(emperorRect.getAttribute("height")) / 2;
+    const plainStep = nextHierarchyLayerY(0, card.bottom, card.top, 24);
+    const firstLevelY = showVirtualNodes.value ? institutionDepthY : 147.15 + contentShift() + plainStep;
+    lastHierarchyGeometry = {
+      left: area.left,
+      right: area.right,
+      groupCenters: new Map(institutionGroupRowX),
+      emperorWidth: Number(emperorRect.getAttribute("width")),
+      maxY: area.bottom - firstLevelY - card.bottom,
+      entityStep: showVirtualNodes.value ? depthGap : plainStep,
+      intoSubgroupStep: nextHierarchyLayerY(0, card.bottom, -virtualHalf, realLayerClearance),
+      outOfSubgroupStep: nextHierarchyLayerY(0, virtualHalf, card.top, realLayerClearance),
+    };
+  }
 
   const nodeLayout = new Map(hierarchyNodes.map((node) => {
     let x;
@@ -3981,14 +5167,23 @@ function renderDynamicHierarchy(svg) {
         source.bottom, Math.min(...targets.map((target) => target.top)), node.depth,
       );
       const [left, right] = virtualBusRange(source.x, targets.map((target) => target.x));
+      // 虚拟分组（如三司下的“勾院与帐籍审核”）不是真实上级：落到各下级的竖段按最近的真实祖先绑定关系，可点看依据
+      let ancestor = node.parent;
+      while (ancestor?.data.isVirtual) ancestor = ancestor.parent;
+      const realParentId = ancestor && !ancestor.data.isLayoutRoot ? ancestor.data.id : null;
       return [
         { points: [[source.x, source.bottom], [source.x, busY]] },
         { points: [[left, busY], [right, busY]] },
-        ...targets.map((target) => ({ points: [[target.x, busY], [target.x, target.top]] })),
+        ...targets.map((target, index) => ({
+          points: [[target.x, busY], [target.x, target.top]],
+          relation: realParentId != null ? { sourceId: realParentId, targetId: node.children[index].data.id } : null,
+        })),
       ];
     }
+    // 错位分行时各行共用第一行上方的同一条总线，后一行的连线从上一行的缝隙直落。
+    const wrapBusTop = node.wrapRows ? Math.min(...targets.map((target) => target.top)) : null;
     return targets.map((target, index) => {
-      const middleY = (source.bottom + target.top) / 2;
+      const middleY = (source.bottom + (wrapBusTop ?? target.top)) / 2;
       return {
         points: [
           [source.x, source.bottom], [source.x, middleY],
@@ -4046,7 +5241,10 @@ function renderDynamicHierarchy(svg) {
         }
         return { id: branchNode.data.id, bounds };
       });
-    const packedBranches = pushOverlappingBranches(branches, 24);
+    const packedBranches = pushOverlappingBranches(branches, INSTITUTION_BRANCH_GAP);
+    // 推开时制度组标题随本组机构一起移动：标题若留在原位，被推开的机构就离开了自己的标题，
+    // 几组的总线首尾相接连成一条，分不清各机构属于哪一组。
+    const branchMovingNodes = (branchNode) => branchNode.descendants();
     const groupById = new Map(
       packingBranchNodes.map((node) => [node.data.id, node]),
     );
@@ -4060,13 +5258,22 @@ function renderDynamicHierarchy(svg) {
       const group = groupById.get(id);
       if (!group) continue;
       if (!delta) continue;
-      group.descendants().forEach((node) => {
+      branchMovingNodes(group).forEach((node) => {
         shiftLayout(nodeLayout.get(node), delta);
       });
     }
+    // 推开后整体放得下却越出画布边缘（推开只向右）时，整体平移回画布内，免得一进来就要拖动。
+    const packedLayouts = packingBranchNodes.flatMap(branchMovingNodes).map((node) => nodeLayout.get(node)).filter(Boolean);
+    const packedLeft = d3.min(packedLayouts, (layout) => layout.left ?? layout.x - (layout.width || 34) / 2);
+    const packedRight = d3.max(packedLayouts, (layout) => layout.right ?? layout.x + (layout.width || 34) / 2);
+    if (packedRight - packedLeft <= area.right - area.left) {
+      const inward = packedLeft < area.left ? area.left - packedLeft
+        : packedRight > area.right ? area.right - packedRight : 0;
+      if (inward) packedLayouts.forEach((layout) => shiftLayout(layout, inward));
+    }
   }
 
-  if (!spaceAwareExpansion.value && focusedBranchNode?.children?.length) {
+  if (focusedBranchNode?.children?.length) {
     const descendantLayouts = focusedBranchNode.descendants()
       .slice(1)
       .map((node) => nodeLayout.get(node));
@@ -4093,8 +5300,8 @@ function renderDynamicHierarchy(svg) {
     }
   }
 
-  // 模板节点使用 2px 居中描边，滚动范围须包含外侧 1px，避免端点裁掉半边框。
-  const nodeStrokeOutset = 1;
+  // 视口边缘按观察红框的真实外沿计算，并留 3px 间隙，避免与裁剪边界重合。
+  const nodeStrokeOutset = NODE_VIEWPORT_OUTSET;
   const horizontalBounds = [...nodeLayout.values()].map((layout) => ({
     left: (layout.left ?? layout.x - (layout.width || 34) / 2) - nodeStrokeOutset,
     right: (layout.right ?? layout.x + (layout.width || 34) / 2) + nodeStrokeOutset,
@@ -4110,8 +5317,8 @@ function renderDynamicHierarchy(svg) {
   if (leftColumnFolded() && contentWidth <= viewportWidth) {
     minPan = maxPan = (area.left + area.right) / 2 - (contentLeft + contentRight) / 2;
   }
-  const contentTop = d3.min([...nodeLayout.values()], (layout) => layout.top) ?? area.top;
-  const contentBottom = d3.max([...nodeLayout.values()], (layout) => layout.bottom) ?? area.bottom;
+  const contentTop = (d3.min([...nodeLayout.values()], (layout) => layout.top) ?? area.top) - NODE_VIEWPORT_OUTSET;
+  const contentBottom = (d3.max([...nodeLayout.values()], (layout) => layout.bottom) ?? area.bottom) + NODE_VIEWPORT_OUTSET;
   const contentHeight = contentBottom - contentTop;
   const viewportHeight = area.bottom - area.top;
   const { minPan: minPanY, maxPan: maxPanY } = hierarchyPanBounds(
@@ -4231,6 +5438,12 @@ function renderDynamicHierarchy(svg) {
       hierarchyPanY = Math.max(minPanY, Math.min(maxPanY, nextPanY));
     }
     layer.setAttribute("transform", `translate(${hierarchyPanX} ${hierarchyPanY})`);
+    // Fade only once actual content crosses this side of the clipping boundary.
+    // Ramp with overflow so a fully visible node never fades just for being near it.
+    const leftOverflow = Math.max(0, area.left - (contentLeft + hierarchyPanX));
+    const rightOverflow = Math.max(0, contentRight + hierarchyPanX - area.right);
+    gradient.firstElementChild.setAttribute("stop-opacity", String(1 - Math.min(1, leftOverflow / fadeWidth)));
+    gradient.lastElementChild.setAttribute("stop-opacity", String(1 - Math.min(1, rightOverflow / fadeWidth)));
     updatePanControls();
   };
   // 供键盘左右键平移使用；每次重绘都会以最新的边界重新挂载。
@@ -4400,7 +5613,10 @@ function renderDynamicHierarchy(svg) {
       }
     }, { passive: false });
 
-  const appendLink = (points, endpoints = null) => {
+  // 当年截面里的上下级关系，按“上级:下级”查找，供连线点选查看依据。
+  const snapshotEdgeByPair = new Map((currentSnapshot.value?.hierarchyEdges || [])
+    .map((edge) => [`${edge.parent}:${edge.child}`, edge]));
+  const appendLink = (points, endpoints = null, rawPoints = null, relation = endpoints) => {
     const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
     polyline.setAttribute("class", "cls-26 dynamic-tree-link");
     polyline.setAttribute("points", points);
@@ -4409,13 +5625,21 @@ function renderDynamicHierarchy(svg) {
       polyline.dataset.targetEntityId = String(endpoints.targetId);
     }
     polyline.style.pointerEvents = "none";
+    const selectedLink = hierarchySelectedLink.value;
+    if (relation && selectedLink?.parentId === relation.sourceId && selectedLink?.childId === relation.targetId) {
+      polyline.classList.add("is-selected-relation");
+      polyline.style.stroke = "#563905";
+      polyline.style.strokeWidth = "2.4px";
+    }
     layer.appendChild(polyline);
+    const edge = relation ? snapshotEdgeByPair.get(`${relation.sourceId}:${relation.targetId}`) : null;
+    if (edge && rawPoints?.length >= 2) appendLinkHitArea(layer, polyline, rawPoints.slice(-2), edge);
   };
 
   // 平移后重新计算同一套路由，节点与所有连线端点保持同步。
   for (const node of hierarchyNodes) {
-    for (const { points, endpoints } of linksFromNode(node)) {
-      appendLink(points.map((point) => point.join(",")).join(" "), endpoints);
+    for (const { points, endpoints, relation } of linksFromNode(node)) {
+      appendLink(points.map((point) => point.join(",")).join(" "), endpoints, points, relation ?? endpoints ?? null);
     }
   }
 
@@ -4434,11 +5658,7 @@ function renderDynamicHierarchy(svg) {
     nodeGroup.setAttribute("tabindex", "0");
     if (!node.data.isVirtual && !node.data.isGhost) nodeGroup.dataset.entityId = String(node.data.id);
     if (node.data.isVirtual) {
-      nodeGroup.dataset.virtualRole = node.data.isInstitutionGroup
-        ? "institution-group"
-        : node.data.isSubordinateGroup
-          ? "subordinate-group"
-          : "category-root";
+      nodeGroup.dataset.virtualRole = node.data.isInstitutionGroup ? "institution-group" : "category-root";
       nodeGroup.setAttribute("aria-label", `${node.data.title}，${node.data.childCount}项`);
       const rootRect = emperorRect.cloneNode(true);
       rootRect.style.removeProperty("display");
@@ -4470,9 +5690,7 @@ function renderDynamicHierarchy(svg) {
     if (label && !node.data.isVirtual && !node.data.isGhost) label.dataset.entityId = String(node.data.id);
     const isExpanded = node.data.isInstitutionGroup
       ? expandedInstitutionGroupIds.includes(node.data.id)
-      : node.data.isSubordinateGroup
-        ? expandedSubordinateGroupIds.includes(node.data.id)
-        : node.data.isVirtual
+      : node.data.isVirtual
           ? !collapsedHierarchyIds.has(node.data.id)
           : expandedHierarchyPath.includes(node.data.id);
     if (!node.data.isVirtual && node.data.id !== selectedId.value && !isExpanded) {
@@ -4495,11 +5713,17 @@ function renderDynamicHierarchy(svg) {
       hitArea.setAttribute("pointer-events", "all");
       hitArea.setAttribute("aria-hidden", "true");
       nodeGroup.insertBefore(hitArea, nodeGroup.firstChild);
+      if (!node.data.isGhost) bindNodeHoverZoom(nodeGroup, hitBounds);
     }
     if (hitBounds && (node.data.id === observedNodeId() || (!node.data.isGhost && isRenamedObserved(node.data.id)))) {
       appendObservedNodeFrame(nodeGroup, hitBounds);
     }
     else if (hitBounds && stepMarks.has(node.data.id)) appendStepChangeFrame(nodeGroup, hitBounds, stepMarks.get(node.data.id));
+    if (!node.data.isVirtual && !node.data.isGhost && hitBounds) {
+      nodeGroup.setAttribute("aria-pressed", String(node.data.id === selectedId.value));
+      // 选着一条上下级连线时不再突出某个机构，免得把关系详情误读成该机构的详情
+      if (node.data.id === selectedId.value && !hierarchySelectedLink.value && !stripSelectedRelation.value) appendSelectedNodeFrame(nodeGroup, hitBounds, label);
+    }
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (compositionFor(node)) {
       expandedDetailNodes.push(node);
@@ -4514,13 +5738,12 @@ function renderDynamicHierarchy(svg) {
     }
     if (!node.data.isVirtual && polygonBounds && hiddenCount > 0) {
       const bounds = polygonBounds;
-      const entryReserve = node.data.id === selectedId.value ? 14 : 0;
       const barCount = Math.min(5, Math.max(1, Math.ceil(Math.log2(hiddenCount + 1))));
       for (let index = 0; index < barCount; index += 1) {
         const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
         bar.setAttribute("x", String(bounds.x + 1));
         bar.setAttribute("y", String(bounds.y + bounds.height - 4 - index * 3));
-        bar.setAttribute("width", String(bounds.width - 2 - entryReserve));
+        bar.setAttribute("width", String(bounds.width - 2));
         bar.setAttribute("height", "1.8");
         bar.setAttribute("fill", "#563905");
         bar.setAttribute("opacity", ".55");
@@ -4589,22 +5812,11 @@ function renderDynamicHierarchy(svg) {
       }
     }
 
-    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    const interactionHint = node.data.childCount
-      ? (isExpanded ? "；再次点击收起下级机构" : "；点击展开下级机构")
-      : "";
-    const detailHint = node.data.isVirtual
-      ? ""
-      : "；右上角开书按钮就地展开编制关系，选中后点击右下角按钮进入编制视图";
-    title.textContent = hiddenCount
-      ? `${node.data.title}；尚有 ${hiddenCount} 个下级机构未展开${interactionHint}${detailHint}`
-      : `${node.data.title}${interactionHint}${detailHint}`;
-    nodeGroup.appendChild(title);
-    if (!node.data.isVirtual) nodeGroup.setAttribute("aria-label", title.textContent);
+    nodeGroup.setAttribute("aria-label", node.data.title);
 
     nodeGroup.style.cursor = "pointer";
 
-    if (compositionDetailButtonVisible({
+    if (inlineCompositionGeometry(node.data.id).staff.length > 0 && compositionDetailButtonVisible({
       isVirtual: node.data.isVirtual,
       isExpanded,
       isSelected: node.data.id === selectedId.value,
@@ -4639,32 +5851,18 @@ function renderDynamicHierarchy(svg) {
       hierarchyReturnNotice.value = null;
       changeTrackGroup.value = null;
       hierarchyPanFocusId = node.data.id;
-      if (node.data.isSubordinateGroup) {
-        const wasExpanded = expandedSubordinateGroupIds.includes(node.data.id);
-        expandedSubordinateGroupIds = toggleInstitutionGroupIds(
-          expandedSubordinateGroupIds,
-          node.data.id,
-          spaceAwareExpansion.value
-        );
-        if (!wasExpanded) lastExpandedSubordinateGroupId = node.data.id;
-        if (!wasExpanded) {
-          revealManualBranch(node.data);
-          renderSubordinateGroupCandidate();
-          return;
-        }
-      } else if (node.data.isInstitutionGroup) {
+      if (node.data.isInstitutionGroup) {
         const wasExpanded = expandedInstitutionGroupIds.includes(node.data.id);
         expandedInstitutionGroupIds = toggleInstitutionGroupIds(
           expandedInstitutionGroupIds,
           node.data.id,
-          spaceAwareExpansion.value
+          true
         );
         if (!wasExpanded) lastExpandedInstitutionGroupId = node.data.id;
         expandedHierarchyPath = hierarchyPathAfterInstitutionGroupToggle(
           expandedHierarchyPath,
-          spaceAwareExpansion.value,
+          true,
         );
-        if (!spaceAwareExpansion.value) lastExpandedHierarchyId = null;
         if (!wasExpanded) {
           revealManualBranch(node.data);
           renderInstitutionGroupCandidate();
@@ -4689,18 +5887,13 @@ function renderDynamicHierarchy(svg) {
       .on("click.dynamic-tree", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        // 单击稍等片刻再执行：展开会重排整棵树、节点移位，若立即执行，双击的第二下会落空。
-        // 等待期内同一节点再点一下即判为双击，只设为观察对象，不展开。
-        if (pendingNodeClick?.id === node.data.id) {
-          window.clearTimeout(pendingNodeClick.timer);
-          pendingNodeClick = null;
-          setObservedNode(node.data);
-          return;
-        }
+        // 双击设观察对象暂时停用：单击立即执行，不再等 NODE_DOUBLE_CLICK_MS 的双击判定。
         flushPendingNodeClick();
         const run = () => {
           // 阅读详情或手动展开不结束本步变化；只解除旧展开态的自动恢复。
           stepRevealBase = null;
+          hierarchySelectedLink.value = null;
+          stripSelectedRelation.value = null;
           if (node.data.isVirtual) {
             toggleVirtualNode(event);
             return;
@@ -4729,7 +5922,7 @@ function renderDynamicHierarchy(svg) {
               expandedHierarchyPath = mergeExpansionPaths(
                 expandedHierarchyPath,
                 fallbackPath,
-                spaceAwareExpansion.value
+                true
               );
               lastExpandedHierarchyId = node.data.id;
               renderExpansionCandidate();
@@ -4738,14 +5931,7 @@ function renderDynamicHierarchy(svg) {
           }
           refreshTemplate();
         };
-        pendingNodeClick = {
-          id: node.data.id,
-          run,
-          timer: window.setTimeout(() => {
-            pendingNodeClick = null;
-            run();
-          }, NODE_DOUBLE_CLICK_MS),
-        };
+        run();
       });
     nodeSelection.on("keydown.dynamic-tree", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
@@ -4781,72 +5967,62 @@ function renderDynamicHierarchy(svg) {
 }
 
 function ensureGlobalUndoControl(svg) {
+  const compact = headerLayout().compact;
+  const x = compact ? headerLayout().undoX : 1828;
+  const y = compact ? headerLayout().viewRowY : 75;
+  const width = compact ? 56 : 39;
+  const height = compact ? headerLayout().viewHeight : 36;
   let control = svg.querySelector(".global-undo-control");
   if (!control) {
-    control = svgElement("g", {
-      class: "global-undo-control",
-      "pointer-events": "all",
-    });
-    // 可见边框很小，不能把它本身当作唯一点击区域；用独立透明层承接点击，
-    // 避免点击落到底层 SVG 画板。
-    const compact = headerLayout().compact;
-    const undoX = headerLayout().undoX;
-    const hitArea = svgElement("rect", {
-      class: "global-undo-hit-area",
-      ...(compact ? { x: undoX - 4, y: 21, width: 30, height: 30 } : { x: 1828, y: 75, width: 39, height: 36 }),
-      rx: 3,
-      fill: "transparent",
-      "pointer-events": "all",
-    });
-    const surface = svgElement("rect", {
-      class: "global-undo-surface",
-      ...(compact
-        ? { x: undoX, y: headerLayout().viewRowY, width: 22, height: headerLayout().viewHeight }
-        : { x: 1833.53, y: 79.99, width: 28, height: 25.96 }),
-      rx: 2.74,
-      ry: 2.74,
-      fill: "#fff",
-      "fill-opacity": 0,
-      stroke: "#563905",
-      "stroke-width": 0.78,
-      // 细长标题栏下只留图标，不画框
-      "stroke-opacity": compact ? 0 : 0.42,
-    });
-    const label = svgElement("text", {
-      class: "cls-49",
-      x: compact ? undoX + 11 : 1847.53,
-      y: compact ? headerLayout().viewLabelY : 98.84,
-      "text-anchor": "middle",
-    });
-    label.style.fontFamily = "Arial, sans-serif";
-    label.style.fontSize = compact ? "14px" : "17px";
-    setText(label, "↶");
-    control.append(hitArea, surface, label);
-    svg.appendChild(control);
+    control = svgElement("g", { class: "global-undo-control", role: "button" });
+    control.appendChild(svgElement("title"));
+    control.appendChild(svgElement("rect", { class: "global-undo-surface", rx: 0, fill: "#563905", "fill-opacity": 0, stroke: "none" }));
+    control.appendChild(svgElement("path", {
+      class: "global-undo-icon", d: "M7 4 L3 8 L7 12 M3 8 H10 A5 5 0 0 1 10 18 H7",
+      fill: "none", stroke: "currentColor", "stroke-width": 1.35,
+      "stroke-linecap": "round", "stroke-linejoin": "round", "pointer-events": "none",
+    }));
+    const label = svgElement("text", { class: "global-undo-label", "pointer-events": "none" });
+    label.style.fontFamily = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
+    label.style.fontSize = "12px";
+    label.style.fontWeight = "400";
+    setText(label, "撤回");
+    control.appendChild(label);
   }
+  control.setAttribute("transform", `translate(${x} ${y})`);
   const active = props.globalUndoAvailable;
   const surface = control.querySelector(".global-undo-surface");
+  surface.setAttribute("width", String(width));
+  surface.setAttribute("height", String(height));
+  const icon = control.querySelector(".global-undo-icon");
+  icon.setAttribute("transform", `translate(${compact ? 3 : 10} ${(height - 22) / 2})`);
   const label = control.querySelector("text");
-  surface?.setAttribute("fill-opacity", headerLayout().compact ? "0" : (active ? "0.16" : "0"));
-  surface?.setAttribute("stroke-opacity", headerLayout().compact ? "0" : (active ? "0.8" : "0.42"));
-  if (label) label.style.opacity = active ? "1" : "0.34";
-  control.setAttribute("role", "button");
+  label.setAttribute("x", "25");
+  label.setAttribute("y", String(height / 2 + 4));
+  label.style.display = compact ? "" : "none";
+  label.style.fill = "currentColor";
+  control.querySelector("title").textContent = active ? "撤回上一步界面操作" : "暂无可撤回的界面操作";
   control.setAttribute("tabindex", active ? "0" : "-1");
   control.setAttribute("aria-label", "撤回上一步界面操作");
-  control.setAttribute("aria-disabled", active ? "false" : "true");
+  control.setAttribute("aria-disabled", String(!active));
   control.style.cursor = active ? "pointer" : "default";
-  control.style.pointerEvents = active ? "all" : "none";
-  const activate = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (active) emit("global-undo");
+  const paint = highlighted => {
+    control.style.color = active ? (highlighted ? "#563905" : "#918069") : "#b7aa91";
+    // 与相邻视图标签一致；无历史时仍反馈悬停，但保持禁用文字与点击保护。
+    surface.setAttribute("fill-opacity", highlighted ? "0.1" : "0");
+  };
+  control.style.pointerEvents = "all";
+  surface.setAttribute("pointer-events", "all");
+  paint(control.matches(":hover") || control.contains(document.activeElement));
+  const activate = event => {
+    event.preventDefault(); event.stopPropagation();
+    if (props.globalUndoAvailable) emit("global-undo");
   };
   d3.select(control)
-    .on("click.global-undo", active ? activate : null)
-    .on("keydown.global-undo", active ? (event) => {
-      if (event.key === "Enter" || event.key === " ") activate(event);
-    } : null);
-  // 把按钮放到 SVG 最上层，避免动态层或原稿元素覆盖透明命中区。
+    .on("click.global-undo", activate)
+    .on("keydown.global-undo", event => { if (event.key === "Enter" || event.key === " ") activate(event); })
+    .on("mouseenter.global-undo focusin.global-undo", () => paint(true))
+    .on("mouseleave.global-undo focusout.global-undo", () => paint(false));
   svg.appendChild(control);
 }
 
@@ -4998,6 +6174,30 @@ function stampCompositionItem(layer, item, geometry) {
   const labelRect = item.labelRect || rect;
   const group = svgElement("g", { class: `composition-item composition-${item.kind}` });
   group.style.cursor = "pointer";
+  const selected = item.id === selectedId.value;
+  group.setAttribute("role", "button");
+  group.setAttribute("tabindex", "0");
+  group.setAttribute("aria-label", item.title);
+  group.setAttribute("aria-pressed", String(selected));
+  // 只强调名称栏，避免将整个员额面积铺满选中色。
+  const selection = svgElement("rect", {
+    class: "composition-selection", x: labelRect.x, y: labelRect.y,
+    width: labelRect.width, height: labelRect.height,
+    fill: "#918069", "fill-opacity": selected ? 0.08 : 0,
+    stroke: "#918069", "stroke-opacity": selected ? 0.45 : 0,
+    "stroke-width": 0.8, "pointer-events": "none",
+  });
+  group.appendChild(selection);
+  const emphasize = (active) => selection.setAttribute("fill-opacity", selected ? "0.08" : active ? "0.06" : "0");
+  group.addEventListener("mouseenter", () => emphasize(true));
+  group.addEventListener("mouseleave", () => emphasize(false));
+  group.addEventListener("focus", () => emphasize(true));
+  group.addEventListener("blur", () => emphasize(false));
+  group.addEventListener("keydown", event => {
+    if (event.target !== group || !["Enter", " "].includes(event.key)) return;
+    event.preventDefault(); event.stopPropagation();
+    selectLinkedEntity(item.id);
+  });
   // 编制面积按员额：本机构员额未载（或无编制记录）时面积只是 1 人占位，名称栏铺淡斜线提示。
   if (item.quotaMissing) {
     group.appendChild(svgElement("rect", {
@@ -5045,9 +6245,7 @@ function stampCompositionItem(layer, item, geometry) {
       : geometry.columnTitleFontSize);
   // 先挂入 SVG，再按原字体实际宽度换行；不把文字测量反馈给布局。
   layer.appendChild(group);
-  const tooltip = svgElement("title");
-  tooltip.textContent = `${item.title}\n${item.staffText || ""}`;
-  group.appendChild(tooltip);
+
   // 窄格减少文字边距，原本容得下一字的格子仍能逐字换行。
   const paddingX = Math.min(4, Math.max(0, (labelRect.width - titleFontSize - 1) / 2));
   const textRect = {
@@ -5061,7 +6259,8 @@ function stampCompositionItem(layer, item, geometry) {
   });
   if (item.titlePlateRect && title.element) {
     const plate = svgElement("rect", {
-      class: "cls-8 composition-focus-title-plate",
+      class: "composition-focus-title-plate",
+      fill: "#918069", "fill-opacity": 0.06,
       x: Math.max(labelRect.x, textRect.x - 2), y: textRect.y - 2,
       width: Math.min(labelRect.width, title.width + 4), height: title.height + 4,
     });
@@ -5143,54 +6342,6 @@ function renderDynamicComposition(svg) {
 
 const evolutionTemplateCache = new WeakMap();
 
-function hideEvolutionExamples(svg) {
-  hierarchyTemplates(svg);
-  if (evolutionTemplateCache.has(svg)) return;
-  [...svg.children].forEach((element) => {
-    if (["defs", "style", "image"].includes(element.tagName.toLowerCase())) return;
-    if (normalizeText(element).startsWith("宋朝的职官体系是自秦朝以来")) {
-      element.classList.add("evolution-intro-copy");
-      element.style.display = "none";
-    }
-    const point = position(element);
-    const bounds = elementBounds(element);
-    const x = point?.x ?? bounds?.x;
-    const y = point?.y ?? bounds?.y;
-    if (x == null || y == null) return;
-    if (x >= 58 && x <= 480 && y >= 270 && y <= 478) {
-      element.style.display = "none";
-    }
-  });
-  evolutionTemplateCache.set(svg, true);
-}
-
-function evolutionFocusEntities() {
-  return evolutionEntityIds.value
-    .map((entityId) => entityMap.get(entityId))
-    .filter(Boolean)
-    .slice(0, 4);
-}
-
-function ensureEvolutionFocus() {
-  let focusEntities = evolutionFocusEntities();
-  if (!focusEntities.length) {
-    const fallback = entityMap.get(selectedId.value) || categoryFocus(selectedCategory.value);
-    if (fallback) {
-      evolutionEntityIds.value = [fallback.id];
-      selectedId.value = fallback.id;
-      focusEntities = [fallback];
-    }
-  }
-  if (evolutionMode.value === "single" && focusEntities.length > 1) {
-    const activeId = focusEntities.some((entity) => entity.id === selectedId.value)
-      ? selectedId.value
-      : focusEntities[0].id;
-    evolutionEntityIds.value = [activeId];
-    focusEntities = [entityMap.get(activeId)].filter(Boolean);
-  }
-  return focusEntities;
-}
-
 const COMPARISON_PLOT_BOUNDS = {
   x: 520,
   y: 238,
@@ -5208,746 +6359,80 @@ const COMPARISON_VIEWBOX = {
   height: 750,
 };
 
-function comparisonPaneScale() {
-  const propValue = Number(props.comparisonScale);
-  if (Number.isFinite(propValue) && propValue > 0) return propValue;
-  const queryValue = new URLSearchParams(window.location.search).get("comparisonScale");
-  const parsed = Number(queryValue);
-  return Number.isFinite(parsed) && parsed > 0
-    ? parsed
-    : COMPARISON_PANE_SCALE;
-}
-
-function createComparisonChildSvg() {
-  const child = svgCache.get(HIERARCHY_DESIGN_URL).cloneNode(true);
-  child.removeAttribute("width");
-  child.removeAttribute("height");
-  child.setAttribute(
-    "viewBox",
-    `${COMPARISON_VIEWBOX.x} ${COMPARISON_VIEWBOX.y} ${COMPARISON_VIEWBOX.width} ${COMPARISON_VIEWBOX.height}`
-  );
-  // 保持原设计稿比例；空间通过裁剪区和上沿对齐利用，不能靠非等比拉伸。
-  child.setAttribute("preserveAspectRatio", "xMidYMin meet");
-  child.classList.add("comparison-child-svg");
-  return child;
-}
-
-function retainComparisonLayer(child, selector) {
-  [...child.children].forEach((element) => {
-    const tag = element.tagName.toLowerCase();
-    if (["defs", "style"].includes(tag) || element.matches(selector)) return;
-    element.remove();
-  });
-}
-
-function hideComparisonPlotExamples(svg) {
-  const area = COMPARISON_PLOT_BOUNDS;
-  for (const element of [...svg.children]) {
-    const tag = element.tagName.toLowerCase();
-    if (["defs", "style", "image"].includes(tag)) continue;
-    if (element.classList.contains("detail-panel-group")) continue;
-    const bounds = elementBounds(element);
-    const textPoints = [...element.querySelectorAll("text")]
-      .map((text) => position(text))
-      .filter(Boolean);
-    const overlaps = (bounds
-      && bounds.x < area.x + area.width
-      && bounds.x + bounds.width > area.x
-      && bounds.y < area.y + area.height
-      && bounds.y + bounds.height > area.y)
-      || textPoints.some((point) => (
-        point.x >= area.x - 20
-        && point.x <= area.x + area.width + 20
-        && point.y >= area.y - 20
-        && point.y <= area.y + area.height + 20
-      ));
-    if (overlaps) element.style.display = "none";
-  }
-}
-
-function comparisonPointerPoint(svg, event) {
-  const point = svg.createSVGPoint();
-  point.x = event.clientX;
-  point.y = event.clientY;
-  const matrix = svg.getScreenCTM();
-  return matrix ? point.matrixTransform(matrix.inverse()) : { x: event.clientX, y: event.clientY };
-}
-
-function clampComparisonPaneOffset(svg, baseX, baseY, width, height, offset) {
-  const viewBox = svg.viewBox?.baseVal;
-  const bounds = viewBox?.width
-    ? viewBox
-    : { x: 0, y: 0, width: 1920, height: 1080 };
-  const handleTop = baseY - 30;
-  return {
-    x: Math.max(bounds.x - baseX, Math.min(
-      bounds.x + bounds.width - baseX - width,
-      offset.x,
-    )),
-    y: Math.max(bounds.y - handleTop, Math.min(
-      bounds.y + bounds.height - baseY - height,
-      offset.y,
-    )),
-  };
-}
-
-function bindComparisonPaneDrag(svg, group, handle, key, baseX, baseY, width, height) {
-  const apply = (offset) => {
-    group.setAttribute("transform", `translate(${offset.x} ${offset.y})`);
-  };
-  const save = (offset) => {
-    comparisonPaneOffsets.value = {
-      ...comparisonPaneOffsets.value,
-      [key]: { ...offset },
-    };
-    apply(offset);
-  };
-  apply(clampComparisonPaneOffset(
-    svg,
-    baseX,
-    baseY,
-    width,
-    height,
-    comparisonPaneOffsets.value[key] || { x: 0, y: 0 },
-  ));
-
-  let drag = null;
-  handle.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const startOffset = comparisonPaneOffsets.value[key] || { x: 0, y: 0 };
-    drag = {
-      pointerId: event.pointerId,
-      start: comparisonPointerPoint(svg, event),
-      startOffset: { ...startOffset },
-      current: { ...startOffset },
-    };
-    handle.setPointerCapture?.(event.pointerId);
-    handle.classList.add("is-dragging");
-  });
-  handle.addEventListener("pointermove", (event) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    const point = comparisonPointerPoint(svg, event);
-    drag.current = clampComparisonPaneOffset(svg, baseX, baseY, width, height, {
-      x: drag.startOffset.x + point.x - drag.start.x,
-      y: drag.startOffset.y + point.y - drag.start.y,
-    });
-    apply(drag.current);
-  });
-  const finishDrag = (event) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    handle.releasePointerCapture?.(event.pointerId);
-    handle.classList.remove("is-dragging");
-    save(drag.current);
-    drag = null;
-  };
-  handle.addEventListener("pointerup", finishDrag);
-  handle.addEventListener("pointercancel", finishDrag);
-  handle.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    save({ x: 0, y: 0 });
-  });
-  handle.addEventListener("keydown", (event) => {
-    const delta = event.shiftKey ? 20 : 8;
-    const movement = {
-      ArrowLeft: [-delta, 0],
-      ArrowRight: [delta, 0],
-      ArrowUp: [0, -delta],
-      ArrowDown: [0, delta],
-    }[event.key];
-    if (!movement) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const current = comparisonPaneOffsets.value[key] || { x: 0, y: 0 };
-    save(clampComparisonPaneOffset(svg, baseX, baseY, width, height, {
-      x: current.x + movement[0],
-      y: current.y + movement[1],
-    }));
-  });
-}
-
-function renderDynamicComparison(svg) {
-  hideEvolutionExamples(svg);
-  hideComparisonPlotExamples(svg);
-  svg.querySelector(".dynamic-comparison-layer")?.remove();
-
-  const layer = svgElement("g", { class: "dynamic-comparison-layer" });
-  const blockWidth = (COMPARISON_PLOT_BOUNDS.width - COMPARISON_GAP) / 2;
-  const leftX = COMPARISON_PLOT_BOUNDS.x;
-  const rightX = leftX + blockWidth + COMPARISON_GAP;
-  const leftSvg = createComparisonChildSvg();
-  const rightSvg = createComparisonChildSvg();
-  const paneScale = Math.max(0.1, comparisonPaneScale());
-  const childWidth = blockWidth * paneScale;
-  const childHeight = COMPARISON_PLOT_BOUNDS.height * paneScale;
-  const createPaneViewport = (child, x, key, title) => {
-    // 不再用固定 clipPath 截断放大后的画板；每一侧改成独立的 HTML 滚动视口。
-    // 这样比例超过 100% 时内容仍然完整存在，只是通过滚动查看超出部分。
-    const paneGroup = svgElement("g", { class: `comparison-pane-group comparison-pane-${key}` });
-    const viewport = svgElement("foreignObject", {
-      class: "comparison-pane-viewport",
-      x,
-      y: COMPARISON_PLOT_BOUNDS.y,
-      width: blockWidth,
-      height: COMPARISON_PLOT_BOUNDS.height,
-    });
-    const scroll = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    scroll.className = "comparison-pane-scroll";
-    scroll.setAttribute("role", "region");
-    scroll.setAttribute("aria-label", `${title}可滚动画布`);
-    const stage = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    stage.className = "comparison-pane-stage";
-    stage.style.width = `${Math.max(blockWidth, childWidth)}px`;
-    stage.style.height = `${Math.max(COMPARISON_PLOT_BOUNDS.height, childHeight)}px`;
-    child.setAttribute("x", "0");
-    child.setAttribute("y", "0");
-    child.setAttribute("width", String(childWidth));
-    child.setAttribute("height", String(childHeight));
-    stage.appendChild(child);
-    scroll.appendChild(stage);
-    viewport.appendChild(scroll);
-    const handle = svgElement("g", {
-      class: "comparison-pane-drag-handle",
-      role: "button",
-      tabindex: "0",
-      "aria-label": `拖动${title}整体位置；双击复位`,
-    });
-    handle.appendChild(svgElement("rect", {
-      class: "comparison-pane-drag-surface",
-      x,
-      y: COMPARISON_PLOT_BOUNDS.y - 28,
-      width: blockWidth,
-      height: 24,
-      rx: 2,
-    }));
-    const heading = svgElement("text", {
-      class: "comparison-pane-heading",
-      x: x + blockWidth / 2,
-      y: COMPARISON_PLOT_BOUNDS.y - 11,
-      "text-anchor": "middle",
-    });
-    setText(heading, title);
-    const hint = svgElement("title");
-    setText(hint, `按住拖动${title}整体位置；双击恢复默认位置`);
-    handle.append(heading, hint);
-    paneGroup.append(handle, viewport);
-    bindComparisonPaneDrag(
-      svg,
-      paneGroup,
-      handle,
-      key,
-      x,
-      COMPARISON_PLOT_BOUNDS.y,
-      blockWidth,
-      COMPARISON_PLOT_BOUNDS.height,
-    );
-    return paneGroup;
-  };
-  layer.append(
-    createPaneViewport(leftSvg, leftX, "hierarchy", "层级结构"),
-    createPaneViewport(rightSvg, rightX, "evolution", "时间沿革"),
-  );
-  const divider = svgElement("line", {
-    class: "comparison-pane-divider",
-    x1: String(leftX + blockWidth + COMPARISON_GAP / 2),
-    x2: String(leftX + blockWidth + COMPARISON_GAP / 2),
-    y1: String(COMPARISON_PLOT_BOUNDS.y),
-    y2: String(COMPARISON_PLOT_BOUNDS.y + COMPARISON_PLOT_BOUNDS.height),
-  });
-  layer.appendChild(divider);
-  svg.appendChild(layer);
-
-  // 先在各自的嵌套画板中运行原有渲染器，保留节点/事件处理器，
-  // 再移除设计稿示例，只留下动态层；不会复制整张页面。
-  renderDynamicHierarchy(leftSvg);
-  retainComparisonLayer(leftSvg, ".dynamic-tree-viewport");
-  renderDynamicEvolution(rightSvg);
-  // 对照区只保留时间轴本体；对象选择器属于独立演变视图入口，
-  // 放在双栏中会覆盖层级内容并造成误解。
-  rightSvg.querySelector(".evolution-selector-layer")?.remove();
-  retainComparisonLayer(rightSvg, ".dynamic-evolution-layer");
-
-  svg.__evolutionModel = rightSvg.__evolutionModel;
-  svg.__evolutionLayout = rightSvg.__evolutionLayout;
-}
-
-function renderDynamicEvolution(svg) {
-  hideEvolutionExamples(svg);
-  const focusEntities = ensureEvolutionFocus();
-  const focusIds = focusEntities.map((entity) => entity.id);
-  const modelKey = focusIds.join(":");
-  if (!evolutionModelCache || evolutionModelCacheKey !== modelKey) {
-    evolutionModelCache = buildEvolutionModel(
-      props.data,
-      focusIds,
-      { yearMin: YEAR_MIN, yearMax: YEAR_MAX },
-    );
-    evolutionModelCacheKey = modelKey;
-    evolutionLayoutCacheKey = "";
-    evolutionLayoutCache = null;
-  }
-  const compositeFocusId = selectedId.value ?? focusIds[0] ?? null;
-  const compositeYear = Number(selectedRange.value?.[0]);
-  const compositeApiKey = `${String(compositeFocusId ?? "")}:${Number.isFinite(compositeYear) ? compositeYear : "all"}`;
-  // 服务端事件缓存只代表正式库。草稿预览时必须使用 props.data 中已应用
-  // 补丁的本地模型，否则编制/职级修改会被旧接口结果重新覆盖。
-  const compositeKey = props.data?.revisionPreview
-    ? `${compositeApiKey}:draft`
-    : compositeApiKey;
-  if (compositeEvolutionModelCacheKey !== compositeKey) {
-    compositeEvolutionModelCache = compositeFocusId == null
-      ? null
-      : buildCompositeEvolutionModel(props.data, compositeFocusId, {
-        yearMin: YEAR_MIN,
-        yearMax: YEAR_MAX,
-        year: compositeYear,
-      });
-    compositeEvolutionModelCacheKey = compositeKey;
-    const restoredExpanded = compositeEvolutionModelCache
-      ? [...compositeExpandedEntityIds.value]
-        .filter((id) => compositeEvolutionModelCache.nodesById?.has(id))
-      : [];
-    compositeExpandedEntityIds.value = compositeFocusId == null
-      ? new Set()
-      : new Set([compositeFocusId, ...restoredExpanded]);
-    compositeScopeScrollOffset.value = 0;
-    compositeStaffScrollOffset.value = 0;
-    compositeExpandedBands.value = new Set(["subordinate", "staff", "responsibility"]);
-    compositeBandScrollOffsets.value = { subordinate: 0, staff: 0, responsibility: 0 };
-    compositeSelectedEvent.value = null;
-  }
-  if (!props.data?.revisionPreview) requestCompositeEvents(compositeFocusId, compositeYear);
-  const compositeApiResult = props.data?.revisionPreview
-    ? null
-    : compositeEventCache.get(compositeApiKey);
-  const compositeEventsLoading = !props.data?.revisionPreview && Boolean(compositeEvolutionModelCache)
-    && !compositeApiResult?.bands
-    && compositeApiResult?.error !== true;
-  const compositeEventsError = compositeApiResult?.error === true;
-  if (compositeApiResult?.bands && compositeEvolutionModelCache) {
-    compositeEvolutionModelCache.bands = normalizeCompositeBands(compositeApiResult.bands);
-    compositeEvolutionModelCache.bandEvents = Object.values(compositeEvolutionModelCache.bands).flat();
-  }
-  const windowedModel = windowEvolutionModel(evolutionModelCache, evolutionLanePage.value, 8);
-  if (windowedModel.laneWindow.page !== evolutionLanePage.value) {
-    evolutionLanePage.value = windowedModel.laneWindow.page;
-  }
-  const compositeHasOffAxis = Object.values(compositeEvolutionModelCache?.bands || {})
-    .flat()
-    .some((event) => event.yearStart == null && event.yearEnd == null);
-  const layoutKey = `${modelKey}:${windowedModel.laneWindow.page}:${compositeHasOffAxis ? "off-axis" : "dated"}`;
-  if (!evolutionLayoutCache || evolutionLayoutCacheKey !== layoutKey) {
-    evolutionLayoutCache = layoutEvolutionModel(windowedModel, {
-      x: 520,
-      y: 258,
-      width: 1278,
-      height: 568,
-    }, { reserveOffAxis: compositeHasOffAxis });
-    evolutionLayoutCacheKey = layoutKey;
-  }
-  const model = windowedModel;
-  const layout = evolutionLayoutCache;
-  if (selectedEvolutionItem.value) {
-    const { kind, id } = selectedEvolutionItem.value;
-    const item = kind === "relation"
-      ? layout.relations.find((relation) => relation.id === id)
-      : layout.lanes
-        .flatMap((lane) => [...(lane.events || []), ...(lane.offAxisEvents || [])])
-        .find((event) => event.id === id);
-    selectedEvolutionItem.value = item ? { kind, id, item } : null;
-  }
-  svg.__evolutionModel = model;
-  svg.__evolutionLayout = layout;
-
-  const handlers = {
-    onSelectEntity(entityId) {
-      evolutionEntityIds.value = [entityId];
-      evolutionMode.value = "single";
-      evolutionLanePage.value = 1;
-      selectedId.value = entityId;
-      selectedEvolutionItem.value = null;
-      emit("selection-change", null);
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onRemoveEntity(entityId) {
-      const remaining = evolutionEntityIds.value.filter((id) => id !== entityId);
-      if (!remaining.length) return;
-      evolutionEntityIds.value = remaining;
-      if (selectedId.value === entityId) selectedId.value = remaining[0];
-      selectedEvolutionItem.value = null;
-      evolutionLanePage.value = 1;
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onAddEntity(entityId) {
-      const next = evolutionComparisonAfterAdd(evolutionEntityIds.value, entityId);
-      evolutionMode.value = next.mode;
-      evolutionEntityIds.value = next.entityIds;
-      selectedId.value = next.activeEntityId;
-      selectedEvolutionItem.value = null;
-      evolutionLanePage.value = 1;
-      evolutionSearchOpen.value = false;
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onModeChange(mode) {
-      if (mode === evolutionMode.value) return;
-      evolutionMode.value = mode;
-      evolutionSearchOpen.value = false;
-      selectedEvolutionItem.value = null;
-      evolutionLanePage.value = 1;
-      if (mode === "single") {
-        const activeId = evolutionEntityIds.value.includes(selectedId.value)
-          ? selectedId.value
-          : evolutionEntityIds.value[0];
-        evolutionEntityIds.value = activeId == null ? [] : [activeId];
-      }
-      refreshTemplate();
-    },
-    onSearchOpenChange(open) {
-      evolutionSearchOpen.value = Boolean(open);
-      refreshTemplate();
-    },
-    onCompositeToggle(entityId) {
-      const next = new Set(compositeExpandedEntityIds.value);
-      if (next.has(entityId)) next.delete(entityId);
-      else next.add(entityId);
-      compositeExpandedEntityIds.value = next;
-      refreshTemplate();
-    },
-    onCompositeScroll(offset) {
-      compositeScopeScrollOffset.value = Math.max(0, Number(offset) || 0);
-    },
-    onCompositeStaffScroll(offset) {
-      compositeStaffScrollOffset.value = Math.max(0, Number(offset) || 0);
-    },
-    onCompositeBandScroll(band, offset) {
-      if (!(band in compositeBandScrollOffsets.value)) return;
-      compositeBandScrollOffsets.value = {
-        ...compositeBandScrollOffsets.value,
-        [band]: Math.max(0, Number(offset) || 0),
-      };
-    },
-    onSelectCompositeEvent(event) {
-      const current = compositeSelectedEvent.value;
-      const next = current?.id === event.id ? null : event;
-      compositeSelectedEvent.value = next;
-      selectedEvolutionItem.value = null;
-      detailPanelScrollOffset = 0;
-      emit("selection-change", compositeEventSelection(next));
-      refreshTemplate();
-    },
-    onToggleCompositeBand(band) {
-      const next = new Set(compositeExpandedBands.value);
-      if (next.has(band)) next.delete(band);
-      else next.add(band);
-      compositeExpandedBands.value = next;
-      refreshTemplate();
-    },
-    onLanePageChange(page) {
-      const nextPage = Math.max(1, Math.min(model.laneWindow.pageCount, Math.floor(page)));
-      if (nextPage === evolutionLanePage.value) return;
-      evolutionLanePage.value = nextPage;
-      selectedEvolutionItem.value = null;
-      if (!focusIds.includes(selectedId.value)) selectedId.value = focusIds[0] ?? null;
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onSelectEvent(event) {
-      compositeSelectedEvent.value = null;
-      const current = selectedEvolutionItem.value;
-      if (current?.kind === "timepoint" && current.id === event.id) {
-        // 再次点击已选中的事件 = 取消选择；入口年份线保持不动。
-        selectedEvolutionItem.value = null;
-        emit("selection-change", null);
-        refreshTemplate();
-        return;
-      }
-      selectedId.value = event.entityId;
-      selectedEvolutionItem.value = { kind: "timepoint", id: event.id, item: event };
-      emit("selection-change", {
-        kind: "timepoint",
-        id: event.id,
-        entityId: event.entityId,
-        item: { ...event },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onSelectRelation(relation) {
-      compositeSelectedEvent.value = null;
-      const current = selectedEvolutionItem.value;
-      if (current?.kind === "relation" && current.id === relation.id) {
-        // 再次点击已选中的关系 = 取消选择；入口年份线保持不动。
-        selectedEvolutionItem.value = null;
-        emit("selection-change", null);
-        refreshTemplate();
-        return;
-      }
-      selectedEvolutionItem.value = { kind: "relation", id: relation.id, item: relation };
-      emit("selection-change", {
-        kind: "relation",
-        id: relation.id,
-        item: { ...relation },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onCommitYear(year) {
-      if (year == null) return;
-      commitTimelineRange([year, year]);
-    },
-    onOpenHierarchy(entityId, year) {
-      openHierarchyFromEvolution({ entityId, year, reason: "selected-action" });
-    },
-  };
-
-  renderEvolutionOverlay(svg, {
-    layout,
-    entities: props.data.entities,
-    focusEntities,
-    selectedItem: selectedEvolutionItem.value
-      || (compositeSelectedEvent.value ? compositeEventSelection(compositeSelectedEvent.value) : null),
-    selectedRange: selectedRange.value,
-    selectionActive: timelineSelectionActive.value,
-    entryContext: evolutionEntryContext.value,
-    hierarchyResolution: evolutionHierarchyResolution(),
-    mode: evolutionMode.value,
-    searchOpen: evolutionSearchOpen.value,
-    compositeModel: compositeEvolutionModelCache,
-    compositeExpandedEntityIds: compositeExpandedEntityIds.value,
-    compositeScrollOffset: compositeScopeScrollOffset.value,
-    compositeStaffScrollOffset: compositeStaffScrollOffset.value,
-    compositeBandScrollOffsets: compositeBandScrollOffsets.value,
-    compositeSelectedEvent: compositeSelectedEvent.value,
-    compositeExpandedBands: compositeExpandedBands.value,
-    compositeEventsLoading,
-    compositeEventsError,
-    handlers,
-  });
-}
-
 // —— 时间线树视图：左侧层级树（原层级逆时针旋转 90°）+ 右侧逐行对齐的时间线 ——
 
-function timetreeActiveExpandedKeys(category) {
-  if (timetreeExpandedKeys.value !== null) return timetreeExpandedKeys.value;
-  const categoryKey = timetreeCategoryKey(category);
-  if (collapsedHierarchyIds.has(categoryKey)) return [];
-  return defaultTimetreeExpandedKeys({
-    category,
+function renderSelectedYearHeader(svg) {
+  svg.querySelector(".hierarchy-year-marker")?.remove();
+  const yearMarker = svgElement("g", { class: "hierarchy-year-marker" });
+  const yearLabel = formatTimelineSelectionHeader({
+    selectionActive: timelineSelectionActive.value,
+    range: selectedRange.value,
+    rangeLabel: selectedRangeLabel(),
+    eras: props.data.meta?.eras,
+    reigns: props.data.meta?.emperorReigns,
   });
-}
-
-function renderDynamicTimetree(svg) {
-  hideEvolutionExamples(svg);
-  // hideEvolutionExamples 的隐藏区（x58–480/y270–478）覆盖了左侧分类导航，
-  // 时间线树视图仍需要它切换分类，恢复显示。
-  for (const element of svg.children) {
-    if (element.style?.display !== "none") continue;
-    const text = normalizeText(element);
-    if (CATEGORY_NAMES.some((name) => text.includes(name))) {
-      element.style.removeProperty("display");
+  // 有年内分段时，停在年末也标出最后一段的日期，逐段步进时标题日期不会忽有忽无。
+  const stageLabel = stageContaining(currentIntraYearStages(), activeIntraYearMoment() ?? Infinity)?.label || "";
+  // 原稿标题基线为 94.2，42.86px 字号的可见字框中轴约为 78；
+  // 使用固定中轴和与原稿文字一致的 central 基线，避免年号贴到上端。
+  const headerCenterY = 78;
+  const yearText = svgElement("text", {
+    class: "selected-year-heading",
+    x: 960,
+    y: headerCenterY,
+    "text-anchor": "middle",
+    "dominant-baseline": "central",
+  });
+  yearText.style.writingMode = "horizontal-tb";
+  yearText.style.textOrientation = "mixed";
+  yearText.style.fontSize = "32px";
+  yearText.style.fontFamily = LEFT_PANEL_FONT;
+  yearText.style.fill = "#563905";
+  setText(yearText, yearLabel);
+  if (stageLabel) {
+    // 月日继承时间标题的字体、字号和颜色，作为同一行完整纪年居中显示。
+    const stageSpan = svgElement("tspan");
+    stageSpan.textContent = ` · ${stageLabel}`;
+    yearText.appendChild(stageSpan);
+  }
+  yearMarker.appendChild(yearText);
+  svg.appendChild(yearMarker);
+  // 以实际字框和右侧控件界定标题空间，长月日整体等比例缩小，不能压住品牌标题。
+  const screenMatrix = svg.getScreenCTM();
+  if (screenMatrix) {
+    const inverse = screenMatrix.inverse();
+    const svgX = (x, y) => new DOMPoint(x, y).matrixTransform(inverse).x;
+    const brand = [...svg.querySelectorAll('text')].find((text) => normalizeText(text) === '宋朝');
+    const controls = svg.querySelector('.space-aware-expansion-control');
+    const brandBox = brand?.getBoundingClientRect();
+    const controlBox = controls?.getBoundingClientRect();
+    const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
+    const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
+    if (headerLayout().compact) {
+      // 时间以整个画板的水平中点为中心；比较按钮仍跟在时间右侧。
+      const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
+      const viewBox = svg.viewBox.baseVal;
+      const centerX = viewBox.x + viewBox.width / 2;
+      yearText.setAttribute("text-anchor", "middle");
+      yearText.setAttribute("x", String(centerX));
+      yearText.setAttribute("y", String(headerLayout().centerY));
+      yearText.style.fontSize = "24px";
+      const maxWidth = Math.max(1, Math.min(330, 2 * (centerX - compactLeft), 2 * (headerLayout().undoX - 16 - centerX)));
+      const width = yearText.getBBox().width;
+      if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
+    } else {
+      const availableWidth = Math.max(1, right - left);
+      const textWidth = yearText.getBBox().width;
+      yearText.setAttribute('x', String((left + right) / 2));
+      if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
     }
   }
-  const treeTemplates = hierarchyTemplates(svg);
-  const category = selectedCategory.value;
-  const rows = buildTimetreeRows({
-    entities: props.data.entities,
-    hierarchyEdges: hierarchyEdgesForView(),
-    category,
-    collectiveIds: [...collectiveEntityIds],
-    activeEntityIds: currentSnapshot.value?.entityIds || null,
-    groupNames: institutionGroupNames[category] || [],
-    expandedIds: new Set(timetreeActiveExpandedKeys(category)),
-  });
-  const laneModel = buildEvolutionLanes(
-    props.data,
-    timetreeLaneEntityIds(rows),
-    { yearMin: YEAR_MIN, yearMax: YEAR_MAX },
-  );
-
-  const geometry = TIMETREE_GEOMETRY;
-  const layoutSpan = timetreeLayoutSpan(rows);
-  const scrollOffset = clampTimetreeScroll(timetreeScroll.value, layoutSpan, geometry);
-  if (scrollOffset !== timetreeScroll.value) timetreeScroll.value = scrollOffset;
-  const xOf = (year) => timetreeYearToX(year, YEAR_MIN, YEAR_MAX, geometry.plot);
-  const yByEntityId = new Map(rows
-    .filter((row) => row.entityId != null)
-    .map((row) => [row.entityId, geometry.rowsTop
-      + (row.layoutIndex ?? row.rowIndex) * geometry.rowPitch
-      + geometry.rowPitch / 2 - scrollOffset]));
-
-  const lanesByEntityId = new Map(laneModel.lanes.map((lane) => [lane.entityId, lane]));
-  const visibleLaneIds = new Set(laneModel.lanes.map((lane) => lane.entityId));
-  const activeLaneId = visibleLaneIds.has(selectedId.value) ? selectedId.value : null;
-  const focusedLaneRelations = timetreeRelationsForEntity(laneModel.relations, activeLaneId);
-  const linkedEndpointIds = activeLaneId == null
-    ? null
-    : timetreeRelationEndpointIds(focusedLaneRelations);
-  const eventsByLane = new Map();
-  const segmentsByLane = new Map();
-  const eventPositionById = new Map();
-  for (const lane of laneModel.lanes) {
-    const y = yByEntityId.get(lane.entityId);
-    const events = layoutTimetreeEvents(
-      timetreeEventsForLane(lane.events, {
-        active: lane.entityId === activeLaneId,
-        linkedEndpointIds,
-      }),
-      xOf,
-    );
-    eventsByLane.set(lane.entityId, events);
-    segmentsByLane.set(lane.entityId, layoutTimetreeSegments(lane.segments, xOf));
-    for (const event of events) {
-      eventPositionById.set(event.id, {
-        x: event.baseX,
-        y: y + (event.dy || 0),
-        iconType: event.iconType,
-        rawTime: event.rawTime,
-        effectiveYear: event.effectiveYear,
-      });
-    }
-  }
-  const relations = layoutTimetreeRelations(focusedLaneRelations, eventPositionById)
-    .filter((relation) => relation.drawable);
-
-  const handlers = {
-    onSelectEntity(entityId) {
-      selectedId.value = entityId;
-      timetreeSelectedEventId.value = null;
-      timetreeSelectedRelationId.value = null;
-      timetreeSelectedRelation.value = null;
-      emit("selection-change", null);
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onToggleNode(key) {
-      timetreeExpandedKeys.value = toggleTimetreeExpansion(
-        rows,
-        timetreeActiveExpandedKeys(category),
-        key,
-      );
-      refreshTemplate();
-    },
-    onExpandAll() {
-      const next = new Set(timetreeActiveExpandedKeys(category));
-      for (const row of buildTimetreeRows({
-        entities: props.data.entities,
-        hierarchyEdges: hierarchyEdgesWithoutCollectives(props.data.hierarchyEdges || []),
-        category,
-        collectiveIds: [...collectiveEntityIds],
-        groupNames: institutionGroupNames[category] || [],
-        expandedIds: new Set(["__none__"]),
-      })) {
-        if (row.totalChildren > 0) next.add(row.key);
-      }
-      // 全部展开需要递归收集： collapsed 节点的下级键也要在集合里。
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const row of buildTimetreeRows({
-          entities: props.data.entities,
-          hierarchyEdges: hierarchyEdgesWithoutCollectives(props.data.hierarchyEdges || []),
-          category,
-          collectiveIds: [...collectiveEntityIds],
-          groupNames: institutionGroupNames[category] || [],
-          expandedIds: next,
-        })) {
-          if (row.totalChildren > 0 && !next.has(row.key)) {
-            next.add(row.key);
-            grew = true;
-          }
-        }
-      }
-      timetreeExpandedKeys.value = [...next];
-      refreshTemplate();
-    },
-    onCollapseAll() {
-      timetreeExpandedKeys.value = [];
-      refreshTemplate();
-    },
-    onSelectEvent(event) {
-      if (timetreeSelectedEventId.value === event.id) {
-        // 再次点击已选中的事件 = 取消选择（与演变视图一致）。
-        timetreeSelectedEventId.value = null;
-        refreshTemplate();
-        return;
-      }
-      selectedId.value = event.entityId;
-      timetreeSelectedEventId.value = event.id;
-      timetreeSelectedRelationId.value = null;
-      timetreeSelectedRelation.value = null;
-      emit("selection-change", {
-        kind: "timepoint",
-        id: event.id,
-        entityId: event.entityId,
-        item: { ...event },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onSelectRelation(relation) {
-      const deselect = timetreeSelectedRelationId.value === relation.id;
-      timetreeSelectedRelationId.value = deselect ? null : relation.id;
-      timetreeSelectedRelation.value = deselect ? null : relation;
-      timetreeSelectedEventId.value = null;
-      emit("selection-change", deselect ? null : {
-        kind: "relation",
-        id: relation.id,
-        item: { ...relation },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onScroll(deltaY) {
-      const next = clampTimetreeScroll(
-        timetreeScroll.value + deltaY * 0.6,
-        layoutSpan,
-        geometry,
-      );
-      if (next === timetreeScroll.value) return;
-      timetreeScroll.value = next;
-      scheduleTimelineRefresh();
-    },
-    onScrollToFraction(fraction) {
-      const maxOffset = clampTimetreeScroll(Number.POSITIVE_INFINITY, layoutSpan, geometry);
-      timetreeScroll.value = clampTimetreeScroll(maxOffset * fraction, layoutSpan, geometry);
-      scheduleTimelineRefresh();
-    },
-    onOpenEvolution(entityId) {
-      if (viewModeLocked.value) return;
-      enterEvolutionView({ entityId, sourceView: "timetree" });
-    },
-  };
-
-  renderTimetreeOverlay(svg, {
-    rows,
-    lanesByEntityId,
-    eventsByLane,
-    segmentsByLane,
-    relations,
-    yearMin: YEAR_MIN,
-    yearMax: YEAR_MAX,
-    scroll: {
-      offset: scrollOffset,
-      maxOffset: clampTimetreeScroll(Number.POSITIVE_INFINITY, layoutSpan, geometry),
-      viewportHeight: geometry.rowsBottom - geometry.rowsTop,
-      contentHeight: layoutSpan * geometry.rowPitch,
-    },
-    selectedEntityId: selectedId.value,
-    selectedEventId: timetreeSelectedEventId.value,
-    selectedRelationId: timetreeSelectedRelationId.value,
-    treeTemplates,
-    handlers,
-  });
 }
 
 function populateCenter(svg) {
   if (viewMode.value === "hierarchy") renderDynamicHierarchy(svg);
-  else if (viewMode.value === "composition") renderDynamicComposition(svg);
-  else renderDynamicEvolution(svg);
+  else renderDynamicComposition(svg);
+  renderSelectedYearHeader(svg);
 }
 
 function bindEntityTexts(svg) {
@@ -5964,7 +6449,7 @@ function bindEntityTexts(svg) {
   d3.select(svg)
     .selectAll("text")
     .each(function () {
-      if (this.closest(".dynamic-tree-layer, .dynamic-evolution-layer")) return;
+      if (this.closest(".dynamic-tree-layer, .dynamic-evolution-layer, .dynamic-composition-layer")) return;
       const entity = this.dataset.entityId
         ? entityMap.get(Number(this.dataset.entityId))
         : titleMap.get(normalizeText(this));
@@ -6018,6 +6503,8 @@ function setupDetailPanel(svg) {
   panelGroup.__topLeftBorder = [...panelGroup.querySelectorAll("polyline")].find((polyline) => (
     (polyline.getAttribute("points") || "").startsWith("92.34 497.57")
   ));
+  panelGroup.__topRightBorder?.classList.add("detail-panel-frame");
+  panelGroup.__topLeftBorder?.classList.add("detail-panel-frame");
   panelGroup.querySelectorAll("polyline").forEach((polyline) => {
     const points = polyline.getAttribute("points") || "";
     if (points.includes(String(DETAIL_PANEL_DESIGN_BOTTOM))) {
@@ -6036,15 +6523,42 @@ function setupDetailPanel(svg) {
   clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
   const clipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   clipRect.setAttribute("x", "88");
-  clipRect.setAttribute("y", "524.81");
+  clipRect.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
   clipRect.setAttribute("width", String(371 - LEFT_COLUMN_NARROW + leftExtra()));
-  clipRect.setAttribute("height", String(352.41 + detailPanelExtension()));
+  clipRect.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
   clipPath.appendChild(clipRect);
   defs.appendChild(clipPath);
 
   const scrollViewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
   scrollViewport.classList.add("detail-panel-scroll-viewport");
   scrollViewport.setAttribute("clip-path", "url(#detail-panel-content-clip)");
+  // 仅对正文施加窄渐隐，标题、边框与滚动条保持清晰。
+  const fadeHeight = 6;
+  const fadeBottom = Number(clipRect.getAttribute("y")) + Number(clipRect.getAttribute("height"));
+  const gradient = svgElement("linearGradient", {
+    id: "detail-panel-edge-gradient", gradientUnits: "userSpaceOnUse",
+    x1: 0, x2: 0, y1: DETAIL_PANEL_CONTENT_TOP, y2: fadeBottom,
+  });
+  const fadeRatio = fadeHeight / (fadeBottom - DETAIL_PANEL_CONTENT_TOP);
+  const topFade = svgElement("stop", { offset: 0, "stop-color": "white", "stop-opacity": 1 });
+  const bottomFade = svgElement("stop", { offset: 1, "stop-color": "white", "stop-opacity": 1 });
+  gradient.append(
+    topFade,
+    svgElement("stop", { offset: fadeRatio, "stop-color": "white" }),
+    svgElement("stop", { offset: 1 - fadeRatio, "stop-color": "white" }),
+    bottomFade,
+  );
+  const mask = svgElement("mask", {
+    id: "detail-panel-edge-mask", maskUnits: "userSpaceOnUse",
+    x: 88, y: DETAIL_PANEL_CONTENT_TOP,
+    width: clipRect.getAttribute("width"), height: clipRect.getAttribute("height"),
+    style: "mask-type:alpha",
+  });
+  const fadeRect = clipRect.cloneNode(false);
+  fadeRect.setAttribute("fill", "url(#detail-panel-edge-gradient)");
+  mask.appendChild(fadeRect);
+  defs.append(gradient, mask);
+  scrollViewport.setAttribute("mask", "url(#detail-panel-edge-mask)");
   const scrollContent = document.createElementNS("http://www.w3.org/2000/svg", "g");
   scrollContent.classList.add("detail-panel-scroll-content");
   scrollViewport.appendChild(scrollContent);
@@ -6066,6 +6580,7 @@ function setupDetailPanel(svg) {
   if (labelTemplate && contentTemplate) {
     const sectionLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
     sectionLayer.classList.add("detail-panel-sections");
+    sectionLayer.setAttribute("transform", `translate(${-DETAIL_CONTENT_LEFT_SHIFT} 0)`);
     for (const key of DETAIL_PANEL_SECTION_KEYS) {
       const label = labelTemplate.cloneNode(false);
       label.dataset.detailSectionLabel = key;
@@ -6091,11 +6606,12 @@ function setupDetailPanel(svg) {
     scrollTrack.removeAttribute("class");
     scrollTrack.classList.add("detail-panel-scroll-track");
     scrollTrack.setAttribute("x", String(headerLayout().compact ? leftFrameRight() - 10 : 465.25 - LEFT_COLUMN_NARROW));
+    scrollTrack.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
     scrollTrack.setAttribute("width", "1.5");
     scrollTrack.setAttribute("rx", "0.75");
     scrollTrack.setAttribute("fill", "#563905");
     scrollTrack.setAttribute("opacity", "0.2");
-    scrollTrack.setAttribute("height", String(352.41 + detailPanelExtension()));
+    scrollTrack.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
   }
   if (scrollThumb) {
     scrollThumb.removeAttribute("class");
@@ -6110,9 +6626,9 @@ function setupDetailPanel(svg) {
   const scrollHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   scrollHitArea.classList.add("detail-panel-scroll-hit-area");
   scrollHitArea.setAttribute("x", String(DETAIL_PANEL_BOUNDS.x));
-  scrollHitArea.setAttribute("y", "524.81");
+  scrollHitArea.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
   scrollHitArea.setAttribute("width", String(DETAIL_PANEL_BOUNDS.width + leftExtra()));
-  scrollHitArea.setAttribute("height", String(352.41 + detailPanelExtension()));
+  scrollHitArea.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
   scrollHitArea.setAttribute("fill", "transparent");
   scrollHitArea.setAttribute("pointer-events", "all");
   scrollHitArea.style.cursor = "default";
@@ -6122,9 +6638,18 @@ function setupDetailPanel(svg) {
   const updateScroll = () => {
     const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
     const viewportBottom = detailPanelViewportBottom();
+    // 自动分配与手动边界共用实际视口，不能保留重排前的裁剪/命中范围。
+    const clipHeight = Math.max(0, 352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension());
+    for (const element of [clipRect, fadeRect, mask, scrollHitArea, scrollTrack]) element?.setAttribute("height", String(clipHeight));
+    gradient.setAttribute("y2", String(DETAIL_PANEL_CONTENT_TOP + clipHeight));
+    const ratio = Math.min(0.5, fadeHeight / Math.max(1, clipHeight));
+    gradient.children[1].setAttribute("offset", String(ratio));
+    gradient.children[2].setAttribute("offset", String(1 - ratio));
     const maxScroll = Math.max(0, contentBottom - viewportBottom);
     detailPanelScrollOffset = Math.max(0, Math.min(maxScroll, detailPanelScrollOffset));
     scrollContent.setAttribute("transform", `translate(0 ${-detailPanelScrollOffset})`);
+    topFade.setAttribute("stop-opacity", String(1 - Math.min(1, detailPanelScrollOffset / fadeHeight)));
+    bottomFade.setAttribute("stop-opacity", String(1 - Math.min(1, (maxScroll - detailPanelScrollOffset) / fadeHeight)));
     if (!scrollTrack || !scrollThumb) return;
     const trackY = Number(scrollTrack.getAttribute("y"));
     const trackHeight = Number(scrollTrack.getAttribute("height"));
@@ -6230,503 +6755,218 @@ function evidenceLines(key, fallbackQuotation = "") {
   return evidenceLinesForKeys([key], fallbackQuotation);
 }
 
-async function runEvidenceReview(timepointId, citationRowId, key, expectedQuotation) {
-  const existing = evidenceReviewResults.get(key);
-  if (existing?.status === "loading" || existing?.verdict) return;
-  const generation = evidenceReviewGeneration;
-  evidenceReviewController?.abort();
-  const controller = new AbortController();
-  evidenceReviewController = controller;
-  evidenceReviewResults.set(key, { status: "loading" });
+// 层级连线的点选区：只取连线落到下级的那一竖段（同级各线在此不重叠），加宽透明描边便于点中。
+function appendLinkHitArea(layer, polyline, segment, edge) {
+  const hit = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  hit.setAttribute("class", "dynamic-tree-link-hit");
+  hit.setAttribute("points", segment.map((point) => point.join(",")).join(" "));
+  hit.setAttribute("fill", "none");
+  hit.setAttribute("stroke", "transparent");
+  hit.setAttribute("stroke-width", "12");
+  hit.setAttribute("pointer-events", "stroke");
+  hit.style.cursor = "pointer";
+  const parent = entityMap.get(edge.parent);
+  const child = entityMap.get(edge.child);
+  const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  title.textContent = `查看依据：${parent?.title || edge.parent} → ${child?.title || edge.child}`;
+  hit.appendChild(title);
+  const selected = () => polyline.classList.contains("is-selected-relation");
+  hit.addEventListener("mouseenter", () => {
+    if (selected()) return;
+    polyline.style.stroke = "#563905";
+    polyline.style.strokeWidth = "2px";
+  });
+  hit.addEventListener("mouseleave", () => {
+    if (selected()) return;
+    polyline.style.removeProperty("stroke");
+    polyline.style.removeProperty("stroke-width");
+  });
+  hit.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    selectHierarchyLink(edge);
+  });
+  layer.appendChild(hit);
+}
+
+// 被“参‘某’条”引用的词条原文，按词条名缓存；读完后重画详情。
+const referencedDictionaryEntries = new Map();
+function referencedDictionaryEntry(title) {
+  const cached = referencedDictionaryEntries.get(title);
+  if (cached) return cached;
+  const state = { status: "loading", entry: null };
+  referencedDictionaryEntries.set(title, state);
+  fetch(`/api/dictionary/entry?title=${encodeURIComponent(title)}`, { cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((entry) => {
+      state.status = entry && !entry.error ? "loaded" : "missing";
+      state.entry = entry && !entry.error ? entry : null;
+    })
+    .catch(() => { state.status = "missing"; })
+    .finally(() => {
+      const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+      if (svg) updateDetails(svg, { refreshTimeline: false });
+    });
+  return state;
+}
+
+function hierarchyLinkRelationIds(edge) {
+  return (edge.sourceRelationIds?.length ? edge.sourceRelationIds : [edge.id]).filter((id) => id != null);
+}
+
+function selectHierarchyLink(edge) {
+  const current = hierarchySelectedLink.value;
+  const deselect = current?.parentId === edge.parent && current?.childId === edge.child;
+  hierarchySelectedLink.value = deselect ? null : { parentId: edge.parent, childId: edge.child };
+  stripSelectedRelation.value = null;
+  const relationIds = hierarchyLinkRelationIds(edge);
+  emit("selection-change", deselect ? null : {
+    kind: "relation",
+    id: relationIds[0],
+    entityId: edge.child,
+    relatedEntityIds: [edge.parent, edge.viaCollective].filter((id) => id != null),
+    item: { evidenceKeys: relationIds.map((id) => `R${id}`), hierarchyLink: true },
+  });
+  detailPanelScrollOffset = 0;
   refreshTemplate();
-  try {
-    const result = await requestEvidenceReview(timepointId, citationRowId, controller.signal);
-    const selected = selectedEvolutionItem.value;
-    if (
-      generation !== evidenceReviewGeneration
-      || selected?.kind !== "timepoint"
-      || Number(selected.id) !== Number(timepointId)
-      || Number(result.timepoint_id) !== Number(timepointId)
-      || Number(result.citation_row_id) !== Number(citationRowId)
-      || (props.data.citations?.[`T${timepointId}`] || [])
-        .find((citation) => Number(citation.id) === Number(citationRowId))?.quotation !== expectedQuotation
-    ) return;
-    evidenceReviewResults.set(key, { ...result, status: "complete" });
-    evidenceReviewAnnouncement.value = result.verdict === "supported"
-      ? "本条引文支持该事件"
-      : result.verdict === "contradicted"
-        ? "本条引文与该事件冲突"
-        : result.verdict === "irrelevant"
-          ? "本条引文与该事件完全无关，属于高风险错误"
-          : "本条引文相关，但证据不足";
-  } catch (reason) {
-    if (reason?.name === "AbortError" || generation !== evidenceReviewGeneration) return;
-    evidenceReviewResults.set(key, { status: "error", code: reason?.code || "service_unavailable" });
-    evidenceReviewAnnouncement.value = "引文核验未完成，可以重试";
-  } finally {
-    if (evidenceReviewController === controller) evidenceReviewController = null;
-    if (generation === evidenceReviewGeneration) refreshTemplate();
-  }
 }
 
-async function hydrateEvidenceReview(timepointId, citation, key) {
-  if (evidenceReviewResults.has(key) || evidenceReviewHydratedKeys.has(key)) return;
-  evidenceReviewHydratedKeys.add(key);
-  try {
-    const result = await requestCachedEvidenceReview(timepointId, citation.id);
-    if (!result) return;
-    const currentQuotation = (props.data.citations?.[`T${timepointId}`] || [])
-      .find((item) => Number(item.id) === Number(citation.id))?.quotation;
-    if (
-      currentQuotation !== citation.quotation
-      || Number(result.timepoint_id) !== Number(timepointId)
-      || Number(result.citation_row_id) !== Number(citation.id)
-    ) return;
-    evidenceReviewResults.set(key, { ...result, status: "complete" });
-    const selected = selectedEvolutionItem.value;
-    if (selected?.kind === "timepoint" && Number(selected.id) === Number(timepointId)) {
-      refreshTemplate();
+// 层级图中点选上下级连线时的详情：
+// - 依据原文：只摘录来源词条中作为依据的整段（字面点到关系另一端名称的段落），逐条注出自哪一条；
+// - 两端（及统称）各自的词条原文全文照列，其中点到关系另一端名称的整段高亮。不加推断性说明。
+function hierarchyLinkDetailPayload() {
+  const link = hierarchySelectedLink.value;
+  const edge = (currentSnapshot.value?.hierarchyEdges || [])
+    .find((item) => item.parent === link?.parentId && item.child === link?.childId);
+  if (!edge) return null;
+  const via = edge.viaCollective != null ? entityMap.get(edge.viaCollective) : null;
+  return relationBasisPayload({
+    source: entityMap.get(edge.parent),
+    target: entityMap.get(edge.child),
+    via,
+    relationIds: hierarchyLinkRelationIds(edge),
+    relationLabel: via ? `上下级机构（经统称“${via.title}”）` : "上下级机构",
+  });
+}
+
+// 时间线里点选的关系（分合、演变等）：格式与层级连线的关系详情相同
+function stripRelationDetailPayload() {
+  const relation = stripSelectedRelation.value;
+  if (!relation) return null;
+  return relationBasisPayload({
+    source: entityMap.get(relation.source),
+    target: entityMap.get(relation.target),
+    relationIds: [relation.id],
+    relationLabel: String(relation.display_relation_type || relation.relation_type || "关联"),
+  });
+}
+
+// 时间线里点关系：跳到该记载的年份，层级展开到关系两端（两端各自的上级路径取并集），详情显示这条关系
+function selectStripRelation(relation, year) {
+  if (!relation) return;
+  hierarchySelectedLink.value = null;
+  stripSelectedRelation.value = relation;
+  const keepSelected = selectedId.value;
+  const ends = [relation.source, relation.target].map((id) => entityMap.get(id)).filter((entity) => entity?.type === "机构");
+  const reveal = () => {
+    selectedId.value = keepSelected;
+    if (viewMode.value === "hierarchy") revealHierarchyEntities(ends);
+  };
+  emit("selection-change", {
+    kind: "relation",
+    id: relation.id,
+    entityId: relation.target,
+    relatedEntityIds: [relation.source].filter((id) => id != null),
+    item: { evidenceKeys: [relation.evidence_key || `R${relation.id}`] },
+  });
+  detailPanelScrollOffset = 0;
+  const [start, end] = selectedRange.value;
+  if (Number.isFinite(year) && !(start === year && end === year)) {
+    commitTimelineRange([year, year], { beforeRender: reveal });
+    return;
+  }
+  reveal();
+  refreshTemplate();
+}
+
+// 同时展开到几个机构：逐个求上级路径后取并集（focusHierarchyContext 一次只管一个机构）
+function revealHierarchyEntities(entities) {
+  const present = entities.filter((entity) => entityActive(entity.id));
+  if (!present.length) return;
+  const paths = [], institutionGroups = [];
+  for (const entity of present) {
+    focusHierarchyContext(entity, true);
+    paths.push(...expandedHierarchyPath);
+    institutionGroups.push(...expandedInstitutionGroupIds);
+  }
+  expandedHierarchyPath = [...new Set(paths)];
+  expandedInstitutionGroupIds = [...new Set(institutionGroups)];
+}
+
+function relationBasisPayload({ source: parent, target: child, via = null, relationIds, relationLabel }) {
+  if (!parent && !child) return null;
+  const keys = relationIds.map((id) => `R${id}`);
+  const parties = [parent, child, via].filter(Boolean);
+  const sourceEntries = [];
+  const seen = new Set();
+  for (const id of relationIds) {
+    for (const record of props.data.relationshipSources?.[String(id)] || []) {
+      for (const entry of record.entries || []) {
+        const key = `${entry.id || ""}|${entry.title || ""}|${entry.page || ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        sourceEntries.push(entry);
+      }
     }
-  } catch {
-    // 持久化缓存读取失败时保留手动核验按钮，不自动调用模型。
   }
-}
-
-function memberTimeLabel(member) {
-  const row = timepointRowById.get(member?.timepointId) || {};
-  return formatStandardTime({
-    yearStart: member?.yearStart ?? row.year_start,
-    yearEnd: member?.yearEnd ?? row.year_end,
-    month: row.month,
-    day: row.day,
-    isLeapMonth: row.is_leap_month,
-    rawTime: member?.rawTime || row.raw_time,
-  });
-}
-
-function eventTimeLabel(event) {
-  const row = timepointRowById.get(event?.id) || {};
-  return formatStandardTime({
-    yearStart: event?.yearStart ?? row.year_start,
-    yearEnd: event?.yearEnd ?? row.year_end,
-    month: row.month,
-    day: row.day,
-    isLeapMonth: row.is_leap_month,
-    rawTime: event?.rawTime || row.raw_time,
-  });
-}
-
-function relationEndpointLabel(member) {
-  const entity = entityMap.get(member?.entityId);
-  return `${entity?.title || `#${member?.entityId}`}（${memberTimeLabel(member)}）`;
-}
-
-function evolutionComparisonText(comparison) {
-  if (!comparison) return "距入口年份未定";
-  if (comparison.kind === "timepoint") return comparison.label;
-  return comparison.endpoints.map((endpoint) => (
-    `${endpoint.role === "source" ? "来源" : "目标"} ${titleOf(endpoint.entityId)}：${endpoint.label}`
-  )).join("；") || "距入口年份未定";
-}
-
-function evolutionCurrentEntryText() {
-  const entryYear = evolutionEntryYear();
-  const currentYear = currentCanvasYear();
-  const suffix = entryYear === currentYear
-    ? ""
-    : `；当前年份：${currentYear}年（${formatYearOffset(entryYear, currentYear)}）`;
-  return `入口年份：${entryYear}年${suffix}`;
-}
-
-function relationEndpointDictionaryOriginal(relation) {
-  const entityIds = [...new Set(
-    [...(relation.sourceMembers || []), ...(relation.targetMembers || [])]
-      .map((member) => member.entityId)
-      .filter((entityId) => entityId != null),
-  )];
-  const entries = entityIds.map((entityId) => {
-    const entity = entityMap.get(entityId);
-    const original = entityDictionaryOriginal(entityDictionary(entity));
-    return original ? `【${entity?.title || `#${entityId}`}】\n${original}` : "";
+  const loaded = relationIds.every((id) => Object.prototype.hasOwnProperty.call(props.data.relationshipSources || {}, String(id)));
+  // 出自 ownTitle 词条（或属于 ownEntity）的原文，依据段是点到其余各方名称的整段
+  const paragraphsFor = (text, ownTitle, ownEntity = null) => basisParagraphs(text, parties
+    .filter((entity) => entity !== ownEntity && entity.title !== ownTitle)
+    .flatMap((entity) => relationMentionNames(entity.title, ownTitle)));
+  const excerpts = sourceEntries.map((entry) => {
+    const text = String(entry.originalText || entry.text || "").trim();
+    const own = parties.find((entity) => entity.title === entry.title) || null;
+    const paragraphs = paragraphsFor(text, entry.title, own);
+    const page = entry.page == null || entry.page === "" ? "" : `第${entry.page}页`;
+    return `${paragraphs.length ? paragraphs.join("\n") : text}\n——《宋代官制辞典》${page}“${entry.title || "未题名词条"}”条`;
   }).filter(Boolean);
-  return entries.join("\n\n") || "关系端点未匹配到辞典原文词条。";
-}
-
-function relationDetailPayload(relation) {
-  const evidenceKey = relation.evidenceKey || `R${relation.id}`;
-  const evidence = evidenceLines(evidenceKey, relation.quotation);
-  const relationshipOriginal = relationshipSourceOriginal(props.data, [evidenceKey]);
-  const comparison = evolutionSelectionComparison(
-    { kind: "relation", id: relation.id, item: relation },
-    evolutionEntryYear(),
-  );
-  const sources = (relation.sourceMembers || []).map(relationEndpointLabel).join("、");
-  const targets = (relation.targetMembers || []).map(relationEndpointLabel).join("、");
-  const endpointYears = [...new Set(
-    [...(relation.sourceMembers || []), ...(relation.targetMembers || [])]
-      .map((member) => memberTimeLabel(member)),
-  )];
+  const excerptText = excerpts.length
+    ? excerpts.join("\n\n")
+    : loaded
+      ? relationshipSourceOriginal(props.data, keys, { plain: true }).text
+      : "正在读取该关系的来源词条原文…";
+  const originalSection = (entity) => {
+    if (!entity) return [];
+    const text = entityDictionaryOriginal(entityDictionary(entity));
+    const highlights = text ? paragraphsFor(text, entity.title, entity) : [];
+    return [{
+      label: `${entity.title}原文：`,
+      value: text || "未匹配到辞典词条。",
+      ...(highlights.length ? { highlightTerms: highlights, highlightStyle: "name" } : {}),
+    }];
+  };
   return {
-    title: relation.label,
-    year: endpointYears.length ? endpointYears.join(" → ") : "年代未明",
+    title: `${parent?.title || "未知"} → ${child?.title || "未知"}`,
+    endpoints: parent && child ? [parent, child] : null,
+    year: `${currentCanvasYear()}年截面`,
     yearBelowTitle: true,
     sections: [
-      {
-        label: "层级跳转：",
-        value: `前往${currentCanvasYear()}年层级图（自动展开）`,
-        evidenceAction: {
-          label: "打开层级",
-          ariaLabel: `在${currentCanvasYear()}年打开层级图`,
-          run: () => openHierarchyFromEvolution({
-            entityId: evolutionReturnEntityId(),
-            year: currentCanvasYear(),
-            reason: "detail-action",
-          }),
-        },
-      },
-      { label: "关系：", value: relation.label },
-      { label: "来源：", value: sources || "来源端点未完整记录。" },
-      { label: "目标：", value: targets || "目标端点未完整记录。" },
-      ...relationOriginalSections({
-        relationshipLabel: relationshipOriginal.count > 1
-          ? `关系来源词条原文（${relationshipOriginal.count}条）：`
-          : "关系来源词条原文：",
-        relationshipText: relationshipOriginal.text,
-        dictionaryText: relationEndpointDictionaryOriginal(relation),
-        quotation: evidence.quotation,
-        highlightTerms: evidence.quotations,
-      }),
-      { label: "距入口年份：", value: evolutionComparisonText(comparison) },
-      {
-        label: "编码状态：",
-        value: relation.implementationStatus === "unclassified"
-          ? "旧前后演变关系，尚未结构化细分；界面不依据自由文本猜测。"
-          : `结构化关系${relation.groupId ? `；事件组 ${relation.groupId}` : "；未设置事件组"}。`,
-      },
-      { label: "出处：", value: evidence.source },
-      { label: "校勘说明：", value: evidence.note },
+      { label: "关系：", value: relationLabel },
+      { label: "依据原文：", value: excerptText },
+      ...(excerpts.length || !loaded ? [] : [{ label: "出处：", value: evidenceLinesForKeys(keys).source }]),
+      ...originalSection(parent),
+      ...originalSection(child),
+      ...originalSection(via),
     ],
   };
 }
 
-function evolutionDetailPayload(svg) {
-  const model = svg.__evolutionModel;
-  const detailSelection = evolutionDetailSelection(
-    selectedEvolutionItem.value,
-    compositeSelectedEvent.value,
-  );
-  const selected = detailSelection.selectedEvolutionItem;
-  const compositeEvent = detailSelection.compositeSelectedEvent;
-  if (compositeEvent) {
-    const subject = compositeEvent.subject || {};
-    const eventTitle = compositeEvent.displayTitle || compositeEvent.subtype || "未载事件";
-    const detailHeader = compositeEventDetailHeader(compositeEvent);
-    const eventSummary = String(compositeEvent.displaySummary || "").trim();
-    const summaryAddsInformation = eventSummary && eventSummary !== String(eventTitle).trim();
-    const evidence = evidenceLinesForKeys(
-      compositeEvent.evidenceKeys,
-      compositeEvent.quotation || compositeEvent.displaySummary,
-    );
-    const relationshipOriginal = relationshipSourceOriginal(
-      props.data,
-      compositeEvent.evidenceKeys || [],
-    );
-    const dictionaryOriginal = entityDictionaryOriginal(entityDictionary(
-      entityMap.get(subject.entityId ?? compositeEvent.entityId) || { title: subject.title },
-    ));
-    return {
-      title: detailHeader.title,
-      year: detailHeader.year,
-      yearBelowTitle: compositeEvent.band === "institution",
-      sections: [
-        {
-          label: "层级跳转：",
-          value: `前往${compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear()}年层级图（自动展开）`,
-          evidenceAction: {
-            label: "打开层级",
-            ariaLabel: `在${compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear()}年打开层级图`,
-            run: () => openHierarchyFromEvolution({
-              entityId: subject.entityId ?? compositeEvent.entityId ?? selectedId.value,
-              year: compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear(),
-              reason: "detail-action",
-            }),
-          },
-        },
-        { label: "信息带：", value: compositeEvent.band === "institution" ? "机构结构演变" : compositeEvent.band === "staff" ? "官员 / 吏员 / 编制演变" : "职责演变" },
-        { label: "事件：", value: eventTitle },
-        ...relationOriginalSections({
-          relationshipLabel: relationshipOriginal.count > 1
-            ? `关系来源词条原文（${relationshipOriginal.count}条）：`
-            : "关系来源词条原文：",
-          relationshipText: relationshipOriginal.text || compositeEvent.quotation || "当前事件没有关系级原文。",
-          dictionaryText: dictionaryOriginal || "当前主体未匹配到辞典原文词条。",
-          quotation: evidence.quotation || compositeEvent.quotation || "未载引文。",
-          highlightTerms: evidence.quotations,
-        }),
-        ...(summaryAddsInformation ? [{ label: "摘要：", value: eventSummary }] : []),
-        { label: "出处：", value: evidence.source || "当前事件没有独立出处。" },
-        { label: "不确定性：", value: compositeEvent.uncertainty || "未标注不确定性。" },
-        {
-          label: "订正状态：",
-          value: compositeEvent.revisionStatus
-            ? `已人工订正${compositeEvent.revisionId ? `（${compositeEvent.revisionId}）` : ""}`
-            : "原始记录",
-        },
-        { label: "校勘说明：", value: evidence.note || "未载校勘说明。" },
-      ],
-    };
-  }
-  if (selected?.kind === "timepoint") {
-    const event = selected.item;
-    const entity = entityMap.get(event.entityId) || selectedEntity();
-    const jumpComparison = evolutionSelectionComparison(selected, evolutionEntryYear());
-    const jumpYear = jumpComparison?.year ?? currentCanvasYear();
-    const jumpEntityId = event.entityId ?? entity?.id ?? selectedId.value;
-    if (event.structuralHierarchyChange && event.hierarchyChange) {
-      const change = event.hierarchyChange;
-      const child = entityMap.get(change.childId);
-      const previousParent = entityMap.get(change.previousParentId);
-      const nextParent = entityMap.get(change.nextParentId);
-      const evidence = evidenceLinesForKeys(event.evidenceKeys, event.quotation);
-      const relationshipOriginal = relationshipSourceOriginal(props.data, event.evidenceKeys);
-      const comparison = jumpComparison;
-      const role = event.hierarchyRole === "subject"
-        ? "本机构的上级发生变化"
-        : event.hierarchyRole === "former_parent"
-          ? "本机构失去一个直属下属"
-          : "本机构新增一个直属下属";
-      const hierarchySummary = [
-        event.hierarchyChangeLabel || event.event,
-        `本车道含义：${role}`,
-        `变动机构：${child?.title || `#${change.childId}`}`,
-        `原上级机构：${previousParent?.title || `#${change.previousParentId}`}`,
-        `新上级机构：${nextParent?.title || `#${change.nextParentId}`}`,
-      ].join("；");
-      const derivationNote = "改隶事件根据相邻的无歧义年份中明确记载的上下级关系变化派生；同年存在多个上级时不作推断，也不改变相关机构的存废状态。";
-      return {
-        title: entity?.title || "层级变化",
-        year: eventTimeLabel(event),
-        sections: [
-          {
-            label: "层级跳转：",
-            value: `前往${jumpYear}年层级图（自动展开）`,
-            evidenceAction: {
-              label: "打开层级",
-              ariaLabel: `在${jumpYear}年打开层级图`,
-              run: () => openHierarchyFromEvolution({
-                entityId: jumpEntityId,
-                year: jumpYear,
-                reason: "detail-action",
-              }),
-            },
-          },
-          { label: "事件：", value: event.event || event.hierarchyChangeLabel || "改隶事件" },
-          {
-            label: "事件类型：",
-            value: EVOLUTION_EVENT_TYPE_LABELS[event.eventType] || "隶属变化",
-          },
-          {
-            label: relationshipOriginal.count > 1
-              ? `关系来源词条原文（${relationshipOriginal.count}条）：`
-              : "关系来源词条原文：",
-            value: relationshipOriginal.text,
-            highlightTerms: evidence.quotations,
-          },
-          {
-            label: "存废判定：",
-            value: `${EVOLUTION_EFFECT_LABELS[event.effect] || event.effect || "普通记载"}。关系箭头不参与这一判定。`,
-          },
-          {
-            label: "时间精度：",
-            value: `${EVOLUTION_TIME_TYPE_LABELS[event.timeType] || event.timeType || "未标注"}${event.parse_note ? `；${event.parse_note}` : ""}`,
-          },
-          { label: "距入口年份：", value: evolutionComparisonText(comparison) },
-          { label: "相关关系：", value: hierarchySummary },
-          { label: "出处：", value: evidence.source },
-          { label: "校勘说明：", value: `${derivationNote}${evidence.note ? `；${evidence.note}` : ""}` },
-        ],
-      };
-    }
-    const dictionaryOriginal = entityDictionaryOriginal(entityDictionary(entity));
-    const evidence = evidenceLines(`T${event.id}`, event.quotation);
-    const citationRows = (props.data.citations?.[`T${event.id}`] || [])
-      .filter((citation) => citation.id != null && citation.quotation);
-    const reviewStateForCitation = (citation) => evidenceReviewResults.get(evidenceReviewKey(
-      event.id,
-      citation.id,
-      `${event.event || ""}\u0000${citation.citation || ""}\u0000${citation.quotation}`,
-    ));
-    citationRows.forEach((citation) => {
-      const key = evidenceReviewKey(
-        event.id,
-        citation.id,
-        `${event.event || ""}\u0000${citation.citation || ""}\u0000${citation.quotation}`,
-      );
-      void hydrateEvidenceReview(event.id, citation, key);
-    });
-    const dictionaryReviewHighlights = citationRows.flatMap((citation) => (
-      evidenceReviewDictionaryHighlights(reviewStateForCitation(citation), dictionaryOriginal)
-    ));
-    const comparison = evolutionSelectionComparison(selected, evolutionEntryYear());
-    const related = (model?.relations || []).filter((relation) => (
-      relation.sourceTimepointId === event.id || relation.targetTimepointId === event.id
-    ));
-    const contextSections = timepointContextSections({
-      timeType: event.timeType,
-      timeTypeLabel: EVOLUTION_TIME_TYPE_LABELS[event.timeType] || event.timeType,
-      parseNote: event.parse_note,
-      entryComparisonText: evolutionComparisonText(comparison),
-      relatedRelationshipLabels: related.map((relation) => relation.label),
-    });
-    const citationNotes = [...new Set(citationRows.map((citation) => citation.note).filter(Boolean))]
-      .join("；");
-    const citationSections = citationRows.flatMap((citation, index) => {
-      const reviewKey = evidenceReviewKey(
-        event.id,
-        citation.id,
-        `${event.event || ""}\u0000${citation.citation || ""}\u0000${citation.quotation}`,
-      );
-      const state = reviewStateForCitation(citation);
-      const suffix = citationRows.length > 1 ? `（${index + 1}/${citationRows.length}）` : "";
-      return [
-        {
-          label: `原文引文${suffix}：`,
-          value: citation.quotation,
-          highlightTerms: evidenceReviewQuotationHighlights(state, citation.quotation),
-          evidenceAction: {
-            label: evidenceReviewButtonLabel(state),
-            disabled: state?.status === "loading" || Boolean(state?.verdict),
-            ariaLabel: `核验第 ${index + 1} 条引文是否支持当前事件`,
-            run: () => runEvidenceReview(event.id, citation.id, reviewKey, citation.quotation),
-          },
-        },
-        ...evidenceReviewSections(state),
-        { label: `出处${suffix}：`, value: citation.citation || "当前记录没有单列出处。" },
-      ];
-    });
-    return {
-      title: entity?.title || "时间节点",
-      year: eventTimeLabel(event),
-      sections: [
-        {
-          label: "层级跳转：",
-          value: `前往${jumpYear}年层级图（自动展开）`,
-          evidenceAction: {
-            label: "打开层级",
-            ariaLabel: `在${jumpYear}年打开层级图`,
-            run: () => openHierarchyFromEvolution({
-              entityId: jumpEntityId,
-              year: jumpYear,
-              reason: "detail-action",
-            }),
-          },
-        },
-        { label: "事件：", value: event.event || "原文未单列事件名。" },
-        {
-          label: "事件类型：",
-          value: EVOLUTION_EVENT_TYPE_LABELS[event.eventType] || event.eventType || "一般记载",
-        },
-        {
-          label: "词条原文：",
-          value: dictionaryOriginal || "当前实体未匹配到辞典原文词条。",
-          highlightTerms: dictionaryReviewHighlights,
-        },
-        ...contextSections,
-        ...(citationSections.length ? citationSections : [
-          { label: "原文引文：", value: evidence.quotation },
-          { label: "出处：", value: evidence.source },
-        ]),
-        ...(citationNotes ? [{ label: "校勘说明：", value: citationNotes }] : []),
-      ],
-    };
-  }
-
-  if (selected?.kind === "relation") {
-    return relationDetailPayload(selected.item);
-  }
-
-  const entity = selectedEntity();
-  if (!entity) return null;
-  const lane = model?.lanes?.find((item) => item.entityId === entity.id);
-  const relations = (model?.relations || []).filter((relation) => (
-    relation.sourceEntityId === entity.id || relation.targetEntityId === entity.id
-  ));
-  const timepoints = props.data.timepoints[String(entity.id)] || [];
-  const resolvedDictionary = entityDictionary(entity);
-  const dictionary = resolvedDictionary.via ? {} : (resolvedDictionary.entry || {});
-  const dictionaryOriginal = entityDictionaryOriginal(resolvedDictionary);
-  const segmentLabel = lane?.segments?.length
-    ? lane.segments.map((segment) => `${segment.startYear}—${segment.endYear}`).join("；")
-    : "当前算法未确认宋代存续段。";
-  const jumpYear = currentCanvasYear();
-  return {
-    title: entity.title,
-    year: `${timepoints.length} 个时间点`,
-    sections: [
-      {
-        label: "层级跳转：",
-        value: `前往${jumpYear}年层级图（自动展开）`,
-        evidenceAction: {
-          label: "打开层级",
-          ariaLabel: `在${jumpYear}年打开层级图`,
-          run: () => openHierarchyFromEvolution({
-            entityId: entity.id,
-            year: jumpYear,
-            reason: "detail-action",
-          }),
-        },
-      },
-      { label: "实体类型：", value: entity.type },
-      { label: "入口上下文：", value: evolutionCurrentEntryText() },
-      {
-        label: "词条原文：",
-        value: dictionaryOriginal || "当前实体未匹配到辞典原文词条。",
-      },
-      { label: "确认存续段：", value: segmentLabel },
-      {
-        label: "时间节点：",
-        value: timepoints.length
-          ? timepoints.map((item) => `${formatStandardTime(item)}：${item.event || item.quotation || "未载事件"}`).join("；")
-          : "没有时间节点。",
-      },
-      {
-        label: "结构化关系：",
-        value: relations.length
-          ? relations.map((relation) => relation.label).join("；")
-          : "没有直接演变关系。",
-      },
-      {
-        label: "数据异常：",
-        value: lane?.anomalies?.length
-          ? `${lane.anomalies.length} 项时间链异常；各链按断开的轨道展示，不自动补线。`
-          : "未发现多链头、悬空链接或环。",
-      },
-      {
-        label: "职源与沿革：",
-        // 借用来源词条时只摘提到本实体的句子，不挪用来源词条讲别的机构的整段沿革。
-        value: dictionary.origin || dictionary.text
-          || resolvedDictionary.sourceEntries.flatMap((entry) => {
-            const found = sourceMentions(entry, entity.title);
-            return [...found.other, ...found.origin, ...found.duty, ...found.composition]
-              .map((text) => `据“${entry.title}”条：${text}`);
-          }).join("\n")
-          || "原文未单列职源与沿革。",
-      },
-      {
-        label: "出处：",
-        value: dictionary.source || dictionary.catalog || dictionary.page
-          || (resolvedDictionary.via ? `本实体无独立词条，见${entrySourceLabel(resolvedDictionary.entry)}` : "")
-          || "当前实体未匹配到辞典词条。",
-      },
-    ],
-  };
-}
-
-function updateEvolutionDetails(svg, payloadOverride = null) {
-  const payload = payloadOverride || evolutionDetailPayload(svg);
+function updateEvolutionDetails(svg, payload) {
   if (!payload) return;
   const detailHeader = layoutDetailHeader(svg, payload.title, payload.year, {
     forceStacked: payload.yearBelowTitle === true,
+    endpoints: payload.endpoints,
   });
 
   const sectionLayer = svg.querySelector(".detail-panel-sections");
@@ -6814,7 +7054,8 @@ function updateEvolutionDetails(svg, payloadOverride = null) {
         : "#351704";
     content.style.fontWeight = section.reviewTone && section.reviewTone !== "neutral" ? "700" : "";
     const lines = section.highlightTerms?.length
-      ? wrapEvidenceText(content, section.value, section.highlightTerms, DETAIL_CHARS_PER_LINE, 18)
+      ? wrapEvidenceText(content, section.value, section.highlightTerms, DETAIL_CHARS_PER_LINE, 18,
+        section.highlightStyle === "name" ? BASIS_SENTENCE_HIGHLIGHT : undefined)
       : wrapText(content, section.value, DETAIL_CHARS_PER_LINE, 18, Infinity);
     cursorY += Math.max(1, lines) * 18 + 13;
   });
@@ -7098,19 +7339,76 @@ function updateGroupChangeDetails(svg, group) {
   svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
 }
 
-function updateDetails(svg) {
-  renderEntityTimelineStrip(svg);
-  if (isEvolutionCanvasMode()) {
-    updateEvolutionDetails(svg);
-    return;
+// 详情异步补全时只更新图内展开页文字，保留主图布局和编制滚动位置。
+function updateInlineOfficialPage(page) {
+  const official = entityMap.get(Number(page.dataset.inlineOfficialPage));
+  if (!official) return;
+  page.querySelector("text.cls-66")?.remove();
+  const loaded = !props.data.entityDetailStatus || props.data.entityDetailStatus[official.id] === "loaded";
+  const text = loaded ? inlineDetailValues(official).duty : "正在载入…";
+  let content = page.querySelector("foreignObject.inline-duty-page");
+  if (!content) {
+    content = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+    content.setAttribute("class", "inline-duty-page");
+    content.setAttribute("x", "822.52");
+    content.setAttribute("y", String(INLINE_COMPOSITION.barY + 9));
+    content.setAttribute("width", String(INLINE_COMPOSITION.pageWidth - 20));
+    content.setAttribute("height", String(INLINE_COMPOSITION.barHeight - 18));
+    const box = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    box.style.cssText = `height:100%;display:flex;flex-direction:column;color:#351704;font-family:${LEFT_PANEL_FONT};font-size:10px;line-height:1.5;`;
+    const heading = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    heading.textContent = "执掌";
+    heading.style.cssText = "flex:none;font-size:11px;margin-bottom:4px;";
+    const body = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    body.className = "inline-duty-body";
+    body.style.cssText = "min-height:0;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;";
+    box.append(heading, body);
+    content.appendChild(box);
+    content.addEventListener("wheel", (event) => event.stopPropagation());
+    page.appendChild(content);
+  }
+  content.querySelector(".inline-duty-body").textContent = text;
+  let title = page.querySelector(":scope > title");
+  if (!title) {
+    title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    page.appendChild(title);
+  }
+  title.textContent = text ? `${official.title}：${text}` : official.title;
+}
+
+function updateDetails(svg, { refreshTimeline = true } = {}) {
+  svg.querySelectorAll(".detail-name-highlight-background").forEach((node) => node.remove());
+  svg.querySelectorAll(".detail-scan-action").forEach((node) => node.remove());
+  svg.querySelectorAll(".detail-original-block").forEach((node) => node.remove());
+  svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
+  if (refreshTimeline) {
+    renderEntityTimelineStrip(svg);
+    renderLeftSectionResizers(svg);
   }
   if (changeTrackGroup.value) {
     updateGroupChangeDetails(svg, changeTrackGroup.value);
     return;
   }
-  if (viewMode.value === "timetree" && timetreeSelectedRelation.value) {
-    updateEvolutionDetails(svg, relationDetailPayload(timetreeSelectedRelation.value));
-    return;
+  if (viewMode.value === "hierarchy" && sansiActive.value && sansiEventFocus && !stripSelectedRelation.value) {
+    const payload = sansiEventDetailPayload();
+    if (payload) {
+      updateEvolutionDetails(svg, payload);
+      return;
+    }
+  }
+  if (viewMode.value === "hierarchy" && stripSelectedRelation.value) {
+    const payload = stripRelationDetailPayload();
+    if (payload) {
+      updateEvolutionDetails(svg, payload);
+      return;
+    }
+  }
+  if (viewMode.value === "hierarchy" && hierarchySelectedLink.value) {
+    const payload = hierarchyLinkDetailPayload();
+    if (payload) {
+      updateEvolutionDetails(svg, payload);
+      return;
+    }
   }
   if (hierarchyReturnNotice.value && !hierarchyReturnNotice.value.active) {
     const notice = hierarchyReturnNotice.value;
@@ -7189,138 +7487,108 @@ function updateDetails(svg) {
     svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
     return;
   }
-  const values = inlineDetailValues(entity);
-  const nameTerms = entityNameHighlightTerms(entity);
+  const focusedEntities = sansiActive.value
+    ? (sansiViewStates.value[sansiCase.value.rootId]?.focusIds || []).map(id => entityMap.get(Number(id))).filter(Boolean)
+    : [];
+  const detailEntities = focusedEntities.length > 1 ? focusedEntities : [entity];
+  const multiDetail = detailEntities.length > 1;
+  // 首屏不含辞典正文。“尚未加载”不能先被画成“原文未载”，再整块换成正文。
+  const detailStatus = props.data.entityDetailStatus?.[entity.id];
+  if (!multiDetail && props.data.entityDetailStatus && detailStatus !== "loaded") {
+    const slots = layoutDetailHeader(svg, entity.title, selectedRangeLabel(), { entity });
+    svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
+      .forEach((node) => { node.style.display = "none"; });
+    svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
+    const label = svg.querySelector("[data-detail-section-label='origin']");
+    if (label) {
+      label.style.display = "";
+      label.setAttribute("transform", `translate(100.33 ${DETAIL_PANEL_FIRST_LABEL_Y + slots.contentOffsetY})`);
+      setText(label, detailStatus === "error" ? "详情加载失败，请重新选择词条" : "");
+    }
+    const content = svg.querySelector(".detail-panel-scroll-content");
+    if (content) content.dataset.contentBottom = String(DETAIL_PANEL_FIRST_LABEL_Y + 25);
+    detailPanelScrollOffset = 0;
+    svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
+    return;
+  }
+  let nameTerms = entityNameHighlightTerms(entity);
   const staff = displayStaffFor(entity.id);
-  const children = childrenFor(entity.id);
-  DETAIL_PANEL_EXTRA_KEYS.forEach((key) => {
-    const extraLabel = svg.querySelector(`[data-detail-section-label='${key}']`);
-    const extraContent = svg.querySelector(`[data-detail-section-content='${key}']`);
-    if (extraLabel) extraLabel.style.display = "none";
-    if (extraContent) extraContent.style.display = "none";
+  const detailSlots = layoutDetailHeader(svg, multiDetail ? `已聚焦 · ${detailEntities.length} 个机构` : entity.title, selectedRangeLabel(), multiDetail ? {} : { entity });
+  const resolved = entityDictionary(entity);
+  const scanEntries = detailEntities.flatMap(item => {
+    const source = entityDictionary(item);
+    return source.via ? source.sourceEntries : [source.entry].filter(Boolean);
   });
-
-  const detailSlots = layoutDetailHeader(svg, entity.title, selectedRangeLabel());
+  appendDictionaryScanAction(svg.querySelector(".detail-panel-group"), DETAIL_HEADING_BASE, {
+    title: scanEntries.map((entry) => entry.title).filter(Boolean).join("、"),
+    imagePages: [...new Set(scanEntries.flatMap((entry) => entry.imagePages || []))],
+  });
   let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
+  const labelTemplate = svg.querySelector("[data-detail-section-label='origin']");
+  const contentTemplate = svg.querySelector("[data-detail-section-content='origin']");
+  svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
+    .forEach((node) => { node.style.display = "none"; });
   svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
-  const scanEntry = entityDictionary(entity).entry;
-  // 查看变化时，先列出引起本步变化的记载及其原文。
-  const evidenceText = stepEvidenceText(stepReveal.value);
-  const evidenceLabel = svg.querySelector("[data-detail-section-label='extra-3']");
-  const evidenceContent = svg.querySelector("[data-detail-section-content='extra-3']");
-  if (evidenceText && evidenceLabel && evidenceContent) {
-    evidenceLabel.style.display = "";
-    evidenceContent.style.display = "";
-    evidenceLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    setText(evidenceLabel, `本步变化原文（${stepReveal.value.prefix || "较上一步"}）：`);
-    evidenceLabel.style.fill = "#9a3f35";
-    cursorY += 25;
-    evidenceContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    evidenceContent.style.fill = "#351704";
-    const evidenceLines = wrapText(evidenceContent, evidenceText, DETAIL_CHARS_PER_LINE, 18, Infinity);
-    cursorY += Math.max(1, evidenceLines) * 18 + 13;
-  }
-  // 左栏时间线上点中的记载：列在最前，与时间线上的红点对应
-  const focus = stripFocusFor(entity);
-  if (!evidenceText && focus && evidenceLabel && evidenceContent) {
-    const items = (props.data.timepoints[String(entity.id)] || []).filter((item) => focus.ids.includes(item.id));
-    if (items.length) {
-      evidenceLabel.style.display = "";
-      evidenceContent.style.display = "";
-      evidenceLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(evidenceLabel, `时间线所点记载（${focus.year}年）：`);
-      evidenceLabel.style.fill = "#866d6d";
+  // 左侧详情保留词条原文；结构化关系列在右栏任官记录之后。
+  const appendOriginalBlock = (block) => {
+    if (!labelTemplate || !contentTemplate) return;
+    if (block.label) {
+      const label = labelTemplate.cloneNode(false);
+      label.removeAttribute("data-detail-section-label");
+      label.classList.add("detail-original-block");
+      label.style.display = "";
+      label.style.fill = "#351704";
+      label.setAttribute("transform", `translate(100.33 ${cursorY})`);
+      setText(label, `${block.label}：`);
+      labelTemplate.parentNode.appendChild(label);
       cursorY += 25;
-      evidenceContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      evidenceContent.style.fill = "#351704";
-      const text = items.map((item) => `${item.raw_time || item.time || `${focus.year}年`}：${item.event || "未载事件"}`).join("；");
-      const lines = wrapText(evidenceContent, text, DETAIL_CHARS_PER_LINE, 18, Infinity);
-      cursorY += Math.max(1, lines) * 18 + 13;
     }
-  }
-  for (const field of INLINE_DETAIL_FIELDS) {
-    const label = svg.querySelector(`[data-detail-section-label='${field.key}']`);
-    const content = svg.querySelector(`[data-detail-section-content='${field.key}']`);
-    if (!label || !content) continue;
-    label.style.display = "";
+    if (!block.text) return;
+    const content = contentTemplate.cloneNode(false);
+    content.removeAttribute("data-detail-section-content");
+    content.classList.add("detail-original-block");
     content.style.display = "";
-    label.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    setText(label, field.label);
-    if (field.key === "source") appendDictionaryScanAction(label.parentNode, cursorY, scanEntry);
-    label.style.cursor = "default";
-    label.style.fill = inlineDetailField.value === field.key ? "#866d6d" : "#351704";
-    d3.select(label).on("click.detail-field-link", null);
-    cursorY += 25;
+    content.style.fill = "#351704";
     content.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    let lines;
-    if (field.key === "children" && children.length) {
-      const tokens = children.flatMap((edge, index) => [
-        { text: titleOf(edge.child), entityId: edge.child },
-        ...(index < children.length - 1 ? [{ text: "、" }] : []),
-      ]);
-      lines = renderLinkedTokens(content, tokens, values.children);
-    } else if (field.key === "composition" && staff.length) {
-      const tokens = staff.flatMap((edge, index) => [
-        { text: titleOf(edge.official), entityId: edge.official },
-        { text: `（${edge.staff_quota ? `${edge.staff_quota}人` : "员额未载"}${edge.staff_type ? `，${edge.staff_type}` : ""}${edge.deferredYear != null ? `；编制关系${edge.deferredText ?? `${edge.deferredYear}年`}始见${edge.deferredShort && edge.deferredSuffix === "始见" ? "" : "，待核"}` : ""}）` },
-        ...(index < staff.length - 1 ? [{ text: "；" }] : []),
-      ]);
-      lines = renderLinkedTokens(content, tokens, values.composition);
-    } else if (field.key !== "source") {
-      lines = wrapEvidenceText(content, values[field.key], nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
-    } else {
-      lines = wrapText(content, values[field.key], DETAIL_CHARS_PER_LINE, 18, Infinity);
-    }
+    contentTemplate.parentNode.appendChild(content);
+    const lines = block.source
+      ? wrapText(content, block.text, DETAIL_CHARS_PER_LINE, 18, Infinity)
+      : wrapEvidenceText(content, block.text, nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
     cursorY += Math.max(1, lines) * 18 + 13;
-  }
-  if (changeTrackEntityId.value === entity.id) {
-    const summaryLabel = svg.querySelector("[data-detail-section-label='extra-1']");
-    const summaryContent = svg.querySelector("[data-detail-section-content='extra-1']");
-    if (summaryLabel && summaryContent) {
-      summaryLabel.style.display = "";
-      summaryContent.style.display = "";
-      summaryLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(summaryLabel, "结构变化：");
-      summaryLabel.style.fill = "#866d6d";
-      cursorY += 25;
-      summaryContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      const summaryLines = wrapText(
-        summaryContent,
-        transitionSummaryText(entity.id),
-        DETAIL_CHARS_PER_LINE,
-        18,
-        Infinity,
-      );
-      cursorY += Math.max(1, summaryLines) * 18 + 13;
+  };
+  for (const detailEntity of detailEntities) {
+    nameTerms = entityNameHighlightTerms(detailEntity);
+    if (multiDetail) appendOriginalBlock({ label: detailEntity.title, text: "", source: true });
+    const status = props.data.entityDetailStatus?.[detailEntity.id];
+    if (props.data.entityDetailStatus && status !== "loaded") {
+      appendOriginalBlock({ text: status === "error" ? "详情加载失败，请重新选择词条。" : "正在读取词条原文…", source: true });
+      continue;
     }
-    const trackLabel = svg.querySelector("[data-detail-section-label='extra-2']");
-    const trackContent = svg.querySelector("[data-detail-section-content='extra-2']");
-    if (trackLabel && trackContent) {
-      trackLabel.style.display = "";
-      trackContent.style.display = "";
-      trackLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(trackLabel, "演变轨：");
-      trackLabel.style.fill = "#866d6d";
-      cursorY += 25;
-      trackContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-      const trackLines = renderTransitionTrack(svg, trackContent, entity.id);
-      cursorY += Math.max(1, trackLines) * 18 + 13;
+    const resolvedOriginal = entityDictionary(detailEntity);
+    const originalBlocks = entityOriginalSections(resolvedOriginal, detailEntity.title);
+    originalBlocks.forEach(appendOriginalBlock);
+    // 原文写“参‘某’条”“见‘某’条”“据‘某’条”（本实体无独立词条、摘自他条时详情也写“据‘某’条”），
+    // 把被参词条的全文接在后面（只展开一层；摘句仍保留，全文不代替摘句）
+    const referencedTitles = crossReferencedTitles([
+      ...originalBlocks.filter((block) => !block.source).map((block) => block.text),
+      ...(resolvedOriginal.via ? (resolvedOriginal.sourceEntries || []).map((entry) => `据“${entry.title}”条`) : []),
+    ], detailEntity.title);
+    for (const title of referencedTitles) {
+      const state = referencedDictionaryEntry(title);
+      if (state.status !== "loaded") {
+        appendOriginalBlock({ label: `“${title}”条原文`, text: state.status === "missing" ? "辞典中没有该词条。" : "正在读取该词条原文…", source: true });
+        continue;
+      }
+      entityOriginalSections({ entry: state.entry }, title).forEach((block, index) => appendOriginalBlock(
+        index === 0 ? { ...block, label: block.label ? `“${title}”条原文·${block.label}` : `“${title}”条原文` } : block,
+      ));
     }
   }
   cursorY += 2;
   const scrollContent = svg.querySelector(".detail-panel-scroll-content");
   if (scrollContent) scrollContent.dataset.contentBottom = String(cursorY);
   const updateScroll = svg.querySelector(".detail-panel-group")?.__updateDetailScroll;
-  if (pendingDetailSectionKey) {
-    const target = svg.querySelector(
-      `[data-detail-section-label='${pendingDetailSectionKey}']`
-    );
-    const targetY = position(target)?.y;
-    if (Number.isFinite(targetY)) {
-      detailPanelScrollOffset = Math.max(0, targetY - DETAIL_PANEL_FIRST_LABEL_Y);
-    }
-    pendingDetailSectionKey = null;
-  }
+  pendingDetailSectionKey = null;
   updateScroll?.();
 
   // 第一画板顶部浮动卡：仍使用原有框、竖排槽位和官职条，只替换内容。
@@ -7352,6 +7620,20 @@ function updateDetails(svg) {
       if (quotaSlot) setText(quotaSlot, edge.staff_quota ? `（${edge.staff_quota}）` : "（未载）");
     });
   }
+}
+
+function simplifyLeftSettingsControl(control, index, text) {
+  if (!headerLayout().compact) return;
+  const width = settingsButtonWidth() / headerLayout().settingsScale;
+  control.setAttribute("transform", `translate(${settingsButtonX(index)} ${settingsControlY()}) scale(${headerLayout().settingsScale})`);
+  for (const part of control.querySelectorAll("[data-control-part]")) {
+    if (part.dataset.controlPart === "outline") part.setAttribute("width", String(width));
+    else part.style.display = "none";
+  }
+  const label = control.querySelector("text");
+  label.textContent = text;
+  label.setAttribute("x", String(width / 2));
+  label.setAttribute("text-anchor", "middle");
 }
 
 function bindSpaceAwareExpansionControl(svg) {
@@ -7405,6 +7687,8 @@ function bindSpaceAwareExpansionControl(svg) {
     svg.appendChild(control);
   }
 
+  simplifyLeftSettingsControl(control, 0, "展开");
+
   const sync = () => {
     const enabled = spaceAwareExpansion.value;
     const outline = control.querySelector("[data-control-part='outline']");
@@ -7414,37 +7698,25 @@ function bindSpaceAwareExpansionControl(svg) {
     control.setAttribute(
       "aria-label",
       enabled
-        ? "关闭空间展开，恢复单节点展开"
-        : "开启空间展开，保留所有已展开机构，空间不足时使用底部滚动条"
+        ? "关闭利用空间展开，恢复严格按层级一行排布"
+        : "开启利用空间展开：切换年份时按变化自动展开，下级过多时错位分两行"
     );
     outline.setAttribute("fill-opacity", enabled ? "0.12" : "0");
     outline.setAttribute("stroke-width", enabled ? "1.35" : "0.8");
     frontPage.setAttribute("fill", enabled ? "#563905" : "none");
     frontPage.setAttribute("fill-opacity", enabled ? "0.16" : "0");
     control.querySelector("title").textContent = enabled
-      ? "空间展开已开启：保留所有已展开机构，空间不足时使用底部滚动条"
-      : "空间展开已关闭：点击新节点时收起旧分支";
+      ? "利用空间展开已开启：切换年份时按变化自动展开，下级过多时错位分两行"
+      : "利用空间展开已关闭：严格按层级一行排布，切换年份时不自动展开";
   };
 
   const toggle = (event) => {
     event.preventDefault();
     event.stopPropagation();
     spaceAwareExpansion.value = !spaceAwareExpansion.value;
-    if (!spaceAwareExpansion.value) {
-      expandedInstitutionGroupIds = collapseInstitutionGroups(
-        expandedInstitutionGroupIds,
-        lastExpandedInstitutionGroupId
-      );
-      expandedSubordinateGroupIds = collapseInstitutionGroups(
-        expandedSubordinateGroupIds,
-        lastExpandedSubordinateGroupId
-      );
-    }
-    if (!spaceAwareExpansion.value && expandedHierarchyPath.length > 1) {
-      const focusId = lastExpandedHierarchyId ?? expandedHierarchyPath.at(-1);
-      expandedHierarchyPath = focusId == null
-        ? []
-        : resolveHierarchyContext(focusId, hierarchyEdgesForView(), entityMap).path;
+    // 开启时立即按当前年份自动展开；关闭时保留已展开的分支，只是改回一行排布。
+    if (spaceAwareExpansion.value && !stepReveal.value && !sansiActive.value) {
+      autoExpandHierarchyForYear(selectedRange.value[0]);
     }
     hierarchyPanX = 0;
     hierarchyPanY = 0;
@@ -7516,6 +7788,8 @@ function bindHierarchyAnimationControl(svg) {
     control.append(outline, track, thumb, label, title);
     svg.appendChild(control);
   }
+
+  simplifyLeftSettingsControl(control, 1, "动画");
 
   const sync = () => {
     const reduceMotion = Boolean(reduceMotionQuery?.matches);
@@ -7627,6 +7901,8 @@ function bindVirtualNodeVisibilityControl(svg) {
     svg.appendChild(control);
   }
 
+  simplifyLeftSettingsControl(control, 2, "虚拟节点");
+
   const sync = () => {
     const enabled = showVirtualNodes.value;
     const outline = control.querySelector("[data-control-part='outline']");
@@ -7655,9 +7931,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     if (!showVirtualNodes.value) {
       // 隐藏的制度组和下属分组不能继续充当真实机构树的布局锚点。
       expandedInstitutionGroupIds = [];
-      expandedSubordinateGroupIds = [];
       lastExpandedInstitutionGroupId = null;
-      lastExpandedSubordinateGroupId = null;
       collapsedHierarchyIds.clear();
     }
     hierarchyPanFocusId = selectedId.value;
@@ -7679,25 +7953,11 @@ function bindVirtualNodeVisibilityControl(svg) {
 
 function enterEvolutionView({ entityId = null, sourceView = viewMode.value } = {}) {
   if (viewModeLocked.value) return;
-  const requested = entityId != null ? entityMap.get(entityId) : null;
-  // 顶部“演变视图”按钮没有显式传入 ID 时，应以用户刚点击的实体为准。
-  // compositionFocusId 记录的是编制视图的父机构，不能覆盖层级视图中
-  // 刚选中的下属机构（例如点击“补写所”后仍然沿用“秘书省”）。
-  const selected = entityMap.get(selectedId.value);
-  const compositionFocus = entityMap.get(compositionFocusId.value);
-  const focus = requested || selected || compositionFocus || graphFocusEntity();
-  if (focus) {
-    selectedId.value = focus.id;
-    evolutionEntityIds.value = [focus.id];
-  }
-  setEvolutionEntryContext(focus?.id ?? null, sourceView);
-  hierarchyReturnNotice.value = null;
-  evolutionMode.value = "single";
-  selectedEvolutionItem.value = null;
-  evolutionLanePage.value = 1;
-  evolutionSearchOpen.value = false;
-  detailPanelScrollOffset = 0;
-  viewMode.value = "evolution";
+  const focus = evolutionEntryEntity(entityId);
+  if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
+  evolutionEntryNotice.value = "";
+  if (focus.type !== "机构") { evolutionEntryNotice.value = "沿革图目前只支持机构，请选择一个机构。"; return; }
+  enterSansiView(focus.id, sourceView);
 }
 
 function evolutionSelectedYear() {
@@ -7728,57 +7988,6 @@ function evolutionReturnEntityId() {
     if (entityId != null) return entityId;
   }
   return selectedId.value ?? evolutionEntryContext.value?.entryEntityId ?? null;
-}
-
-function evolutionHierarchyResolution() {
-  const selectedItem = selectedEvolutionItem.value
-    || (compositeSelectedEvent.value ? compositeEventSelection(compositeSelectedEvent.value) : null);
-  let year;
-  let requestedId;
-  if (selectedItem && selectedItem.kind !== "relation") {
-    year = evolutionSelectionComparison(
-      selectedItem,
-      evolutionEntryContext.value?.entryYear,
-    )?.year;
-    requestedId = selectedItem.kind === "composite-event"
-      ? (selectedItem.item?.subject?.entityId ?? selectedItem.item?.entityId ?? selectedId.value)
-      : selectedItem.item?.entityId;
-  } else {
-    year = currentCanvasYear();
-    requestedId = selectedId.value ?? evolutionEntryContext.value?.entryEntityId;
-  }
-  if (year == null) {
-    return { targets: [], message: "该时间点年份未定，无法定位编制机构" };
-  }
-
-  const requested = entityMap.get(requestedId);
-  if (!requested) return { targets: [], message: `${year}年没有明确编制机构` };
-  const snapshot = yearSnapshot(year);
-  const snapshotStaffEdges = requested.type === "官职"
-    ? staffEdgesForEvolutionTimepoint({
-      officialId: requested.id,
-      timepointId: selectedItem?.item?.id,
-      staffEdges: props.data.staffEdges || [],
-      snapshotStaffEdges: snapshot.staffEdges,
-    })
-    : snapshot.staffEdges;
-  const contexts = resolveHierarchyReturnContexts({
-    entityId: requested.id,
-    entities: props.data.entities,
-    hierarchyEdges: snapshot.hierarchyEdges,
-    staffEdges: snapshotStaffEdges,
-    activeEntityIds: snapshot.entityIds,
-  });
-  if (requested.type === "官职" && !contexts.length) {
-    return { targets: [], message: `${year}年没有明确编制机构` };
-  }
-  return {
-    targets: contexts.map((context) => ({
-      entityId: context.institutionId,
-      title: context.institutionTitle,
-      year,
-    })),
-  };
 }
 
 function openHierarchyFromEvolution({ entityId = null, year = null, reason = "entry" } = {}) {
@@ -8245,6 +8454,7 @@ function startNodeChangeWorker(data) {
 // 点节点圆圈：把该节点设为观察对象，跳到它变化的那一年并按步进方式揭示变化。
 // 该年有年内分段时，停在第一个有变化的分段上（其后可用 ＋ 继续看）。
 function jumpToNodeChange(nodeData, target) {
+  observationCleared.value = false;
   const year = typeof target === "number" ? target : target.year;
   if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
   settleStepReveal();
@@ -8529,14 +8739,6 @@ function renderNodeChangeCaption(layer, subject, changes) {
 // 虚拟节点的成员规则：候选机构（按分组规则可能属于该组）与“给定上级时是否在组内”。
 function nodeChangeGroupRule(nodeData) {
   const [, scope] = String(nodeData.id).split(":");
-  if (nodeData.isSubordinateGroup) {
-    const parentId = Number(scope);
-    const parentTitle = entityMap.get(parentId)?.title;
-    return {
-      candidate: (entity) => subordinateGroupFor(parentTitle, entity.title) === nodeData.title,
-      belongs: (parents) => parents.includes(parentId),
-    };
-  }
   // 制度分组与大类根都挂在层级顶端：成员是该大类中没有上级的机构。
   const category = nodeData.isInstitutionGroup ? scope : nodeData.title;
   return {
@@ -8582,7 +8784,20 @@ function queueGhostNodeClick(nodeData, inspect) {
 }
 
 function setObservedNode(nodeData) {
+  const entityId = nodeData.isGhost ? nodeData.ghostOf : nodeData.id;
+  const cancelObservation = nodeData.isVirtual
+    ? observedNodeId() === nodeData.id
+    : observedEntityId() === entityId || (!nodeData.isGhost && isRenamedObserved(entityId));
   settleStepReveal();
+  if (cancelObservation) {
+    observationCleared.value = true;
+    intraYearAnchorId.value = null;
+    nodeChangeGroupFocus.value = null;
+    pinnedNodeChange.value = null;
+    refreshTemplate();
+    return;
+  }
+  observationCleared.value = false;
   if (nodeData.isVirtual) {
     focusNodeChangeGroup(nodeData);
   } else {
@@ -8603,9 +8818,10 @@ function setObservedNode(nodeData) {
 }
 
 // 观察对象：时间轴变化点、年内分段与编制高亮共同围绕的对象。点过的虚拟分组优先；
-// 否则为用户主动选中的机构——该机构某时不存在、选中被自动改到别处时仍保持不变。
+// 否则为明确设为观察的机构（变化点跳转等）——该机构某时不存在、选中被自动改到别处时仍保持不变。
+// 单击只是选中看详情，不进入观察（比较）模式，不再以 selectedId 兜底。
 function observedEntityId() {
-  return nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? selectedId.value);
+  return observationCleared.value || nodeChangeGroupFocus.value ? null : (intraYearAnchorId.value ?? null);
 }
 
 function observedNodeId() {
@@ -8867,12 +9083,10 @@ function applyStepReveal(info = currentStepChangeInfo()) {
   // 无变化分支或上一步的自动展开混入本步。原展开态仅留作退出步进时恢复。
   expandedHierarchyPath = [];
   expandedInstitutionGroupIds = [];
-  expandedSubordinateGroupIds = [];
   expandedDetailId.value = null;
   inlineDetailOfficialId.value = null;
   lastExpandedHierarchyId = null;
   lastExpandedInstitutionGroupId = null;
-  lastExpandedSubordinateGroupId = null;
   // 空差异也保留，避免详情/编制标记回退到目标分段的旧变化。
   stepReveal.value = info;
   stepDetailsOpen.value = false;
@@ -8900,18 +9114,14 @@ function revealObservedGhost() {
   const parent = entityMap.get(placement.parent);
   const previousPath = expandedHierarchyPath;
   const previousGroups = expandedInstitutionGroupIds;
-  const previousSubgroups = expandedSubordinateGroupIds;
   if (parent) {
     focusHierarchyContext(parent, true);
     expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parent.id])];
-    const group = subordinateGroupFor(parent.title, entity?.title);
-    if (group) expandedSubordinateGroupIds.push(subordinateGroupId(parent.id, group));
   } else if (entity) {
     focusHierarchyContext(entity, true);
   }
   expandedHierarchyPath = [...new Set([...previousPath, ...expandedHierarchyPath])];
   expandedInstitutionGroupIds = [...new Set([...previousGroups, ...expandedInstitutionGroupIds])];
-  expandedSubordinateGroupIds = [...new Set([...previousSubgroups, ...expandedSubordinateGroupIds])];
   collapsedHierarchyIds.delete(`category:${selectedCategory.value}`);
   hierarchyPanFocusId = `ghost:${placement.id}`;
 }
@@ -9046,7 +9256,6 @@ function revealStepChanges(changes) {
   const category = selectedCategory.value;
   const paths = new Set(expandedHierarchyPath);
   const groups = new Set(expandedInstitutionGroupIds);
-  const subgroups = new Set(expandedSubordinateGroupIds);
   const targets = new Set([
     ...(anchorPresent ? [anchor.id] : []), ...changes.appeared,
     ...(changes.renamed || []).map((item) => item.to),
@@ -9066,19 +9275,13 @@ function revealStepChanges(changes) {
     focusHierarchyContext(entity, true);
     expandedHierarchyPath.forEach((item) => paths.add(item));
     expandedInstitutionGroupIds.forEach((item) => groups.add(item));
-    expandedSubordinateGroupIds.forEach((item) => subgroups.add(item));
   }
   expandedHierarchyPath = [...paths];
   expandedInstitutionGroupIds = [...groups];
-  expandedSubordinateGroupIds = [...subgroups];
   collapsedHierarchyIds.delete(`category:${category}`);
-  for (const { id, from } of [...changes.disappearedFrom, ...(changes.descendantChanges || [])]) {
+  for (const { from } of [...changes.disappearedFrom, ...(changes.descendantChanges || [])]) {
     for (const parentId of from.filter(canRevealInstitution)) {
-      const parent = entityMap.get(parentId);
-      const child = entityMap.get(id);
       expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parentId])];
-      const group = subordinateGroupFor(parent?.title, child?.title);
-      if (group) expandedSubordinateGroupIds = [...new Set([...expandedSubordinateGroupIds, subordinateGroupId(parentId, group)])];
     }
   }
   // 需要露出的下级：新增的下级、改隶到观察机构名下的机构，以及撤去/移出的下级（以虚影显示）。
@@ -9093,11 +9296,6 @@ function revealStepChanges(changes) {
     hierarchyPanFocusId = anchor.id;
     if (addedChildren.length) {
       expandedHierarchyPath = [...new Set([...expandedHierarchyPath, anchor.id])];
-      const groups = addedChildren
-        .map((child) => subordinateGroupFor(anchor.title, child.title))
-        .filter(Boolean)
-        .map((group) => subordinateGroupId(anchor.id, group));
-      expandedSubordinateGroupIds = [...new Set([...expandedSubordinateGroupIds, ...groups])];
     }
     if (staffChanged) {
       expandedDetailId.value = anchor.id;
@@ -9717,7 +9915,7 @@ const TREE_AREA_BOTTOM_COMPACT = 895;
 // 原稿里 ◀ ▶ ＋ − 四个图标（x>1730，y 885–908）随之下移
 function dropTimelineControlIcons(svg) {
   const dy = timelineControlDrop();
-  if (!dy) return;
+  const dx = TIMELINE_FRAME_RIGHT - 1813.32;
   const inverse = svg.getCTM()?.inverse();
   if (!inverse) return;
   for (const element of svg.querySelectorAll("path, rect, line, polygon, polyline")) {
@@ -9733,7 +9931,7 @@ function dropTimelineControlIcons(svg) {
       continue;
     }
     if (box.left > 1730 && box.top > 885 && box.bottom < 908) {
-      element.setAttribute("transform", `translate(0 ${dy}) ${element.getAttribute("transform") || ""}`.trim());
+      element.setAttribute("transform", `translate(${dx} ${dy}) ${element.getAttribute("transform") || ""}`.trim());
     }
   }
 }
@@ -9784,6 +9982,7 @@ function ensureHierarchyStepControls(svg) {
       layer.appendChild(hit);
     }
   }
+  layer.setAttribute("transform", `translate(${TIMELINE_FRAME_RIGHT - 1813.32} 0)`);
   layer.style.display = viewMode.value === "hierarchy" ? "" : "none";
   // 放到最上层，避免被时间线刷选层或动态图层遮住。
   svg.appendChild(layer);
@@ -9878,7 +10077,7 @@ function ensureEvolutionViewControl(svg) {
     control.append(surface, label);
     svg.appendChild(control);
   }
-  const active = viewMode.value === "evolution";
+  const active = viewMode.value === "evolution" || sansiActive.value;
   if (viewModeLocked.value) {
     control.style.display = "none";
     return;
@@ -9897,6 +10096,12 @@ function ensureEvolutionViewControl(svg) {
     surface?.setAttribute("y", String(headerLayout().viewRowY));
     surface?.setAttribute("stroke-opacity", "0");
     if (label) label.style.fill = "#918069";
+    // 三司图（顶栏“演变视图”）为当前视图：与其余当前标签同样深底浅字
+    if (sansiActive.value) {
+      surface?.setAttribute("fill", "#563905");
+      surface?.setAttribute("fill-opacity", "0.86");
+      if (label) label.style.fill = "#fbf8f1";
+    } else surface?.setAttribute("fill", "#a5a68d");
   }
   makeEvolutionControlInteractive(control, active);
 }
@@ -9953,11 +10158,11 @@ function makeEvolutionControlInteractive(control, active) {
   const activate = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!active) enterEvolutionView();
+    if (!active) enterSansiView();
   };
   control.setAttribute("role", "button");
   control.setAttribute("tabindex", active ? "-1" : "0");
-  control.setAttribute("aria-label", active ? "当前为演变视图" : "打开演变视图");
+  control.setAttribute("aria-label", active ? "当前为演变视图" : "查看选中机构的沿革");
   control.style.cursor = active ? "default" : "pointer";
   d3.select(control)
     .on("click.evolution-view", active ? null : activate)
@@ -9966,22 +10171,34 @@ function makeEvolutionControlInteractive(control, active) {
     });
 }
 
-// 细长标题栏：品牌标题（徽标、“中国古代职官体系 - 宋朝”）整体缩小并移到栏内，栏底线移到 ruleY。
+// 细长标题栏：移除徽标，文字标题与左栏边线对齐，栏底线移到 ruleY。
 function compactHeaderChrome(svg) {
   const layout = headerLayout();
   if (!layout.compact || svg.dataset.compactHeader) return;
   svg.dataset.compactHeader = "1";
+  // 原稿朝代名比项目标题高 3.35；缩放之前统一文字基线，层级与编制共用。
+  const headerTexts = [...svg.querySelectorAll("text")];
+  const projectTitle = headerTexts.find((element) => normalizeText(element) === "中国古代职官体系");
+  const dynasty = headerTexts.find((element) => normalizeText(element) === "宋朝");
+  const titlePoint = projectTitle ? position(projectTitle) : null;
+  const dynastyPoint = dynasty ? position(dynasty) : null;
+  if (titlePoint && dynastyPoint) {
+    dynasty.setAttribute("transform", `translate(${dynastyPoint.x} ${titlePoint.y})`);
+  }
   const toDesign = svg.getScreenCTM()?.inverse();
   if (!toDesign) return;
   // 0.72：标题字约 31px，仍是全页最大的文字，高约 39px 落在栏内。
-  const brandTransform = `translate(80 ${layout.centerY}) scale(0.72) translate(-78 -78)`;
+  const brandTransform = `translate(${LEFT_FRAME_LEFT} ${layout.centerY}) scale(0.72) translate(${- (titlePoint?.x ?? 184.7)} -78)`;
+  const updates = [];
   for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle, image")) {
     if (element.closest("defs")) continue;
     if (element.tagName.toLowerCase() === "line"
       && Math.abs(Number(element.getAttribute("y1")) - 122.52) < 0.1
       && Math.abs(Number(element.getAttribute("y2")) - 122.52) < 0.1) {
-      element.setAttribute("y1", layout.ruleY);
-      element.setAttribute("y2", layout.ruleY);
+      updates.push(() => {
+        element.setAttribute("y1", layout.ruleY);
+        element.setAttribute("y2", layout.ruleY);
+      });
       continue;
     }
     const rect = element.getBoundingClientRect();
@@ -9989,8 +10206,16 @@ function compactHeaderChrome(svg) {
     const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
     const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
     if (a.x < 70 || b.x > 700 || a.y < 40 || b.y > 112) continue;
-    element.setAttribute("transform", `${brandTransform} ${element.getAttribute("transform") || ""}`.trim());
+    // 原稿徽标由标题左侧四条 path 组成；不改动原始设计素材。
+    if (element.tagName.toLowerCase() === "path" && b.x < (titlePoint?.x ?? 184.7)) {
+      updates.push(() => element.remove());
+      continue;
+    }
+    const transform = `${brandTransform} ${element.getAttribute("transform") || ""}`.trim();
+    updates.push(() => element.setAttribute("transform", transform));
   }
+  // 完成整图测量后再写入，避免每改一个图元就强制重新布局。
+  updates.forEach((update) => update());
 }
 
 // 细长标题栏的视图标签：三个等宽相接的分段标签，当前视图深底浅字（参照 Calli-VA）。
@@ -10008,7 +10233,7 @@ function styleCompactViewTabs(svg) {
         && Math.abs(Number(rect.getAttribute("y")) - 79.99) < 0.1);
     if (!tab) continue;
     rect.dataset.viewTab = tab.mode;
-    const active = tab.mode === viewMode.value;
+    const active = tab.mode === viewMode.value && !sansiActive.value;
     rect.setAttribute("x", tab.x);
     rect.setAttribute("y", layout.viewRowY);
     rect.setAttribute("width", layout.viewWidth);
@@ -10051,7 +10276,8 @@ function bindCompactViewTabHover(svg) {
   ];
   for (const tab of tabs) {
     const label = labelFor(tab.mode);
-    const clickable = tab.mode !== viewMode.value && label
+    const current = sansiActive.value ? tab.mode === "evolution" : tab.mode === viewMode.value;
+    const clickable = !current && label
       && (tab.mode === "evolution" ? !viewModeLocked.value : label.style.cursor === "pointer");
     if (!clickable) continue;
     const shade = svgElement("rect", { class: "compact-view-tab-shade", x: tab.x, y: layout.viewRowY, width: layout.viewWidth, height: layout.viewHeight,
@@ -10156,23 +10382,34 @@ function bindTemplateControls(svg) {
         this.setAttribute("text-anchor", "middle");
         this.setAttribute("transform", `translate(${viewLabelCenter} ${headerLayout().viewLabelY})`);
         if (headerLayout().compact) {
+          // 原稿的未选中标签容器带 .6 透明度；颜色已由视图状态统一控制，不能再次淡化。
+          const tabGroup = this.parentElement;
+          if (tabGroup?.tagName.toLowerCase() === "g"
+            && [...tabGroup.querySelectorAll("text")].every(label => ["层级视图", "编制视图"].includes(normalizeText(label)))) {
+            tabGroup.style.opacity = "1";
+          }
           this.style.fontSize = `${headerLayout().viewFontSize}px`;
-          this.style.fill = targetMode === viewMode.value ? "#fbf8f1" : "#918069";
+          this.style.fill = targetMode === viewMode.value && !sansiActive.value ? "#fbf8f1" : "#918069";
         }
         const returningFromEvolution = targetMode === "hierarchy"
           && viewMode.value === "evolution";
         const returnYear = evolutionSelectedYear();
         const returnLabel = returningFromEvolution ? `返回层级（${returnYear}年）` : "层级视图";
+        // 沿革图里顶栏放不下年份，落点写在悬停提示里
+        const sansiTarget = targetMode === "hierarchy" && sansiActive.value ? sansiHierarchyTarget() : null;
+        const sansiTip = sansiTarget?.year != null
+          ? `在${sansiTarget.year}年层级图中定位「${entityMap.get(sansiTarget.entityId)?.title}」` : null;
         // 顶栏“编制视图”：在层级视图里以当前选中的机构（选中官职则取其所属机构）进入编制视图；
         // “层级视图”：从编制或演变视图返回。
         // 选中对象会在不重绑顶栏的情况下变化，故点击时再取编制对象
         const compositionTarget = targetMode === "composition" ? compositionEntryEntity() : null;
         const canActivate = !viewModeLocked.value && (targetMode === "hierarchy"
-          ? viewMode.value === "composition" || viewMode.value === "evolution"
+          ? viewMode.value === "composition" || viewMode.value === "evolution" || sansiActive.value
           : viewMode.value === "hierarchy");
         const activateView = (event) => {
           event.stopPropagation();
           if (!canActivate) return;
+          if (targetMode === "hierarchy" && sansiActive.value) { leaveSansiView(); return; }
           if (targetMode === "composition") {
             enterCompositionView(compositionEntryEntity());
             return;
@@ -10190,14 +10427,14 @@ function bindTemplateControls(svg) {
         };
         if (targetMode === "hierarchy") setText(this, returnLabel);
         this.style.cursor = canActivate ? "pointer" : "default";
-        this.style.fontWeight = targetMode === viewMode.value ? "700" : "400";
+        this.style.fontWeight = targetMode === viewMode.value && !sansiActive.value ? "700" : "400";
         this.setAttribute(
           "aria-label",
           targetMode === "composition"
             ? (compositionTarget ? `进入${compositionTarget.title}的编制视图` : "编制视图：进入当前选中机构的编制")
             : returningFromEvolution
               ? `返回层级（${returnYear}年）`
-              : "层级视图",
+              : sansiTip || "层级视图",
         );
         d3.select(this).on("click.view-mode", canActivate ? activateView : null);
         const bounds = elementBounds(this);
@@ -10213,6 +10450,11 @@ function bindTemplateControls(svg) {
           hitArea.style.cursor = "pointer";
           const transform = this.getAttribute("transform");
           if (transform) hitArea.setAttribute("transform", transform);
+          if (sansiTip) {
+            const tip = document.createElementNS("http://www.w3.org/2000/svg", "title");
+            tip.textContent = sansiTip;
+            hitArea.appendChild(tip);
+          }
           this.parentNode.insertBefore(hitArea, this);
           d3.select(hitArea).on("click.view-mode", activateView);
         }
@@ -10222,7 +10464,7 @@ function bindTemplateControls(svg) {
         && !this.closest(".detail-panel-group, .left-panel-summary, .dynamic-tree-viewport")) {
         const category = text;
         const group = this.parentElement;
-        const categoryInteractive = viewMode.value === "hierarchy";
+        const categoryInteractive = viewMode.value === "hierarchy" && !sansiActive.value;
         if (!categoryInteractive) {
           this.style.cursor = "default";
           d3.select(this).on("click.category", null);
@@ -10625,10 +10867,17 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
   selectedRange.value = [...normalized];
   focusedTransition.value = focusedChange || selection.change;
   if (selection.entityId != null) selectedId.value = selection.entityId;
+  // 步进揭示自有展开规则（beforeRender 里会清空重算），此处只管普通的年份切换。
+  const autoExpanded = viewMode.value === "hierarchy"
+    && spaceAwareExpansion.value
+    && !stepReveal.value
+    && !sansiActive.value
+    && autoExpandHierarchyForYear(nextYear);
   if (selection.reason === "one-to-one-evolution") {
     if (changeTrackEntityId.value != null) changeTrackEntityId.value = selection.entityId;
     const target = entityMap.get(selection.entityId);
-    if (target?.type === "机构") focusHierarchyContext(target, true);
+    // 自动展开已把选中机构计入关注度，不再用单路径覆盖它。
+    if (target?.type === "机构" && !autoExpanded) focusHierarchyContext(target, true);
   } else if (selection.reason === "context-only" && currentEntityId != null) {
     changeTrackEntityId.value = currentEntityId;
   }
@@ -10650,7 +10899,7 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
 // 原稿时间轴的静态部分：去掉左侧“重大事件 / 朝代 / 年份”行名与右侧编码信息框，
 // 框线改为与层级区域同宽，仍可见的原稿刻度线换算到新坐标。运行数据层不在此处理。
 function arrangeTimelineFrame(svg) {
-  const runtimeLayers = ".timeline-major-events, .timeline-data-labels, .timeline-range-control, .detail-panel-group, .left-panel-summary, defs";
+  const runtimeLayers = ".hierarchy-step-controls, .timeline-year-ticks, [data-year-tick], .timeline-major-events, .timeline-data-labels, .timeline-range-control, .detail-panel-group, .left-panel-summary, defs";
   // 原稿文字的位置写在自身 transform 上，getBBox 不含它；统一按屏幕框换回画板坐标。
   const toDesign = svg.getScreenCTM()?.inverse();
   if (!toDesign) return;
@@ -10660,6 +10909,7 @@ function arrangeTimelineFrame(svg) {
     const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
     return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
   };
+  const updates = [];
   for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle")) {
     if (element.closest(runtimeLayers)) continue;
     if (getComputedStyle(element).display === "none") continue;
@@ -10668,25 +10918,32 @@ function arrangeTimelineFrame(svg) {
     // 上沿 896：右上角 ◀ ▶ 控件（y≈889–903）不属于编码信息框，须保留。
     if (bounds.y < 896 || bounds.y + bounds.height > 1032) continue;
     if (bounds.x + bounds.width <= 190 || bounds.x >= 1590) {
-      element.style.display = "none";
+      updates.push(() => { element.style.display = "none"; });
       continue;
     }
     if (element.tagName.toLowerCase() !== "line") continue;
     const x1 = Number(element.getAttribute("x1")), x2 = Number(element.getAttribute("x2"));
     if (Math.abs(x1 - x2) < 0.01) {
-      element.setAttribute("x1", designTimelineX(x1));
-      element.setAttribute("x2", designTimelineX(x2));
+      updates.push(() => {
+        element.setAttribute("x1", designTimelineX(x1));
+        element.setAttribute("x2", designTimelineX(x2));
+      });
     } else if (Math.abs(x1 - 191.96) < 0.5) {
-      element.setAttribute("x1", TIMELINE_FRAME_LEFT);
-      element.setAttribute("x2", TIMELINE_FRAME_RIGHT);
+      updates.push(() => {
+        element.setAttribute("x1", TIMELINE_FRAME_LEFT);
+        element.setAttribute("x2", TIMELINE_FRAME_RIGHT);
+      });
     }
   }
+  updates.forEach((update) => update());
 }
 
 function bindTimelineRange(svg) {
-  const templates = bindHierarchyHistory(svg, {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis: true});
+  const templates = bindHierarchyHistory(svg, sansiActive.value
+    ? {meta: props.data?.meta, yearScale, YEAR_MIN: sansiYearRange.value[0], YEAR_MAX: sansiYearRange.value[1] - 1, TIMELINE_SCALE_END: sansiYearRange.value[1], preserveDesignAxis: true}
+    : {meta: props.data?.meta, yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END, preserveDesignAxis: true});
   if (!templates) return;
-  const {originalTriangle, originalYear, eraRecords, emperorRecords} = templates;
+  const {originalTriangle, originalYear} = templates;
   const timelineLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
   timelineLayer.classList.add("timeline-range-control");
   svg.appendChild(timelineLayer);
@@ -10740,26 +10997,12 @@ function bindTimelineRange(svg) {
     label.style.removeProperty("display");
     label.setAttribute("pointer-events", "none");
 
-    const emperorLabel = originalYear.cloneNode(true);
-    emperorLabel.style.removeProperty("display");
-    emperorLabel.classList.add("timeline-range-emperor");
-    emperorLabel.style.setProperty("font-size", "9.5px");
-    emperorLabel.style.setProperty("fill-opacity", "0.92");
-    emperorLabel.setAttribute("pointer-events", "none");
-
-    const regnalLabel = originalYear.cloneNode(true);
-    regnalLabel.style.removeProperty("display");
-    regnalLabel.classList.add("timeline-range-regnal-year");
-    regnalLabel.style.setProperty("font-size", "9px");
-    regnalLabel.style.setProperty("fill-opacity", "0.82");
-    regnalLabel.setAttribute("pointer-events", "none");
-
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     title.textContent = index === 0 ? "所选时段起始年份" : "所选时段结束年份";
 
-    group.append(guide, triangle, label, emperorLabel, regnalLabel, title);
+    group.append(guide, triangle, label, title);
     timelineLayer.appendChild(group);
-    return { group, guide, triangle, label, emperorLabel, regnalLabel, title, index };
+    return { group, guide, triangle, label, title, index };
   });
 
   const cancelControl = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -10769,9 +11012,10 @@ function bindTimelineRange(svg) {
   cancelControl.setAttribute("aria-label", "取消当前时间选择，恢复显示全宋");
   cancelControl.setAttribute("tabindex", "0");
   const cancelHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  // 取消按钮属于时间轴：放在时间轴框左上方，与右上角 ◀ ▶ ＋ − 控件同一行。
+  // 紧凑布局中年份独占上行，取消按钮下移到下一行，避免与左端年份重叠。
+  const cancelY = headerLayout().compact ? 1050 : 884;
   cancelHitArea.setAttribute("x", String(TIMELINE_FRAME_LEFT));
-  cancelHitArea.setAttribute("y", String(884 + timelineControlDrop()));
+  cancelHitArea.setAttribute("y", String(cancelY));
   cancelHitArea.setAttribute("width", "82");
   cancelHitArea.setAttribute("height", "23");
   cancelHitArea.setAttribute("fill", "none");
@@ -10782,7 +11026,7 @@ function bindTimelineRange(svg) {
   const cancelLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
   cancelLabel.setAttribute("class", "cls-39");
   cancelLabel.setAttribute("x", String(TIMELINE_FRAME_LEFT + 41));
-  cancelLabel.setAttribute("y", String(896 + timelineControlDrop()));
+  cancelLabel.setAttribute("y", String(cancelY + 12));
   cancelLabel.setAttribute("text-anchor", "middle");
   cancelLabel.setAttribute("dominant-baseline", "central");
   cancelLabel.textContent = "× 取消选择";
@@ -10814,13 +11058,7 @@ function bindTimelineRange(svg) {
       handle.triangle.setAttribute("transform", `translate(${x - 837.69} 0)`);
       handle.label.setAttribute("transform", `translate(${x + 7} 1035.22)`);
       handle.label.replaceChildren(document.createTextNode(`${year}年`));
-      const emperor = formatTimelineEmperor(year, emperorRecords);
-      handle.emperorLabel.setAttribute("transform", `translate(${x + 7} 1046.22)`);
-      handle.emperorLabel.replaceChildren(document.createTextNode(emperor));
-      const regnalYear = formatTimelineRegnalYear(year, eraRecords);
-      handle.regnalLabel.setAttribute("transform", `translate(${x + 7} 1057.22)`);
-      handle.regnalLabel.replaceChildren(document.createTextNode(regnalYear));
-      handle.title.textContent = `${handle.index === 0 ? "所选时段起始" : "所选时段结束"}：${year}年，${emperor}，${regnalYear}`;
+      handle.title.textContent = `${handle.index === 0 ? "所选时段起始" : "所选时段结束"}：${year}年`;
     }
   };
 
@@ -10928,6 +11166,7 @@ async function loadSvgTemplate(url) {
 }
 
 async function renderTemplate() {
+  cancelSectionResize?.();
   const requestedMode = viewMode.value;
   const revision = ++renderRevision;
   const url = DESIGN_URL_BY_MODE[requestedMode] || HIERARCHY_DESIGN_URL;
@@ -10935,7 +11174,7 @@ async function renderTemplate() {
     ? [url, HIERARCHY_DESIGN_URL]
     : [url];
   const needsLoad = requiredUrls.some((requiredUrl) => !svgCache.has(requiredUrl));
-  if (needsLoad) loading.value = true;
+  if (needsLoad) { loading.value = true; emit("ready-change", false); }
   error.value = "";
   try {
     await Promise.all(requiredUrls.map(loadSvgTemplate));
@@ -10970,11 +11209,24 @@ async function renderTemplate() {
     renderIntraYearStages(svg);
     syncPersistedHierarchyExpansion();
     renderLeftColumnFold(svg);
+    // Keep the mounted reader when replacing an SVG; only its native viewport moves.
+    if (!sourceSidebarViewport) {
+      sourceSidebarViewport = svgElement("foreignObject", { class: "source-sidebar-viewport" });
+      const mount = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+      mount.style.cssText = "width:100%;height:100%;";
+      sourceSidebarViewport.appendChild(mount);
+    }
+    const bounds = sourceSidebarBounds(!props.sourcePanelOpen, false, props.sourcePanelWidth);
+    for (const [key, value] of Object.entries(bounds)) sourceSidebarViewport.setAttribute(key, String(value));
+    svg.appendChild(sourceSidebarViewport);
+    sourceSidebarTarget.value = sourceSidebarViewport.firstChild;
+    markSansiWarp(svg);
+    positionSansiFrame();
   } catch (reason) {
     if (revision !== renderRevision) return;
     error.value = `SVG 设计稿加载失败：${reason.message}`;
   } finally {
-    if (revision === renderRevision) loading.value = false;
+    if (revision === renderRevision) { loading.value = false; emit("ready-change", !error.value); }
   }
 }
 
@@ -10992,7 +11244,7 @@ function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) 
     cancelHierarchyTransition(svg);
     svg.querySelector(".dynamic-tree-viewport")?.remove();
     svg.querySelectorAll(
-      "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-']"
+      "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-'], [data-tree-fade-def]"
     ).forEach((clipPath) => clipPath.remove());
   }
   if (viewMode.value === "evolution") {
@@ -11042,6 +11294,7 @@ function flushTimelineRefresh(rebindStatic = false) {
   refreshTemplate({ rebindStatic });
 }
 
+watch(() => [props.sourcePanelOpen, props.sourcePanelWidth], () => renderTemplate());
 watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
 watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
 watch(() => props.hierarchyReparentProposal, (proposal) => {
@@ -11053,13 +11306,15 @@ watch(() => props.globalUndoAvailable, () => {
   if (svg) ensureGlobalUndoControl(svg);
 });
 onMounted(async () => {
+  window.addEventListener("message", onSansiMessage);
+  window.addEventListener("resize", positionSansiFrame);
   reduceMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") || null;
   installDesignFonts();
-  try {
-    await document.fonts?.load('17.14px "FZQINGKBYSS-M--GB1-0"');
-  } catch {
-    // 字体加载失败时仍保留 SVG 自带的回退字体。
-  }
+  // font-display: swap：先用回退字体呈现画板，字体下载/解析不阻塞首屏。
+  // 字体晚到时重算文字布局，沿用当前选择与展开状态，不替换整张 SVG。
+  void document.fonts?.load('17.14px "FZQINGKBYSS-M--GB1-0"').then(() => {
+    if (svgMountRef.value?.querySelector("svg.live-design-svg")) scheduleTimelineRefresh();
+  }).catch(() => { /* 字体加载失败时继续使用回退字体。 */ });
   window.addEventListener("keydown", onHierarchyKeydown);
   applyHierarchyJump(initialState.hierarchyJump);
   await renderTemplate();
@@ -11068,6 +11323,10 @@ onMounted(async () => {
   startNodeChangeWorker(props.data);
 });
 onUnmounted(() => {
+  cancelSansiSelectionTimer();
+  window.removeEventListener("message", onSansiMessage);
+  window.removeEventListener("resize", positionSansiFrame);
+  cancelSectionResize?.();
   cancelReparentLayoutMotion?.();
   cancelReparentDrag?.();
   window.removeEventListener("keydown", onHierarchyKeydown);
@@ -11089,6 +11348,61 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.sansi-frame { position: fixed; z-index: 5; border: 0; background: transparent; }
+.sansi-hierarchy-jump {
+  position: fixed; z-index: 6; padding: 3px 10px; border: 1px solid #9e8962; border-radius: 3px;
+  background: #fbf8f1; color: #563905; font: 13px/1.5 "Songti SC", SimSun, serif; cursor: pointer;
+}
+.sansi-hierarchy-jump:hover { background: #563905; color: #fbf8f1; }
+.design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
+.design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
+
+.svg-mount :deep(.entity-search-list) {
+  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #918069 transparent;
+}
+
+.svg-mount :deep(.entity-search-input::-webkit-search-cancel-button),
+.svg-mount :deep(.entity-search-input::-webkit-search-decoration) {
+  -webkit-appearance: none;
+}
+
+.svg-mount :deep(.entity-search-input::placeholder) {
+  color: #756156;
+  opacity: 1;
+}
+
+.svg-mount :deep(.entity-search-clear) {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #563905;
+  cursor: pointer;
+}
+
+.svg-mount :deep(.entity-search-clear[hidden]) {
+  display: none;
+}
+
+.svg-mount :deep(.entity-search-clear:hover) {
+  background: #a5a68d33;
+}
+
+.svg-mount :deep(.entity-search-clear:focus-visible) {
+  outline: .8px solid #563905;
+  outline-offset: -2px;
+}
+
 .hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; max-width: 260px; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #9e8962; font: 13px/1.5 "Songti SC", SimSun, serif; }
 .svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 5px; filter: drop-shadow(0 2px 3px #56390533); }
 .svg-mount :deep(.hierarchy-drop-invalid) { outline: 1px dashed #9e8962; outline-offset: 5px; }
@@ -11197,6 +11511,8 @@ onUnmounted(() => {
 }
 
 .svg-mount :deep(.detail-evidence-action-text) {
+  writing-mode: horizontal-tb;
+  text-orientation: mixed;
   fill: #563905;
   font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;
   font-size: 12px;
@@ -11445,15 +11761,16 @@ onUnmounted(() => {
 
 .svg-mount :deep(.composition-institution-border) {
   fill: none;
-  stroke: #563905;
+  stroke: #918069;
+  stroke-opacity: 0.6;
 }
 
 .svg-mount :deep(.composition-level-1) {
-  stroke-width: 3px;
+  stroke-width: 1.15px;
 }
 
 .svg-mount :deep(.composition-level-2) {
-  stroke-width: 2px;
+  stroke-width: 1.15px;
 }
 
 .svg-mount :deep(.composition-level-3) {
@@ -11616,5 +11933,10 @@ onUnmounted(() => {
   color: #563905;
   background: #f5f3ec;
   letter-spacing: 3px;
+}
+
+/* Fold the detail content without removing the shared left-column frame. */
+.svg-mount :deep(.detail-panel-group.is-section-collapsed > :not(.detail-panel-frame):not(.left-column-top-border):not(.left-column-divider)) {
+  display: none !important;
 }
 </style>

@@ -1,7 +1,7 @@
 <template>
   <aside class="hierarchy-relation-editor" aria-label="层级关系校订">
     <header>
-      <button class="editor-toggle" type="button" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整上下级</button>
+      <button class="editor-toggle" type="button" title="调整上下级关系" aria-label="调整上下级关系" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整层级</button>
     </header>
     <div v-if="enabled" v-show="!collapsed && !dragging" class="editor-body">
       <div class="panel-heading"><strong>调整上下级关系</strong><button type="button" @click="collapsed = true">收起</button></div>
@@ -20,13 +20,13 @@
         <p class="proposal"><strong>{{ proposal.childTitle }}</strong><br>{{ proposal.oldParentTitle }} → {{ proposal.parentTitle }}</p>
         <p v-if="proposal.originalTime || proposal.newParentTime">原上级纪年：{{ proposal.originalTime || '未注明' }}<br>新上级引用纪年：{{ proposal.newParentTime || '未注明' }}</p>
         <p>虚线节点及连线为待确认预览。保留原关系纪年；保存草稿记录修改，提交后才写入数据库。</p>
-        <label>修改理由（必填）<textarea v-model="reason" rows="2" required :disabled="busy" /></label>
+        <label>修改理由（选填）<textarea v-model="reason" rows="2" :disabled="busy" /></label>
         <details><summary>补充原文证据（可选）</summary>
           <p>留空沿用原关系的证据。</p>
           <label>引文<textarea v-model="quotation" rows="3" :disabled="busy" /></label>
           <label>出处<input v-model="citation" :disabled="busy"></label>
         </details>
-        <div class="commands"><button type="submit" :disabled="busy || !reason.trim()">保存草稿并预览</button><button type="button" :disabled="busy" @click="$emit('cancel')">取消本次选择</button></div>
+        <div class="commands"><button type="submit" :disabled="busy">保存草稿并预览</button><button type="button" :disabled="busy" @click="$emit('cancel')">取消本次选择</button></div>
       </form>
       </section>
       <section v-show="activeSection === 'draft'" aria-label="全部草稿">
@@ -93,7 +93,7 @@ watch([() => props.dragging, () => props.proposal], ([dragging, proposal]) => {
   if (!dragging && proposal) collapsed.value = false;
 });
 function preview() {
-  if (!props.busy && props.proposal && reason.value.trim()) emit('preview', {reason: reason.value.trim(), quotation: quotation.value.trim(), citation: citation.value.trim()});
+  if (!props.busy && props.proposal) emit('preview', {reason: reason.value.trim(), quotation: quotation.value.trim(), citation: citation.value.trim()});
 }
 const fields = {subject_id: '上级时间点', object_id: '下级时间点', relation_type: '关系类型', quotation: '引文', citation: '出处', note: '说明', time: '纪年', event: '事件', event_type: '事件类型', lifecycle_effect: '存废影响', title: '名称', type: '类型', staff_quota: '员额', staff_type: '人员类型', entity_id: '实体', year_start: '起始年', year_end: '结束年', attr_grade: '品级', attr_category: '类别', attr_officer_type: '官吏类别'};
 function operationLabel(operation) {

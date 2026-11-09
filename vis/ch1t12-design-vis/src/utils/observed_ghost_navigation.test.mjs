@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
-import { buildSubordinateGroupNodes, subordinateGroupId } from './subordinate_groups.js';
 import { navigationDataIdentity, inheritNavigationDataIdentity } from './navigation_data_identity.js';
 import { nodeChangeIndicatorLayout, nodeChangeIndicatorItems } from './node_change_indicator.js';
 
@@ -46,6 +45,7 @@ test('单击展开保持变化标记，关闭某个自动编制卡不影响其�
     stepReveal: {value: {changes, closedCompositionIds: [3]}},
     observedEntityId: () => 1, currentSnapshot: {value: {staffEdges: []}},
     stepRevealBase: {}, node: {data: {isVirtual: true}}, event: {}, toggleVirtualNode() {},
+    hierarchySelectedLink: {value: null}, stripSelectedRelation: {value: null},
   });
   assert.equal(context.stepCompositionOfficials(3).size, 0);
   assert.deepEqual([...context.stepCompositionOfficials(4)], [11]);
@@ -56,6 +56,11 @@ test('单击展开保持变化标记，关闭某个自动编制卡不影响其�
 });
 function loadFunctions(names, state) {
   state.ghostDetailSelection ??= {value: null};
+  state.observationCleared ??= {value: false};
+  if (names.includes('setObservedNode')) {
+    names = [...names, 'observedEntityId', 'observedNodeId', 'isRenamedObserved'];
+    state.currentSnapshot ??= {value: {renamedFrom: new Map()}};
+  }
   const context = vm.createContext(state);
   for (const name of names) {
     const source = canvas.match(new RegExp(`function ${name}\\([^]*?\\n}`))?.[0];
@@ -227,19 +232,16 @@ test("有其他结构变化时也展开观察虚影，但不继承无关展开�
     revealStepChanges: () => {},
     currentSnapshot: { value: {} },
     observedGhostPlacement: () => ({ id: 1, parent: 2 }), entityMap,
-    expandedHierarchyPath: [7], expandedInstitutionGroupIds: ["old"], expandedSubordinateGroupIds: ["old-child"],
+    expandedHierarchyPath: [7], expandedInstitutionGroupIds: ["old"],
     selectedCategory: { value: "中央机构" }, collapsedHierarchyIds: new Set(["category:中央机构"]),
     focusHierarchyContext: () => {
       context.expandedHierarchyPath = [8];
       context.expandedInstitutionGroupIds = ["ghost-group"];
-      context.expandedSubordinateGroupIds = ["ancestor-group"];
     },
-    subordinateGroupFor: () => "原分组", subordinateGroupId: () => "ghost-subgroup",
   });
   context.applyStepReveal();
   assert.deepEqual([...context.expandedHierarchyPath], [8, 2]);
   assert.deepEqual([...context.expandedInstitutionGroupIds], ["ghost-group"]);
-  assert.deepEqual([...context.expandedSubordinateGroupIds], ["ancestor-group", "ghost-subgroup"]);
   assert.equal(context.collapsedHierarchyIds.size, 0);
   assert.equal(context.hierarchyPanFocusId, "ghost:1");
 });
@@ -254,20 +256,14 @@ test("步进只显示变化节点和祖先路径，退出变化浏览后恢复�
     entityMap, childrenFor: id => (id === 1 ? [2, 3, 4] : id === 2 ? [5] : id === 3 ? [6] : []).map(child => ({child})),
     compareInstitutionIds: (a, b) => a - b, expandedHierarchyPath: [1, 2],
     currentGhostPlan: null, stepVisibleEntityIds: new Set([1, 2, 5]),
-    showVirtualNodes: {value: true}, buildSubordinateGroupNodes,
-    expandedSubordinateGroupIds: [subordinateGroupId(1, '财税贸易与专务')],
+    showVirtualNodes: {value: true},
     stepRevealBase: {}, stepReveal: {value: {}},
   });
-  const groups = context.hierarchyTreeData(1).children;
-  assert.deepEqual(groups.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2]);
-  assert.equal(groups.find(g => g.title === '营造与场务').children.length, 0);
-  context.showVirtualNodes.value = false;
   const siblings = context.hierarchyTreeData(1).children;
   assert.deepEqual(Array.from(siblings, node => node.id), [2]);
   assert.deepEqual(Array.from(siblings[0].children, node => node.id), [5]);
-  context.showVirtualNodes.value = true;
   context.settleStepReveal();
-  assert.deepEqual(context.hierarchyTreeData(1).children.find(g => g.title === '财税贸易与专务').children.map(n => n.id), [2, 3]);
+  assert.deepEqual(Array.from(context.hierarchyTreeData(1).children, node => node.id), [2, 3, 4]);
 });
 
 test("观察机构与原上级同一步撤销时，根虚影仍标本步撤而非已撤", () => {
@@ -570,4 +566,20 @@ test("后台查询切换数据后忽略旧回包，缓存命中清除等待状�
   assert.equal(state.focusNavigationPending.get('1:1000'), latest);
   worker.onmessage({ data: { token: latest, summary } });
   assert.equal(state.observedMomentSummary(1, 1000), summary);
+});
+
+test('再次双击取消观察且保留详情与年内时刻，再双击可重新观察', () => {
+  const context = loadFunctions(['setObservedNode'], {
+    settleStepReveal() {}, nodeChangeGroupFocus: {value:null},
+    intraYearAnchorId: {value:406}, selectedId: {value:406},
+    intraYearMoment: {value:983.2}, pinnedNodeChange: {value:{}}, refreshTemplate() {},
+  });
+  context.setObservedNode({id:406});
+  assert.equal(context.observedNodeId(), null);
+  assert.equal(context.intraYearAnchorId.value, null);
+  assert.equal(context.selectedId.value, 406);
+  assert.equal(context.intraYearMoment.value, 983.2);
+  assert.equal(context.pinnedNodeChange.value, null);
+  context.setObservedNode({id:406});
+  assert.equal(context.observedNodeId(), 406);
 });

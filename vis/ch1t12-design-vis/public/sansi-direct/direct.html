@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="./sansi_evolution.css?v=linkstub-1" />
+    <title>宋代三司机构设置沿革（直属机构版）</title>
+  </head>
+  <body data-staff="off" data-layout="branch" data-depth="direct">
+    <script>
+      // 嵌入外壳必须在解析侧栏前生效；模块会等待机构数据，不能承担首屏隐藏。
+      if (new URLSearchParams(location.search).has("embed") && window.parent !== window) {
+        document.body.classList.add("is-embedded");
+      }
+    </script>
+    <details class="chart-help">
+      <summary aria-label="查看图例与说明" title="图例与说明">ⓘ</summary>
+      <div class="help-content">
+      <div class="title-block">
+        <h1>宋代三司机构设置沿革</h1>
+        <span class="range">建隆元年—元丰五年（960—1082）· 直属机构版 · <a href="./">完整版</a> · <a href="./versions.html">版本对照</a></span>
+      </div>
+      <p class="intro">
+        三司为北宋前期中央最高财政机构。本版画三司、三部与三司直属机构，下级可逐个展开。三部分治（983—993、995—1003）只是罢三司使、三部各置使，三司本身未撤，其间各机构照常属三司。数据依《宋代官制辞典》，各机构起止均据有年份的记载。
+      </p>
+      <div class="toolbar">
+        <div class="legend" id="legend"></div>
+        <input type="checkbox" id="fit-width" hidden />
+      </div>
+      </div>
+    </details>
+    <div class="side-layout">
+    <!-- 左栏：照主项目层级视图的左栏（机构分类 / 数据筛选 / 时间线 / 详情） -->
+    <aside class="side-panel" id="side-panel" aria-label="侧栏">
+      <section class="side-section">
+        <h2 class="side-title"><button type="button" data-fold>机构分类 <span>▾</span></button></h2>
+        <div class="side-body spines" aria-label="机构分类">
+          <span class="spine" title="三司不属内廷机构">内廷机构</span>
+          <span class="spine is-active" title="三司属中央机构">中央机构</span>
+          <span class="spine" title="三司不属路级机构">路级机构</span>
+          <span class="spine" title="三司不属州县机构">州县机构</span>
+          <span class="spine" title="三司不属军队机构">军队机构</span>
+        </div>
+      </section>
+      <section class="side-section">
+        <h2 class="side-title"><button type="button" data-fold>数据筛选 <span>▾</span></button></h2>
+        <div class="side-body">
+          <input id="side-search" class="side-search" type="search" placeholder="搜索机构或官职" autocomplete="off" />
+          <div class="side-buttons">
+            <button type="button" id="side-expand">展开</button>
+            <button type="button" id="side-undated" title="展开或收起始设、时间未载的机构">未载</button>
+            <button type="button" id="side-reset">还原</button>
+            <button type="button" id="side-legend">图例</button>
+          </div>
+          <div id="side-results" class="side-results"></div>
+        </div>
+      </section>
+      <section class="side-section side-grow">
+        <h2 class="side-title"><button type="button" data-fold>时间线 <span>▾</span></button></h2>
+        <div class="side-body side-scroll" id="side-timeline"><p class="muted">点选一个机构，这里列出它的逐条记载</p></div>
+      </section>
+      <section class="side-section side-grow">
+        <h2 class="side-title"><button type="button" data-fold>详情 <span>▾</span></button></h2>
+        <div class="side-body side-scroll" id="side-detail"><h3>三司</h3><p class="muted">北宋前期中央最高财政机构，总掌全国财政收支。点选图中机构查看辞典原文、存续与隶属、编制。</p></div>
+      </section>
+    </aside>
+    <main class="chart-scroll" id="chart-scroll">
+      <svg id="chart" role="img" aria-label="宋代三司机构设置沿革图（直属机构版）"></svg>
+    </main>
+    </div>
+    <div class="tooltip" id="tooltip" hidden></div>
+    <aside class="drawer" id="drawer" hidden>
+      <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">×</button>
+      <div id="drawer-body"></div>
+    </aside>
+    <script src="./d3.min.js"></script>
+    <script type="module" src="./sansi_ribbon.js?v=shown-start-2"></script>
+  </body>
+</html>

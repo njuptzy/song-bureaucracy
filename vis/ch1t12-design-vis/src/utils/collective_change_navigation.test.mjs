@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {buildMomentSnapshot, intraYearFraction} from './snapshot.js';
 import {intraYearStages, focusFacts, diffFocusFacts} from './intra_year_stages.js';
-import {focusChangeSummary} from './focus_change_navigation.js';
+import { focusChangeSteps } from './focus_change_navigation.js';
+
+function focusChangeSummary(data, focusId, moment, options) {
+  const steps = focusChangeSteps(data, focusId, moment, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
 
 const march = 983 + intraYearFraction(3, false);
 const march7 = 983 + intraYearFraction(3, false, 7);

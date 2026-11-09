@@ -8,15 +8,18 @@
     GET /data/song-bureaucracy-core.json  返回首屏结构数据
     GET /api/details/entity/{id}          按机构或官职返回原文与引文
     GET /api/details/relation/{id}        按关系返回其构建来源词条原文
+    GET /api/institution-evolution/{id}   按机构生成沿革图数据（只读，内存缓存）
     GET /api/data                         兼容旧客户端的完整 JSON
     GET /           dist/index.html（需先 pnpm build）
 """
 
 import argparse
+import gzip
 import json
 import re
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +28,10 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+from source_linking.service import lookup as lookup_source_links
+SOURCE_LINKS_DB = None
+
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "vis/backend"))
 
@@ -32,6 +39,9 @@ sys.path.insert(0, str(REPO_ROOT / "vis/backend"))
 # added to sys.path. Importing it earlier broke `unittest discover -s vis/tests`
 # from the repository root, which loads this module via importlib by path.
 from dictionary_pages import entry_pages, page_image  # noqa: E402
+from institution_evolution import InstitutionEvolutionService, InstitutionEvolutionError  # noqa: E402
+from phase_evidence import build_phase_evidence_package
+from phase_summary import PhaseSummaryService, PhaseSummaryError
 from normalize_times import (  # noqa: E402
     ERA_YEARS,
     REFERENCE_SOURCES,
@@ -55,6 +65,9 @@ from evidence_review import (  # noqa: E402
 ENTRIES_DB = REPO_ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
 EVIDENCE_REVIEWS_DB = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
 DICT_DB = REPO_ROOT / "data/database/song_bureaucracy_dictionary_ch1t12.db"
+# CBDB 宋代官名与任官记录（只读，旁证用）：data/external/cbdb/cbdb_*.sqlite3，缺失时接口返回 enabled=false
+from cbdb_offices import CbdbOffices, find_cbdb_database  # noqa: E402
+CBDB = CbdbOffices(find_cbdb_database(REPO_ROOT))
 DICT_TABLE = "chapter1t12"
 DIST_DIR = HERE / "dist"
 DESIGN_DIR = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /svg格式"
@@ -220,6 +233,62 @@ def _relationship_columns(entries: sqlite3.Connection) -> set[str]:
     return {row["name"] for row in entries.execute("PRAGMA table_info(Relationships)")}
 
 
+def _table_columns(entries: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in entries.execute(f"PRAGMA table_info({table})")}
+
+
+def _has_table(entries: sqlite3.Connection, table: str) -> bool:
+    return entries.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone() is not None
+
+
+# 补抽新增的列（vis/backend/migrate_supplement_schema.py）；旧库没有时按空值处理。
+SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system")
+SUPPLEMENT_RELATION_COLUMNS = ("staff_role", "quota_text", "quantity_kind")
+# 官职之间的正副、僚属关系；层级树沿用“上下级机构”的画法一并读取。
+HIERARCHY_RELATION_TYPES = ("上下级机构", "官职上下级")
+
+
+def _entity_profile(entries: sqlite3.Connection, entity_id: int) -> tuple[dict, dict]:
+    """实体的别称、职掌与任职形态（补抽新表），连同各自的引用。旧库返回空。"""
+    profile = {"aliases": [], "facts": []}
+    citations: dict[str, list] = {}
+
+    def cite(table: str, prefix: str, target_id: int) -> None:
+        rows = entries.execute(
+            "SELECT id, citation, quotation, note, conflict_flag FROM Citations"
+            " WHERE target_table = ? AND target_id = ? ORDER BY id",
+            (table, target_id),
+        )
+        values = [
+            {"id": r["id"], "citation": r["citation"] or "", "quotation": r["quotation"] or "",
+             "note": r["note"] or "", "conflict_flag": r["conflict_flag"] or 0}
+            for r in rows
+        ]
+        if values:
+            citations[prefix + str(target_id)] = values
+
+    if _has_table(entries, "EntityAliases"):
+        for r in entries.execute(
+            "SELECT id, alias, kind, period, time_role, scope, quotation FROM EntityAliases"
+            " WHERE entity_id = ? ORDER BY id", (entity_id,)
+        ):
+            profile["aliases"].append({key: (r[key] if r[key] is not None else "") for key in r.keys()})
+            cite("EntityAliases", "A", r["id"])
+    if _has_table(entries, "TimepointFacts"):
+        for r in entries.execute(
+            """SELECT f.id, f.timepoint_id, f.fact_type, f.content, f.holder, f.held_office,
+                      f.ref_entity_id, f.quotation, f.raw_time, e.title AS ref_title
+               FROM TimepointFacts f JOIN Timepoints t ON t.id = f.timepoint_id
+               LEFT JOIN Entities e ON e.id = f.ref_entity_id
+               WHERE t.entity_id = ? ORDER BY t.id, f.id""", (entity_id,)
+        ):
+            profile["facts"].append({key: (r[key] if r[key] is not None else "") for key in r.keys()})
+            cite("TimepointFacts", "F", r["id"])
+    return profile, citations
+
+
 def _build_change_relations(
     entries: sqlite3.Connection,
     normalized_by_id: dict[int, dict],
@@ -340,7 +409,8 @@ def dictionary_sections(fields: dict) -> dict:
 
 
 def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) -> dict:
-    parsed = dictionary_sections(_parse_dictionary_fields(row["fields"]))
+    fields = _parse_dictionary_fields(row["fields"])
+    parsed = dictionary_sections(fields)
     text = (row["text"] or "").strip()
     full_catalog = row["catalog"] or ""
     limit = None if full_sections else SECTION_LEN
@@ -351,6 +421,10 @@ def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) ->
         "catalog": full_catalog.split("/")[-1],
         "summary": text[:SUMMARY_LEN],
         "text": text,
+        "orderedSections": [
+            {"label": label, "text": clip(value)}
+            for label, value in _ordered_dictionary_sections(fields)
+        ],
     }
     for section, _, _ in DICTIONARY_SECTION_RULES:
         payload[section] = clip(parsed["sections"].get(section, ""))
@@ -361,29 +435,28 @@ def _dictionary_row_payload(row: sqlite3.Row, *, full_sections: bool = False) ->
     return payload
 
 
+def _ordered_dictionary_sections(fields: dict) -> list[tuple[str, str]]:
+    """保留已存 fields 的键顺序及合写标题，不推断原书中未保存的次序。"""
+    return [
+        (label, value.strip())
+        for label, value in fields.items()
+        if not label.startswith("_") and isinstance(value, str) and value.strip()
+    ]
+
+
 def _dictionary_full_original(row: sqlite3.Row) -> str:
     """返回辞典行的完整原文内容，不使用详情摘要的截断上限。合写字段只出现一次。"""
-    parsed = dictionary_sections(_parse_dictionary_fields(row["fields"]))
     parts = []
     head = (row["text"] or "").strip()
     if head:
         parts.append(head)
-    for section, label, _ in DICTIONARY_SECTION_RULES:
-        value = parsed["sections"].get(section)
-        if not value or section in parsed["merged"]:
-            continue
-        merged_labels = [
-            other_label for other, other_label, _ in DICTIONARY_SECTION_RULES
-            if parsed["merged"].get(other, {}).get("with") == section
-        ]
-        parts.append(f"{'、'.join([label, *merged_labels])}：{value}")
-    for key, value in parsed["extra"]:
-        parts.append(f"{key}：{value}")
+    for label, value in _ordered_dictionary_sections(_parse_dictionary_fields(row["fields"])):
+        parts.append(f"{label}：{value}")
     return "\n".join(parts)
 
 
-def build_payload(*, include_details: bool = True) -> dict:
-    entries = _connect(ENTRIES_DB)
+def build_payload(*, include_details: bool = True, entries_db: Path | None = None) -> dict:
+    entries = _connect(entries_db or ENTRIES_DB)
     dictionary = _connect(DICT_DB)
 
     # 审查工具软删除的关系不再进入任何视图；它派生的事件已由删除操作置 active=0。
@@ -396,10 +469,15 @@ def build_payload(*, include_details: bool = True) -> dict:
 
     timepoints = {}
     normalized_by_id = {}
+    supplement_point_columns = [
+        column for column in SUPPLEMENT_TIMEPOINT_COLUMNS
+        if column in _table_columns(entries, "Timepoints")
+    ]
     for r in entries.execute(
         "SELECT id, entity_id, time, event, event_type, lifecycle_effect,"
         " prev_id, succ_id, attr_category, attr_officer_type, attr_grade, quotation"
-        " FROM Timepoints ORDER BY entity_id, id"
+        + "".join(f", {column}" for column in supplement_point_columns)
+        + " FROM Timepoints ORDER BY entity_id, id"
     ):
         normalized_payload = _normalized_time_payload(r["time"] or "")
         normalized_by_id[r["id"]] = normalized_payload
@@ -414,6 +492,8 @@ def build_payload(*, include_details: bool = True) -> dict:
                 "attr_category": r["attr_category"] or "",
                 "attr_officer_type": r["attr_officer_type"] or "",
                 "attr_grade": r["attr_grade"] or "",
+                **{column: (r[column] if column in supplement_point_columns else None) or ""
+                   for column in SUPPLEMENT_TIMEPOINT_COLUMNS},
                 **normalized_payload,
             }
         if include_details:
@@ -476,7 +556,7 @@ def build_payload(*, include_details: bool = True) -> dict:
 
     # 上下级机构：映射回实体 id 对并去重（subject=上级 → object=下级）
     hierarchy_by_key = {}
-    for r in entity_edges("上下级机构"):
+    for r in [row for relation_type in HIERARCHY_RELATION_TYPES for row in entity_edges(relation_type)]:
         key = (r["subj"], r["obj"])
         if key not in hierarchy_by_key:
             hierarchy_by_key[key] = {
@@ -564,7 +644,7 @@ def build_payload(*, include_details: bool = True) -> dict:
             "SELECT id, target_table, target_id, citation, quotation, note, conflict_flag"
             " FROM Citations ORDER BY target_table, target_id, id"
         ):
-            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(r["target_table"],"E")) + str(r["target_id"])
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V","TimepointFacts":"F","EntityAliases":"A"}.get(r["target_table"],"E")) + str(r["target_id"])
             citations.setdefault(key, []).append(
                 {
                     "id": r["id"],
@@ -775,11 +855,16 @@ def build_payload(*, include_details: bool = True) -> dict:
                 central_group_unresolved_ids.append(entity["id"])
 
     # 四泳道粗分类读取逐条关系，保留自关系和原始 ID；不从聚合边重建事实。
+    supplement_relation_columns = [
+        column for column in SUPPLEMENT_RELATION_COLUMNS
+        if column in _relationship_columns(entries)
+    ]
     timeline_relations = [
-        dict(row)
+        {**{column: None for column in SUPPLEMENT_RELATION_COLUMNS}, **dict(row)}
         for row in entries.execute(
             "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
-            " FROM Relationships ORDER BY id"
+            + "".join(f", {column}" for column in supplement_relation_columns)
+            + " FROM Relationships ORDER BY id"
         )
         if row["id"] not in deleted_relationship_ids
     ]
@@ -926,7 +1011,7 @@ def build_entity_details(entity_id: int) -> dict:
             if evidence_ids:
                 targets.extend((r['target_table'],r['target_id']) for r in entries.execute('SELECT DISTINCT target_table,target_id FROM Citations WHERE id IN ('+','.join('?' for _ in evidence_ids)+')',list(evidence_ids)))
         for target_table, target_id in set(targets):
-            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(target_table,"E")) + str(target_id)
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V","TimepointFacts":"F","EntityAliases":"A"}.get(target_table,"E")) + str(target_id)
             rows = entries.execute(
                 """
                 SELECT id, citation, quotation, note, conflict_flag
@@ -958,8 +1043,11 @@ def build_entity_details(entity_id: int) -> dict:
         entity_sources = [] if dictionary_row else _build_record_sources(
             entries, dictionary, "Entities", entity_id, full_sections=True
         )
+        profile, profile_citations = _entity_profile(entries, entity_id)
+        citations.update(profile_citations)
         return {
             "entityId": entity_id,
+            "entityProfiles": {str(entity_id): profile},
             "entityDictionarySources": {str(entity_id): entity_sources},
             "dictionary": {
                 entity["title"]: _dictionary_row_payload(
@@ -1146,6 +1234,47 @@ def get_core_payload() -> bytes:
             ).encode("utf-8")
             print(f"[server] 核心数据大小 {len(_cache['core']) / 1024 / 1024:.1f} MB", flush=True)
         return _cache["core"]
+
+
+try:  # Python 3.14+ 标准库
+    from compression import zstd as _zstd
+    _zstd_compress = lambda body: _zstd.compress(body, 15)
+except ImportError:
+    try:
+        import zstandard as _zstandard
+        _zstd_compress = lambda body: _zstandard.ZstdCompressor(level=15).compress(body)
+    except ImportError:
+        _zstd_compress = None
+
+
+def get_core_encoded(accept_encoding: str) -> tuple[bytes, str | None]:
+    """首屏核心数据按数据版本只压缩一次（zstd 15 / gzip 9）。
+
+    公网服务器出口带宽小，交给反向代理逐次现压既慢（40 MB 约 3–4 秒）、压缩率也低。
+    """
+    body = get_core_payload()
+    accepted = {item.split(";")[0].strip() for item in (accept_encoding or "").lower().split(",")}
+    encoding = "zstd" if _zstd_compress and "zstd" in accepted else "gzip" if "gzip" in accepted else None
+    if encoding is None:
+        return body, None
+    key = f"core.{encoding}"
+    with _cache_lock:
+        if _cache.get("core") is body and key in _cache:
+            return _cache[key], encoding
+    compressed = _zstd_compress(body) if encoding == "zstd" else gzip.compress(body, 9, mtime=0)
+    with _cache_lock:
+        if _cache.get("core") is body:
+            _cache[key] = compressed
+    return compressed, encoding
+
+
+def _warm_core_encodings():
+    try:
+        for accept in ("zstd", "gzip"):
+            get_core_encoded(accept)
+        print("[server] 首屏核心数据已预压缩", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[server] 首屏核心数据预压缩失败：{exc}", flush=True)
 
 
 def _period_active(period: dict, year: int | None) -> bool:
@@ -1644,6 +1773,86 @@ def get_composite_events_payload(
         return composite_cache[cache_key]
 
 
+_institution_evolution_service = InstitutionEvolutionService(
+    script=HERE / "scripts/build_institution_direct.mjs",
+    entries_db=lambda: ENTRIES_DB,
+    fingerprint=lambda: _database_fingerprint(),
+    core_payload=lambda: get_core_payload(),
+    entity_details=lambda entity_id: get_entity_details_payload(entity_id),
+)
+
+
+# 草稿预览：有未提交的草稿时，沿革图从“正式库 + 当前草稿”的临时副本生成，加入草稿即可看到，
+# 不必先提交；正式库不动。副本按“正式库指纹 + 草稿指纹”缓存，草稿或正式库一变就重建。
+_draft_preview_lock = threading.Lock()
+_draft_preview = {"key": None, "db": None, "core": None}
+
+
+def _current_draft_preview():
+    store = get_revision_store()
+    draft = store.draft_key()
+    if draft is None:
+        return None
+    key = f"{_database_fingerprint()}:{draft}"
+    with _draft_preview_lock:
+        if _draft_preview["key"] != key:
+            folder = Path(tempfile.gettempdir()) / "song-bureaucracy-draft-preview"
+            folder.mkdir(exist_ok=True)
+            target = folder / f"{ENTRIES_DB.stem}.draft-{draft}.db"
+            if not store.write_draft_database(target):
+                return None
+            core = json.dumps(build_payload(include_details=False, entries_db=target), ensure_ascii=False).encode("utf-8")
+            previous = _draft_preview["db"]
+            _draft_preview.update(key=key, db=target, core=core)
+            if previous and previous != target:
+                previous.unlink(missing_ok=True)
+        return dict(_draft_preview)
+
+
+_draft_evolution_service = InstitutionEvolutionService(
+    script=HERE / "scripts/build_institution_direct.mjs",
+    entries_db=lambda: _draft_preview["db"],
+    fingerprint=lambda: _draft_preview["key"],
+    core_payload=lambda: _draft_preview["core"],
+    entity_details=lambda entity_id: get_entity_details_payload(entity_id),
+)
+
+
+def get_institution_evolution_payload(entity_id: int) -> bytes:
+    if _current_draft_preview() is not None:
+        return _draft_evolution_service.get(entity_id)
+    return _institution_evolution_service.get(entity_id)
+
+
+_phase_summary_services = {}
+_phase_summary_lock = threading.Lock()
+
+
+def get_phase_summary_payload(entity_id: int, *, generate=False, force=False, calls=False) -> dict:
+    package = json.loads(get_phase_evidence_payload(entity_id))
+    cache_path = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.phase-summaries.db")
+    with _phase_summary_lock:
+        service = _phase_summary_services.get(str(cache_path))
+        if service is None:
+            service = PhaseSummaryService(cache_path)
+            _phase_summary_services[str(cache_path)] = service
+    result = service.calls(package) if calls else service.get(package, generate=generate, force=force)
+    if package["sourceVersion"] != _database_fingerprint():
+        raise InstitutionEvolutionError("数据已更新，请重试", status=409,
+                                        code="source_changed", retryable=True)
+    return {**result, "rootEntityId": entity_id, "sourceVersion": package["sourceVersion"]}
+
+
+def get_phase_evidence_payload(entity_id: int) -> bytes:
+    version = _database_fingerprint()
+    bundle = json.loads(get_institution_evolution_payload(entity_id))
+    package = build_phase_evidence_package(bundle["data"], bundle["entries"], source_version=version)
+    if _database_fingerprint() != version:
+        raise InstitutionEvolutionError("数据已更新，请重试", status=409,
+                                        code="source_changed", retryable=True)
+    return json.dumps(package, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
 def get_entity_details_payload(entity_id: int) -> bytes:
     fingerprint = _database_fingerprint()
     with _cache_lock:
@@ -1716,11 +1925,15 @@ class Handler(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str,
         cache_control: str = "no-store",
+        content_encoding: str | None = None,
     ):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
+        if content_encoding:
+            self.send_header("Content-Encoding", content_encoding)
+            self.send_header("Vary", "Accept-Encoding")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1776,6 +1989,16 @@ class Handler(BaseHTTPRequestHandler):
         request_url = urlparse(self.path)
         path = request_url.path
         query = parse_qs(request_url.query)
+        if path == "/api/source-links":
+            try:
+                payload = lookup_source_links(SOURCE_LINKS_DB, query.get("text", [""])[0],
+                                              query.get("book", [""])[0], query.get("locator", [""])[0])
+                self._send_json(200, payload)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+            except Exception:
+                self._send_json(503, {"error": "古籍关联库暂时不可用"})
+            return
         scan_match = re.fullmatch(r"/api/dictionary-page/(\d+)\.png", path)
         if scan_match:
             try:
@@ -1787,6 +2010,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except (FileNotFoundError, OSError, RuntimeError) as exc:
                 self._send_json(404, {"error": str(exc)})
+            return
+        delete_entity_match = re.fullmatch(r"/api/revisions/entities/([0-9]+)/delete-preview", path)
+        if delete_entity_match:
+            self._revision_call(lambda: get_revision_store().delete_entity_preview(int(delete_entity_match.group(1))))
             return
         if path == "/api/revisions/state":
             self._revision_call(lambda: get_revision_store().state())
@@ -1826,6 +2053,35 @@ class Handler(BaseHTTPRequestHandler):
                 cache_control=cache_control,
             )
             return
+        calls_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases/calls", path)
+        if calls_match:
+            try:
+                self._send_json(200, get_phase_summary_payload(int(calls_match.group(1)), calls=True))
+            except (PhaseSummaryError, InstitutionEvolutionError) as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "模型调用记录暂时不可用", "code": "call_history_failed", "retryable": True})
+            return
+        phase_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases", path)
+        if phase_match:
+            try:
+                self._send_json(200, get_phase_summary_payload(int(phase_match.group(1))))
+            except (PhaseSummaryError, InstitutionEvolutionError) as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "阶段摘要暂时不可用", "code": "phase_failed", "retryable": True})
+            return
+        evolution_match = re.fullmatch(r"/api/institution-evolution/(\d+)(/phase-evidence)?", path)
+        if evolution_match:
+            try:
+                payload_fn = get_phase_evidence_payload if evolution_match.group(2) else get_institution_evolution_payload
+                self._send(200, payload_fn(int(evolution_match.group(1))),
+                           "application/json; charset=utf-8", cache_control="no-store")
+            except InstitutionEvolutionError as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "沿革数据暂时无法生成", "code": "generation_failed", "retryable": True})
+            return
         detail_match = re.fullmatch(r"/api/details/entity/(\d+)", path)
         if detail_match:
             try:
@@ -1841,6 +2097,28 @@ class Handler(BaseHTTPRequestHandler):
                         else "no-store"
                     ),
                 )
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+            return
+        cbdb_match = re.fullmatch(r"/api/cbdb/entity/(\d+)", path)
+        if cbdb_match:
+            try:
+                entity_id = int(cbdb_match.group(1))
+                connection = _connect(ENTRIES_DB)
+                try:
+                    row = connection.execute("SELECT title FROM Entities WHERE id = ?", (entity_id,)).fetchone()
+                finally:
+                    connection.close()
+                if row is None:
+                    raise ValueError(f"实体不存在: {entity_id}")
+                self._send_json(200, CBDB.entity_payload(entity_id, row[0]))
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+            return
+        cbdb_posting_match = re.fullmatch(r"/api/cbdb/posting/(\d+)/(\d+)", path)
+        if cbdb_posting_match:
+            try:
+                self._send_json(200, CBDB.posting_record(int(cbdb_posting_match.group(1)), int(cbdb_posting_match.group(2))))
             except Exception as exc:  # noqa: BLE001
                 self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
             return
@@ -1872,15 +2150,17 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 requested_version = query.get("v", [""])[0]
                 current_version = _database_fingerprint()
+                body, encoding = get_core_encoded(self.headers.get("Accept-Encoding", ""))
                 self._send(
                     200,
-                    get_core_payload(),
+                    body,
                     "application/json; charset=utf-8",
                     cache_control=(
                         "public, max-age=31536000, immutable"
                         if requested_version == current_version
                         else "no-store"
                     ),
+                    content_encoding=encoding,
                 )
             except Exception as exc:  # noqa: BLE001
                 import traceback
@@ -2007,6 +2287,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        phase_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases", path)
+        if phase_match:
+            origin = self.headers.get("Origin", "")
+            if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site" or (origin and urlparse(origin).netloc != self.headers.get("Host", "")):
+                self._send_json(403, {"error": "不允许跨站生成阶段摘要", "code": "forbidden"})
+                return
+            try:
+                body = self._read_json()
+                force = body.get("force", False)
+                if not isinstance(force, bool):
+                    self._send_json(400, {"error": "force 必须为布尔值", "code": "invalid_force", "retryable": False})
+                    return
+                self._send_json(200, get_phase_summary_payload(int(phase_match.group(1)), generate=True, force=force))
+            except RevisionError as exc:
+                self._send_json(exc.status, exc.payload())
+            except (PhaseSummaryError, InstitutionEvolutionError) as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
+            except Exception:
+                self._send_json(500, {"error": "阶段生成失败，请重试", "code": "phase_failed", "retryable": True})
+            return
         if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
             timeline_review = path == "/api/timeline-evidence-review"
             target_field = "timeline_event_id" if timeline_review else "timepoint_id"
@@ -2179,7 +2479,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global ENTRIES_DB, DICT_DB, DICT_TABLE, EVIDENCE_REVIEWS_DB
+    global ENTRIES_DB, DICT_DB, DICT_TABLE, EVIDENCE_REVIEWS_DB, SOURCE_LINKS_DB
     global _revision_store, _evidence_review_service
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -2198,7 +2498,9 @@ def main():
         type=Path,
         help="引文核验旁路缓存库；默认由 --entries-db 推导为 *.evidence-reviews.db",
     )
+    parser.add_argument("--source-links-db", type=Path, help="预计算古籍关联库（只读）")
     args = parser.parse_args()
+    SOURCE_LINKS_DB = args.source_links_db.expanduser().resolve() if args.source_links_db else None
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.dict_table):
         parser.error("--dict-table 必须是合法的 SQLite 表名")
     ENTRIES_DB = args.entries_db.expanduser().resolve()
@@ -2222,7 +2524,9 @@ def main():
     print(f"[server] 辞典数据源: {DICT_DB}（表 {DICT_TABLE}）")
     print(f"[server] 版本工作区: {_revision_store.revisions_db}")
     print(f"[server] 引文核验缓存: {EVIDENCE_REVIEWS_DB}")
+    print(f"[server] 古籍关联库（只读）: {SOURCE_LINKS_DB or '未启用'}")
     print(f"[server] 服务地址: http://{args.host}:{args.port}/", flush=True)
+    threading.Thread(target=_warm_core_encodings, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

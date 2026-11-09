@@ -224,14 +224,20 @@ export function normalizeMajorEvents(events, { yearMin = -Infinity, yearMax = In
     .sort((left, right) => left.startYear - right.startYear || left.endYear - right.endYear);
 }
 
+// 事件名居中写在年份处；靠近时间轴两端的整体内移，不越出轴两端（overhang 为允许探出端点的宽度）
 export function layoutMajorEventLabels(events, yearToX, {
   fontSize = 10.86,
   collisionGap = 4,
+  overhang = 4,
 } = {}) {
   if (!Array.isArray(events) || typeof yearToX !== "function") return [];
+  const ends = typeof yearToX.range === "function" ? yearToX.range().map(Number).filter(Number.isFinite) : [];
+  const minX = ends.length ? Math.min(...ends) - overhang : -Infinity;
+  const maxX = ends.length ? Math.max(...ends) + overhang : Infinity;
   const layouts = events.map((event, index) => {
-    const x = Number(yearToX(event.anchorYear));
     const width = Math.max(fontSize, Array.from(event.title || "").length * fontSize);
+    const at = Number(yearToX(event.anchorYear));
+    const x = Math.min(Math.max(at, minX + width / 2), Math.max(minX + width / 2, maxX - width / 2));
     return {
       event,
       index,

@@ -18,10 +18,10 @@ function harness(initial) {
     stepReveal: {value: null}, stepRevealBase: null, focus: 1, reveals: [],
     stepDetailsOpen: {value: false},
     stepRelationInstitutions: () => [],
-    expandedHierarchyPath: [99], expandedInstitutionGroupIds: ['old'], expandedSubordinateGroupIds: ['old-child'],
+    expandedHierarchyPath: [99], expandedInstitutionGroupIds: ['old'],
     expandedDetailId: {value: 99}, inlineDetailOfficialId: {value: 100},
     stepVisibleEntityIds: null,
-    lastExpandedHierarchyId: 99, lastExpandedInstitutionGroupId: 'old', lastExpandedSubordinateGroupId: 'old-child',
+    lastExpandedHierarchyId: 99, lastExpandedInstitutionGroupId: 'old',
     observedEntityId() { return state.focus; },
     observedFactsAt: focusFacts, diffFocusFacts,
     captureHierarchyExpansion: () => ({}), restoreExpansionKeepingPan() {},
@@ -30,7 +30,6 @@ function harness(initial) {
     revealStepChanges(changes) {
       assert.equal(state.expandedHierarchyPath.length, 0);
       assert.equal(state.expandedInstitutionGroupIds.length, 0);
-      assert.equal(state.expandedSubordinateGroupIds.length, 0);
       state.expandedHierarchyPath = [1];
       state.reveals.push(changes);
     }, revealObservedGhost() {},

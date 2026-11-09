@@ -231,10 +231,3 @@ export function* focusChangeSteps(data, focusId, moment, {
   result.total = Number(Boolean(result.past)) + Number(Boolean(result.future));
   return result;
 }
-
-export function focusChangeSummary(data, focusId, moment, options) {
-  const steps = focusChangeSteps(data, focusId, moment, options);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-}
