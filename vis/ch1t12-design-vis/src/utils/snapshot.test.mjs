@@ -225,6 +225,34 @@ test("明确见存能提前确认存在，后续模糊见存不降级", () => {
   }
 });
 
+test("废置司式北宋泛期按 bounded 范围显示，明确见存后转为确定且保留原文", () => {
+  const original = timepoint(294, 960,
+    "承唐五代之制，掌选人犯罪后官告文字毁抹", {
+      time: "北宋", raw_time: "北宋", time_type: "bounded", year_end: 1127,
+      event_type: "record", lifecycle_effect: "preserve",
+    });
+  const data = dataFor({ id: 133, title: "废置司", type: "机构" }, [original]);
+  assert.equal(buildYearSnapshot(data, 959).entityIds.has(133), false);
+  const possible = buildYearSnapshot(data, 1008);
+  assert.equal(possible.entityIds.has(133), true);
+  assert.equal(possible.possibleEntityIds.has(133), true);
+  assert.equal(possible.currentTimepointByEntity.get(133)?.raw_time, "北宋");
+  // 后续明确见存为合成回归条件，并非向废置司真实数据添加史实。
+  const confirmedData = { ...data, timepoints: { ...data.timepoints, 133: [
+    { ...original, succ_id: 295 },
+    timepoint(295, 1010, "明确年份的见存记录", {
+      time: "1010年", raw_time: "1010年", prev_id: 294,
+      event_type: "record", lifecycle_effect: "preserve",
+    }),
+  ] } };
+  assert.equal(buildYearSnapshot(confirmedData, 1008).possibleEntityIds.has(133), true);
+  const confirmed = buildYearSnapshot(confirmedData, 1010);
+  assert.equal(confirmed.entityIds.has(133), true);
+  assert.equal(confirmed.possibleEntityIds.has(133), false);
+  assert.equal(original.raw_time, "北宋");
+  assert.equal(original.time_type, "bounded");
+});
+
 test("模糊设立从下界可能存在，到上界确认存在", () => {
   const data = dataFor({ id: 1, title: "某院", type: "机构" }, [
     timepoint(10, 1010, "始置", {
