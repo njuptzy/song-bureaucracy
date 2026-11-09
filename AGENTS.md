@@ -31,7 +31,7 @@
 
 ## 视图定位与证据语义
 
-- 当前视图是层级、编制和沿革。机构沿革按钮经 `DesignTemplateCanvas.vue` 的 `enterSansiView` 进入 `public/sansi-direct/direct.html` iframe；官职等事件路径仍有 `CoarseTimelineCanvas.vue`。不能只看保留文件名就认定它是当前入口。
+- 当前视图是层级、编制和沿革。机构沿革按钮经 `DesignTemplateCanvas.vue` 的 `enterSansiView` 进入 `public/sansi-direct/direct.html` iframe；`CoarseTimelineCanvas.vue` 是保留实现，当前正常官职入口会提示沿革图仅支持机构，不能算作已开放的官职视图。不能只看保留文件名就认定它是当前入口。
 - 沿革 iframe 的模型、绘制、数据生成分别检查 `public/sansi-direct/` 与 `scripts/` 及服务入口；草稿和正式态都要验证，不能用正式响应覆盖草稿。
 - 官职通过编制归属关联机构，不能冒充下属机构。虚拟分组和布局容器不冒充历史关系；图形宽高不自动代表规模、员额或确切存续。
 - 时间范围、计算锚点、原文未载、解析失败、证据冲突与模型判断必须区分。保留原始纪年、年号、帝号及来源；不把 `bounded` 计算锚点当作精确发生年。
