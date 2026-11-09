@@ -6,6 +6,7 @@ import {
   buildYearSnapshot,
   classifyExistenceEffect,
   hierarchyEdgesWithoutCollectives,
+  intraYearFraction,
 } from "./snapshot.js";
 
 function timepoint(id, year, event, extra = {}) {
@@ -383,6 +384,66 @@ test("临时机构只在原文明载的活动时间窗内显示", () => {
   assert.equal(buildYearSnapshot(data, 1080).entityIds.has(1), false);
 });
 
+test("临时机构同年五月设九月罢，在设立后至罢废前按月可见", () => {
+  const data = dataFor({ id: 1, title: "修政局", type: "机构" }, [
+    timepoint(10, 1132, "置局", {
+      month: 5, day: 27, attr_category: "临时机构", event_type: "establish",
+      lifecycle_effect: "activate", succ_id: 11,
+    }),
+    timepoint(11, 1132, "因彗星出现而罢", {
+      month: 9, day: 2, prev_id: 10, attr_category: "临时机构",
+      event_type: "abolish", lifecycle_effect: "deactivate",
+    }),
+  ]);
+  const at = (month, day = 1) => buildMomentSnapshot(data, 1132 + intraYearFraction(month, false, day));
+  assert.equal(at(4).entityIds.has(1), false);
+  assert.equal(at(5, 26).entityIds.has(1), false);
+  assert.equal(at(5, 27).entityIds.has(1), true);
+  for (const month of [6, 7, 8]) assert.equal(at(month).entityIds.has(1), true);
+  assert.equal(at(9, 1).entityIds.has(1), true);
+  assert.equal(at(9, 2).entityIds.has(1), false);
+  assert.equal(at(10).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1132).entityIds.has(1), false);
+  // 查询年末后回查年内，不能把罢废状态带回先前有效月份。
+  assert.equal(at(7).entityIds.has(1), true);
+});
+
+test("临时机构同月设罢仍保留两次变化之间的有效日段", () => {
+  const data = dataFor({ id: 1, title: "尚书省详议司", type: "机构" }, [
+    timepoint(10, 1126, "始置", {
+      month: 4, day: 12, attr_category: "临时机构", lifecycle_effect: "activate", succ_id: 11,
+    }),
+    timepoint(11, 1126, "因臣僚反对而罢", {
+      month: 4, day: 29, prev_id: 10, attr_category: "临时机构", lifecycle_effect: "deactivate",
+    }),
+  ]);
+  const at = day => buildMomentSnapshot(data, 1126 + intraYearFraction(4, false, day));
+  assert.equal(at(11).entityIds.has(1), false);
+  assert.equal(at(12).entityIds.has(1), true);
+  assert.equal(at(20).entityIds.has(1), true);
+  assert.equal(at(28).entityIds.has(1), true);
+  assert.equal(at(29).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1126).entityIds.has(1), false);
+});
+
+test("临时机构跨年明确设罢延续到罢废时刻，罢后普通记载不复活", () => {
+  const data = dataFor({ id: 1, title: "临时编修院", type: "机构" }, [
+    timepoint(10, 1131, "置院", {
+      month: 5, day: 10, attr_category: "临时机构", lifecycle_effect: "activate", succ_id: 11,
+    }),
+    timepoint(11, 1132, "事毕罢院", {
+      month: 4, day: 20, prev_id: 10, attr_category: "临时机构", lifecycle_effect: "deactivate", succ_id: 12,
+    }),
+    timepoint(12, 1133, "追述编修旧事", {
+      prev_id: 11, attr_category: "临时机构", lifecycle_effect: "preserve",
+    }),
+  ]);
+  assert.equal(buildYearSnapshot(data, 1131).entityIds.has(1), true);
+  assert.equal(buildMomentSnapshot(data, 1132 + intraYearFraction(3)).entityIds.has(1), true);
+  assert.equal(buildMomentSnapshot(data, 1132 + intraYearFraction(4, false, 20)).entityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1133).entityIds.has(1), false);
+});
+
 test("临时机构多次开设之间的空档不被连成连续存在期", () => {
   const entity = { id: 1, title: "临时实录院", type: "机构" };
   const data = dataFor(entity, [
@@ -402,6 +463,19 @@ test("单次存在证据只证明机构在记载年份存在，不作为持续�
   assert.equal(buildYearSnapshot(data, 1070).entityIds.has(1), false);
   assert.equal(buildYearSnapshot(data, 1071).entityIds.has(1), true);
   assert.equal(buildYearSnapshot(data, 1080).entityIds.has(1), false);
+});
+
+test("带月日的单次存在证据保留当年后续月份，不延长到下一年", () => {
+  const data = dataFor({ id: 1, title: "接收机构", type: "机构" }, [
+    timepoint(10, 1071, "接收某院职事", {
+      month: 6, day: 10, attr_category: "办事机构；单次存在证据", lifecycle_effect: "preserve",
+    }),
+  ]);
+  assert.equal(buildMomentSnapshot(data, 1071 + intraYearFraction(5)).entityIds.has(1), false);
+  assert.equal(buildMomentSnapshot(data, 1071 + intraYearFraction(6, false, 10)).entityIds.has(1), true);
+  assert.equal(buildMomentSnapshot(data, 1071 + intraYearFraction(9)).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1071).entityIds.has(1), true);
+  assert.equal(buildMomentSnapshot(data, 1072).entityIds.has(1), false);
 });
 
 test("分设下级时同一父端关系证明上级继续存在", () => {

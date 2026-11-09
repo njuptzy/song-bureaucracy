@@ -14,6 +14,24 @@
       <p>图中展开当前类别的相关节点；跨类别、已撤编制等变化一并列在下方。</p>
       <ul><li v-for="(line, index) in stepDetailLines" :key="index">{{ line }}</li></ul>
     </aside>
+    <div v-if="monthPicker && monthPicker.year === singleSelectedYear() && viewMode === 'hierarchy'"
+      class="compare-picker month-picker" role="dialog" aria-label="选择月份截面"
+      :style="{ left: `${monthPicker.left}px`, top: `${monthPicker.top}px` }"
+      @keydown.esc.stop="monthPicker = null" @pointerdown.stop @click.stop>
+      <header><span>{{ monthPicker.year }}年</span>
+        <button type="button" class="compare-close" aria-label="关闭" @click="monthPicker = null">×</button>
+      </header>
+      <div class="compare-months">
+        <button v-for="option in monthOptions" :key="option.key" type="button"
+          :aria-pressed="option.moment === activeIntraYearMoment()"
+          @click="selectHierarchyMonth(option)">{{ option.label }}</button>
+      </div>
+      <div v-if="monthEventOptions.length" class="compare-months month-event-options">
+        <button v-for="option in monthEventOptions" :key="option.key" type="button"
+          :aria-pressed="option.moment === activeIntraYearMoment()"
+          @click="selectHierarchyMonth(option)">{{ option.label }}</button>
+      </div>
+    </div>
     <div v-if="comparePicker && viewMode === 'hierarchy'" class="compare-picker" role="dialog" aria-label="选择比较截面"
       :style="{ left: `${comparePicker.left}px`, top: `${comparePicker.top}px` }"
       @keydown.esc.stop="closeComparePicker" @pointerdown.stop @click.stop>
@@ -66,6 +84,7 @@ import { diffFocusFacts, focusFacts, focusLineage, intraYearStages } from "../ut
 import { observedGhostPlacementForMoment } from "../utils/observed_ghost.js";
 import { stepCarriedStaffItems, stepChangeEntityIds, stepEvidenceItems } from "../utils/step_evidence.js";
 import { compareStageOptions, momentText } from "../utils/compare_moments.js";
+import { hierarchyMonthOptions, hierarchyMonthEvents, hierarchyMonthLabel } from "../utils/hierarchy_months.js";
 import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
@@ -8194,6 +8213,37 @@ function stepHierarchyStage(step) {
 // 任意两截面比较：以当前画面为前一截面，跳到指定年份的某月末（或年初/年末），
 // 差异与 ＋/− 步进同样展开和标记。
 const comparePicker = ref(null); // { left, top }
+const monthPicker = ref(null); // { year, month, leap, left, top }
+const monthOptions = computed(() => monthPicker.value
+  ? hierarchyMonthOptions(toRaw(props.data), monthPicker.value.year) : []);
+const monthEventOptions = computed(() => monthPicker.value?.month
+  ? hierarchyMonthEvents(toRaw(props.data), monthPicker.value.year, monthPicker.value.month, monthPicker.value.leap) : []);
+
+function openHierarchyMonthPicker(anchorElement) {
+  const year = singleSelectedYear();
+  const host = hostRef.value?.getBoundingClientRect();
+  const box = anchorElement?.getBoundingClientRect();
+  if (year == null || !host || !box) return;
+  closeComparePicker();
+  monthPicker.value = {
+    year, month: null, leap: false,
+    left: Math.max(8, Math.min(host.width - 220, box.left - host.left)),
+    top: box.bottom - host.top + 6,
+  };
+  nextTick(() => hostRef.value?.querySelector('.month-picker button')?.focus());
+}
+
+function selectHierarchyMonth(option) {
+  if (monthPicker.value?.year !== singleSelectedYear() || viewMode.value !== "hierarchy") return;
+  if (stepRevealBase) restoreExpansionKeepingPan(stepRevealBase);
+  settleStepReveal();
+  navigationStep.value = null;
+  intraYearMoment.value = option.moment;
+  monthPicker.value.month = option.month ?? null;
+  monthPicker.value.leap = Boolean(option.leap);
+  refreshTemplate();
+}
+
 const compareYearInput = ref("");
 const compareYear = computed(() => {
   const year = Number(String(compareYearInput.value).trim());
@@ -8216,6 +8266,7 @@ const compareCurrentText = computed(() => {
 });
 
 function openComparePicker(anchorElement) {
+  monthPicker.value = null;
   const host = hostRef.value?.getBoundingClientRect();
   const box = anchorElement?.getBoundingClientRect();
   if (!host || !box) return;
@@ -8238,6 +8289,7 @@ function closeComparePicker() {
 
 function onSvgMountPointerDown(event) {
   if (comparePicker.value && !event.target?.closest?.(".intra-year-compare")) closeComparePicker();
+  if (monthPicker.value && !event.target?.closest?.(".hierarchy-month-picker")) monthPicker.value = null;
   startHierarchyReparent(event);
 }
 
@@ -9811,12 +9863,39 @@ function renderIntraYearStages(svg) {
   // 没有年内分段的年份，若按 ＋/− 走到这里且观察机构有变化，也只显示“较上一年”说明。
   const changeInfo = stepReveal.value || currentStageChangeInfo();
   const canCompare = singleSelectedYear() != null && entityMap.get(observedEntityId())?.type === "机构";
-  if (!stages.length && !changeInfo && !canCompare) return;
+  const canBrowseMonths = singleSelectedYear() != null && viewMode.value === "hierarchy";
+  if (!stages.length && !changeInfo && !canCompare && !canBrowseMonths) return;
   const activeStage = stageContaining(stages, activeIntraYearMoment() ?? Infinity);
   const active = activeStage?.moment;
   const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
   svg.appendChild(layer);
   let x = 0;
+  if (canBrowseMonths) {
+    const chip = svgElement("g", { class: "hierarchy-month-picker", role: "button", tabindex: 0,
+      "aria-haspopup": "dialog", "aria-label": "选择月份截面" });
+    const surface = svgElement("rect", {
+      x: 0, y: INTRA_YEAR_STAGE_Y - 7.5, height: 15, rx: 7.5,
+      fill: NODE_CHANGE_PAPER, stroke: "#563905", "stroke-opacity": 0.45, "stroke-width": 0.8,
+    });
+    chip.appendChild(surface);
+    const year = singleSelectedYear();
+    const label = appendNodeChangeText(chip, { x: 8, y: INTRA_YEAR_STAGE_Y + 0.5,
+      text: `${hierarchyMonthLabel(toRaw(props.data), year, activeIntraYearMoment())} ▾`, size: 10, fill: "#563905" });
+    layer.appendChild(chip);
+    const right = textRight(label, 40) + 8;
+    surface.setAttribute("width", String(right));
+    chip.style.cursor = "pointer";
+    const open = event => {
+      event.preventDefault(); event.stopPropagation();
+      if (monthPicker.value) monthPicker.value = null;
+      else openHierarchyMonthPicker(chip);
+    };
+    d3.select(chip).on("mousedown", event => event.preventDefault())
+      .on("click", open).on("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") open(event);
+      });
+    x = right + 10;
+  }
   if (canCompare) {
     const chip = svgElement("g", {
       class: "intra-year-compare",
@@ -9826,16 +9905,16 @@ function renderIntraYearStages(svg) {
       "aria-label": "与指定年份月份的截面比较",
     });
     const surface = svgElement("rect", {
-      x: 0, y: INTRA_YEAR_STAGE_Y - 7.5, height: 15, rx: 7.5,
+      x, y: INTRA_YEAR_STAGE_Y - 7.5, height: 15, rx: 7.5,
       fill: NODE_CHANGE_PAPER, stroke: "#563905", "stroke-opacity": 0.45, "stroke-width": 0.8,
     });
     chip.appendChild(surface);
     const label = appendNodeChangeText(chip, {
-      x: 8, y: INTRA_YEAR_STAGE_Y + 0.5, text: "比较…", size: 10, fill: "#563905",
+      x: x + 8, y: INTRA_YEAR_STAGE_Y + 0.5, text: "比较…", size: 10, fill: "#563905",
     });
     layer.appendChild(chip);
-    const right = textRight(label, 40) + 8;
-    surface.setAttribute("width", String(right));
+    const right = textRight(label, x + 40) + 8;
+    surface.setAttribute("width", String(right - x));
     chip.style.cursor = "pointer";
     const title = svgElement("title");
     title.textContent = "以当前画面为前一截面，选择年份和月份比较";
@@ -10877,6 +10956,7 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
   const oldRange = [...selectedRange.value];
   const oldYear = oldRange[0];
   const nextYear = normalized[0];
+  if (monthPicker.value && (normalized[0] !== normalized[1] || monthPicker.value.year !== nextYear)) monthPicker.value = null;
   if (intraYearMoment.value != null
     && (normalized[0] !== normalized[1] || Math.floor(intraYearMoment.value) !== nextYear)) {
     intraYearMoment.value = null;
@@ -11539,6 +11619,8 @@ onUnmounted(() => {
 .compare-months { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
 .compare-months button { height: 18px; padding: 0 5px; cursor: pointer; white-space: nowrap; }
 .compare-months button:hover { background: #a5a68d33; }
+.month-picker .compare-months button[aria-pressed="true"] { background: #563905; color: #f5f3ec; }
+.month-event-options { padding-top: 6px; border-top: .8px solid #56390545; }
 .compare-picker :is(button, input):focus-visible { outline: 1px solid #a23a26; outline-offset: 0; }
 .sr-only {
   position: absolute;

@@ -181,7 +181,7 @@ function temporaryEvidenceIntervals(entity, timepoints) {
   if (singleEvidence) {
     return timepoints.filter(isDated).map((timepoint) => ({
       start: timepoint.year_start,
-      end: timepoint.year_end ?? timepoint.year_start,
+      end: (timepoint.year_end ?? timepoint.year_start) + 1,
     }));
   }
   if (!timepoints.some((timepoint) => String(timepoint.attr_category || "").includes("临时"))) {
@@ -191,14 +191,16 @@ function temporaryEvidenceIntervals(entity, timepoints) {
   const intervals = [];
   let active = null;
   for (const timepoint of dated) {
-    const start = timepoint.year_start;
-    const end = timepoint.year_end ?? start;
     const effect = classifyExistenceEffect(timepoint, entity);
+    const start = timepoint.time_type === "bounded" && effect === "activate"
+      ? timepoint.year_start : effectiveYear(timepoint);
+    // 半开时刻区间：普通见存仍保留到记载年末，明确罢废则在实际月日终止。
+    const end = (timepoint.year_end ?? timepoint.year_start) + 1;
     if (effect === "activate") {
       if (active) intervals.push(active);
       active = { start, end };
     } else if (effect === "deactivate") {
-      if (active) intervals.push({ ...active, end: Math.min(active.end, start - 1) });
+      if (active) intervals.push({ ...active, end: start });
       active = null;
     } else if (effect !== "ignore" && active) {
       active.end = Math.max(active.end, end);
@@ -750,7 +752,7 @@ function entityPresence(index, year) {
     let { exists, currentState } = state;
     const temporaryIntervals = local.temporaryIntervals;
     if (exists && temporaryIntervals
-      && !temporaryIntervals.some((interval) => interval.start <= calendarYear && calendarYear <= interval.end)) exists = false;
+      && !temporaryIntervals.some((interval) => interval.start <= year && year < interval.end)) exists = false;
     if (exists) currentTimepointByEntity.set(entityId, currentState);
     if (exists && !state.certain) possibleEntityIds.add(entityId);
     if (exists && state.bounded) boundedEntityIds.add(entityId);
