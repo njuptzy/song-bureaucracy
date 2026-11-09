@@ -1,3 +1,29 @@
+import { timepointMoment } from './snapshot.js';
+
+function effectiveTimePrecision(edge, points, relations) {
+  const lookup = id => points.get(id) ?? points.get(Number(id)) ?? points.get(String(id));
+  let ids = [edge?.subject_timepoint_id, edge?.object_timepoint_id];
+  let momentOf = timepointMoment;
+  if (edge?.viaCollective != null) {
+    // 与统称展开一致：上级→统称两端和实例端参与计算，成员关系的统称端不参与。
+    const sourceId = edge.sourceRelationIds?.[0];
+    const source = relations.get(String(sourceId)) ?? relations.get(sourceId);
+    if (!source) return 'unknown';
+    ids = [source.subject_id, source.object_id, edge.object_timepoint_id];
+    momentOf = row => row?.year_start;
+  }
+  const contributors = ids.filter(id => id != null).map(lookup)
+    .filter(row => row && ['exact', 'range', 'bounded'].includes(row.time_type))
+    .map(row => ({ row, moment: momentOf(row) })).filter(item => Number.isFinite(item.moment));
+  const effective = edge?.effective_moment ?? edge?.effective_year;
+  const target = Number.isFinite(effective) ? effective : Math.max(...contributors.map(item => item.moment));
+  const controlling = contributors.filter(item => item.moment === target);
+  if (!controlling.length) return 'unknown';
+  if (controlling.some(({ row }) => row.time_type === 'bounded')) return 'bounded';
+  if (controlling.some(({ row }) => row.time_type === 'range' && row.year_end !== row.year_start)) return 'range';
+  return 'exact';
+}
+
 // 使用本年截面选中的关系状态，不用聚合边其他年代的 periods 给本年贴标签。
 export function hierarchyTimeEncoding(edge, points, relations = new Map(), entities = new Map()) {
   const ids = new Set([edge?.subject_timepoint_id, edge?.object_timepoint_id].filter(id => id != null));
@@ -49,14 +75,16 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map(), entit
         ? `${years.length > 1 ? '取两端较晚年份' : '取可定年的一端'}，为${effective}年`
         : `该关系采用${effective}年`;
   }
-  return { bounded, label, incomplete, dash: bounded ? '5 3' : '',
+  const effectivePrecision = effectiveTimePrecision(edge, points, relations);
+  const uncertain = effectivePrecision !== 'exact';
+  return { bounded, label, incomplete, effectivePrecision, uncertain, dash: uncertain ? '5 3' : '',
     description: [...inputs, result].filter(Boolean).join('；') + (inputs.length || result ? '。' : '') };
 
 }
 
 // 只编码下级端的独占线段，父端竖线及兄弟共享横线保持原样。
-export function hierarchyTimeSegments(points, bounded) {
-  if (!bounded || points.length < 2) return [{ points, dashed: false }];
+export function hierarchyTimeSegments(points, uncertain) {
+  if (!uncertain || points.length < 2) return [{ points, dashed: false }];
   return [
     ...(points.length > 2 ? [{ points: points.slice(0, -1), dashed: false }] : []),
     { points: points.slice(-2), dashed: true },

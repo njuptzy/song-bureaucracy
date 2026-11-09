@@ -5621,7 +5621,7 @@ function renderDynamicHierarchy(svg) {
   const appendLink = (points, endpoints = null, rawPoints = null, relation = endpoints) => {
     const edge = relation ? snapshotEdgeByPair.get(`${relation.sourceId}:${relation.targetId}`) : null;
     const encoding = edge ? hierarchyTimeEncoding(edge, timepointRowById, relationRows, entityMap) : null;
-    const segments = rawPoints?.length ? hierarchyTimeSegments(rawPoints, encoding?.bounded) : [{ points: null, dashed: false }];
+    const segments = rawPoints?.length ? hierarchyTimeSegments(rawPoints, encoding?.uncertain) : [{ points: null, dashed: false }];
     const polylines = segments.map(segment => {
       const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
       polyline.setAttribute("class", "cls-26 dynamic-tree-link");
@@ -5631,7 +5631,7 @@ function renderDynamicHierarchy(svg) {
         polyline.dataset.targetEntityId = String(endpoints.targetId);
       }
       if (segment.dashed) {
-        polyline.dataset.timePrecision = "bounded";
+        polyline.dataset.timePrecision = encoding.effectivePrecision;
         polyline.style.strokeDasharray = encoding.dash;
       }
       polyline.style.pointerEvents = "none";

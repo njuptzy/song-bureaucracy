@@ -5,7 +5,7 @@ import { buildYearSnapshot } from './snapshot.js';
 const point = (id,type,start,end=start) => ({id,entity_id:id,time:`原文${id}`,time_type:type,year_start:start,year_end:end,event_type:'establish',lifecycle_effect:'activate'});
 const points = new Map([[1,point(1,'exact',1000)],[2,point(2,'bounded',1000,1005)],[3,point(3,'range',1001,1003)],[4,point(4,'undated',null)]]);
 const edge = (a,b) => ({subject_timepoint_id:a,object_timepoint_id:b,effective_year:1005});
-test('bounded才用短虚线，其他纪年保留不同文字依据，不伪称全部精确',()=>{
+test('保留两端原始纪年说明，生效来源为bounded时用短虚线',()=>{
   const bounded=hierarchyTimeEncoding(edge(1,2),points);
   assert.equal(bounded.dash,'5 3');
   assert.match(bounded.description,/原文2/);
@@ -53,4 +53,45 @@ test('改名沿用关系标注纪年记录的原机构，不误写成后继机�
   assert.match(result.description,/“原机构”的“原文1”/);
   assert.match(result.description,/“下属机构”的“原文2”/);
   assert.doesNotMatch(result.description,/后继机构/);
+});
+
+test('早期模糊端点不影响较晚明确生效时刻，反向亦同',()=>{
+  const lookup=new Map([[1,point(1,'bounded',960)],[2,point(2,'exact',990)]]);
+  for (const [a,b] of [[1,2],[2,1]]) {
+    const encoding=hierarchyTimeEncoding({...edge(a,b),effective_year:990},lookup);
+    assert.equal(encoding.uncertain,false);
+    assert.equal(encoding.dash,'');
+  }
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1000},new Map([[1,point(1,'bounded',1000)],[2,point(2,'exact',990)]])).dash,'5 3');
+});
+
+test('按年内生效时刻判断，不把同年较早的bounded当作决定端点',()=>{
+  const lookup=new Map([[1,point(1,'bounded',990)],[2,{...point(2,'exact',990),month:8,day:1}]]);
+  const data={entities:[{id:1,type:'机构'},{id:2,type:'机构'}],timepoints:{1:[lookup.get(1)],2:[lookup.get(2)]},hierarchyEdges:[{id:1,parent:1,child:2,states:[{id:1,subject_timepoint_id:1,object_timepoint_id:2}]}]};
+  const current=buildYearSnapshot(data,991).hierarchyEdges[0];
+  assert.ok(current.effective_moment>990);
+  assert.equal(hierarchyTimeEncoding(current,lookup).dash,'');
+});
+
+test('决定生效时刻的跨年区间为虚线，单年明确及较早区间不影响实线',()=>{
+  assert.equal(hierarchyTimeEncoding({...edge(1,3),effective_year:1001},points).effectivePrecision,'range');
+  const lookup=new Map([[1,point(1,'range',1000,1003)],[2,point(2,'exact',1010)]]);
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1010},lookup).uncertain,false);
+  lookup.set(2,point(2,'range',1010,1010));
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1010},lookup).uncertain,false);
+});
+
+test('无法追溯生效依据时不冒充明确；同一时刻有模糊依据则保留虚线',()=>{
+  assert.equal(hierarchyTimeEncoding({},points).uncertain,true);
+  const lookup=new Map([[1,point(1,'bounded',990)],[2,point(2,'exact',990)]]);
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:990},lookup).uncertain,true);
+});
+
+test('统称展开只看参与生效计算的来源，忽略成员关系统称端及较早模糊来源',()=>{
+  const lookup=new Map([[1,point(1,'bounded',960)],[2,point(2,'exact',980)],[3,point(3,'exact',990)],[4,point(4,'bounded',1000)]]);
+  const derived={subject_timepoint_id:1,object_timepoint_id:3,viaCollective:9,sourceRelationIds:[20,21],effective_year:990};
+  const relations=new Map([['20',{subject_id:1,object_id:2}],['21',{subject_id:4,object_id:3}]]);
+  assert.equal(hierarchyTimeEncoding(derived,lookup,relations).dash,'');
+  lookup.set(2,point(2,'bounded',990));
+  assert.equal(hierarchyTimeEncoding(derived,lookup,relations).dash,'5 3');
 });
