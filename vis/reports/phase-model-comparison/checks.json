@@ -1,0 +1,64 @@
+[
+  {
+    "file": "bigdata-A-1.json",
+    "seconds": 34.754,
+    "complete": true,
+    "assessmentCoverage": true,
+    "verbatimQuoteValid": 3,
+    "totalQuotes": 3,
+    "invalidQuoteIds": [],
+    "outputTokens": 512
+  },
+  {
+    "file": "bigdata-A-3.json",
+    "seconds": 18.741,
+    "complete": true,
+    "assessmentCoverage": true,
+    "verbatimQuoteValid": 3,
+    "totalQuotes": 3,
+    "invalidQuoteIds": [],
+    "outputTokens": 512
+  },
+  {
+    "file": "bigdata-B-2.json",
+    "seconds": 18.405,
+    "complete": true,
+    "assessmentCoverage": true,
+    "verbatimQuoteValid": 2,
+    "totalQuotes": 3,
+    "invalidQuoteIds": [
+      "T7124"
+    ],
+    "outputTokens": 506
+  },
+  {
+    "file": "deepseek-A-1.json",
+    "seconds": 2.547,
+    "complete": true,
+    "assessmentCoverage": true,
+    "verbatimQuoteValid": 3,
+    "totalQuotes": 3,
+    "invalidQuoteIds": [],
+    "outputTokens": 422
+  },
+  {
+    "file": "deepseek-A-3.json",
+    "seconds": 3.652,
+    "complete": true,
+    "assessmentCoverage": true,
+    "verbatimQuoteValid": 3,
+    "totalQuotes": 3,
+    "invalidQuoteIds": [],
+    "outputTokens": 421
+  },
+  {
+    "file": "deepseek-B-2.json",
+    "seconds": 2.732,
+    "complete": true,
+    "assessmentCoverage": true,
+    "verbatimQuoteValid": 3,
+    "totalQuotes": 3,
+    "invalidQuoteIds": [],
+    "outputTokens": 375
+  }
+]

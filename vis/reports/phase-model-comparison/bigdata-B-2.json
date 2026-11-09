@@ -1,0 +1,58 @@
+{
+  "provider": "bigdata",
+  "model": "bigdata-qwen27b",
+  "case": "B",
+  "iteration": 2,
+  "inputChars": 1626,
+  "seconds": 18.405,
+  "usage": {
+    "completion_tokens": 506,
+    "prompt_tokens": 841,
+    "total_tokens": 1347,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "finishReason": "stop",
+  "content": "{\n  \"assessments\": [\n    {\n      \"id\": \"T7101\",\n      \"supported\": true,\n      \"relevantToFocus\": \"uncertain\",\n      \"reason\": \"引文证实王谔奏请于太学置博士未获准且受罚，但对象为太学，非国子监，无法直接归因。\",\n      \"quote\": \"北宋元丰八年,水部员外郎王谔请于太学置《春秋》博士,因与王安石思想不合,受责罚。\"\n    },\n    {\n      \"id\": \"T11435\",\n      \"supported\": true,\n      \"relevantToFocus\": \"external\",\n      \"reason\": \"引文证实翰林图画院改称图画局，属艺术机构，与国子监教育职能无直接隶属或沿革关联。\",\n      \"quote\": \"即翰林图画院，元丰新制改称图画局。\"\n    },\n    {\n      \"id\": \"T7124\",\n      \"supported\": true,\n      \"relevantToFocus\": \"supported\",\n      \"reason\": \"引文明确记载国子监直讲在元丰三年改为太学博士，直接涉及国子监官制沿革。\",\n      \"quote\": \"北宋淳化五年二月十六日,改国子学讲书为国子监直讲...元丰三年正月十七日,改为太学博士\"\n    }\n  ],\n  \"phases\": [\n    {\n      \"startEvidenceId\": \"T7124\",\n      \"title\": \"官制调整\",\n      \"summary\": \"元丰三年，国子监直讲一职被改为太学博士，反映国子监与太学职官体系的整合或调整。\",\n      \"evidenceIds\": [\n        \"T7124\"\n      ]\n    }\n  ],\n  \"limitations\": [\n    \"T7101涉及太学而非国子监，不能直接作为国子监沿革证据\",\n    \"T11435涉及翰林图画院，与国子监无直接关联\",\n    \"材料未提供国子监整体机构设置的完整沿革，仅涉及个别官职变动\"\n  ]\n}",
+  "parsed": {
+    "assessments": [
+      {
+        "id": "T7101",
+        "supported": true,
+        "relevantToFocus": "uncertain",
+        "reason": "引文证实王谔奏请于太学置博士未获准且受罚，但对象为太学，非国子监，无法直接归因。",
+        "quote": "北宋元丰八年,水部员外郎王谔请于太学置《春秋》博士,因与王安石思想不合,受责罚。"
+      },
+      {
+        "id": "T11435",
+        "supported": true,
+        "relevantToFocus": "external",
+        "reason": "引文证实翰林图画院改称图画局，属艺术机构，与国子监教育职能无直接隶属或沿革关联。",
+        "quote": "即翰林图画院，元丰新制改称图画局。"
+      },
+      {
+        "id": "T7124",
+        "supported": true,
+        "relevantToFocus": "supported",
+        "reason": "引文明确记载国子监直讲在元丰三年改为太学博士，直接涉及国子监官制沿革。",
+        "quote": "北宋淳化五年二月十六日,改国子学讲书为国子监直讲...元丰三年正月十七日,改为太学博士"
+      }
+    ],
+    "phases": [
+      {
+        "startEvidenceId": "T7124",
+        "title": "官制调整",
+        "summary": "元丰三年，国子监直讲一职被改为太学博士，反映国子监与太学职官体系的整合或调整。",
+        "evidenceIds": [
+          "T7124"
+        ]
+      }
+    ],
+    "limitations": [
+      "T7101涉及太学而非国子监，不能直接作为国子监沿革证据",
+      "T11435涉及翰林图画院，与国子监无直接关联",
+      "材料未提供国子监整体机构设置的完整沿革，仅涉及个别官职变动"
+    ]
+  }
+}

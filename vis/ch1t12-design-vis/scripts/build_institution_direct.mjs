@@ -118,7 +118,47 @@ export function collectInstitutionScope(core, rootId, { maxDepth = null } = {}) 
   return { root, rootIdentityIds, rootIdentityEvidence: identity.evidence, family, related, depth, excludedByDepth, officials, hierarchy, orgIds: sorted([...family, ...related]) };
 }
 
-export function resolveInstitutionRange(core, scope, { start, end } = {}) {
+// Office histories may be reused across institutions. An unbound record belongs
+// to this scope only when the snapshot has one unambiguous staffing institution.
+// Explicit relationship endpoints take precedence over that inferred placement.
+function scopedOfficialRecords(core, scope) {
+  const bindings = new Map();
+  for (const edge of core.staffEdges || []) for (const state of edge.states || []) {
+    const id = state.object_timepoint_id;
+    if (!bindings.has(id)) bindings.set(id, new Set());
+    bindings.get(id).add(edge.org);
+  }
+  const snapshots = new Map();
+  const snapshotAt = moment => {
+    if (!snapshots.has(moment)) snapshots.set(moment, buildMomentSnapshot(core, moment));
+    return snapshots.get(moment);
+  };
+  const records = [];
+  for (const official of scope.officials) for (const point of core.timepoints[String(official)] || []) {
+    const moment = temporalMoment(point);
+    if (moment == null || moment < 960 || moment >= 1280) continue;
+    // A terminal event is evidence at the end of its still-effective staffing.
+    const beforeEnd = point.lifecycle_effect === 'deactivate';
+    const snapshot = snapshotAt(beforeEnd ? moment - EPS * 2 : moment);
+    const family = new Set([...scope.rootIdentityIds].filter(id => snapshot.entityIds.has(id)));
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const edge of snapshot.hierarchyEdges) if (family.has(edge.parent) && scope.family.has(edge.child) && !family.has(edge.child)) {
+        family.add(edge.child); changed = true;
+      }
+    }
+    const edges = snapshot.staffEdges.filter(edge => edge.official === official);
+    const owners = new Set(edges.map(edge => edge.org));
+    const explicit = bindings.get(point.id);
+    for (const org of owners) {
+      if (!family.has(org) || (explicit ? !explicit.has(org) : owners.size !== 1)) continue;
+      records.push({ org, official, point, moment });
+    }
+  }
+  return records;
+}
+
+export function resolveInstitutionRange(core, scope, { start, end } = {}, officialRecords = scopedOfficialRecords(core, scope)) {
   // A reused office title can belong to unrelated institutions centuries apart.
   // Its full record chain is evidence, not the selected institution's time window;
   // staffing dates enter below through the relationships bound to this family.
@@ -139,6 +179,7 @@ export function resolveInstitutionRange(core, scope, { start, end } = {}) {
       if (moment != null && moment >= 960 && moment < 1280) moments.push(moment);
     }
   }
+  moments.push(...officialRecords.map(record => record.moment));
   const lower = start == null ? (moments.length ? Math.floor(Math.min(...moments)) : 960) : Number(start);
   const upper = end == null ? (moments.length ? Math.min(1280, Math.floor(Math.max(...moments)) + 1) : 1280) : Number(end);
   if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower >= upper) throw new Error('start/end 必须为递增年份；end 为显示范围的右开端点');
@@ -148,7 +189,7 @@ export function resolveInstitutionRange(core, scope, { start, end } = {}) {
 // Candidate reachability is deliberately broad. Refine only after evaluating
 // membership: a former child's later history must not stretch its old parent's
 // window. Boundary inclusion retains the very event that moves a child out.
-function refineInstitutionRange(core, scope, orgIntervals, broadRange, options) {
+function refineInstitutionRange(core, scope, orgIntervals, broadRange, options, officialRecords) {
   const [broadStart, broadEnd] = broadRange;
   const moments = [];
   const add = (moment) => {
@@ -190,16 +231,75 @@ function refineInstitutionRange(core, scope, orgIntervals, broadRange, options) 
     // not permission to silently replace the relationship with a single date.
     if (directRoot || scoped) endpointMoments.forEach(add);
   }
+  for (const record of officialRecords) if (inScope(record.org, record.moment)) add(record.moment);
   if (!moments.length) return broadRange; // Undated evidence remains explicitly undated.
   const start = options.start == null ? Math.max(broadStart, Math.floor(Math.min(...moments))) : broadStart;
   const end = options.end == null ? Math.min(broadEnd, Math.floor(Math.max(...moments)) + 1) : broadEnd;
   return start < end ? [start, end] : broadRange;
 }
 
+/** 各机构自身有定年的证据时刻：本机构的时间点，及以其为下级的隶属记载两端。 */
+function ownEvidenceMoments(orgIds, timepoints, edges, pointById) {
+  const moments = new Map(orgIds.map(id => [id, []]));
+  for (const id of orgIds) for (const point of timepoints[String(id)] || []) {
+    const moment = timepointMoment(point);
+    if (moment != null) moments.get(id).push(moment);
+  }
+  for (const edge of edges) if (moments.has(edge.child)) for (const state of edge.states || []) {
+    for (const pointId of [state.subject_timepoint_id, state.object_timepoint_id]) {
+      const moment = timepointMoment(pointById.get(pointId));
+      if (moment != null) moments.get(edge.child).push(moment);
+    }
+  }
+  return moments;
+}
+
+/** 上级撤后短暂复置（复置后在图内又撤，两者之间上级自身别无定年记载）时，截面会让仍挂着旧隶属的
+ * 下级在这段复置期内随之“重现”。这样的重现段（及其后紧接的各段）若完全落在这段复置期内、本机构其间
+ * 又没有任何自身定年记载，就只是上级复置的推论，不是下级复置的证据：删去。
+ * 上级复置后存续到图末、或复置期内另有记载的，下级照旧延续，不在此列。 */
+export function dropInheritedRevivals(orgIntervals, scope, evidence, rangeEnd) {
+  // 按删改前的区段判断上级复置期，处理顺序不影响结果
+  const original = new Map(orgIntervals);
+  // 段 index 起与之首尾相接各段的终点
+  const chainEnd = (spans, index) => {
+    let last = index;
+    while (last + 1 < spans.length && Math.abs(spans[last + 1].start - spans[last].end) < EPS) last += 1;
+    return last;
+  };
+  // 上级在 moment 短暂复置时，返回这段复置期的终点
+  const brieflyRevivedUntil = (id, moment) => {
+    const spans = original.get(id) || [];
+    const index = spans.findIndex((span, at) => at > 0 && Math.abs(span.start - moment) < EPS && span.start > spans[at - 1].end + EPS);
+    if (index < 0) return null;
+    const end = spans[chainEnd(spans, index)].end;
+    if (end >= rangeEnd - EPS) return null;
+    const between = (evidence.get(id) || []).some(at => at > moment + EPS && at < end - EPS);
+    return between ? null : end;
+  };
+  for (const [id, spans] of orgIntervals) {
+    if (scope.rootIdentityIds.has(id) || !spans.length) continue;
+    const kept = [spans[0]];
+    for (let index = 1; index < spans.length;) {
+      const span = spans[index];
+      const last = chainEnd(spans, index);
+      const to = spans[last].end;
+      const parentEnds = span.start > spans[index - 1].end + EPS
+        ? span.parents.map(parent => brieflyRevivedUntil(parent, span.start)).filter(end => end != null) : [];
+      const inherited = parentEnds.some(end => to <= end + EPS)
+        && !(evidence.get(id) || []).some(moment => moment >= span.start - EPS && moment <= to + EPS);
+      if (!inherited) kept.push(...spans.slice(index, last + 1));
+      index = last + 1;
+    }
+    orgIntervals.set(id, kept);
+  }
+}
+
 export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   const data = filterSongData(raw);
   const scope = collectInstitutionScope(data, Number(rootId), options);
-  let [start, end] = resolveInstitutionRange(data, scope, options);
+  const officialRecords = scopedOfficialRecords(data, scope);
+  let [start, end] = resolveInstitutionRange(data, scope, options, officialRecords);
   const entityById = new Map(data.entities.map((entity) => [entity.id, entity]));
   const titleOf = (id) => entityById.get(id)?.title || String(id);
   const pointById = new Map(Object.entries(data.timepoints).flatMap(([id, points]) => points.map((point) => [point.id, { ...point, entity_id: Number(id) }])));
@@ -283,7 +383,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     for (const [key, interval] of openStaff) if (!currentStaff.has(key)) { interval.end = moment; openStaff.delete(key); }
   }
   if (options.start == null || options.end == null) {
-    const refined = refineInstitutionRange(data, scope, orgIntervals, [start, end], options);
+    const refined = refineInstitutionRange(data, scope, orgIntervals, [start, end], options, officialRecords);
     if (refined[0] !== start || refined[1] !== end) {
       [start, end] = refined;
       // The first sweep already resolves every state inside the narrower window.
@@ -295,6 +395,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       }
     }
   }
+  dropInheritedRevivals(orgIntervals, scope, ownEvidenceMoments(scope.orgIds, data.timepoints, relevantEdges, pointById), end);
   const eventsOf = (id) => (raw.timepoints[String(id)] || []).map((point) => ({
     id: point.id, moment: temporalMoment(point), time: point.time, event: point.event,
     month: point.month ?? null, leap: Boolean(point.is_leap_month), day: point.day ?? null,
@@ -350,6 +451,14 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     const displayOmission = noSnapshotReason(relationPoints(matchingEdges), matchingEdges);
     staff.push({ id: key, org: edge.org, official: edge.official, title: titleOf(edge.official), undated: !displayOmission, displayOmission,
       intervals: displayOmission ? [] : [{ start, end, startLabel: '年月未定', endLabel: '年月未定', displayOnly: true, quota: edge.staff_quota ?? '', type: edge.staff_type || '' }] });
+  }
+  for (const record of officialRecords) {
+    if (record.moment < start || record.moment >= end) continue;
+    const placement = staff.find(item => item.org === record.org && item.official === record.official);
+    if (!placement || !placement.intervals.some(span => !span.displayOnly && record.moment >= span.start - EPS && record.moment <= span.end + EPS)) continue;
+    const point = record.point;
+    (placement.events ||= []).push({ id: point.id, moment: record.moment, time: point.raw_time || point.time,
+      event: point.event, type: point.event_type, effect: point.lifecycle_effect });
   }
   const links = [];
   for (const edge of data.evolutionEdges) {

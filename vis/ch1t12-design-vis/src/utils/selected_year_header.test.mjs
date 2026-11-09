@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../components/DesignTemplateCanvas.vue', import.meta.url), 'utf8');
 const populate = source.match(/function populateCenter\(svg\) \{[^]*?\n\}/)[0];
-for (const mode of ['hierarchy', 'composition', 'evolution']) {
+for (const mode of ['hierarchy', 'composition']) {
   test(`${mode}没有机构内容时仍刷新所选年份标题`, () => {
     const svg = {};
     const calls = [];
@@ -13,7 +13,6 @@ for (const mode of ['hierarchy', 'composition', 'evolution']) {
       viewMode: { value: mode },
       renderDynamicHierarchy() { calls.push('hierarchy'); },
       renderDynamicComposition() { calls.push('composition'); },
-      renderDynamicEvolution() { calls.push('evolution'); },
       renderSelectedYearHeader(target) { assert.equal(target, svg); calls.push('year'); },
     });
     vm.runInContext(populate, context);

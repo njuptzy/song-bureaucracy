@@ -570,21 +570,47 @@ class RevisionStoreTest(unittest.TestCase):
                 store.restore(baseline)
                 self.assertEqual(rows(), original)
 
-    def test_existing_fact_changes_still_require_complete_evidence(self):
+    def test_fact_changes_accept_missing_or_partial_evidence(self):
+        # 修改、删除都不强制补证据；只填出处或只填引文也照收
         requests = [
             {"action": "update", "target_table": "Timepoints", "target_id": 10, "after": {"event": "校正"}},
-            {"action": "delete", "target_table": "Timepoints", "target_id": 10},
-            {"action": "update", "target_table": "Relationships", "target_id": 100, "after": {"quotation": "校正"}},
-            {"action": "delete", "target_table": "Relationships", "target_id": 100},
             {"action": "delete", "target_table": "Entities", "target_id": 1},
         ]
         for request in requests:
             for evidence in (None, [], [{"mode": "new", "citation": "仅出处"}], [{"mode": "new", "quotation": "仅引文"}]):
                 with self.subTest(request=request, evidence=evidence):
-                    with self.assertRaises(REVISION.RevisionError) as raised:
-                        self.store.add_group({"operations": [request], "evidence": evidence})
-                    self.assertEqual(raised.exception.code, "EVIDENCE_REQUIRED" if not evidence else "EVIDENCE_INCOMPLETE")
-        self.assertEqual(self.store.state()["draft"]["group_count"], 0)
+                    self.store.add_group({"operations": [dict(request)], "evidence": evidence})
+                    self.store.discard()
+        # 附了已有证据的，仍须是这条事实自己的证据
+        with self.assertRaises(REVISION.RevisionError) as raised:
+            self.store.add_group({"operations": [{"action": "update", "target_table": "Timepoints", "target_id": 10,
+                                                  "after": {"event": "校正"}, "evidence": [{"mode": "existing", "citation_id": 999}]}]})
+        self.assertEqual(raised.exception.code, "EVIDENCE_NOT_FOUND")
+
+    def test_draft_database_previews_draft_without_touching_entries(self):
+        # 沿革图预览：草稿套在正式库副本上，正式库不变；没有草稿时不生成
+        target = self.root / "draft.db"
+        self.assertIsNone(self.store.draft_key())
+        self.assertFalse(self.store.write_draft_database(target))
+        self.store.add_group({"operations": [
+            {"action": "update", "target_table": "Timepoints", "target_id": 10, "after": {"event": "草稿改动"}}]})
+        key = self.store.draft_key()
+        self.assertIsNotNone(key)
+        self.assertTrue(self.store.write_draft_database(target))
+        with sqlite3.connect(target) as connection:
+            self.assertEqual(connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0], "草稿改动")
+        with sqlite3.connect(self.database) as connection:
+            self.assertNotEqual(connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0], "草稿改动")
+        self.store.undo()
+        self.assertIsNone(self.store.draft_key())
+
+    def test_relationship_changes_do_not_require_evidence(self):
+        # 关系的修改与删除不强制补出处、引文
+        self.store.add_group({"operations": [
+            {"action": "update", "target_table": "Relationships", "target_id": 100, "after": {"quotation": "校正"}}]})
+        self.store.add_group({"operations": [
+            {"action": "delete", "target_table": "Relationships", "target_id": 100}]})
+        self.assertEqual(self.store.state()["draft"]["group_count"], 2)
 
     def test_entity_delete_unknown_entity_rejected(self):
         with self.assertRaises(REVISION.RevisionError) as raised:
@@ -646,6 +672,34 @@ class RevisionStoreTest(unittest.TestCase):
             if operation["target_table"] == "Relationships" and not operation["automatic"]
         )
         self.assertFalse(relation_operation["target_id"].startswith("tmp:"))
+
+    def test_evolution_relation_subtype_is_optional_but_validated(self):
+        # 与 vis/backend/migrate_relation_subtype.py 相同：加列后登记字段基线
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("ALTER TABLE Relationships ADD COLUMN relation_subtype TEXT")
+        self.store.register_schema_baseline("Relationships 新增 relation_subtype")
+        evidence = [{"mode": "new", "citation": "《测试志》卷三", "quotation": "甲司后改乙司"}]
+        for after, message in (
+            ({"subject_id": 11, "object_id": 20, "relation_subtype": "记载"}, "变化类型"),
+            ({"subject_id": 11, "object_id": 20, "relation_type": "上下级机构", "relation_subtype": "演变·合并"}, "只有前后演变"),
+        ):
+            with self.assertRaisesRegex(REVISION.RevisionError, message):
+                self.store.add_group({"reason": "测试", "operations": [{
+                    "action": "insert", "target_table": "Relationships", "after": after, "evidence": evidence}]})
+        self.store.add_group({"reason": "补录", "operations": [{
+            "action": "insert", "target_table": "Relationships",
+            "after": {"subject_id": 11, "object_id": 20, "relation_subtype": "演变·合并"}, "evidence": evidence}]})
+        # 不填类型、不附证据也能添加
+        self.store.add_group({"reason": "", "operations": [{
+            "action": "insert", "target_table": "Relationships",
+            "after": {"subject_id": 10, "object_id": 20}, "evidence": []}]})
+        result = self.store.commit("补建演变关系")
+        relation = next(op for op in result["commit"]["operations"]
+                        if op["target_table"] == "Relationships" and not op["automatic"])
+        with sqlite3.connect(self.database) as connection:
+            stored = connection.execute("SELECT relation_subtype FROM Relationships WHERE id=?",
+                                        (relation["target_id"],)).fetchone()[0]
+        self.assertEqual(stored, "演变·合并")
 
     def test_insert_adjacent_timepoint_rewires_chain_and_creates_evidence(self):
         self.store.add_group({
@@ -861,17 +915,8 @@ class RevisionStoreTest(unittest.TestCase):
         with sqlite3.connect(database) as connection:
             self.assertEqual(connection.execute("SELECT staff_quota FROM Relationships WHERE id=102").fetchone(), (2,))
 
-    def test_evidence_and_external_change_are_hard_validation_boundaries(self):
-        # 修改理由已改为选填（见 test_draft_group_accepts_empty_reason）；
-        # 证据缺失与外部改动仍是硬边界。
-        with self.assertRaisesRegex(REVISION.RevisionError, "证据"):
-            self.store.add_group({
-                "reason": "缺少证据",
-                "operations": [{
-                    "action": "update", "target_table": "Timepoints",
-                    "target_id": 10, "after": {"event": "改动"},
-                }],
-            })
+    def test_external_change_is_hard_validation_boundary(self):
+        # 修改理由与证据都已选填（见 test_fact_changes_accept_missing_or_partial_evidence）；外部改动仍是硬边界。
         self.store.add_group({
             "reason": "准备修改",
             "operations": [{

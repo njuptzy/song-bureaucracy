@@ -1,86 +1,64 @@
+const SAME_MOMENT = 0.05;
+/**
+ * 演变链：自选中的机构顺时间向后（并入、分出、改名后的去向，及去向此后的各次变化）、
+ * 逆时间向前（由哪些机构分合而来，及它们此前的变化）一直追到底，不限步数。
+ * 一次分合的其他参与者（合并的其他来源、分出的其他去向）一并算作这次事件的一部分，但不再从它们继续追。
+ * 返回链上的机构编号与链上的连线（原 link 对象）。
+ */
+export function traceLineage(links, seeds) {
+  const ids = new Set(seeds);
+  const onChain = new Set();
+  const usable = links.filter((link) => link.source !== link.target && Number.isFinite(link.moment));
+  for (const forward of [true, false]) {
+    const arrived = new Map(seeds.map((id) => [id, forward ? -Infinity : Infinity]));
+    const queue = [...seeds];
+    while (queue.length) {
+      const id = queue.shift();
+      const at = arrived.get(id);
+      for (const link of usable) {
+        if ((forward ? link.source : link.target) !== id) continue;
+        if (forward ? link.moment < at - SAME_MOMENT : link.moment > at + SAME_MOMENT) continue;
+        const next = forward ? link.target : link.source;
+        onChain.add(link);
+        ids.add(next);
+        for (const peer of usable) {
+          if (Math.abs(peer.moment - link.moment) >= SAME_MOMENT) continue;
+          if (forward ? peer.target === link.target : peer.source === link.source) {
+            onChain.add(peer);
+            ids.add(forward ? peer.source : peer.target);
+          }
+        }
+        const previous = arrived.get(next);
+        if (previous === undefined || (forward ? link.moment < previous : link.moment > previous)) {
+          arrived.set(next, link.moment);
+          queue.push(next);
+        }
+      }
+    }
+  }
+  return { ids, links: onChain };
+}
+
 /**
  * Build the institutions needed for a persistent focus without changing the
  * user's expansion state. relationIds contains institution IDs reached through
- * evolution links, including the selected institution; it is not a set of links.
+ * evolution links, including the selected institutions; it is not a set of links.
  */
-export function buildDirectFocus({ orgs, links, selectedId, parentOf, parentsOf, visibleIds = [] }) {
+export function buildDirectFocus({ orgs, links, selectedId, selectedIds, parentOf, visibleIds = [] }) {
   const orgById = new Map(orgs.map((org) => [org.id, org]));
-  if (selectedId == null || !orgById.has(selectedId)) return null;
+  // An explicit empty collection clears focus; selectedId is only a legacy
+  // single-selection fallback. Multi-source BFS retains the same three-hop cap.
+  const candidates = selectedIds == null ? [selectedId]
+    : Array.isArray(selectedIds) || selectedIds instanceof Set ? [...selectedIds] : [];
+  const seeds = [...new Set(candidates.filter(id => orgById.has(id)))];
+  if (!seeds.length) return null;
 
-  // Row order may use one stable layout parent. Focus must use all attested
-  // memberships, and only chain dated memberships while their periods overlap.
-  const parentsById = new Map();
+  // Only parents present in this dataset can be used for layout or traversal.
+  const parentById = new Map();
   for (const org of orgById.values()) {
-    const edges = [];
-    if (Array.isArray(org.intervals)) {
-      for (const span of org.intervals) {
-        const start = Number.isFinite(span.start) ? span.start : -Infinity;
-        const end = Number.isFinite(span.end) ? span.end : Infinity;
-        if (end <= start) continue;
-        const unknown = Boolean(org.undated || span.attested || span.displayOnly)
-          || !Number.isFinite(span.start) || !Number.isFinite(span.end)
-          || ["undated", "unknown", "unresolved"].includes(span.timeBasis)
-          || span.timeBasis?.status === "display_only"
-          || ["one_sided", "undated", "unattested"].includes(span.timeBasis?.affiliation?.status);
-        for (const parent of span.parents || []) {
-          if (parent !== org.id && orgById.has(parent)) edges.push({ id: parent, start, end, unknown });
-        }
-      }
-    } else {
-      // Backward compatibility for callers without temporal membership data.
-      // An explicitly empty intervals array is authoritative: never invent a
-      // historical parent from a row-layout fallback.
-      const values = parentsOf ? parentsOf(org) : [parentOf?.(org)];
-      for (const value of values || []) {
-        const id = typeof value === "object" ? value?.id : value;
-        if (id !== org.id && orgById.has(id)) edges.push({ id, start: -Infinity, end: Infinity, unknown: false });
-      }
-    }
-    // Unknown dates may be rendered in one display-only span with parents: [].
-    // Keep its actual source-attested direct affiliations as context, never the
-    // displayParents field used to position the row.
-    const records = [...(org.affiliationRecords || []), ...(org.intervals || []).flatMap((span) => span.affiliationRecords || [])];
-    for (const record of records) {
-      if (record.child !== org.id || record.parent === org.id || !orgById.has(record.parent)) continue;
-      if (!edges.some((edge) => edge.id === record.parent)) {
-        edges.push({ id: record.parent, start: -Infinity, end: Infinity, unknown: true });
-      }
-    }
-    parentsById.set(org.id, edges);
+    const parent = parentOf(org);
+    if (parent && orgById.has(parent.id)) parentById.set(org.id, parent.id);
   }
-
-  // A separate traversal per seed keeps disjoint historical paths separate.
-  // Remember covered windows, not only visited IDs: a second path may reach the
-  // same parent in another century and legitimately expose a different ancestor.
-  const ancestorCache = new Map();
-  const ancestorsOf = (seed) => {
-    if (ancestorCache.has(seed)) return ancestorCache.get(seed);
-    const result = new Set();
-    const visited = new Map([[seed, [[-Infinity, Infinity]]]]);
-    const pending = [{ id: seed, start: -Infinity, end: Infinity }];
-    while (pending.length) {
-      const current = pending.pop();
-      for (const edge of parentsById.get(current.id) || []) {
-        if (edge.id === seed) continue;
-        // An undated direct relationship is useful context, but its display
-        // extent cannot establish a concurrent multi-level hierarchy.
-        if (edge.unknown) {
-          if (current.id === seed) result.add(edge.id);
-          continue;
-        }
-        const start = Math.max(current.start, edge.start);
-        const end = Math.min(current.end, edge.end);
-        if (end <= start) continue;
-        result.add(edge.id);
-        const covered = visited.get(edge.id) || [];
-        if (covered.some(([a, b]) => a <= start && b >= end)) continue;
-        visited.set(edge.id, [...covered.filter(([a, b]) => !(start <= a && end >= b)), [start, end]]);
-        pending.push({ id: edge.id, start, end });
-      }
-    }
-    ancestorCache.set(seed, result);
-    return result;
-  };
 
   // Keep evolution traversal separate from hierarchy membership: a visible
   // descendant must still advance the BFS when reached through an evolution link.
@@ -92,8 +70,8 @@ export function buildDirectFocus({ orgs, links, selectedId, parentOf, parentsOf,
     adjacency.get(source).add(target);
     adjacency.get(target).add(source);
   }
-  const relationIds = new Set([selectedId]);
-  let frontier = [selectedId];
+  const relationIds = new Set(seeds);
+  let frontier = [...seeds];
   for (let depth = 0; depth < 3 && frontier.length; depth += 1) {
     const next = [];
     for (const id of frontier) {
@@ -105,12 +83,21 @@ export function buildDirectFocus({ orgs, links, selectedId, parentOf, parentsOf,
     }
     frontier = next;
   }
+  // 演变链上的机构（合并、分出后的去向及其此后的变化）不受三步的限制，一并纳入焦点
+  for (const id of traceLineage(links.filter((link) => orgById.has(link.source) && orgById.has(link.target)), seeds).ids) relationIds.add(id);
   const ids = new Set(relationIds);
   // Expansion is honored beneath the selected institution and its evolution
   // neighbors. Context-only ancestors do not pull their other branches back in.
   for (const id of visibleIds) {
     if (!orgById.has(id)) continue;
-    if ([...ancestorsOf(id)].some((parent) => relationIds.has(parent))) ids.add(id);
+    const seen = new Set([id]);
+    for (let parent = parentById.get(id); parent != null && !seen.has(parent); parent = parentById.get(parent)) {
+      if (relationIds.has(parent)) {
+        ids.add(id);
+        break;
+      }
+      seen.add(parent);
+    }
   }
 
   // Core objects and their visible descendants can expand. Ancestors added only
@@ -119,7 +106,11 @@ export function buildDirectFocus({ orgs, links, selectedId, parentOf, parentsOf,
   // Every retained institution needs its own parent chain, including endpoints
   // that were hidden under a collapsed parent before selection.
   for (const id of [...ids]) {
-    for (const parent of ancestorsOf(id)) ids.add(parent);
+    const seen = new Set([id]);
+    for (let parent = parentById.get(id); parent != null && !seen.has(parent); parent = parentById.get(parent)) {
+      ids.add(parent);
+      seen.add(parent);
+    }
   }
   return { ids, relationIds, expandableIds };
 }

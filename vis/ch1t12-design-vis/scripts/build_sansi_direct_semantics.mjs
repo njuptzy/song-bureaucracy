@@ -1,3 +1,4 @@
+import { lifespanEvidence } from "../public/sansi-direct/lifespan_evidence.js";
 // 修正现有 direct 数据的证据语义，不改结果库，不重算/缩减图中实体和编制范围。
 // node scripts/build_sansi_direct_semantics.mjs --input public/sansi-direct/data.json \
 //   --core http://127.0.0.1:8150/data/song-bureaucracy-core.json \
@@ -8,7 +9,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { boundaryTemporalStatus, classifyRelationEvidence, relationTemporalBasis, temporalMoment } from "../public/sansi-direct/data_semantics.js";
+import { boundaryTemporalStatus, classifyRelationEvidence, relationTemporalBasis, temporalMoment } from "./lib/direct_data_semantics.mjs";
+
+import { adaptRelationData, resolveRelationMoment } from "../public/sansi-direct/relation_adapter.js";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const near = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 1e-7;
@@ -129,6 +132,12 @@ export function correctDirectData(original, core, evidence) {
       sameTime: relation.timeBasis.sameTime, temporalStatus: relation.timeBasis.status, timeBasis: relation.timeBasis,
       quotation: relation.quotation, citations: relation.citations, evidenceKey: relation.evidenceKey,
     });
+    const resolution = resolveRelationMoment(link, relation, out.orgs);
+    link.moment = resolution.status === "resolved" ? resolution.moment : null;
+    link.displayMoment = link.moment;
+    link.dated = link.moment != null;
+    link.dateResolution = resolution;
+    if (resolution.status === "resolved") link.time = resolution.time;
     if (link.legacyKind !== link.kind) diagnostics.relationKindChanges.push({ id: link.id, from: link.legacyKind, to: link.kind });
     if (classification.kind === "unclassified") diagnostics.unclassifiedRelations.push(link.id);
     if (link.temporalStatus !== "exact") diagnostics.nonExactRelations.push({ id: link.id, status: link.temporalStatus });
@@ -182,8 +191,8 @@ export function correctDirectData(original, core, evidence) {
       if (!span.exit) continue;
       const originalKind = span.exit.kind;
       const abolished = boundaryEvidence(entityPoints, span.end, ["deactivate"]);
-      const renamed = out.links.find((link) => link.source === org.id && link.semanticKind === "rename" && near(link.sourceMoment, span.end));
-      const terminalRelation = out.links.find((link) => link.source === org.id && ["merge", "incorporate", "split", "duty_transfer"].includes(link.semanticKind) && near(link.sourceMoment, span.end));
+      const renamed = out.links.find((link) => link.source === org.id && link.semanticKind === "rename" && near(link.moment, span.end));
+      const terminalRelation = out.links.find((link) => link.source === org.id && ["merge", "incorporate", "split", "duty_transfer"].includes(link.semanticKind) && near(link.moment, span.end));
       const affiliation = ends.find((point) => point.event_type === "affiliation_change");
       if (renamed) span.exit = { ...span.exit, kind: "改名", semanticKind: "rename", to: [{ id: renamed.target, title: renamed.targetTitle }], evidenceIds: renamed.classification.evidenceIds, reason: renamed.classification.reason, timeBasis: renamed.timeBasis };
       else if (abolished.length && terminalRelation) span.exit = { ...span.exit, kind: "终止", semanticKind: terminalRelation.semanticKind, to: [{ id: terminalRelation.target, title: terminalRelation.targetTitle }], evidenceIds: [...new Set([...abolished.map((point) => `T${point.id}`), ...terminalRelation.classification.evidenceIds])], reason: "本机构自身终止记载与当次关系演变证据对应", timeBasis: terminalRelation.timeBasis };
@@ -216,6 +225,17 @@ export function correctDirectData(original, core, evidence) {
     }
     const first = [...org.intervals].sort((a, b) => a.start - b.start)[0];
     const last = [...org.intervals].sort((a, b) => a.end - b.end).at(-1);
+    org.lifespan = lifespanEvidence(entityPoints);
+    // 起点处“有记载”与“始设有证据”分别保留。
+    for (const span of org.intervals) {
+      span.startRecorded = span.startAttested;
+      span.startAttested = span.startAttested && boundaryEvidence(entityPoints, span.start)
+        .some(point => org.lifespan.startEvidenceIds.includes(point.id));
+      span.endRecorded = span.endAttested;
+      span.endAttested = span.endAttested && boundaryEvidence(entityPoints, span.end)
+        .some(point => org.lifespan.endEvidenceIds.includes(point.id));
+      span.lifespanUncertain = org.lifespan.uncertain;
+    }
     org.startAttested = Boolean(first?.startAttested);
     org.endAttested = Boolean(last?.endAttested);
   }
@@ -233,7 +253,7 @@ export function correctDirectData(original, core, evidence) {
     ownAbolitionExits: out.orgs.reduce((n, org) => n + org.intervals.filter((span) => span.exit?.semanticKind === "abolish").length, 0),
   };
   out.meta.semantics = { version: 1, sourceEvidenceSha256: hash(evidence), note: "机构存废、关系记载与显示区间分开；未知日期未推定，所有关系类别附判定证据。", diagnostics };
-  return out;
+  return adaptRelationData(out);
 }
 
 async function main() {

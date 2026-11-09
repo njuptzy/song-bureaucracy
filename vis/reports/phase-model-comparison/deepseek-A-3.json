@@ -1,0 +1,76 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "case": "A",
+  "iteration": 3,
+  "inputChars": 1892,
+  "seconds": 3.652,
+  "usage": {
+    "prompt_tokens": 959,
+    "completion_tokens": 421,
+    "total_tokens": 1380,
+    "prompt_tokens_details": {
+      "cached_tokens": 768
+    },
+    "prompt_cache_hit_tokens": 768,
+    "prompt_cache_miss_tokens": 191
+  },
+  "finishReason": "stop",
+  "content": "{\"assessments\":[{\"id\":\"T7395\",\"supported\":true,\"relevantToFocus\":\"uncertain\",\"reason\":\"引文述武学沿革，熙宁五年复置武学；未提国子监，不能凭武学推其隶属国子监。\",\"quote\":\"熙宁五年六月二十七日复置。\"},{\"id\":\"T7456\",\"supported\":true,\"relevantToFocus\":\"uncertain\",\"reason\":\"引文述律学沿革，熙宁六年置律学；仅唐时为国子监六学之一，未证宋律学隶属国子监。\",\"quote\":\"律学始置于熙宁六年四月二日（《长编》卷314乙亥）。\"},{\"id\":\"T7072\",\"supported\":true,\"relevantToFocus\":\"supported\",\"reason\":\"引文明确国子监主簿元丰元年省罢、三年二月九日复置，事件与国子监直接相关。\",\"quote\":\"元丰元年省罢,三年二月九日复置。\"}],\"phases\":[{\"startEvidenceId\":\"T7395\",\"title\":\"武学复置\",\"summary\":\"熙宁五年复置武学，属武学沿革，未涉国子监隶属。\",\"evidenceIds\":[\"T7395\"]},{\"startEvidenceId\":\"T7456\",\"title\":\"律学设置\",\"summary\":\"熙宁六年置律学，唐时为国子监六学之一，宋代隶属未明。\",\"evidenceIds\":[\"T7456\"]},{\"startEvidenceId\":\"T7072\",\"title\":\"主簿复置\",\"summary\":\"国子监主簿元丰元年省罢，三年二月九日复置。\",\"evidenceIds\":[\"T7072\"]}],\"limitations\":[\"材料仅三条，不能据此推断国子监完整沿革。\",\"武学、律学与国子监的宋代隶属关系无直接证据，标为uncertain。\",\"纪年数值为排序锚点，非精确年份；窗口终点不代表废止。\"]}",
+  "parsed": {
+    "assessments": [
+      {
+        "id": "T7395",
+        "supported": true,
+        "relevantToFocus": "uncertain",
+        "reason": "引文述武学沿革，熙宁五年复置武学；未提国子监，不能凭武学推其隶属国子监。",
+        "quote": "熙宁五年六月二十七日复置。"
+      },
+      {
+        "id": "T7456",
+        "supported": true,
+        "relevantToFocus": "uncertain",
+        "reason": "引文述律学沿革，熙宁六年置律学；仅唐时为国子监六学之一，未证宋律学隶属国子监。",
+        "quote": "律学始置于熙宁六年四月二日（《长编》卷314乙亥）。"
+      },
+      {
+        "id": "T7072",
+        "supported": true,
+        "relevantToFocus": "supported",
+        "reason": "引文明确国子监主簿元丰元年省罢、三年二月九日复置，事件与国子监直接相关。",
+        "quote": "元丰元年省罢,三年二月九日复置。"
+      }
+    ],
+    "phases": [
+      {
+        "startEvidenceId": "T7395",
+        "title": "武学复置",
+        "summary": "熙宁五年复置武学，属武学沿革，未涉国子监隶属。",
+        "evidenceIds": [
+          "T7395"
+        ]
+      },
+      {
+        "startEvidenceId": "T7456",
+        "title": "律学设置",
+        "summary": "熙宁六年置律学，唐时为国子监六学之一，宋代隶属未明。",
+        "evidenceIds": [
+          "T7456"
+        ]
+      },
+      {
+        "startEvidenceId": "T7072",
+        "title": "主簿复置",
+        "summary": "国子监主簿元丰元年省罢，三年二月九日复置。",
+        "evidenceIds": [
+          "T7072"
+        ]
+      }
+    ],
+    "limitations": [
+      "材料仅三条，不能据此推断国子监完整沿革。",
+      "武学、律学与国子监的宋代隶属关系无直接证据，标为uncertain。",
+      "纪年数值为排序锚点，非精确年份；窗口终点不代表废止。"
+    ]
+  }
+}

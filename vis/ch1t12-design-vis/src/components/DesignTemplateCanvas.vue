@@ -32,6 +32,8 @@
     </div>
     <iframe v-if="sansiFrameCase" :key="sansiFrameKey" ref="sansiFrameRef" class="sansi-frame" :style="sansiFrameStyle"
       :src="sansiFrameSrc" :title="`宋代${sansiFrameCase.title}机构设置沿革`" @load="postSansiAxis(); postSansiViewState()"></iframe>
+    <button v-if="sansiJump" type="button" class="sansi-hierarchy-jump" :style="sansiJump.style"
+      :title="sansiJump.tip" @click="leaveSansiView">↳ 在 {{ sansiJump.year }} 年层级图中定位「{{ sansiJump.title }}」</button>
     <span v-if="evolutionEntryNotice" class="focus-navigation-status" role="status">{{ evolutionEntryNotice }}</span>
     <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
     <span v-if="focusNavigationStatus.includes('失败')"
@@ -40,7 +42,6 @@
 </template>
 
 <script setup>
-import { DIRECT_CASES } from "../../public/sansi-direct/case_catalog.js";
 import {bindHierarchyHistory} from "../utils/hierarchy_history.js";
 import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
@@ -56,6 +57,7 @@ import {
   buildMomentSnapshot,
   buildYearSnapshot,
   hierarchyEdgesWithoutCollectives,
+  staffChangeEvents,
   timepointMoment,
   YEAR_END_FRACTION,
 } from "../utils/snapshot";
@@ -67,13 +69,17 @@ import {
   buildInstitutionGroupNodes,
   CENTRAL_GROUP_NAMES,
   entityInstitutionGroup,
+  groupInstitutionRootIds,
   institutionGroupId,
 } from "../utils/central_groups";
+import { applyWrapLayout } from "../utils/hierarchy_wrap.js";
 import {
-  buildSubordinateGroupNodes,
-  subordinateGroupFor,
-  subordinateGroupId,
-} from "../utils/subordinate_groups";
+  CHANGE_WINDOW_YEARS,
+  changeInterest,
+  planAutoExpansion,
+  STAFF_ADDED_SCALE,
+  STAFF_UPDATED_SCALE,
+} from "../utils/auto_expansion.js";
 import {
   anchorBranchToGroup,
   buildHierarchyEdgeIndex,
@@ -92,7 +98,6 @@ import {
   virtualBusY,
 } from "../utils/hierarchy_layout";
 import {
-  collapseInstitutionGroups,
   compositionDetailButtonVisible,
   expansionAfterLayout,
   expansionAnchorId,
@@ -129,21 +134,10 @@ import {
   layoutComposition,
   COMPOSITION_GEOMETRY,
 } from "../utils/composition_layout";
-import { buildEvolutionLanes, buildEvolutionModel } from "../utils/evolution_model";
-import { layoutEvolutionModel } from "../utils/evolution_layout";
-import { windowEvolutionModel } from "../utils/evolution_window";
-import {
-  compositeEventDetailHeader,
-  compositeEventSelection,
-  evolutionComparisonAfterAdd,
-  evolutionDetailSelection,
-} from "../utils/evolution_selection";
 import {
   evolutionSelectionComparison,
-  formatYearOffset,
   resolveHierarchyReturnContext,
   resolveHierarchyReturnContexts,
-  staffEdgesForEvolutionTimepoint,
 } from "../utils/evolution_context";
 import {
   crossReferencedTitles,
@@ -167,49 +161,19 @@ import {
   nodeStateForYear,
 } from "../utils/node_change_timeline";
 import { groupChangeTimeline } from "../utils/group_change_marks";
-import { timepointContextSections } from "../utils/evolution_detail_metadata";
 import { relationshipSourceOriginal } from "../utils/relationship_source";
 import {
   evidenceHighlightMask,
   evidenceHighlightTerms,
 } from "../utils/evidence_highlight";
-import { relationOriginalSections } from "../utils/relation_detail_sections";
 import {
   uniqueEvidenceCitations,
-  evidenceReviewButtonLabel,
-  evidenceReviewDictionaryHighlights,
-  evidenceReviewKey,
-  evidenceReviewQuotationHighlights,
-  evidenceReviewSections,
-  requestCachedEvidenceReview,
-  requestEvidenceReview,
 } from "../utils/evidence_review";
 import {
   compareInstitutionIdsBySourceOrder,
   compareInstitutionsBySourceOrder,
 } from "../utils/institution_order";
 import { orderForMoveEdges } from "../utils/diff_layout_order.js";
-import { renderEvolutionOverlay } from "../renderers/evolution_renderer";
-import { renderTimetreeOverlay } from "../renderers/timetree_renderer";
-import {
-  buildTimetreeRows,
-  defaultTimetreeExpandedKeys,
-  timetreeCategoryKey,
-  timetreeLaneEntityIds,
-  toggleTimetreeExpansion,
-} from "../utils/timetree_model";
-import {
-  clampTimetreeScroll,
-  layoutTimetreeEvents,
-  layoutTimetreeRelations,
-  layoutTimetreeSegments,
-  TIMETREE_GEOMETRY,
-  timetreeLayoutSpan,
-  timetreeEventsForLane,
-  timetreeRelationEndpointIds,
-  timetreeRelationsForEntity,
-  timetreeYearToX,
-} from "../utils/timetree_layout";
 import { formatStandardTime } from "../utils/time_format";
 import {
   formatTimelineSelectionHeader,
@@ -233,7 +197,6 @@ import {
   changesForEntity,
   resolveTransitionSelection,
 } from "../utils/transition_model";
-import { buildCompositeEvolutionModel } from "../utils/composite_evolution_model";
 
 const props = defineProps({
   data: { type: Object, required: true },
@@ -431,7 +394,7 @@ const hostRef = ref(null);
 const svgMountRef = ref(null);
 const loading = ref(true);
 const error = ref("");
-const VIEW_MODES = ["hierarchy", "composition", "evolution"];
+const VIEW_MODES = ["hierarchy", "composition"];
 const viewMode = ref(VIEW_MODES.includes(props.fixedViewMode)
   ? props.fixedViewMode
   : new URLSearchParams(window.location.search).get("view") === "sansi"
@@ -528,7 +491,9 @@ const inlineDetailOfficialId = ref(null);
 // 层级树展开状态多为非响应式变量，每次重绘后同步一份快照供持久化，
 // 刷新页面后据此恢复原有展开界面。
 const persistedHierarchyExpansion = ref(null);
-const spaceAwareExpansion = ref(initialState.spaceAwareExpansion ?? false);
+// “展开”开关（沿用状态键 spaceAwareExpansion）：开启时利用空间——切换年份按变化自动展开、
+// 下级过多时错位分两行；关闭时严格按层级一行排布、不自动展开。两种状态下手动展开的分支都会保留。
+const spaceAwareExpansion = ref(initialState.spaceAwareExpansion ?? true);
 const showVirtualNodes = ref(initialState.showVirtualNodes !== false);
 const hierarchyAnimationEnabled = ref(false);
 const svgCache = new Map();
@@ -562,8 +527,11 @@ let hierarchyEdgeIndexCache = {
 };
 let expandedInstitutionGroupIds = [];
 let lastExpandedInstitutionGroupId = null;
-let expandedSubordinateGroupIds = [];
-let lastExpandedSubordinateGroupId = null;
+// 不同制度组的分支之间的最小空档：比组内兄弟间距（18）略宽即可，保持紧凑；
+// 分组靠标题随本组移动、各组总线互不相连来区分。
+const INSTITUTION_BRANCH_GAP = 30;
+// 最近一次层级渲染的空间尺寸，供切换年份时的自动展开估算宽度与层高。
+let lastHierarchyGeometry = null;
 let inlineCompositionScrollOffset = 0;
 let renderRevision = 0;
 let lastExpandedHierarchyId = null;
@@ -582,64 +550,6 @@ let activeTransitionCleanupFrame = null;
 let reduceMotionQuery = null;
 const expandedChangeEvidenceKeys = new Set();
 const transitionTrackItemKeyCache = new WeakMap();
-
-// 服务器接口仍兼容旧的 institution/duty 键；进入新综合时间线前统一
-// 映射为下属机构/职责泳道，避免异步返回后把新泳道重新覆盖成旧结构。
-function normalizeCompositeBands(bands) {
-  if (!bands || typeof bands !== "object") return bands;
-  const subordinate = bands.subordinate || bands.institution || [];
-  const responsibility = bands.responsibility || bands.duty || [];
-  const remap = (items, lane) => (items || []).map((event) => ({
-    ...event,
-    band: lane,
-    laneType: lane,
-  }));
-  return {
-    main: remap(bands.main, "main"),
-    subordinate: remap(subordinate, "subordinate"),
-    staff: remap(bands.staff, "staff"),
-    responsibility: remap(responsibility, "responsibility"),
-  };
-}
-
-function requestCompositeEvents(focusEntityId, year) {
-  if (focusEntityId == null) return;
-  const normalizedYear = Number.isFinite(Number(year)) ? Math.round(Number(year)) : "all";
-  const key = `${focusEntityId}:${normalizedYear}`;
-  if (compositeEventCache.has(key)) return;
-  const params = new URLSearchParams({
-    focus_entity_id: String(focusEntityId),
-    include_details: "1",
-  });
-  if (normalizedYear !== "all") params.set("year", String(normalizedYear));
-  const pending = fetch(`/api/composite-events?${params.toString()}`, { cache: "no-store" })
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.json();
-    })
-    .catch(() => {
-      compositeEventCache.set(key, { error: true });
-      if (compositeEvolutionModelCacheKey === key) refreshTemplate();
-      return null;
-    })
-    .then((result) => {
-      if (!result) return null;
-      compositeEventCache.set(key, result);
-      if (compositeEvolutionModelCacheKey === key && compositeEvolutionModelCache) {
-        compositeEvolutionModelCache.bands = normalizeCompositeBands(result.bands)
-          || compositeEvolutionModelCache.bands;
-        compositeEvolutionModelCache.bandEvents = Object.values(compositeEvolutionModelCache.bands)
-          .flat();
-        // 新焦点的异步事件到达时必须直接可见。此前整带误触会留下
-        // 折叠状态，造成接口已有几十条记录而画面看似为空。
-        compositeExpandedBands.value = new Set(["subordinate", "staff", "responsibility"]);
-        compositeBandScrollOffsets.value = { subordinate: 0, staff: 0, responsibility: 0 };
-        refreshTemplate();
-      }
-      return result;
-    });
-  compositeEventCache.set(key, pending);
-}
 
 const YEAR_MIN = props.data.meta?.yearMin ?? 960;
 const YEAR_MAX = props.data.meta?.yearMax ?? 1279;
@@ -663,25 +573,20 @@ const yearScale = d3.scaleLinear()
   .range([TIMELINE_X_MIN, TIMELINE_X_MAX])
   .clamp(true);
 let TIMELINE_YEAR_WIDTH = yearScale(YEAR_MIN + 1) - yearScale(YEAR_MIN);
-// 沿革案例共用原项目时间轴；确切范围由 iframe 的数据元信息回传。
-const SANSI_CASES = DIRECT_CASES;
+// 沿革图共用原项目时间轴；各机构一律按机构 ID 实时出图，确切范围由 iframe 的数据元信息回传。
+const NO_SANSI_CASE = Object.freeze({ key: "", title: "", rootId: null, start: YEAR_MIN, end: 1280 });
 function sansiDescriptorFor(entityId) {
   const entity = (props.data?.entities || []).find(item => item.id === Number(entityId));
   if (!entity || entity.type !== "机构") return null;
-  return SANSI_CASES.find(item => item.rootId === entity.id)
-    || { key: `entity-${entity.id}`, title: entity.title, rootId: entity.id, start: 960, end: 1280 };
+  return { key: `entity-${entity.id}`, title: entity.title, rootId: entity.id, start: 960, end: 1280 };
 }
 const initialSansiParams = new URLSearchParams(window.location.search);
-const initialCaseKey = initialSansiParams.get("case") || initialState.sansiCase;
-const initialSansiEntity = sansiDescriptorFor(initialSansiParams.get("entity")
-  || (initialSansiParams.has("case") ? SANSI_CASES.find(item => item.key === initialCaseKey)?.rootId : initialState.sansiEntityId));
+const initialSansiEntity = sansiDescriptorFor(initialSansiParams.get("entity") || initialState.sansiEntityId);
 const sansiEntity = ref(initialSansiEntity);
 const evolutionEntryNotice = ref("");
-const sansiCaseKey = ref(initialSansiEntity?.key || (SANSI_CASES.some((item) => item.key === initialCaseKey) ? initialCaseKey : "sansi"));
-const sansiCase = computed(() => (sansiEntity.value?.key === sansiCaseKey.value ? sansiEntity.value : null)
-  || SANSI_CASES.find((item) => item.key === sansiCaseKey.value) || SANSI_CASES[0]);
+const sansiCaseKey = ref(initialSansiEntity?.key || "");
+const sansiCase = computed(() => (sansiEntity.value?.key === sansiCaseKey.value ? sansiEntity.value : null) || NO_SANSI_CASE);
 // 详情补载和草稿预览不更改正式数据版本，不能因此反复卸载沿革图。
-// 已核对的三司静态案例不跟随正式库刷新；其他机构重新读取当前版本。
 // 预画：未进沿革视图时，选中的机构约 0.3 秒后就在隐藏的沿革图里取数、画好；
 // 进入沿革视图若正是这个机构，直接显示同一个 iframe，不再重新加载。
 const SANSI_PREWARM_MS = 300;
@@ -853,10 +758,8 @@ function captureHierarchyExpansion() {
     expandedHierarchyPath: [...expandedHierarchyPath],
     collapsedHierarchyIds: [...collapsedHierarchyIds],
     expandedInstitutionGroupIds: [...expandedInstitutionGroupIds],
-    expandedSubordinateGroupIds: [...expandedSubordinateGroupIds],
     lastExpandedHierarchyId,
     lastExpandedInstitutionGroupId,
-    lastExpandedSubordinateGroupId,
     expandedDetailId: expandedDetailId.value,
     inlineDetailOfficialId: inlineDetailOfficialId.value,
   };
@@ -874,10 +777,8 @@ function applyHierarchyExpansion(saved) {
   collapsedHierarchyIds.clear();
   (saved.collapsedHierarchyIds || []).forEach((id) => collapsedHierarchyIds.add(id));
   expandedInstitutionGroupIds = [...(saved.expandedInstitutionGroupIds || [])];
-  expandedSubordinateGroupIds = [...(saved.expandedSubordinateGroupIds || [])];
   lastExpandedHierarchyId = saved.lastExpandedHierarchyId ?? null;
   lastExpandedInstitutionGroupId = saved.lastExpandedInstitutionGroupId ?? null;
-  lastExpandedSubordinateGroupId = saved.lastExpandedSubordinateGroupId ?? null;
   expandedDetailId.value = saved.expandedDetailId ?? null;
   inlineDetailOfficialId.value = saved.inlineDetailOfficialId ?? null;
   inlineCompositionScrollOffset = 0;
@@ -948,12 +849,10 @@ function applyReparentLayout(proposal, before = null) {
   };
   reparentLayoutProposal.value = proposal;
   // 预览走正式树布局：为新增下级及其整棵子树分配槽位，空间不足则滚动。
-  spaceAwareExpansion.value = true;
   const expanded = captureHierarchyExpansion();
   focusHierarchyContext(entityMap.get(proposal.parentId), true, { expandSelf: true });
   expandedHierarchyPath = [...new Set([...expanded.expandedHierarchyPath, ...expandedHierarchyPath])];
   expandedInstitutionGroupIds = [...new Set([...expanded.expandedInstitutionGroupIds, ...expandedInstitutionGroupIds])];
-  expandedSubordinateGroupIds = [...new Set([...expanded.expandedSubordinateGroupIds, ...expandedSubordinateGroupIds])];
   if (stepVisibleEntityIds) stepVisibleEntityIds = new Set([...stepVisibleEntityIds, proposal.childId, proposal.parentId,
     ...hierarchySubtreeIds(proposal.childId)]);
   hierarchyPanTransitionOverride = { x: hierarchyPanX, y: hierarchyPanY };
@@ -1003,10 +902,6 @@ function currentCanvasYear() {
   return Number.isFinite(Number(selectedRange.value[0]))
     ? Math.round(Number(selectedRange.value[0]))
     : YEAR_MIN;
-}
-
-function evolutionEntryYear() {
-  return evolutionEntryContext.value?.entryYear ?? currentCanvasYear();
 }
 
 function setEvolutionEntryContext(entityId, sourceView) {
@@ -1073,9 +968,6 @@ function restoreCanvasState(state) {
   if (restoredSansiEntity) {
     sansiEntity.value = restoredSansiEntity;
     sansiCaseKey.value = restoredSansiEntity.key;
-  } else if (SANSI_CASES.some((item) => item.key === state.sansiCase)) {
-    sansiEntity.value = null;
-    sansiCaseKey.value = state.sansiCase;
   }
   if (state.sansiViewState) {
     sansiViewStates.value[sansiCase.value.rootId] = sanitizeSansiViewState(state.sansiViewState);
@@ -1187,7 +1079,7 @@ watch(selectedId, (entityId) => emit("detail-entity-change", entityId), {
 // ── 三司图视图（?view=sansi）：沿用层级视图的整张画板与左栏（机构分类、数据筛选、时间线、详情及其折叠、拖宽），
 // 主区（左栏右界到主区右界、标题栏以下到左栏框底）盖上三司直属机构沿革图（public/sansi-direct，嵌入模式）。
 // 选中互通：图中点选机构 → 左栏时间线、详情随之切换；左栏搜索等选中机构 → 图中随之聚焦。
-const sansiActive = computed(() => sansiOn.value && viewMode.value === "hierarchy");
+const sansiActive = computed(() => sansiOn.value && viewMode.value === "hierarchy" && sansiCase.value.rootId != null);
 watch(() => [sansiActive.value, sansiCaseKey.value, props.dataVersion, sansiModelStatus.value], () => {
   const status = sansiModelStatus.value;
   const ready = status?.entityId === sansiCase.value.rootId && status?.version === props.dataVersion;
@@ -1241,11 +1133,41 @@ function enterSansiView(entityId = null, sourceView = viewMode.value) {
   else renderTemplate();
 }
 function leaveSansiView() {
+  const target = sansiHierarchyTarget();
   sansiOn.value = false;
   sansiWarp = null;
   syncSansiRoute(false);
+  if (target) openHierarchyFromEvolution({ ...target, reason: "sansi-entry" });
   renderTemplate();
 }
+// 沿革图 → 层级图的落点：机构取图中当前选中的（选中官职则由层级图换成所属机构）；
+// 年份取时间轴上选定的单一年份（点事件图标、左栏记载都会把时间轴移到该年），
+// 该机构那年不存在或未选定单一年份时，退回它最早存在的年份。
+function sansiHierarchyTarget() {
+  const entity = entityMap.get(selectedId.value) || entityMap.get(sansiCase.value.rootId);
+  if (!entity) return null;
+  const visible = (year) => yearSnapshot(year).entityIds.has(entity.id);
+  const chosen = singleSelectedYear();
+  const year = chosen != null && visible(chosen) ? chosen : searchNavigationYear({
+    timepoints: props.data.timepoints[String(entity.id)] || [],
+    minYear: YEAR_MIN, maxYear: YEAR_MAX, isVisible: visible,
+  }) ?? chosen;
+  return { entityId: entity.id, year };
+}
+// 沿革图右下角（图例行右侧空白）的跳转按钮，随选中机构与时间轴年份更新
+const sansiJump = computed(() => {
+  const frame = sansiFrameStyle.value;
+  if (!sansiActive.value || frame.display === "none" || frame.left == null) return null;
+  const target = sansiHierarchyTarget();
+  const entity = target && entityMap.get(target.entityId);
+  if (!entity || target.year == null) return null;
+  const right = window.innerWidth - (parseFloat(frame.left) + parseFloat(frame.width));
+  return {
+    year: target.year, title: entity.title,
+    tip: `切到层级图：${target.year}年截面，展开并选中「${entity.title}」`,
+    style: { bottom: `${window.innerHeight - parseFloat(frame.top) - parseFloat(frame.height) + 4}px`, right: `${right + 10}px` },
+  };
+});
 const sansiFrameRef = ref(null);
 const sansiFrameStyle = ref({ display: "none" });
 let sansiCaseReady = false;
@@ -3439,29 +3361,6 @@ function focusHierarchyContext(entity, revealPath = false, { expandSelf = false 
       : context.path.slice(0, -1);
     expandedHierarchyPath = pathToExpand;
     lastExpandedHierarchyId = entity.id ?? expandedHierarchyPath.at(-1) ?? null;
-    const nextSubordinateGroupIds = spaceAwareExpansion.value ? [...expandedSubordinateGroupIds] : [];
-    for (let index = 0; index < context.path.length - 1; index += 1) {
-      const parent = entityMap.get(context.path[index]);
-      const child = entityMap.get(context.path[index + 1]);
-      const group = subordinateGroupFor(parent?.title, child?.title);
-      if (!group) continue;
-      const groupId = subordinateGroupId(parent.id, group);
-      nextSubordinateGroupIds.push(groupId);
-      lastExpandedSubordinateGroupId = groupId;
-    }
-    if (expandSelf) {
-      const childEdges = childrenFor(entity.id);
-      for (const edge of childEdges) {
-        const child = entityMap.get(edge.child);
-        const group = subordinateGroupFor(entity?.title, child?.title);
-        if (group) {
-          const groupId = subordinateGroupId(entity.id, group);
-          nextSubordinateGroupIds.push(groupId);
-          lastExpandedSubordinateGroupId = groupId;
-        }
-      }
-    }
-    expandedSubordinateGroupIds = [...new Set(nextSubordinateGroupIds)];
     hierarchyPanFocusId = entity.id;
   }
   return context;
@@ -3478,6 +3377,114 @@ function hierarchyRootEntities(category) {
       && entityActive(entity.id)
       && !childIds.has(entity.id)
   );
+}
+
+// 切换年份后按当年前后的结构变化自动展开层级（算法见 utils/auto_expansion.js）。
+// 单元树与 categoryForestData 的分组规则一致，但全部展开，供规划函数挑选。
+function autoExpandHierarchyForYear(year) {
+  const geometry = lastHierarchyGeometry;
+  const category = selectedCategory.value;
+  if (!geometry || !structuralChangeIndex || !category || !CATEGORY_NAMES.includes(category)) return false;
+  const virtualWidth = (title) => Math.max(geometry.emperorWidth, String(title || "").length * 17.14 + 24);
+  const placed = new Set();
+  const entityUnit = (id) => {
+    const entity = entityMap.get(id);
+    if (!entity || placed.has(id)) return null;
+    placed.add(id);
+    const childIds = childrenFor(id)
+      .map((edge) => edge.child)
+      .filter((childId) => !placed.has(childId))
+      .sort(compareInstitutionIds);
+    return {
+      id,
+      kind: "entity",
+      width: 34,
+      children: childIds.map(entityUnit).filter(Boolean),
+    };
+  };
+  const rootIds = hierarchyRootEntities(category).map((entity) => entity.id).sort(compareInstitutionIds);
+  const pseudoRootId = `category:${category}`;
+  const groups = showVirtualNodes.value
+    ? groupInstitutionRootIds(rootIds, entityMap, category, institutionGroupNames[category] || [])
+      .map(({ group, rootIds: groupRootIds }) => {
+        const id = institutionGroupId(category, group);
+        return {
+          id,
+          kind: "group",
+          width: virtualWidth(group),
+          centerX: geometry.groupCenters.get(id),
+          children: groupRootIds.map(entityUnit).filter(Boolean),
+        };
+      })
+    : [{ id: pseudoRootId, kind: "group", width: 0, children: rootIds.map(entityUnit).filter(Boolean) }];
+
+  // 官职的变化记到它所属的机构上；已撤的机构记到它此刻仍在的上级上。
+  const staffOrgs = new Map();
+  for (const edge of staffEdgesForView()) {
+    if (!staffOrgs.has(edge.official)) staffOrgs.set(edge.official, []);
+    staffOrgs.get(edge.official).push(edge.org);
+  }
+  const allParents = new Map();
+  for (const edge of props.data.hierarchyEdges || []) {
+    if (!allParents.has(edge.child)) allParents.set(edge.child, []);
+    allParents.get(edge.child).push(edge.parent);
+  }
+  const resolveEntity = (id) => {
+    if (placed.has(id)) return [id];
+    if (staffOrgs.has(id)) return staffOrgs.get(id).filter((org) => placed.has(org));
+    return (allParents.get(id) || []).filter((parent) => placed.has(parent));
+  };
+  const changes = structuralChangeIndex.changes
+    .filter((change) => Math.abs(change.eventYear - year) <= CHANGE_WINDOW_YEARS)
+    .map((change) => ({
+      eventYear: change.eventYear,
+      entityIds: [...change.sourceIds, ...change.targetIds, change.previousParentId, change.nextParentId],
+    }));
+  for (const event of staffChangeEvents(toRaw(props.data))) {
+    if (Math.abs(event.year - year) > CHANGE_WINDOW_YEARS) continue;
+    changes.push({
+      eventYear: event.year,
+      entityIds: [event.org],
+      scale: event.first ? STAFF_ADDED_SCALE : STAFF_UPDATED_SCALE,
+    });
+  }
+  const interest = changeInterest(changes, year, { resolveEntity });
+  // 当前选中的机构也算一点关注，保证它所在的路径优先露出。
+  if (selectedId.value != null && placed.has(selectedId.value)) {
+    interest.set(selectedId.value, (interest.get(selectedId.value) || 0) + 0.5);
+  }
+
+  const planInput = {
+    groups,
+    interest,
+    previous: new Set([...expandedInstitutionGroupIds, ...expandedHierarchyPath]),
+    open: showVirtualNodes.value ? [] : [pseudoRootId],
+    geometry: {
+      // 估算比实际排布略紧（表亲间距、卡片描边），两侧各留一点余量。
+      left: geometry.left + 24,
+      right: geometry.right - 24,
+      sibling: 18,
+      cousin: 30,
+      branchGap: INSTITUTION_BRANCH_GAP,
+      maxY: geometry.maxY,
+      rowStep: geometry.entityStep,
+      step: (parentKind, childKind) => (
+        childKind === "subgroup" ? geometry.intoSubgroupStep
+          : parentKind === "subgroup" ? geometry.outOfSubgroupStep
+            : geometry.entityStep
+      ),
+    },
+  };
+  const plan = planAutoExpansion(planInput);
+  collapsedHierarchyIds.delete(pseudoRootId);
+  expandedInstitutionGroupIds = plan.institutionGroupIds.filter((id) => id !== pseudoRootId);
+  expandedHierarchyPath = plan.hierarchyPath;
+  lastExpandedInstitutionGroupId = expandedInstitutionGroupIds[0] ?? null;
+  lastExpandedHierarchyId = expandedHierarchyPath.at(-1) ?? null;
+  // 规划结果按画布宽度估算，平移归零即可整体看到。
+  hierarchyPanX = 0;
+  hierarchyPanY = 0;
+  return true;
 }
 
 function categoryFocus(category) {
@@ -3704,23 +3711,13 @@ function hierarchyTreeData(rootId, depth = 0, visiting = new Set()) {
   const childTree = (id, childDepth) => stepVisibleEntityIds && !stepVisibleEntityIds.has(id) ? null : (ghostTag.has(id)
     ? ghostTreeNode(id, ghostTag.get(id))
     : hierarchyTreeData(id, childDepth, nextVisiting));
-  const groupedChildren = shouldExpand
-    && showVirtualNodes.value
-    ? buildSubordinateGroupNodes({
-      parent: entity,
-      childIds: childIdsWithGhosts,
-      entityMap,
-      expandedGroupIds: expandedSubordinateGroupIds,
-      treeForChild: (id) => childTree(id, depth + 2),
-    })
-    : null;
   const shownChildren = shouldExpand ? childIdsWithGhosts : [];
   return {
     id: rootId,
     title: entity.title,
     childCount: allChildren.length,
     hiddenCount: shouldExpand ? 0 : allChildren.length,
-    children: groupedChildren || shownChildren
+    children: shownChildren
       .map((id) => childTree(id, depth + 1))
       .filter(Boolean),
   };
@@ -3747,13 +3744,6 @@ function renderExpansionCandidate() {
 function renderInstitutionGroupCandidate() {
   expandedInstitutionGroupIds = institutionGroupsAfterLayout({
     candidateIds: expandedInstitutionGroupIds,
-  });
-  refreshTemplate();
-}
-
-function renderSubordinateGroupCandidate() {
-  expandedSubordinateGroupIds = institutionGroupsAfterLayout({
-    candidateIds: expandedSubordinateGroupIds,
   });
   refreshTemplate();
 }
@@ -4900,6 +4890,13 @@ function renderDynamicHierarchy(svg) {
   d3.tree()
     .nodeSize([52, depthGap])
     .separation(hierarchyCardSeparation(root, nodeLeftExtent, nodeRightExtent))(root);
+  // 下级过多时错位分成两行（连线从上一行的缝隙直落），并重新紧排受影响的祖先，见 hierarchy_wrap.js。
+  // 关闭“利用空间展开”时不分行，严格按层级一行排布。
+  applyWrapLayout(root, {
+    leftExtent: nodeLeftExtent,
+    rightExtent: nodeRightExtent,
+    ...(spaceAwareExpansion.value ? {} : { max: Infinity }),
+  });
   const hierarchyNodes = root.descendants();
 
   // 制度组是稳定导航层，必须完整铺在中央区域；下方机构树单独按当前组定位。
@@ -4939,10 +4936,8 @@ function renderDynamicHierarchy(svg) {
       continue;
     }
     const branchNodes = expandedInstitutionGroupNode.descendants().slice(1);
-    const anchorId = expansionAnchorId(
-      expandedHierarchyPath,
-      spaceAwareExpansion.value || expandedInstitutionGroupNodes.length > 1
-    );
+    // 已展开的分支始终全部保留，不再以单条展开路径为锚点。
+    const anchorId = expansionAnchorId(expandedHierarchyPath, true);
     const branchFocus = branchNodes.find((node) => node.data.id === anchorId);
     if (branchFocus) focusedBranchNode = branchFocus;
     const minOffset = d3.min(
@@ -5076,7 +5071,7 @@ function renderDynamicHierarchy(svg) {
         parentOffsets.bottom,
         childOffsets.top,
         24,
-      ));
+      ) + node.wrapRow * (childOffsets.bottom - childOffsets.top + 24));
     }
   }
 
@@ -5093,17 +5088,28 @@ function renderDynamicHierarchy(svg) {
     else if (node.depth === 0) y = (147.15 + contentShift());
     else if (node.depth === 1) y = 221.11 + contentShift();
     else if (node.depth === 2) y = institutionDepthY;
-    else if (node.data.isSubordinateGroup || node.parent.data.isSubordinateGroup) {
-      y = nextHierarchyLayerY(
-        hierarchyLayerY(node.parent),
-        nodeVerticalOffsets(node.parent).bottom,
-        nodeVerticalOffsets(node).top,
-        realLayerClearance,
-      );
-    } else y = hierarchyLayerY(node.parent) + depthGap;
+    else y = hierarchyLayerY(node.parent) + depthGap;
+    // 分行排布的第 n 行再往下错 n 层。
+    if (showVirtualNodes.value) y += node.wrapRow * depthGap;
     layerYCache.set(node, y);
     return y;
   };
+  {
+    const card = nodeVerticalOffsets({ data: {} });
+    const virtualHalf = Number(emperorRect.getAttribute("height")) / 2;
+    const plainStep = nextHierarchyLayerY(0, card.bottom, card.top, 24);
+    const firstLevelY = showVirtualNodes.value ? institutionDepthY : 147.15 + contentShift() + plainStep;
+    lastHierarchyGeometry = {
+      left: area.left,
+      right: area.right,
+      groupCenters: new Map(institutionGroupRowX),
+      emperorWidth: Number(emperorRect.getAttribute("width")),
+      maxY: area.bottom - firstLevelY - card.bottom,
+      entityStep: showVirtualNodes.value ? depthGap : plainStep,
+      intoSubgroupStep: nextHierarchyLayerY(0, card.bottom, -virtualHalf, realLayerClearance),
+      outOfSubgroupStep: nextHierarchyLayerY(0, virtualHalf, card.top, realLayerClearance),
+    };
+  }
 
   const nodeLayout = new Map(hierarchyNodes.map((node) => {
     let x;
@@ -5174,8 +5180,10 @@ function renderDynamicHierarchy(svg) {
         })),
       ];
     }
+    // 错位分行时各行共用第一行上方的同一条总线，后一行的连线从上一行的缝隙直落。
+    const wrapBusTop = node.wrapRows ? Math.min(...targets.map((target) => target.top)) : null;
     return targets.map((target, index) => {
-      const middleY = (source.bottom + target.top) / 2;
+      const middleY = (source.bottom + (wrapBusTop ?? target.top)) / 2;
       return {
         points: [
           [source.x, source.bottom], [source.x, middleY],
@@ -5233,7 +5241,10 @@ function renderDynamicHierarchy(svg) {
         }
         return { id: branchNode.data.id, bounds };
       });
-    const packedBranches = pushOverlappingBranches(branches, 24);
+    const packedBranches = pushOverlappingBranches(branches, INSTITUTION_BRANCH_GAP);
+    // 推开时制度组标题随本组机构一起移动：标题若留在原位，被推开的机构就离开了自己的标题，
+    // 几组的总线首尾相接连成一条，分不清各机构属于哪一组。
+    const branchMovingNodes = (branchNode) => branchNode.descendants();
     const groupById = new Map(
       packingBranchNodes.map((node) => [node.data.id, node]),
     );
@@ -5247,13 +5258,22 @@ function renderDynamicHierarchy(svg) {
       const group = groupById.get(id);
       if (!group) continue;
       if (!delta) continue;
-      group.descendants().forEach((node) => {
+      branchMovingNodes(group).forEach((node) => {
         shiftLayout(nodeLayout.get(node), delta);
       });
     }
+    // 推开后整体放得下却越出画布边缘（推开只向右）时，整体平移回画布内，免得一进来就要拖动。
+    const packedLayouts = packingBranchNodes.flatMap(branchMovingNodes).map((node) => nodeLayout.get(node)).filter(Boolean);
+    const packedLeft = d3.min(packedLayouts, (layout) => layout.left ?? layout.x - (layout.width || 34) / 2);
+    const packedRight = d3.max(packedLayouts, (layout) => layout.right ?? layout.x + (layout.width || 34) / 2);
+    if (packedRight - packedLeft <= area.right - area.left) {
+      const inward = packedLeft < area.left ? area.left - packedLeft
+        : packedRight > area.right ? area.right - packedRight : 0;
+      if (inward) packedLayouts.forEach((layout) => shiftLayout(layout, inward));
+    }
   }
 
-  if (!spaceAwareExpansion.value && focusedBranchNode?.children?.length) {
+  if (focusedBranchNode?.children?.length) {
     const descendantLayouts = focusedBranchNode.descendants()
       .slice(1)
       .map((node) => nodeLayout.get(node));
@@ -5638,11 +5658,7 @@ function renderDynamicHierarchy(svg) {
     nodeGroup.setAttribute("tabindex", "0");
     if (!node.data.isVirtual && !node.data.isGhost) nodeGroup.dataset.entityId = String(node.data.id);
     if (node.data.isVirtual) {
-      nodeGroup.dataset.virtualRole = node.data.isInstitutionGroup
-        ? "institution-group"
-        : node.data.isSubordinateGroup
-          ? "subordinate-group"
-          : "category-root";
+      nodeGroup.dataset.virtualRole = node.data.isInstitutionGroup ? "institution-group" : "category-root";
       nodeGroup.setAttribute("aria-label", `${node.data.title}，${node.data.childCount}项`);
       const rootRect = emperorRect.cloneNode(true);
       rootRect.style.removeProperty("display");
@@ -5674,9 +5690,7 @@ function renderDynamicHierarchy(svg) {
     if (label && !node.data.isVirtual && !node.data.isGhost) label.dataset.entityId = String(node.data.id);
     const isExpanded = node.data.isInstitutionGroup
       ? expandedInstitutionGroupIds.includes(node.data.id)
-      : node.data.isSubordinateGroup
-        ? expandedSubordinateGroupIds.includes(node.data.id)
-        : node.data.isVirtual
+      : node.data.isVirtual
           ? !collapsedHierarchyIds.has(node.data.id)
           : expandedHierarchyPath.includes(node.data.id);
     if (!node.data.isVirtual && node.data.id !== selectedId.value && !isExpanded) {
@@ -5837,32 +5851,18 @@ function renderDynamicHierarchy(svg) {
       hierarchyReturnNotice.value = null;
       changeTrackGroup.value = null;
       hierarchyPanFocusId = node.data.id;
-      if (node.data.isSubordinateGroup) {
-        const wasExpanded = expandedSubordinateGroupIds.includes(node.data.id);
-        expandedSubordinateGroupIds = toggleInstitutionGroupIds(
-          expandedSubordinateGroupIds,
-          node.data.id,
-          spaceAwareExpansion.value
-        );
-        if (!wasExpanded) lastExpandedSubordinateGroupId = node.data.id;
-        if (!wasExpanded) {
-          revealManualBranch(node.data);
-          renderSubordinateGroupCandidate();
-          return;
-        }
-      } else if (node.data.isInstitutionGroup) {
+      if (node.data.isInstitutionGroup) {
         const wasExpanded = expandedInstitutionGroupIds.includes(node.data.id);
         expandedInstitutionGroupIds = toggleInstitutionGroupIds(
           expandedInstitutionGroupIds,
           node.data.id,
-          spaceAwareExpansion.value
+          true
         );
         if (!wasExpanded) lastExpandedInstitutionGroupId = node.data.id;
         expandedHierarchyPath = hierarchyPathAfterInstitutionGroupToggle(
           expandedHierarchyPath,
-          spaceAwareExpansion.value,
+          true,
         );
-        if (!spaceAwareExpansion.value) lastExpandedHierarchyId = null;
         if (!wasExpanded) {
           revealManualBranch(node.data);
           renderInstitutionGroupCandidate();
@@ -5922,7 +5922,7 @@ function renderDynamicHierarchy(svg) {
               expandedHierarchyPath = mergeExpansionPaths(
                 expandedHierarchyPath,
                 fallbackPath,
-                spaceAwareExpansion.value
+                true
               );
               lastExpandedHierarchyId = node.data.id;
               renderExpansionCandidate();
@@ -6342,54 +6342,6 @@ function renderDynamicComposition(svg) {
 
 const evolutionTemplateCache = new WeakMap();
 
-function hideEvolutionExamples(svg) {
-  hierarchyTemplates(svg);
-  if (evolutionTemplateCache.has(svg)) return;
-  [...svg.children].forEach((element) => {
-    if (["defs", "style", "image"].includes(element.tagName.toLowerCase())) return;
-    if (normalizeText(element).startsWith("宋朝的职官体系是自秦朝以来")) {
-      element.classList.add("evolution-intro-copy");
-      element.style.display = "none";
-    }
-    const point = position(element);
-    const bounds = elementBounds(element);
-    const x = point?.x ?? bounds?.x;
-    const y = point?.y ?? bounds?.y;
-    if (x == null || y == null) return;
-    if (x >= 58 && x <= 480 && y >= 270 && y <= 478) {
-      element.style.display = "none";
-    }
-  });
-  evolutionTemplateCache.set(svg, true);
-}
-
-function evolutionFocusEntities() {
-  return evolutionEntityIds.value
-    .map((entityId) => entityMap.get(entityId))
-    .filter(Boolean)
-    .slice(0, 4);
-}
-
-function ensureEvolutionFocus() {
-  let focusEntities = evolutionFocusEntities();
-  if (!focusEntities.length) {
-    const fallback = entityMap.get(selectedId.value) || categoryFocus(selectedCategory.value);
-    if (fallback) {
-      evolutionEntityIds.value = [fallback.id];
-      selectedId.value = fallback.id;
-      focusEntities = [fallback];
-    }
-  }
-  if (evolutionMode.value === "single" && focusEntities.length > 1) {
-    const activeId = focusEntities.some((entity) => entity.id === selectedId.value)
-      ? selectedId.value
-      : focusEntities[0].id;
-    evolutionEntityIds.value = [activeId];
-    focusEntities = [entityMap.get(activeId)].filter(Boolean);
-  }
-  return focusEntities;
-}
-
 const COMPARISON_PLOT_BOUNDS = {
   x: 520,
   y: 238,
@@ -6407,741 +6359,7 @@ const COMPARISON_VIEWBOX = {
   height: 750,
 };
 
-function comparisonPaneScale() {
-  const propValue = Number(props.comparisonScale);
-  if (Number.isFinite(propValue) && propValue > 0) return propValue;
-  const queryValue = new URLSearchParams(window.location.search).get("comparisonScale");
-  const parsed = Number(queryValue);
-  return Number.isFinite(parsed) && parsed > 0
-    ? parsed
-    : COMPARISON_PANE_SCALE;
-}
-
-function createComparisonChildSvg() {
-  const child = svgCache.get(HIERARCHY_DESIGN_URL).cloneNode(true);
-  child.removeAttribute("width");
-  child.removeAttribute("height");
-  child.setAttribute(
-    "viewBox",
-    `${COMPARISON_VIEWBOX.x} ${COMPARISON_VIEWBOX.y} ${COMPARISON_VIEWBOX.width} ${COMPARISON_VIEWBOX.height}`
-  );
-  // 保持原设计稿比例；空间通过裁剪区和上沿对齐利用，不能靠非等比拉伸。
-  child.setAttribute("preserveAspectRatio", "xMidYMin meet");
-  child.classList.add("comparison-child-svg");
-  return child;
-}
-
-function retainComparisonLayer(child, selector) {
-  [...child.children].forEach((element) => {
-    const tag = element.tagName.toLowerCase();
-    if (["defs", "style"].includes(tag) || element.matches(selector)) return;
-    element.remove();
-  });
-}
-
-function hideComparisonPlotExamples(svg) {
-  const area = COMPARISON_PLOT_BOUNDS;
-  for (const element of [...svg.children]) {
-    const tag = element.tagName.toLowerCase();
-    if (["defs", "style", "image"].includes(tag)) continue;
-    if (element.classList.contains("detail-panel-group")) continue;
-    const bounds = elementBounds(element);
-    const textPoints = [...element.querySelectorAll("text")]
-      .map((text) => position(text))
-      .filter(Boolean);
-    const overlaps = (bounds
-      && bounds.x < area.x + area.width
-      && bounds.x + bounds.width > area.x
-      && bounds.y < area.y + area.height
-      && bounds.y + bounds.height > area.y)
-      || textPoints.some((point) => (
-        point.x >= area.x - 20
-        && point.x <= area.x + area.width + 20
-        && point.y >= area.y - 20
-        && point.y <= area.y + area.height + 20
-      ));
-    if (overlaps) element.style.display = "none";
-  }
-}
-
-function comparisonPointerPoint(svg, event) {
-  const point = svg.createSVGPoint();
-  point.x = event.clientX;
-  point.y = event.clientY;
-  const matrix = svg.getScreenCTM();
-  return matrix ? point.matrixTransform(matrix.inverse()) : { x: event.clientX, y: event.clientY };
-}
-
-function clampComparisonPaneOffset(svg, baseX, baseY, width, height, offset) {
-  const viewBox = svg.viewBox?.baseVal;
-  const bounds = viewBox?.width
-    ? viewBox
-    : { x: 0, y: 0, width: 1920, height: 1080 };
-  const handleTop = baseY - 30;
-  return {
-    x: Math.max(bounds.x - baseX, Math.min(
-      bounds.x + bounds.width - baseX - width,
-      offset.x,
-    )),
-    y: Math.max(bounds.y - handleTop, Math.min(
-      bounds.y + bounds.height - baseY - height,
-      offset.y,
-    )),
-  };
-}
-
-function bindComparisonPaneDrag(svg, group, handle, key, baseX, baseY, width, height) {
-  const apply = (offset) => {
-    group.setAttribute("transform", `translate(${offset.x} ${offset.y})`);
-  };
-  const save = (offset) => {
-    comparisonPaneOffsets.value = {
-      ...comparisonPaneOffsets.value,
-      [key]: { ...offset },
-    };
-    apply(offset);
-  };
-  apply(clampComparisonPaneOffset(
-    svg,
-    baseX,
-    baseY,
-    width,
-    height,
-    comparisonPaneOffsets.value[key] || { x: 0, y: 0 },
-  ));
-
-  let drag = null;
-  handle.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const startOffset = comparisonPaneOffsets.value[key] || { x: 0, y: 0 };
-    drag = {
-      pointerId: event.pointerId,
-      start: comparisonPointerPoint(svg, event),
-      startOffset: { ...startOffset },
-      current: { ...startOffset },
-    };
-    handle.setPointerCapture?.(event.pointerId);
-    handle.classList.add("is-dragging");
-  });
-  handle.addEventListener("pointermove", (event) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    const point = comparisonPointerPoint(svg, event);
-    drag.current = clampComparisonPaneOffset(svg, baseX, baseY, width, height, {
-      x: drag.startOffset.x + point.x - drag.start.x,
-      y: drag.startOffset.y + point.y - drag.start.y,
-    });
-    apply(drag.current);
-  });
-  const finishDrag = (event) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    handle.releasePointerCapture?.(event.pointerId);
-    handle.classList.remove("is-dragging");
-    save(drag.current);
-    drag = null;
-  };
-  handle.addEventListener("pointerup", finishDrag);
-  handle.addEventListener("pointercancel", finishDrag);
-  handle.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    save({ x: 0, y: 0 });
-  });
-  handle.addEventListener("keydown", (event) => {
-    const delta = event.shiftKey ? 20 : 8;
-    const movement = {
-      ArrowLeft: [-delta, 0],
-      ArrowRight: [delta, 0],
-      ArrowUp: [0, -delta],
-      ArrowDown: [0, delta],
-    }[event.key];
-    if (!movement) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const current = comparisonPaneOffsets.value[key] || { x: 0, y: 0 };
-    save(clampComparisonPaneOffset(svg, baseX, baseY, width, height, {
-      x: current.x + movement[0],
-      y: current.y + movement[1],
-    }));
-  });
-}
-
-function renderDynamicComparison(svg) {
-  hideEvolutionExamples(svg);
-  hideComparisonPlotExamples(svg);
-  svg.querySelector(".dynamic-comparison-layer")?.remove();
-
-  const layer = svgElement("g", { class: "dynamic-comparison-layer" });
-  const blockWidth = (COMPARISON_PLOT_BOUNDS.width - COMPARISON_GAP) / 2;
-  const leftX = COMPARISON_PLOT_BOUNDS.x;
-  const rightX = leftX + blockWidth + COMPARISON_GAP;
-  const leftSvg = createComparisonChildSvg();
-  const rightSvg = createComparisonChildSvg();
-  const paneScale = Math.max(0.1, comparisonPaneScale());
-  const childWidth = blockWidth * paneScale;
-  const childHeight = COMPARISON_PLOT_BOUNDS.height * paneScale;
-  const createPaneViewport = (child, x, key, title) => {
-    // 不再用固定 clipPath 截断放大后的画板；每一侧改成独立的 HTML 滚动视口。
-    // 这样比例超过 100% 时内容仍然完整存在，只是通过滚动查看超出部分。
-    const paneGroup = svgElement("g", { class: `comparison-pane-group comparison-pane-${key}` });
-    const viewport = svgElement("foreignObject", {
-      class: "comparison-pane-viewport",
-      x,
-      y: COMPARISON_PLOT_BOUNDS.y,
-      width: blockWidth,
-      height: COMPARISON_PLOT_BOUNDS.height,
-    });
-    const scroll = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    scroll.className = "comparison-pane-scroll";
-    scroll.setAttribute("role", "region");
-    scroll.setAttribute("aria-label", `${title}可滚动画布`);
-    const stage = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    stage.className = "comparison-pane-stage";
-    stage.style.width = `${Math.max(blockWidth, childWidth)}px`;
-    stage.style.height = `${Math.max(COMPARISON_PLOT_BOUNDS.height, childHeight)}px`;
-    child.setAttribute("x", "0");
-    child.setAttribute("y", "0");
-    child.setAttribute("width", String(childWidth));
-    child.setAttribute("height", String(childHeight));
-    stage.appendChild(child);
-    scroll.appendChild(stage);
-    viewport.appendChild(scroll);
-    const handle = svgElement("g", {
-      class: "comparison-pane-drag-handle",
-      role: "button",
-      tabindex: "0",
-      "aria-label": `拖动${title}整体位置；双击复位`,
-    });
-    handle.appendChild(svgElement("rect", {
-      class: "comparison-pane-drag-surface",
-      x,
-      y: COMPARISON_PLOT_BOUNDS.y - 28,
-      width: blockWidth,
-      height: 24,
-      rx: 2,
-    }));
-    const heading = svgElement("text", {
-      class: "comparison-pane-heading",
-      x: x + blockWidth / 2,
-      y: COMPARISON_PLOT_BOUNDS.y - 11,
-      "text-anchor": "middle",
-    });
-    setText(heading, title);
-    const hint = svgElement("title");
-    setText(hint, `按住拖动${title}整体位置；双击恢复默认位置`);
-    handle.append(heading, hint);
-    paneGroup.append(handle, viewport);
-    bindComparisonPaneDrag(
-      svg,
-      paneGroup,
-      handle,
-      key,
-      x,
-      COMPARISON_PLOT_BOUNDS.y,
-      blockWidth,
-      COMPARISON_PLOT_BOUNDS.height,
-    );
-    return paneGroup;
-  };
-  layer.append(
-    createPaneViewport(leftSvg, leftX, "hierarchy", "层级结构"),
-    createPaneViewport(rightSvg, rightX, "evolution", "时间沿革"),
-  );
-  const divider = svgElement("line", {
-    class: "comparison-pane-divider",
-    x1: String(leftX + blockWidth + COMPARISON_GAP / 2),
-    x2: String(leftX + blockWidth + COMPARISON_GAP / 2),
-    y1: String(COMPARISON_PLOT_BOUNDS.y),
-    y2: String(COMPARISON_PLOT_BOUNDS.y + COMPARISON_PLOT_BOUNDS.height),
-  });
-  layer.appendChild(divider);
-  svg.appendChild(layer);
-
-  // 先在各自的嵌套画板中运行原有渲染器，保留节点/事件处理器，
-  // 再移除设计稿示例，只留下动态层；不会复制整张页面。
-  renderDynamicHierarchy(leftSvg);
-  retainComparisonLayer(leftSvg, ".dynamic-tree-viewport");
-  renderDynamicEvolution(rightSvg);
-  // 对照区只保留时间轴本体；对象选择器属于独立演变视图入口，
-  // 放在双栏中会覆盖层级内容并造成误解。
-  rightSvg.querySelector(".evolution-selector-layer")?.remove();
-  retainComparisonLayer(rightSvg, ".dynamic-evolution-layer");
-
-  svg.__evolutionModel = rightSvg.__evolutionModel;
-  svg.__evolutionLayout = rightSvg.__evolutionLayout;
-}
-
-function renderDynamicEvolution(svg) {
-  hideEvolutionExamples(svg);
-  const focusEntities = ensureEvolutionFocus();
-  const focusIds = focusEntities.map((entity) => entity.id);
-  const modelKey = focusIds.join(":");
-  if (!evolutionModelCache || evolutionModelCacheKey !== modelKey) {
-    evolutionModelCache = buildEvolutionModel(
-      props.data,
-      focusIds,
-      { yearMin: YEAR_MIN, yearMax: YEAR_MAX },
-    );
-    evolutionModelCacheKey = modelKey;
-    evolutionLayoutCacheKey = "";
-    evolutionLayoutCache = null;
-  }
-  const compositeFocusId = selectedId.value ?? focusIds[0] ?? null;
-  const compositeYear = Number(selectedRange.value?.[0]);
-  const compositeApiKey = `${String(compositeFocusId ?? "")}:${Number.isFinite(compositeYear) ? compositeYear : "all"}`;
-  // 服务端事件缓存只代表正式库。草稿预览时必须使用 props.data 中已应用
-  // 补丁的本地模型，否则编制/职级修改会被旧接口结果重新覆盖。
-  const compositeKey = props.data?.revisionPreview
-    ? `${compositeApiKey}:draft`
-    : compositeApiKey;
-  if (compositeEvolutionModelCacheKey !== compositeKey) {
-    compositeEvolutionModelCache = compositeFocusId == null
-      ? null
-      : buildCompositeEvolutionModel(props.data, compositeFocusId, {
-        yearMin: YEAR_MIN,
-        yearMax: YEAR_MAX,
-        year: compositeYear,
-      });
-    compositeEvolutionModelCacheKey = compositeKey;
-    const restoredExpanded = compositeEvolutionModelCache
-      ? [...compositeExpandedEntityIds.value]
-        .filter((id) => compositeEvolutionModelCache.nodesById?.has(id))
-      : [];
-    compositeExpandedEntityIds.value = compositeFocusId == null
-      ? new Set()
-      : new Set([compositeFocusId, ...restoredExpanded]);
-    compositeScopeScrollOffset.value = 0;
-    compositeStaffScrollOffset.value = 0;
-    compositeExpandedBands.value = new Set(["subordinate", "staff", "responsibility"]);
-    compositeBandScrollOffsets.value = { subordinate: 0, staff: 0, responsibility: 0 };
-    compositeSelectedEvent.value = null;
-  }
-  if (!props.data?.revisionPreview) requestCompositeEvents(compositeFocusId, compositeYear);
-  const compositeApiResult = props.data?.revisionPreview
-    ? null
-    : compositeEventCache.get(compositeApiKey);
-  const compositeEventsLoading = !props.data?.revisionPreview && Boolean(compositeEvolutionModelCache)
-    && !compositeApiResult?.bands
-    && compositeApiResult?.error !== true;
-  const compositeEventsError = compositeApiResult?.error === true;
-  if (compositeApiResult?.bands && compositeEvolutionModelCache) {
-    compositeEvolutionModelCache.bands = normalizeCompositeBands(compositeApiResult.bands);
-    compositeEvolutionModelCache.bandEvents = Object.values(compositeEvolutionModelCache.bands).flat();
-  }
-  const windowedModel = windowEvolutionModel(evolutionModelCache, evolutionLanePage.value, 8);
-  if (windowedModel.laneWindow.page !== evolutionLanePage.value) {
-    evolutionLanePage.value = windowedModel.laneWindow.page;
-  }
-  const compositeHasOffAxis = Object.values(compositeEvolutionModelCache?.bands || {})
-    .flat()
-    .some((event) => event.yearStart == null && event.yearEnd == null);
-  const layoutKey = `${modelKey}:${windowedModel.laneWindow.page}:${compositeHasOffAxis ? "off-axis" : "dated"}`;
-  if (!evolutionLayoutCache || evolutionLayoutCacheKey !== layoutKey) {
-    evolutionLayoutCache = layoutEvolutionModel(windowedModel, {
-      x: 520,
-      y: 258,
-      width: 1278,
-      height: 568,
-    }, { reserveOffAxis: compositeHasOffAxis });
-    evolutionLayoutCacheKey = layoutKey;
-  }
-  const model = windowedModel;
-  const layout = evolutionLayoutCache;
-  if (selectedEvolutionItem.value) {
-    const { kind, id } = selectedEvolutionItem.value;
-    const item = kind === "relation"
-      ? layout.relations.find((relation) => relation.id === id)
-      : layout.lanes
-        .flatMap((lane) => [...(lane.events || []), ...(lane.offAxisEvents || [])])
-        .find((event) => event.id === id);
-    selectedEvolutionItem.value = item ? { kind, id, item } : null;
-  }
-  svg.__evolutionModel = model;
-  svg.__evolutionLayout = layout;
-
-  const handlers = {
-    onSelectEntity(entityId) {
-      evolutionEntityIds.value = [entityId];
-      evolutionMode.value = "single";
-      evolutionLanePage.value = 1;
-      selectedId.value = entityId;
-      selectedEvolutionItem.value = null;
-      emit("selection-change", null);
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onRemoveEntity(entityId) {
-      const remaining = evolutionEntityIds.value.filter((id) => id !== entityId);
-      if (!remaining.length) return;
-      evolutionEntityIds.value = remaining;
-      if (selectedId.value === entityId) selectedId.value = remaining[0];
-      selectedEvolutionItem.value = null;
-      evolutionLanePage.value = 1;
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onAddEntity(entityId) {
-      const next = evolutionComparisonAfterAdd(evolutionEntityIds.value, entityId);
-      evolutionMode.value = next.mode;
-      evolutionEntityIds.value = next.entityIds;
-      selectedId.value = next.activeEntityId;
-      selectedEvolutionItem.value = null;
-      evolutionLanePage.value = 1;
-      evolutionSearchOpen.value = false;
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onModeChange(mode) {
-      if (mode === evolutionMode.value) return;
-      evolutionMode.value = mode;
-      evolutionSearchOpen.value = false;
-      selectedEvolutionItem.value = null;
-      evolutionLanePage.value = 1;
-      if (mode === "single") {
-        const activeId = evolutionEntityIds.value.includes(selectedId.value)
-          ? selectedId.value
-          : evolutionEntityIds.value[0];
-        evolutionEntityIds.value = activeId == null ? [] : [activeId];
-      }
-      refreshTemplate();
-    },
-    onSearchOpenChange(open) {
-      evolutionSearchOpen.value = Boolean(open);
-      refreshTemplate();
-    },
-    onCompositeToggle(entityId) {
-      const next = new Set(compositeExpandedEntityIds.value);
-      if (next.has(entityId)) next.delete(entityId);
-      else next.add(entityId);
-      compositeExpandedEntityIds.value = next;
-      refreshTemplate();
-    },
-    onCompositeScroll(offset) {
-      compositeScopeScrollOffset.value = Math.max(0, Number(offset) || 0);
-    },
-    onCompositeStaffScroll(offset) {
-      compositeStaffScrollOffset.value = Math.max(0, Number(offset) || 0);
-    },
-    onCompositeBandScroll(band, offset) {
-      if (!(band in compositeBandScrollOffsets.value)) return;
-      compositeBandScrollOffsets.value = {
-        ...compositeBandScrollOffsets.value,
-        [band]: Math.max(0, Number(offset) || 0),
-      };
-    },
-    onSelectCompositeEvent(event) {
-      const current = compositeSelectedEvent.value;
-      const next = current?.id === event.id ? null : event;
-      compositeSelectedEvent.value = next;
-      selectedEvolutionItem.value = null;
-      detailPanelScrollOffset = 0;
-      emit("selection-change", compositeEventSelection(next));
-      refreshTemplate();
-    },
-    onToggleCompositeBand(band) {
-      const next = new Set(compositeExpandedBands.value);
-      if (next.has(band)) next.delete(band);
-      else next.add(band);
-      compositeExpandedBands.value = next;
-      refreshTemplate();
-    },
-    onLanePageChange(page) {
-      const nextPage = Math.max(1, Math.min(model.laneWindow.pageCount, Math.floor(page)));
-      if (nextPage === evolutionLanePage.value) return;
-      evolutionLanePage.value = nextPage;
-      selectedEvolutionItem.value = null;
-      if (!focusIds.includes(selectedId.value)) selectedId.value = focusIds[0] ?? null;
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onSelectEvent(event) {
-      compositeSelectedEvent.value = null;
-      const current = selectedEvolutionItem.value;
-      if (current?.kind === "timepoint" && current.id === event.id) {
-        // 再次点击已选中的事件 = 取消选择；入口年份线保持不动。
-        selectedEvolutionItem.value = null;
-        emit("selection-change", null);
-        refreshTemplate();
-        return;
-      }
-      selectedId.value = event.entityId;
-      selectedEvolutionItem.value = { kind: "timepoint", id: event.id, item: event };
-      emit("selection-change", {
-        kind: "timepoint",
-        id: event.id,
-        entityId: event.entityId,
-        item: { ...event },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onSelectRelation(relation) {
-      compositeSelectedEvent.value = null;
-      const current = selectedEvolutionItem.value;
-      if (current?.kind === "relation" && current.id === relation.id) {
-        // 再次点击已选中的关系 = 取消选择；入口年份线保持不动。
-        selectedEvolutionItem.value = null;
-        emit("selection-change", null);
-        refreshTemplate();
-        return;
-      }
-      selectedEvolutionItem.value = { kind: "relation", id: relation.id, item: relation };
-      emit("selection-change", {
-        kind: "relation",
-        id: relation.id,
-        item: { ...relation },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onCommitYear(year) {
-      if (year == null) return;
-      commitTimelineRange([year, year]);
-    },
-    onOpenHierarchy(entityId, year) {
-      openHierarchyFromEvolution({ entityId, year, reason: "selected-action" });
-    },
-  };
-
-  renderEvolutionOverlay(svg, {
-    layout,
-    entities: props.data.entities,
-    focusEntities,
-    selectedItem: selectedEvolutionItem.value
-      || (compositeSelectedEvent.value ? compositeEventSelection(compositeSelectedEvent.value) : null),
-    selectedRange: selectedRange.value,
-    selectionActive: timelineSelectionActive.value,
-    entryContext: evolutionEntryContext.value,
-    hierarchyResolution: evolutionHierarchyResolution(),
-    mode: evolutionMode.value,
-    searchOpen: evolutionSearchOpen.value,
-    compositeModel: compositeEvolutionModelCache,
-    compositeExpandedEntityIds: compositeExpandedEntityIds.value,
-    compositeScrollOffset: compositeScopeScrollOffset.value,
-    compositeStaffScrollOffset: compositeStaffScrollOffset.value,
-    compositeBandScrollOffsets: compositeBandScrollOffsets.value,
-    compositeSelectedEvent: compositeSelectedEvent.value,
-    compositeExpandedBands: compositeExpandedBands.value,
-    compositeEventsLoading,
-    compositeEventsError,
-    handlers,
-  });
-}
-
 // —— 时间线树视图：左侧层级树（原层级逆时针旋转 90°）+ 右侧逐行对齐的时间线 ——
-
-function timetreeActiveExpandedKeys(category) {
-  if (timetreeExpandedKeys.value !== null) return timetreeExpandedKeys.value;
-  const categoryKey = timetreeCategoryKey(category);
-  if (collapsedHierarchyIds.has(categoryKey)) return [];
-  return defaultTimetreeExpandedKeys({
-    category,
-  });
-}
-
-function renderDynamicTimetree(svg) {
-  hideEvolutionExamples(svg);
-  // hideEvolutionExamples 的隐藏区（x58–480/y270–478）覆盖了左侧分类导航，
-  // 时间线树视图仍需要它切换分类，恢复显示。
-  for (const element of svg.children) {
-    if (element.style?.display !== "none") continue;
-    const text = normalizeText(element);
-    if (CATEGORY_NAMES.some((name) => text.includes(name))) {
-      element.style.removeProperty("display");
-    }
-  }
-  const treeTemplates = hierarchyTemplates(svg);
-  const category = selectedCategory.value;
-  const rows = buildTimetreeRows({
-    entities: props.data.entities,
-    hierarchyEdges: hierarchyEdgesForView(),
-    category,
-    collectiveIds: [...collectiveEntityIds],
-    activeEntityIds: currentSnapshot.value?.entityIds || null,
-    groupNames: institutionGroupNames[category] || [],
-    expandedIds: new Set(timetreeActiveExpandedKeys(category)),
-  });
-  const laneModel = buildEvolutionLanes(
-    props.data,
-    timetreeLaneEntityIds(rows),
-    { yearMin: YEAR_MIN, yearMax: YEAR_MAX },
-  );
-
-  const geometry = TIMETREE_GEOMETRY;
-  const layoutSpan = timetreeLayoutSpan(rows);
-  const scrollOffset = clampTimetreeScroll(timetreeScroll.value, layoutSpan, geometry);
-  if (scrollOffset !== timetreeScroll.value) timetreeScroll.value = scrollOffset;
-  const xOf = (year) => timetreeYearToX(year, YEAR_MIN, YEAR_MAX, geometry.plot);
-  const yByEntityId = new Map(rows
-    .filter((row) => row.entityId != null)
-    .map((row) => [row.entityId, geometry.rowsTop
-      + (row.layoutIndex ?? row.rowIndex) * geometry.rowPitch
-      + geometry.rowPitch / 2 - scrollOffset]));
-
-  const lanesByEntityId = new Map(laneModel.lanes.map((lane) => [lane.entityId, lane]));
-  const visibleLaneIds = new Set(laneModel.lanes.map((lane) => lane.entityId));
-  const activeLaneId = visibleLaneIds.has(selectedId.value) ? selectedId.value : null;
-  const focusedLaneRelations = timetreeRelationsForEntity(laneModel.relations, activeLaneId);
-  const linkedEndpointIds = activeLaneId == null
-    ? null
-    : timetreeRelationEndpointIds(focusedLaneRelations);
-  const eventsByLane = new Map();
-  const segmentsByLane = new Map();
-  const eventPositionById = new Map();
-  for (const lane of laneModel.lanes) {
-    const y = yByEntityId.get(lane.entityId);
-    const events = layoutTimetreeEvents(
-      timetreeEventsForLane(lane.events, {
-        active: lane.entityId === activeLaneId,
-        linkedEndpointIds,
-      }),
-      xOf,
-    );
-    eventsByLane.set(lane.entityId, events);
-    segmentsByLane.set(lane.entityId, layoutTimetreeSegments(lane.segments, xOf));
-    for (const event of events) {
-      eventPositionById.set(event.id, {
-        x: event.baseX,
-        y: y + (event.dy || 0),
-        iconType: event.iconType,
-        rawTime: event.rawTime,
-        effectiveYear: event.effectiveYear,
-      });
-    }
-  }
-  const relations = layoutTimetreeRelations(focusedLaneRelations, eventPositionById)
-    .filter((relation) => relation.drawable);
-
-  const handlers = {
-    onSelectEntity(entityId) {
-      selectedId.value = entityId;
-      timetreeSelectedEventId.value = null;
-      timetreeSelectedRelationId.value = null;
-      timetreeSelectedRelation.value = null;
-      emit("selection-change", null);
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onToggleNode(key) {
-      timetreeExpandedKeys.value = toggleTimetreeExpansion(
-        rows,
-        timetreeActiveExpandedKeys(category),
-        key,
-      );
-      refreshTemplate();
-    },
-    onExpandAll() {
-      const next = new Set(timetreeActiveExpandedKeys(category));
-      for (const row of buildTimetreeRows({
-        entities: props.data.entities,
-        hierarchyEdges: hierarchyEdgesWithoutCollectives(props.data.hierarchyEdges || []),
-        category,
-        collectiveIds: [...collectiveEntityIds],
-        groupNames: institutionGroupNames[category] || [],
-        expandedIds: new Set(["__none__"]),
-      })) {
-        if (row.totalChildren > 0) next.add(row.key);
-      }
-      // 全部展开需要递归收集： collapsed 节点的下级键也要在集合里。
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const row of buildTimetreeRows({
-          entities: props.data.entities,
-          hierarchyEdges: hierarchyEdgesWithoutCollectives(props.data.hierarchyEdges || []),
-          category,
-          collectiveIds: [...collectiveEntityIds],
-          groupNames: institutionGroupNames[category] || [],
-          expandedIds: next,
-        })) {
-          if (row.totalChildren > 0 && !next.has(row.key)) {
-            next.add(row.key);
-            grew = true;
-          }
-        }
-      }
-      timetreeExpandedKeys.value = [...next];
-      refreshTemplate();
-    },
-    onCollapseAll() {
-      timetreeExpandedKeys.value = [];
-      refreshTemplate();
-    },
-    onSelectEvent(event) {
-      if (timetreeSelectedEventId.value === event.id) {
-        // 再次点击已选中的事件 = 取消选择（与演变视图一致）。
-        timetreeSelectedEventId.value = null;
-        refreshTemplate();
-        return;
-      }
-      selectedId.value = event.entityId;
-      timetreeSelectedEventId.value = event.id;
-      timetreeSelectedRelationId.value = null;
-      timetreeSelectedRelation.value = null;
-      emit("selection-change", {
-        kind: "timepoint",
-        id: event.id,
-        entityId: event.entityId,
-        item: { ...event },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onSelectRelation(relation) {
-      const deselect = timetreeSelectedRelationId.value === relation.id;
-      timetreeSelectedRelationId.value = deselect ? null : relation.id;
-      timetreeSelectedRelation.value = deselect ? null : relation;
-      timetreeSelectedEventId.value = null;
-      emit("selection-change", deselect ? null : {
-        kind: "relation",
-        id: relation.id,
-        item: { ...relation },
-      });
-      detailPanelScrollOffset = 0;
-      refreshTemplate();
-    },
-    onScroll(deltaY) {
-      const next = clampTimetreeScroll(
-        timetreeScroll.value + deltaY * 0.6,
-        layoutSpan,
-        geometry,
-      );
-      if (next === timetreeScroll.value) return;
-      timetreeScroll.value = next;
-      scheduleTimelineRefresh();
-    },
-    onScrollToFraction(fraction) {
-      const maxOffset = clampTimetreeScroll(Number.POSITIVE_INFINITY, layoutSpan, geometry);
-      timetreeScroll.value = clampTimetreeScroll(maxOffset * fraction, layoutSpan, geometry);
-      scheduleTimelineRefresh();
-    },
-    onOpenEvolution(entityId) {
-      if (viewModeLocked.value) return;
-      enterEvolutionView({ entityId, sourceView: "timetree" });
-    },
-  };
-
-  renderTimetreeOverlay(svg, {
-    rows,
-    lanesByEntityId,
-    eventsByLane,
-    segmentsByLane,
-    relations,
-    yearMin: YEAR_MIN,
-    yearMax: YEAR_MAX,
-    scroll: {
-      offset: scrollOffset,
-      maxOffset: clampTimetreeScroll(Number.POSITIVE_INFINITY, layoutSpan, geometry),
-      viewportHeight: geometry.rowsBottom - geometry.rowsTop,
-      contentHeight: layoutSpan * geometry.rowPitch,
-    },
-    selectedEntityId: selectedId.value,
-    selectedEventId: timetreeSelectedEventId.value,
-    selectedRelationId: timetreeSelectedRelationId.value,
-    treeTemplates,
-    handlers,
-  });
-}
 
 function renderSelectedYearHeader(svg) {
   svg.querySelector(".hierarchy-year-marker")?.remove();
@@ -7213,8 +6431,7 @@ function renderSelectedYearHeader(svg) {
 
 function populateCenter(svg) {
   if (viewMode.value === "hierarchy") renderDynamicHierarchy(svg);
-  else if (viewMode.value === "composition") renderDynamicComposition(svg);
-  else renderDynamicEvolution(svg);
+  else renderDynamicComposition(svg);
   renderSelectedYearHeader(svg);
 }
 
@@ -7538,128 +6755,6 @@ function evidenceLines(key, fallbackQuotation = "") {
   return evidenceLinesForKeys([key], fallbackQuotation);
 }
 
-async function runEvidenceReview(timepointId, citationRowId, key, expectedQuotation) {
-  const existing = evidenceReviewResults.get(key);
-  if (existing?.status === "loading" || existing?.verdict) return;
-  const generation = evidenceReviewGeneration;
-  evidenceReviewController?.abort();
-  const controller = new AbortController();
-  evidenceReviewController = controller;
-  evidenceReviewResults.set(key, { status: "loading" });
-  refreshTemplate();
-  try {
-    const result = await requestEvidenceReview(timepointId, citationRowId, controller.signal);
-    const selected = selectedEvolutionItem.value;
-    if (
-      generation !== evidenceReviewGeneration
-      || selected?.kind !== "timepoint"
-      || Number(selected.id) !== Number(timepointId)
-      || Number(result.timepoint_id) !== Number(timepointId)
-      || Number(result.citation_row_id) !== Number(citationRowId)
-      || (props.data.citations?.[`T${timepointId}`] || [])
-        .find((citation) => Number(citation.id) === Number(citationRowId))?.quotation !== expectedQuotation
-    ) return;
-    evidenceReviewResults.set(key, { ...result, status: "complete" });
-    evidenceReviewAnnouncement.value = result.verdict === "supported"
-      ? "本条引文支持该事件"
-      : result.verdict === "contradicted"
-        ? "本条引文与该事件冲突"
-        : result.verdict === "irrelevant"
-          ? "本条引文与该事件完全无关，属于高风险错误"
-          : "本条引文相关，但证据不足";
-  } catch (reason) {
-    if (reason?.name === "AbortError" || generation !== evidenceReviewGeneration) return;
-    evidenceReviewResults.set(key, { status: "error", code: reason?.code || "service_unavailable" });
-    evidenceReviewAnnouncement.value = "引文核验未完成，可以重试";
-  } finally {
-    if (evidenceReviewController === controller) evidenceReviewController = null;
-    if (generation === evidenceReviewGeneration) refreshTemplate();
-  }
-}
-
-async function hydrateEvidenceReview(timepointId, citation, key) {
-  if (evidenceReviewResults.has(key) || evidenceReviewHydratedKeys.has(key)) return;
-  evidenceReviewHydratedKeys.add(key);
-  try {
-    const result = await requestCachedEvidenceReview(timepointId, citation.id);
-    if (!result) return;
-    const currentQuotation = (props.data.citations?.[`T${timepointId}`] || [])
-      .find((item) => Number(item.id) === Number(citation.id))?.quotation;
-    if (
-      currentQuotation !== citation.quotation
-      || Number(result.timepoint_id) !== Number(timepointId)
-      || Number(result.citation_row_id) !== Number(citation.id)
-    ) return;
-    evidenceReviewResults.set(key, { ...result, status: "complete" });
-    const selected = selectedEvolutionItem.value;
-    if (selected?.kind === "timepoint" && Number(selected.id) === Number(timepointId)) {
-      refreshTemplate();
-    }
-  } catch {
-    // 持久化缓存读取失败时保留手动核验按钮，不自动调用模型。
-  }
-}
-
-function memberTimeLabel(member) {
-  const row = timepointRowById.get(member?.timepointId) || {};
-  return formatStandardTime({
-    yearStart: member?.yearStart ?? row.year_start,
-    yearEnd: member?.yearEnd ?? row.year_end,
-    month: row.month,
-    day: row.day,
-    isLeapMonth: row.is_leap_month,
-    rawTime: member?.rawTime || row.raw_time,
-  });
-}
-
-function eventTimeLabel(event) {
-  const row = timepointRowById.get(event?.id) || {};
-  return formatStandardTime({
-    yearStart: event?.yearStart ?? row.year_start,
-    yearEnd: event?.yearEnd ?? row.year_end,
-    month: row.month,
-    day: row.day,
-    isLeapMonth: row.is_leap_month,
-    rawTime: event?.rawTime || row.raw_time,
-  });
-}
-
-function relationEndpointLabel(member) {
-  const entity = entityMap.get(member?.entityId);
-  return `${entity?.title || `#${member?.entityId}`}（${memberTimeLabel(member)}）`;
-}
-
-function evolutionComparisonText(comparison) {
-  if (!comparison) return "距入口年份未定";
-  if (comparison.kind === "timepoint") return comparison.label;
-  return comparison.endpoints.map((endpoint) => (
-    `${endpoint.role === "source" ? "来源" : "目标"} ${titleOf(endpoint.entityId)}：${endpoint.label}`
-  )).join("；") || "距入口年份未定";
-}
-
-function evolutionCurrentEntryText() {
-  const entryYear = evolutionEntryYear();
-  const currentYear = currentCanvasYear();
-  const suffix = entryYear === currentYear
-    ? ""
-    : `；当前年份：${currentYear}年（${formatYearOffset(entryYear, currentYear)}）`;
-  return `入口年份：${entryYear}年${suffix}`;
-}
-
-function relationEndpointDictionaryOriginal(relation) {
-  const entityIds = [...new Set(
-    [...(relation.sourceMembers || []), ...(relation.targetMembers || [])]
-      .map((member) => member.entityId)
-      .filter((entityId) => entityId != null),
-  )];
-  const entries = entityIds.map((entityId) => {
-    const entity = entityMap.get(entityId);
-    const original = entityDictionaryOriginal(entityDictionary(entity));
-    return original ? `【${entity?.title || `#${entityId}`}】\n${original}` : "";
-  }).filter(Boolean);
-  return entries.join("\n\n") || "关系端点未匹配到辞典原文词条。";
-}
-
 // 层级连线的点选区：只取连线落到下级的那一竖段（同级各线在此不重叠），加宽透明描边便于点中。
 function appendLinkHitArea(layer, polyline, segment, edge) {
   const hit = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
@@ -7798,15 +6893,13 @@ function selectStripRelation(relation, year) {
 function revealHierarchyEntities(entities) {
   const present = entities.filter((entity) => entityActive(entity.id));
   if (!present.length) return;
-  const paths = [], subordinateGroups = [], institutionGroups = [];
+  const paths = [], institutionGroups = [];
   for (const entity of present) {
     focusHierarchyContext(entity, true);
     paths.push(...expandedHierarchyPath);
-    subordinateGroups.push(...expandedSubordinateGroupIds);
     institutionGroups.push(...expandedInstitutionGroupIds);
   }
   expandedHierarchyPath = [...new Set(paths)];
-  expandedSubordinateGroupIds = [...new Set(subordinateGroups)];
   expandedInstitutionGroupIds = [...new Set(institutionGroups)];
 }
 
@@ -7869,378 +6962,7 @@ function relationBasisPayload({ source: parent, target: child, via = null, relat
   };
 }
 
-function relationDetailPayload(relation) {
-  const evidenceKey = relation.evidenceKey || `R${relation.id}`;
-  const evidence = evidenceLines(evidenceKey, relation.quotation);
-  const relationshipOriginal = relationshipSourceOriginal(props.data, [evidenceKey]);
-  const comparison = evolutionSelectionComparison(
-    { kind: "relation", id: relation.id, item: relation },
-    evolutionEntryYear(),
-  );
-  const sources = (relation.sourceMembers || []).map(relationEndpointLabel).join("、");
-  const targets = (relation.targetMembers || []).map(relationEndpointLabel).join("、");
-  const endpointYears = [...new Set(
-    [...(relation.sourceMembers || []), ...(relation.targetMembers || [])]
-      .map((member) => memberTimeLabel(member)),
-  )];
-  return {
-    title: relation.label,
-    year: endpointYears.length ? endpointYears.join(" → ") : "年代未明",
-    yearBelowTitle: true,
-    sections: [
-      {
-        label: "层级跳转：",
-        value: `前往${currentCanvasYear()}年层级图（自动展开）`,
-        evidenceAction: {
-          label: "打开层级",
-          ariaLabel: `在${currentCanvasYear()}年打开层级图`,
-          run: () => openHierarchyFromEvolution({
-            entityId: evolutionReturnEntityId(),
-            year: currentCanvasYear(),
-            reason: "detail-action",
-          }),
-        },
-      },
-      { label: "关系：", value: relation.label },
-      { label: "来源：", value: sources || "来源端点未完整记录。" },
-      { label: "目标：", value: targets || "目标端点未完整记录。" },
-      ...relationOriginalSections({
-        relationshipLabel: relationshipOriginal.count > 1
-          ? `关系来源词条原文（${relationshipOriginal.count}条）：`
-          : "关系来源词条原文：",
-        relationshipText: relationshipOriginal.text,
-        dictionaryText: relationEndpointDictionaryOriginal(relation),
-        quotation: evidence.quotation,
-        highlightTerms: evidence.quotations,
-      }),
-      { label: "距入口年份：", value: evolutionComparisonText(comparison) },
-      {
-        label: "编码状态：",
-        value: relation.implementationStatus === "unclassified"
-          ? "旧前后演变关系，尚未结构化细分；界面不依据自由文本猜测。"
-          : `结构化关系${relation.groupId ? `；事件组 ${relation.groupId}` : "；未设置事件组"}。`,
-      },
-      { label: "出处：", value: evidence.source },
-      { label: "校勘说明：", value: evidence.note },
-    ],
-  };
-}
-
-function evolutionDetailPayload(svg) {
-  const model = svg.__evolutionModel;
-  const detailSelection = evolutionDetailSelection(
-    selectedEvolutionItem.value,
-    compositeSelectedEvent.value,
-  );
-  const selected = detailSelection.selectedEvolutionItem;
-  const compositeEvent = detailSelection.compositeSelectedEvent;
-  if (compositeEvent) {
-    const subject = compositeEvent.subject || {};
-    const eventTitle = compositeEvent.displayTitle || compositeEvent.subtype || "未载事件";
-    const detailHeader = compositeEventDetailHeader(compositeEvent);
-    const eventSummary = String(compositeEvent.displaySummary || "").trim();
-    const summaryAddsInformation = eventSummary && eventSummary !== String(eventTitle).trim();
-    const evidence = evidenceLinesForKeys(
-      compositeEvent.evidenceKeys,
-      compositeEvent.quotation || compositeEvent.displaySummary,
-    );
-    const relationshipOriginal = relationshipSourceOriginal(
-      props.data,
-      compositeEvent.evidenceKeys || [],
-    );
-    const dictionaryOriginal = entityDictionaryOriginal(entityDictionary(
-      entityMap.get(subject.entityId ?? compositeEvent.entityId) || { title: subject.title },
-    ));
-    return {
-      title: detailHeader.title,
-      year: detailHeader.year,
-      yearBelowTitle: compositeEvent.band === "institution",
-      sections: [
-        {
-          label: "层级跳转：",
-          value: `前往${compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear()}年层级图（自动展开）`,
-          evidenceAction: {
-            label: "打开层级",
-            ariaLabel: `在${compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear()}年打开层级图`,
-            run: () => openHierarchyFromEvolution({
-              entityId: subject.entityId ?? compositeEvent.entityId ?? selectedId.value,
-              year: compositeEvent.year ?? compositeEvent.yearStart ?? currentCanvasYear(),
-              reason: "detail-action",
-            }),
-          },
-        },
-        { label: "信息带：", value: compositeEvent.band === "institution" ? "机构结构演变" : compositeEvent.band === "staff" ? "官员 / 吏员 / 编制演变" : "职责演变" },
-        { label: "事件：", value: eventTitle },
-        ...relationOriginalSections({
-          relationshipLabel: relationshipOriginal.count > 1
-            ? `关系来源词条原文（${relationshipOriginal.count}条）：`
-            : "关系来源词条原文：",
-          relationshipText: relationshipOriginal.text || compositeEvent.quotation || "当前事件没有关系级原文。",
-          dictionaryText: dictionaryOriginal || "当前主体未匹配到辞典原文词条。",
-          quotation: evidence.quotation || compositeEvent.quotation || "未载引文。",
-          highlightTerms: evidence.quotations,
-        }),
-        ...(summaryAddsInformation ? [{ label: "摘要：", value: eventSummary }] : []),
-        { label: "出处：", value: evidence.source || "当前事件没有独立出处。" },
-        { label: "不确定性：", value: compositeEvent.uncertainty || "未标注不确定性。" },
-        {
-          label: "订正状态：",
-          value: compositeEvent.revisionStatus
-            ? `已人工订正${compositeEvent.revisionId ? `（${compositeEvent.revisionId}）` : ""}`
-            : "原始记录",
-        },
-        { label: "校勘说明：", value: evidence.note || "未载校勘说明。" },
-      ],
-    };
-  }
-  if (selected?.kind === "timepoint") {
-    const event = selected.item;
-    const entity = entityMap.get(event.entityId) || selectedEntity();
-    const jumpComparison = evolutionSelectionComparison(selected, evolutionEntryYear());
-    const jumpYear = jumpComparison?.year ?? currentCanvasYear();
-    const jumpEntityId = event.entityId ?? entity?.id ?? selectedId.value;
-    if (event.structuralHierarchyChange && event.hierarchyChange) {
-      const change = event.hierarchyChange;
-      const child = entityMap.get(change.childId);
-      const previousParent = entityMap.get(change.previousParentId);
-      const nextParent = entityMap.get(change.nextParentId);
-      const evidence = evidenceLinesForKeys(event.evidenceKeys, event.quotation);
-      const relationshipOriginal = relationshipSourceOriginal(props.data, event.evidenceKeys);
-      const comparison = jumpComparison;
-      const role = event.hierarchyRole === "subject"
-        ? "本机构的上级发生变化"
-        : event.hierarchyRole === "former_parent"
-          ? "本机构失去一个直属下属"
-          : "本机构新增一个直属下属";
-      const hierarchySummary = [
-        event.hierarchyChangeLabel || event.event,
-        `本车道含义：${role}`,
-        `变动机构：${child?.title || `#${change.childId}`}`,
-        `原上级机构：${previousParent?.title || `#${change.previousParentId}`}`,
-        `新上级机构：${nextParent?.title || `#${change.nextParentId}`}`,
-      ].join("；");
-      const derivationNote = "改隶事件根据相邻的无歧义年份中明确记载的上下级关系变化派生；同年存在多个上级时不作推断，也不改变相关机构的存废状态。";
-      return {
-        title: entity?.title || "层级变化",
-        year: eventTimeLabel(event),
-        sections: [
-          {
-            label: "层级跳转：",
-            value: `前往${jumpYear}年层级图（自动展开）`,
-            evidenceAction: {
-              label: "打开层级",
-              ariaLabel: `在${jumpYear}年打开层级图`,
-              run: () => openHierarchyFromEvolution({
-                entityId: jumpEntityId,
-                year: jumpYear,
-                reason: "detail-action",
-              }),
-            },
-          },
-          { label: "事件：", value: event.event || event.hierarchyChangeLabel || "改隶事件" },
-          {
-            label: "事件类型：",
-            value: EVOLUTION_EVENT_TYPE_LABELS[event.eventType] || "隶属变化",
-          },
-          {
-            label: relationshipOriginal.count > 1
-              ? `关系来源词条原文（${relationshipOriginal.count}条）：`
-              : "关系来源词条原文：",
-            value: relationshipOriginal.text,
-            highlightTerms: evidence.quotations,
-          },
-          {
-            label: "存废判定：",
-            value: `${EVOLUTION_EFFECT_LABELS[event.effect] || event.effect || "普通记载"}。关系箭头不参与这一判定。`,
-          },
-          {
-            label: "时间精度：",
-            value: `${EVOLUTION_TIME_TYPE_LABELS[event.timeType] || event.timeType || "未标注"}${event.parse_note ? `；${event.parse_note}` : ""}`,
-          },
-          { label: "距入口年份：", value: evolutionComparisonText(comparison) },
-          { label: "相关关系：", value: hierarchySummary },
-          { label: "出处：", value: evidence.source },
-          { label: "校勘说明：", value: `${derivationNote}${evidence.note ? `；${evidence.note}` : ""}` },
-        ],
-      };
-    }
-    const dictionaryOriginal = entityDictionaryOriginal(entityDictionary(entity));
-    const evidence = evidenceLines(`T${event.id}`, event.quotation);
-    const citationRows = (props.data.citations?.[`T${event.id}`] || [])
-      .filter((citation) => citation.id != null && citation.quotation);
-    const reviewStateForCitation = (citation) => evidenceReviewResults.get(evidenceReviewKey(
-      event.id,
-      citation.id,
-      `${event.event || ""}\u0000${citation.citation || ""}\u0000${citation.quotation}`,
-    ));
-    citationRows.forEach((citation) => {
-      const key = evidenceReviewKey(
-        event.id,
-        citation.id,
-        `${event.event || ""}\u0000${citation.citation || ""}\u0000${citation.quotation}`,
-      );
-      void hydrateEvidenceReview(event.id, citation, key);
-    });
-    const dictionaryReviewHighlights = citationRows.flatMap((citation) => (
-      evidenceReviewDictionaryHighlights(reviewStateForCitation(citation), dictionaryOriginal)
-    ));
-    const comparison = evolutionSelectionComparison(selected, evolutionEntryYear());
-    const related = (model?.relations || []).filter((relation) => (
-      relation.sourceTimepointId === event.id || relation.targetTimepointId === event.id
-    ));
-    const contextSections = timepointContextSections({
-      timeType: event.timeType,
-      timeTypeLabel: EVOLUTION_TIME_TYPE_LABELS[event.timeType] || event.timeType,
-      parseNote: event.parse_note,
-      entryComparisonText: evolutionComparisonText(comparison),
-      relatedRelationshipLabels: related.map((relation) => relation.label),
-    });
-    const citationNotes = [...new Set(citationRows.map((citation) => citation.note).filter(Boolean))]
-      .join("；");
-    const citationSections = citationRows.flatMap((citation, index) => {
-      const reviewKey = evidenceReviewKey(
-        event.id,
-        citation.id,
-        `${event.event || ""}\u0000${citation.citation || ""}\u0000${citation.quotation}`,
-      );
-      const state = reviewStateForCitation(citation);
-      const suffix = citationRows.length > 1 ? `（${index + 1}/${citationRows.length}）` : "";
-      return [
-        {
-          label: `原文引文${suffix}：`,
-          value: citation.quotation,
-          highlightTerms: evidenceReviewQuotationHighlights(state, citation.quotation),
-          evidenceAction: {
-            label: evidenceReviewButtonLabel(state),
-            disabled: state?.status === "loading" || Boolean(state?.verdict),
-            ariaLabel: `核验第 ${index + 1} 条引文是否支持当前事件`,
-            run: () => runEvidenceReview(event.id, citation.id, reviewKey, citation.quotation),
-          },
-        },
-        ...evidenceReviewSections(state),
-        { label: `出处${suffix}：`, value: citation.citation || "当前记录没有单列出处。" },
-      ];
-    });
-    return {
-      title: entity?.title || "时间节点",
-      year: eventTimeLabel(event),
-      sections: [
-        {
-          label: "层级跳转：",
-          value: `前往${jumpYear}年层级图（自动展开）`,
-          evidenceAction: {
-            label: "打开层级",
-            ariaLabel: `在${jumpYear}年打开层级图`,
-            run: () => openHierarchyFromEvolution({
-              entityId: jumpEntityId,
-              year: jumpYear,
-              reason: "detail-action",
-            }),
-          },
-        },
-        { label: "事件：", value: event.event || "原文未单列事件名。" },
-        {
-          label: "事件类型：",
-          value: EVOLUTION_EVENT_TYPE_LABELS[event.eventType] || event.eventType || "一般记载",
-        },
-        {
-          label: "词条原文：",
-          value: dictionaryOriginal || "当前实体未匹配到辞典原文词条。",
-          highlightTerms: dictionaryReviewHighlights,
-        },
-        ...contextSections,
-        ...(citationSections.length ? citationSections : [
-          { label: "原文引文：", value: evidence.quotation },
-          { label: "出处：", value: evidence.source },
-        ]),
-        ...(citationNotes ? [{ label: "校勘说明：", value: citationNotes }] : []),
-      ],
-    };
-  }
-
-  if (selected?.kind === "relation") {
-    return relationDetailPayload(selected.item);
-  }
-
-  const entity = selectedEntity();
-  if (!entity) return null;
-  const lane = model?.lanes?.find((item) => item.entityId === entity.id);
-  const relations = (model?.relations || []).filter((relation) => (
-    relation.sourceEntityId === entity.id || relation.targetEntityId === entity.id
-  ));
-  const timepoints = props.data.timepoints[String(entity.id)] || [];
-  const resolvedDictionary = entityDictionary(entity);
-  const dictionary = resolvedDictionary.via ? {} : (resolvedDictionary.entry || {});
-  const dictionaryOriginal = entityDictionaryOriginal(resolvedDictionary);
-  const segmentLabel = lane?.segments?.length
-    ? lane.segments.map((segment) => `${segment.startYear}—${segment.endYear}`).join("；")
-    : "当前算法未确认宋代存续段。";
-  const jumpYear = currentCanvasYear();
-  return {
-    title: entity.title,
-    year: `${timepoints.length} 个时间点`,
-    sections: [
-      {
-        label: "层级跳转：",
-        value: `前往${jumpYear}年层级图（自动展开）`,
-        evidenceAction: {
-          label: "打开层级",
-          ariaLabel: `在${jumpYear}年打开层级图`,
-          run: () => openHierarchyFromEvolution({
-            entityId: entity.id,
-            year: jumpYear,
-            reason: "detail-action",
-          }),
-        },
-      },
-      { label: "实体类型：", value: entity.type },
-      { label: "入口上下文：", value: evolutionCurrentEntryText() },
-      {
-        label: "词条原文：",
-        value: dictionaryOriginal || "当前实体未匹配到辞典原文词条。",
-      },
-      { label: "确认存续段：", value: segmentLabel },
-      {
-        label: "时间节点：",
-        value: timepoints.length
-          ? timepoints.map((item) => `${formatStandardTime(item)}：${item.event || item.quotation || "未载事件"}`).join("；")
-          : "没有时间节点。",
-      },
-      {
-        label: "结构化关系：",
-        value: relations.length
-          ? relations.map((relation) => relation.label).join("；")
-          : "没有直接演变关系。",
-      },
-      {
-        label: "数据异常：",
-        value: lane?.anomalies?.length
-          ? `${lane.anomalies.length} 项时间链异常；各链按断开的轨道展示，不自动补线。`
-          : "未发现多链头、悬空链接或环。",
-      },
-      {
-        label: "职源与沿革：",
-        // 借用来源词条时只摘提到本实体的句子，不挪用来源词条讲别的机构的整段沿革。
-        value: dictionary.origin || dictionary.text
-          || resolvedDictionary.sourceEntries.flatMap((entry) => {
-            const found = sourceMentions(entry, entity.title);
-            return [...found.other, ...found.origin, ...found.duty, ...found.composition]
-              .map((text) => `据“${entry.title}”条：${text}`);
-          }).join("\n")
-          || "原文未单列职源与沿革。",
-      },
-      {
-        label: "出处：",
-        value: dictionary.source || dictionary.catalog || dictionary.page
-          || (resolvedDictionary.via ? `本实体无独立词条，见${entrySourceLabel(resolvedDictionary.entry)}` : "")
-          || "当前实体未匹配到辞典词条。",
-      },
-    ],
-  };
-}
-
-function updateEvolutionDetails(svg, payloadOverride = null) {
-  const payload = payloadOverride || evolutionDetailPayload(svg);
+function updateEvolutionDetails(svg, payload) {
   if (!payload) return;
   const detailHeader = layoutDetailHeader(svg, payload.title, payload.year, {
     forceStacked: payload.yearBelowTitle === true,
@@ -8663,16 +7385,8 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     renderEntityTimelineStrip(svg);
     renderLeftSectionResizers(svg);
   }
-  if (isEvolutionCanvasMode()) {
-    updateEvolutionDetails(svg);
-    return;
-  }
   if (changeTrackGroup.value) {
     updateGroupChangeDetails(svg, changeTrackGroup.value);
-    return;
-  }
-  if (viewMode.value === "timetree" && timetreeSelectedRelation.value) {
-    updateEvolutionDetails(svg, relationDetailPayload(timetreeSelectedRelation.value));
     return;
   }
   if (viewMode.value === "hierarchy" && sansiActive.value && sansiEventFocus && !stripSelectedRelation.value) {
@@ -8984,37 +7698,25 @@ function bindSpaceAwareExpansionControl(svg) {
     control.setAttribute(
       "aria-label",
       enabled
-        ? "关闭空间展开，恢复单节点展开"
-        : "开启空间展开，保留所有已展开机构，空间不足时使用底部滚动条"
+        ? "关闭利用空间展开，恢复严格按层级一行排布"
+        : "开启利用空间展开：切换年份时按变化自动展开，下级过多时错位分两行"
     );
     outline.setAttribute("fill-opacity", enabled ? "0.12" : "0");
     outline.setAttribute("stroke-width", enabled ? "1.35" : "0.8");
     frontPage.setAttribute("fill", enabled ? "#563905" : "none");
     frontPage.setAttribute("fill-opacity", enabled ? "0.16" : "0");
     control.querySelector("title").textContent = enabled
-      ? "空间展开已开启：保留所有已展开机构，空间不足时使用底部滚动条"
-      : "空间展开已关闭：点击新节点时收起旧分支";
+      ? "利用空间展开已开启：切换年份时按变化自动展开，下级过多时错位分两行"
+      : "利用空间展开已关闭：严格按层级一行排布，切换年份时不自动展开";
   };
 
   const toggle = (event) => {
     event.preventDefault();
     event.stopPropagation();
     spaceAwareExpansion.value = !spaceAwareExpansion.value;
-    if (!spaceAwareExpansion.value) {
-      expandedInstitutionGroupIds = collapseInstitutionGroups(
-        expandedInstitutionGroupIds,
-        lastExpandedInstitutionGroupId
-      );
-      expandedSubordinateGroupIds = collapseInstitutionGroups(
-        expandedSubordinateGroupIds,
-        lastExpandedSubordinateGroupId
-      );
-    }
-    if (!spaceAwareExpansion.value && expandedHierarchyPath.length > 1) {
-      const focusId = lastExpandedHierarchyId ?? expandedHierarchyPath.at(-1);
-      expandedHierarchyPath = focusId == null
-        ? []
-        : resolveHierarchyContext(focusId, hierarchyEdgesForView(), entityMap).path;
+    // 开启时立即按当前年份自动展开；关闭时保留已展开的分支，只是改回一行排布。
+    if (spaceAwareExpansion.value && !stepReveal.value && !sansiActive.value) {
+      autoExpandHierarchyForYear(selectedRange.value[0]);
     }
     hierarchyPanX = 0;
     hierarchyPanY = 0;
@@ -9229,9 +7931,7 @@ function bindVirtualNodeVisibilityControl(svg) {
     if (!showVirtualNodes.value) {
       // 隐藏的制度组和下属分组不能继续充当真实机构树的布局锚点。
       expandedInstitutionGroupIds = [];
-      expandedSubordinateGroupIds = [];
       lastExpandedInstitutionGroupId = null;
-      lastExpandedSubordinateGroupId = null;
       collapsedHierarchyIds.clear();
     }
     hierarchyPanFocusId = selectedId.value;
@@ -9256,22 +7956,8 @@ function enterEvolutionView({ entityId = null, sourceView = viewMode.value } = {
   const focus = evolutionEntryEntity(entityId);
   if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
   evolutionEntryNotice.value = "";
-  if (focus?.type === "机构") {
-    enterSansiView(focus.id, sourceView);
-    return;
-  }
-  if (focus) {
-    selectedId.value = focus.id;
-    evolutionEntityIds.value = [focus.id];
-  }
-  setEvolutionEntryContext(focus?.id ?? null, sourceView);
-  hierarchyReturnNotice.value = null;
-  evolutionMode.value = "single";
-  selectedEvolutionItem.value = null;
-  evolutionLanePage.value = 1;
-  evolutionSearchOpen.value = false;
-  detailPanelScrollOffset = 0;
-  viewMode.value = "evolution";
+  if (focus.type !== "机构") { evolutionEntryNotice.value = "沿革图目前只支持机构，请选择一个机构。"; return; }
+  enterSansiView(focus.id, sourceView);
 }
 
 function evolutionSelectedYear() {
@@ -9302,57 +7988,6 @@ function evolutionReturnEntityId() {
     if (entityId != null) return entityId;
   }
   return selectedId.value ?? evolutionEntryContext.value?.entryEntityId ?? null;
-}
-
-function evolutionHierarchyResolution() {
-  const selectedItem = selectedEvolutionItem.value
-    || (compositeSelectedEvent.value ? compositeEventSelection(compositeSelectedEvent.value) : null);
-  let year;
-  let requestedId;
-  if (selectedItem && selectedItem.kind !== "relation") {
-    year = evolutionSelectionComparison(
-      selectedItem,
-      evolutionEntryContext.value?.entryYear,
-    )?.year;
-    requestedId = selectedItem.kind === "composite-event"
-      ? (selectedItem.item?.subject?.entityId ?? selectedItem.item?.entityId ?? selectedId.value)
-      : selectedItem.item?.entityId;
-  } else {
-    year = currentCanvasYear();
-    requestedId = selectedId.value ?? evolutionEntryContext.value?.entryEntityId;
-  }
-  if (year == null) {
-    return { targets: [], message: "该时间点年份未定，无法定位编制机构" };
-  }
-
-  const requested = entityMap.get(requestedId);
-  if (!requested) return { targets: [], message: `${year}年没有明确编制机构` };
-  const snapshot = yearSnapshot(year);
-  const snapshotStaffEdges = requested.type === "官职"
-    ? staffEdgesForEvolutionTimepoint({
-      officialId: requested.id,
-      timepointId: selectedItem?.item?.id,
-      staffEdges: props.data.staffEdges || [],
-      snapshotStaffEdges: snapshot.staffEdges,
-    })
-    : snapshot.staffEdges;
-  const contexts = resolveHierarchyReturnContexts({
-    entityId: requested.id,
-    entities: props.data.entities,
-    hierarchyEdges: snapshot.hierarchyEdges,
-    staffEdges: snapshotStaffEdges,
-    activeEntityIds: snapshot.entityIds,
-  });
-  if (requested.type === "官职" && !contexts.length) {
-    return { targets: [], message: `${year}年没有明确编制机构` };
-  }
-  return {
-    targets: contexts.map((context) => ({
-      entityId: context.institutionId,
-      title: context.institutionTitle,
-      year,
-    })),
-  };
 }
 
 function openHierarchyFromEvolution({ entityId = null, year = null, reason = "entry" } = {}) {
@@ -10104,14 +8739,6 @@ function renderNodeChangeCaption(layer, subject, changes) {
 // 虚拟节点的成员规则：候选机构（按分组规则可能属于该组）与“给定上级时是否在组内”。
 function nodeChangeGroupRule(nodeData) {
   const [, scope] = String(nodeData.id).split(":");
-  if (nodeData.isSubordinateGroup) {
-    const parentId = Number(scope);
-    const parentTitle = entityMap.get(parentId)?.title;
-    return {
-      candidate: (entity) => subordinateGroupFor(parentTitle, entity.title) === nodeData.title,
-      belongs: (parents) => parents.includes(parentId),
-    };
-  }
   // 制度分组与大类根都挂在层级顶端：成员是该大类中没有上级的机构。
   const category = nodeData.isInstitutionGroup ? scope : nodeData.title;
   return {
@@ -10456,12 +9083,10 @@ function applyStepReveal(info = currentStepChangeInfo()) {
   // 无变化分支或上一步的自动展开混入本步。原展开态仅留作退出步进时恢复。
   expandedHierarchyPath = [];
   expandedInstitutionGroupIds = [];
-  expandedSubordinateGroupIds = [];
   expandedDetailId.value = null;
   inlineDetailOfficialId.value = null;
   lastExpandedHierarchyId = null;
   lastExpandedInstitutionGroupId = null;
-  lastExpandedSubordinateGroupId = null;
   // 空差异也保留，避免详情/编制标记回退到目标分段的旧变化。
   stepReveal.value = info;
   stepDetailsOpen.value = false;
@@ -10489,18 +9114,14 @@ function revealObservedGhost() {
   const parent = entityMap.get(placement.parent);
   const previousPath = expandedHierarchyPath;
   const previousGroups = expandedInstitutionGroupIds;
-  const previousSubgroups = expandedSubordinateGroupIds;
   if (parent) {
     focusHierarchyContext(parent, true);
     expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parent.id])];
-    const group = subordinateGroupFor(parent.title, entity?.title);
-    if (group) expandedSubordinateGroupIds.push(subordinateGroupId(parent.id, group));
   } else if (entity) {
     focusHierarchyContext(entity, true);
   }
   expandedHierarchyPath = [...new Set([...previousPath, ...expandedHierarchyPath])];
   expandedInstitutionGroupIds = [...new Set([...previousGroups, ...expandedInstitutionGroupIds])];
-  expandedSubordinateGroupIds = [...new Set([...previousSubgroups, ...expandedSubordinateGroupIds])];
   collapsedHierarchyIds.delete(`category:${selectedCategory.value}`);
   hierarchyPanFocusId = `ghost:${placement.id}`;
 }
@@ -10635,7 +9256,6 @@ function revealStepChanges(changes) {
   const category = selectedCategory.value;
   const paths = new Set(expandedHierarchyPath);
   const groups = new Set(expandedInstitutionGroupIds);
-  const subgroups = new Set(expandedSubordinateGroupIds);
   const targets = new Set([
     ...(anchorPresent ? [anchor.id] : []), ...changes.appeared,
     ...(changes.renamed || []).map((item) => item.to),
@@ -10655,19 +9275,13 @@ function revealStepChanges(changes) {
     focusHierarchyContext(entity, true);
     expandedHierarchyPath.forEach((item) => paths.add(item));
     expandedInstitutionGroupIds.forEach((item) => groups.add(item));
-    expandedSubordinateGroupIds.forEach((item) => subgroups.add(item));
   }
   expandedHierarchyPath = [...paths];
   expandedInstitutionGroupIds = [...groups];
-  expandedSubordinateGroupIds = [...subgroups];
   collapsedHierarchyIds.delete(`category:${category}`);
-  for (const { id, from } of [...changes.disappearedFrom, ...(changes.descendantChanges || [])]) {
+  for (const { from } of [...changes.disappearedFrom, ...(changes.descendantChanges || [])]) {
     for (const parentId of from.filter(canRevealInstitution)) {
-      const parent = entityMap.get(parentId);
-      const child = entityMap.get(id);
       expandedHierarchyPath = [...new Set([...expandedHierarchyPath, parentId])];
-      const group = subordinateGroupFor(parent?.title, child?.title);
-      if (group) expandedSubordinateGroupIds = [...new Set([...expandedSubordinateGroupIds, subordinateGroupId(parentId, group)])];
     }
   }
   // 需要露出的下级：新增的下级、改隶到观察机构名下的机构，以及撤去/移出的下级（以虚影显示）。
@@ -10682,11 +9296,6 @@ function revealStepChanges(changes) {
     hierarchyPanFocusId = anchor.id;
     if (addedChildren.length) {
       expandedHierarchyPath = [...new Set([...expandedHierarchyPath, anchor.id])];
-      const groups = addedChildren
-        .map((child) => subordinateGroupFor(anchor.title, child.title))
-        .filter(Boolean)
-        .map((group) => subordinateGroupId(anchor.id, group));
-      expandedSubordinateGroupIds = [...new Set([...expandedSubordinateGroupIds, ...groups])];
     }
     if (staffChanged) {
       expandedDetailId.value = anchor.id;
@@ -11786,6 +10395,10 @@ function bindTemplateControls(svg) {
           && viewMode.value === "evolution";
         const returnYear = evolutionSelectedYear();
         const returnLabel = returningFromEvolution ? `返回层级（${returnYear}年）` : "层级视图";
+        // 沿革图里顶栏放不下年份，落点写在悬停提示里
+        const sansiTarget = targetMode === "hierarchy" && sansiActive.value ? sansiHierarchyTarget() : null;
+        const sansiTip = sansiTarget?.year != null
+          ? `在${sansiTarget.year}年层级图中定位「${entityMap.get(sansiTarget.entityId)?.title}」` : null;
         // 顶栏“编制视图”：在层级视图里以当前选中的机构（选中官职则取其所属机构）进入编制视图；
         // “层级视图”：从编制或演变视图返回。
         // 选中对象会在不重绑顶栏的情况下变化，故点击时再取编制对象
@@ -11821,7 +10434,7 @@ function bindTemplateControls(svg) {
             ? (compositionTarget ? `进入${compositionTarget.title}的编制视图` : "编制视图：进入当前选中机构的编制")
             : returningFromEvolution
               ? `返回层级（${returnYear}年）`
-              : "层级视图",
+              : sansiTip || "层级视图",
         );
         d3.select(this).on("click.view-mode", canActivate ? activateView : null);
         const bounds = elementBounds(this);
@@ -11837,6 +10450,11 @@ function bindTemplateControls(svg) {
           hitArea.style.cursor = "pointer";
           const transform = this.getAttribute("transform");
           if (transform) hitArea.setAttribute("transform", transform);
+          if (sansiTip) {
+            const tip = document.createElementNS("http://www.w3.org/2000/svg", "title");
+            tip.textContent = sansiTip;
+            hitArea.appendChild(tip);
+          }
           this.parentNode.insertBefore(hitArea, this);
           d3.select(hitArea).on("click.view-mode", activateView);
         }
@@ -12249,10 +10867,17 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
   selectedRange.value = [...normalized];
   focusedTransition.value = focusedChange || selection.change;
   if (selection.entityId != null) selectedId.value = selection.entityId;
+  // 步进揭示自有展开规则（beforeRender 里会清空重算），此处只管普通的年份切换。
+  const autoExpanded = viewMode.value === "hierarchy"
+    && spaceAwareExpansion.value
+    && !stepReveal.value
+    && !sansiActive.value
+    && autoExpandHierarchyForYear(nextYear);
   if (selection.reason === "one-to-one-evolution") {
     if (changeTrackEntityId.value != null) changeTrackEntityId.value = selection.entityId;
     const target = entityMap.get(selection.entityId);
-    if (target?.type === "机构") focusHierarchyContext(target, true);
+    // 自动展开已把选中机构计入关注度，不再用单路径覆盖它。
+    if (target?.type === "机构" && !autoExpanded) focusHierarchyContext(target, true);
   } else if (selection.reason === "context-only" && currentEntityId != null) {
     changeTrackEntityId.value = currentEntityId;
   }
@@ -12724,6 +11349,11 @@ onUnmounted(() => {
 
 <style scoped>
 .sansi-frame { position: fixed; z-index: 5; border: 0; background: transparent; }
+.sansi-hierarchy-jump {
+  position: fixed; z-index: 6; padding: 3px 10px; border: 1px solid #9e8962; border-radius: 3px;
+  background: #fbf8f1; color: #563905; font: 13px/1.5 "Songti SC", SimSun, serif; cursor: pointer;
+}
+.sansi-hierarchy-jump:hover { background: #563905; color: #fbf8f1; }
 .design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
 .design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
 

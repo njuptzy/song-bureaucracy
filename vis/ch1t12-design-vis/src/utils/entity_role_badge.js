@@ -25,6 +25,12 @@ export function entityRoleLetter(entity, { staffEdges = [], allStaffEdges = [], 
   if (entity && collectiveIds?.has?.(entity.id)) return "统";
   if (entity?.type === "机构") return "机";
   if (entity?.type !== "官职") return null;
+  // 补抽的人员系统是结构化判断，优先于编制人员类型和旧的官吏类别文字
+  const systems = timepoints
+    .filter((point) => point.attr_system)
+    .sort((a, b) => (a.year_start ?? -Infinity) - (b.year_start ?? -Infinity));
+  const systemPoint = (Number.isFinite(year) ? systems.filter((point) => (point.year_start ?? -Infinity) <= year) : systems).at(-1) ?? systems[0];
+  if (systemPoint) return systemPoint.attr_system === "吏人" ? "吏" : "官";
   const current = staffVerdict(staffEdges, entity.id);
   if (current) return current;
   const dated = timepoints

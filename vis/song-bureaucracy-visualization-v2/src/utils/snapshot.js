@@ -1,7 +1,6 @@
 const SNAPSHOT_TIME_TYPES = new Set(["exact", "range", "bounded"]);
+import { classifyEntityLifecycle, classifyExistenceEffect } from "./text_lifecycle.js";
 import {
-  classifyEntityLifecycle,
-  classifyExistenceEffect,
   detachedHierarchyEntityIds,
   expandCollectiveInstanceTransitions,
   expandHistoricalHierarchyChildIds,

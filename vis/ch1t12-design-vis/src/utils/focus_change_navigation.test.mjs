@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { focusChangeSummary, focusChangeSteps } from "./focus_change_navigation.js";
+import { focusChangeSteps } from "./focus_change_navigation.js";
 import { timepointMoment } from "./snapshot.js";
+
+function focusChangeSummary(data, focusId, moment, options) {
+  const steps = focusChangeSteps(data, focusId, moment, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
 
 const may = { time_type: "exact", year_start: 993, month: 5, day: 21, month_text: "五月", day_text: "二十一日" };
 const october = { time_type: "exact", year_start: 993, month: 10, month_text: "十月" };

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
-import { buildInstitutionSkeleton, collectInstitutionScope, enrichInstitutionData, resolveInstitutionRange, rootRenameIdentity } from './build_institution_direct.mjs';
+import { buildInstitutionSkeleton, collectInstitutionScope, dropInheritedRevivals, enrichInstitutionData, resolveInstitutionRange, rootRenameIdentity } from './build_institution_direct.mjs';
 
 const point = (id, entityId, year, event = '存续记载', eventType = 'record', effect = 'preserve') => ({
   id, entity_id: entityId, time: year == null ? '宋代，年月未载' : `${year}年`, raw_time: year == null ? '宋代，年月未载' : `${year}年`,
@@ -46,6 +46,8 @@ test('复用官职的图外早晚历史不扩大窗口，绑定本机构的编�
   data.timepoints[6] = [point(61, 6, 1001, '本寺置官', 'establish', 'activate'),
     point(62, 6, 970, '他机构的早期记载'), point(63, 6, 1212, '他机构改置此官')];
   data.staffEdges[0].states = [{ id: 106, subject_timepoint_id: 11, object_timepoint_id: 61 }];
+  // The late record is explicitly bound to another institution, not just named so in prose.
+  data.staffEdges.push({ id: 110, org: 8, official: 6, periods: [], states: [{ id: 110, subject_timepoint_id: 81, object_timepoint_id: 63 }] });
   const scope = collectInstitutionScope(data, 1);
   assert.deepEqual(resolveInstitutionRange(data, scope), [1000, 1013]);
   // Adding genuinely bound later staffing evidence must extend the window.
@@ -402,4 +404,61 @@ test('精化复用的区间与显式窄窗口重新计算一致', () => {
     assert.deepEqual(refined.staff, recomputed.staff);
     assert.deepEqual(refined.links, recomputed.links);
   }
+});
+
+function independentOfficeRecordFixture() {
+  return {
+    entities: [{ id: 1, title: '粮料院', type: '机构' }, { id: 2, title: '粮料院使', type: '官职' }],
+    timepoints: { 1: [point(11, 1, 960)], 2: [point(21, 2, 960), point(22, 2, 973, '始命文臣知院事')] },
+    hierarchyEdges: [], evolutionEdges: [], collectiveEntityIds: [], collectiveInstanceEdges: [], changeRelations: [],
+    staffEdges: [{ id: 100, org: 1, official: 2, staff_type: '官', periods: [], states: [{ id: 100, subject_timepoint_id: 11, object_timepoint_id: 21 }] }],
+  };
+}
+
+test('有效编制中的官职独立记载扩展机构范围并保留展示事件', () => {
+  const data = independentOfficeRecordFixture();
+  const out = buildInstitutionSkeleton(data, 1);
+  assert.deepEqual(out.meta.range, [960, 974]);
+  assert.equal(out.staff[0].events.find(event => event.id === 22)?.time, '973年');
+  assert.equal(out.orgs[0].events.some(event => event.id === 22), false);
+});
+
+test('机构罢后和官职始属本机构之前的独立记载不扩范围', () => {
+  const data = independentOfficeRecordFixture();
+  data.timepoints[1].push(point(12, 1, 970, '罢', 'abolish', 'deactivate'));
+  data.timepoints[2].unshift(point(20, 2, 950));
+  const out = buildInstitutionSkeleton(data, 1);
+  assert.deepEqual(out.meta.range, [960, 971]);
+  assert.equal(out.staff[0].events.some(event => event.id === 22), false);
+});
+
+test('同名官职同时属于多机构时不把无归属独立记载分给每个机构', () => {
+  const data = independentOfficeRecordFixture();
+  data.entities.push({ id: 3, title: '别院', type: '机构' });
+  data.timepoints[3] = [point(31, 3, 960)];
+  data.staffEdges.push({ id: 101, org: 3, official: 2, periods: [], states: [{ id: 101, subject_timepoint_id: 31, object_timepoint_id: 21 }] });
+  const out = buildInstitutionSkeleton(data, 1);
+  assert.deepEqual(out.meta.range, [960, 961]);
+  assert.equal(out.staff[0].events.some(event => event.id === 22), false);
+});
+
+test('上级短暂复置时，没有自身记载的下级不随之重现；复置期内另有记载或存续到图末的照旧', () => {
+  const span = (start, end, parents = []) => ({ start, end, parents });
+  const scope = { rootIdentityIds: new Set([1]) };
+  const build = (rootSpans, childSpans, rootEvidence = [], childEvidence = []) => {
+    const intervals = new Map([[1, rootSpans], [2, childSpans]]);
+    dropInheritedRevivals(intervals, scope, new Map([[1, rootEvidence], [2, childEvidence]]), 200);
+    return intervals.get(2).map(s => [s.start, s.end]);
+  };
+  // 根 100 年撤，150 年复置、151 年又撤：下级随复置重现的一段删去
+  assert.deepEqual(build([span(0, 100), span(150, 151)], [span(10, 100, [1]), span(150, 151, [1])]), [[10, 100]]);
+  // 下级在复置期内有自己的记载：保留
+  assert.deepEqual(build([span(0, 100), span(150, 151)], [span(10, 100, [1]), span(150, 151, [1])], [], [150.5]),
+    [[10, 100], [150, 151]]);
+  // 根复置期内另有记载（不算短暂）：保留
+  assert.deepEqual(build([span(0, 100), span(150, 180)], [span(10, 100, [1]), span(150, 180, [1])], [160]),
+    [[10, 100], [150, 180]]);
+  // 根复置后存续到图末：保留
+  assert.deepEqual(build([span(0, 100), span(150, 200)], [span(10, 100, [1]), span(150, 200, [1])]),
+    [[10, 100], [150, 200]]);
 });

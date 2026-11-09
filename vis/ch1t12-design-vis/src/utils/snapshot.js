@@ -1,6 +1,5 @@
 const SNAPSHOT_TIME_TYPES = new Set(["exact", "range", "bounded"]);
 import {
-  classifyEntityLifecycle,
   classifyExistenceEffect,
   detachedHierarchyEntityIds,
   expandCollectiveInstanceTransitions,
@@ -295,11 +294,8 @@ function relationPresenceEvidence(data, year, timepointById) {
   return byEntity;
 }
 
-function subdivisionKeepsParent(timepoint, entity, parentTimepointIds, timepointById) {
-  const lifecycle = classifyEntityLifecycle(timepoint.event, entity);
-  const deactivations = lifecycle.transitions.filter(({ effect }) => effect === "deactivate");
-  if (deactivations.length !== 1
-    || !/^当前实体(?:复分为|分为)其他实体$/.test(deactivations[0].reason)) return false;
+function subdivisionKeepsParent(timepoint, parentTimepointIds, timepointById) {
+  if ((timepoint.event_type ?? timepoint.eventType) !== "split") return false;
   // 分设关系可能抽取在同一实体链的稍后节点（如“分三库”后下一节点详列四库）。
   // 只要同一链上同年或后继节点仍作为上下级关系父端，就证明这是“下设”，
   // 不是上级实体自身终止。
@@ -505,6 +501,30 @@ export function renameTransitions(evolutionEdges, timepointById) {
   return result;
 }
 
+// 编制记载的时间点：每条机构—官职编制关系的每次见载各一条，first 标出首次见载（新增编制）。
+// 员额只记在关系上、不分见载，故后续见载只能视作编制有更新，不能判断增减。
+const staffChangeEventsCache = new WeakMap();
+export function staffChangeEvents(data) {
+  if (staffChangeEventsCache.has(data)) return staffChangeEventsCache.get(data);
+  const { timepointById } = snapshotIndex(data);
+  const events = [];
+  for (const edge of data.staffEdges || []) {
+    const states = edge.states?.length ? edge.states : (edge.periods || []).map((period) => ({ effective_year: period.start }));
+    const years = states
+      .map((state) => relationEffectiveYear(state, timepointById))
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+    years.forEach((moment, index) => events.push({
+      org: edge.org,
+      official: edge.official,
+      year: Math.floor(moment),
+      first: index === 0,
+    }));
+  }
+  staffChangeEventsCache.set(data, events);
+  return events;
+}
+
 export function buildYearSnapshot(data, year) {
   return buildMomentSnapshot(data, year + YEAR_END_FRACTION);
 }
@@ -680,7 +700,7 @@ function entityPresence(index, year) {
         else if (effect === "deactivate") {
           // “分为四库”既可能表示原机构拆分终止，也可能表示仍存的上级下设四库。
           // 同一时间点若确实是上下级关系的父端，结构化关系证明后者成立。
-          exists = subdivisionKeepsParent(timepoint, entity, hierarchyParentTimepointIds, timepointById);
+          exists = subdivisionKeepsParent(timepoint, hierarchyParentTimepointIds, timepointById);
           explicitlyDeactivated = !exists;
           if (!exists) activatedAt = null;
         }
@@ -884,6 +904,35 @@ export function buildMomentSnapshot(data, moment) {
     // 只按官职实体取最新状态会把其他机构的同期编制错误覆盖掉。
     // 同一机构内该官职的员额变化仍按时间取最新状态。
   );
+  // 官职一对一改名（如政和二年尚书省左仆射改名太宰）：旧名已不存续、新名在同一机构
+  // 没有自己的编制记载时，新名沿用旧名在该机构的最近编制，与上面机构改名后新名沿用
+  // 下级的做法对称。换阶等多对一演变不算改名（见 renameTransitions），旧名仍存续的
+  // 也不沿用，避免把阶官挂进机构。
+  const ownStaffKeys = new Set(staffEdges.map((edge) => `${edge.org}:${edge.official}`));
+  const allStaffStates = selectRelationStates(staffStateIndex, year, entityIds, { includeInactiveEndpoints: true });
+  // 新名排在旧名原来的位置（编制条按此顺序排列），不追加到末尾。
+  const staffOrder = new Map(allStaffStates.map((edge, index) => [edge.id, index]));
+  for (const edge of allStaffStates) {
+    if (!entityIds.has(edge.org) || entityIds.has(edge.official)) continue;
+    const stateMoment = edge.effective_moment ?? edge.effective_year ?? -Infinity;
+    let current = edge.official;
+    let target = null;
+    const seen = new Set([current]);
+    while (target == null) {
+      const rename = (renames.get(current) || []).filter((item) => item.moment <= year).at(-1);
+      if (!rename || rename.moment < stateMoment || rename.moment <= lastActivation(current)
+        || seen.has(rename.target)) break;
+      seen.add(rename.target);
+      if (entityIds.has(rename.target)) target = rename.target;
+      else current = rename.target;
+    }
+    if (target == null || ownStaffKeys.has(`${edge.org}:${target}`)) continue;
+    ownStaffKeys.add(`${edge.org}:${target}`);
+    staffEdges.push({ ...edge, official: target, carriedFrom: edge.official });
+  }
+  if (staffEdges.some((edge) => edge.carriedFrom != null)) {
+    staffEdges.sort((a, b) => (staffOrder.get(a.id) ?? Infinity) - (staffOrder.get(b.id) ?? Infinity));
+  }
   return { year: calendarYear, moment, currentTimepointByEntity, entityIds, hierarchyEdges, staffEdges, unparentedIds, independentIds,
     renamedFrom,
     relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };

@@ -7,9 +7,6 @@ export function summarizeParagraphs(paragraphs, strictness = 50) {
   const visible = paragraphs.filter(p => p.score >= threshold).length;
   return { maximum, threshold, total: paragraphs.length, visible };
 }
-export function filterParagraphs(candidate, threshold) {
-  return (candidate.paragraph_scores || []).filter(p => Number.isFinite(p.score) && p.score >= threshold);
-}
 
 
 export function rankedParagraphs(item) {

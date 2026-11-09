@@ -140,7 +140,7 @@ const routeEntity = Number(routeQuery.get("entity"));
 // ?view=sansi：三司图视图，借层级视图的画板与左栏，主区盖三司沿革图（见 DesignTemplateCanvas）
 const routeView = routeQuery.get("view");
 const canvasState = ref(["evolution", "sansi"].includes(routeView)
-  ? { ...initialCanvasState, viewMode: routeView === "sansi" ? "hierarchy" : "evolution", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
+  ? { ...initialCanvasState, viewMode: "hierarchy", ...(routeEntity > 0 ? { selectedId: routeEntity } : {}) }
   : initialCanvasState);
 const sansiFocusIds = computed(() => focusIdsFromCanvas(canvasState.value));
 const sidebarEntityIds = computed(() => sansiFocusIds.value ?? cbdbEntityIds.value);
@@ -479,6 +479,7 @@ function mergeEntityDetails(target, details) {
       ...(target.entityDictionarySources || {}),
       ...(details.entityDictionarySources || {}),
     },
+    entityProfiles: { ...(target.entityProfiles || {}), ...(details.entityProfiles || {}) },
   });
 }
 

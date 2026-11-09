@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyRevisionPreview } from "./revision_patch.js";
-import { buildEvolutionModel } from "./evolution_model.js";
 import { buildYearSnapshot } from "./snapshot.js";
 
 const base = {
@@ -179,23 +178,6 @@ test("编制关系补丁同步更新信息带所用的编制边并保留修改�
   assert.equal(modified._revision_status, "modified");
   assert.equal(before.staff_quota, "一员");
   assert.equal(before._revision_status, "before");
-});
-
-test("删除虚影仍可显示但不再终止实体生命周期", () => {
-  const data = {
-    entities: [{ id: 1, title: "甲司", type: "机构" }],
-    timepoints: {
-      1: [
-        { id: 1, entity_id: 1, time: "1000年", year_start: 1000, year_end: 1000, time_type: "exact", event: "初置甲司", lifecycle_effect: "activate" },
-        { id: "deleted:2", entity_id: 1, time: "1010年", year_start: 1010, year_end: 1010, time_type: "exact", event: "罢甲司", lifecycle_effect: "deactivate", _revision_status: "deleted" },
-      ],
-    },
-    changeRelations: [],
-  };
-  const model = buildEvolutionModel(data, [1], { yearMin: 990, yearMax: 1030 });
-  assert.equal(model.lanes[0].events.find((event) => event.id === "deleted:2").revisionStatus, "deleted");
-  assert.equal(model.lanes[0].segments[0].endYear, 1030);
-  assert.equal(model.lanes[0].segments[0].openEnd, true);
 });
 
 test("新四泳道的逐条关系同步草稿修改与删除，不修改原数据", () => {

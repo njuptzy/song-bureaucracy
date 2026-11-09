@@ -14,10 +14,12 @@
 """
 
 import argparse
+import gzip
 import json
 import re
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -231,6 +233,62 @@ def _relationship_columns(entries: sqlite3.Connection) -> set[str]:
     return {row["name"] for row in entries.execute("PRAGMA table_info(Relationships)")}
 
 
+def _table_columns(entries: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in entries.execute(f"PRAGMA table_info({table})")}
+
+
+def _has_table(entries: sqlite3.Connection, table: str) -> bool:
+    return entries.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone() is not None
+
+
+# 补抽新增的列（vis/backend/migrate_supplement_schema.py）；旧库没有时按空值处理。
+SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system")
+SUPPLEMENT_RELATION_COLUMNS = ("staff_role", "quota_text", "quantity_kind")
+# 官职之间的正副、僚属关系；层级树沿用“上下级机构”的画法一并读取。
+HIERARCHY_RELATION_TYPES = ("上下级机构", "官职上下级")
+
+
+def _entity_profile(entries: sqlite3.Connection, entity_id: int) -> tuple[dict, dict]:
+    """实体的别称、职掌与任职形态（补抽新表），连同各自的引用。旧库返回空。"""
+    profile = {"aliases": [], "facts": []}
+    citations: dict[str, list] = {}
+
+    def cite(table: str, prefix: str, target_id: int) -> None:
+        rows = entries.execute(
+            "SELECT id, citation, quotation, note, conflict_flag FROM Citations"
+            " WHERE target_table = ? AND target_id = ? ORDER BY id",
+            (table, target_id),
+        )
+        values = [
+            {"id": r["id"], "citation": r["citation"] or "", "quotation": r["quotation"] or "",
+             "note": r["note"] or "", "conflict_flag": r["conflict_flag"] or 0}
+            for r in rows
+        ]
+        if values:
+            citations[prefix + str(target_id)] = values
+
+    if _has_table(entries, "EntityAliases"):
+        for r in entries.execute(
+            "SELECT id, alias, kind, period, time_role, scope, quotation FROM EntityAliases"
+            " WHERE entity_id = ? ORDER BY id", (entity_id,)
+        ):
+            profile["aliases"].append({key: (r[key] if r[key] is not None else "") for key in r.keys()})
+            cite("EntityAliases", "A", r["id"])
+    if _has_table(entries, "TimepointFacts"):
+        for r in entries.execute(
+            """SELECT f.id, f.timepoint_id, f.fact_type, f.content, f.holder, f.held_office,
+                      f.ref_entity_id, f.quotation, f.raw_time, e.title AS ref_title
+               FROM TimepointFacts f JOIN Timepoints t ON t.id = f.timepoint_id
+               LEFT JOIN Entities e ON e.id = f.ref_entity_id
+               WHERE t.entity_id = ? ORDER BY t.id, f.id""", (entity_id,)
+        ):
+            profile["facts"].append({key: (r[key] if r[key] is not None else "") for key in r.keys()})
+            cite("TimepointFacts", "F", r["id"])
+    return profile, citations
+
+
 def _build_change_relations(
     entries: sqlite3.Connection,
     normalized_by_id: dict[int, dict],
@@ -397,8 +455,8 @@ def _dictionary_full_original(row: sqlite3.Row) -> str:
     return "\n".join(parts)
 
 
-def build_payload(*, include_details: bool = True) -> dict:
-    entries = _connect(ENTRIES_DB)
+def build_payload(*, include_details: bool = True, entries_db: Path | None = None) -> dict:
+    entries = _connect(entries_db or ENTRIES_DB)
     dictionary = _connect(DICT_DB)
 
     # 审查工具软删除的关系不再进入任何视图；它派生的事件已由删除操作置 active=0。
@@ -411,10 +469,15 @@ def build_payload(*, include_details: bool = True) -> dict:
 
     timepoints = {}
     normalized_by_id = {}
+    supplement_point_columns = [
+        column for column in SUPPLEMENT_TIMEPOINT_COLUMNS
+        if column in _table_columns(entries, "Timepoints")
+    ]
     for r in entries.execute(
         "SELECT id, entity_id, time, event, event_type, lifecycle_effect,"
         " prev_id, succ_id, attr_category, attr_officer_type, attr_grade, quotation"
-        " FROM Timepoints ORDER BY entity_id, id"
+        + "".join(f", {column}" for column in supplement_point_columns)
+        + " FROM Timepoints ORDER BY entity_id, id"
     ):
         normalized_payload = _normalized_time_payload(r["time"] or "")
         normalized_by_id[r["id"]] = normalized_payload
@@ -429,6 +492,8 @@ def build_payload(*, include_details: bool = True) -> dict:
                 "attr_category": r["attr_category"] or "",
                 "attr_officer_type": r["attr_officer_type"] or "",
                 "attr_grade": r["attr_grade"] or "",
+                **{column: (r[column] if column in supplement_point_columns else None) or ""
+                   for column in SUPPLEMENT_TIMEPOINT_COLUMNS},
                 **normalized_payload,
             }
         if include_details:
@@ -491,7 +556,7 @@ def build_payload(*, include_details: bool = True) -> dict:
 
     # 上下级机构：映射回实体 id 对并去重（subject=上级 → object=下级）
     hierarchy_by_key = {}
-    for r in entity_edges("上下级机构"):
+    for r in [row for relation_type in HIERARCHY_RELATION_TYPES for row in entity_edges(relation_type)]:
         key = (r["subj"], r["obj"])
         if key not in hierarchy_by_key:
             hierarchy_by_key[key] = {
@@ -579,7 +644,7 @@ def build_payload(*, include_details: bool = True) -> dict:
             "SELECT id, target_table, target_id, citation, quotation, note, conflict_flag"
             " FROM Citations ORDER BY target_table, target_id, id"
         ):
-            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(r["target_table"],"E")) + str(r["target_id"])
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V","TimepointFacts":"F","EntityAliases":"A"}.get(r["target_table"],"E")) + str(r["target_id"])
             citations.setdefault(key, []).append(
                 {
                     "id": r["id"],
@@ -790,11 +855,16 @@ def build_payload(*, include_details: bool = True) -> dict:
                 central_group_unresolved_ids.append(entity["id"])
 
     # 四泳道粗分类读取逐条关系，保留自关系和原始 ID；不从聚合边重建事实。
+    supplement_relation_columns = [
+        column for column in SUPPLEMENT_RELATION_COLUMNS
+        if column in _relationship_columns(entries)
+    ]
     timeline_relations = [
-        dict(row)
+        {**{column: None for column in SUPPLEMENT_RELATION_COLUMNS}, **dict(row)}
         for row in entries.execute(
             "SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type"
-            " FROM Relationships ORDER BY id"
+            + "".join(f", {column}" for column in supplement_relation_columns)
+            + " FROM Relationships ORDER BY id"
         )
         if row["id"] not in deleted_relationship_ids
     ]
@@ -941,7 +1011,7 @@ def build_entity_details(entity_id: int) -> dict:
             if evidence_ids:
                 targets.extend((r['target_table'],r['target_id']) for r in entries.execute('SELECT DISTINCT target_table,target_id FROM Citations WHERE id IN ('+','.join('?' for _ in evidence_ids)+')',list(evidence_ids)))
         for target_table, target_id in set(targets):
-            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V"}.get(target_table,"E")) + str(target_id)
+            key = ({"Timepoints":"T","Relationships":"R","TimelineEvents":"V","TimepointFacts":"F","EntityAliases":"A"}.get(target_table,"E")) + str(target_id)
             rows = entries.execute(
                 """
                 SELECT id, citation, quotation, note, conflict_flag
@@ -973,8 +1043,11 @@ def build_entity_details(entity_id: int) -> dict:
         entity_sources = [] if dictionary_row else _build_record_sources(
             entries, dictionary, "Entities", entity_id, full_sections=True
         )
+        profile, profile_citations = _entity_profile(entries, entity_id)
+        citations.update(profile_citations)
         return {
             "entityId": entity_id,
+            "entityProfiles": {str(entity_id): profile},
             "entityDictionarySources": {str(entity_id): entity_sources},
             "dictionary": {
                 entity["title"]: _dictionary_row_payload(
@@ -1161,6 +1234,47 @@ def get_core_payload() -> bytes:
             ).encode("utf-8")
             print(f"[server] 核心数据大小 {len(_cache['core']) / 1024 / 1024:.1f} MB", flush=True)
         return _cache["core"]
+
+
+try:  # Python 3.14+ 标准库
+    from compression import zstd as _zstd
+    _zstd_compress = lambda body: _zstd.compress(body, 15)
+except ImportError:
+    try:
+        import zstandard as _zstandard
+        _zstd_compress = lambda body: _zstandard.ZstdCompressor(level=15).compress(body)
+    except ImportError:
+        _zstd_compress = None
+
+
+def get_core_encoded(accept_encoding: str) -> tuple[bytes, str | None]:
+    """首屏核心数据按数据版本只压缩一次（zstd 15 / gzip 9）。
+
+    公网服务器出口带宽小，交给反向代理逐次现压既慢（40 MB 约 3–4 秒）、压缩率也低。
+    """
+    body = get_core_payload()
+    accepted = {item.split(";")[0].strip() for item in (accept_encoding or "").lower().split(",")}
+    encoding = "zstd" if _zstd_compress and "zstd" in accepted else "gzip" if "gzip" in accepted else None
+    if encoding is None:
+        return body, None
+    key = f"core.{encoding}"
+    with _cache_lock:
+        if _cache.get("core") is body and key in _cache:
+            return _cache[key], encoding
+    compressed = _zstd_compress(body) if encoding == "zstd" else gzip.compress(body, 9, mtime=0)
+    with _cache_lock:
+        if _cache.get("core") is body:
+            _cache[key] = compressed
+    return compressed, encoding
+
+
+def _warm_core_encodings():
+    try:
+        for accept in ("zstd", "gzip"):
+            get_core_encoded(accept)
+        print("[server] 首屏核心数据已预压缩", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[server] 首屏核心数据预压缩失败：{exc}", flush=True)
 
 
 def _period_active(period: dict, year: int | None) -> bool:
@@ -1668,7 +1782,45 @@ _institution_evolution_service = InstitutionEvolutionService(
 )
 
 
+# 草稿预览：有未提交的草稿时，沿革图从“正式库 + 当前草稿”的临时副本生成，加入草稿即可看到，
+# 不必先提交；正式库不动。副本按“正式库指纹 + 草稿指纹”缓存，草稿或正式库一变就重建。
+_draft_preview_lock = threading.Lock()
+_draft_preview = {"key": None, "db": None, "core": None}
+
+
+def _current_draft_preview():
+    store = get_revision_store()
+    draft = store.draft_key()
+    if draft is None:
+        return None
+    key = f"{_database_fingerprint()}:{draft}"
+    with _draft_preview_lock:
+        if _draft_preview["key"] != key:
+            folder = Path(tempfile.gettempdir()) / "song-bureaucracy-draft-preview"
+            folder.mkdir(exist_ok=True)
+            target = folder / f"{ENTRIES_DB.stem}.draft-{draft}.db"
+            if not store.write_draft_database(target):
+                return None
+            core = json.dumps(build_payload(include_details=False, entries_db=target), ensure_ascii=False).encode("utf-8")
+            previous = _draft_preview["db"]
+            _draft_preview.update(key=key, db=target, core=core)
+            if previous and previous != target:
+                previous.unlink(missing_ok=True)
+        return dict(_draft_preview)
+
+
+_draft_evolution_service = InstitutionEvolutionService(
+    script=HERE / "scripts/build_institution_direct.mjs",
+    entries_db=lambda: _draft_preview["db"],
+    fingerprint=lambda: _draft_preview["key"],
+    core_payload=lambda: _draft_preview["core"],
+    entity_details=lambda entity_id: get_entity_details_payload(entity_id),
+)
+
+
 def get_institution_evolution_payload(entity_id: int) -> bytes:
+    if _current_draft_preview() is not None:
+        return _draft_evolution_service.get(entity_id)
     return _institution_evolution_service.get(entity_id)
 
 
@@ -1773,11 +1925,15 @@ class Handler(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str,
         cache_control: str = "no-store",
+        content_encoding: str | None = None,
     ):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
+        if content_encoding:
+            self.send_header("Content-Encoding", content_encoding)
+            self.send_header("Vary", "Accept-Encoding")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1994,15 +2150,17 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 requested_version = query.get("v", [""])[0]
                 current_version = _database_fingerprint()
+                body, encoding = get_core_encoded(self.headers.get("Accept-Encoding", ""))
                 self._send(
                     200,
-                    get_core_payload(),
+                    body,
                     "application/json; charset=utf-8",
                     cache_control=(
                         "public, max-age=31536000, immutable"
                         if requested_version == current_version
                         else "no-store"
                     ),
+                    content_encoding=encoding,
                 )
             except Exception as exc:  # noqa: BLE001
                 import traceback
@@ -2368,6 +2526,7 @@ def main():
     print(f"[server] 引文核验缓存: {EVIDENCE_REVIEWS_DB}")
     print(f"[server] 古籍关联库（只读）: {SOURCE_LINKS_DB or '未启用'}")
     print(f"[server] 服务地址: http://{args.host}:{args.port}/", flush=True)
+    threading.Thread(target=_warm_core_encodings, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

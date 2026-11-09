@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32" viewBox="0 0 48 32" preserveAspectRatio="none" color="#563905" role="img" aria-labelledby="time-range-title">
-  <title id="time-range-title">变动发生于时间范围内，非持续区间</title>
-  <path d="M6 10V22M6 16H42M42 10V22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="butt" vector-effect="non-scaling-stroke"/>
-</svg>

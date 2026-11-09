@@ -94,11 +94,6 @@ export function fitCompositionBlock(block, bounds, { maxScale = 2.4 } = {}) {
   };
 }
 
-export function staffTextCols(staffText, _geometry = COMPOSITION_GEOMETRY, charsPerCol = 26) {
-  if (!staffText) return 0;
-  return Math.max(1, Math.ceil(String(staffText).length / charsPerCol));
-}
-
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
@@ -775,21 +770,6 @@ function preferredInternalRows(section) {
   return columns.length >= 6 || demand >= 11 ? 2 : 1;
 }
 
-function allocateWidths(items, totalWidth, gap, weightOf) {
-  if (!items.length) return [];
-  const available = Math.max(0, totalWidth - gap * Math.max(0, items.length - 1));
-  const weights = items.map((item) => Math.max(0.35, Math.sqrt(weightOf(item))));
-  const totalWeight = weights.reduce((sum, value) => sum + value, 0);
-  let used = 0;
-  return items.map((item, index) => {
-    const width = index === items.length - 1
-      ? Math.max(0, available - used)
-      : available * (weights[index] / totalWeight);
-    used += width;
-    return width;
-  });
-}
-
 function balancedGroups(items, rowCount, weightOf) {
   if (!items.length) return [];
   const rows = Math.max(1, Math.min(rowCount, items.length));
@@ -822,16 +802,6 @@ function balancedGroups(items, rowCount, weightOf) {
     remainingRows -= 1;
   }
   return result;
-}
-
-export function nestedRowCountFor(children, childArea, geometry = COMPOSITION_GEOMETRY) {
-  if (!children?.length || !childArea || childArea.height <= 0) return 1;
-  const desiredRows = Math.ceil(children.length / geometry.nestedColumnsPerRow);
-  const maxRowsByHeight = Math.max(1, Math.floor(
-    (childArea.height + geometry.nestedGap)
-      / (geometry.nestedMinRowHeight + geometry.nestedGap)
-  ));
-  return clamp(desiredRows, 1, Math.min(children.length, maxRowsByHeight));
 }
 
 function layoutBranch(node, rect, geometry, globalScale) {
@@ -961,13 +931,6 @@ function layoutSection(block, rect, geometry, globalScale) {
     layoutBranch(node, nodeRects[index], geometry, globalScale)
   ));
   return { ...block, rect, label, items };
-}
-
-// 块序由模型给定（辞典条目行序），这里只按权重切行，不改变先后。
-function outerRows(blocks) {
-  if (blocks.length <= 4) return [blocks];
-  const rowCount = blocks.length <= 8 ? 2 : 3;
-  return balancedGroups(blocks, rowCount, (block) => block.weight);
 }
 
 function flattenItems(items) {

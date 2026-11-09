@@ -16,7 +16,9 @@
         </div>
       </section>
       <EntityActions :entity="actionEntity" :busy="revisionBusy" :locked="revisionState?.edit_locked" :error="revisionError" @delete="emit('entity-delete', $event)" />
-      <CbdbOfficePanel :entity-ids="cbdbEntityIds" @pick-posting="cbdbPick = $event" />
+      <!-- CBDB 任官暂时停用：恢复时把 CBDB_ENABLED 改为 true -->
+      <CbdbOfficePanel v-if="CBDB_ENABLED" :entity-ids="cbdbEntityIds" @pick-posting="cbdbPick = $event" />
+      <EntityProfilePanel :data="relationData" :entity-ids="cbdbEntityIds" />
       <EntityRelationsPanel :candidate-entity-ids="relationEntityIds" :data="relationData" :entity-ids="cbdbEntityIds"
         :state="revisionState" :busy="revisionBusy" :error="revisionError" :commits="revisionCommits"
         @save="emit('relation-save', $event)" @workspace="emit('relation-workspace', $event)"
@@ -28,7 +30,7 @@
           <line x1="1.65" x2="174.4" y1="48.81" y2="48.81" />
         </svg></h2>
       </header>
-      <CbdbPostingRecord v-if="cbdbPick" :pick="cbdbPick" :can-return="Boolean(request)" @close="cbdbPick = null" />
+      <CbdbPostingRecord v-if="CBDB_ENABLED && cbdbPick" :pick="cbdbPick" :can-return="Boolean(request)" @close="cbdbPick = null" />
       <SourceEvidencePanel v-else-if="request" :request="request" docked @close="collapse" />
     </div>
   </aside>
@@ -39,6 +41,7 @@ import EntityActions from './EntityActions.vue';
 import SourceEvidencePanel from './SourceEvidencePanel.vue';
 import CbdbOfficePanel from './CbdbOfficePanel.vue';
 import EntityRelationsPanel from './EntityRelationsPanel.vue';
+import EntityProfilePanel from './EntityProfilePanel.vue';
 import CbdbPostingRecord from './CbdbPostingRecord.vue';
 import ModelCallPanel from './ModelCallPanel.vue';
 import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from '../utils/source_sidebar_layout.js';
@@ -93,6 +96,7 @@ async function expand() { collapsed.value = false; await nextTick(); foldButton.
 async function collapse() { collapsed.value = true; await nextTick(); tab.value?.focus(); }
 watch(() => props.request, request => { if (request) expand(); });
 // 点选的任官记录占用古籍原文区，换了词条或实体就让回给词典原文
+const CBDB_ENABLED = false;
 const cbdbPick = ref(null);
 watch(() => [props.request, props.cbdbEntityIds], () => { cbdbPick.value = null; });
 </script>

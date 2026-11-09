@@ -403,33 +403,6 @@ export function intraYearCandidateYears(data, focusId) {
   return [...years].sort((a, b) => a - b);
 }
 
-// 年末差异会漏掉年内先设后撤等净零变化。只对观察对象补查更近的候选年份，
-// 每个方向找到首个确有分段的年份即停止，不把有月日的普通记载当作变化。
-export function supplementIntraYearSummary(data, focusId, year, summary, {
-  stagesForYear = (candidate) => intraYearStages(data, candidate, focusId),
-  yearMin = -Infinity,
-  yearMax = Infinity,
-} = {}) {
-  const result = { past: null, current: null, future: null, total: 0, ...summary };
-  const candidates = intraYearCandidateYears(data, focusId)
-    .filter((candidate) => candidate >= yearMin && candidate <= yearMax);
-  for (const direction of ["past", "future"]) {
-    const years = direction === "past"
-      ? candidates.filter((candidate) => candidate < year).reverse()
-      : candidates.filter((candidate) => candidate > year);
-    for (const candidate of years) {
-      const distance = Math.abs(candidate - year);
-      if (result[direction] && distance >= Math.abs(result[direction].year - year)) break;
-      const stages = stagesForYear(candidate);
-      if (stages.length < 2) continue;
-      result[direction] = { year: candidate, distance, count: stages.length - 1 };
-      result.total += 1;
-      break;
-    }
-  }
-  return result;
-}
-
 // 标签取该时刻的月日原文，如“五月二十一日”“闰十月二十五日”。
 function momentLabel(timepoint) {
   return `${timepoint.month_text || ""}${timepoint.day_text || ""}` || "月日不详";

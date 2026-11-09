@@ -1,91 +1,61 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { buildDirectFocus } from "./direct_focus.js";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildDirectFocus } from './direct_focus.js';
+const fixture = (ids, parents = {}) => {
+  const orgs = ids.map(id => ({ id })), byId = new Map(orgs.map(org => [org.id, org]));
+  return { orgs, parentOf: org => byId.get(parents[org.id]) || null };
+};
+const sorted = set => [...set].sort((a, b) => a - b);
 
-const span = (start, end, ...parents) => ({ start, end, parents });
-const org = (id, ...intervals) => ({ id, intervals });
-const sorted = (set) => [...set].sort((a, b) => a - b);
-const focus = (orgs, selectedId, extra = {}) => buildDirectFocus({ orgs, selectedId, links: [], ...extra });
-
-test("先后隶属两处的机构保留两条历史上级路径，不选最长父节点", () => {
-  const orgs = [org(1, span(960, 1000, 2), span(1000, 1082, 3)), org(2, span(960, 1000, 4)), org(3, span(1000, 1082, 5)), org(4), org(5)];
-  const result = focus(orgs, 1, { parentOf: () => orgs[2] });
-  assert.deepEqual(sorted(result.ids), [1, 2, 3, 4, 5]);
-  assert.deepEqual(sorted(result.expandableIds), [1]);
+test('multiple seeds combine bounded relationship neighborhoods and all parent chains', () => {
+  const f = fixture([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], { 2: 1, 8: 9, 9: 10 });
+  const result = buildDirectFocus({ ...f, selectedIds: [2, 8], links: [
+    { source: 2, target: 3 }, { source: 3, target: 4 }, { source: 4, target: 5 },
+    { source: 5, target: 6 }, { source: 8, target: 7 },
+  ] });
+  assert.deepEqual(sorted(result.relationIds), [2, 3, 4, 5, 7, 8]);
+  assert.deepEqual(sorted(result.ids), [1, 2, 3, 4, 5, 7, 8, 9, 10]);
+  assert.ok(!result.expandableIds.has(1));
+  assert.ok(!result.ids.has(6));
+});
+test('visible descendants of every selected family are retained without pulling ancestor siblings', () => {
+  const f = fixture([1, 2, 3, 4, 5, 6, 7], { 2: 1, 3: 2, 4: 1, 5: 1, 6: 5, 7: 5 });
+  const result = buildDirectFocus({ ...f, selectedIds: new Set([2, 5]), links: [], visibleIds: [3, 4, 6] });
+  assert.deepEqual(sorted(result.ids), [1, 2, 3, 5, 6]);
+  assert.deepEqual(sorted(result.expandableIds), [2, 3, 5, 6]);
+});
+test('explicit empty multiselection overrides legacy detail selection', () => {
+  const f = fixture([1, 2]);
+  assert.equal(buildDirectFocus({ ...f, links: [], selectedIds: [], selectedId: 1 }), null);
+  assert.equal(buildDirectFocus({ ...f, links: [], selectedIds: [99] }), null);
+  assert.deepEqual(sorted(buildDirectFocus({ ...f, links: [], selectedId: 1 }).ids), [1]);
+});
+test('multi-source result equals the union of independent legacy foci and does not iterate to closure', () => {
+  const f = fixture([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const links = [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ source: id, target: id + 1 }));
+  const args = { ...f, links };
+  const a = buildDirectFocus({ ...args, selectedId: 1 }), b = buildDirectFocus({ ...args, selectedId: 2 });
+  const multi = buildDirectFocus({ ...args, selectedIds: [1, 2, 1] });
+  assert.deepEqual(sorted(multi.relationIds), sorted(new Set([...a.relationIds, ...b.relationIds])));
+  assert.deepEqual(sorted(multi.relationIds), [1, 2, 3, 4, 5]);
+});
+test('cycles and missing link endpoints terminate without producing absent objects', () => {
+  const f = fixture([1, 2, 3], { 1: 2, 2: 1 });
+  const result = buildDirectFocus({ ...f, selectedIds: [1, 3], links: [
+    { source: 1, target: 2 }, { source: 2, target: 1 }, { source: 3, target: 99 },
+  ] });
+  assert.deepEqual(sorted(result.ids), [1, 2, 3]);
 });
 
-test("同一时段多个上级均可进入焦点上下文", () => {
-  const orgs = [org(1, span(960, 1082, 2, 3)), org(2), org(3)];
-  assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2, 3]);
-});
-
-test("不把互不重叠的历史关系拼成祖先链，接壤年份也不算同时成立", () => {
-  for (const parentStart of [1000, 1010]) {
-    const orgs = [org(1, span(960, 1000, 2)), org(2, span(parentStart, 1082, 3)), org(3)];
-    assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2]);
-    assert.deepEqual(sorted(focus(orgs, 3, { visibleIds: [1, 2, 3] }).expandableIds), [2, 3]);
-  }
-});
-
-test("二次到达同一机构但时段不同，仍可找到后期的真实上级", () => {
-  const orgs = [org(1, span(960, 980, 2), span(1000, 1020, 2)), org(2, span(960, 980, 3), span(1000, 1020, 4)), org(3), org(4)];
-  assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2, 3, 4]);
-});
-
-test("有环或重复关系时终止遍历，不反复添加节点", () => {
-  const orgs = [org(1, span(960, 1082, 2, 2)), org(2, span(960, 1082, 3)), org(3, span(960, 1082, 1, 2))];
-  assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2, 3]);
-});
-
-test("未定年隶属只建立直接关联，不将绘图跨度当作多级共时关系", () => {
-  const orgs = [{ ...org(1, span(960, 1082, 2)), undated: true }, org(2, span(960, 1082, 3)), org(3)];
-  assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2]);
-  assert.deepEqual(sorted(focus(orgs, 3, { visibleIds: [1, 2] }).expandableIds), [2, 3]);
-});
-
-test("显式显示区间和单端定年的关系不拿来拼接历史祖先链", () => {
-  for (const uncertainty of [
-    { displayOnly: true },
-    { timeBasis: { status: "display_only" } },
-    { timeBasis: { affiliation: { status: "one_sided" } } },
-    { timeBasis: { affiliation: { status: "undated" } } },
-  ]) {
-    const orgs = [org(1, { ...span(960, 1082, 2), ...uncertainty }), org(2, span(960, 1082, 3)), org(3)];
-    assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2]);
-  }
-});
-
-test("未知先后隶属从实际关系记录取直接上级，不使用displayParents", () => {
-  const records = [{ parent: 2, child: 1 }, { parent: 3, child: 1 }, { parent: 5, child: 6 }];
-  for (const onOrg of [true, false]) {
-    const child = org(1, { ...span(960, 1082), displayOnly: true, displayParents: [4], ...(!onOrg ? { affiliationRecords: records } : {}) });
-    if (onOrg) child.affiliationRecords = records;
-    const orgs = [child, org(2, span(960, 1082, 5)), org(3), org(4), org(5)];
-    assert.deepEqual(sorted(focus(orgs, 1).ids), [1, 2, 3]);
-  }
-});
-
-test("显式空隶属不会使用布局父项制造关系；缺少时态字段的旧调用仍可用", () => {
-  const root = { id: 2 };
-  assert.deepEqual(sorted(focus([org(1), root], 1, { parentOf: () => root }).ids), [1]);
-  assert.deepEqual(sorted(focus([{ id: 1 }, root], 1, { parentOf: (node) => node.id === 1 ? root : null }).ids), [1, 2]);
-  assert.deepEqual(sorted(focus([{ id: 1 }, root, { id: 3 }], 1, { parentsOf: (node) => node.id === 1 ? [2, 3] : [] }).ids), [1, 2, 3]);
-});
-
-test("展开的真实下级加入焦点，无关可见上下文与原展开集合不被改写", () => {
-  const orgs = [org(1), org(2, span(960, 1082, 1)), org(3), org(4, span(960, 1082, 1))];
-  const visibleIds = new Set([1, 2, 3]);
-  const result = focus(orgs, 1, { visibleIds });
-  assert.deepEqual(sorted(result.ids), [1, 2]);
-  assert.deepEqual(sorted(result.expandableIds), [1, 2]);
-  assert.deepEqual(sorted(visibleIds), [1, 2, 3]);
-});
-
-test("演变关系仍按三跳遍历，与层级上下文分开，不漏已显示端点", () => {
-  const orgs = [org(1), org(2, span(960, 1082, 1)), org(3), org(4), org(5), org(6)];
-  const links = [1, 2, 3, 4, 5].map((source) => ({ source, target: source + 1 }));
-  const result = focus(orgs, 1, { links, visibleIds: [1, 2] });
-  assert.deepEqual(sorted(result.relationIds), [1, 2, 3, 4]);
-  assert.deepEqual(sorted(result.ids), [1, 2, 3, 4]);
-  assert.equal(focus(orgs, 999), null);
+test('演变链顺时间追到底：合并后去向此后的变化都在链上，合并的其他来源算作本次事件但不再追', async () => {
+  const { traceLineage } = await import('./direct_focus.js');
+  const links = [
+    { source: 1, target: 4, moment: 991 }, { source: 2, target: 4, moment: 991 },   // 甲、乙并为丁
+    { source: 9, target: 2, moment: 980 },                                            // 乙此前由壬而来（不属甲的链）
+    { source: 4, target: 5, moment: 996 }, { source: 5, target: 6, moment: 1022 },  // 丁再并为戊，戊改名己
+    { source: 6, target: 1, moment: 900 },                                            // 时间倒流的不追
+  ];
+  const { ids, links: chain } = traceLineage(links, [1]);
+  assert.deepEqual([...ids].sort((a, b) => a - b), [1, 2, 4, 5, 6]);
+  assert.equal(chain.size, 5);
 });

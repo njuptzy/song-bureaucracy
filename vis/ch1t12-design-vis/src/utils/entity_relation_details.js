@@ -39,6 +39,8 @@ export function createEntityRelationIndex(data) {
       quotation, citations,
       staffQuota: relation.staff_quota ?? null,
       staffType: relation.staff_type || '',
+      staffRole: relation.staff_role || '',
+      quotaText: relation.quota_text || '',
     };
     for (const id of entityKeys) {
       if (!rowsByEntity.has(id)) { rowsByEntity.set(id, []); seenByEntity.set(id, new Set()); }

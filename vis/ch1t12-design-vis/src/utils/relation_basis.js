@@ -15,15 +15,6 @@ export function relationMentionNames(title, sourceTitle = "") {
   return [...names];
 }
 
-export function basisSentences(text, names = []) {
-  const terms = names.map((name) => String(name || "").trim()).filter(Boolean);
-  if (!terms.length) return [];
-  return String(text || "")
-    .split(/\n|(?<=[。；])/)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence && !sentence.startsWith("——") && terms.some((term) => sentence.includes(term)));
-}
-
 export function basisParagraphs(text, names = []) {
   const terms = names.map((name) => String(name || "").trim()).filter(Boolean);
   if (!terms.length) return [];

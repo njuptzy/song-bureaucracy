@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" preserveAspectRatio="none" color="#563905" role="img" aria-labelledby="time-range-title">
-  <title id="time-range-title">事件发生时间范围，非机构存续期限</title>
-  <path d="M5 10V22M5 16H27M27 10V22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="butt" vector-effect="non-scaling-stroke"/>
-</svg>

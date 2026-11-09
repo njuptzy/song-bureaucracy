@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -32,7 +32,7 @@ EDITABLE_FIELDS = {
         "attr_officer_type", "attr_grade", "quotation",
     },
     "Relationships": {
-        "subject_id", "object_id", "staff_quota", "staff_type", "quotation",
+        "subject_id", "object_id", "staff_quota", "staff_type", "quotation", "relation_subtype",
     },
 }
 EVENT_TYPES = {
@@ -78,6 +78,23 @@ INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属", "上下级机构")
 # 可新增的实体类型：目前只开放官职。机构的新增牵涉层级、分类与辞典条目序，
 # 仍须经抽取管线。
 INSERTABLE_ENTITY_TYPES = ("官职",)
+# 前后演变的变化类型（Relationships.relation_subtype）：沿用原有“演变·…”“职掌·移交”写法。
+# 选填：写明的，沿革图据此画分合；不填的仍按引文措辞推断。
+RELATION_SUBTYPES = ("演变·改称", "演变·改置", "演变·分拆", "演变·合并", "演变·并入", "职掌·移交")
+
+
+def check_relation_subtype(relation_type: str | None, after: dict) -> None:
+    subtype = after.get("relation_subtype")
+    if editable_relation_kind(relation_type) != "evolution":
+        if subtype not in (None, ""):
+            raise RevisionError("只有前后演变关系可填写变化类型", code="FIELD_NOT_EDITABLE")
+        after.pop("relation_subtype", None)
+        return
+    if subtype in (None, ""):
+        after["relation_subtype"] = None
+        return
+    if subtype not in RELATION_SUBTYPES:
+        raise RevisionError(f"变化类型须为：{'、'.join(RELATION_SUBTYPES)}", code="INVALID_RELATION_SUBTYPE")
 
 
 def editable_relation_kind(relation_type: str | None) -> str | None:
@@ -374,6 +391,32 @@ class RevisionStore:
             group_ids,
         )
         return [self._operation_payload(row) for row in rows]
+
+    def draft_key(self) -> str | None:
+        """当前草稿（含撤回/重做位置）的指纹；没有草稿时为 None。"""
+        with self._lock, self._revision_connection() as connection:
+            operations = self._draft_operations(connection)
+        if not operations:
+            return None
+        return hashlib.sha256(canonical_json(operations).encode("utf-8")).hexdigest()[:16]
+
+    def write_draft_database(self, target: Path) -> bool:
+        """把当前草稿套到正式库的副本 target 上，只供预览（如沿革图），不改正式库。没有草稿返回 False。"""
+        with self._lock, self._revision_connection() as connection:
+            operations = self._draft_operations(connection)
+        if not operations:
+            return False
+        target = Path(target)
+        target.unlink(missing_ok=True)
+        with self._entries_connection() as entries, closing(sqlite3.connect(target)) as copy:
+            entries.backup(copy)
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("ATTACH DATABASE ? AS data", (str(target),))
+            connection.execute("BEGIN")
+            self._apply_operations(connection, operations)
+            connection.commit()
+        return True
 
     @staticmethod
     def _operation_payload(row: sqlite3.Row | dict) -> dict:
@@ -733,6 +776,7 @@ class RevisionStore:
                         code="RELATION_TYPE_NOT_INSERTABLE",
                     )
                 after["relation_type"] = relation_type
+                check_relation_subtype(relation_type, after)
                 after.setdefault("staff_quota", None)
                 after.setdefault("staff_type", None)
                 after.setdefault("quotation", evidence[0]["quotation"] if evidence else "")
@@ -744,6 +788,8 @@ class RevisionStore:
                         "当前仅支持修改上下级机构、前后演变、结构演变和编制隶属关系",
                         code="RELATION_NOT_EDITABLE",
                     )
+                if "relation_subtype" in after:
+                    check_relation_subtype(current.get("relation_type"), after)
                 if evidence and evidence[0]["mode"] == "new" and evidence[0]["quotation"]:
                     after.setdefault("quotation", evidence[0]["quotation"])
             else:
@@ -945,11 +991,11 @@ class RevisionStore:
 
     def _normalize_evidence(self, state: dict, request: list, operation_request: dict) -> list[dict]:
         target_table = operation_request.get("target_table")
-        optional = operation_request.get("action") == "insert" and target_table in {"Timepoints", "Relationships"}
-        if optional and (request is None or request == []):
+        # 人工修改都不强制补证据：不附、只填出处或只填引文都可以；选了已有证据的照常核对归属
+        if request is None or request == []:
             return []
-        if not isinstance(request, list) or not request:
-            raise RevisionError("每项人工修改必须关联证据", code="EVIDENCE_REQUIRED")
+        if not isinstance(request, list):
+            raise RevisionError("证据格式不正确", code="INVALID_EVIDENCE")
         result = []
         target_id = operation_request.get("target_id")
         for item in request:
@@ -978,10 +1024,8 @@ class RevisionStore:
             elif mode == "new":
                 citation = str(item.get("citation") or "").strip()
                 quotation = str(item.get("quotation") or "").strip()
-                if optional and not citation and not quotation:
+                if not citation and not quotation:
                     continue
-                if not optional and (not citation or not quotation):
-                    raise RevisionError("新增证据必须填写出处和逐字引文", code="EVIDENCE_INCOMPLETE")
                 result.append({
                     "mode": "new",
                     "citation_id": None,
