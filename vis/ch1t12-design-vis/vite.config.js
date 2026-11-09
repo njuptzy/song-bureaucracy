@@ -19,6 +19,7 @@ export default defineConfig({
         sansiRibbon: fileURLToPath(new URL("./sansi-ribbon.html", import.meta.url)),
         sansiInstitutions: fileURLToPath(new URL("./sansi-institutions.html", import.meta.url)),
         sansiBranch: fileURLToPath(new URL("./sansi-branch.html", import.meta.url)),
+        sansiSplitStreams: fileURLToPath(new URL("./sansi-splitstreams.html", import.meta.url)),
         overview: fileURLToPath(new URL("./overview.html", import.meta.url)),
         compositionLab: fileURLToPath(new URL("./composition-lab.html", import.meta.url)),
       },

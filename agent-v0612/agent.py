@@ -188,6 +188,8 @@ tools_facts2data = {
   "create_timepoints_relationship": state.tool_create_timepoints_relationship,
   "upsert_entity_timepoint": state.tool_upsert_entity_timepoint,
   "upsert_relationship": state.tool_upsert_relationship,
+  "create_fact": state.tool_create_fact,
+  "create_alias": state.tool_create_alias,
   "append_citation": state.tool_append_citation
 }
 

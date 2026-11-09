@@ -331,6 +331,17 @@ mark.hl.active { background: var(--hl-active); outline: 2px solid var(--accent);
   height: 15px;
   cursor: pointer;
 }
+.timepoint-reviewed {
+  border-left-color: #5d8a68;
+  border-radius: 6px;
+  background: #f0f7f1;
+}
+.timepoint-reviewed::before {
+  background: #5d8a68;
+}
+.timepoint-reviewed .tp-time {
+  color: #45644d;
+}
 .timepoint-reviewed .timepoint-review {
   border-color: #7fa087;
   background: #e5f1e7;

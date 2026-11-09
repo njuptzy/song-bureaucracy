@@ -22,31 +22,36 @@ export const HIERARCHY_HEADER_LAYOUT = Object.freeze({
   compact: false,
 });
 
-// 层级/编制画板的细长标题栏（参照 Calli-VA）：标题、年份、设置与视图标签同处一行，
-// 栏底分隔线在 y=64，下方内容整体上移 contentShift。设置控件沿用原尺寸绘制后按 settingsScale 缩小。
+// 层级/编制画板的细长标题栏（参照 Calli-VA）：标题、年份与视图标签同处一行，
+// 栏底分隔线在 y=64，下方内容整体上移 contentShift。
+// 四个设置控件（空间展开、层级动画、虚拟节点、调整上下级）移到左栏“设置”块（左栏内宽 88–459，
+// 在“机构分类”之下）；settingsY 为机构分类展开时的位置，实际 y 由画布按折叠状态算出并告知 App。
+// 沿用原尺寸绘制后按 settingsScale 缩小。
 export const COMPACT_HEADER_LAYOUT = Object.freeze({
   ...HIERARCHY_HEADER_LAYOUT,
   centerY: 36,
   ruleY: 64,
   contentShift: -59,
-  settingsScale: 0.7,
-  settingsY: 23.4,
-  spaceControlX: 1139.4,
-  animationControlX: 1231.8,
-  virtualNodeControlX: 1324.2,
-  reparentControlX: 1416.6,
-  viewRowY: 25,
+  settingsScale: 0.68,
+  settingsY: 284.4,
+  spaceControlX: 88,
+  animationControlX: 184,
+  virtualNodeControlX: 280,
+  reparentControlX: 376,
+  // 视图标签照 Calli-VA 的格式：三个等宽文字标签贴右（右端与栏线 1815.5 齐），以栏中线 36 为中、高 32，
+  // 之间以短竖线分隔，不画外框；当前视图整块深底浅字。撤销图标放在标签左侧。
+  viewRowY: 20,
   viewWidth: 88,
-  viewHeight: 22,
+  viewHeight: 32,
   viewLabelY: 41,
   viewFontSize: 14,
-  evolutionViewX: 1518,
-  evolutionViewLabelX: 1562,
-  hierarchyViewX: 1606,
-  hierarchyViewLabelX: 1650,
-  compositionViewX: 1694,
-  compositionViewLabelX: 1738,
-  undoX: 1792,
+  evolutionViewX: 1551.5,
+  evolutionViewLabelX: 1595.5,
+  hierarchyViewX: 1639.5,
+  hierarchyViewLabelX: 1683.5,
+  compositionViewX: 1727.5,
+  compositionViewLabelX: 1771.5,
+  undoX: 1517,
   compact: true,
 });
 

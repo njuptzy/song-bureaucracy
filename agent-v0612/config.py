@@ -25,9 +25,9 @@ PROJECT_ROOT = AGENT_DIR.parent
 DATA_DIR = PROJECT_ROOT / "data"
 DATABASE_DIR = DATA_DIR / "database"
 
-DICT_TABLE = os.getenv("SONG_DICT_TABLE", "chapter8t10")
+DICT_TABLE = os.getenv("SONG_DICT_TABLE", "chapter1t12")
 DICT_DB_PATH = Path(
-  os.getenv("SONG_DICT_DB_PATH", str(DATABASE_DIR / "song_bureaucracy_dictionary.db"))
+  os.getenv("SONG_DICT_DB_PATH", str(DATABASE_DIR / "song_bureaucracy_dictionary_ch1t12.db"))
 ).expanduser()
 ENTRY_DB_PATH = Path(
   os.getenv(

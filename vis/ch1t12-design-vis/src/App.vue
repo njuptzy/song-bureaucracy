@@ -28,6 +28,7 @@
       :hierarchy-reparent-proposal="hierarchyProposal"
       @hierarchy-reparent="handleHierarchyReparent"
       @hierarchy-drag-state="hierarchyDragging = $event"
+      @left-settings-layout="leftSettings = $event"
       :global-undo-available="Boolean(!revisionBusy && navigationHistory.length)"
       @state-change="handleCanvasStateChange"
       @selection-change="handleSelectionChange"
@@ -35,7 +36,7 @@
       @global-undo="undoCanvasNavigation"
     />
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
-    <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy'"
+    <HierarchyRelationEditor v-if="data && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
       :style="hierarchyEditorStyle"
       :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal" :dragging="hierarchyDragging"
       :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
@@ -115,6 +116,8 @@ const selectedFact = ref(null);
 const commits = ref([]);
 const hierarchyReparentEnabled = ref(false);
 const hierarchyDragging = ref(false);
+// “调整上下级”按钮在左栏“设置”块内：位置随机构分类折叠变化，左栏或设置块折起时隐藏（由画布告知）
+const leftSettings = ref({ visible: true, y: COMPACT_HEADER_LAYOUT.settingsY });
 const hierarchyProposal = ref(null);
 const hierarchyCandidates = ref([]);
 const hierarchyReparentError = ref("");
@@ -218,11 +221,12 @@ function updateRevisionPanelGeometry() {
   const controlScale = scale * controls.settingsScale;
   hierarchyEditorStyle.value = {
     right: `${width - offsetX - controls.reparentControlX * scale - controls.controlWidth * controlScale}px`,
-    top: `${offsetY + controls.settingsY * scale}px`,
+    top: `${offsetY + leftSettings.value.y * scale}px`,
     '--editor-control-width': `${controls.controlWidth * controlScale}px`,
     '--editor-control-height': `${controls.settingsHeight * controlScale}px`,
     '--editor-control-font': `${controls.settingsFontSize * controlScale}px`,
-    '--editor-panel-top': `${(controls.ruleY - controls.settingsY + 6) * scale}px`,
+    // 面板展开在按钮正下方
+    '--editor-panel-top': `${(controls.settingsHeight * controls.settingsScale + 6) * scale}px`,
     '--editor-panel-max-height': `${Math.max(120, height - offsetY - 116 * scale - 20)}px`,
   };
   revisionPanelStyle.value = {
@@ -235,6 +239,7 @@ function updateRevisionPanelGeometry() {
   };
 }
 
+watch(leftSettings, () => updateRevisionPanelGeometry());
 const isEvolutionView = computed(() => canvasState.value?.viewMode === "evolution");
 const revisionPanelVisible = computed(() => {
   if (!isEvolutionView.value) return false;

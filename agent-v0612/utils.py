@@ -157,7 +157,9 @@ def get_entity(db: Database, entity_id: int) -> Dict[str, Any]:
     # 构建结果结构
     result = {
       "entity": entity,
-      "timepoints": []
+      "timepoints": [],
+      "facts": db.get_facts_by_entity_id(entity_id),
+      "aliases": db.get_aliases_by_entity_id(entity_id)
     }
     
     # 为每个时间点收集相关信息
@@ -188,6 +190,8 @@ def get_entity(db: Database, entity_id: int) -> Dict[str, Any]:
       if tp["attr_grade"] is not None:
         tp_info["attributes"]["attr_grade"] = tp["attr_grade"]
       
+      for key in ("attr_nature", "attr_system", "event_type", "lifecycle_effect", "quotation"):
+        if tp.get(key) is not None: tp_info["attributes"][key] = tp[key]
       # 收集关系信息
       for rel in relationships:
         rel_id = rel["id"]
@@ -208,6 +212,8 @@ def get_entity(db: Database, entity_id: int) -> Dict[str, Any]:
           "relation_type": rel["relation_type"],
           "staff_quota": rel["staff_quota"],
           "staff_type": rel["staff_type"],
+          "staff_role": rel.get("staff_role"), "quota_text": rel.get("quota_text"),
+          "relation_subtype": rel.get("relation_subtype"), "quotation": rel.get("quotation"),
           "citations": rel_citations,
           "other_entity_id": other_entity["id"] if other_entity else None,
           "other_entity_title": other_entity["title"] if other_entity else None
@@ -377,6 +383,8 @@ def entity_to_str(entity_data: Dict[str, Any], detail_level: str = "full") -> st
       lines.append(attrs["attr_category"])
     if "attr_officer_type" in attrs and attrs["attr_officer_type"] is not None:
       lines.append(f"官制类别：{attrs['attr_officer_type']}")
+    for key in ("attr_nature", "attr_system", "event_type", "lifecycle_effect"):
+      if attrs.get(key) is not None: lines.append(f"{key}：{attrs[key]}")
     if "attr_grade" in attrs and attrs["attr_grade"] is not None:
       lines.append(f"品级信息：{attrs['attr_grade']}")
     
@@ -516,10 +524,12 @@ def entity_to_str(entity_data: Dict[str, Any], detail_level: str = "full") -> st
     
     lines.append("")
   
+  for label, key in (("补充事实", "facts"), ("别称", "aliases")):
+    if entity_data.get(key): lines.append(label + ": " + json.dumps(entity_data[key], ensure_ascii=False))
   return "\n".join(lines)
 
 
-def create_entity(db: Database, title: str, type: str, allow_duplicate: bool = False) -> Dict[str, Any]:
+def create_entity(db: Database, title: str, type: str, allow_duplicate: bool = False, quotation: Optional[str] = None) -> Dict[str, Any]:
   """
   创建新词条
   
@@ -547,7 +557,7 @@ def create_entity(db: Database, title: str, type: str, allow_duplicate: bool = F
       return result
 
     # 创建新词条
-    entity_id = db.insert_entity(title, type)
+    entity_id = db.insert_entity(title, type, quotation=quotation)
 
     # 创建占位时间点
     placeholder_id = db.insert_timepoint(
@@ -572,7 +582,11 @@ def create_timepoint(
   time: str,
   event: str,
   citation: Optional[str] = None,
-  quotation: Optional[str] = None
+  quotation: Optional[str] = None,
+  attr_nature: Optional[str] = None,
+  attr_system: Optional[str] = None,
+  event_type: Optional[str] = None,
+  lifecycle_effect: Optional[str] = None,
 ) -> Dict[str, Any]:
   """
   创建词条时间点
@@ -624,6 +638,7 @@ def create_timepoint(
       # 保留原有的属性值（attr_category, attr_officer_type, attr_grade）
       # 复用占位时间点：新时间点 ID 即原占位时间点 ID，必须显式带回，
       # LLM 无法按自增规律猜出这个 ID
+      db.update_timepoint(placeholder_id, attr_nature=attr_nature, attr_system=attr_system, event_type=event_type, lifecycle_effect=lifecycle_effect, quotation=quotation)
       result = get_entity(db, entity_id)
       result["new_timepoint_id"] = placeholder_id
       return result
@@ -726,6 +741,7 @@ def create_timepoint(
           quotation=quotation
         )
     
+    db.update_timepoint(timepoint_id, attr_nature=attr_nature, attr_system=attr_system, event_type=event_type, lifecycle_effect=lifecycle_effect, quotation=quotation)
     # 返回查询结果，附带新时间点 ID，供工具层反馈给 LLM
     result = get_entity(db, entity_id)
     result["new_timepoint_id"] = timepoint_id
@@ -770,7 +786,7 @@ def update_timepoint_attr(
 
     # 验证属性键。v0612 起允许更新 event/time：职掌、任期等描述性信息
     # 没有专属 attr 列，归宿就是 event 文本（v0612 批跑中 LLM 多次因此被拒）
-    valid_attrs = ["attr_category", "attr_officer_type", "attr_grade", "event", "time"]
+    valid_attrs = ["attr_category", "attr_officer_type", "attr_grade", "attr_nature", "attr_system", "event_type", "lifecycle_effect", "event", "time"]
     if attr_key not in valid_attrs:
       return {"error": f"无效的属性键: {attr_key}，必须是 {valid_attrs} 之一"}
     
@@ -803,7 +819,10 @@ def create_timepoints_relationship(
   staff_type: Optional[str] = None,
   citation: Optional[str] = None,
   quotation: Optional[str] = None,
-  note: Optional[str] = None
+  note: Optional[str] = None,
+  staff_role: Optional[str] = None,
+  quota_text: Optional[str] = None,
+  relation_subtype: Optional[str] = None,
 ) -> Dict[str, Any]:
   """
   添加时间点关系
@@ -843,7 +862,7 @@ def create_timepoints_relationship(
     if entity_2_meta is None:
       return {"error": f"未找到客体时间点所属实体 id={entity_id_2}"}
 
-    valid_relation_types = {"上下级机构", "编制隶属", "前后演变", "统称与实例"}
+    valid_relation_types = {"上下级机构", "编制隶属", "前后演变", "统称与实例", "官职上下级", "兼管"}
     if relation_type not in valid_relation_types:
       return {"error": f"无效的关系类型: {relation_type}，必须是 {sorted(valid_relation_types)} 之一"}
 
@@ -868,12 +887,17 @@ def create_timepoints_relationship(
           )
         }
     
+    if relation_subtype == "换阶": return {"error": "本次不提取换阶关系"}
+    if relation_type == "官职上下级" and (entity_1_meta["type"] != "官职" or entity_2_meta["type"] != "官职"):
+      return {"error": "官职上下级必须为上级官职→下级官职"}
+    if relation_type == "兼管" and entity_2_meta["type"] != "机构":
+      return {"error": "兼管客体必须是被兼管机构"}
     existing_relationship = db.find_relationship(
       timepoint_id_1,
       timepoint_id_2,
       relation_type,
       staff_quota,
-      staff_type
+      staff_type, staff_role=staff_role, quota_text=quota_text, relation_subtype=relation_subtype, quotation=quotation
     )
     created = existing_relationship is None
 
@@ -883,7 +907,7 @@ def create_timepoints_relationship(
       object_id=timepoint_id_2,
       relation_type=relation_type,
       staff_quota=staff_quota,
-      staff_type=staff_type
+      staff_type=staff_type, staff_role=staff_role, quota_text=quota_text, relation_subtype=relation_subtype, quotation=quotation
     )
     
     # 添加引用依赖
@@ -922,6 +946,10 @@ def upsert_entity_timepoint(
   quotation: Optional[str] = None,
   note: Optional[str] = None,
   allow_duplicate: bool = False,
+  attr_nature: Optional[str] = None,
+  attr_system: Optional[str] = None,
+  event_type: Optional[str] = None,
+  lifecycle_effect: Optional[str] = None,
 ) -> Dict[str, Any]:
   """一次完成实体、时间点、属性和首条引用的创建或复用。
 
@@ -931,8 +959,12 @@ def upsert_entity_timepoint(
   冲突引用流程处理。
   """
   valid_types = {"机构", "官职"}
-  valid_attrs = {"attr_category", "attr_officer_type", "attr_grade"}
-  attributes = attributes or {}
+  valid_attrs = {"attr_category", "attr_officer_type", "attr_grade", "attr_nature", "attr_system"}
+  attributes = {} if attributes is None else attributes
+  if isinstance(attributes, dict):
+    attributes = dict(attributes)
+    if attr_nature is not None: attributes["attr_nature"] = attr_nature
+    if attr_system is not None: attributes["attr_system"] = attr_system
 
   if type not in valid_types:
     return {"error": f"无效的实体类型: {type}，必须是 {sorted(valid_types)} 之一"}
@@ -944,7 +976,7 @@ def upsert_entity_timepoint(
 
   try:
     with db.entry_transaction():
-      entity_result = create_entity(db, title, type, allow_duplicate=allow_duplicate)
+      entity_result = create_entity(db, title, type, allow_duplicate=allow_duplicate, quotation=quotation)
       if "error" in entity_result:
         raise ValueError(entity_result["error"])
 
@@ -981,7 +1013,7 @@ def upsert_entity_timepoint(
           entity_id,
           succ_timepoint_id,
           time,
-          event,
+          event, quotation=quotation, event_type=event_type, lifecycle_effect=lifecycle_effect,
         )
         if "error" in timepoint_result:
           raise ValueError(timepoint_result["error"])
@@ -992,6 +1024,9 @@ def upsert_entity_timepoint(
       if current_timepoint is None:
         raise ValueError(f"复合写入后未找到时间点 id={timepoint_id}")
 
+      for field, value in (("event_type", event_type), ("lifecycle_effect", lifecycle_effect)):
+        if value is not None and current_timepoint.get(field) != value:
+          raise ValueError(f"已有{field}与建议不同，保留已有判断，请追加冲突证据")
       updates: Dict[str, str] = {}
       for key, value in attributes.items():
         if value is None:
@@ -1081,6 +1116,9 @@ def upsert_relationship(
   citation: Optional[str] = None,
   quotation: Optional[str] = None,
   note: Optional[str] = None,
+  staff_role: Optional[str] = None,
+  quota_text: Optional[str] = None,
+  relation_subtype: Optional[str] = None,
 ) -> Dict[str, Any]:
   """按精确实体与时间选择器，一次创建/复用关系并写入引用。
 
@@ -1104,7 +1142,7 @@ def upsert_relationship(
         staff_type,
         citation,
         quotation,
-        note,
+        note, staff_role=staff_role, quota_text=quota_text, relation_subtype=relation_subtype,
       )
       if "error" in result:
         raise ValueError(result["error"])

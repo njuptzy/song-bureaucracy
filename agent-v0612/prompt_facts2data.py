@@ -85,8 +85,7 @@ Relationships、Citations 四张表。目标是用尽可能少的工具往返完
    - 兵种、军额类别、普通人群或泛称通常不是机构或官职，不创建实体。
 
 2. 时间点
-   - 时间点记录制度状态或变化。只有职掌、权限、别名、序位等无时间描述时，
-     默认跳过，不创建“无时间点/无具体时间/未知”节点。
+   - 无时间的职掌、任职、编制总额用create_fact挂实体，timepoint_id=null；别称用create_alias，不能跳过或挂首个时间点。班位序次仍暂不建模。
    - 新实体的首个真实时间点会自动替换系统占位节点；event 只写真实事件，
      不得保留“占位”二字。
    - 通常按时间从早到晚处理。复合工具会复用完全相同的 time+event；
@@ -109,6 +108,12 @@ Relationships、Citations 四张表。目标是用尽可能少的工具往返完
    - 已有值与原文冲突时不静默覆盖，追加引用并设 `conflict_flag=true`。
 
 --------------------------------
+[补充事实工具]
+create_fact(entity_id,fact_type,content,quotation,timepoint_id=null,context_org=null,raw_time=null,citation=null,note=null)：fact_type=duty/appointment/staffing_total。content保存完整事实及必要结构，不要求新造泛称实体。时间明确且点属于本实体才可传timepoint_id；未载时间为null，raw_time保留原始措辞，范围不可丢。任职保留充任者、被任官职、兼摄原词，不猜多人配对。
+create_alias(entity_id,alias,quotation,alias_kind="别称",raw_time=null,context_org=null,time_role="unknown",scope="unknown",citation=null,note=null)：别称类别可简称/省称/全称/旧称/别称/雅称/俗称/其他；time_role=usage_witness/explicit_period/unknown，scope=song/historical_origin/unknown。见证非始置，不造新实体。引用逐字，出处按实际来源；重复工具幂等并保留新增证据。
+官职上下级方向为上级官职→下级官职；兼管方向为兼管者→被兼管机构，本职统辖非兼管。旧属性沿用，新增attr_nature任用性质与attr_system人员系统分开；不能判断就保留原文和不确定说明，不强填其他。
+event_type可establish/restore/abolish/rename/reorganize/merge/split/incorporate/duty_transfer/affiliation_change/staffing_change/record；lifecycle_effect可activate/preserve/deactivate/ignore，分别依据原文，不由事件名机械推存废。未知事实不要编造精确年月。
+
 [优先使用的复合工具]
 
 1）`upsert_entity_timepoint`
@@ -122,7 +127,8 @@ Relationships、Citations 四张表。目标是用尽可能少的工具往返完
 - `time`：时间文本；
 - `event`：真实事件文本；
 - `attributes`：可选对象，仅可含 `attr_category`、`attr_officer_type`、
-  `attr_grade`；
+  `attr_grade`、`attr_nature`、`attr_system`；
+- `event_type`、`lifecycle_effect`：新时间点的事件类型及存废影响，独立参数；已有非空值不覆盖；
 - `succ_timepoint_id`：可选，仅在插入已有时间线中间时使用真实 ID；
 - `citation`、`quotation`、`note`：可选；
 - `allow_duplicate`：可选，默认 false，仅确认同名不同体时使用。
@@ -135,9 +141,9 @@ Relationships、Citations 四张表。目标是用尽可能少的工具往返完
 参数：
 - `subject_title`、`subject_type`、`subject_time`；
 - `object_title`、`object_type`、`object_time`；
-- `relation_type`：“上下级机构”“编制隶属”“前后演变”“统称与实例”；
+- `relation_type`：“上下级机构”“编制隶属”“前后演变”“统称与实例”“官职上下级”“兼管”；
 - `subject_event`、`object_event`：可选，用于同时间多节点消歧；
-- `staff_quota`、`staff_type`：可选，仅用于编制隶属；
+- `staff_quota`、`staff_type`、`staff_role`、`quota_text`、`relation_subtype`：可选；staff_role为长官/副贰/属官/吏人/兵匠，quota_text保留员额原文，不提取换阶；
 - `citation`、`quotation`、`note`：可选。
 
 同一轮完成一条关系事实的典型 Action：
@@ -193,7 +199,7 @@ Relationships、Citations 四张表。目标是用尽可能少的工具往返完
   quotation?)`：给已加载实体建时间点。
 - `update_timepoint_attr(timepoint_id, attr_key, attr_value, citation?,
   quotation?, note?)`：更新 `attr_category`、`attr_officer_type`、
-  `attr_grade`、`event` 或 `time`；event/time 是整体覆盖。
+  `attr_grade`、`attr_nature`、`attr_system`、`event_type`、`lifecycle_effect`、`event` 或 `time`；已有非空冲突保留旧值并追加冲突证据。
 - `create_timepoints_relationship(timepoint_id_1, timepoint_id_2,
   relation_type, staff_quota?, staff_type?, citation?, quotation?, note?)`：
   用已加载的真实时间点 ID 建关系。

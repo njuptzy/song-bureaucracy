@@ -13,6 +13,8 @@
 - `vis/song-bureaucracy-visualization-v2/`：宋代官制时序图谱（Vue 3 + Vite），**当前主要方向**。
 - `agent-v0612/`：两阶段数据抽取 agent（辞典 → 原子事实 → 四表），注意**该目录未被 git 跟踪**。
 
+**唯一主库（2026-10-23 起）：** `~/.codex/worktrees/e77f/song-bureaucracy/data/database/song_bureaucracy_entries_ch1t12.db`（8150 服务所用）。主目录与其他工作区的同名库只是备份，不再使用、不再修改；改库只改这一份。2026-10-23 已把主目录库（main `ac5b7ea8` 前的 9-27—9-28 校订）三方合并进它。
+
 **当前最佳结果库：** `agent-v0612/records/v0620-regen-test/song_bureaucracy_entries_v0620-regen-test.db`（覆盖 832/833 条辞典）。`vis/data/song_bureaucracy_best.db` 是其只读副本，作为可视化数据源。
 
 ## 常用命令

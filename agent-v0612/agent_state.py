@@ -240,6 +240,7 @@ _ACTION_KEEP_PARAMS = (
   "title", "type", "relation_type", "staff_quota", "staff_type",
   "attr_key", "fact_id", "subject_title", "subject_type", "subject_time",
   "object_title", "object_type", "object_time", "subject_event", "object_event",
+  "fact_type", "alias", "alias_kind", "context_org", "raw_time",
 )
 
 _ENTITY_DEPENDENT_TOOLS = {
@@ -248,6 +249,8 @@ _ENTITY_DEPENDENT_TOOLS = {
   "update_timepoint_attr",
   "create_timepoints_relationship",
   "append_citation",
+  "create_fact",
+  "create_alias",
 }
 
 def _summarize_action_text(content: str) -> str:
@@ -607,7 +610,13 @@ class AgentState:
       if not isinstance(params, dict):
         continue
 
-      if tool_name == "create_timepoint":
+      if tool_name in ("create_fact", "create_alias"):
+        if str(params.get("entity_id")) not in self._loaded_entity_ids():
+          return f"本轮 Action 被拒绝：{tool_name} 必须使用本轮开始前已加载的实体 ID。"
+        timepoint_id = params.get("timepoint_id")
+        if timepoint_id is not None and str(timepoint_id) not in loaded_timepoint_ids:
+          return f"本轮 Action 被拒绝：{tool_name} 不可引用刚创建或猜测的时间点 ID。"
+      elif tool_name == "create_timepoint":
         succ_timepoint_id = params.get("succ_timepoint_id")
         if succ_timepoint_id is not None and str(succ_timepoint_id) not in loaded_timepoint_ids:
           return (
@@ -888,14 +897,20 @@ class AgentState:
       ), None
     return f"查询到实体信息: #{entity_id}", None
 
-  def tool_create_entity(self, title: str, type: str, allow_duplicate: bool = False):
-    response = create_entity(self.db, title, type, allow_duplicate=allow_duplicate)
+  def tool_create_entity(self, title: str, type: str, allow_duplicate: bool = False,
+                         quotation: Optional[str] = None):
+    response = create_entity(self.db, title, type, allow_duplicate=allow_duplicate,
+                             quotation=quotation)
     if "error" in response:
       return response, None
     # 取出附加字段后再存入上下文，loaded_data_items 中只保留实体状态本身
     created = response.pop("created", None)
     default_timepoint_id = response.pop("default_timepoint_id", None)
     entity_id = response["entity"]["id"]
+    self._record_build("Entities", entity_id, quotation, "创建或复用实体")
+    if created and default_timepoint_id is not None:
+      self._record_build("Timepoints", default_timepoint_id, None,
+                         "随新实体创建占位承载点；不是史料中的真实时间事件")
     self.loaded_data_items.update_item(entity_id, response)
     if created and default_timepoint_id is not None:
       return (
@@ -912,6 +927,10 @@ class AgentState:
     succ_timepoint_id: Optional[str] = None,
     citation: Optional[str] = None,
     quotation: Optional[str] = None,
+    attr_nature: Optional[str] = None,
+    attr_system: Optional[str] = None,
+    event_type: Optional[str] = None,
+    lifecycle_effect: Optional[str] = None,
   ):
     error = self._require_loaded_entity(entity_id, "create_timepoint")
     if error is not None:
@@ -922,12 +941,19 @@ class AgentState:
         return error, None
       if str(succ_tp["entity_id"]) != str(entity_id):
         return {"error": "create_timepoint 被拒绝：succ_timepoint_id 不属于当前 entity_id"}, None
-    response = create_timepoint(self.db, entity_id, succ_timepoint_id, time, event, citation, quotation)
+    response = create_timepoint(
+      self.db, entity_id, succ_timepoint_id, time, event, citation, quotation,
+      attr_nature=attr_nature, attr_system=attr_system,
+      event_type=event_type, lifecycle_effect=lifecycle_effect,
+    )
     if "error" in response:
       return response, None
     # 新时间点 ID 必须明确反馈：占位复用机制使 ID 不可按自增规律预测，
     # v0304 批跑中 LLM 因猜错 ID 反复触发"未找到时间点"失败
     new_timepoint_id = response.pop("new_timepoint_id", None)
+    if new_timepoint_id is not None:
+      self._record_build("Timepoints", new_timepoint_id, quotation,
+                         f"创建或复用时间点：{time}；{event}")
     self.loaded_data_items.update_item(entity_id, response)
     if new_timepoint_id is not None:
       return f"向实体 #{entity_id} 插入时间点 #{new_timepoint_id}", None
@@ -942,12 +968,17 @@ class AgentState:
     quotation: Optional[str] = None,
     note: Optional[str] = None,
   ):
-    error, _ = self._require_loaded_timepoint(timepoint_id, "update_timepoint_attr")
+    error, timepoint = self._require_loaded_timepoint(timepoint_id, "update_timepoint_attr")
     if error is not None:
       return error, None
+    existing = timepoint.get(attr_key)
+    if existing not in (None, "") and existing != attr_value:
+      return {"error": f"属性冲突：时间点 #{timepoint_id} 的 {attr_key} 已为 {existing!r}，保留原值；请记录冲突而非覆盖。"}, None
     response = update_timepoint_attr(self.db, timepoint_id, attr_key, attr_value, citation, quotation, note)
     if "error" in response:
       return response, None
+    self._record_build("Timepoints", timepoint_id, quotation,
+                       f"补充或确认属性 {attr_key}={attr_value}")
     self.loaded_data_items.update_item(response["entity"]["id"], response)
     return f"更新实体 #{response["entity"]["id"]} 时间点属性", None
 
@@ -961,6 +992,9 @@ class AgentState:
     citation: Optional[str] = None,
     quotation: Optional[str] = None,
     note: Optional[str] = None,
+    staff_role: Optional[str] = None,
+    quota_text: Optional[str] = None,
+    relation_subtype: Optional[str] = None,
   ):
     error, _ = self._require_loaded_timepoint(timepoint_id_1, "create_timepoints_relationship 的主体 timepoint_id_1")
     if error is not None:
@@ -978,11 +1012,17 @@ class AgentState:
       citation,
       quotation,
       note,
+      staff_role=staff_role,
+      quota_text=quota_text,
+      relation_subtype=relation_subtype,
     )
     if "error" in response:
       return response, None
     relationship_id = response.pop("relationship_id", None)
     created = response.pop("created", None)
+    if relationship_id is not None:
+      self._record_build("Relationships", relationship_id, quotation,
+                         f"创建或复用关系：{relation_type}")
     self.loaded_data_items.update_item(response["entity_1"]["entity"]["id"], response["entity_1"])
     self.loaded_data_items.update_item(response["entity_2"]["entity"]["id"], response["entity_2"])
     if relationship_id is not None:
@@ -1005,6 +1045,10 @@ class AgentState:
     quotation: Optional[str] = None,
     note: Optional[str] = None,
     allow_duplicate: bool = False,
+    attr_nature: Optional[str] = None,
+    attr_system: Optional[str] = None,
+    event_type: Optional[str] = None,
+    lifecycle_effect: Optional[str] = None,
   ):
     response = upsert_entity_timepoint(
       self.db,
@@ -1018,6 +1062,10 @@ class AgentState:
       quotation,
       note,
       allow_duplicate,
+      attr_nature=attr_nature,
+      attr_system=attr_system,
+      event_type=event_type,
+      lifecycle_effect=lifecycle_effect,
     )
     if "error" in response:
       return response, None
@@ -1025,6 +1073,9 @@ class AgentState:
     timepoint_created = response.pop("timepoint_created")
     timepoint_id = response.pop("timepoint_id")
     entity_id = response["entity"]["id"]
+    self._record_build("Entities", entity_id, quotation, "按标题和类型创建或复用实体")
+    self._record_build("Timepoints", timepoint_id, quotation,
+                       f"按明确时间创建或复用时间点：{time}；{event}")
     self.loaded_data_items.update_item(entity_id, response)
     entity_action = "创建实体" if entity_created else "复用实体"
     timepoint_action = "创建时间点" if timepoint_created else "复用时间点"
@@ -1049,6 +1100,9 @@ class AgentState:
     citation: Optional[str] = None,
     quotation: Optional[str] = None,
     note: Optional[str] = None,
+    staff_role: Optional[str] = None,
+    quota_text: Optional[str] = None,
+    relation_subtype: Optional[str] = None,
   ):
     response = upsert_relationship(
       self.db,
@@ -1066,6 +1120,9 @@ class AgentState:
       citation,
       quotation,
       note,
+      staff_role=staff_role,
+      quota_text=quota_text,
+      relation_subtype=relation_subtype,
     )
     if "error" in response:
       return response, None
@@ -1075,6 +1132,12 @@ class AgentState:
     subject_timepoint_id = response.pop("subject_timepoint_id")
     object_entity_id = response.pop("object_entity_id")
     object_timepoint_id = response.pop("object_timepoint_id")
+    self._record_build("Relationships", relationship_id, quotation,
+                       f"创建或复用关系：{relation_type}")
+    for eid, tid, role in ((subject_entity_id, subject_timepoint_id, "主体"),
+                           (object_entity_id, object_timepoint_id, "客体")):
+      self._record_build("Entities", eid, quotation, f"关系{role}实体的创建或复用")
+      self._record_build("Timepoints", tid, quotation, f"关系{role}时间点的创建或复用")
     self.loaded_data_items.update_item(subject_entity_id, response["entity_1"])
     self.loaded_data_items.update_item(object_entity_id, response["entity_2"])
     action = "创建" if created else "复用"
@@ -1083,6 +1146,75 @@ class AgentState:
       f"实体 #{subject_entity_id} 时间点 #{subject_timepoint_id} -> "
       f"实体 #{object_entity_id} 时间点 #{object_timepoint_id}；引用已同时处理"
     ), None
+
+  def _record_build(self, table, target_id, quotation, action):
+    source = self._supplement_source()
+    decision = action
+    if quotation:
+      decision += "；调用提供的原文依据：" + str(quotation)
+    else:
+      decision += "；本调用未单独提供原文引文，不作为史实核验通过的证明。"
+    return self.db.add_build_record(
+      table, target_id, source["source_entry"], source["source_page"], decision,
+    )
+
+  def _supplement_source(self):
+    """当前主词条由输入顺序决定，不接受模型任意指定追溯来源。"""
+    entry = next(iter(self.loaded_dict_entries.entries.values()), {})
+    return {"source_entry": entry.get("id"), "source_page": entry.get("page")}
+
+  def _refresh_supplement_entity(self, entity_id):
+    response = get_entity(self.db, entity_id)
+    if "error" not in response:
+      response["facts"] = self.db.get_facts_by_entity_id(entity_id)
+      response["aliases"] = self.db.get_aliases_by_entity_id(entity_id)
+      self.loaded_data_items.update_item(entity_id, response)
+
+  def tool_create_fact(
+    self, entity_id: str, fact_type: str, content: str, quotation: str,
+    timepoint_id: Optional[str] = None, context_org: Optional[str] = None,
+    raw_time: Optional[str] = None, citation: Optional[str] = None,
+    note: Optional[str] = None,
+  ):
+    error = self._require_loaded_entity(entity_id, "create_fact")
+    if error is not None:
+      return error, None
+    if timepoint_id is not None:
+      error, tp = self._require_loaded_timepoint(timepoint_id, "create_fact")
+      if error is not None:
+        return error, None
+      if str(tp["entity_id"]) != str(entity_id):
+        return {"error": "create_fact 被拒绝：时间点不属于所选实体。"}, None
+      if raw_time is None or not str(raw_time).strip():
+        return {"error": "create_fact 被拒绝：未定年事实应保留 timepoint_id=null，不得借现有时间点定年。"}, None
+    fact_id = self.db.create_fact(
+      entity_id=entity_id, fact_type=fact_type, content=content,
+      quotation=quotation, timepoint_id=timepoint_id, context_org=context_org,
+      raw_time=raw_time, citation=citation, note=note,
+      decision="由原两阶段代理按当前词条证据补充事实；保留原始时间与适用机构。",
+      **self._supplement_source(),
+    )
+    self._refresh_supplement_entity(entity_id)
+    return f"保存或复用实体 #{entity_id} 的事实 #{fact_id}", None
+
+  def tool_create_alias(
+    self, entity_id: str, alias: str, quotation: str, alias_kind: str = "别称",
+    raw_time: Optional[str] = None, context_org: Optional[str] = None,
+    time_role: str = "unknown", scope: str = "unknown",
+    citation: Optional[str] = None, note: Optional[str] = None,
+  ):
+    error = self._require_loaded_entity(entity_id, "create_alias")
+    if error is not None:
+      return error, None
+    alias_id = self.db.create_alias(
+      entity_id=entity_id, alias=alias, quotation=quotation, alias_kind=alias_kind,
+      raw_time=raw_time, context_org=context_org, time_role=time_role, scope=scope,
+      citation=citation, note=note,
+      decision="由原两阶段代理按当前词条证据补充别称，不另建制度实体。",
+      **self._supplement_source(),
+    )
+    self._refresh_supplement_entity(entity_id)
+    return f"保存或复用实体 #{entity_id} 的别称 #{alias_id}", None
 
   def tool_append_citation(
     self,

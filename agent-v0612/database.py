@@ -1,5 +1,6 @@
 import sqlite3
 import json
+import re
 from contextlib import contextmanager
 from typing import Optional, Dict, List, Any, Tuple
 
@@ -97,6 +98,9 @@ class Database:
     """重建结构化数据表（Entities, Timepoints, Relationships, Citations）"""
     cursor = self._entry_conn.cursor()
     try:
+      cursor.execute("DROP TABLE IF EXISTS TimepointFacts")
+      cursor.execute("DROP TABLE IF EXISTS EntityAliases")
+      cursor.execute("DROP TABLE IF EXISTS BuildRecords")
       cursor.execute("DROP TABLE IF EXISTS Citations")
       cursor.execute("DROP TABLE IF EXISTS Relationships")
       cursor.execute("DROP TABLE IF EXISTS Timepoints")
@@ -111,6 +115,8 @@ class Database:
 
   def _init_tables(self):
     """初始化结构化数据表（Entities, Timepoints, Relationships, Citations）"""
+    if not self._entry_conn.in_transaction:
+      self._entry_conn.execute("BEGIN")
     cursor = self._entry_conn.cursor()
     try:
       # Entities 表
@@ -169,12 +175,89 @@ class Database:
         )
       """)
 
+      # Additive migration: opening an old extraction output retains every old column.
+      additions = {
+        "Entities": {"quotation": "TEXT"},
+        "Timepoints": {"attr_nature": "TEXT", "attr_system": "TEXT", "quotation": "TEXT",
+                       "event_type": "TEXT NOT NULL DEFAULT 'record'",
+                       "lifecycle_effect": "TEXT NOT NULL DEFAULT 'preserve'"},
+        "Relationships": {"staff_role": "TEXT", "quota_text": "TEXT",
+                          "relation_subtype": "TEXT", "quotation": "TEXT"},
+      }
+      for table, fields in additions.items():
+        existing = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
+        for name, definition in fields.items():
+          if name not in existing:
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+      cursor.execute("""CREATE TABLE IF NOT EXISTS TimepointFacts (
+        id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL REFERENCES Entities(id),
+        timepoint_id INTEGER REFERENCES Timepoints(id), context_org TEXT, raw_time TEXT,
+        fact_type TEXT NOT NULL CHECK(fact_type IN ('duty','appointment','staffing_total')),
+        content TEXT NOT NULL, quotation TEXT NOT NULL)""")
+      cursor.execute("""CREATE TABLE IF NOT EXISTS EntityAliases (
+        id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL REFERENCES Entities(id),
+        alias TEXT NOT NULL, alias_kind TEXT NOT NULL, raw_time TEXT, quotation TEXT NOT NULL,
+        context_org TEXT, time_role TEXT DEFAULT 'unknown', scope TEXT DEFAULT 'unknown')""")
+      for name, definition in {"context_org": "TEXT", "time_role": "TEXT DEFAULT 'unknown'",
+                               "scope": "TEXT DEFAULT 'unknown'"}.items():
+        if name not in {r[1] for r in cursor.execute("PRAGMA table_info(EntityAliases)")}:
+          cursor.execute(f"ALTER TABLE EntityAliases ADD COLUMN {name} {definition}")
+      cursor.execute("""CREATE TABLE IF NOT EXISTS BuildRecords (
+        id INTEGER PRIMARY KEY, target_table TEXT NOT NULL, target_id INTEGER NOT NULL,
+        source_entry TEXT, source_page TEXT, decision TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+      self._expand_target_table_check(cursor, "BuildRecords")
+      self._expand_target_table_check(cursor, "Citations")
       self._commit()
     except Exception as e:
       self._rollback()
       raise e
     finally:
       cursor.close()
+
+  def _expand_target_table_check(self, cursor, table):
+    """Preserve old schema/data/indexes while extending its target-table allowlist.
+
+    Runs only on this Database instance's extraction output connection, inside
+    initialization's transaction; never opens another database or the main DB.
+    """
+    row = cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+    if not row or not row[0]:
+      return
+    old_sql = row[0]
+    pattern = re.compile(r"(CHECK\s*\(\s*[\"`\[]?target_table[\"`\]]?\s+IN\s*\()([^)]*)(\)\s*\))", re.I)
+    changed = False
+
+    def extend(match):
+      nonlocal changed
+      body = match.group(2)
+      present = re.findall(r"['\"]([^'\"]+)['\"]", body)
+      missing = [name for name in ("TimepointFacts", "EntityAliases") if name not in present]
+      if not missing:
+        return match.group(0)
+      changed = True
+      body = body.rstrip() + (", " if body.strip() else "") + ", ".join("'" + name + "'" for name in missing)
+      return match.group(1) + body + match.group(3)
+
+    expanded = pattern.sub(extend, old_sql)
+    if not changed:
+      return
+    temp = "_supplement_migrate_" + table
+    if cursor.execute("SELECT 1 FROM sqlite_master WHERE name=?", (temp,)).fetchone():
+      raise ValueError("Migration temporary table already exists: " + temp)
+    # Replace only the CREATE TABLE identifier; preserve every old column/check.
+    expanded = re.sub(r'^(CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)(?:"[^".]+"|`[^`.]+`|\[[^]\.]+\]|[^\s(]+)',
+                      lambda m: m.group(1) + '"' + temp + '"', expanded, count=1, flags=re.I)
+    dependents = [r[0] for r in cursor.execute(
+      "SELECT sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL", (table,))]
+    columns = [r[1] for r in cursor.execute(f'PRAGMA table_xinfo("{table}")') if r[6] == 0]
+    quoted_columns = ",".join('"' + name.replace('"', '""') + '"' for name in columns)
+    cursor.execute(expanded)
+    cursor.execute(f'INSERT INTO "{temp}" ({quoted_columns}) SELECT {quoted_columns} FROM "{table}"')
+    cursor.execute(f'DROP TABLE "{table}"')
+    cursor.execute(f'ALTER TABLE "{temp}" RENAME TO "{table}"')
+    for statement in dependents:
+      cursor.execute(statement)
 
   # ========== 查询《辞典》索引 ==========
 
@@ -309,7 +392,7 @@ class Database:
 
   # ========== 原子操作：Entities 表 ==========
 
-  def insert_entity(self, title: str, type: Optional[str] = None) -> int:
+  def insert_entity(self, title: str, type: Optional[str] = None, quotation: Optional[str] = None) -> int:
     """
     向 Entities 表插入一条新记录
 
@@ -323,8 +406,8 @@ class Database:
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        "INSERT INTO Entities (title, type) VALUES (?, ?)",
-        (title, type)
+        "INSERT INTO Entities (title, type, quotation) VALUES (?, ?, ?)",
+        (title, type, quotation)
       )
       self._commit()
       return cursor.lastrowid
@@ -334,7 +417,7 @@ class Database:
     finally:
       cursor.close()
 
-  def update_entity(self, entity_id: int, title: Optional[str] = None, type: Optional[str] = None) -> bool:
+  def update_entity(self, entity_id: int, title: Optional[str] = None, type: Optional[str] = None, quotation: Optional[str] = None) -> bool:
     """
     更新 Entities 表中的记录
 
@@ -356,6 +439,10 @@ class Database:
       if type is not None:
         updates.append("type = ?")
         params.append(type)
+
+      if quotation is not None:
+        updates.append("quotation = ?")
+        params.append(quotation)
 
       if not updates:
         return True
@@ -407,7 +494,7 @@ class Database:
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        "SELECT id, title, type FROM Entities WHERE id = ?",
+        "SELECT id, title, type, quotation FROM Entities WHERE id = ?",
         (entity_id,)
       )
       row = cursor.fetchone()
@@ -416,7 +503,7 @@ class Database:
       return {
         "id": row[0],
         "title": row[1],
-        "type": row[2]
+        "type": row[2], "quotation": row[3]
       }
     finally:
       cursor.close()
@@ -434,16 +521,27 @@ class Database:
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        "SELECT id, title, type FROM Entities WHERE title = ? ORDER BY id",
+        "SELECT id, title, type, quotation FROM Entities WHERE title = ? ORDER BY id",
         (title,)
       )
       rows = cursor.fetchall()
       return [
-        {"id": row[0], "title": row[1], "type": row[2]}
+        {"id": row[0], "title": row[1], "type": row[2], "quotation": row[3]}
         for row in rows
       ]
     finally:
       cursor.close()
+
+  @staticmethod
+  def _validate_officer_attributes(attr_nature, attr_system):
+    """Validate supplied values only; never rewrite legacy classifications."""
+    choices = {
+      "attr_nature": ("寄禄官", "职事官", "差遣", "职名", "加衔", "吏职", "其他"),
+      "attr_system": ("文官", "武官", "内侍", "女官", "吏人", "军职", "技术官", "宗室", "僧道", "其他"),
+    }
+    for field, value in (("attr_nature", attr_nature), ("attr_system", attr_system)):
+      if value is not None and value not in choices[field]:
+        raise ValueError(field + "仅允许：" + "/".join(choices[field]) + "；未知请留空，不自动映射原词")
 
   # ========== 原子操作：Timepoints 表 ==========
 
@@ -456,7 +554,12 @@ class Database:
     succ_id: Optional[int] = None,
     attr_category: Optional[str] = None,
     attr_officer_type: Optional[str] = None,
-    attr_grade: Optional[str] = None
+    attr_grade: Optional[str] = None,
+    attr_nature: Optional[str] = None,
+    attr_system: Optional[str] = None,
+    event_type: Optional[str] = None,
+    lifecycle_effect: Optional[str] = None,
+    quotation: Optional[str] = None
   ) -> int:
     """
     向 Timepoints 表插入一条新记录
@@ -474,13 +577,14 @@ class Database:
     Returns:
       新插入记录的 id
     """
+    self._validate_officer_attributes(attr_nature, attr_system)
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
         """INSERT INTO Timepoints
-           (entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade)
+           (entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade, attr_nature, attr_system, event_type, lifecycle_effect, quotation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade, attr_nature, attr_system, event_type or "record", lifecycle_effect or "preserve", quotation)
       )
       self._commit()
       return cursor.lastrowid
@@ -499,7 +603,12 @@ class Database:
     succ_id: Optional[int] = None,
     attr_category: Optional[str] = None,
     attr_officer_type: Optional[str] = None,
-    attr_grade: Optional[str] = None
+    attr_grade: Optional[str] = None,
+    attr_nature: Optional[str] = None,
+    attr_system: Optional[str] = None,
+    event_type: Optional[str] = None,
+    lifecycle_effect: Optional[str] = None,
+    quotation: Optional[str] = None
   ) -> bool:
     """
     更新 Timepoints 表中的记录
@@ -517,6 +626,7 @@ class Database:
     Returns:
       是否更新成功
     """
+    self._validate_officer_attributes(attr_nature, attr_system)
     cursor = self._entry_conn.cursor()
     try:
       updates = []
@@ -548,6 +658,13 @@ class Database:
       if attr_grade is not None:
         updates.append("attr_grade = ?")
         params.append(attr_grade)
+
+      for name, value in (("attr_nature", attr_nature), ("attr_system", attr_system),
+                          ("event_type", event_type), ("lifecycle_effect", lifecycle_effect),
+                          ("quotation", quotation)):
+        if value is not None:
+          updates.append(name + " = ?")
+          params.append(value)
 
       if not updates:
         return True
@@ -633,7 +750,7 @@ class Database:
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        """SELECT id, entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade
+        """SELECT id, entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade, attr_nature, attr_system, event_type, lifecycle_effect, quotation
            FROM Timepoints WHERE id = ?""",
         (timepoint_id,)
       )
@@ -649,7 +766,9 @@ class Database:
         "succ_id": row[5],
         "attr_category": row[6],
         "attr_officer_type": row[7],
-        "attr_grade": row[8]
+        "attr_grade": row[8],
+        "attr_nature": row[9], "attr_system": row[10], "event_type": row[11],
+        "lifecycle_effect": row[12], "quotation": row[13]
       }
     finally:
       cursor.close()
@@ -668,7 +787,7 @@ class Database:
     try:
       # 先获取所有时间点
       cursor.execute(
-        """SELECT id, entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade
+        """SELECT id, entity_id, time, event, prev_id, succ_id, attr_category, attr_officer_type, attr_grade, attr_nature, attr_system, event_type, lifecycle_effect, quotation
            FROM Timepoints WHERE entity_id = ?""",
         (entity_id,)
       )
@@ -683,7 +802,9 @@ class Database:
           "succ_id": row[5],
           "attr_category": row[6],
           "attr_officer_type": row[7],
-          "attr_grade": row[8]
+          "attr_grade": row[8],
+        "attr_nature": row[9], "attr_system": row[10], "event_type": row[11],
+        "lifecycle_effect": row[12], "quotation": row[13]
         }
         for row in rows
       ]
@@ -767,7 +888,11 @@ class Database:
     object_id: int,
     relation_type: Optional[str] = None,
     staff_quota: Optional[int] = None,
-    staff_type: Optional[str] = None
+    staff_type: Optional[str] = None,
+    staff_role: Optional[str] = None,
+    quota_text: Optional[str] = None,
+    relation_subtype: Optional[str] = None,
+    quotation: Optional[str] = None
   ) -> int:
     """
     向 Relationships 表插入一条新记录
@@ -782,6 +907,8 @@ class Database:
     Returns:
       新插入记录的 id
     """
+    if relation_type in ("换阶", "conversion") or relation_subtype in ("换阶", "conversion"):
+      raise ValueError("换阶关系不在本轮提取范围")
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
@@ -791,9 +918,12 @@ class Database:
              AND COALESCE(relation_type, '') = COALESCE(?, '')
              AND COALESCE(staff_quota, -1) = COALESCE(?, -1)
              AND COALESCE(staff_type, '') = COALESCE(?, '')
+             AND COALESCE(staff_role, '') = COALESCE(?, '')
+             AND COALESCE(quota_text, '') = COALESCE(?, '')
+             AND COALESCE(relation_subtype, '') = COALESCE(?, '')
            ORDER BY id
            LIMIT 1""",
-        (subject_id, object_id, relation_type, staff_quota, staff_type)
+        (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype)
       )
       existing = cursor.fetchone()
       if existing is not None:
@@ -801,9 +931,9 @@ class Database:
 
       cursor.execute(
         """INSERT INTO Relationships
-           (subject_id, object_id, relation_type, staff_quota, staff_type)
-           VALUES (?, ?, ?, ?, ?)""",
-        (subject_id, object_id, relation_type, staff_quota, staff_type)
+           (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation)
       )
       self._commit()
       return cursor.lastrowid
@@ -819,22 +949,29 @@ class Database:
     object_id: int,
     relation_type: Optional[str] = None,
     staff_quota: Optional[int] = None,
-    staff_type: Optional[str] = None
+    staff_type: Optional[str] = None,
+    staff_role: Optional[str] = None,
+    quota_text: Optional[str] = None,
+    relation_subtype: Optional[str] = None,
+    quotation: Optional[str] = None
   ) -> Optional[Dict[str, Any]]:
     """Find an existing relationship with the same semantic key."""
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type
+        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation
            FROM Relationships
            WHERE subject_id = ?
              AND object_id = ?
              AND COALESCE(relation_type, '') = COALESCE(?, '')
              AND COALESCE(staff_quota, -1) = COALESCE(?, -1)
              AND COALESCE(staff_type, '') = COALESCE(?, '')
+             AND COALESCE(staff_role, '') = COALESCE(?, '')
+             AND COALESCE(quota_text, '') = COALESCE(?, '')
+             AND COALESCE(relation_subtype, '') = COALESCE(?, '')
            ORDER BY id
            LIMIT 1""",
-        (subject_id, object_id, relation_type, staff_quota, staff_type)
+        (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype)
       )
       row = cursor.fetchone()
       if row is None:
@@ -845,7 +982,9 @@ class Database:
         "object_id": row[2],
         "relation_type": row[3],
         "staff_quota": row[4],
-        "staff_type": row[5]
+        "staff_type": row[5],
+        "staff_role": row[6], "quota_text": row[7],
+        "relation_subtype": row[8], "quotation": row[9]
       }
     finally:
       cursor.close()
@@ -855,7 +994,11 @@ class Database:
     relationship_id: int,
     relation_type: Optional[str] = None,
     staff_quota: Optional[int] = None,
-    staff_type: Optional[str] = None
+    staff_type: Optional[str] = None,
+    staff_role: Optional[str] = None,
+    quota_text: Optional[str] = None,
+    relation_subtype: Optional[str] = None,
+    quotation: Optional[str] = None
   ) -> bool:
     """
     更新 Relationships 表中的记录
@@ -869,6 +1012,8 @@ class Database:
     Returns:
       是否更新成功
     """
+    if relation_type in ("换阶", "conversion") or relation_subtype in ("换阶", "conversion"):
+      raise ValueError("换阶关系不在本轮提取范围")
     cursor = self._entry_conn.cursor()
     try:
       updates = []
@@ -882,6 +1027,12 @@ class Database:
       if staff_type is not None:
         updates.append("staff_type = ?")
         params.append(staff_type)
+
+      for name, value in (("staff_role", staff_role), ("quota_text", quota_text),
+                          ("relation_subtype", relation_subtype), ("quotation", quotation)):
+        if value is not None:
+          updates.append(name + " = ?")
+          params.append(value)
 
       if not updates:
         return True
@@ -939,7 +1090,7 @@ class Database:
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type
+        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation
            FROM Relationships WHERE id = ?""",
         (relationship_id,)
       )
@@ -952,7 +1103,9 @@ class Database:
         "object_id": row[2],
         "relation_type": row[3],
         "staff_quota": row[4],
-        "staff_type": row[5]
+        "staff_type": row[5],
+        "staff_role": row[6], "quota_text": row[7],
+        "relation_subtype": row[8], "quotation": row[9]
       }
     finally:
       cursor.close()
@@ -970,7 +1123,7 @@ class Database:
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(
-        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type
+        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation
            FROM Relationships
            WHERE subject_id = ? OR object_id = ?""",
         (timepoint_id, timepoint_id)
@@ -983,7 +1136,9 @@ class Database:
           "object_id": row[2],
           "relation_type": row[3],
           "staff_quota": row[4],
-          "staff_type": row[5]
+          "staff_type": row[5],
+        "staff_role": row[6], "quota_text": row[7],
+        "relation_subtype": row[8], "quotation": row[9]
         }
         for row in rows
       ]
@@ -1156,3 +1311,106 @@ class Database:
       ]
     finally:
       cursor.close()
+
+  def _supplement_evidence(self, table, target_id, quotation, citation, note,
+                           source_entry, source_page, decision):
+    """Evidence writes share the surrounding fact/alias savepoint."""
+    self.insert_citation(table, target_id, citation=citation, quotation=quotation, note=note)
+    if source_entry is not None or source_page is not None or decision is not None:
+      self.add_build_record(table, target_id, source_entry, source_page,
+                            decision or ("依据原文补充：" + quotation))
+
+  def add_build_record(self, table, target_id, source_entry, source_page, decision):
+    """Append idempotent provenance, joining any active entry transaction."""
+    allowed = ("Entities", "Timepoints", "Relationships", "Citations", "TimepointFacts", "EntityAliases")
+    if table not in allowed or not isinstance(decision, str) or not decision.strip():
+      raise ValueError("Valid target table and decision are required")
+    with self.entry_transaction():
+      if not self._entry_conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (target_id,)).fetchone():
+        raise ValueError("BuildRecords target does not exist")
+      values = (table, target_id, source_entry, source_page, decision)
+      found = self._entry_conn.execute("""SELECT id FROM BuildRecords WHERE
+        target_table=? AND target_id=? AND source_entry IS ? AND source_page IS ?
+        AND decision=? LIMIT 1""", values).fetchone()
+      if found:
+        return found[0]
+      return self._entry_conn.execute("""INSERT INTO BuildRecords
+        (target_table,target_id,source_entry,source_page,decision) VALUES(?,?,?,?,?)""", values).lastrowid
+
+  def create_fact(self, entity_id, fact_type, content, quotation, timepoint_id=None,
+                  context_org=None, raw_time=None, citation=None, note=None,
+                  source_entry=None, source_page=None, decision=None):
+    """Create/reuse an evidenced, scoped fact; undated facts need no fake timepoint."""
+    if fact_type not in ("duty", "appointment", "staffing_total"):
+      raise ValueError("Unsupported fact_type")
+    if not isinstance(quotation, str) or not quotation.strip():
+      raise ValueError("quotation is required")
+    if content is None or content == "":
+      raise ValueError("content is required")
+    encoded = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if isinstance(content, (dict, list)) else str(content)
+    with self.entry_transaction():
+      if timepoint_id is not None:
+        tp = self.get_timepoint_by_id(timepoint_id)
+        if tp is None or tp["entity_id"] != entity_id:
+          raise ValueError("timepoint must belong to entity")
+      values = (entity_id, timepoint_id, context_org, raw_time, fact_type, encoded, quotation)
+      row = self._entry_conn.execute("""SELECT id FROM TimepointFacts WHERE entity_id=?
+        AND timepoint_id IS ? AND context_org IS ? AND raw_time IS ? AND fact_type=?
+        AND content=? AND quotation=? ORDER BY id LIMIT 1""", values).fetchone()
+      if row:
+        target_id = row[0]
+      else:
+        target_id = self._entry_conn.execute("""INSERT INTO TimepointFacts
+          (entity_id,timepoint_id,context_org,raw_time,fact_type,content,quotation)
+          VALUES(?,?,?,?,?,?,?)""", values).lastrowid
+      self._supplement_evidence("TimepointFacts", target_id, quotation, citation, note,
+                                source_entry, source_page, decision)
+      return target_id
+
+  def create_alias(self, entity_id, alias, quotation, alias_kind="别称", raw_time=None,
+                   context_org=None, time_role="unknown", scope="unknown", citation=None,
+                   note=None, source_entry=None, source_page=None, decision=None):
+    """Preserve multiple dated/scoped attestations of the same alias."""
+    if not isinstance(alias, str) or not alias.strip():
+      raise ValueError("alias is required")
+    if not isinstance(quotation, str) or not quotation.strip():
+      raise ValueError("quotation is required")
+    if alias_kind not in ("简称", "省称", "全称", "旧称", "别称", "雅称", "俗称", "其他"):
+      raise ValueError("Unsupported alias_kind")
+    if time_role not in ("usage_witness", "explicit_period", "unknown"):
+      raise ValueError("Unsupported time_role")
+    if scope not in ("song", "historical_origin", "unknown"):
+      raise ValueError("Unsupported scope")
+    values = (entity_id, alias, alias_kind, raw_time, quotation, context_org, time_role, scope)
+    with self.entry_transaction():
+      row = self._entry_conn.execute("""SELECT id FROM EntityAliases WHERE entity_id=?
+        AND alias=? AND alias_kind=? AND raw_time IS ? AND quotation=?
+        AND context_org IS ? AND time_role=? AND scope=? ORDER BY id LIMIT 1""", values).fetchone()
+      if row:
+        target_id = row[0]
+      else:
+        target_id = self._entry_conn.execute("""INSERT INTO EntityAliases
+          (entity_id,alias,alias_kind,raw_time,quotation,context_org,time_role,scope)
+          VALUES(?,?,?,?,?,?,?,?)""", values).lastrowid
+      self._supplement_evidence("EntityAliases", target_id, quotation, citation, note,
+                                source_entry, source_page, decision)
+      return target_id
+
+  def _get_supplement_rows(self, table, entity_id):
+    cursor = self._entry_conn.execute(f"SELECT * FROM {table} WHERE entity_id=? ORDER BY id", (entity_id,))
+    keys = [col[0] for col in cursor.description]
+    result = [dict(zip(keys, row)) for row in cursor.fetchall()]
+    if table == "TimepointFacts":
+      for row in result:
+        try:
+          if isinstance(row["content"], str) and row["content"].lstrip().startswith(("{", "[")):
+            row["content"] = json.loads(row["content"])
+        except (ValueError, TypeError):
+          pass
+    return result
+
+  def get_facts_by_entity_id(self, entity_id):
+    return self._get_supplement_rows("TimepointFacts", entity_id)
+
+  def get_aliases_by_entity_id(self, entity_id):
+    return self._get_supplement_rows("EntityAliases", entity_id)

@@ -31,6 +31,7 @@
 
 - 当前活跃开发：`vis/ch1t12-design-vis/`（可视化主线）和 `process/extract/`（提取主线）。
 - 主线数据源：`data/database/song_bureaucracy_entries_ch1t12.db` + `data/database/song_bureaucracy_dictionary_ch1t12.db`，辞典表为 `chapter1t12`。运行时可由启动参数覆盖，必须核实实际路径。
+- 唯一主库（2026-10-23 起）：e77f 工作区 `~/.codex/worktrees/e77f/song-bureaucracy/data/database/song_bureaucracy_entries_ch1t12.db`（8150 服务所用）。主目录与其他工作区的同名库只是备份，不再使用、不再修改；改库只改这一份。
 - 2026-09-10 本地只读核查：7107 实体、15792 时间点、12789 关系、39047 引用、90550 条 BuildRecords；合并辞典 5252 条。数量是核查快照，不作为后续测试的永久常量。
 - 分编辞典及 ch1t7／ch1t10 等中间累计库也在 `data/database/`。需要处理某编时查实际表、条目 ID 和 BuildRecords，不根据旧文档中的总数推断提取进度。
 - 设计依据：`vis/resources/宋代职官可视化设计.pdf` + `vis/宋代职官体系可视化打包文件 /`（目录名末尾有空格，命令中必须完整引用；含两张 SVG 画板及字体）。

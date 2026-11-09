@@ -1,5 +1,19 @@
 # agent-v0612
 
+## 完整字段提取（原两阶段主流程）
+
+普通 `./run.sh` 的阶段1现在覆盖别称、职掌、任职、编制总额和官职类别，不再因旧四表没有位置而跳过；阶段2通过工具直接写入这些字段，无须跑完后手工补丁。
+
+- `Timepoints`：新增任用性质 `attr_nature`、人员系统 `attr_system`；原品级、事件类型、存废影响与引文贯通创建、更新、读回。
+- `Relationships`：员额原文 `quota_text`、长贰角色 `staff_role`、细分类别；支持官职上下级和兼管，不提取换阶。
+- `TimepointFacts`：职掌、任职、编制总额；允许只挂实体，保留原始时间及机构范围，未定年不挂首点。
+- `EntityAliases`：别称类别、时期、见证时间角色、范围与引文；不创建别称实体。
+- 新记录保留引用与 `BuildRecords`，原词条事务中统一提交/回滚。旧输出库按需增列及扩展追溯约束，不迁改已有历史关系。
+
+默认辞典为 `chapter1t12`；可用 `SONG_DICT_DB_PATH`、`SONG_DICT_TABLE` 指定来源。普通入口仍应写独立版本输出库，不能把主库当重建目标。字段管线可用不等于每次模型输出与人工校订逐条一致，语义错误仍需审阅。
+
+下方增量补抽模式用于当前已有库的全量补缺：同一完整字段范围，结果先留候选库。它不是替代原两阶段字段能力的旁路补丁。
+
 基于 `agent_v0303` 的当前修复版。目标是继续使用原来的“两阶段 Agent + 四表 Schema”，但把 0304 批跑日志和 v0612 首批试跑中暴露出来的流程问题补齐。
 
 正式批跑以 `run.sh --tag ...` 为入口；结果库和 records 默认按标签隔离在
@@ -136,3 +150,30 @@ python3 agent-v0612/smoke_test.py
 sqlite3 data/database/song_bureaucracy_entries_v0612.db 'pragma integrity_check;'
 sqlite3 data/database/song_bureaucracy_entries_v0612.db '.tables'
 ```
+
+## 全库增量补抽（候选模式）
+
+入口为 `./run.sh --supplement`，与旧两阶段直接写四表的入口分开。读取完整词条、明确参见的词条、同名实体的现有记录及相邻关系端点；五组分别提取属性、编制、职掌/任职、别称和漏抽时间点。不提取换阶，不重复判断已有事件类型和存废。新增时间点先保留事实，类型与存废仍需后续既有判定流程处理。
+
+```bash
+./run.sh --supplement \
+  --entries-db /absolute/path/song_bureaucracy_entries_ch1t12.db \
+  --dictionary-db /absolute/path/song_bureaucracy_dictionary_ch1t12.db \
+  --output /absolute/path/supplement-candidates.db \
+  --llm-helper /absolute/path/vis/backend/rejudge_event_types.py \
+  --limit 100 --offset 0 --workers 3
+```
+
+也可用 `--ids 1513,1536` 选择辞典 ID；`--dry-run` 仅统计任务。`--limit -1` 读取剩余全库。模型连接复用显式指定的现有 helper，密钥由其环境读取，不记录密钥。
+
+输入库只读，输出必须是独立 SQLite。`Requests` 保存完整请求、原始回答、耗时、错误；`Candidates` 保存逐项候选与校验问题。`candidate` 仅表示通过结构和引文检查，不代表史实正确，更不代表已写回。`needs_review` 和 `quarantined` 保留待审或不合格项，不阻塞其他词条。没有自动写回主库的入口。
+
+缓存以模型与完整请求内容为键；相同请求已完成则复用，失败请求重跑。同一输出库有运行锁，使用单进程 `--workers 5` 实现五路模型并发；进度写在输出库旁的 `.progress.json`。批跑可以中断后用原命令恢复，已在飞但未落盘的最多五条可能重新调用。若输入数据、提示词或模型改变，请求键会改变。参见检索和邻接上下文不等于全库实体消歧，候选仍须去重、范围及时间核对。
+
+验证：`python3 -m unittest discover -s agent-v0612 -p 'test_supplement*.py'`。当前备份与试跑记录在项目 `output/` 下，未修改正式库。
+
+### 自适应批跑调度
+
+增量模式默认按完整来源和已有上下文长度合并请求，不截断原文或删除任务。短来源（不超过2000字符且完整上下文不超过30000字符）一次覆盖尚未完成的任务；较长来源分属性/别称、编制/职掌任职、漏抽时间点三包；超长来源（超过8000字符或完整上下文超过100000字符）仍逐组请求。`--fixed-groups` 可恢复固定五组。
+
+`Coverage` 记录合并请求覆盖的逻辑分组，已完成旧单组和新合并请求都可复用；只合并剩余任务。合并请求失败自动拆回单组，失败不会记录成功覆盖。SIGINT/SIGTERM停止派发新任务并保存当前在途响应后退出，再用原命令续跑。
