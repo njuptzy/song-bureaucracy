@@ -14,20 +14,12 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        sansiEvolution: fileURLToPath(new URL("./sansi-evolution.html", import.meta.url)),
-        sansiNested: fileURLToPath(new URL("./sansi-nested.html", import.meta.url)),
-        sansiRibbon: fileURLToPath(new URL("./sansi-ribbon.html", import.meta.url)),
-        sansiInstitutions: fileURLToPath(new URL("./sansi-institutions.html", import.meta.url)),
-        sansiBranch: fileURLToPath(new URL("./sansi-branch.html", import.meta.url)),
-        sansiSplitStreams: fileURLToPath(new URL("./sansi-splitstreams.html", import.meta.url)),
-        overview: fileURLToPath(new URL("./overview.html", import.meta.url)),
-        compositionLab: fileURLToPath(new URL("./composition-lab.html", import.meta.url)),
       },
     },
   },
   server: {
     proxy: {
-      "/api": "http://127.0.0.1:8650",
+      "/api": "http://127.0.0.1:8150",
     },
   },
   resolve: {

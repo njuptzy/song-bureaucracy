@@ -32,9 +32,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "process" / "extract"))
+sys.path.insert(0, str(REPO / "agent-v0612"))
 sys.path.insert(0, str(REPO / "vis" / "backend"))
-from ew import EntryWriter  # noqa: E402
+from entry_writer import EntryWriter  # noqa: E402
 from migrate_supplement_schema import migrate as migrate_schema  # noqa: E402
 from normalize_times import normalize_time, refresh_normalized_times  # noqa: E402
 

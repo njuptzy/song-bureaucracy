@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildYearSnapshot } from './snapshot.js';
-import { buildYearSnapshot as buildLegacySnapshot } from '../../../song-bureaucracy-visualization-v2/src/utils/snapshot.js';
 import { buildInstitutionSkeleton } from '../../scripts/build_institution_direct.mjs';
 
 function fixture() {
@@ -22,23 +21,10 @@ function fixture() {
     hierarchyEdges: [], staffEdges: [], collectiveInstanceEdges: [], collectiveEntityIds: [], changeRelations: [] };
 }
 
-function legacy(core) {
-  return { entities: core.entities, events: Object.values(core.timepoints).flat().map(p => ({ ...p,
-    entityId: p.entity_id, yearStart: p.year_start, yearEnd: p.year_end, timeType: p.time_type,
-    eventType: p.event_type, lifecycleEffect: p.lifecycle_effect,
-  })), relations: core.evolutionEdges.map(e => ({ id: e.id, type: '前后演变',
-    subjectEntityId: e.source, objectEntityId: e.target,
-    subjectId: e.states[0].subject_timepoint_id, objectId: e.states[0].object_timepoint_id,
-  })) };
-}
-
-for (const [name, snapshot] of [
-  ['主前端', (core, year) => buildYearSnapshot(core, year)],
-  ['旧版前端', (core, year) => buildLegacySnapshot(legacy(core), year)],
-]) test(`${name}：未定年复名不能提前删除未来后继或提前复活原名`, () => {
+test('主前端：未定年复名不能提前删除未来后继或提前复活原名', () => {
   const core = fixture();
   for (const [year, ids] of [[1111, [1]], [1112, [2]], [1119, [2]], [1120, [3]], [1121, [3]]]) {
-    assert.deepEqual([...snapshot(core, year).entityIds], ids, `${year}`);
+    assert.deepEqual([...buildYearSnapshot(core, year).entityIds], ids, `${year}`);
   }
 });
 

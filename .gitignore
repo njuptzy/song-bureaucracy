@@ -8,3 +8,11 @@ tmp/
 .playwright-cli/
 .vscode/
 /vis/legacy/
+node_modules/
+dist/
+.env.*
+!.env.example
+api_key.txt
+.idea/
+
+**/node_modules
