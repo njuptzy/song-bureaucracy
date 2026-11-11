@@ -6,6 +6,7 @@ import { updateFocusSelection } from "./focus_selection.js?v=multi-focus-1";
 import { buildStaffRows } from "./staff_rows.js?v=withorg-3";
 import { staffSegmentGeometry } from "./staff_geometry.js?v=joint-1";
 import { bindHoverIntent } from "./hover_intent.js?v=1";
+import { applyPresumedOutline } from "./presumed_outline.js?v=1";
 // 引用加 ?v= 版本号：8768 早先没发缓存头，浏览器里留着旧脚本；改了这些文件就把版本号一并改掉
 // 宋代三司机构设置沿革图（色带版）：按“研究生院机构设置沿革”图的形式。
 // 一条色带一个机构，色带之间留空；三层变化各有位置：
@@ -1757,7 +1758,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
             if (index === 0 && interval.start <= START + EPS) drawBandTitle(band, org.title, ROOT_X, x1);
             return;
           }
-          const g = bandLayer.append("g").attr("class", "band").attr("data-depth", 1).datum({ org, band });
+          const g = bandLayer.append("g").attr("class", "band").attr("data-depth", 1).datum({ org, band, interval });
           const fill = bandFill(band, org);
           let paint = fill;
           // 元丰改制时的改隶，去向写在色带右端内侧，末端不渐隐，免得去向文字一起淡掉
@@ -2178,6 +2179,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
           openLeft: !contained && interval.start <= START + EPS,
         }) : framePath;
         const frameNode = bandLayer.append("path").attr("class", "contained-family-surface family-contour family-frame")
+          .datum({ org, interval })
           .attr("data-depth", depth).attr("data-entity-id", org.id)
           .attr("d", framePathDrawn).attr("fill", contained ? "transparent" : fill).attr("mask", `url(#${maskId})`);
         if (flat) frameNode.style("fill", "none");
@@ -3823,7 +3825,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   };
   restSelection = () => { hovering = false; if (DIRECT_ONLY) focusWithLinks(sideState.selected); };
   // 存在状态与层级图一致：确定画实色；可能（时间是区间、未到终点）底色变淡并加虚线上下边；
-  // 推定、弱推定整体淡化（55%、20%）。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
+  // 推定为完整虚线并淡化55%，弱推定淡化20%。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
   // 名称在文字层，不受遮罩影响，始终清晰。
   if (!measureOnly) {
     const EXIST_ALPHA = { possible: 0.35, presumed: 0.55, weak: 0.2 };
@@ -3874,6 +3876,13 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
             .attr("stroke", COLOR.ink).attr("stroke-width", 0.9).attr("stroke-dasharray", "4 3");
         }
       }
+    });
+  }
+  if (!measureOnly) {
+    let outlineId = 0;
+    root.selectAll(".band, .family-frame").each(function (datum) {
+      if (!datum?.org) return;
+      applyPresumedOutline(this, datum.org.existence, datum.interval, x, defs.node(), `presumed-outline-${outlineId++}`);
     });
   }
   root.selectAll(".band")
