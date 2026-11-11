@@ -1,6 +1,6 @@
 import { institutionRelationCandidates } from './relation_candidates.js';
 import { buildExternalEndpointGroups } from "./external_endpoints.js";
-import { lifespanTitle, hasLocatedRecord } from "./lifespan_evidence.js";
+import { hasLocatedRecord } from "./lifespan_evidence.js";
 import { loadTimelineBootstrap } from "./timeline_bootstrap.js?v=parallel-1";
 import { updateFocusSelection } from "./focus_selection.js?v=multi-focus-1";
 import { buildStaffRows } from "./staff_rows.js?v=withorg-3";
@@ -270,7 +270,7 @@ function labelConstraints(model) {
 
 // A span inherited from the parent is not a dated observation of this child.
 const isUndatedMember = (org) => !hasLocatedRecord(org);
-const undatedSuffix = () => "（记载时间未载）";
+const undatedSuffix = () => "";
 
 // 新设机构（按例图：平头起笔，下方 ▲ 注记设立年份）：起点不在宋初、也不是由图中已有机构分合而来的区间起点，
 // 取起点那一刻的记载，挑含“置、设、分、改”的一句作注
@@ -484,9 +484,8 @@ function staffNotes(model, org) {
 const songStartAttested = (org) => org.events.some((event) => event.moment <= START + EPS
   && CONFIG.startPattern.test(event.time || "") && !/未载/.test(event.time || ""));
 
-// 同级排行分三档：有起止记载的在上，起止未载的（只知有过、不知始末）其次，记载时间都未载的（默认折叠）最后。
-// 各档内宋初已在的先、后设的按起始先后
-const lifespanTier = (org) => isUndatedMember(org) ? 2 : org.lifespan?.uncertain ? 1 : 0;
+// 有日期的机构统一参与按起始时间排序和空档拼行；只有无法定年的占位机构单独放置。
+const lifespanTier = (org) => isUndatedMember(org) ? 2 : 0;
 const placementRank = (org) => lifespanTier(org) ? lifespanTier(org) + 1
   : songStartAttested(org) && org.intervals.some((span) => span.start <= START + EPS) ? 0 : 1;
 
@@ -613,7 +612,7 @@ function layout(model, x, contentTop = 104) {
       }
       // 填空：各块的上级那一行放进“前一占用者结束得最接近它开始”的行（最贴合），放不下才另起新行；
       // 展开的下级不另找空位，紧接在上级那行之下插入新行（其后各行顺次下移），点开“＋N”时下级就出在它下面。
-      // 只与同一档（见 lifespanTier）的拼行：起止未载的不塞进有起止的行里，时间未载的不与别的拼行，排在最后。
+      // 有日期的机构共用拼行空档；无法定年的占位机构不与时间色带拼行。
       // 每行记占位区间（含文字），可放进前后两个占用者之间的空档
       const rowList = [];   // { taken: [[a, b]...], tier, chains: [] }，最后按次序编行号
       const fits = (row, list) => !row.taken.some(([a, b]) => list.some(([c, d]) => c < b && d > a));
@@ -647,7 +646,7 @@ function layout(model, x, contentTop = 104) {
       const org = model.orgByTitle.get(title);
       if (!org || fixed) continue;
       const extents = extentOf(org);
-      // 后设成员留在本虚拟节点的宋初成员下方；起止未载、未知纪年的依次在后（见 placementRank）
+      // 后设成员留在本虚拟节点的宋初成员下方；未知纪年的在后（见 placementRank）
       const rank = placementRank(org);
       let row = spec.virtualNodeId ? Math.max(0, ...band.items
         .filter((item) => placementRank(item.org) < rank).map((item) => item.row1 + 1)) : 0;
@@ -655,8 +654,7 @@ function layout(model, x, contentTop = 104) {
       extents.forEach((extent) => reserve(row, extent));
       band.items.push({ org, row0: row, row1: row });
     }
-    // Keep uncertain members below the dated surface, without disturbing the
-    // adjacency of rows used by documented merges and splits.
+    // Keep undated placeholders below dated rows while preserving merge/split adjacency.
     if (!spec.braid && lanes.length) {
       // 收展后只保留实际占用的行；跨行合并覆盖的中间行也必须保留。
       const occupied = new Set(band.items.flatMap((item) => d3.range(item.row0, item.row1 + 1)));
@@ -1365,7 +1363,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     const virtualGroups = buildDirectGroups(orgs, model.orgByTitle.get(CONFIG.root[0]).id, {
       isInitial: (org) => songStartAttested(org) && org.intervals.some((span) => span.start <= START + EPS),
       isUndated: isUndatedMember,
-      isUncertain: (org) => Boolean(org.lifespan?.uncertain),
       parentOf,
       single: "直属机构",   // 不按类分段，所有直属机构排成一列
     });
@@ -1788,7 +1785,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
           const beforeEnd = before ? x(before.span.start) + 8 + textWidth(before.lane.title, band.trunk ? FONT.level1 : FONT.level2)
             + (band.trunk ? 6 : 2) * before.lane.title.length : -Infinity;
           const titleX0 = Math.max(x0, beforeEnd + 4);
-          if (!continues) drawBandTitle(band, lifespanTitle(org), band.trunk && interval.start <= START + EPS ? ROOT_X : titleX0, x1);
+          if (!continues) drawBandTitle(band, org.title, band.trunk && interval.start <= START + EPS ? ROOT_X : titleX0, x1);
         });
       }
     } else if (band.braid) {
@@ -2284,7 +2281,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
         sprouts.get(key).items.push(item);
       }
-      const labelText = org.lifespan?.uncertain ? lifespanTitle(org) : undated ? `${org.title}${undatedSuffix(org)}` : org.title;
+      const labelText = org.title;
       const family = LEVEL_FONT_FAMILY;
       const staffCut = item.staffH || 0;   // 框内底部是编制行，名称写在上部
       const labelCy = contained && !staffCut ? memberCenter(item, interval.start) : ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1) - staffCut) / 2;
