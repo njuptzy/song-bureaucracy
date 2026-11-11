@@ -1411,7 +1411,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const viewLeft = zoomedStart ? plotLeft : -Infinity;   // 时段起点之前的部分裁掉
   const summaryRows = Number(directState.undatedHidden.length > 0 || directState.undatedShown) + Number(focusKeep != null);
   // 嵌入时底下没有自带时间线：只给底部按钮留位，不另留边距
-  const footerGap = EMBED_AXIS ? (14 / Math.max(0.1, EMBED_SCALE) + (focusKeep ? 22 : 0)) : Math.max(38, 22 * summaryRows + 16);
+  const footerGap = EMBED_AXIS ? (14 / Math.max(0.1, EMBED_SCALE)) : Math.max(38, 22 * summaryRows + 16);
   const HISTORY_H = EMBED_AXIS ? 0 : 156;   // 原稿时间轴高（事件、帝王、年号、年份四行）；嵌入时用原项目的时间线
   FOCUS_IDS = focusKeep;
   FOCUS_ROW_COUNT = 0;
@@ -1459,8 +1459,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   // 排版试算只测内容；最终画布覆盖整个可视区。否则捏合放大后仍在
   // 未放大内容的底边裁切，时间轴上方虽有空间，下级与编制却被截掉。
   const axisY = Math.max(bottom + footerGap,
-    !measureOnly && EMBED_AXIS ? viewportHeight + TOP_TRIM - HISTORY_H - 6 : 0);
-  const height = axisY + HISTORY_H + 6;
+    !measureOnly && EMBED_AXIS ? viewportHeight + TOP_TRIM - HISTORY_H - (EMBED_AXIS ? 0 : 6) : 0);
+  const height = axisY + HISTORY_H + (EMBED_AXIS ? 0 : 6);
   if (measureOnly) return { width, height: height - TOP_TRIM, selected: focusKeep != null };
   hideTooltip(); // 重绘删除悬停节点时不会触发 mouseleave。
   clearTimeout(reorderTimer);
@@ -3985,7 +3985,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     }
     if (focusKeep) {
       const shown = undated.length || directState.undatedShown;
-      button(Math.max(x(START), Number.isFinite(viewLeft) ? viewLeft : -Infinity), bottom + (shown ? 36 : 16),
+      button(EMBED ? (plotLeft + width - right) / 2 : Math.max(x(START), Number.isFinite(viewLeft) ? viewLeft : -Infinity),
+        EMBED ? bottom + 7 / Math.max(0.1, EMBED_SCALE) : bottom + (shown ? 36 : 16),
         "取消聚焦",
         "取消聚焦，恢复全部机构的强调程度", () => clearSelection());
     }
