@@ -205,19 +205,19 @@ function splitTwo(title) {
 }
 function fitLabel(title, room, height, cap) {
   if (!(room > 0) || !(height > 0)) return null;
-  const one = Math.min(cap, room / textWidth(title, 1), height * 1.05);
+  const one = Math.min(cap, room / textWidth(title, 1), height / 1.1);
   const parts = splitTwo(title);
-  const two = [...title].length > 2 ? Math.min(cap, room / Math.max(...parts.map((part) => textWidth(part, 1))), height / 2.15) : 0;
+  const two = [...title].length > 2 ? Math.min(cap, room / Math.max(...parts.map((part) => textWidth(part, 1))), height / 2.2) : 0;
   if (one >= LABEL_MIN && one >= two * 0.8) return { size: one, lines: [title] };
   if (two >= LABEL_MIN) return { size: two, lines: parts };
   return null;
 }
-// 焦点内机构用统一字号：一行放得下写一行，否则高够写两行，再不行返回 null（由补写处出格照写）
+// 焦点内机构用统一字号：一行放得下写一行，否则高够写两行，再不行返回 null（仅悬停补出）
 function fixedLabel(title, room, height, size) {
   if (!(room > 0) || !(height > 0)) return null;
-  if (textWidth(title, size) <= room && height >= size * 0.9) return { size, lines: [title] };
+  if (textWidth(title, size) <= room && height >= size * 1.1) return { size, lines: [title] };
   const parts = splitTwo(title);
-  if ([...title].length > 2 && Math.max(...parts.map((part) => textWidth(part, size))) <= room && height >= size * 2.1) return { size, lines: parts };
+  if ([...title].length > 2 && Math.max(...parts.map((part) => textWidth(part, size))) <= room && height >= size * 2.2) return { size, lines: parts };
   return null;
 }
 const fitItemLabel = (item, title, room, height) => (isFocusOrg(item.org.id)
@@ -1934,18 +1934,9 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     const y = band.y + band.titleH / 2 + size * 0.36;
     const fontFamily = band.lanes.length ? "FZQingKeBenYueSongS, Songti SC, serif" : null;
     const width = textWidth(title, size);
-    // 与下面带内写名称的条件一致（x0+8 起写、右留 6），避免两头都不写
-    // 三司带左右都是它自己，没有“带外”可写：名称始终写在带内，放不下时由其后的名称让开
-    if (!band.trunk && x1 - x0 < width + 14) {
-      // 色带太短放不下名称的（如提举三司帐司、勾院磨勘司，1072—1080），写在色带左侧
-      // 让开色带起头 36 像素的渐显段，不压在渐变上
-      const outX = x0 - 36 - 6;
-      textLayer.append("text").attr("class", "note").attr("x", outX).attr("y", y).attr("text-anchor", "end")
-        .attr("font-size", size).style("fill", NOTE_INK.self)
-        .style("font-family", fontFamily).text(title);
-      spans.push([outX - textWidth(title, size), outX]);
-      return;
-    }
+    // 名称及字间距必须完整放在条带内，放不下仅在悬停时补出。
+    const spacedWidth = width + Math.max(0, [...title].length - 1) * (band.trunk ? 6 : 2);
+    if (x1 - x0 < spacedWidth + 14 || band.titleH < size * 1.1) return;
     for (let px = x0 + 8; band.trunk ? px < Infinity : px < x1 - width - 6; px = Infinity) {
       textLayer.append("text").attr("class", band.trunk ? "band-label trunk-label" : "band-label").attr("x", px).attr("y", y).attr("font-size", size)
         .attr("letter-spacing", band.trunk ? 6 : 2).attr("opacity", px === x0 + 8 ? 1 : 0.7)
@@ -4005,14 +3996,16 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         // 连同后面接着的各段算可视长度，写得下才钉
         let runEnd = span.end;
         for (const entry of item.org.intervals) if (entry.start > span.start && Math.abs(entry.start - runEnd) < 0.05) runEnd = entry.end;
-        if (x(runEnd) - viewLeft < textWidth(item.org.title, size) + 10) continue;
+        if (x(runEnd) - viewLeft < textWidth(item.org.title, size) + 10 || item.stripe < size * 1.1) continue;
         const undated = isUndatedMember(item.org);
         pinned.append("text").attr("class", "band-label").attr("x", viewLeft + 4).attr("y", item.y + item.stripe / 2 + size * 0.36)
           .attr("font-size", size).style("font-family", LEVEL_FONT_FAMILY)
           .style("fill", undated ? COLOR.ink : null).text(item.org.title);
       }
       for (const band of bands) for (const org of band.lanes) {
-        if (band.trunk || !org.intervals.some((span) => span.start < at && span.end > at + 0.2)) continue;
+        const span = org.intervals.find(span => span.start < at && span.end > at + 0.2);
+        if (band.trunk || !span || x(span.end) - viewLeft < textWidth(org.title, FONT.level2) + 10
+          || band.titleH < FONT.level2 * 1.1) continue;
         pinned.append("text").attr("class", "band-label").attr("x", viewLeft + 4).attr("y", band.y + Math.max(band.titleH, 18) / 2 + FONT.level2 * 0.36)
           .attr("font-size", FONT.level2).style("font-family", LEVEL_FONT_FAMILY).text(org.title);
       }
@@ -4080,14 +4073,11 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         if (named.some((n) => n.title.startsWith(org.title) && n.cx > b.x && n.cx < b.x + b.width && n.cy > b.y - 2 && n.cy < b.y + b.height + 2)) continue;
         const item = itemByOrg.get(org.id);
         if (!item) continue;
-        // 格里放不下的（窗口窄、拉宽也不够）：用最小字号照写，允许出格，加纸色描边，压在线上也看得清
-        const nameH = b.height - (item.staffH || 0);   // 框底的编制行不算
-        const fit = fitItemLabel(item, org.title, b.width - 4, nameH - 1)
-          || (isFocusOrg(org.id) ? { size: focusFont(), lines: [org.title], overflow: true } : null);
-        if (!fit) continue;   // 出格照写只用于焦点内的机构；上下文细带写不下就不写（悬停补出）
-        const label = appendLabel(textLayer, { x: b.x + 2, cy: b.y + nameH / 2, fit, family: LEVEL_FONT_FAMILY });
-        if (fit.overflow) label.classed("overflow-label", true).style("paint-order", "stroke").style("stroke", "rgba(245, 243, 236, 0.95)")
-          .style("stroke-width", "3px").style("stroke-linejoin", "round");
+        // 焦点和普通机构一律不允许出格，悬停层负责补全名称。
+        const nameH = b.height - (item.staffH || 0);
+        const fit = fitItemLabel(item, org.title, b.width - 4, nameH - 1);
+        if (!fit) continue;
+        appendLabel(textLayer, { x: b.x + 2, cy: b.y + nameH / 2, fit, family: LEVEL_FONT_FAMILY });
         named.push({ title: org.title, cx: b.x + b.width / 2, cy: b.y + b.height / 2 });
       }
     }
