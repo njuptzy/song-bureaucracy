@@ -1411,7 +1411,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const viewLeft = zoomedStart ? plotLeft : -Infinity;   // 时段起点之前的部分裁掉
   const summaryRows = Number(directState.undatedHidden.length > 0 || directState.undatedShown) + Number(focusKeep != null);
   // 嵌入时底下没有自带时间线：只给底部按钮留位，不另留边距
-  const footerGap = EMBED_AXIS ? (summaryRows ? 22 * summaryRows + 2 : 6) : Math.max(38, 22 * summaryRows + 16);
+  const footerGap = EMBED_AXIS ? Math.max(46 / Math.max(0.1, EMBED_SCALE), 22 * summaryRows + 2) : Math.max(38, 22 * summaryRows + 16);
   const HISTORY_H = EMBED_AXIS ? 0 : 156;   // 原稿时间轴高（事件、帝王、年号、年份四行）；嵌入时用原项目的时间线
   FOCUS_IDS = focusKeep;
   FOCUS_ROW_COUNT = 0;
@@ -3978,7 +3978,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       }
     }
     const undated = directState.undatedHidden;
-    if (undated.length || directState.undatedShown) {
+    if (!EMBED && (undated.length || directState.undatedShown)) {
       const text = directState.undatedShown ? "－ 收起时间未载的机构"
         : `＋ 时间未载的 ${undated.length} 个机构：${undated.slice(0, 6).map((org) => org.title).join("、")}${undated.length > 6 ? "……" : ""}`;
       button(Math.max(x(START), Number.isFinite(viewLeft) ? viewLeft : -Infinity), bottom + 16, text, "展开或收起时间未载的机构", () => { directState.showUndated = !directState.showUndated; });
@@ -4664,6 +4664,11 @@ if (DIRECT_ONLY && document.getElementById("side-panel")) {
     if (id == null || !lastModel?.orgById.has(id)) { if (sideState.selected != null) clearSelection({ all: true }); return; }
     selectOrg(id, { restoring: event.data.restoring === true, preserve: event.data.preserveFocus === true });
   });
+  window.addEventListener("message", event => {
+    if (!EMBED || event.source !== window.parent || event.origin !== window.location.origin || event.data?.type !== "sansi:toggle-undated") return;
+    directState.showUndated = !directState.showUndated;
+    animateNext = true; draw(lastData); notifyDirectViewState();
+  });
   window.addEventListener('message', restoreDirectViewState);
   // 独立页左栏：悬停、点选某条记载或编制，图上对应的事件图标高亮
   for (const id of ["side-timeline", "side-detail"]) {
@@ -4983,6 +4988,11 @@ function drawNow(data) {
   node.style.width = `${Math.floor(w * scale)}px`;
   node.style.height = `${Math.floor(h2 * scale)}px`;
   node.style.maxWidth = "none";
+  if (EMBED) window.parent.postMessage({ type: "sansi:undated-state",
+    rootId: lastModel?.orgByTitle.get(CONFIG.root[0])?.id,
+    available: Boolean(directState.undatedHidden.length || directState.undatedShown),
+    shown: Boolean(directState.undatedShown),
+  }, window.location.origin);
 }
 
 renderLegend();

@@ -58,8 +58,12 @@
     </div>
     <iframe v-if="sansiFrameCase" :key="sansiFrameKey" ref="sansiFrameRef" class="sansi-frame" :style="sansiFrameStyle"
       :src="sansiFrameSrc" :title="`宋代${sansiFrameCase.title}机构设置沿革`" @load="postSansiAxis(); postSansiViewState()"></iframe>
-    <button v-if="sansiJump" type="button" class="sansi-hierarchy-jump" :style="sansiJump.style"
-      :title="sansiJump.tip" @click="leaveSansiView">↳ 在 {{ sansiJump.year }} 年层级图中定位「{{ sansiJump.title }}」</button>
+    <div v-if="sansiJump" class="sansi-footer-actions" :style="sansiJump.style">
+      <button v-if="sansiUndated.available && sansiUndated.rootId === sansiCase.rootId" type="button" class="sansi-footer-button"
+        :aria-expanded="sansiUndated.shown" @click="toggleSansiUndated">{{ sansiUndated.shown ? '− 收起时间未载的机构' : '+ 展开时间未载的机构' }}</button>
+      <button type="button" class="sansi-footer-button sansi-hierarchy-jump"
+        :title="sansiJump.tip" @click="leaveSansiView">↳ 在 {{ sansiJump.year }} 年层级图中定位「{{ sansiJump.title }}」</button>
+    </div>
     <span v-if="evolutionEntryNotice" class="focus-navigation-status" role="status">{{ evolutionEntryNotice }}</span>
     <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
     <span v-if="focusNavigationStatus.includes('失败')"
@@ -1173,7 +1177,11 @@ function sansiHierarchyTarget() {
   }) ?? chosen;
   return { entityId: entity.id, year };
 }
-// 沿革图右下角（图例行右侧空白）的跳转按钮，随选中机构与时间轴年份更新
+const sansiUndated = ref({ rootId: null, available: false, shown: false });
+function toggleSansiUndated() {
+  sansiFrameRef.value?.contentWindow?.postMessage({ type: "sansi:toggle-undated" }, window.location.origin);
+}
+// 沿革底部两端按钮共用一行，随选中机构与时间轴年份更新
 const sansiJump = computed(() => {
   const frame = sansiFrameStyle.value;
   if (!sansiActive.value || frame.display === "none" || frame.left == null) return null;
@@ -1184,7 +1192,7 @@ const sansiJump = computed(() => {
   return {
     year: target.year, title: entity.title,
     tip: `切到层级图：${target.year}年截面，展开并选中「${entity.title}」`,
-    style: { bottom: `${window.innerHeight - parseFloat(frame.top) - parseFloat(frame.height) + 4}px`, right: `${right + 10}px` },
+    style: { bottom: `${window.innerHeight - parseFloat(frame.top) - parseFloat(frame.height) + 6}px`, left: `${parseFloat(frame.left) + 10}px`, right: `${right + 10}px` },
   };
 });
 const sansiFrameRef = ref(null);
@@ -1541,6 +1549,12 @@ function onSansiMessage(event) {
   if (event.source !== sansiFrameRef.value?.contentWindow || event.origin !== window.location.origin) return;
   if (event.data?.type === "sansi:case") sansiPendingCase = event.data;
   if (!sansiActive.value) return;
+  if (event.data?.type === "sansi:undated-state") {
+    if (Number(event.data.rootId) === sansiCase.value.rootId) sansiUndated.value = {
+      rootId: Number(event.data.rootId), available: event.data.available === true, shown: event.data.shown === true,
+    };
+    return;
+  }
   if (event.data?.type === "sansi:event" || event.data?.type === "sansi:event-hover") {
     onSansiEventMessage(event.data);
     return;
@@ -12011,11 +12025,18 @@ onUnmounted(() => {
 .hierarchy-change-hover ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .hierarchy-change-hover li + li { margin-top: 5px; }
 .sansi-frame { position: fixed; z-index: 5; border: 0; background: transparent; }
-.sansi-hierarchy-jump {
-  position: fixed; z-index: 6; padding: 3px 10px; border: 1px solid #9e8962; border-radius: 3px;
-  background: #fbf8f1; color: #563905; font: 13px/1.5 "Songti SC", SimSun, serif; cursor: pointer;
+.sansi-footer-actions {
+  position: fixed; z-index: 6; display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; pointer-events: none;
 }
-.sansi-hierarchy-jump:hover { background: #563905; color: #fbf8f1; }
+.sansi-footer-button {
+  box-sizing: border-box; min-height: 34px; padding: 4px 14px; border: 1px solid #aa987b;
+  border-radius: 17px; background: rgba(235, 229, 215, 0.88); color: #563905;
+  font: 16px/1.5 "Songti SC", SimSun, serif; cursor: pointer; pointer-events: auto;
+}
+.sansi-hierarchy-jump { margin-left: auto; }
+.sansi-footer-button:hover { background: #ded3be; border-color: #918069; }
+.sansi-footer-button:focus-visible { outline: 2px solid #918069; outline-offset: 2px; }
 .design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
 .design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
 

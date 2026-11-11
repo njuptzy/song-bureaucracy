@@ -13,12 +13,14 @@ function harness({ focused = true, embedded = true, height = () => 400, availHei
   const scroll = { clientWidth: width, getBoundingClientRect: () => ({ top: 0 }) };
   const context = vm.createContext({
     svg: { node: () => node }, document: { getElementById: () => scroll },
-    window: { innerHeight: availHeight + 4, parent: { postMessage: message => posted.push(message) } },
+    window: { location: { origin: 'http://localhost' }, innerHeight: availHeight + 4, parent: { postMessage: message => posted.push(message) } },
     FIT_SCREEN: true, DIRECT_ONLY: true, EMBED: embedded, EMBED_AXIS: embedded ? { left: 0, right: width } : null,
     EMBED_SCALE: 1, FOCUS_ZOOM: 1, ALL_ROW_EXTRA: 0, CTX_ROW: 4,
     FOCUS_ROW_COUNT: 0, FOCUS_NAT: 0, CTX_ROWS: [], CTX_LANE_COUNT: 0, CTX_SUMMARY_LANE: 6, FOCUS_ZOOM_MAX: 2.5, CTX_MAX: 12, ROW2: 18,
     sideState: { selected: focused ? 1 : null }, CURRENT_WARP: null, lastWarpKey: '',
     SHOWN_START: null, lastCaseMessage: null, lastSentStart: null,
+    CONFIG: { root: ['三司'] }, lastModel: { orgByTitle: new Map([['三司', { id: 406 }]]) },
+    directState: { undatedHidden: [], undatedShown: false },
     d3: { sum: (values, fn) => values.reduce((sum, value) => sum + fn(value), 0) },
     prepareBase: data => { builds++; const model = { ...data, orgs: [] }; prepared.push(model); return model; },
     createDisplayParentResolver: () => { parents++; return () => null; },
@@ -100,4 +102,20 @@ test('oscillating fits keep the existing four-iteration cap with only one DOM co
   assert.deepEqual(h.calls.map(call => [call.width, call.measureOnly]), [[1000, true], [2000, true], [1000, true], [2000, true], [1000, true], [1000, false]]);
   assert.equal(h.context.EMBED_SCALE, 1);
   assert.equal(h.builds(), 1); assert.equal(h.parents(), 1);
+});
+
+test('embedded footer receives the current undated expansion state after each draw', () => {
+  const h = harness();
+  h.context.directState.undatedHidden = [{ id: 430 }];
+  h.context.drawNow({});
+  let state = h.posted.filter(message => message.type === 'sansi:undated-state').at(-1);
+  assert.equal(state.rootId, 406);
+  assert.equal(state.available, true);
+  assert.equal(state.shown, false);
+  h.context.directState.undatedHidden = [];
+  h.context.directState.undatedShown = true;
+  h.context.drawNow({});
+  state = h.posted.filter(message => message.type === 'sansi:undated-state').at(-1);
+  assert.equal(state.available, true);
+  assert.equal(state.shown, true);
 });
