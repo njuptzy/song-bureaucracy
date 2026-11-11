@@ -6,7 +6,7 @@ import { updateFocusSelection } from "./focus_selection.js?v=multi-focus-1";
 import { buildStaffRows } from "./staff_rows.js?v=withorg-3";
 import { staffSegmentGeometry } from "./staff_geometry.js?v=joint-1";
 import { bindHoverIntent } from "./hover_intent.js?v=1";
-import { applyPossibleOutline } from "./possible_outline.js?v=1";
+import { applyPossibleOutline } from "./possible_outline.js?v=clip-primitives-2";
 // 引用加 ?v= 版本号：8768 早先没发缓存头，浏览器里留着旧脚本；改了这些文件就把版本号一并改掉
 // 宋代三司机构设置沿革图（色带版）：按“研究生院机构设置沿革”图的形式。
 // 一条色带一个机构，色带之间留空；三层变化各有位置：

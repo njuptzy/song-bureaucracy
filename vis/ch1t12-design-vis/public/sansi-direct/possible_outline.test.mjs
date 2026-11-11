@@ -55,7 +55,28 @@ test('下级尖头路径按时段改成完整虚线，保留填色、嵌套遮�
   assert.equal(paths[1].styles['stroke-dasharray'], '4 3');
   assert.equal(path.styles['stroke-dasharray'], undefined);
   assert.equal(paths[1].__data__, path.__data__);
+  assert.ok(defs.children.every(clip => clip.children.every(node => node.tagName === 'rect')),
+    'clipPath must contain supported SVG geometry directly; a g makes mixed-state bands disappear');
   assert.deepEqual(defs.children.map(n => n.children[0].attrs['clip-path']), ['url(#original)', 'url(#original)']);
+});
+
+test('跨可能与确定的长色带：裁剪几何覆盖从左端到右端，后半段填色不丢失', () => {
+  const group = new Node('g'), defs = new Node('defs');
+  const rect = new Node('rect', { x: 0, y: 10, width: 107, height: 30, fill: '#918069' });
+  group.appendChild(rect);
+  applyPossibleOutline(group, [
+    { start: 960, end: 997, state: 'possible' },
+    { start: 997, end: 1060, state: 'certain' },
+  ], interval, x, defs, 'long-band');
+  assert.equal(group.children.length, 2);
+  assert.ok(group.children.every(node => node.attrs.fill === '#918069'));
+  const clips = defs.children.map(clip => {
+    assert.equal(clip.attrs.clipPathUnits, 'userSpaceOnUse');
+    assert.ok(clip.children.every(node => node.tagName === 'rect'));
+    return clip.children.map(node => [Number(node.attrs.x), Number(node.attrs.x) + Number(node.attrs.width)]);
+  });
+  assert.deepEqual(clips, [[[37, 109]], [[-2, 37]]]);
+  assert.equal(rect.styles['stroke-dasharray'], undefined);
 });
 
 test('整段可能直接修改原图形，不增加重叠填色或额外命中对象', () => {

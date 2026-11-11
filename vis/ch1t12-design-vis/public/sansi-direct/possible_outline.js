@@ -49,14 +49,14 @@ export function applyPossibleOutline(surface, existence, interval, x, defs, pref
       const clip = shape.ownerDocument.createElementNS(SVG, 'clipPath');
       clip.setAttribute('id', id);
       clip.setAttribute('clipPathUnits', 'userSpaceOnUse');
-      const group = shape.ownerDocument.createElementNS(SVG, 'g');
-      if (originalClip) group.setAttribute('clip-path', originalClip);
       for (const [a, b] of ranges) {
         const rect = shape.ownerDocument.createElementNS(SVG, 'rect');
         for (const [key, value] of Object.entries({ x: a, y: box.y - 2, width: b - a, height: box.height + 4 })) rect.setAttribute(key, value);
-        group.appendChild(rect);
+        // clipPath accepts graphics primitives directly, not a containing <g>.
+        // A group here leaves the clip empty in browsers and hides both fills.
+        if (originalClip) rect.setAttribute('clip-path', originalClip);
+        clip.appendChild(rect);
       }
-      clip.appendChild(group);
       defs.appendChild(clip);
       node.setAttribute('clip-path', `url(#${id})`);
     }
