@@ -12030,12 +12030,12 @@ onUnmounted(() => {
   gap: 16px; pointer-events: none;
 }
 .sansi-footer-button {
-  box-sizing: border-box; height: 14px; min-height: 0; padding: 0 8px; border: 1px solid #aa987b;
-  border-radius: 7px; background: rgba(235, 229, 215, 0.88); color: #563905;
+  box-sizing: border-box; height: 14px; min-height: 0; padding: 0 8px; border: 1px solid #c4b9a5;
+  border-radius: 7px; background: transparent; color: #756156;
   font: 10px/12px "Songti SC", SimSun, serif; cursor: pointer; pointer-events: auto;
 }
 .sansi-hierarchy-jump { margin-left: auto; }
-.sansi-footer-button:hover { background: #ded3be; border-color: #918069; }
+.sansi-footer-button:hover { background: rgba(145, 128, 105, 0.1); border-color: #918069; color: #563905; }
 .sansi-footer-button:focus-visible { outline: 2px solid #918069; outline-offset: 2px; }
 .design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
 .design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
