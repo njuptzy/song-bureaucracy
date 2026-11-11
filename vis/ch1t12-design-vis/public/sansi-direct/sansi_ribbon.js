@@ -1447,7 +1447,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const rightEdge = width - right - 12;
   let px = left, row = 0;
   for (const org of undatedList) {
-    const cellW = textWidth(org.title, font) + 42;
+    const cellW = textWidth(org.title, font) + 24;
     if (px > left && px + cellW > rightEdge) { px = left; row++; }
     listCells.push({ org, x: px, y: layoutBottom + 4 + row * rowH, width: cellW, font, rowH });
     px += cellW;
@@ -1510,10 +1510,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       group.append("rect").attr("x", cell.x).attr("y", cell.y)
         .attr("width", cell.width).attr("height", cell.rowH).attr("fill", "transparent");
       const cy = cell.y + cell.rowH / 2;
-      group.append("line").attr("x1", cell.x).attr("x2", cell.x + 18)
-        .attr("y1", cy).attr("y2", cy).attr("stroke", "#756156")
-        .attr("stroke-width", 1.1).attr("stroke-dasharray", "1 3");
-      group.append("text").attr("x", cell.x + 26).attr("y", cy + cell.font * 0.36)
+      group.append("text").attr("x", cell.x).attr("y", cy + cell.font * 0.36)
         .attr("font-size", cell.font).style("font-family", LEVEL_FONT_FAMILY)
         .attr("fill", "#351704").text(cell.org.title);
     }
