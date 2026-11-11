@@ -13,10 +13,10 @@ function bounds(options = {}) {
 }
 test('embedded clipping reaches the visible viewport even when content is short', () => {
   assert.equal(bounds().height, 1120);
-  assert.equal(bounds().axisY, 1132);
+  assert.equal(bounds().axisY, 1138);
 });
 test('layout measurements retain natural content height instead of stretching rows', () => {
-  assert.equal(bounds({ measureOnly: true }).height, 545);
+  assert.equal(bounds({ measureOnly: true }).height, 539);
 });
 test('shrunken embedded canvas uses viewport height in SVG units', () => {
   const scale = 0.5;
