@@ -1411,7 +1411,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const viewLeft = zoomedStart ? plotLeft : -Infinity;   // 时段起点之前的部分裁掉
   const summaryRows = Number(directState.undatedHidden.length > 0 || directState.undatedShown) + Number(focusKeep != null);
   // 嵌入时底下没有自带时间线：只给底部按钮留位，不另留边距
-  const footerGap = EMBED_AXIS ? Math.max(30 / Math.max(0.1, EMBED_SCALE), 22 * summaryRows + 2) : Math.max(38, 22 * summaryRows + 16);
+  const footerGap = EMBED_AXIS ? (14 / Math.max(0.1, EMBED_SCALE) + (focusKeep ? 22 : 0)) : Math.max(38, 22 * summaryRows + 16);
   const HISTORY_H = EMBED_AXIS ? 0 : 156;   // 原稿时间轴高（事件、帝王、年号、年份四行）；嵌入时用原项目的时间线
   FOCUS_IDS = focusKeep;
   FOCUS_ROW_COUNT = 0;

@@ -1192,7 +1192,7 @@ const sansiJump = computed(() => {
   return {
     year: target.year, title: entity.title,
     tip: `切到层级图：${target.year}年截面，展开并选中「${entity.title}」`,
-    style: { bottom: `${window.innerHeight - parseFloat(frame.top) - parseFloat(frame.height) + 6}px`, left: `${parseFloat(frame.left) + 10}px`, right: `${right + 10}px` },
+    style: { bottom: `${window.innerHeight - parseFloat(frame.top) - parseFloat(frame.height)}px`, left: `${parseFloat(frame.left) + 10}px`, right: `${right + 10}px` },
   };
 });
 const sansiFrameRef = ref(null);
@@ -12030,9 +12030,9 @@ onUnmounted(() => {
   gap: 16px; pointer-events: none;
 }
 .sansi-footer-button {
-  box-sizing: border-box; min-height: 24px; padding: 2px 10px; border: 1px solid #aa987b;
-  border-radius: 12px; background: rgba(235, 229, 215, 0.88); color: #563905;
-  font: 12px/1.5 "Songti SC", SimSun, serif; cursor: pointer; pointer-events: auto;
+  box-sizing: border-box; height: 14px; min-height: 0; padding: 0 8px; border: 1px solid #aa987b;
+  border-radius: 7px; background: rgba(235, 229, 215, 0.88); color: #563905;
+  font: 10px/12px "Songti SC", SimSun, serif; cursor: pointer; pointer-events: auto;
 }
 .sansi-hierarchy-jump { margin-left: auto; }
 .sansi-footer-button:hover { background: #ded3be; border-color: #918069; }
