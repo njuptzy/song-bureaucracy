@@ -6,7 +6,7 @@ import { updateFocusSelection } from "./focus_selection.js?v=multi-focus-1";
 import { buildStaffRows } from "./staff_rows.js?v=withorg-3";
 import { staffSegmentGeometry } from "./staff_geometry.js?v=joint-1";
 import { bindHoverIntent } from "./hover_intent.js?v=1";
-import { applyPresumedOutline } from "./presumed_outline.js?v=1";
+import { applyPossibleOutline } from "./possible_outline.js?v=1";
 // 引用加 ?v= 版本号：8768 早先没发缓存头，浏览器里留着旧脚本；改了这些文件就把版本号一并改掉
 // 宋代三司机构设置沿革图（色带版）：按“研究生院机构设置沿革”图的形式。
 // 一条色带一个机构，色带之间留空；三层变化各有位置：
@@ -3824,13 +3824,12 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     drawFocusMarks(id, false);
   };
   restSelection = () => { hovering = false; if (DIRECT_ONLY) focusWithLinks(sideState.selected); };
-  // 存在状态与层级图一致：确定画实色；可能（时间是区间、未到终点）底色变淡并加虚线上下边；
-  // 推定为完整虚线并淡化55%，弱推定淡化20%。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
+  // 存在状态与层级图一致：确定画实色；可能（时间是区间、未到终点）底色变淡并沿完整轮廓画虚线；
+  // 推定、弱推定保留实线并整体淡化（55%、20%）。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
   // 名称在文字层，不受遮罩影响，始终清晰。
   if (!measureOnly) {
     const EXIST_ALPHA = { possible: 0.35, presumed: 0.55, weak: 0.2 };
     const orgById = new Map([...itemByOrg.values()].map((item) => [String(item.org.id), item.org]));
-    const dashLayer = root.append("g").attr("class", "existence-dash").style("pointer-events", "none");
     // 遮罩范围只取该机构色带自身的外框。范围设得极大时，悬停换行的位移动画中
     // 浏览器合成整块遮罩层会失败，整页闪成空白（逐帧录屏可见）。
     const maskedByOrg = new Map();
@@ -3861,28 +3860,12 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       }
       for (const node of nodes) node.setAttribute("mask", `url(#${id})`);
     }
-    root.selectAll(".band, .family-frame").each(function (datum) {
-      const org = datum?.org || orgById.get(this.getAttribute("data-entity-id"));
-      if (!org?.existence?.length || !this.hasAttribute("mask")) return;
-      // 可能存在的时段补虚线上下边，与层级图的虚线框对应
-      const box = this.getBBox?.();
-      if (!box || !box.width) return;
-      for (const segment of org.existence.filter((item) => item.state === "possible")) {
-        const sx0 = Math.max(box.x, x(segment.start));
-        const sx1 = Math.min(box.x + box.width, x(segment.end));
-        if (sx1 - sx0 < 1) continue;
-        for (const y of [box.y + 0.5, box.y + box.height - 0.5]) {
-          dashLayer.append("line").attr("x1", sx0).attr("x2", sx1).attr("y1", y).attr("y2", y)
-            .attr("stroke", COLOR.ink).attr("stroke-width", 0.9).attr("stroke-dasharray", "4 3");
-        }
-      }
-    });
   }
   if (!measureOnly) {
     let outlineId = 0;
     root.selectAll(".band, .family-frame").each(function (datum) {
       if (!datum?.org) return;
-      applyPresumedOutline(this, datum.org.existence, datum.interval, x, defs.node(), `presumed-outline-${outlineId++}`);
+      applyPossibleOutline(this, datum.org.existence, datum.interval, x, defs.node(), `possible-outline-${outlineId++}`);
     });
   }
   root.selectAll(".band")

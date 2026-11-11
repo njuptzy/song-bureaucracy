@@ -2,9 +2,9 @@ const SVG = 'http://www.w3.org/2000/svg';
 
 // Clip the original contour, rather than drawing a bounding-box substitute.
 // End teeth extend past the nominal time coordinate and belong to the end state.
-export function presumedOutlineRanges(existence, interval, box, x) {
+export function possibleOutlineRanges(existence, interval, box, x) {
   const left = box.x - 2, right = box.x + box.width + 2;
-  const spans = existence.filter(part => part.state === 'presumed')
+  const spans = existence.filter(part => part.state === 'possible')
     .filter(part => !interval || (part.start < interval.end && part.end > interval.start))
     .map(part => [
       interval && part.start <= interval.start ? left : Math.max(left, x(part.start)),
@@ -26,14 +26,14 @@ export function presumedOutlineRanges(existence, interval, box, x) {
   return { dashed, solid };
 }
 
-export function applyPresumedOutline(surface, existence, interval, x, defs, prefix) {
-  if (!existence?.some(part => part.state === 'presumed')) return;
+export function applyPossibleOutline(surface, existence, interval, x, defs, prefix) {
+  if (!existence?.some(part => part.state === 'possible')) return;
   const shapes = ['rect', 'path'].includes(surface.tagName)
     ? [surface] : [...surface.children].filter(node => ['rect', 'path'].includes(node.tagName));
   for (const [index, shape] of shapes.entries()) {
     const box = shape.getBBox();
     if (!box.width || !box.height) continue;
-    const { dashed, solid } = presumedOutlineRanges(existence, interval, box, x);
+    const { dashed, solid } = possibleOutlineRanges(existence, interval, box, x);
     if (!dashed.length) continue;
     if (!solid.length) {
       shape.style.setProperty('stroke-dasharray', '4 3');
