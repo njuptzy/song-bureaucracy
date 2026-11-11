@@ -1240,6 +1240,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const model = preparedContext?.model || prepareBase(raw);
   let focusKeep = null;
   let shownStart = START;
+  const undatedList = [];
   // 根机构及其有证据的后继（改名等）：不和下级一样排成行，统一画在图顶的根机构主带里
   let rootHistoryOrgs = [];
   // 所有成员保留在所属虚拟节点内，后设与时间未载者也不另拆分组。
@@ -1367,6 +1368,17 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       single: "直属机构",   // 不按类分段，所有直属机构排成一列
     });
     BANDS.splice(0, BANDS.length, ...primary, ...virtualGroups);
+    // 无定年机构从时间布局中移出，避免借用区间生成空行、连线或“始见”注记。
+    const collectedUndated = new Set();
+    for (const spec of BANDS) {
+      spec.items = (spec.items || []).filter(entry => {
+        const org = entry[2] || model.orgByTitle.get(entry[0]);
+        if (!org || !isUndatedMember(org)) return true;
+        if (!collectedUndated.has(org.id)) { undatedList.push(org); collectedUndated.add(org.id); }
+        return false;
+      });
+    }
+
     // 左边没有任何机构存续时不留空白：起点取当前画出的机构里最早的存续起点
     const drawnOrgs = [...rootHistoryOrgs, ...primarySpecs.flatMap((spec) => spec.lanes || []).map((title) => model.orgByTitle.get(title)), ...others];
     const drawnStarts = drawnOrgs.filter(Boolean).flatMap((org) => org.intervals).filter((span) => span.end > span.start + EPS).map((span) => span.start);
@@ -1427,7 +1439,22 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phaseTop + phaseH + 26 + ROOT_STRIP_H);
   if (rootSelected) { FOCUS_NAT += ROOT_STRIP_BASE; FOCUS_ROW_COUNT += 1; }
   // 外框底边在最后一行之下留出内边距（见“根机构外框”）
-  const bottom = layoutBottom + (DIRECT_ONLY ? ROOT_FRAME_PAD : 0);
+  // 列表以屏幕可读字号排成多列，与年份坐标无关；缩放时保持约 16px 的名称。
+  const listScale = EMBED_AXIS ? 1 / Math.max(0.1, EMBED_SCALE) : 1;
+  const listFont = 16 * listScale;
+  const listRowH = 30 * listScale;
+  const listLeft = plotLeft + 6 * listScale;
+  const listRight = width - right - 6 * listScale;
+  const listCells = [];
+  let listX = listLeft, listRow = 0;
+  for (const org of undatedList) {
+    const cellW = textWidth(org.title, listFont) + 72 * listScale;
+    if (listX > listLeft && listX + cellW > listRight) { listX = listLeft; listRow++; }
+    listCells.push({ org, x: listX, y: layoutBottom + 20 * listScale + listRow * listRowH, width: cellW });
+    listX += cellW;
+  }
+  const listHeight = listCells.length ? 20 * listScale + (listRow + 1) * listRowH : 0;
+  const bottom = layoutBottom + listHeight + (DIRECT_ONLY ? ROOT_FRAME_PAD : 0);
   // 嵌入时不写顶部操作提示：分期表头（y=20 起）以上的留白裁掉，只留 2
   const TOP_TRIM = EMBED ? 18 : 0;
   // 排版试算只测内容；最终画布覆盖整个可视区。否则捏合放大后仍在
@@ -1473,6 +1500,29 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const linkLayer = root.append("g").style("pointer-events", "none");
   const textLayer = root.append("g").style("pointer-events", "none");
   const overlay = root.append("g").style("pointer-events", "none");
+  if (listCells.length) {
+    // 独立于 chart-zoom 和机构悬停重排；点选仍打开机构详情。
+    const panel = svg.append("g").attr("class", "undated-institution-list");
+    panel.append("line").attr("x1", listLeft).attr("x2", listRight)
+      .attr("y1", layoutBottom + 8 * listScale).attr("y2", layoutBottom + 8 * listScale)
+      .attr("stroke", "#c4b9a5").attr("stroke-width", listScale);
+    for (const cell of listCells) {
+      const activate = event => { event.stopPropagation(); event.preventDefault(); selectOrg(cell.org.id, { toggle: event.shiftKey }); };
+      const group = panel.append("g").attr("role", "button").attr("tabindex", 0)
+        .attr("aria-label", cell.org.title).style("cursor", "pointer")
+        .on("click", activate).on("keydown", event => { if (["Enter", " "].includes(event.key)) activate(event); });
+      group.append("rect").attr("x", cell.x).attr("y", cell.y)
+        .attr("width", cell.width).attr("height", listRowH).attr("fill", "transparent");
+      const cy = cell.y + listRowH / 2;
+      group.append("line").attr("x1", cell.x).attr("x2", cell.x + 28 * listScale)
+        .attr("y1", cy).attr("y2", cy).attr("stroke", "#756156")
+        .attr("stroke-width", 1.4 * listScale).attr("stroke-dasharray", `${listScale} ${3 * listScale}`);
+      group.append("text").attr("x", cell.x + 40 * listScale).attr("y", cy + listFont * 0.36)
+        .attr("font-size", listFont).style("font-family", LEVEL_FONT_FAMILY)
+        .attr("fill", "#351704").text(cell.org.title);
+    }
+  }
+
 
   // 分期表头
   headerPhases.forEach((phase, index) => {
