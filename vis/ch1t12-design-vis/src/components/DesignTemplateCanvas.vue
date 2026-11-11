@@ -626,8 +626,11 @@ let sansiWarp = null;   // 沿革图聚焦时的横向鱼眼（sansi:warp），�
 // 沿革图左侧只留根机构外框的内边距与框线（直属版已无根块与出根弧线），图向左铺满
 const SANSI_AXIS_INSET = 10;
 function applyTimelineFrame() {
-  TIMELINE_FRAME_RIGHT = sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth);
-  TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - TIMELINE_AXIS_INSET;
+  // 沿革图利用侧栏前的空白，只留窄缝；图与时间轴共享同一右端坐标。
+  TIMELINE_FRAME_RIGHT = sansiActive.value
+    ? sourceSidebarBounds(!props.sourcePanelOpen, false, props.sourcePanelWidth).x - 4
+    : sourceMainRight(props.sourcePanelOpen, props.sourcePanelWidth);
+  TIMELINE_X_MAX = TIMELINE_FRAME_RIGHT - (sansiActive.value ? SANSI_AXIS_INSET : TIMELINE_AXIS_INSET);
   TIMELINE_FRAME_LEFT = mainAreaLeft() + 3.48;
   TIMELINE_X_MIN = TIMELINE_FRAME_LEFT + (sansiActive.value ? SANSI_AXIS_INSET : TIMELINE_AXIS_INSET);
   // 三司图聚焦时横向鱼眼：时间线照三司图传来的分段比例重画（年份 → 0—1），与图逐年对齐
