@@ -12030,9 +12030,9 @@ onUnmounted(() => {
   gap: 16px; pointer-events: none;
 }
 .sansi-footer-button {
-  box-sizing: border-box; min-height: 34px; padding: 4px 14px; border: 1px solid #aa987b;
-  border-radius: 17px; background: rgba(235, 229, 215, 0.88); color: #563905;
-  font: 16px/1.5 "Songti SC", SimSun, serif; cursor: pointer; pointer-events: auto;
+  box-sizing: border-box; min-height: 24px; padding: 2px 10px; border: 1px solid #aa987b;
+  border-radius: 12px; background: rgba(235, 229, 215, 0.88); color: #563905;
+  font: 12px/1.5 "Songti SC", SimSun, serif; cursor: pointer; pointer-events: auto;
 }
 .sansi-hierarchy-jump { margin-left: auto; }
 .sansi-footer-button:hover { background: #ded3be; border-color: #918069; }
