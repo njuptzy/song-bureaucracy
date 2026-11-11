@@ -1436,64 +1436,24 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + staffHeightOf(rootStaffRows) : 0;
   const ROOT_STRIP_GEOMETRY = { STRIP_TOP: phaseTop + phaseH + 18, STRIP_H: stripH };
   ROOT_BAND_IDS = new Set(rootStripOrgs.map((org) => org.id));
-  let { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phaseTop + phaseH + 26 + ROOT_STRIP_H);
+  const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phaseTop + phaseH + 26 + ROOT_STRIP_H);
   if (rootSelected) { FOCUS_NAT += ROOT_STRIP_BASE; FOCUS_ROW_COUNT += 1; }
   // 外框底边在最后一行之下留出内边距（见“根机构外框”）
-  // 无定年标记附在其可见上级下方，按名称真实宽度换行，不使用年份坐标编码宽度。
+  // 无定年机构紧凑排在图底，沿用机构字号；不画分隔栏或时间长度。
   const listCells = [];
-  const attached = new Map();
+  const font = FONT.level2;
+  const rowH = font + 10;
+  const left = plotLeft + 12;
+  const rightEdge = width - right - 12;
+  let px = left, row = 0;
   for (const org of undatedList) {
-    let parent = directParentOf(org);
-    const seen = new Set([org.id]);
-    while (parent && !itemByOrg.has(parent.id) && !laneBand.has(parent.id) && !ROOT_BAND_IDS.has(parent.id) && !seen.has(parent.id)) {
-      seen.add(parent.id); parent = directParentOf(parent);
-    }
-    const owner = parent && itemByOrg.get(parent.id);
-    const lane = parent && laneBand.get(parent.id);
-    const key = owner || (lane && !lane.trunk ? lane : null);
-    if (!attached.has(key)) attached.set(key, []);
-    attached.get(key).push(org);
+    const cellW = textWidth(org.title, font) + 42;
+    if (px > left && px + cellW > rightEdge) { px = left; row++; }
+    listCells.push({ org, x: px, y: layoutBottom + 4 + row * rowH, width: cellW, font, rowH });
+    px += cellW;
   }
-  const groups = [...attached].map(([owner, orgs]) => {
-    const band = owner?.band || owner;
-    const boundary = owner?.org ? band.rowsTop + band.rowOff[owner.row1 + 1]
-      : band ? band.y + band.titleH : phaseTop + phaseH + 26 + ROOT_STRIP_H;
-    return { owner, band, boundary, orgs };
-  }).sort((a, b) => b.boundary - a.boundary);
-  for (const { owner, band: host, boundary, orgs } of groups) {
-    const font = owner?.org ? Math.max(FONT.level3, Math.min(FONT.level2, fontOfItem(owner))) : FONT.level2;
-    const rowH = font + 10;
-    const left = plotLeft + 12;
-    const rightEdge = width - right - 12;
-    let px = left, row = 0;
-    const cells = [];
-    for (const org of orgs) {
-      const cellW = textWidth(org.title, font) + 42;
-      if (px > left && px + cellW > rightEdge) { px = left; row++; }
-      cells.push({ org, x: px, y: boundary + row * rowH, width: cellW, font, rowH });
-      px += cellW;
-    }
-    const extra = (row + 1) * rowH + 4;
-    // 插入真实空间，同时移动后续行及其注记坐标，避免盖住已有色带。
-    for (const cell of listCells) if (cell.y >= boundary) cell.y += extra;
-    for (const band of bands) {
-      if (band.y >= boundary && band !== host) {
-        band.y += extra; band.rowsTop += extra; band.noteTop += extra;
-        for (const item of band.items) item.y += extra;
-      } else if (band === host) {
-        for (const item of band.items) {
-          if (item.y >= boundary) item.y += extra;
-          else if (item.y + item.h > boundary) item.h += extra;
-        }
-        if (boundary <= band.rowsTop) band.rowsTop += extra;
-        else band.rowOff = band.rowOff.map(offset => band.rowsTop + offset >= boundary ? offset + extra : offset);
-        band.h += extra; band.fullH += extra; band.noteTop += extra;
-      }
-    }
-    layoutBottom += extra;
-    listCells.push(...cells);
-  }
-  const bottom = layoutBottom + (DIRECT_ONLY ? ROOT_FRAME_PAD : 0);
+  const listHeight = listCells.length ? 4 + (row + 1) * rowH : 0;
+  const bottom = layoutBottom + listHeight + (DIRECT_ONLY ? ROOT_FRAME_PAD : 0);
   // 嵌入时不写顶部操作提示：分期表头（y=20 起）以上的留白裁掉，只留 2
   const TOP_TRIM = EMBED ? 18 : 0;
   // 排版试算只测内容；最终画布覆盖整个可视区。否则捏合放大后仍在
@@ -1540,7 +1500,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const textLayer = root.append("g").style("pointer-events", "none");
   const overlay = root.append("g").style("pointer-events", "none");
   if (listCells.length) {
-    // 与上级处在同一缩放图层，不另设底部名单栏。
+    // 与机构图使用同一缩放图层，底部标记不附加分隔线。
     const panel = root.append("g").attr("class", "undated-institution-list");
     for (const cell of listCells) {
       const activate = event => { event.stopPropagation(); event.preventDefault(); selectOrg(cell.org.id, { toggle: event.shiftKey }); };
