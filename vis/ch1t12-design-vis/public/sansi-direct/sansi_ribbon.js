@@ -2089,30 +2089,20 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   for (const item of itemByOrg.values()) {
     const { org, band } = item;
     if (band.braid) continue;
-    if (isUndatedMember(org) && band.lanes.length) {
-      // 时间未定的成员：不撑开上级的实线轮廓，画成紧贴上级下方的浅底虚线细条，名称写在条内
-      const label = itemLayer.append("g").attr("class", "band undated-member").datum({org, band, item});
+    if (isUndatedMember(org)) {
+      // 无自身定年证据：固定长度点线只标识机构，不把借来的显示区间画成存续色带。
+      const label = itemLayer.append("g").attr("class", "band undated-member")
+        .attr("data-entity-id", org.id).attr("data-virtual-node", band.virtualNodeId || null)
+        .datum({ org, band, item });
       const size = fontOfItem(item);
-      // 只画隶于本带的区间（催驱司 1075 年开拆司停废期间只隶提举帐司，随开拆司断开；药蜜库隶百官案，也算本带）；
-      // 首尾相接的区间（只是隶属变化）并成一条虚线框，免得接缝处的虚线端头叠成括号状
-      const laneIds = new Set([...band.lanes, ...band.items.map((entry) => entry.org)].map((entry) => entry.id));
-      const runs = [];
-      for (const span of org.intervals.filter((span) => span.parents.some((id) => laneIds.has(id)))) {
-        const last = runs.at(-1);
-        if (last && span.start - last.end < 0.05) last.end = Math.max(last.end, span.end);
-        else runs.push({ start: span.start, end: span.end });
-      }
-      for (const interval of runs) {
-        const ux0 = x(interval.start);
-        const ux1 = Math.max(ux0 + 2, x(interval.end));
-        label.append("rect").attr("x", ux0 + 0.5).attr("y", item.y + 0.5).attr("width", ux1 - ux0 - 1).attr("height", item.stripe - 1)
-          .attr("fill", COLOR.ink).attr("fill-opacity", 0.12)
-          .attr("stroke", COLOR.ink).attr("stroke-opacity", 0.7).attr("stroke-dasharray", "4 3").attr("stroke-width", 0.9);
-        if (ux1 - ux0 > textWidth(`${org.title}${undatedSuffix(org)}`, size) + 12) {
-          label.append("text").attr("x", ux0 + 6).attr("y", item.y + item.stripe / 2 + size * 0.36)
-            .attr("font-size", size).attr("fill", COLOR.ink).text(`${org.title}${undatedSuffix(org)}`);
-        }
-      }
+      const left = Math.max(x(SHOWN_START), Number.isFinite(viewLeft) ? viewLeft : -Infinity) + 6;
+      const cy = item.y + item.stripe / 2;
+      label.append("line").attr("x1", left).attr("x2", left + 34)
+        .attr("y1", cy).attr("y2", cy).attr("stroke", "#756156")
+        .attr("stroke-opacity", 0.9).attr("stroke-width", 1).attr("stroke-dasharray", "1 4");
+      label.append("text").attr("x", left + 50).attr("y", cy + size * 0.36)
+        .attr("font-size", size).style("font-family", LEVEL_FONT_FAMILY)
+        .attr("fill", COLOR.ink).text(org.title);
       continue;
     }
     let runLabeled = false;   // 相接的各段（只是隶属变化）算一段：开头写不下名字的，在其后第一个写得下的段补写
@@ -2269,13 +2259,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       const withLane = band.lanes.some((lane) => lane.intervals.some((span) => Math.abs(span.start - interval.start) < 0.01));
       // 没有任何可定时刻的记载（如衣料案只有“宋代（未载具体年月）”），视为时间未载
       const undated = isUndatedMember(org);
-      if (undated && !contained) {
-        g.selectAll("rect, path.band-shape").attr("fill", "none");
-        g.append("rect").attr("x", x0 + 0.5).attr("y", y0 + 0.5).attr("width", Math.max(1, bodyEnd - x0 - 1)).attr("height", item.stripe - 1)
-          // 未载与带内时间未定成员同一画法（浅底虚线框），不用半透明色，免得和下级色混淆
-          .attr("fill", COLOR.ink).attr("fill-opacity", 0.12).attr("stroke", COLOR.ink).attr("stroke-opacity", 0.7)
-          .attr("stroke-dasharray", "4 3").attr("stroke-width", 0.9);
-      }
       if (bandSpan && !withLane && !continues && !linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`)) {
         const key = `${band.key}|${interval.start.toFixed(3)}`;
         if (!sprouts.has(key)) sprouts.set(key, { band, moment: interval.start, x0, items: [] });
@@ -2547,7 +2530,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   // 直属版：彻底废置的机构，末端画“机构终止”竖杠（#563905 粗竖线，略高出色带）
   if (DIRECT_ONLY) {
     for (const item of itemByOrg.values()) {
-      if (!item.band.virtualNodeId || !permanentlyAbolished(model, item.org)) continue;
+      if (isUndatedMember(item.org) || !item.band.virtualNodeId || !permanentlyAbolished(model, item.org)) continue;
       const end = x(Math.max(...item.org.intervals.map((span) => span.end)));
       itemLayer.append("rect").attr("class", "abolish-end").attr("x", end - 2).attr("y", item.y - 1.5)
         .attr("width", 4).attr("height", item.stripe + 3).attr("fill", "#563905")
@@ -3833,7 +3816,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     // 聚焦时组框只在部名那一行铺的底色（family-frame-head）也按存续状态变淡
     root.selectAll(".band, .family-frame, .family-frame-head").each(function (datum) {
       const org = datum?.org || orgById.get(this.getAttribute("data-entity-id"));
-      if (!(org?.existence || []).some((segment) => segment.state !== "certain")) return;
+      if (!org || isUndatedMember(org) || !(org.existence || []).some((segment) => segment.state !== "certain")) return;
       if (!maskedByOrg.has(org.id)) maskedByOrg.set(org.id, { org, nodes: [] });
       maskedByOrg.get(org.id).nodes.push(this);
     });
@@ -3865,7 +3848,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   if (!measureOnly) {
     let outlineId = 0;
     root.selectAll(".band, .family-frame").each(function (datum) {
-      if (!datum?.org) return;
+      if (!datum?.org || isUndatedMember(datum.org)) return;
       applyPossibleOutline(this, datum.org.existence, datum.interval, x, defs.node(), `possible-outline-${outlineId++}`);
     });
   }
@@ -3971,7 +3954,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       // 只为用户放大的时段补钉名称；自动起点之前本就没有机构，不能再叠写一份
       const at = viewRange[0] + 1e-6;
       for (const item of itemByOrg.values()) {
-        const span = item.band.braid ? null : item.org.intervals.find((entry) => entry.start < at && entry.end > at + 0.2);
+        const span = item.band.braid || isUndatedMember(item.org) ? null : item.org.intervals.find((entry) => entry.start < at && entry.end > at + 0.2);
         if (!span) continue;
         const size = fontOfItem(item);
         // 连同后面接着的各段算可视长度，写得下才钉
