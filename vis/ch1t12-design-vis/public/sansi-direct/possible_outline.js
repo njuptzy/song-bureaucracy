@@ -1,10 +1,63 @@
 const SVG = 'http://www.w3.org/2000/svg';
 
+// Fit each straight edge separately, with a painted half-dash on both sides
+// of every vertex. Adjacent painted ends merge without adding extra shapes.
+export function cornerDashArray(lengths) {
+  const runs = [];
+  for (const length of lengths) {
+    if (!(length > 0)) continue;
+    if (length < 7) {
+      if (runs.length) runs[runs.length - 1] += length;
+      else runs.push(length);
+      continue;
+    }
+    const count = Math.max(1, Math.round(length / 7));
+    const dash = (length - count * 3) / count;
+    if (runs.length) runs[runs.length - 1] += dash / 2;
+    else runs.push(dash / 2);
+    for (let i = 0; i < count; i++) runs.push(3, i === count - 1 ? dash / 2 : dash);
+  }
+  return runs.length ? [...runs, 0].join(' ') : '4 3';
+}
+
+export function contourEdgeLengths(shape) {
+  if (shape.tagName === 'rect') {
+    if (Number(shape.getAttribute('rx')) || Number(shape.getAttribute('ry'))) return [];
+    const w = Number(shape.getAttribute('width')), h = Number(shape.getAttribute('height'));
+    return w > 0 && h > 0 ? [w, h, w, h] : [];
+  }
+  const d = shape.getAttribute('d') || '';
+  // Curved/multiple-subpath outlines keep their original dash pattern.
+  if (!/^\s*M[\s\S]*Z\s*$/.test(d) || /[a-df-zA-DF-Z]/.test(d.replace(/[MLHVZ]/g, ''))) return [];
+  const tokens = d.match(/[MLHVZ]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/g) || [];
+  let at = 0, current, first;
+  const lengths = [];
+  while (at < tokens.length) {
+    const command = tokens[at++];
+    if (command === 'Z') {
+      if (!current || !first || at !== tokens.length) return [];
+      lengths.push(Math.hypot(current[0] - first[0], current[1] - first[1]));
+      break;
+    }
+    const n = command === 'M' || command === 'L' ? 2 : command === 'H' || command === 'V' ? 1 : 0;
+    if (!n || (command === 'M' && first)) return [];
+    const values = tokens.slice(at, at + n).map(Number); at += n;
+    if (values.length !== n || !values.every(Number.isFinite)) return [];
+    const next = n === 2 ? values : current && (command === 'H' ? [values[0], current[1]] : [current[0], values[0]]);
+    if (!next) return [];
+    if (current) lengths.push(Math.hypot(next[0] - current[0], next[1] - current[1]));
+    else first = next;
+    current = next;
+  }
+  return lengths;
+}
+
 function stylePossibleContour(shape, source = shape) {
   const opacity = Number(source.ownerDocument.defaultView?.getComputedStyle(source).fillOpacity
     || source.getAttribute('fill-opacity') || 1);
   shape.setAttribute('class', `${shape.getAttribute('class') || ''} possible-outline`.trim());
-  shape.style.setProperty('stroke-dasharray', '4 3');
+  shape.style.setProperty('stroke-dasharray', cornerDashArray(contourEdgeLengths(source)));
+  shape.style.setProperty('stroke-dashoffset', '0');
   // Only the fill is faded; the contour must remain legible on the paper.
   shape.style.setProperty('fill-opacity', String(opacity * 89 / 255));
 }

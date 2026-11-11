@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPossibleOutline, possibleOutlineRanges } from './possible_outline.js';
+import { applyPossibleOutline, possibleOutlineRanges, cornerDashArray, contourEdgeLengths } from './possible_outline.js';
 
 const box = { x: 0, y: 10, width: 107, height: 30 };
 const interval = { start: 960, end: 1060 };
@@ -52,7 +52,8 @@ test('下级尖头路径按时段改成完整虚线，保留填色、嵌套遮�
   assert.equal(group.children.filter(n => n.tagName === 'text').length, 1);
   assert.equal(paths[1].attrs.d, path.attrs.d);
   assert.equal(paths[1].attrs.mask, 'url(#family-mask)');
-  assert.equal(paths[1].styles['stroke-dasharray'], '4 3');
+  assert.equal(paths[1].styles['stroke-dasharray'], cornerDashArray(contourEdgeLengths(path)));
+  assert.equal(paths[1].styles['stroke-dashoffset'], '0');
   assert.equal(Number(paths[1].styles['fill-opacity']), 89 / 255);
   assert.ok(paths[1].attrs.class.includes('possible-outline'));
   assert.equal(path.styles['stroke-dasharray'], undefined);
@@ -112,4 +113,35 @@ test('末盐案的可能与确定交替，只在可能阶段对完整轮廓使�
   const { dashed, solid } = possibleOutlineRanges(parts, { start: 960, end: 1082 }, { ...box, width: 122 }, x);
   assert.deepEqual(dashed, [[-2, x(parts[0].end)], [x(parts[2].start), 37]]);
   assert.deepEqual(solid, [[x(parts[1].start), x(parts[1].end)], [37, 124]]);
+});
+
+function isPainted(runs, distance) {
+  let cursor = 0;
+  for (let i = 0; i < runs.length; i++) {
+    if (distance < cursor + runs[i] - 1e-8) return i % 2 === 0;
+    cursor += runs[i];
+  }
+  return true;
+}
+test('矩形、双尖头和凹口的每个转角两侧都有实线，周长和轮廓不变', () => {
+  for (const shape of [
+    new Node('rect', { width: 117.3, height: 31 }),
+    new Node('path', { d: 'M0,0 H117.3 V0 L124.3,15 L117.3,30 L124.3,45 L117.3,60 H0 V60 L7,45 L0,30 L7,15 L0,0 Z' }),
+  ]) {
+    const lengths = contourEdgeLengths(shape);
+    assert.ok(lengths.length >= 4);
+    const runs = cornerDashArray(lengths).split(' ').map(Number);
+    const perimeter = lengths.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(runs.reduce((a, b) => a + b, 0) - perimeter) < 1e-7);
+    assert.ok(runs.some((length, i) => i % 2 === 1 && length === 3));
+    let corner = 0;
+    for (const length of lengths) {
+      corner += length;
+      for (const delta of [-0.5, 0.5]) assert.ok(isPainted(runs, (corner + delta + perimeter) % perimeter));
+    }
+  }
+});
+test('短边连续绘制，曲线轮廓保留原有虚线方式', () => {
+  assert.equal(cornerDashArray([2, 3, 2, 3]), '10 0');
+  assert.deepEqual(contourEdgeLengths(new Node('path', { d: 'M0,0 C0,10 20,10 20,0 Z' })), []);
 });
