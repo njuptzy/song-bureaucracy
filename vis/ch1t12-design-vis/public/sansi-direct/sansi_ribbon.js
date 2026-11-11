@@ -1436,25 +1436,64 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + staffHeightOf(rootStaffRows) : 0;
   const ROOT_STRIP_GEOMETRY = { STRIP_TOP: phaseTop + phaseH + 18, STRIP_H: stripH };
   ROOT_BAND_IDS = new Set(rootStripOrgs.map((org) => org.id));
-  const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phaseTop + phaseH + 26 + ROOT_STRIP_H);
+  let { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phaseTop + phaseH + 26 + ROOT_STRIP_H);
   if (rootSelected) { FOCUS_NAT += ROOT_STRIP_BASE; FOCUS_ROW_COUNT += 1; }
   // 外框底边在最后一行之下留出内边距（见“根机构外框”）
-  // 列表以屏幕可读字号排成多列，与年份坐标无关；缩放时保持约 16px 的名称。
-  const listScale = EMBED_AXIS ? 1 / Math.max(0.1, EMBED_SCALE) : 1;
-  const listFont = 16 * listScale;
-  const listRowH = 30 * listScale;
-  const listLeft = plotLeft + 6 * listScale;
-  const listRight = width - right - 6 * listScale;
+  // 无定年标记附在其可见上级下方，按名称真实宽度换行，不使用年份坐标编码宽度。
   const listCells = [];
-  let listX = listLeft, listRow = 0;
+  const attached = new Map();
   for (const org of undatedList) {
-    const cellW = textWidth(org.title, listFont) + 72 * listScale;
-    if (listX > listLeft && listX + cellW > listRight) { listX = listLeft; listRow++; }
-    listCells.push({ org, x: listX, y: layoutBottom + 20 * listScale + listRow * listRowH, width: cellW });
-    listX += cellW;
+    let parent = directParentOf(org);
+    const seen = new Set([org.id]);
+    while (parent && !itemByOrg.has(parent.id) && !laneBand.has(parent.id) && !ROOT_BAND_IDS.has(parent.id) && !seen.has(parent.id)) {
+      seen.add(parent.id); parent = directParentOf(parent);
+    }
+    const owner = parent && itemByOrg.get(parent.id);
+    const lane = parent && laneBand.get(parent.id);
+    const key = owner || (lane && !lane.trunk ? lane : null);
+    if (!attached.has(key)) attached.set(key, []);
+    attached.get(key).push(org);
   }
-  const listHeight = listCells.length ? 20 * listScale + (listRow + 1) * listRowH : 0;
-  const bottom = layoutBottom + listHeight + (DIRECT_ONLY ? ROOT_FRAME_PAD : 0);
+  const groups = [...attached].map(([owner, orgs]) => {
+    const band = owner?.band || owner;
+    const boundary = owner?.org ? band.rowsTop + band.rowOff[owner.row1 + 1]
+      : band ? band.y + band.titleH : phaseTop + phaseH + 26 + ROOT_STRIP_H;
+    return { owner, band, boundary, orgs };
+  }).sort((a, b) => b.boundary - a.boundary);
+  for (const { owner, band: host, boundary, orgs } of groups) {
+    const font = owner?.org ? Math.max(FONT.level3, Math.min(FONT.level2, fontOfItem(owner))) : FONT.level2;
+    const rowH = font + 10;
+    const left = plotLeft + 12;
+    const rightEdge = width - right - 12;
+    let px = left, row = 0;
+    const cells = [];
+    for (const org of orgs) {
+      const cellW = textWidth(org.title, font) + 42;
+      if (px > left && px + cellW > rightEdge) { px = left; row++; }
+      cells.push({ org, x: px, y: boundary + row * rowH, width: cellW, font, rowH });
+      px += cellW;
+    }
+    const extra = (row + 1) * rowH + 4;
+    // 插入真实空间，同时移动后续行及其注记坐标，避免盖住已有色带。
+    for (const cell of listCells) if (cell.y >= boundary) cell.y += extra;
+    for (const band of bands) {
+      if (band.y >= boundary && band !== host) {
+        band.y += extra; band.rowsTop += extra; band.noteTop += extra;
+        for (const item of band.items) item.y += extra;
+      } else if (band === host) {
+        for (const item of band.items) {
+          if (item.y >= boundary) item.y += extra;
+          else if (item.y + item.h > boundary) item.h += extra;
+        }
+        if (boundary <= band.rowsTop) band.rowsTop += extra;
+        else band.rowOff = band.rowOff.map(offset => band.rowsTop + offset >= boundary ? offset + extra : offset);
+        band.h += extra; band.fullH += extra; band.noteTop += extra;
+      }
+    }
+    layoutBottom += extra;
+    listCells.push(...cells);
+  }
+  const bottom = layoutBottom + (DIRECT_ONLY ? ROOT_FRAME_PAD : 0);
   // 嵌入时不写顶部操作提示：分期表头（y=20 起）以上的留白裁掉，只留 2
   const TOP_TRIM = EMBED ? 18 : 0;
   // 排版试算只测内容；最终画布覆盖整个可视区。否则捏合放大后仍在
@@ -1501,24 +1540,21 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const textLayer = root.append("g").style("pointer-events", "none");
   const overlay = root.append("g").style("pointer-events", "none");
   if (listCells.length) {
-    // 独立于 chart-zoom 和机构悬停重排；点选仍打开机构详情。
-    const panel = svg.append("g").attr("class", "undated-institution-list");
-    panel.append("line").attr("x1", listLeft).attr("x2", listRight)
-      .attr("y1", layoutBottom + 8 * listScale).attr("y2", layoutBottom + 8 * listScale)
-      .attr("stroke", "#c4b9a5").attr("stroke-width", listScale);
+    // 与上级处在同一缩放图层，不另设底部名单栏。
+    const panel = root.append("g").attr("class", "undated-institution-list");
     for (const cell of listCells) {
       const activate = event => { event.stopPropagation(); event.preventDefault(); selectOrg(cell.org.id, { toggle: event.shiftKey }); };
       const group = panel.append("g").attr("role", "button").attr("tabindex", 0)
         .attr("aria-label", cell.org.title).style("cursor", "pointer")
         .on("click", activate).on("keydown", event => { if (["Enter", " "].includes(event.key)) activate(event); });
       group.append("rect").attr("x", cell.x).attr("y", cell.y)
-        .attr("width", cell.width).attr("height", listRowH).attr("fill", "transparent");
-      const cy = cell.y + listRowH / 2;
-      group.append("line").attr("x1", cell.x).attr("x2", cell.x + 28 * listScale)
+        .attr("width", cell.width).attr("height", cell.rowH).attr("fill", "transparent");
+      const cy = cell.y + cell.rowH / 2;
+      group.append("line").attr("x1", cell.x).attr("x2", cell.x + 18)
         .attr("y1", cy).attr("y2", cy).attr("stroke", "#756156")
-        .attr("stroke-width", 1.4 * listScale).attr("stroke-dasharray", `${listScale} ${3 * listScale}`);
-      group.append("text").attr("x", cell.x + 40 * listScale).attr("y", cy + listFont * 0.36)
-        .attr("font-size", listFont).style("font-family", LEVEL_FONT_FAMILY)
+        .attr("stroke-width", 1.1).attr("stroke-dasharray", "1 3");
+      group.append("text").attr("x", cell.x + 26).attr("y", cy + cell.font * 0.36)
+        .attr("font-size", cell.font).style("font-family", LEVEL_FONT_FAMILY)
         .attr("fill", "#351704").text(cell.org.title);
     }
   }
@@ -3902,6 +3938,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       applyPossibleOutline(this, datum.org.existence, datum.interval, x, defs.node(), `possible-outline-${outlineId++}`);
     });
   }
+  root.select(".undated-institution-list").raise();
   root.selectAll(".band")
     .style("cursor", "pointer")
     .on("mouseenter", (event, datum) => {
