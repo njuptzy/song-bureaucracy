@@ -296,6 +296,16 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 [data-palette="spine"] #chart .family-frame-head[data-depth="3"] { fill: #ffffff; }
 [data-palette="spine"] #chart .family-frame[data-depth="2"] { fill: #fffdf8; stroke: #c4b9a5; stroke-width: 0.6; }
 [data-palette="spine"] #chart .family-frame[data-depth="3"] { fill: #ffffff; stroke: #d6cdbd; stroke-width: 0.5; }
+/* 时间不确定用清楚的完整虚线表达，浅底与边框分别控制。 */
+[data-palette="spine"] #chart .band:not(.is-selected) > .possible-outline,
+[data-palette="spine"] #chart .band[data-depth]:not(.is-selected) > rect.possible-outline,
+[data-palette="spine"] #chart .band[data-depth]:not(.is-selected) > path.possible-outline,
+[data-palette="spine"] #chart .family-frame.possible-outline:not(.is-selected),
+[data-palette="spine"] #chart .band.possible-outline:not(.is-selected) {
+  stroke: #756156;
+  stroke-opacity: 0.9;
+  stroke-width: 0.9;
+}
 [data-palette] #chart .trunk-label { fill: #fbf8f1; }
 #chart.is-selected-view .band.is-selected,
 #chart.is-selected-view .band.is-selected path,

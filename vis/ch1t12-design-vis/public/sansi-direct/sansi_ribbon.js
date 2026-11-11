@@ -6,7 +6,7 @@ import { updateFocusSelection } from "./focus_selection.js?v=multi-focus-1";
 import { buildStaffRows } from "./staff_rows.js?v=withorg-3";
 import { staffSegmentGeometry } from "./staff_geometry.js?v=joint-1";
 import { bindHoverIntent } from "./hover_intent.js?v=1";
-import { applyPossibleOutline } from "./possible_outline.js?v=clip-primitives-2";
+import { applyPossibleOutline } from "./possible_outline.js?v=clear-stroke-3";
 // 引用加 ?v= 版本号：8768 早先没发缓存头，浏览器里留着旧脚本；改了这些文件就把版本号一并改掉
 // 宋代三司机构设置沿革图（色带版）：按“研究生院机构设置沿革”图的形式。
 // 一条色带一个机构，色带之间留空；三层变化各有位置：
@@ -3828,7 +3828,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   // 推定、弱推定保留实线并整体淡化（55%、20%）。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
   // 名称在文字层，不受遮罩影响，始终清晰。
   if (!measureOnly) {
-    const EXIST_ALPHA = { possible: 0.35, presumed: 0.55, weak: 0.2 };
+    // “可能”的浅底由轮廓模块单独处理，不能再把边线一起遮淡。
+    const EXIST_ALPHA = { possible: 1, presumed: 0.55, weak: 0.2 };
     const orgById = new Map([...itemByOrg.values()].map((item) => [String(item.org.id), item.org]));
     // 遮罩范围只取该机构色带自身的外框。范围设得极大时，悬停换行的位移动画中
     // 浏览器合成整块遮罩层会失败，整页闪成空白（逐帧录屏可见）。
@@ -3847,18 +3848,22 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       const my0 = Math.min(...boxes.map((box) => box.y)) - 4;
       const mw = Math.max(...boxes.map((box) => box.x + box.width)) + 4 - mx0;
       const mh = Math.max(...boxes.map((box) => box.y + box.height)) + 4 - my0;
-      const id = `existence-mask-${org.id}`;
-      const mask = defs.append("mask").attr("id", id).attr("maskUnits", "userSpaceOnUse")
-        .attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh);
-      mask.append("rect").attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh).attr("fill", "#fff");
-      for (const segment of org.existence.filter((item) => item.state !== "certain")) {
-        const level = Math.round(255 * EXIST_ALPHA[segment.state]);
-        const sx0 = Math.max(mx0, x(segment.start)), sx1 = Math.min(mx0 + mw, x(segment.end));
-        if (sx1 <= sx0) continue;
-        mask.append("rect").attr("x", sx0).attr("y", my0).attr("width", sx1 - sx0).attr("height", mh)
-          .attr("fill", `rgb(${level},${level},${level})`);
+      for (const fillOnly of [false, true]) {
+        const targets = nodes.filter(node => node.classList.contains("family-frame-head") === fillOnly);
+        if (!targets.length) continue;
+        const id = `existence-mask-${org.id}${fillOnly ? '-fill' : ''}`;
+        const mask = defs.append("mask").attr("id", id).attr("maskUnits", "userSpaceOnUse")
+          .attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh);
+        mask.append("rect").attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh).attr("fill", "#fff");
+        for (const segment of org.existence.filter((item) => item.state !== "certain")) {
+          const level = Math.round(255 * (fillOnly && segment.state === "possible" ? 0.35 : EXIST_ALPHA[segment.state]));
+          const sx0 = Math.max(mx0, x(segment.start)), sx1 = Math.min(mx0 + mw, x(segment.end));
+          if (sx1 <= sx0) continue;
+          mask.append("rect").attr("x", sx0).attr("y", my0).attr("width", sx1 - sx0).attr("height", mh)
+            .attr("fill", `rgb(${level},${level},${level})`);
+        }
+        for (const node of targets) node.setAttribute("mask", `url(#${id})`);
       }
-      for (const node of nodes) node.setAttribute("mask", `url(#${id})`);
     }
   }
   if (!measureOnly) {

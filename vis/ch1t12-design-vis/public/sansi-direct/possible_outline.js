@@ -1,5 +1,14 @@
 const SVG = 'http://www.w3.org/2000/svg';
 
+function stylePossibleContour(shape, source = shape) {
+  const opacity = Number(source.ownerDocument.defaultView?.getComputedStyle(source).fillOpacity
+    || source.getAttribute('fill-opacity') || 1);
+  shape.setAttribute('class', `${shape.getAttribute('class') || ''} possible-outline`.trim());
+  shape.style.setProperty('stroke-dasharray', '4 3');
+  // Only the fill is faded; the contour must remain legible on the paper.
+  shape.style.setProperty('fill-opacity', String(opacity * 89 / 255));
+}
+
 // Clip the original contour, rather than drawing a bounding-box substitute.
 // End teeth extend past the nominal time coordinate and belong to the end state.
 export function possibleOutlineRanges(existence, interval, box, x) {
@@ -36,13 +45,13 @@ export function applyPossibleOutline(surface, existence, interval, x, defs, pref
     const { dashed, solid } = possibleOutlineRanges(existence, interval, box, x);
     if (!dashed.length) continue;
     if (!solid.length) {
-      shape.style.setProperty('stroke-dasharray', '4 3');
+      stylePossibleContour(shape);
       continue;
     }
     const clone = shape.cloneNode(false);
     clone.removeAttribute('id');
     clone.__data__ = shape.__data__;
-    clone.style.setProperty('stroke-dasharray', '4 3');
+    stylePossibleContour(clone, shape);
     const originalClip = shape.getAttribute('clip-path');
     for (const [kind, node, ranges] of [['solid', shape, solid], ['dashed', clone, dashed]]) {
       const id = `${prefix}-${index}-${kind}`;

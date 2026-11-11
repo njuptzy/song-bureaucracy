@@ -53,6 +53,8 @@ test('下级尖头路径按时段改成完整虚线，保留填色、嵌套遮�
   assert.equal(paths[1].attrs.d, path.attrs.d);
   assert.equal(paths[1].attrs.mask, 'url(#family-mask)');
   assert.equal(paths[1].styles['stroke-dasharray'], '4 3');
+  assert.equal(Number(paths[1].styles['fill-opacity']), 89 / 255);
+  assert.ok(paths[1].attrs.class.includes('possible-outline'));
   assert.equal(path.styles['stroke-dasharray'], undefined);
   assert.equal(paths[1].__data__, path.__data__);
   assert.ok(defs.children.every(clip => clip.children.every(node => node.tagName === 'rect')),
@@ -83,6 +85,7 @@ test('整段可能直接修改原图形，不增加重叠填色或额外命中�
   const frame = new Node('path'), defs = new Node('defs');
   applyPossibleOutline(frame, [{ start: 960, end: 1060, state: 'possible' }], interval, x, defs, 'frame');
   assert.equal(frame.styles['stroke-dasharray'], '4 3');
+  assert.equal(Number(frame.styles['fill-opacity']), 89 / 255);
   assert.equal(defs.children.length, 0);
 });
 
@@ -91,6 +94,7 @@ test('推定、弱推定和确定均保留原来的实线，不套用可能状�
     const frame = new Node('path'), defs = new Node('defs');
     applyPossibleOutline(frame, [{ start: 960, end: 1060, state }], interval, x, defs, 'frame');
     assert.equal(frame.styles['stroke-dasharray'], undefined, state);
+    assert.equal(frame.styles['fill-opacity'], undefined, state);
     assert.equal(defs.children.length, 0, state);
   }
   assert.deepEqual(possibleOutlineRanges([
