@@ -1306,10 +1306,9 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       reachMemo.set(org.id, result);
       return result;
     };
-    // 收进“未载”摘要的：时间未载的，和起止都未载、自己没有下级的（只是一条极淡虚线，占行而无信息）；
-    // 聚焦、关系端点要用到时仍临时画出（见 shownNow）
-    const parentIds = new Set(allOthers.map((org) => parentOf(org)?.id).filter((id) => id != null));
-    const foldable = (org) => isUndatedMember(org) || (Boolean(org.lifespan?.uncertain) && !parentIds.has(org.id));
+    // 有可定位记载就按现有存在、隶属不确定性绘制；始设和罢废未载不构成折叠理由。
+    // 只有自身记载无法定年的机构收进“时间未载”摘要。
+    const foldable = isUndatedMember;
     const isVisible = (org, seen = new Set()) => reachable(org, seen) && (!foldable(org) || directState.showUndated);
     const visibleAll = allOthers.filter((org) => isVisible(org));
     const visibleIds = new Set([...visibleAll.map((org) => org.id),
@@ -3956,9 +3955,9 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     }
     const undated = directState.undatedHidden;
     if (undated.length || directState.undatedShown) {
-      const text = directState.undatedShown ? "－ 收起时间或起止未载的机构"
-        : `＋ 时间或起止未载的 ${undated.length} 个机构：${undated.slice(0, 6).map((org) => org.title).join("、")}${undated.length > 6 ? "……" : ""}`;
-      button(Math.max(x(START), Number.isFinite(viewLeft) ? viewLeft : -Infinity), bottom + 16, text, "展开或收起始设、时间未载的直属机构", () => { directState.showUndated = !directState.showUndated; });
+      const text = directState.undatedShown ? "－ 收起时间未载的机构"
+        : `＋ 时间未载的 ${undated.length} 个机构：${undated.slice(0, 6).map((org) => org.title).join("、")}${undated.length > 6 ? "……" : ""}`;
+      button(Math.max(x(START), Number.isFinite(viewLeft) ? viewLeft : -Infinity), bottom + 16, text, "展开或收起时间未载的机构", () => { directState.showUndated = !directState.showUndated; });
     }
     if (focusKeep) {
       const shown = undated.length || directState.undatedShown;
@@ -4148,7 +4147,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     const collectMovers = (node) => {
       if (node.__ribbon) { fanMovers.push({ node, slot: slotOf(node.__ribbon.args[4]) }); return; }
       if (node.classList.contains("parent-ribbon-body")) return;
-      // 图底的“时间或起止未载”“取消聚焦”按钮不属于任何一行，悬停重排时不能跟着末行挪进“其余 N 个机构”框里
+      // 图底的“时间未载”“取消聚焦”按钮不属于任何一行，悬停重排时不能跟着末行挪进“其余 N 个机构”框里
       if (node.parentNode?.classList?.contains("direct-toggles") && !node.hasAttribute("data-entity-id")) return;
       let box;
       try { box = node.getBBox(); } catch { return; }
