@@ -8,7 +8,8 @@
     "dev": "python3 server.py",
     "dev:vite": "vite",
     "build": "vite build",
-    "test": "node --test src/utils/*.test.mjs public/sansi-direct/*.test.mjs scripts/*.test.mjs scripts/lib/*.test.mjs",
+    "test": "node --test src/stage/*.test.mjs src/text/*.test.mjs src/panels/*.test.mjs src/utils/*.test.mjs public/sansi-direct/*.test.mjs scripts/*.test.mjs scripts/lib/*.test.mjs",
+    "visual": "node scripts/visual_check.mjs",
     "preview": "vite preview",
     "live": "pnpm build && python3 server.py"
   },
@@ -19,6 +20,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.8",
+    "playwright": "^1.65.0",
     "sass": "^1.101.0",
     "vite": "^8.1.5"
   }

@@ -177,18 +177,11 @@ test('截面有根机构但未选择实体，详情提示选择，不误报没�
   const end = details.indexOf('  const focusedEntities =', start);
   assert.ok(start >= 0 && end > start, '提取实际无选择详情分支');
   const ctx = setup();
-  const nodes = new Map();
-  const svg = { querySelector(selector) {
-    if (!nodes.has(selector)) nodes.set(selector, { style: {}, dataset: {}, setAttribute() {} });
-    return nodes.get(selector);
-  } };
+  const svg = {};
   const shown = [];
   Object.assign(ctx, {
-    selectedEntity: () => null, selectedRangeLabel: () => '1025年',
-    layoutDetailHeader: () => ({ contentOffsetY: 0 }),
-    INLINE_DETAIL_FIELDS: [{ key: 'source' }], DETAIL_PANEL_EXTRA_KEYS: [],
-    DETAIL_PANEL_FIRST_LABEL_Y: 500, DETAIL_CHARS_PER_LINE: 20,
-    setText: (_, content) => shown.push(content), wrapText: (_, content) => shown.push(content),
+    selectedEntity: () => null,
+    setDetailContent: (_, payload) => shown.push(...payload.sections.map(section => section.value)),
     detailPanelScrollOffset: 0,
   });
   vm.runInContext(`function renderNoSelectionDetails(svg) {${details.slice(start, end)}\n}`, ctx);

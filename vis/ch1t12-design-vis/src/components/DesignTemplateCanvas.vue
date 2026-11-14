@@ -3,8 +3,21 @@
     :class="{ loading: loading, 'revision-panel-active': revisionPanelActive, 'edit-mode': editMode }">
     <div v-if="error" class="template-message">{{ error }}</div>
     <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
-    <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
-    <Teleport v-if="sourceSidebarTarget" :to="sourceSidebarTarget"><slot name="source-sidebar" /></Teleport>
+    <DesignStage ref="designStageRef" @resize="positionSansiFrame" @pointerdown.capture="dismissCanvasPickers">
+      <template #svg>
+        <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
+      </template>
+      <template #html>
+        <EntitySearchPanel :bounds="searchBounds" :search="searchEntities" :font-family="LEFT_PANEL_FONT"
+          @select="locateSearchEntity" @open-change="onSearchOpenChange" />
+        <div ref="timelineHtmlMountRef" class="entity-timeline-html"></div>
+        <DetailPanel ref="detailPanelRef" :bounds="detailBounds" :sections="detailSections"
+          :font-family="LEFT_PANEL_FONT" :scroll-offset="detailScroll" :scroll-key="detailScrollKey"
+          @scroll="onDetailScroll" @source-reference="request => emit('source-reference', request)" />
+        <SvgHtmlAnchors :svg-root="liveSvgRoot" />
+        <div class="source-sidebar-viewport" :style="sourceSidebarStyle"><slot name="source-sidebar" /></div>
+      </template>
+    </DesignStage>
     <DictionaryPageButtons ref="scanViewerRef" hide-trigger :pages="scanView.pages" :entry-title="scanView.title"
       :placement-box="scanPlacementBox" />
     <div v-if="reparentDragLabel" class="hierarchy-drag-label" :style="reparentDragStyle">{{ reparentDragLabel }}</div>
@@ -77,10 +90,14 @@ import {HISTORY_GEOMETRY} from '../utils/history_geometry.js';
 import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { shallowRef, computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
+import DesignStage from "../stage/DesignStage.vue";
+import SvgHtmlAnchors from "../stage/SvgHtmlAnchors.vue";
+import EntitySearchPanel from "../panels/EntitySearchPanel.vue";
+import DetailPanel from "../panels/DetailPanel.vue";
+import { renderEntityTimelineContent } from "../panels/entity_timeline.js";
 import * as d3 from "d3";
 import { sanitizeSansiViewState } from '../utils/sansi_view_state.js';
 import { sourceMainRight, sourceSidebarBounds, SOURCE_SIDEBAR_DEFAULT_WIDTH } from '../utils/source_sidebar_layout.js';
-import { decorateSourceReferences } from '../utils/source_links';
 import { buildHierarchyReparentProposal } from "../utils/hierarchy_reparent.js";
 import { captureReparentLayout, animateReparentLayout } from "../utils/hierarchy_reparent_motion.js";
 import {
@@ -190,7 +207,6 @@ import {
 import { groupChangeTimeline } from "../utils/group_change_marks";
 import { relationshipSourceOriginal } from "../utils/relationship_source";
 import {
-  evidenceHighlightMask,
   evidenceHighlightTerms,
 } from "../utils/evidence_highlight";
 import {
@@ -241,8 +257,24 @@ const props = defineProps({
   fixedViewMode: { type: String, default: "" },
 });
 const emit = defineEmits(["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request"]);
-const sourceSidebarTarget = shallowRef(null);
-let sourceSidebarViewport = null;
+const designStageRef = ref(null);
+const liveSvgRoot = shallowRef(null);
+const searchBounds = shallowRef(null);
+const timelineHtmlMountRef = ref(null);
+const detailPanelRef = ref(null);
+const detailBounds = shallowRef(null);
+const detailSections = shallowRef([]);
+const detailScroll = ref(0);
+const detailScrollKey = ref(0);
+const sourceSidebarStyle = computed(() => {
+  const { x, y, width, height } = sourceSidebarBounds(!props.sourcePanelOpen, false, props.sourcePanelWidth);
+  return { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` };
+});
+function onSearchOpenChange(open) {
+  entitySearchListOpen = open;
+  emitSettingsLayout();
+}
+function onDetailScroll(top) { detailPanelScrollOffset = top; }
 const reparentDragLabel = ref("");
 const reparentDragStyle = ref({});
 let cancelReparentDrag = null;
@@ -574,7 +606,6 @@ let activeTransitionAnimation = 0;
 let activeTransitionCleanupFrame = null;
 let reduceMotionQuery = null;
 const expandedChangeEvidenceKeys = new Set();
-const transitionTrackItemKeyCache = new WeakMap();
 
 const YEAR_MIN = props.data.meta?.yearMin ?? 960;
 const YEAR_MAX = props.data.meta?.yearMax ?? 1279;
@@ -1691,159 +1722,6 @@ function setText(element, text) {
 }
 
 // 详情按实际裁剪视口与字体量宽，侧栏变宽后不再沿用固定字数。
-function detailLineEnd(element, text, offset, charsPerLine) {
-  const fallback = Math.min(text.length, offset + charsPerLine);
-  const viewport = element.closest?.(".detail-panel-scroll-viewport");
-  const clip = element.ownerSVGElement?.querySelector("#detail-panel-content-clip rect");
-  const matrix = element.getCTM?.();
-  const viewportMatrix = viewport?.getCTM();
-  if (!viewport || !clip || !matrix || !viewportMatrix) return fallback;
-  const right = Number(clip.getAttribute("x")) + Number(clip.getAttribute("width")) - 8;
-  const localRight = new DOMPoint(right, 0).matrixTransform(viewportMatrix).matrixTransform(matrix.inverse()).x;
-  if (!(localRight > 0)) return fallback;
-  const probe = svgElement("tspan", { visibility: "hidden" });
-  element.appendChild(probe);
-  try {
-    let low = offset + 1, high = text.length, best = low;
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      probe.textContent = text.slice(offset, mid);
-      const width = probe.getComputedTextLength();
-      if (!(width > 0)) return fallback;
-      if (width <= localRight) { best = mid; low = mid + 1; }
-      else high = mid - 1;
-    }
-    return best;
-  } finally { probe.remove(); }
-}
-
-function wrapText(element, text, charsPerLine = 28, lineHeight = 24, maxLines = 7) {
-  if (!element) return 0;
-  element.__nameHighlightBackground?.remove();
-  const content = String(text || "暂无资料").replace(/\r\n?/g, "\n").trim();
-  const lines = [];
-  const closingPunctuation = /[，。；：！？、〉》）】」』]/;
-  const paragraphs = content.split("\n");
-  paragraphs.forEach((paragraph, paragraphIndex) => {
-    if (lines.length >= maxLines) return;
-    const normalized = paragraph.replace(/\s+/g, " ").trim();
-    if (!normalized) {
-      if (paragraphIndex < paragraphs.length - 1 && lines.length < maxLines) lines.push("");
-      return;
-    }
-    let offset = 0;
-    while (offset < normalized.length && lines.length < maxLines) {
-      let end = detailLineEnd(element, normalized, offset, charsPerLine);
-      while (end < normalized.length && closingPunctuation.test(normalized[end])) end += 1;
-      let line = normalized.slice(offset, end);
-      if (end < normalized.length && lines.length === maxLines - 1) line = `${line.slice(0, -1)}…`;
-      lines.push(line);
-      offset = end;
-    }
-    if (paragraphIndex < paragraphs.length - 1 && lines.length < maxLines) lines.push("");
-  });
-  if (!lines.length) lines.push("暂无资料");
-  if (lines.length > maxLines) lines.length = maxLines;
-  element.replaceChildren();
-  for (const [index, line] of lines.entries()) {
-    const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-    tspan.setAttribute("x", "0");
-    tspan.setAttribute("y", String(index * lineHeight));
-    tspan.textContent = line;
-    element.appendChild(tspan);
-  }
-  decorateSourceReferences(element, content, request => emit("source-reference", request));
-  return lines.length;
-}
-
-function wrapEvidenceText(
-  element,
-  text,
-  highlightTerms = [],
-  charsPerLine = 28,
-  lineHeight = 18,
-  { className = "detail-evidence-highlight", tooltip = "该片段是当前关系的逐字原文证据" } = {},
-) {
-  if (!element) return 0;
-  const content = String(text || "暂无资料").replace(/\r\n?/g, "\n").trim();
-  const terms = evidenceHighlightTerms(highlightTerms);
-  if (!terms.length) return wrapText(element, content, charsPerLine, lineHeight, Infinity);
-  const closingPunctuation = /[，。；：！？、〉》）】」』]/;
-  const lines = [];
-  content.split("\n").forEach((paragraph, paragraphIndex, paragraphs) => {
-    const normalized = paragraph.replace(/\s+/g, " ").trim();
-    if (!normalized) {
-      if (paragraphIndex < paragraphs.length - 1) lines.push({ text: "", mask: [] });
-      return;
-    }
-    const paragraphMask = evidenceHighlightMask(normalized, terms);
-    let offset = 0;
-    while (offset < normalized.length) {
-      let end = detailLineEnd(element, normalized, offset, charsPerLine);
-      while (end < normalized.length && closingPunctuation.test(normalized[end])) end += 1;
-      lines.push({
-        text: normalized.slice(offset, end),
-        mask: paragraphMask.slice(offset, end),
-      });
-      offset = end;
-    }
-    if (paragraphIndex < paragraphs.length - 1) lines.push({ text: "", mask: [] });
-  });
-  if (!lines.length) lines.push({ text: "暂无资料", mask: [] });
-  element.replaceChildren();
-  lines.forEach((line, lineIndex) => {
-    const segments = [];
-    Array.from(line.text).forEach((character, characterIndex) => {
-      const highlighted = Boolean(line.mask[characterIndex]);
-      const previous = segments.at(-1);
-      if (previous?.highlighted === highlighted) previous.text += character;
-      else segments.push({ text: character, highlighted });
-    });
-    if (!segments.length) segments.push({ text: "", highlighted: false });
-    segments.forEach((segment, segmentIndex) => {
-      const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-      if (segmentIndex === 0) {
-        tspan.setAttribute("x", "0");
-        tspan.setAttribute("y", String(lineIndex * lineHeight));
-      }
-      tspan.textContent = segment.text;
-      if (segment.highlighted) {
-        tspan.classList.add(className);
-        const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-        title.textContent = tooltip;
-        tspan.appendChild(title);
-      }
-      element.appendChild(tspan);
-    });
-  });
-  decorateSourceReferences(element, content, request => emit("source-reference", request));
-  renderNameHighlightBackground(element);
-  return lines.length;
-}
-
-function renderNameHighlightBackground(element) {
-  element.__nameHighlightBackground?.remove();
-  const spans = [...element.querySelectorAll("tspan.detail-name-highlight")];
-  if (!spans.length || !element.parentNode) return;
-  const background = svgElement("g", {
-    class: "detail-name-highlight-background",
-    transform: element.getAttribute("transform") || "",
-    "pointer-events": "none", "aria-hidden": "true",
-  });
-  for (const span of spans) {
-    const box = span.getBBox();
-    if (!box.width || !span.getNumberOfChars()) continue;
-    const fontSize = Number.parseFloat(getComputedStyle(span).fontSize) || 14;
-    const baseline = span.getStartPositionOfChar(0).y;
-    background.appendChild(svgElement("rect", {
-      x: box.x - 1.5, y: baseline - fontSize * 0.85 - 1,
-      width: box.width + 3, height: fontSize + 3, rx: 1.5,
-    }));
-  }
-  element.parentNode.insertBefore(background, element);
-  element.__nameHighlightBackground = background;
-}
-
 function selectLinkedEntity(entityId, { rebuild = false } = {}) {
   const target = entityMap.get(entityId);
   if (!target) return;
@@ -2841,11 +2719,12 @@ function renderLeftPanelSummary(svg) {
 // （用 visibility，不碰各控件自己按视图切换的 display）。
 function renderSettingsSection(svg) {
   svg.querySelector(".left-settings-section")?.remove();
-  svg.querySelector(".entity-search-results")?.remove();
-  entitySearchListOpen = false;
   emitSettingsLayout();
   const active = filterSectionActive() && !leftColumnFolded();
   const headingY = settingsHeadingY();
+  searchBounds.value = active && !settingsPanelCollapsed
+    ? { x: 88, y: headingY + 24.4, width: 371 + leftExtra(), height: FILTER_SEARCH_HEIGHT }
+    : null;
   for (const selector of [".space-aware-expansion-control", ".hierarchy-animation-control", ".virtual-node-visibility-control"]) {
     svg.querySelector(selector)?.setAttribute("visibility",
       active && viewMode.value === "hierarchy" && !settingsPanelCollapsed ? "visible" : "hidden");
@@ -2865,12 +2744,11 @@ function renderSettingsSection(svg) {
     onFlip: () => { settingsPanelCollapsed = !settingsPanelCollapsed; },
   }));
   svg.appendChild(layer);
-  if (!settingsPanelCollapsed) appendEntitySearch(svg, layer, headingY + 14.4 + 10);
+
 }
 
 // 数据筛选里的搜索：按名称搜机构与官职，点选（或回车）即选中该实体，与层级树、编制区、时间线、详情联动。
 // 结果列表浮在下方内容之上；输入内容在重绘之间保留。
-let entitySearchQuery = "";
 function searchEntities(query, limit = 30) {
   const text = query.trim();
   if (!text) return [];
@@ -2907,158 +2785,6 @@ function locateSearchEntity(entity) {
   }
   // 搜索统一回到首次出现，并让底部刷选与主图在同一次重绘中更新。
   selectLinkedEntity(entity.id, { rebuild: year != null });
-}
-
-function appendEntitySearch(svg, layer, top) {
-  const left = 88, width = 371 + leftExtra();
-  const rowHeight = 24, listMax = 240;
-  const viewport = svgElement("foreignObject", { x: left, y: top, width, height: FILTER_SEARCH_HEIGHT, overflow: "hidden" });
-  const html = (tag, style = "", text = null) => {
-    const element = document.createElementNS("http://www.w3.org/1999/xhtml", tag);
-    if (style) element.setAttribute("style", style);
-    if (text != null) element.textContent = text;
-    return element;
-  };
-  // HTML 留在 foreignObject 的普通布局中，避免定位元素建立独立绘制层后脱离 SVG 缩放。
-  const box = html("div", `width:${width}px;height:${FILTER_SEARCH_HEIGHT}px;font-family:${LEFT_PANEL_FONT};color:#563905;`);
-  box.classList.add("entity-search-box");
-  const input = html("input", "box-sizing:border-box;width:100%;height:"
-    + `${FILTER_SEARCH_HEIGHT}px;padding:2px 28px 2px 8px;border:.8px solid #563905;border-radius:0;background:transparent;`
-    + `font:inherit;font-size:12px;color:#563905;outline:none;`);
-  input.setAttribute("type", "search");
-  input.classList.add("entity-search-input");
-  input.setAttribute("placeholder", "搜索机构或官职");
-  input.setAttribute("aria-label", "搜索机构或官职");
-  input.value = entitySearchQuery;
-  const clearButton = html("button");
-  clearButton.classList.add("entity-search-clear");
-  clearButton.setAttribute("type", "button");
-  clearButton.setAttribute("aria-label", "清除搜索");
-  clearButton.hidden = !input.value;
-  const clearIcon = svgElement("svg", { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": "true" });
-  clearIcon.appendChild(svgElement("path", { d: "M2 2L8 8M8 2L2 8", fill: "none", stroke: "currentColor", "stroke-width": 1 }));
-  clearButton.appendChild(clearIcon);
-  // 结果列表独立置顶；移动包含输入框的 SVG 会令正在输入的控件失焦。
-  const popup = svgElement("foreignObject", {
-    class: "entity-search-results", x: left, y: top + FILTER_SEARCH_HEIGHT - 1,
-    width, height: 0, visibility: "hidden",
-  });
-  const list = html("div", `width:${width}px;max-width:100%;height:100%;overflow-y:auto;font-family:${LEFT_PANEL_FONT};color:#563905;`
-    + "box-sizing:border-box;border:.8px solid #563905;");
-  list.classList.add("entity-search-list");
-  list.setAttribute("role", "listbox");
-  list.id = "entity-search-options";
-  input.setAttribute("role", "combobox");
-  input.setAttribute("aria-autocomplete", "list");
-  input.setAttribute("aria-controls", list.id);
-  input.setAttribute("aria-expanded", "false");
-  box.appendChild(input);
-  box.appendChild(clearButton);
-  viewport.appendChild(box);
-  layer.appendChild(viewport);
-  popup.appendChild(list);
-  svg.appendChild(popup);
-  for (const container of [box, list]) {
-    for (const type of ["wheel", "pointerdown", "mousedown", "click", "dblclick"]) {
-      container.addEventListener(type, (event) => event.stopPropagation());
-    }
-  }
-  // 鼠标选择候选项时保持输入焦点，避免 blur 先于 click 关闭列表。
-  list.addEventListener("mousedown", (event) => event.preventDefault());
-
-  let results = [];
-  let activeIndex = -1;
-  let composing = false;
-  const choose = (entity) => {
-    entitySearchQuery = entity.title;
-    close();
-    locateSearchEntity(entity);
-  };
-  const close = () => {
-    if (!viewport.isConnected) return;
-    popup.setAttribute("visibility", "hidden");
-    popup.setAttribute("height", "0");
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-    entitySearchListOpen = false;
-    emitSettingsLayout();
-  };
-  const paintActive = () => {
-    for (const [index, row] of [...list.querySelectorAll('[role="option"]')].entries()) {
-      const active = index === activeIndex;
-      row.style.background = active ? "#a5a68d4d" : "";
-      row.setAttribute("aria-selected", String(active));
-    }
-    if (results[activeIndex]) input.setAttribute("aria-activedescendant", `entity-search-option-${activeIndex}`);
-    else input.removeAttribute("aria-activedescendant");
-  };
-  const paint = () => {
-    list.replaceChildren();
-    results.forEach((entity, index) => {
-      const row = html("div", `display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:3px 8px;cursor:pointer;`
-        + `font-size:12px;line-height:${rowHeight - 6}px;`);
-      row.setAttribute("role", "option");
-      row.id = `entity-search-option-${index}`;
-      row.appendChild(html("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", entity.title));
-      const tag = entity.type === "机构" ? `机构 · ${entityCategory(entity)}` : "官职";
-      row.appendChild(html("span", "flex:none;font-size:11px;color:#918069;", tag));
-      row.addEventListener("mouseenter", () => { activeIndex = index; paintActive(); });
-      row.addEventListener("click", (event) => { event.stopPropagation(); choose(entity); });
-      list.appendChild(row);
-    });
-    paintActive();
-    if (!results.length && input.value.trim()) list.appendChild(html("div", "padding:4px 8px;font-size:12px;color:#756156;", "没有匹配的机构或官职"));
-    const open = Boolean(input.value.trim()) && document.activeElement === input;
-    popup.setAttribute("visibility", open ? "visible" : "hidden");
-    input.setAttribute("aria-expanded", String(open));
-    if (entitySearchListOpen !== open) {
-      entitySearchListOpen = open;
-      emitSettingsLayout();
-    }
-    const listHeight = open ? Math.min(listMax, Math.max(1, results.length) * rowHeight + 2) : 0;
-    popup.setAttribute("height", String(listHeight));
-    // 只移动结果列表，输入框始终保持原 DOM 位置与焦点。
-    if (open) svg.appendChild(popup);
-  };
-  const update = () => {
-    entitySearchQuery = input.value;
-    clearButton.hidden = !input.value;
-    if (composing) return;
-    results = searchEntities(input.value);
-    activeIndex = results.length ? 0 : -1;
-    paint();
-  };
-  input.addEventListener("input", update);
-  clearButton.addEventListener("mousedown", (event) => event.preventDefault());
-  clearButton.addEventListener("click", () => {
-    input.value = "";
-    input.focus();
-    update();
-  });
-  input.addEventListener("focus", update);
-  input.addEventListener("compositionstart", () => { composing = true; });
-  input.addEventListener("compositionend", () => { composing = false; update(); });
-  input.addEventListener("blur", () => setTimeout(() => {
-    if (document.activeElement !== input) close();
-  }, 150));
-  input.addEventListener("keydown", (event) => {
-    event.stopPropagation();
-    if (composing || event.isComposing || event.keyCode === 229) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (!results.length) return;
-      activeIndex = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
-      paintActive();
-      list.children[activeIndex]?.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      if (results[activeIndex]) choose(results[activeIndex]);
-    } else if (event.key === "Escape") {
-      input.value = "";
-      update();
-      input.blur();
-    }
-  });
 }
 
 // 时间线上点中的记载只在“同一实体、当前正是该年”时生效；换实体或换年份后自然失效。
@@ -3200,6 +2926,7 @@ function renderLeftSectionResizers(svg) {
 
 function renderEntityTimelineStrip(svg) {
   timelineUnusedHeight = 0;
+  timelineHtmlMountRef.value?.replaceChildren();
   svg.querySelector(".entity-timeline-strip")?.remove();
   if (!["hierarchy", "composition"].includes(viewMode.value) || !headerLayout().compact || leftColumnFolded()) return;
   const left = 88, right = 444 + leftExtra();
@@ -3245,189 +2972,59 @@ function renderEntityTimelineStrip(svg) {
   detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
   detailGroup?.classList.toggle("is-section-collapsed", detailPanelCollapsed);
   if (timelinePanelCollapsed || absent) return;
-  const html = (tag, style = "", text = null) => {
-    const element = document.createElementNS("http://www.w3.org/1999/xhtml", tag);
-    if (style) element.setAttribute("style", style);
-    if (text != null) element.textContent = text;
-    return element;
-  };
-  const viewport = svgElement("foreignObject", { x: left - 2, y: listTop, width: right - left + 4, height: listBottom - listTop });
-  const scroll = html("div", `height:100%;overflow-y:auto;overflow-x:hidden;box-sizing:border-box;padding:2px 4px 2px 2px;font-family:${LEFT_PANEL_FONT};color:#563905;`);
-  viewport.appendChild(scroll);
-  layer.appendChild(viewport);
-  // 在同次绘制中量取自然内容高度，短列表把空白交给详情，长列表保持原有高度和滚动。
-  const fitTimelineContent = () => {
-    if (detailPanelCollapsed || leftSectionSizes.detail !== null) return;
-    scroll.style.height = "auto";
-    const contentHeight = Math.ceil(scroll.scrollHeight);
-    scroll.style.height = "100%";
-    const available = listBottom - listTop;
-    // 先给时间线可用空间，实际内容用不完时再让给详情。
-    timelineUnusedHeight = timelineSpareHeight(available, contentHeight);
-    viewport.setAttribute("height", String(Math.max(0, available - timelineUnusedHeight)));
-    for (const node of detailHeadingNodes) {
-      const original = node.getAttribute("transform") || "";
-      node.setAttribute("transform", `translate(0 ${-timelineUnusedHeight}) ${original}`);
-    }
-    detailGroup?.setAttribute("transform", `translate(0 ${detailPanelShift()})`);
-  };
-  // 列表自己滚动，不带动画布的缩放与平移
-  for (const type of ["wheel", "pointerdown", "mousedown", "dblclick"]) scroll.addEventListener(type, (event) => event.stopPropagation());
   const entity = selectedEntity();
-  if (!entity) {
-    scroll.appendChild(html("div", "font-size:12px;color:#756156;padding-top:6px;", "点选一个机构，这里列出它的逐条记载"));
-    fitTimelineContent();
-    return;
-  }
-  // 记载：有纪年的按年份排，无纪年的列在最后
-  const yearOf = (item) => (item.year_start == null || item.year_start === "" || !Number.isFinite(Number(item.year_start)) ? null : Number(item.year_start));
-  // 统称的整体设撤传到本实例的派生记载（见 shared/collective_lifecycle.js）一并列出
-  const ownPoints = props.data.timepoints[String(entity.id)] || [];
+  const yearOf = (item) => (item.year_start == null || item.year_start === '' || !Number.isFinite(Number(item.year_start)) ? null : Number(item.year_start));
+  const ownPoints = entity ? props.data.timepoints[String(entity.id)] || [] : [];
   const chainPositions = timelineChainPositions(ownPoints);
-  const events = [...ownPoints, ...(stripInheritedLifecycle().get(entity.id) || [])]
+  const events = entity ? [...ownPoints, ...(stripInheritedLifecycle().get(entity.id) || [])]
     .map((item) => ({ id: item.id, year: yearOf(item), kind: item.event_type, item }))
-    .sort((a, b) => compareTimelineEvents(a, b, chainPositions));
-  const focused = stripFocusFor(entity);
+    .sort((a, b) => compareTimelineEvents(a, b, chainPositions)) : [];
   const [rangeStart, rangeEnd] = selectedRange.value;
   const yearActive = timelineSelectionActive.value && !(rangeStart === YEAR_MIN && rangeEnd === YEAR_MAX);
-  const jumpTo = (year, ids = null) => {
-    stripSelectedRelation.value = null;
-    stripFocus = ids ? { entityId: entity.id, year, ids } : null;
-    detailPanelScrollOffset = 0;
-    // 换年时截面规则可能把选择移到继承机构（如三司罢后转到户部）；从时间线跳转时仍看这个机构。
-    commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entity.id; } });
-  };
-
-  // 时间线只依赖首屏已有的记载；辞典正文在详情展示，异步补全不改变列表高度。
-  if (!events.length) {
-    scroll.appendChild(html("div", "font-size:12px;color:#756156;", "没有记载"));
-    fitTimelineContent();
-    return;
-  }
-  // 照 TimeScape“选中人物信息”的结构：一条细竖线穿过各条记载的圆点；每条记载先一行“年份 + 原文纪年”，
-  // 再一行“类型标签 + 事件”，其下缩进列出这条记载牵涉的其他机构（分合、演变等，可点选跳过去）。
-  // 颜色沿用左栏：墨色 #563905、辅色 #918069、浅底 #e6dcd4。
-  const relationsByTimepoint = stripRelationIndex();
-  const LINE_X = 6, ROW_INDENT = 20, DOT = 9, DOT_CENTER_Y = 11;
-  const list = html("div", `position:relative;padding-left:${ROW_INDENT}px;`);
-  scroll.appendChild(list);
-  let focusRow = null;
-  const eventFocused = sansiActive.value && sansiEventFocus?.entityId === entity.id ? sansiEventFocus : null;
-  events.forEach((event, index) => {
-    const isFocused = Boolean(focused && focused.ids.includes(event.id)) || Boolean(eventFocused?.ids.includes(Number(event.id)));
-    const inYear = yearActive && event.year != null && Math.round(event.year) >= rangeStart && Math.round(event.year) <= rangeEnd;
-    const dated = event.year != null;
-    const first = index === 0, last = index === events.length - 1;
-    const row = html("div", `position:relative;padding:3px 6px 6px;border-radius:0;${dated ? "cursor:pointer;" : ""}`
-      + (isFocused ? "background:#91806914;box-shadow:inset 1px 0 #91806980;" : inYear ? "background:#9180690a;" : ""));
-    // 竖线分段画在每条记载里：首条从圆点开始，末条到圆点为止，连起来就是一条穿过各圆点的线
-    if (!(first && last)) {
-      row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - 0.75}px;width:1.5px;background:#918069;opacity:.55;`
-        + (first ? `top:${DOT_CENTER_Y}px;bottom:0;` : last ? `top:0;height:${DOT_CENTER_Y}px;` : "top:0;bottom:0;")));
-    }
-    row.appendChild(html("span", `position:absolute;left:${LINE_X - ROW_INDENT - DOT / 2}px;top:${DOT_CENTER_Y - DOT / 2}px;`
-      + `width:${DOT}px;height:${DOT}px;border-radius:50%;box-sizing:border-box;`
-      + (isFocused || inYear ? "background:#563905;" : "background:#918069;")));
-    // 年份与原文纪年：同一行、同一颜色，年份略重
-    const raw = String(event.item.raw_time || "").trim();
-    const yearText = dated ? `${Math.round(event.year)}年` : "未详年份";
-    const date = html("div", "font-size:13px;line-height:16px;color:#918069;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;");
-    date.appendChild(html("span", "font-weight:700;", yearText));
-    if (raw && raw !== yearText) date.appendChild(html("span", "margin-left:8px;", raw));
-    row.appendChild(date);
-    // 类型标签 + 事件
-    const body = html("div", "margin-top:3px;font-size:12.5px;line-height:1.6;color:#563905;");
-    const label = CONTRACT_EVENT_LABELS[event.kind] || "记载";
-    body.appendChild(html("span", "display:inline-block;background:#563905;color:#fff;font-size:11px;line-height:17px;padding:0 4px;border-radius:2px;margin-right:6px;vertical-align:1px;", label));
-    body.appendChild(document.createTextNode(String(event.item.event || "未载事件").trim()));
-    row.appendChild(body);
-    // 派生记载：注明来自哪个统称（点选可看该统称）
-    const inherited = event.item.inheritedFrom ? entityMap.get(event.item.inheritedFrom.collectiveId) : null;
-    if (inherited) {
-      const sub = html("div", "display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;");
-      sub.appendChild(html("span", "flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;", "随统称"));
-      const name = html("span", "color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;", inherited.title);
-      name.addEventListener("click", (pointer) => {
-        pointer.stopPropagation();
-        selectLinkedEntity(inherited.id);
-      });
-      sub.appendChild(name);
-      row.appendChild(sub);
-    }
-    // 牵涉的其他机构：缩进小行，浅底标签写关系，后接对方名称（点选即选中该机构）
-    for (const relation of relationsByTimepoint.get(event.id) || []) {
-      const other = entityMap.get(relation.otherId);
-      if (!other) continue;
-      const sub = html("div", "display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;");
-      sub.appendChild(html("span", "flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;", relation.label));
-      const selectedRelation = stripSelectedRelation.value?.id === relation.relation?.id;
-      if (selectedRelation) sub.style.background = "#e6dcd4b3";
-      const name = html("span", `color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;${selectedRelation ? "font-weight:600;" : ""}`, `${relation.outgoing ? "→ " : "← "}${other.title}`);
-      name.title = "查看这条关系：层级展开到两端，详情显示依据";
-      name.addEventListener("click", (pointer) => {
-        pointer.stopPropagation();
-        stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
-        selectStripRelation(relation.relation, event.year == null ? null : Math.round(event.year));
-      });
-      sub.appendChild(name);
-      row.appendChild(sub);
-    }
-    row.dataset.timepointId = String(event.id);
-    // 沿革图联动：悬停这条记载，图上对应的事件图标高亮；点选则保持高亮，详情显示这条记载
-    if (sansiActive.value) {
-      const rowYear = event.year == null ? null : Math.round(event.year);
-      row.addEventListener("mouseenter", () => postSansiEventLink("sansi:event-highlight", [Number(event.id)], rowYear));
-      row.addEventListener("mouseleave", () => postSansiEventLink("sansi:event-highlight", []));
-      row.addEventListener("click", () => {
-        stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
-        sansiEventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id) };
-        requestSansiEventDetails(sansiEventFocus);
-        stripSelectedRelation.value = null;
-        detailPanelScrollOffset = 0;
-        postSansiEventLink("sansi:event-focus", [Number(event.id)], rowYear);
-        const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-        if (svg) updateDetails(svg);
-      }, { capture: true });
-    }
-    if (dated) {
-      row.addEventListener("mouseenter", () => { if (!isFocused) row.style.background = "#91806918"; });
-      row.addEventListener("mouseleave", () => { if (!isFocused) row.style.background = inYear ? "#9180690a" : ""; });
-      row.addEventListener("click", (pointer) => {
-        pointer.stopPropagation();
-        stripScroll = { entityId: entity.id, top: scroll.scrollTop, focusKey: `${event.id}` };
-        jumpTo(Math.round(event.year), [event.id]);
-      });
-    }
-    if (!focusRow && (isFocused || inYear)) focusRow = row;
-    list.appendChild(row);
-  });
-  fitTimelineContent();
-  // 滚动位置：同一机构保留原位；所点或当年记载变了，就把它滚到可见处
-  const focusKey = eventFocused ? `event:${eventFocused.ids.join(",")}` : focused ? focused.ids.join(",") : yearActive ? `${rangeStart}-${rangeEnd}` : "";
-  const keep = stripScroll?.entityId === entity.id ? stripScroll : null;
-  stripScroll = { entityId: entity.id, top: keep?.top ?? 0, focusKey };
-  scroll.scrollTop = keep?.top ?? 0;
-  if (focusRow && keep?.focusKey !== focusKey) {
-    // 画布整体有缩放，按屏幕上的相对位置折回列表自身的像素
-    const box = scroll.getBoundingClientRect(), rowBox = focusRow.getBoundingClientRect();
-    const scale = box.height / Math.max(1, scroll.clientHeight) || 1;
-    const target = scroll.scrollTop + (rowBox.top - box.top) / scale - 8;
-    const visible = target >= scroll.scrollTop && target + rowBox.height / scale <= scroll.scrollTop + scroll.clientHeight;
-    if (!visible) scroll.scrollTop = target;
-  }
-  stripScroll.top = scroll.scrollTop;
-  // 列表上下边缘：还有内容被截在外面的一侧渐隐 6px，不让半行字被生硬切开
-  const fadeEdges = () => {
-    const fadeTop = scroll.scrollTop > 1;
-    const fadeBottom = scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1;
-    const mask = `linear-gradient(to bottom, ${fadeTop ? "transparent 0, #000 6px" : "#000 0"}, ${fadeBottom ? "#000 calc(100% - 6px), transparent 100%" : "#000 100%"})`;
-    scroll.style.maskImage = mask;
-    scroll.style.webkitMaskImage = mask;
-  };
-  fadeEdges();
-  scroll.addEventListener("scroll", () => {
-    if (stripScroll?.entityId === entity.id) stripScroll.top = scroll.scrollTop;
-    fadeEdges();
+  renderEntityTimelineContent({
+    mount: timelineHtmlMountRef.value,
+    bounds: { x: left - 2, y: listTop, width: right - left + 4, height: listBottom - listTop },
+    fontFamily: LEFT_PANEL_FONT,
+    entity, events, entityMap,
+    focused: stripFocusFor(entity),
+    eventFocused: sansiActive.value && sansiEventFocus?.entityId === entity?.id ? sansiEventFocus : null,
+    selectedRange: selectedRange.value,
+    yearActive,
+    relationsByTimepoint: stripRelationIndex(),
+    eventLabels: CONTRACT_EVENT_LABELS,
+    selectedRelationId: stripSelectedRelation.value?.id,
+    previousScroll: stripScroll,
+    evolutionActive: sansiActive.value,
+    onMeasure: (contentHeight) => {
+      if (detailPanelCollapsed || leftSectionSizes.detail !== null) return;
+      const available = listBottom - listTop;
+      timelineUnusedHeight = timelineSpareHeight(available, contentHeight);
+      for (const node of detailHeadingNodes) {
+        const original = node.getAttribute('transform') || '';
+        node.setAttribute('transform', `translate(0 ${-timelineUnusedHeight}) ${original}`);
+      }
+      detailGroup?.setAttribute('transform', `translate(0 ${detailPanelShift()})`);
+      return Math.max(0, available - timelineUnusedHeight);
+    },
+    onScroll: (state) => { stripScroll = state; },
+    onLinkedEntity: (id) => selectLinkedEntity(id),
+    onRelation: (relation, year) => selectStripRelation(relation, year),
+    onEventHover: (event, active) => postSansiEventLink('sansi:event-highlight', active ? [Number(event.id)] : [], active && event.year != null ? Math.round(event.year) : null),
+    onEventFocus: (event, year) => {
+      sansiEventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id) };
+      requestSansiEventDetails(sansiEventFocus);
+      stripSelectedRelation.value = null;
+      detailPanelScrollOffset = 0;
+      postSansiEventLink('sansi:event-focus', [Number(event.id)], year);
+      const currentSvg = svgMountRef.value?.querySelector('svg.live-design-svg');
+      if (currentSvg) updateDetails(currentSvg);
+    },
+    onEventActivate: (event, year) => {
+      stripSelectedRelation.value = null;
+      stripFocus = { entityId: entity.id, year, ids: [event.id] };
+      detailPanelScrollOffset = 0;
+      commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entity.id; } });
+    },
   });
 }
 
@@ -3526,20 +3123,6 @@ function quotaText(edge) {
   return `${titleOf(edge.official)}（${quota}${edge.staff_type ? `，${edge.staff_type}` : ""}）`;
 }
 
-const INLINE_DETAIL_FIELDS = [
-  { key: "source", label: "出处：" },
-  { key: "origin", label: "职源与沿革文本：" },
-  { key: "aliases", label: "简称与别名：" },
-  { key: "duty", label: "执掌：" },
-  { key: "office", label: "衙署：" },
-  { key: "composition", label: "编制文本：" },
-];
-const DETAIL_PANEL_EXTRA_KEYS = ["extra-1", "extra-2", "extra-3"];
-const DETAIL_PANEL_SECTION_KEYS = [
-  ...INLINE_DETAIL_FIELDS.map((field) => field.key),
-  ...DETAIL_PANEL_EXTRA_KEYS,
-];
-
 const collectiveEntryCache = new Map();
 function collectiveDictionaryEntry(title) {
   const direct = props.data.dictionary?.[title];
@@ -3575,9 +3158,6 @@ function entityNameHighlightTerms(entity) {
   ])];
 }
 
-const ENTITY_NAME_HIGHLIGHT = { className: "detail-name-highlight", tooltip: "本实体名称" };
-// 层级关系详情的依据句：与机构详情里的名称高亮同一样式（浅黄底），不用红色下划线
-const BASIS_SENTENCE_HIGHLIGHT = { className: "detail-name-highlight", tooltip: "作为依据的原文句子" };
 
 function inlineDetailValues(entity) {
   const resolvedDictionary = entityDictionary(entity);
@@ -6805,191 +6385,14 @@ function setupDetailPanel(svg) {
     }
   });
 
-  const defs = svg.querySelector("defs") || svg.insertBefore(
-    document.createElementNS("http://www.w3.org/2000/svg", "defs"),
-    svg.firstChild
-  );
-  const clipPath = document.createElementNS("http://www.w3.org/2000/svg", "clipPath");
-  clipPath.id = "detail-panel-content-clip";
-  clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
-  const clipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  clipRect.setAttribute("x", "88");
-  clipRect.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
-  clipRect.setAttribute("width", String(371 - LEFT_COLUMN_NARROW + leftExtra()));
-  clipRect.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
-  clipPath.appendChild(clipRect);
-  defs.appendChild(clipPath);
-
-  const scrollViewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
-  scrollViewport.classList.add("detail-panel-scroll-viewport");
-  scrollViewport.setAttribute("clip-path", "url(#detail-panel-content-clip)");
-  // 仅对正文施加窄渐隐，标题、边框与滚动条保持清晰。
-  const fadeHeight = 6;
-  const fadeBottom = Number(clipRect.getAttribute("y")) + Number(clipRect.getAttribute("height"));
-  const gradient = svgElement("linearGradient", {
-    id: "detail-panel-edge-gradient", gradientUnits: "userSpaceOnUse",
-    x1: 0, x2: 0, y1: DETAIL_PANEL_CONTENT_TOP, y2: fadeBottom,
-  });
-  const fadeRatio = fadeHeight / (fadeBottom - DETAIL_PANEL_CONTENT_TOP);
-  const topFade = svgElement("stop", { offset: 0, "stop-color": "white", "stop-opacity": 1 });
-  const bottomFade = svgElement("stop", { offset: 1, "stop-color": "white", "stop-opacity": 1 });
-  gradient.append(
-    topFade,
-    svgElement("stop", { offset: fadeRatio, "stop-color": "white" }),
-    svgElement("stop", { offset: 1 - fadeRatio, "stop-color": "white" }),
-    bottomFade,
-  );
-  const mask = svgElement("mask", {
-    id: "detail-panel-edge-mask", maskUnits: "userSpaceOnUse",
-    x: 88, y: DETAIL_PANEL_CONTENT_TOP,
-    width: clipRect.getAttribute("width"), height: clipRect.getAttribute("height"),
-    style: "mask-type:alpha",
-  });
-  const fadeRect = clipRect.cloneNode(false);
-  fadeRect.setAttribute("fill", "url(#detail-panel-edge-gradient)");
-  mask.appendChild(fadeRect);
-  defs.append(gradient, mask);
-  scrollViewport.setAttribute("mask", "url(#detail-panel-edge-mask)");
-  const scrollContent = document.createElementNS("http://www.w3.org/2000/svg", "g");
-  scrollContent.classList.add("detail-panel-scroll-content");
-  scrollViewport.appendChild(scrollContent);
-  panelGroup.appendChild(scrollViewport);
-
-  const bodyPositions = [
-    [101.29, 570.06],
-    [100.33, 536.92],
-    [101.29, 783.54],
-    [100.33, 750.4],
-    [100.33, 846.08],
-  ];
-  const contentNodes = bodyPositions
-    .map(([x, y]) => findTextAt(svg, x, y))
-    .filter(Boolean);
-  const labelTemplate = findTextAt(svg, 100.33, 536.92)?.cloneNode(false);
-  const contentTemplate = findTextAt(svg, 101.29, 570.06)?.cloneNode(false);
-  contentNodes.forEach((node) => node.remove());
-  if (labelTemplate && contentTemplate) {
-    const sectionLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    sectionLayer.classList.add("detail-panel-sections");
-    sectionLayer.setAttribute("transform", `translate(${-DETAIL_CONTENT_LEFT_SHIFT} 0)`);
-    for (const key of DETAIL_PANEL_SECTION_KEYS) {
-      const label = labelTemplate.cloneNode(false);
-      label.dataset.detailSectionLabel = key;
-      const content = contentTemplate.cloneNode(false);
-      content.dataset.detailSectionContent = key;
-      sectionLayer.append(label, content);
-    }
-    scrollContent.appendChild(sectionLayer);
+  for (const [x, y] of [[101.29, 570.06], [100.33, 536.92], [101.29, 783.54], [100.33, 750.4], [100.33, 846.08]]) {
+    findTextAt(svg, x, y)?.remove();
   }
-
-  const scrollTrack = [...panelGroup.querySelectorAll("rect")].find((rect) => (
-    Math.abs(Number(rect.getAttribute("x")) - 471.34) < 1
-    && Math.abs(Number(rect.getAttribute("y")) - 524.81) < 1
-    && Number(rect.getAttribute("height")) > 300
-  ));
-  const scrollThumb = [...panelGroup.querySelectorAll("rect")].find((rect) => (
-    Math.abs(Number(rect.getAttribute("x")) - 471.34) < 1
-    && Math.abs(Number(rect.getAttribute("y")) - 524.81) < 1
-    && Number(rect.getAttribute("height")) > 20
-    && Number(rect.getAttribute("height")) < 200
-  ));
-  if (scrollTrack) {
-    scrollTrack.removeAttribute("class");
-    scrollTrack.classList.add("detail-panel-scroll-track");
-    scrollTrack.setAttribute("x", String(headerLayout().compact ? leftFrameRight() - 10 : 465.25 - LEFT_COLUMN_NARROW));
-    scrollTrack.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
-    scrollTrack.setAttribute("width", "1.5");
-    scrollTrack.setAttribute("rx", "0.75");
-    scrollTrack.setAttribute("fill", "#563905");
-    scrollTrack.setAttribute("opacity", "0.2");
-    scrollTrack.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
+  // The HTML panel owns native scrolling; retain only the original frame and heading.
+  for (const rect of panelGroup.querySelectorAll("rect")) {
+    if (Math.abs(Number(rect.getAttribute("x")) - 471.34) < 1
+      && Math.abs(Number(rect.getAttribute("y")) - 524.81) < 1) rect.remove();
   }
-  if (scrollThumb) {
-    scrollThumb.removeAttribute("class");
-    scrollThumb.classList.add("detail-panel-scroll-thumb");
-    scrollThumb.setAttribute("x", String(headerLayout().compact ? leftFrameRight() - 11 : 464.25 - LEFT_COLUMN_NARROW));
-    scrollThumb.setAttribute("width", "3.5");
-    scrollThumb.setAttribute("rx", "1.75");
-    scrollThumb.setAttribute("fill", "#563905");
-    scrollThumb.setAttribute("opacity", "0.62");
-  }
-
-  const scrollHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  scrollHitArea.classList.add("detail-panel-scroll-hit-area");
-  scrollHitArea.setAttribute("x", String(DETAIL_PANEL_BOUNDS.x));
-  scrollHitArea.setAttribute("y", String(DETAIL_PANEL_CONTENT_TOP));
-  scrollHitArea.setAttribute("width", String(DETAIL_PANEL_BOUNDS.width + leftExtra()));
-  scrollHitArea.setAttribute("height", String(352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()));
-  scrollHitArea.setAttribute("fill", "transparent");
-  scrollHitArea.setAttribute("pointer-events", "all");
-  scrollHitArea.style.cursor = "default";
-  panelGroup.insertBefore(scrollHitArea, scrollViewport);
-  if (scrollThumb) panelGroup.appendChild(scrollThumb);
-
-  const updateScroll = () => {
-    const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
-    const viewportBottom = detailPanelViewportBottom();
-    // 自动分配与手动边界共用实际视口，不能保留重排前的裁剪/命中范围。
-    const clipHeight = Math.max(0, 352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension());
-    for (const element of [clipRect, fadeRect, mask, scrollHitArea, scrollTrack]) element?.setAttribute("height", String(clipHeight));
-    gradient.setAttribute("y2", String(DETAIL_PANEL_CONTENT_TOP + clipHeight));
-    const ratio = Math.min(0.5, fadeHeight / Math.max(1, clipHeight));
-    gradient.children[1].setAttribute("offset", String(ratio));
-    gradient.children[2].setAttribute("offset", String(1 - ratio));
-    const maxScroll = Math.max(0, contentBottom - viewportBottom);
-    detailPanelScrollOffset = Math.max(0, Math.min(maxScroll, detailPanelScrollOffset));
-    scrollContent.setAttribute("transform", `translate(0 ${-detailPanelScrollOffset})`);
-    topFade.setAttribute("stop-opacity", String(1 - Math.min(1, detailPanelScrollOffset / fadeHeight)));
-    bottomFade.setAttribute("stop-opacity", String(1 - Math.min(1, (maxScroll - detailPanelScrollOffset) / fadeHeight)));
-    if (!scrollTrack || !scrollThumb) return;
-    const trackY = Number(scrollTrack.getAttribute("y"));
-    const trackHeight = Number(scrollTrack.getAttribute("height"));
-    const contentHeight = Math.max(1, contentBottom - DETAIL_PANEL_FIRST_LABEL_Y);
-    const viewportHeight = viewportBottom - DETAIL_PANEL_FIRST_LABEL_Y;
-    const proportionalThumbHeight = trackHeight * viewportHeight / contentHeight;
-    const thumbHeight = Math.max(30, Math.min(96, trackHeight, proportionalThumbHeight));
-    const thumbTravel = trackHeight - thumbHeight;
-    const thumbY = trackY + (maxScroll ? detailPanelScrollOffset / maxScroll * thumbTravel : 0);
-    scrollThumb.setAttribute("y", String(thumbY));
-    scrollThumb.setAttribute("height", String(thumbHeight));
-    scrollTrack.style.display = maxScroll ? "" : "none";
-    scrollThumb.style.display = maxScroll ? "" : "none";
-    scrollThumb.style.cursor = maxScroll ? "grab" : "default";
-  };
-  panelGroup.__updateDetailScroll = updateScroll;
-
-  const scrollDetailPanel = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const renderedHeight = svg.getBoundingClientRect().height || svg.viewBox.baseVal.height;
-    detailPanelScrollOffset += event.deltaY * svg.viewBox.baseVal.height / renderedHeight;
-    updateScroll();
-  };
-  // 正文链接位于 scrollViewport，空白区域由底层 hit area 承接；
-  // 两层都监听滚轮，保持整个详情框可滚动。
-  scrollViewport.addEventListener("wheel", scrollDetailPanel, { passive: false });
-  scrollHitArea.addEventListener("wheel", scrollDetailPanel, { passive: false });
-
-  if (scrollThumb) {
-    d3.select(scrollThumb).call(
-      d3.drag()
-        .on("start", (event) => {
-          event.sourceEvent?.stopPropagation();
-          scrollThumb.style.cursor = "grabbing";
-        })
-        .on("drag", (event) => {
-          const contentBottom = Number(scrollContent.dataset.contentBottom || DETAIL_PANEL_FIRST_LABEL_Y);
-          const maxScroll = Math.max(0, contentBottom - detailPanelViewportBottom());
-          const trackHeight = Number(scrollTrack?.getAttribute("height") || 352.41 + detailPanelExtension());
-          const thumbHeight = Number(scrollThumb.getAttribute("height"));
-          const thumbTravel = Math.max(1, trackHeight - thumbHeight);
-          detailPanelScrollOffset += event.dy * maxScroll / thumbTravel;
-          updateScroll();
-        })
-        .on("end", updateScroll)
-    );
-  }
-
 }
 
 const EVOLUTION_EFFECT_LABELS = {
@@ -7282,106 +6685,27 @@ function relationBasisPayload({ source: parent, target: child, via = null, relat
   };
 }
 
-function updateEvolutionDetails(svg, payload) {
-  if (!payload) return;
-  const detailHeader = layoutDetailHeader(svg, payload.title, payload.year, {
-    forceStacked: payload.yearBelowTitle === true,
-    endpoints: payload.endpoints,
+function setDetailContent(svg, payload, options = {}) {
+  layoutDetailHeader(svg, payload.title, payload.year || selectedRangeLabel(), {
+    ...options, endpoints: payload.endpoints, forceStacked: payload.yearBelowTitle === true,
   });
-
-  const sectionLayer = svg.querySelector(".detail-panel-sections");
-  if (!sectionLayer) return;
-  let labels = [...sectionLayer.querySelectorAll("[data-detail-section-label]")];
-  let contents = [...sectionLayer.querySelectorAll("[data-detail-section-content]")];
-  while (labels.length < payload.sections.length && labels[0] && contents[0]) {
-    const index = labels.length;
-    const label = labels[0].cloneNode(false);
-    const content = contents[0].cloneNode(false);
-    label.dataset.detailSectionLabel = `dynamic-${index}`;
-    content.dataset.detailSectionContent = `dynamic-${index}`;
-    sectionLayer.append(label, content);
-    labels.push(label);
-    contents.push(content);
+  detailBounds.value = leftColumnFolded() || detailPanelCollapsed ? null : {
+    x: 88, y: DETAIL_PANEL_CONTENT_TOP + detailPanelShift(),
+    width: 371 - LEFT_COLUMN_NARROW + leftExtra(),
+    height: Math.max(0, 352.41 + 524.81 - DETAIL_PANEL_CONTENT_TOP + detailPanelExtension()),
+  };
+  detailSections.value = payload.sections || [];
+  detailScroll.value = detailPanelScrollOffset;
+  detailScrollKey.value += 1;
+  if (pendingDetailSectionKey) {
+    const key = pendingDetailSectionKey;
+    pendingDetailSectionKey = null;
+    nextTick(() => detailPanelRef.value?.scrollToSection(key));
   }
-  sectionLayer.querySelectorAll(".detail-evidence-action").forEach((node) => node.remove());
+}
 
-  let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailHeader.contentOffsetY;
-  labels.forEach((label, index) => {
-    const content = contents[index];
-    const section = payload.sections[index];
-    if (!label || !content) return;
-    if (!section) {
-      label.style.display = "none";
-      content.style.display = "none";
-      return;
-    }
-    label.style.display = "";
-    content.style.display = "";
-    label.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    label.style.fill = "#351704";
-    label.style.cursor = "default";
-    d3.select(label).on("click.detail-field-link", null);
-    setText(label, section.label);
-    if (section.evidenceAction) {
-      const action = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      action.classList.add("detail-evidence-action");
-      action.setAttribute("role", "button");
-      action.setAttribute("tabindex", section.evidenceAction.disabled ? "-1" : "0");
-      action.setAttribute("aria-label", section.evidenceAction.ariaLabel);
-      action.setAttribute("aria-disabled", section.evidenceAction.disabled ? "true" : "false");
-
-      const hit = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      hit.classList.add("detail-evidence-action-hit");
-      hit.setAttribute("x", String(374 + leftExtra()));
-      hit.setAttribute("y", String(cursorY - 21));
-      hit.setAttribute("width", "73");
-      hit.setAttribute("height", "30");
-      const surface = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      surface.classList.add("detail-evidence-action-surface");
-      surface.setAttribute("x1", String(387 + leftExtra()));
-      surface.setAttribute("x2", String(447 - LEFT_COLUMN_NARROW + leftExtra()));
-      surface.setAttribute("y1", String(cursorY + 5));
-      surface.setAttribute("y2", String(cursorY + 5));
-      const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      text.setAttribute("class", "cls-51 detail-evidence-action-text");
-      text.setAttribute("x", String(447 - LEFT_COLUMN_NARROW + leftExtra()));
-      text.setAttribute("y", String(cursorY));
-      text.setAttribute("text-anchor", "end");
-      text.textContent = section.evidenceAction.label;
-      action.append(hit, surface, text);
-      const activate = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (section.evidenceAction.disabled) return;
-        section.evidenceAction.run();
-      };
-      action.addEventListener("click", activate);
-      action.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") activate(event);
-      });
-      sectionLayer.appendChild(action);
-    }
-    cursorY += section.evidenceAction ? 31 : 25;
-    content.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    content.style.fill = section.reviewTone === "green"
-      ? "#357346"
-      : section.reviewTone === "amber"
-        ? "#8a611f"
-        : section.reviewTone === "critical"
-          ? "#6f1d1b"
-      : section.reviewTone === "red"
-        ? "#9a3f35"
-        : "#351704";
-    content.style.fontWeight = section.reviewTone && section.reviewTone !== "neutral" ? "700" : "";
-    const lines = section.highlightTerms?.length
-      ? wrapEvidenceText(content, section.value, section.highlightTerms, DETAIL_CHARS_PER_LINE, 18,
-        section.highlightStyle === "name" ? BASIS_SENTENCE_HIGHLIGHT : undefined)
-      : wrapText(content, section.value, DETAIL_CHARS_PER_LINE, 18, Infinity);
-    cursorY += Math.max(1, lines) * 18 + 13;
-  });
-  const scrollContent = svg.querySelector(".detail-panel-scroll-content");
-  if (scrollContent) scrollContent.dataset.contentBottom = String(cursorY + 2);
-  svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
+function updateEvolutionDetails(svg, payload) {
+  if (payload) setDetailContent(svg, payload);
 }
 
 function transitionEndpointLabel(change) {
@@ -7407,175 +6731,6 @@ function transitionEvidence(change) {
   return values;
 }
 
-function appendTrackTextLine(element, lineIndex, pieces) {
-  let first = true;
-  for (const piece of pieces) {
-    const span = svgElement("tspan");
-    if (first) {
-      span.setAttribute("x", "0");
-      span.setAttribute("y", String(lineIndex * 18));
-      first = false;
-    }
-    span.textContent = piece.text;
-    if (piece.className) span.classList.add(piece.className);
-    if (piece.title) {
-      const title = svgElement("title");
-      title.textContent = piece.title;
-      span.appendChild(title);
-    }
-    if (piece.onActivate) {
-      span.setAttribute("role", "button");
-      span.setAttribute("tabindex", "0");
-      span.style.cursor = "pointer";
-      d3.select(span)
-        .on("click.transition-track", piece.onActivate)
-        .on("keydown.transition-track", (event) => {
-          if (event.key === "Enter" || event.key === " ") piece.onActivate(event);
-        });
-    }
-    element.appendChild(span);
-  }
-}
-
-function appendWrappedTrackText(element, text, lineIndex, className = "") {
-  const normalized = String(text || "").replace(/\s+/g, " ").trim() || "未载说明";
-  let offset = 0;
-  let line = lineIndex;
-  while (offset < normalized.length) {
-    const chunk = normalized.slice(offset, offset + 27);
-    appendTrackTextLine(element, line, [{ text: chunk, className }]);
-    offset += chunk.length;
-    line += 1;
-  }
-  return line;
-}
-
-function transitionTrackRenderKey(items) {
-  let itemKey = transitionTrackItemKeyCache.get(items);
-  if (!itemKey) {
-    itemKey = items.map((change) => change.key).join(",");
-    transitionTrackItemKeyCache.set(items, itemKey);
-  }
-  return [
-    itemKey,
-    focusedTransition.value?.key || "",
-    [...expandedChangeEvidenceKeys].sort().join(","),
-  ].join("|");
-}
-
-function renderTransitionTrackItems(svg, element, items) {
-  const renderKey = transitionTrackRenderKey(items);
-  if (element.dataset.transitionTrackRenderKey === renderKey) {
-    return Number(element.dataset.transitionTrackLineCount) || 1;
-  }
-  element.replaceChildren();
-  if (!items.length) {
-    appendTrackTextLine(element, 0, [{ text: "当前机构暂无可定位的结构变化记录。" }]);
-    element.dataset.transitionTrackRenderKey = renderKey;
-    element.dataset.transitionTrackLineCount = "1";
-    return 1;
-  }
-  let line = 0;
-  items.forEach((change, index) => {
-    const active = focusedTransition.value?.key === change.key;
-    const yearLabel = change.eventYear != null ? `${change.eventYear}` : "未定";
-    appendTrackTextLine(element, line, [
-      { text: `${change.eventTime || `${yearLabel}年`} · `, className: active ? "is-focused" : "" },
-      { text: CHANGE_TYPE_LABELS[change.type] || "结构变化", className: "transition-track-type" },
-      { text: "  " },
-      {
-        text: `前往${yearLabel}年`,
-        className: "transition-track-action",
-        title: `跳转到${yearLabel}年制度截面`,
-        onActivate: (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          commitTimelineRange([change.eventYear, change.eventYear], { focusedChange: change });
-        },
-      },
-    ]);
-    line += 1;
-    line = appendWrappedTrackText(element, change.eventText, line);
-    line = appendWrappedTrackText(
-      element,
-      transitionEndpointLabel(change),
-      line,
-      "transition-track-endpoints",
-    );
-    const evidence = transitionEvidence(change);
-    if (evidence.length) {
-      const evidenceExpanded = expandedChangeEvidenceKeys.has(change.key);
-      appendTrackTextLine(element, line, [{
-        text: evidenceExpanded ? "收起证据" : `查看证据（${evidence.length}）`,
-        className: "transition-track-action",
-        onActivate: (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (evidenceExpanded) expandedChangeEvidenceKeys.delete(change.key);
-          else expandedChangeEvidenceKeys.add(change.key);
-          updateDetails(svg);
-        },
-      }]);
-      line += 1;
-      if (evidenceExpanded) {
-        for (const evidenceItem of evidence) {
-          if (evidenceItem.quotation) {
-            line = appendWrappedTrackText(
-              element,
-              `原文：${evidenceItem.quotation}`,
-              line,
-              "transition-track-evidence",
-            );
-          }
-          if (evidenceItem.citation) {
-            line = appendWrappedTrackText(
-              element,
-              `出处：${evidenceItem.citation}`,
-              line,
-              "transition-track-evidence",
-            );
-          }
-          if (evidenceItem.note) {
-            line = appendWrappedTrackText(
-              element,
-              `说明：${evidenceItem.note}`,
-              line,
-              "transition-track-evidence",
-            );
-          }
-        }
-      }
-    }
-    if (index < items.length - 1) line += 0.55;
-  });
-  const lineCount = Math.max(1, line);
-  element.dataset.transitionTrackRenderKey = renderKey;
-  element.dataset.transitionTrackLineCount = String(lineCount);
-  return lineCount;
-}
-
-function renderTransitionTrack(svg, element, entityId) {
-  return renderTransitionTrackItems(
-    svg,
-    element,
-    changesForEntity(structuralChangeIndex, entityId),
-  );
-}
-
-function transitionSummaryText(entityId) {
-  const items = changesForEntity(structuralChangeIndex, entityId);
-  const summary = changeSummaryForEntity(
-    structuralChangeIndex,
-    entityId,
-    selectedRange.value[0],
-  );
-  const parts = [`共${items.length}项结构变化`];
-  if (summary.past) parts.push(`最近过去为${summary.past.year}年`);
-  if (summary.current) parts.push(`同年${summary.current.count}项`);
-  if (summary.future) parts.push(`最近未来为${summary.future.year}年`);
-  return parts.join("；");
-}
-
 function groupTransitionSummaryText(group) {
   const items = group.changes || changesForEntities(structuralChangeIndex, group.memberEntityIds);
   const summary = changeSummaryForEntities(
@@ -7594,69 +6749,30 @@ function groupTransitionSummaryText(group) {
 }
 
 function updateGroupChangeDetails(svg, group) {
-  INLINE_DETAIL_FIELDS.forEach((field) => {
-    const label = svg.querySelector(`[data-detail-section-label='${field.key}']`);
-    const content = svg.querySelector(`[data-detail-section-content='${field.key}']`);
-    if (label) label.style.display = "none";
-    if (content) content.style.display = "none";
-  });
-  const detailSlots = layoutDetailHeader(
-    svg,
-    `${group.title} · 组内变化`,
-    selectedRangeLabel(),
-  );
-  const unusedExtra = svg.querySelector("[data-detail-section-label='extra-3']");
-  const unusedExtraContent = svg.querySelector("[data-detail-section-content='extra-3']");
-  if (unusedExtra) unusedExtra.style.display = "none";
-  if (unusedExtraContent) unusedExtraContent.style.display = "none";
-  let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
-  const summaryLabel = svg.querySelector("[data-detail-section-label='extra-1']");
-  const summaryContent = svg.querySelector("[data-detail-section-content='extra-1']");
-  if (summaryLabel && summaryContent) {
-    summaryLabel.style.display = "";
-    summaryContent.style.display = "";
-    summaryLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    setText(summaryLabel, "组内结构变化：");
-    summaryLabel.style.fill = "#866d6d";
-    cursorY += 25;
-    summaryContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    const summaryLines = wrapText(
-      summaryContent,
-      groupTransitionSummaryText(group),
-      DETAIL_CHARS_PER_LINE,
-      18,
-      Infinity,
-    );
-    cursorY += Math.max(1, summaryLines) * 18 + 13;
+  const items = group.changes || changesForEntities(structuralChangeIndex, group.memberEntityIds);
+  const sections = [{ key: "extra-1", label: "组内结构变化：", value: groupTransitionSummaryText(group) }];
+  if (!items.length) sections.push({ key: "extra-2", label: "组内演变轨：", value: "当前机构暂无可定位的结构变化记录。" });
+  for (const change of items) {
+    const year = change.eventYear != null ? String(change.eventYear) : "未定";
+    const evidence = transitionEvidence(change);
+    const expanded = expandedChangeEvidenceKeys.has(change.key);
+    const actions = [{ label: `前往${year}年`, run: () => {
+      commitTimelineRange([change.eventYear, change.eventYear], { focusedChange: change });
+    } }];
+    if (evidence.length) actions.push({ label: expanded ? "收起证据" : `查看证据（${evidence.length}）`, run: () => {
+      if (expanded) expandedChangeEvidenceKeys.delete(change.key);
+      else expandedChangeEvidenceKeys.add(change.key);
+      updateDetails(svg);
+    } });
+    sections.push({ key: change.key, label: `${change.eventTime || `${year}年`} · ${CHANGE_TYPE_LABELS[change.type] || "结构变化"}`,
+      value: `${change.eventText || "未载说明"}\n${transitionEndpointLabel(change)}`, actions });
+    if (expanded) for (const item of evidence) {
+      for (const [key, label] of [["quotation", "原文："], ["citation", "出处："], ["note", "说明："]]) {
+        if (item[key]) sections.push({ label, value: item[key] });
+      }
+    }
   }
-  const trackLabel = svg.querySelector("[data-detail-section-label='extra-2']");
-  const trackContent = svg.querySelector("[data-detail-section-content='extra-2']");
-  if (trackLabel && trackContent) {
-    trackLabel.style.display = "";
-    trackContent.style.display = "";
-    trackLabel.setAttribute("transform", `translate(100.33 ${cursorY})`);
-    setText(trackLabel, "组内演变轨：");
-    trackLabel.style.fill = "#866d6d";
-    cursorY += 25;
-    trackContent.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    const trackLines = renderTransitionTrackItems(
-      svg,
-      trackContent,
-      group.changes || changesForEntities(structuralChangeIndex, group.memberEntityIds),
-    );
-    cursorY += Math.max(1, trackLines) * 18 + 13;
-  }
-  const scrollContent = svg.querySelector(".detail-panel-scroll-content");
-  if (scrollContent) scrollContent.dataset.contentBottom = String(cursorY + 2);
-  if (pendingDetailSectionKey) {
-    const target = svg.querySelector(
-      `[data-detail-section-label='${pendingDetailSectionKey}']`,
-    );
-    const targetY = position(target)?.y;
-    if (Number.isFinite(targetY)) detailPanelScrollOffset = Math.max(0, targetY - DETAIL_PANEL_FIRST_LABEL_Y);
-    pendingDetailSectionKey = null;
-  }
-  svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
+  setDetailContent(svg, { title: `${group.title} · 组内变化`, sections });
 }
 
 // 详情异步补全时只更新图内展开页文字，保留主图布局和编制滚动位置。
@@ -7666,28 +6782,17 @@ function updateInlineOfficialPage(page) {
   page.querySelector("text.cls-66")?.remove();
   const loaded = !props.data.entityDetailStatus || props.data.entityDetailStatus[official.id] === "loaded";
   const text = loaded ? inlineDetailValues(official).duty : "正在载入…";
-  let content = page.querySelector("foreignObject.inline-duty-page");
+  let content = page.querySelector("[data-inline-duty-anchor]");
   if (!content) {
-    content = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
-    content.setAttribute("class", "inline-duty-page");
-    content.setAttribute("x", "822.52");
-    content.setAttribute("y", String(INLINE_COMPOSITION.barY + 9));
-    content.setAttribute("width", String(INLINE_COMPOSITION.pageWidth - 20));
-    content.setAttribute("height", String(INLINE_COMPOSITION.barHeight - 18));
-    const box = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    box.style.cssText = `height:100%;display:flex;flex-direction:column;color:#351704;font-family:${LEFT_PANEL_FONT};font-size:10px;line-height:1.5;`;
-    const heading = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    heading.textContent = "执掌";
-    heading.style.cssText = "flex:none;font-size:11px;margin-bottom:4px;";
-    const body = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    body.className = "inline-duty-body";
-    body.style.cssText = "min-height:0;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;";
-    box.append(heading, body);
-    content.appendChild(box);
-    content.addEventListener("wheel", (event) => event.stopPropagation());
+    content = svgElement("rect", {
+      "data-inline-duty-anchor": official.id, x: 822.52, y: INLINE_COMPOSITION.barY + 9,
+      width: INLINE_COMPOSITION.pageWidth - 20, height: INLINE_COMPOSITION.barHeight - 18,
+      fill: "none", "pointer-events": "none",
+    });
     page.appendChild(content);
   }
-  content.querySelector(".inline-duty-body").textContent = text;
+  content.__htmlText = { text, heading: "执掌", fontFamily: LEFT_PANEL_FONT };
+  content.setAttribute("data-content-revision", String(Number(content.getAttribute("data-content-revision") || 0) + 1));
   let title = page.querySelector(":scope > title");
   if (!title) {
     title = document.createElementNS("http://www.w3.org/2000/svg", "title");
@@ -7697,223 +6802,83 @@ function updateInlineOfficialPage(page) {
 }
 
 function updateDetails(svg, { refreshTimeline = true } = {}) {
-  svg.querySelectorAll(".detail-name-highlight-background").forEach((node) => node.remove());
   svg.querySelectorAll(".detail-scan-action, .detail-cancel-action").forEach((node) => node.remove());
   appendDetailCancelAction(svg.querySelector(".detail-panel-group"), DETAIL_HEADING_BASE);
-  svg.querySelectorAll(".detail-original-block").forEach((node) => node.remove());
   svg.querySelectorAll("[data-inline-official-page]").forEach(updateInlineOfficialPage);
   if (refreshTimeline) {
     renderEntityTimelineStrip(svg);
     renderLeftSectionResizers(svg);
   }
-  if (changeTrackGroup.value) {
-    updateGroupChangeDetails(svg, changeTrackGroup.value);
-    return;
+  if (changeTrackGroup.value) return updateGroupChangeDetails(svg, changeTrackGroup.value);
+  if (viewMode.value === "hierarchy") {
+    const payload = sansiActive.value && sansiEventFocus && !stripSelectedRelation.value
+      ? sansiEventDetailPayload()
+      : stripSelectedRelation.value ? stripRelationDetailPayload()
+        : hierarchySelectedLink.value ? hierarchyLinkDetailPayload() : null;
+    if (payload) return updateEvolutionDetails(svg, payload);
   }
-  if (viewMode.value === "hierarchy" && sansiActive.value && sansiEventFocus && !stripSelectedRelation.value) {
-    const payload = sansiEventDetailPayload();
-    if (payload) {
-      updateEvolutionDetails(svg, payload);
-      return;
-    }
-  }
-  if (viewMode.value === "hierarchy" && stripSelectedRelation.value) {
-    const payload = stripRelationDetailPayload();
-    if (payload) {
-      updateEvolutionDetails(svg, payload);
-      return;
-    }
-  }
-  if (viewMode.value === "hierarchy" && hierarchySelectedLink.value) {
-    const payload = hierarchyLinkDetailPayload();
-    if (payload) {
-      updateEvolutionDetails(svg, payload);
-      return;
-    }
-  }
-  if (hierarchyReturnNotice.value && !hierarchyReturnNotice.value.active) {
-    const notice = hierarchyReturnNotice.value;
-    const detailHeader = layoutDetailHeader(
-      svg,
-      notice.title || "返回层级",
-      selectedRangeLabel(),
-    );
-    const [firstField, ...hiddenFields] = INLINE_DETAIL_FIELDS;
-    const label = svg.querySelector(`[data-detail-section-label='${firstField.key}']`);
-    const content = svg.querySelector(`[data-detail-section-content='${firstField.key}']`);
-    if (label && content) {
-      label.style.display = "";
-      content.style.display = "";
-      label.setAttribute("transform", `translate(100.33 ${DETAIL_PANEL_FIRST_LABEL_Y + detailHeader.contentOffsetY})`);
-      setText(label, "当前实体：");
-      content.setAttribute("transform", `translate(101.29 ${561.92 + detailHeader.contentOffsetY})`);
-      wrapText(
-        content,
-        `${notice.title}在${notice.year}年未确认存续，未生成虚假节点；已返回该年份可确认的最小层级结构。`,
-        DETAIL_CHARS_PER_LINE,
-        18,
-        Infinity,
-      );
-    }
-    hiddenFields.forEach((field) => {
-      svg.querySelector(`[data-detail-section-label='${field.key}']`)?.style.setProperty("display", "none");
-      svg.querySelector(`[data-detail-section-content='${field.key}']`)?.style.setProperty("display", "none");
-    });
-    DETAIL_PANEL_EXTRA_KEYS.forEach((key) => {
-      svg.querySelector(`[data-detail-section-label='${key}']`)?.style.setProperty("display", "none");
-      svg.querySelector(`[data-detail-section-content='${key}']`)?.style.setProperty("display", "none");
-    });
-    const scrollContent = svg.querySelector(".detail-panel-scroll-content");
-    if (scrollContent) scrollContent.dataset.contentBottom = String(650 + detailHeader.contentOffsetY);
+  const notice = hierarchyReturnNotice.value;
+  if (notice && !notice.active) {
     detailPanelScrollOffset = 0;
-    svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
-    return;
+    return setDetailContent(svg, { title: notice.title || "返回层级", sections: [{ label: "当前实体：",
+      value: `${notice.title}在${notice.year}年未确认存续，未生成虚假节点；已返回该年份可确认的最小层级结构。` }] });
   }
   const entity = selectedEntity();
   if (!entity) {
-    const detailHeader = layoutDetailHeader(svg, selectedCategory.value, selectedRangeLabel());
-    const contentOffsetY = detailHeader.contentOffsetY;
-    const [firstField, ...hiddenFields] = INLINE_DETAIL_FIELDS;
-    const label = svg.querySelector(`[data-detail-section-label='${firstField.key}']`);
-    const content = svg.querySelector(`[data-detail-section-content='${firstField.key}']`);
-    if (label && content) {
-      label.style.display = "";
-      content.style.display = "";
-      label.setAttribute("transform", `translate(100.33 ${DETAIL_PANEL_FIRST_LABEL_Y + contentOffsetY})`);
-      content.setAttribute("transform", `translate(101.29 ${561.92 + contentOffsetY})`);
-      setText(label, "当前截面：");
-      wrapText(
-        content,
-        hierarchyRootEntities(selectedCategory.value).length
-          ? "尚未选择机构。点击机构查看详情；合并格可点击展开。"
-          : "所选年份没有可展示的非统称根机构。统称实体仍按规则排除；可切换年份或取消时间选择查看。",
-        DETAIL_CHARS_PER_LINE,
-        18,
-        Infinity
-      );
-    }
-    hiddenFields.forEach((field) => {
-      const hiddenLabel = svg.querySelector(`[data-detail-section-label='${field.key}']`);
-      const hiddenContent = svg.querySelector(`[data-detail-section-content='${field.key}']`);
-      if (hiddenLabel) hiddenLabel.style.display = "none";
-      if (hiddenContent) hiddenContent.style.display = "none";
-    });
-    DETAIL_PANEL_EXTRA_KEYS.forEach((key) => {
-      const extraLabel = svg.querySelector(`[data-detail-section-label='${key}']`);
-      const extraContent = svg.querySelector(`[data-detail-section-content='${key}']`);
-      if (extraLabel) extraLabel.style.display = "none";
-      if (extraContent) extraContent.style.display = "none";
-    });
-    const scrollContent = svg.querySelector(".detail-panel-scroll-content");
-    if (scrollContent) scrollContent.dataset.contentBottom = String(650 + contentOffsetY);
     detailPanelScrollOffset = 0;
-    svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
-    return;
+    return setDetailContent(svg, { title: selectedCategory.value, sections: [{ label: "当前截面：",
+      value: hierarchyRootEntities(selectedCategory.value).length
+        ? "尚未选择机构。点击机构查看详情；合并格可点击展开。"
+        : "所选年份没有可展示的非统称根机构。统称实体仍按规则排除；可切换年份或取消时间选择查看。" }] });
   }
   const focusedEntities = sansiActive.value
-    ? (sansiViewStates.value[sansiCase.value.rootId]?.focusIds || []).map(id => entityMap.get(Number(id))).filter(Boolean)
-    : [];
+    ? (sansiViewStates.value[sansiCase.value.rootId]?.focusIds || []).map(id => entityMap.get(Number(id))).filter(Boolean) : [];
   const detailEntities = focusedEntities.length > 1 ? focusedEntities : [entity];
   const multiDetail = detailEntities.length > 1;
-  // 首屏不含辞典正文。“尚未加载”不能先被画成“原文未载”，再整块换成正文。
-  const detailStatus = props.data.entityDetailStatus?.[entity.id];
-  if (!multiDetail && props.data.entityDetailStatus && detailStatus !== "loaded") {
-    const slots = layoutDetailHeader(svg, entity.title, selectedRangeLabel(), { entity });
-    svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
-      .forEach((node) => { node.style.display = "none"; });
-    svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
-    const label = svg.querySelector("[data-detail-section-label='origin']");
-    if (label) {
-      label.style.display = "";
-      label.setAttribute("transform", `translate(100.33 ${DETAIL_PANEL_FIRST_LABEL_Y + slots.contentOffsetY})`);
-      setText(label, detailStatus === "error" ? "详情加载失败，请重新选择词条" : "");
-    }
-    const content = svg.querySelector(".detail-panel-scroll-content");
-    if (content) content.dataset.contentBottom = String(DETAIL_PANEL_FIRST_LABEL_Y + 25);
+  const status = props.data.entityDetailStatus?.[entity.id];
+  if (!multiDetail && props.data.entityDetailStatus && status !== "loaded") {
     detailPanelScrollOffset = 0;
-    svg.querySelector(".detail-panel-group")?.__updateDetailScroll?.();
-    return;
+    return setDetailContent(svg, { title: entity.title, sections: status === "error"
+      ? [{ value: "详情加载失败，请重新选择词条" }] : [] }, { entity });
   }
-  let nameTerms = entityNameHighlightTerms(entity);
-  const staff = displayStaffFor(entity.id);
-  const detailSlots = layoutDetailHeader(svg, multiDetail ? `已聚焦 · ${detailEntities.length} 个机构` : entity.title, selectedRangeLabel(), multiDetail ? {} : { entity });
-  const resolved = entityDictionary(entity);
+  const sections = [];
+  for (const item of detailEntities) {
+    const highlightTerms = entityNameHighlightTerms(item);
+    if (multiDetail) sections.push({ label: `${item.title}：`, value: "" });
+    const status = props.data.entityDetailStatus?.[item.id];
+    if (props.data.entityDetailStatus && status !== "loaded") {
+      sections.push({ value: status === "error" ? "详情加载失败，请重新选择词条。" : "正在读取词条原文…" });
+      continue;
+    }
+    const appendBlock = block => sections.push({ label: block.label ? `${block.label}：` : "",
+      value: block.text || "", highlightTerms: block.source ? [] : highlightTerms, highlightStyle: "name" });
+    const resolved = entityDictionary(item);
+    const blocks = entityOriginalSections(resolved, item.title);
+    blocks.forEach(appendBlock);
+    const referencedTitles = crossReferencedTitles([
+      ...blocks.filter(block => !block.source).map(block => block.text),
+      ...(resolved.via ? (resolved.sourceEntries || []).map(entry => `据“${entry.title}”条`) : []),
+    ], item.title);
+    for (const title of referencedTitles) {
+      const state = referencedDictionaryEntry(title);
+      if (state.status !== "loaded") {
+        appendBlock({ label: `“${title}”条原文`, text: state.status === "missing" ? "辞典中没有该词条。" : "正在读取该词条原文…", source: true });
+        continue;
+      }
+      entityOriginalSections({ entry: state.entry }, title).forEach((block, index) => appendBlock(index === 0
+        ? { ...block, label: block.label ? `“${title}”条原文·${block.label}` : `“${title}”条原文` } : block));
+    }
+  }
+  setDetailContent(svg, { title: multiDetail ? `已聚焦 · ${detailEntities.length} 个机构` : entity.title, sections }, multiDetail ? {} : { entity });
   const scanEntries = detailEntities.flatMap(item => {
     const source = entityDictionary(item);
     return source.via ? source.sourceEntries : [source.entry].filter(Boolean);
   });
   appendDictionaryScanAction(svg.querySelector(".detail-panel-group"), DETAIL_HEADING_BASE, {
-    title: scanEntries.map((entry) => entry.title).filter(Boolean).join("、"),
-    imagePages: [...new Set(scanEntries.flatMap((entry) => entry.imagePages || []))],
+    title: scanEntries.map(entry => entry.title).filter(Boolean).join("、"),
+    imagePages: [...new Set(scanEntries.flatMap(entry => entry.imagePages || []))],
   });
-  let cursorY = DETAIL_PANEL_FIRST_LABEL_Y + detailSlots.contentOffsetY;
-  const labelTemplate = svg.querySelector("[data-detail-section-label='origin']");
-  const contentTemplate = svg.querySelector("[data-detail-section-content='origin']");
-  svg.querySelectorAll("[data-detail-section-label], [data-detail-section-content]")
-    .forEach((node) => { node.style.display = "none"; });
-  svg.querySelectorAll(".detail-panel-sections .detail-evidence-action").forEach((node) => node.remove());
-  // 左侧详情保留词条原文；结构化关系列在右栏任官记录之后。
-  const appendOriginalBlock = (block) => {
-    if (!labelTemplate || !contentTemplate) return;
-    if (block.label) {
-      const label = labelTemplate.cloneNode(false);
-      label.removeAttribute("data-detail-section-label");
-      label.classList.add("detail-original-block");
-      label.style.display = "";
-      label.style.fill = "#351704";
-      label.setAttribute("transform", `translate(100.33 ${cursorY})`);
-      setText(label, `${block.label}：`);
-      labelTemplate.parentNode.appendChild(label);
-      cursorY += 25;
-    }
-    if (!block.text) return;
-    const content = contentTemplate.cloneNode(false);
-    content.removeAttribute("data-detail-section-content");
-    content.classList.add("detail-original-block");
-    content.style.display = "";
-    content.style.fill = "#351704";
-    content.setAttribute("transform", `translate(101.29 ${cursorY})`);
-    contentTemplate.parentNode.appendChild(content);
-    const lines = block.source
-      ? wrapText(content, block.text, DETAIL_CHARS_PER_LINE, 18, Infinity)
-      : wrapEvidenceText(content, block.text, nameTerms, DETAIL_CHARS_PER_LINE, 18, ENTITY_NAME_HIGHLIGHT);
-    cursorY += Math.max(1, lines) * 18 + 13;
-  };
-  for (const detailEntity of detailEntities) {
-    nameTerms = entityNameHighlightTerms(detailEntity);
-    if (multiDetail) appendOriginalBlock({ label: detailEntity.title, text: "", source: true });
-    const status = props.data.entityDetailStatus?.[detailEntity.id];
-    if (props.data.entityDetailStatus && status !== "loaded") {
-      appendOriginalBlock({ text: status === "error" ? "详情加载失败，请重新选择词条。" : "正在读取词条原文…", source: true });
-      continue;
-    }
-    const resolvedOriginal = entityDictionary(detailEntity);
-    const originalBlocks = entityOriginalSections(resolvedOriginal, detailEntity.title);
-    originalBlocks.forEach(appendOriginalBlock);
-    // 原文写“参‘某’条”“见‘某’条”“据‘某’条”（本实体无独立词条、摘自他条时详情也写“据‘某’条”），
-    // 把被参词条的全文接在后面（只展开一层；摘句仍保留，全文不代替摘句）
-    const referencedTitles = crossReferencedTitles([
-      ...originalBlocks.filter((block) => !block.source).map((block) => block.text),
-      ...(resolvedOriginal.via ? (resolvedOriginal.sourceEntries || []).map((entry) => `据“${entry.title}”条`) : []),
-    ], detailEntity.title);
-    for (const title of referencedTitles) {
-      const state = referencedDictionaryEntry(title);
-      if (state.status !== "loaded") {
-        appendOriginalBlock({ label: `“${title}”条原文`, text: state.status === "missing" ? "辞典中没有该词条。" : "正在读取该词条原文…", source: true });
-        continue;
-      }
-      entityOriginalSections({ entry: state.entry }, title).forEach((block, index) => appendOriginalBlock(
-        index === 0 ? { ...block, label: block.label ? `“${title}”条原文·${block.label}` : `“${title}”条原文` } : block,
-      ));
-    }
-  }
-  cursorY += 2;
-  const scrollContent = svg.querySelector(".detail-panel-scroll-content");
-  if (scrollContent) scrollContent.dataset.contentBottom = String(cursorY);
-  const updateScroll = svg.querySelector(".detail-panel-group")?.__updateDetailScroll;
-  pendingDetailSectionKey = null;
-  updateScroll?.();
-
+  const staff = displayStaffFor(entity.id);
   // 第一画板顶部浮动卡：仍使用原有框、竖排槽位和官职条，只替换内容。
   if (viewMode.value === "hierarchy") {
     setText(findTextAt(svg, 763.56, 196.11), entity.title);
@@ -8531,9 +7496,12 @@ function closeComparePicker() {
   comparePicker.value = null;
 }
 
-function onSvgMountPointerDown(event) {
+function dismissCanvasPickers(event) {
   if (comparePicker.value && !event.target?.closest?.(".intra-year-compare")) closeComparePicker();
   if (monthPicker.value && !event.target?.closest?.(".hierarchy-month-picker")) monthPicker.value = null;
+}
+
+function onSvgMountPointerDown(event) {
   startHierarchyReparent(event);
 }
 
@@ -11346,6 +10314,11 @@ function captureHierarchyFrame(svg, { cloneNodes = false } = {}) {
 function cloneHierarchyTransitionNode(item) {
   const clone = item?.cloneSource?.cloneNode(true);
   if (!clone) return null;
+  // DOM cloning copies the geometry, but not the HTML payload attached to its anchor.
+  const anchorSources = [...item.cloneSource.querySelectorAll("[data-inline-duty-anchor]")];
+  clone.querySelectorAll("[data-inline-duty-anchor]").forEach((anchor, index) => {
+    anchor.__htmlText = anchorSources[index]?.__htmlText;
+  });
   clone.querySelectorAll(
     ".node-change-indicator, .composition-detail-button, .dynamic-tree-node-hit-area, title",
   ).forEach((element) => element.remove());
@@ -11938,6 +10911,9 @@ async function renderTemplate() {
       alignCompositionHeader(svg);
       alignCompositionCategoryNavigation(svg);
     }
+    searchBounds.value = null;
+    detailBounds.value = null;
+    timelineHtmlMountRef.value?.replaceChildren();
     svgMountRef.value.replaceChildren(svg);
     svg.removeAttribute("width");
     svg.removeAttribute("height");
@@ -11961,17 +10937,7 @@ async function renderTemplate() {
     renderIntraYearStages(svg);
     syncPersistedHierarchyExpansion();
     renderLeftColumnFold(svg);
-    // Keep the mounted reader when replacing an SVG; only its native viewport moves.
-    if (!sourceSidebarViewport) {
-      sourceSidebarViewport = svgElement("foreignObject", { class: "source-sidebar-viewport" });
-      const mount = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-      mount.style.cssText = "width:100%;height:100%;";
-      sourceSidebarViewport.appendChild(mount);
-    }
-    const bounds = sourceSidebarBounds(!props.sourcePanelOpen, false, props.sourcePanelWidth);
-    for (const [key, value] of Object.entries(bounds)) sourceSidebarViewport.setAttribute(key, String(value));
-    svg.appendChild(sourceSidebarViewport);
-    sourceSidebarTarget.value = sourceSidebarViewport.firstChild;
+    liveSvgRoot.value = svg;
     markSansiWarp(svg);
     positionSansiFrame();
   } catch (reason) {
@@ -12163,71 +11129,8 @@ onUnmounted(() => {
 .design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
 .design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
 
-.svg-mount :deep(.entity-search-list) {
-  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #918069 transparent;
-}
-
-.svg-mount :deep(.entity-search-box) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
-  align-items: center;
-  max-width: 100%;
-}
-
-.svg-mount :deep(.entity-search-input) {
-  grid-area: 1 / 1 / 2 / 3;
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  margin: 0;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.svg-mount :deep(.entity-search-input::-webkit-search-cancel-button),
-.svg-mount :deep(.entity-search-input::-webkit-search-decoration) {
-  -webkit-appearance: none;
-}
-
-.svg-mount :deep(.entity-search-input::placeholder) {
-  color: #756156;
-  opacity: 1;
-}
-
-.svg-mount :deep(.entity-search-clear) {
-  grid-area: 1 / 2 / 2 / 3;
-  justify-self: center;
-  width: 22px;
-  height: 22px;
-  min-width: 0;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  padding: 0;
-  -webkit-appearance: none;
-  appearance: none;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: #563905;
-  cursor: pointer;
-}
-
-.svg-mount :deep(.entity-search-clear[hidden]) {
-  display: none;
-}
-
-.svg-mount :deep(.entity-search-clear:hover) {
-  background: #a5a68d33;
-}
-
-.svg-mount :deep(.entity-search-clear:focus-visible) {
-  outline: .8px solid #563905;
-  outline-offset: -2px;
-}
+.source-sidebar-viewport { position: absolute; pointer-events: auto; }
+.entity-timeline-html { position: absolute; inset: 0; pointer-events: none; }
 
 .hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; max-width: 260px; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #9e8962; font: 13px/1.5 "Songti SC", SimSun, serif; }
 .svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 5px; filter: drop-shadow(0 2px 3px #56390533); }
