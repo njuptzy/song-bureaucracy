@@ -11,40 +11,36 @@
 import { onUnmounted, shallowRef, watch } from 'vue';
 import { DESIGN_CANVAS } from '../utils/design_canvas.js';
 import { rectPolygon, intersectPolygons, polygonCss } from './anchor_geometry.js';
+import { IDENTITY_MATRIX, multiplyMatrices, translateMatrix, scaleMatrix,
+  svgLocalTransform, svgLocalBounds, svgMatrixInDesign } from './svg_geometry.js';
 
 const props = defineProps({ svgRoot: { type: Object, default: null } });
 const items = shallowRef([]);
 const ids = new WeakMap();
 let sequence = 0, observer = null, frame = null, root = null;
 const transitions = new Map();
-const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
 const number = (node, name) => Number(node.getAttribute(name) || 0);
 const rect = node => ({ x: number(node, 'x'), y: number(node, 'y'), width: number(node, 'width'), height: number(node, 'height') });
-function localTransform(node) {
-  const list = node.transform?.baseVal;
-  if (!list?.numberOfItems) return null;
-  let matrix = list.getItem(0).matrix;
-  for (let i = 1; i < list.numberOfItems; i++) matrix = matrix.multiply(list.getItem(i).matrix);
-  return matrix;
-}
 const reference = value => /url\(["']?(?:[^#)]*)#([^"')]+)["']?\)/.exec(value || '')?.[1];
 function referenced(value) {
   const id = reference(value);
   return id ? root.querySelector(`#${CSS.escape(id)}`) : null;
 }
 
-function clipPolygon(owner, definition, ownerMatrix) {
+function clipPolygon(owner, definition, ownerMatrix, options) {
   // Current viewports use a single rectangular clip. Unknown shapes fail closed.
   const children = [...definition.children].filter(child => child.localName !== 'title');
   if (children.length !== 1 || children[0].localName !== 'rect') return [];
   let matrix = ownerMatrix;
   if (definition.getAttribute('clipPathUnits') === 'objectBoundingBox') {
-    const box = owner.getBBox();
-    matrix = matrix.translate(box.x, box.y).scale(box.width, box.height);
+    const box = svgLocalBounds(owner);
+    if (!box) return [];
+    matrix = scaleMatrix(translateMatrix(matrix, box.x, box.y), box.width, box.height);
   }
   for (const node of [definition, children[0]]) {
-    const transform = localTransform(node);
-    if (transform) matrix = matrix.multiply(transform);
+    const transform = svgLocalTransform(node, options);
+    if (!transform) return [];
+    matrix = multiplyMatrices(matrix, transform);
   }
   return rectPolygon(rect(children[0]), matrix);
 }
@@ -72,22 +68,21 @@ function maskStyle(definition, matrix) {
 
 function sync() {
   if (!root?.isConnected) { items.value = []; return; }
-  const rootMatrix = root.getCTM();
-  if (!rootMatrix || !rootMatrix.a || !rootMatrix.d) { items.value = []; return; }
-  const inverse = rootMatrix.inverse();
   const cache = new Map();
   const styleOf = node => {
     if (!cache.has(node)) cache.set(node, getComputedStyle(node));
     return cache.get(node);
   };
+  const geometryOptions = { styleOf };
   const next = [];
   for (const anchor of root.querySelectorAll('[data-inline-duty-anchor]')) {
-    const content = anchor.__htmlText, ctm = anchor.getCTM();
-    if (!content || !ctm) continue;
+    const content = anchor.__htmlText;
+    const anchorMatrix = svgMatrixInDesign(anchor, root, geometryOptions);
+    if (!content || !anchorMatrix) continue;
     const bounds = rect(anchor);
     if (!(bounds.width > 0 && bounds.height > 0)) continue;
-    const matrix = inverse.multiply(ctm).translate(bounds.x, bounds.y);
-    let polygon = rectPolygon({ x: 0, y: 0, ...DESIGN_CANVAS }, identity);
+    const matrix = translateMatrix(anchorMatrix, bounds.x, bounds.y);
+    let polygon = rectPolygon({ x: 0, y: 0, ...DESIGN_CANVAS }, IDENTITY_MATRIX);
     let opacity = 1, visible = true, interactive = true, mask = {};
     for (let owner = anchor; owner && root.contains(owner); owner = owner.parentElement) {
       const style = styleOf(owner);
@@ -96,11 +91,10 @@ function sync() {
       // animation-only clone; the HTML page must preserve that input boundary.
       if (owner !== anchor && style.pointerEvents === 'none') interactive = false;
       opacity *= Number(style.opacity);
-      const ownerCTM = owner.getCTM?.();
-      if (!ownerCTM) continue;
-      const ownerMatrix = inverse.multiply(ownerCTM);
+      const ownerMatrix = svgMatrixInDesign(owner, root, geometryOptions);
+      if (!ownerMatrix) { visible = false; break; }
       const clip = referenced(style.clipPath || owner.getAttribute('clip-path'));
-      if (clip) polygon = intersectPolygons(polygon, clipPolygon(owner, clip, ownerMatrix));
+      if (clip) polygon = intersectPolygons(polygon, clipPolygon(owner, clip, ownerMatrix, geometryOptions));
       const maskDefinition = referenced(owner.getAttribute('mask'));
       if (maskDefinition) mask = { ...mask, ...maskStyle(maskDefinition, ownerMatrix) };
     }

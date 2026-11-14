@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { clientToDesign, designMatrixToClient } from '../stage/geometry.js';
+import { svgMatrixInDesign } from '../stage/svg_geometry.js';
 
 const component = fs.readFileSync(new URL('../components/DesignTemplateCanvas.vue', import.meta.url), 'utf8');
 const implementation = component.slice(component.indexOf('function proposeHierarchyReparent('), component.indexOf('const initialState ='));
@@ -24,9 +26,10 @@ function harness({ invalid = false } = {}) {
       dataset: { entityId: String(id) }, style: {}, attributes: {}, children: [],
       classList: { contains: value => classes.has(value), add: (...values) => values.forEach(value => classes.add(value)), remove: (...values) => values.forEach(value => classes.delete(value)) },
       closest(selector) { return selector.startsWith('.dynamic-tree-node') ? this : null; },
+      getAttribute(key) { return this.attributes[key] ?? null; },
       setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute() {},
       querySelectorAll() { return []; }, cloneNode() { return node(id); },
-      appendChild(child) { this.children.push(child); }, remove() { this.removed = true; },
+      appendChild(child) { child.parentElement = this; this.children.push(child); }, remove() { this.removed = true; },
       getScreenCTM() {
         const translation = this.attributes.transform?.match(/^translate\(([-\d.]+) ([-\d.]+)\)/);
         return new Matrix([2, 0, 0, 2, 100 + 2 * Number(translation?.[1] || 0), 60 + 2 * Number(translation?.[2] || 0)]);
@@ -36,11 +39,19 @@ function harness({ invalid = false } = {}) {
   };
   const source = node(1), target = node(2), svg = node(0);
   source.ownerSVGElement = svg;
+  source.parentElement = svg;
+  const mapping = { scale: 2, left: 100, top: 60 };
   source.style.opacity = '0.8';
   const listeners = new Map(), frames = new Map(), emitted = [], previews = [];
   const capturedLayout = new Map([['1', { matrix: source.getScreenCTM() }], ['2', { matrix: target.getScreenCTM() }]]);
   let frameId = 0, now = 0, hit = target;
   const sandbox = {
+    designStageRef: { value: {
+      clientToDesign: point => clientToDesign(point, mapping),
+      designMatrixToClient: matrix => designMatrixToClient(matrix, mapping),
+    } },
+    svgMatrixInDesign,
+    getComputedStyle: node => ({ transform: node.getAttribute('transform') || 'none', transformOrigin: '0 0' }),
     props: { hierarchyReparentEnabled: true, data: {} }, viewMode: { value: 'hierarchy' }, selectedId: { value: 1 },
     entityMap: new Map([[1, { type: '机构' }]]), currentSnapshot: { value: {} }, toRaw: value => value,
     svgMountRef: { value: { contains: value => value === target || value === source } },

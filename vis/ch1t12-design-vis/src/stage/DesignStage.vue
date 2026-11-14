@@ -1,5 +1,5 @@
 <template>
-  <div ref="host" class="design-stage">
+  <div ref="host" class="design-stage" :data-stage-ready="ready">
     <div class="design-stage-artboard" :style="artboardStyle">
       <div class="design-stage-svg"><slot name="svg" /></div>
       <div class="design-stage-html"><slot name="html" /></div>
@@ -10,26 +10,35 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { DESIGN_CANVAS, fitDesignCanvas } from '../utils/design_canvas.js';
-import { stageMapping, designToClient, clientToDesign, designRectToClient } from './geometry.js';
+import { stageMapping, designToClient, designMatrixToClient, clientToDesign, designRectToClient,
+  clientRectToDesign, clientToContainer, clientRectToContainer, isStageMappingReady } from './geometry.js';
+import { readContainerMapping } from './surface_mapping.js';
 
-const emit = defineEmits(['resize']);
+const emit = defineEmits(['resize', 'ready-change']);
 const host = ref(null);
 const size = shallowRef({ width: 0, height: 0 });
+const ready = ref(false);
 const fit = computed(() => fitDesignCanvas(size.value.width, size.value.height));
 const artboardStyle = computed(() => ({
   width: `${DESIGN_CANVAS.width}px`,
   height: `${DESIGN_CANVAS.height}px`,
   left: `${fit.value.offsetX}px`,
   top: `${fit.value.offsetY}px`,
-  transform: `scale(${fit.value.scale})`,
+  // Keep SVG matrices invertible before the host is measured. The slots stay
+  // mounted so their refs are stable, but consumers await whenReady().
+  transform: `scale(${fit.value.scale || 1})`,
+  visibility: fit.value.scale > 0 ? 'visible' : 'hidden',
 }));
 let observer;
 let disposed = false;
+let resizeRevision = 0;
+const readyWaiters = new Set();
 
 // Screen-space consumers (the iframe and floating popovers) use this API.
 // Read the origin on demand so scrolling an ancestor never leaves a stale offset.
 function mapping() {
   const bounds = host.value?.getBoundingClientRect();
+  if (!bounds?.width || !bounds?.height) return stageMapping();
   return stageMapping({
     left: bounds?.left ?? 0,
     top: bounds?.top ?? 0,
@@ -39,14 +48,32 @@ function mapping() {
 
 async function resize(width, height) {
   if (size.value.width === width && size.value.height === height) return;
+  const revision = ++resizeRevision;
   size.value = { width, height };
+  ready.value = false;
   await nextTick();
-  if (!disposed) emit('resize', mapping());
+  if (disposed || revision !== resizeRevision) return;
+  const current = mapping();
+  ready.value = isStageMappingReady(current);
+  emit('ready-change', ready.value);
+  emit('resize', current);
+  if (ready.value) {
+    for (const resolve of readyWaiters) resolve(current);
+    readyWaiters.clear();
+  }
 }
 
 function refresh() {
-  const bounds = host.value?.getBoundingClientRect();
-  if (bounds) return resize(bounds.width, bounds.height);
+  // Layout dimensions match ResizeObserver's content box and do not include
+  // the artboard transform. This host has no padding or border.
+  if (host.value) return resize(host.value.clientWidth, host.value.clientHeight);
+}
+
+function whenReady() {
+  if (disposed) return Promise.resolve(null);
+  const current = mapping();
+  if (ready.value && isStageMappingReady(current)) return Promise.resolve(current);
+  return new Promise(resolve => readyWaiters.add(resolve));
 }
 
 onMounted(() => {
@@ -57,13 +84,23 @@ onMounted(() => {
   observer.observe(host.value);
 });
 
-onUnmounted(() => { disposed = true; observer?.disconnect(); });
+onUnmounted(() => {
+  disposed = true;
+  observer?.disconnect();
+  for (const resolve of readyWaiters) resolve(null);
+  readyWaiters.clear();
+});
 
 defineExpose({
-  refresh,
+  refresh, whenReady, ready,
   designToClient: point => designToClient(point, mapping()),
+  designMatrixToClient: matrix => designMatrixToClient(matrix, mapping()),
   clientToDesign: point => clientToDesign(point, mapping()),
   designRectToClient: rect => designRectToClient(rect, mapping()),
+  clientRectToDesign: rect => clientRectToDesign(rect, mapping()),
+  clientToContainer: (point, container) => clientToContainer(point, readContainerMapping(container)),
+  designRectToContainer: (rect, container) => clientRectToContainer(
+    designRectToClient(rect, mapping()), readContainerMapping(container)),
 });
 </script>
 

@@ -83,9 +83,28 @@ async function settle(page, network) {
       '.dynamic-tree-node,.left-settings-section,.sansi-frame,.coarse-timeline,.dynamic-composition-layer,.template-message'
     )].map(el => { const b = el.getBoundingClientRect(); return [el.className?.baseVal ?? el.className,
       ...[b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100), el.childElementCount]; })));
-    stable = sample === previous && !network.active ? stable + 1 : 0;
+    // An iframe may register its font faces after the first fonts.ready promise
+    // resolves. Geometry alone can look stable while its glyphs still swap.
+    const frames = page.frames();
+    const fontsLoaded = (await Promise.all(frames.map(frame =>
+      frame.evaluate(() => document.fonts.status === 'loaded')))).every(Boolean);
+    stable = sample === previous && !network.active && fontsLoaded ? stable + 1 : 0;
     previous = sample;
-    if (stable >= 4 && Date.now() - start > 650) return;
+    if (stable >= 4 && Date.now() - start > 650) {
+      await Promise.all(frames.map(frame => frame.evaluate(() => Promise.race([
+        document.fonts.ready,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('最终字体等待超时')), 20000)),
+      ]))));
+      // Hidden prewarm frames may suspend their own animation frames. One main
+      // frame allows the now-loaded text to paint without waiting on a hidden rAF.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      const currentFrames = page.frames();
+      if (!network.active && currentFrames.length === frames.length
+        && currentFrames.every(frame => frames.includes(frame))
+        && (await Promise.all(currentFrames.map(frame =>
+          frame.evaluate(() => document.fonts.status === 'loaded')))).every(Boolean)) return;
+      stable = 0;
+    }
     await page.waitForTimeout(120);
   }
   throw new Error(`布局或读取未稳定（待完成请求 ${network.active}）`);

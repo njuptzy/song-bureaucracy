@@ -91,6 +91,11 @@ import {DESIGN_VIEW_BOX} from '../utils/design_canvas.js';
 import { shallowRef, computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import DesignStage from "../stage/DesignStage.vue";
+import { svgBoundsInDesign, svgMatrixInDesign, svgLocalBounds } from "../stage/svg_geometry.js";
+import { compactTemplateHeader, arrangeTemplateTimeline, moveTemplateTimelineIcons } from "../design/template_chrome.js";
+import { createTemplateSource } from "../design/template_source.js";
+import { prepareDesignFonts } from "../design/fonts.js";
+import { createRenderCoordinator } from "../app/render_coordinator.js";
 import SvgHtmlAnchors from "../stage/SvgHtmlAnchors.vue";
 import EntitySearchPanel from "../panels/EntitySearchPanel.vue";
 import DetailPanel from "../panels/DetailPanel.vue";
@@ -318,12 +323,10 @@ function startHierarchyReparent(event) {
   const svg = node.ownerSVGElement;
   const source = node.classList.contains("inline-design-detail")
     ? node.querySelector("polygon")?.parentElement || node : node;
-  const rootMatrix = svg.getScreenCTM();
-  const sourceMatrix = source.getScreenCTM();
-  if (!rootMatrix || !sourceMatrix) return;
-  const inverse = rootMatrix.inverse();
-  const matrix = inverse.multiply(sourceMatrix);
-  const origin = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
+  const stage = designStageRef.value;
+  const matrix = svgMatrixInDesign(source, svg, { styleOf: getComputedStyle });
+  const origin = stage?.clientToDesign({ x: event.clientX, y: event.clientY });
+  if (!matrix || !origin) return;
   const matrixText = `matrix(${matrix.a} ${matrix.b} ${matrix.c} ${matrix.d} ${matrix.e} ${matrix.f})`;
   const originalOpacity = source.style.opacity;
   const proposals = new Map();
@@ -352,7 +355,8 @@ function startHierarchyReparent(event) {
   const draw = () => {
     frame = null;
     const e = lastEvent;
-    const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse);
+    const point = stage.clientToDesign({ x: e.clientX, y: e.clientY });
+    if (!point) return;
     delta = { x: point.x - origin.x, y: point.y - origin.y };
     placeAvatar(delta);
     const nextTarget = document.elementsFromPoint(e.clientX, e.clientY)
@@ -426,7 +430,9 @@ function startHierarchyReparent(event) {
     if (proposal) {
       const before = captureReparentLayout(svg);
       const dragged = before.get(String(id));
-      if (dragged && avatar?.getScreenCTM()) dragged.matrix = avatar.getScreenCTM();
+      const avatarMatrix = avatar && svgMatrixInDesign(avatar, svg, { styleOf: getComputedStyle });
+      const screenMatrix = avatarMatrix && stage.designMatrixToClient(avatarMatrix);
+      if (dragged && screenMatrix) dragged.matrix = screenMatrix;
       cleanup();
       applyReparentLayout(proposal, before);
     } else {
@@ -555,7 +561,7 @@ const persistedHierarchyExpansion = ref(null);
 const rowCollapseEnabled = ref(initialState.rowCollapseEnabled !== false);
 const showVirtualNodes = ref(initialState.showVirtualNodes !== false);
 const hierarchyAnimationEnabled = ref(false);
-const svgCache = new Map();
+const svgCache = createTemplateSource();
 const hierarchyTemplateCache = new WeakMap();
 const yearSnapshotCache = new Map();
 let yearSnapshotDataIdentity = null;
@@ -590,7 +596,7 @@ let lastExpandedInstitutionGroupId = null;
 // 分组靠标题随本组移动、各组总线互不相连来区分。
 const INSTITUTION_BRANCH_GAP = 30;
 let inlineCompositionScrollOffset = 0;
-let renderRevision = 0;
+const renderCoordinator = createRenderCoordinator();
 let lastExpandedHierarchyId = null;
 let timelineRefreshFrame = null;
 let timelineRefreshNeedsStatic = false;
@@ -1304,17 +1310,17 @@ watch(sansiFrameKey, () => {
   if (sansiActive.value) { syncSansiRoute(true); renderTemplate(); }
 });
 function positionSansiFrame() {
-  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-  const matrix = svg?.getScreenCTM();
-  if (!sansiFrameCase.value || !matrix) {
+  const bounds = designStageRef.value?.designRectToClient({
+    x: mainAreaLeft(), y: LEFT_FRAME_TOP,
+    width: TIMELINE_FRAME_RIGHT - mainAreaLeft(), height: SANSI_FRAME_BOTTOM - LEFT_FRAME_TOP,
+  });
+  if (!sansiFrameCase.value || !bounds) {
     sansiFrameStyle.value = { display: "none" };
     return;
   }
-  const a = new DOMPoint(mainAreaLeft(), LEFT_FRAME_TOP).matrixTransform(matrix);
-  const b = new DOMPoint(TIMELINE_FRAME_RIGHT, SANSI_FRAME_BOTTOM).matrixTransform(matrix);
   // 预画时与正式显示同位同尺寸（图按此尺寸排好），只是不可见、不接收指针
   const hidden = sansiActive.value ? {} : { visibility: "hidden", pointerEvents: "none" };
-  sansiFrameStyle.value = { left: `${a.x}px`, top: `${a.y}px`, width: `${b.x - a.x}px`, height: `${Math.max(0, b.y - a.y)}px`, ...hidden };
+  sansiFrameStyle.value = { left: `${bounds.x}px`, top: `${bounds.y}px`, width: `${bounds.width}px`, height: `${Math.max(0, bounds.height)}px`, ...hidden };
   postSansiAxis();
 }
 // 时间线上标出聚焦时被拉宽的时段：浅色底，读者看得出这几段的刻度是放大过的
@@ -1356,13 +1362,13 @@ function refreshSansiWarpTimeline() {
 }
 // 沿革图横轴与底部时间线逐年对齐：发送当前案例起止年份在 iframe 内的横坐标
 function postSansiAxis() {
-  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-  const matrix = svg?.getScreenCTM();
-  const frame = sansiFrameRef.value;
-  if (!sansiActive.value || !matrix || !frame?.contentWindow) return;
+  const stage = designStageRef.value, frame = sansiFrameRef.value;
+  if (!sansiActive.value || !stage?.ready || !frame?.contentWindow) return;
   const left = parseFloat(sansiFrameStyle.value.left) || 0;
-  const at = (year) => new DOMPoint(yearScale(year), 0).matrixTransform(matrix).x - left;
-  frame.contentWindow.postMessage({ type: "sansi:axis", left: at(sansiYearRange.value[0]), right: at(sansiYearRange.value[1]) }, window.location.origin);
+  const first = stage.designToClient({ x: yearScale(sansiYearRange.value[0]), y: 0 });
+  const last = stage.designToClient({ x: yearScale(sansiYearRange.value[1]), y: 0 });
+  if (!first || !last) return;
+  frame.contentWindow.postMessage({ type: "sansi:axis", left: first.x - left, right: last.x - left }, window.location.origin);
 }
 // 关系编号落到本机构自己的那条记载（编制隶属等关系的一端是本机构的时间点）
 function entityTimepointIds(entityId) {
@@ -2114,7 +2120,7 @@ function layoutDetailHeader(svg, titleText, yearText, options = {}) {
   const entityType = (endpoints ? endpoints[0] : options.entity)?.type;
   const hasTypeIcon = entityType === "机构" || entityType === "官职";
   if (hasTypeIcon) {
-    const titleBox = slots.title.getBBox();
+    const titleBox = svgLocalBounds(slots.title) || { x: 0, y: 0, width: 0, height: 0 };
     const centerY = 505.87 + titleBox.y + titleBox.height / 2;
     const titleColor = getComputedStyle(slots.title).fill || "#563905";
     const first = endpoints ? endpoints[0] : options.entity;
@@ -2568,7 +2574,7 @@ function arrangeLeftPanel(svg) {
   const pitch = (LEFT_COMPACT.columnRight + leftExtra() - LEFT_COMPACT.columnLeft) / CATEGORY_NAMES.length;
   for (const { group, category } of templateCategoryItems(svg)) {
     const outline = [...group.children].find((child) => child.tagName.toLowerCase() === "polygon");
-    const box = compact ? (outline || group).getBBox() : null;
+    const box = compact ? svgLocalBounds(outline || group) : null;
     const center = box ? box.x + box.width / 2 : 0;
     const dx = box ? LEFT_COMPACT.columnLeft + pitch * (CATEGORY_NAMES.indexOf(category) + 0.5) - center : 0;
     group.setAttribute("transform", box
@@ -2611,16 +2617,9 @@ function renderLeftColumnFold(svg) {
     // 左栏内容（标题栏底线以下、主区左界以左）全部藏起
     for (const element of [...svg.children]) {
       if (["defs", "style"].includes(element.tagName.toLowerCase())) continue;
-      let box;
-      try {
-        const bounds = element.getBBox();
-        const matrix = svg.getCTM()?.inverse().multiply(element.getCTM());
-        const a = new DOMPoint(bounds.x, bounds.y).matrixTransform(matrix);
-        const b = new DOMPoint(bounds.x + bounds.width, bounds.y + bounds.height).matrixTransform(matrix);
-        box = { left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y) };
-      } catch {
-        continue;
-      }
+      const bounds = svgBoundsInDesign(element, svg);
+      if (!bounds) continue;
+      const box = { left: bounds.x, right: bounds.x + bounds.width, top: bounds.y };
       // 外框竖边从标题栏底线（y=64）起，故以底线为界；标题栏本身的横线向右贯穿全页，不会落入此范围
       if (box.right < 470 && box.left >= 70 && box.top >= LEFT_FRAME_TOP - 4) element.style.display = "none";
     }
@@ -2653,7 +2652,7 @@ function appendLeftColumnResizer(svg) {
   handle.appendChild(svgElement("title", {}));
   handle.firstChild.textContent = "左右拖动调整左栏宽度，双击恢复默认";
   handle.style.touchAction = "none";
-  const toSvgX = (event) => new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
+  const toSvgX = (event) => designStageRef.value?.clientToDesign({ x: event.clientX, y: event.clientY })?.x ?? x;
   const clampX = (value) => Math.max(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MIN, Math.min(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MAX, value));
   handle.addEventListener("pointerdown", (event) => {
     event.preventDefault();
@@ -2887,10 +2886,9 @@ function renderLeftSectionResizers(svg) {
       if (event.button !== 0) return;
       event.preventDefault(); event.stopPropagation();
       cancelSectionResize?.();
-      const matrix = svg.getScreenCTM();
-      if (!matrix) return;
-      const inverse = matrix.inverse();
-      const start = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse).y;
+      const startPoint = designStageRef.value?.clientToDesign({ x: event.clientX, y: event.clientY });
+      if (!startPoint) return;
+      const start = startPoint.y;
       let next = spec.y;
       const guide = line.cloneNode(true);
       guide.setAttribute("stroke-opacity", "0.9"); guide.setAttribute("stroke-dasharray", "4 3");
@@ -2900,7 +2898,8 @@ function renderLeftSectionResizers(svg) {
       document.body.style.cursor = "row-resize"; document.body.style.userSelect = "none";
       const move = pointer => {
         if (pointer.pointerId !== event.pointerId) return;
-        const point = new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(inverse);
+        const point = designStageRef.value?.clientToDesign({ x: pointer.clientX, y: pointer.clientY });
+        if (!point) return;
         next = clampSectionBoundary(spec.y + point.y - start, spec.min, spec.max) ?? spec.y;
         guide.setAttribute("y1", next - 29); guide.setAttribute("y2", next - 29);
       };
@@ -3546,7 +3545,7 @@ function categoryForestData(category) {
 
 function elementBounds(element) {
   try {
-    return element.getBBox();
+    return svgLocalBounds(element);
   } catch {
     return null;
   }
@@ -6269,19 +6268,16 @@ function renderSelectedYearHeader(svg) {
   yearMarker.appendChild(yearText);
   svg.appendChild(yearMarker);
   // 以实际字框和右侧控件界定标题空间，长月日整体等比例缩小，不能压住品牌标题。
-  const screenMatrix = svg.getScreenCTM();
-  if (screenMatrix) {
-    const inverse = screenMatrix.inverse();
-    const svgX = (x, y) => new DOMPoint(x, y).matrixTransform(inverse).x;
+  {
     const brand = [...svg.querySelectorAll('text')].find((text) => normalizeText(text) === '宋朝');
     const controls = svg.querySelector('.space-aware-expansion-control');
-    const brandBox = brand?.getBoundingClientRect();
-    const controlBox = controls?.getBoundingClientRect();
-    const left = brandBox ? svgX(brandBox.right, brandBox.top) + 32 : 690;
-    const right = controlBox ? svgX(controlBox.left, controlBox.top) - 20 : 1385;
+    const brandBox = svgBoundsInDesign(brand, svg);
+    const controlBox = svgBoundsInDesign(controls, svg);
+    const left = brandBox ? (brandBox.x + brandBox.width) + 32 : 690;
+    const right = controlBox ? controlBox.x - 20 : 1385;
     if (headerLayout().compact) {
       // 时间以整个画板的水平中点为中心；比较按钮仍跟在时间右侧。
-      const compactLeft = brandBox ? svgX(brandBox.right, brandBox.top) + 28 : 420;
+      const compactLeft = brandBox ? (brandBox.x + brandBox.width) + 28 : 420;
       const viewBox = svg.viewBox.baseVal;
       const centerX = viewBox.x + viewBox.width / 2;
       yearText.setAttribute("text-anchor", "middle");
@@ -6289,11 +6285,11 @@ function renderSelectedYearHeader(svg) {
       yearText.setAttribute("y", String(headerLayout().centerY));
       yearText.style.fontSize = "24px";
       const maxWidth = Math.max(1, Math.min(330, 2 * (centerX - compactLeft), 2 * (headerLayout().undoX - 16 - centerX)));
-      const width = yearText.getBBox().width;
+      const width = svgLocalBounds(yearText)?.width || 0;
       if (width > maxWidth) yearText.style.fontSize = `${24 * maxWidth / width}px`;
     } else {
       const availableWidth = Math.max(1, right - left);
-      const textWidth = yearText.getBBox().width;
+      const textWidth = svgLocalBounds(yearText)?.width || 0;
       yearText.setAttribute('x', String((left + right) / 2));
       if (textWidth > availableWidth) yearText.style.fontSize = `${32 * availableWidth / textWidth}px`;
     }
@@ -6347,7 +6343,8 @@ function setupDetailPanel(svg) {
     if (["defs", "style", "image"].includes(element.tagName.toLowerCase())) return false;
     let bounds;
     try {
-      bounds = element.getBBox();
+      bounds = svgLocalBounds(element);
+      if (!bounds) return false;
     } catch {
       return false;
     }
@@ -8724,7 +8721,7 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   tag.style.fill = NODE_CHANGE_PAPER;
   tag.style.opacity = "1";
   nodeGroup.appendChild(tag);
-  const box = tag.getBBox?.();
+  const box = svgLocalBounds(tag);
   const width = box?.width ? box.width + 8 : tag.textContent.length * 9 + 8;
   const pill = svgElement("rect", {
     class: "step-ghost-move-tag",
@@ -8831,8 +8828,8 @@ function appendRenameMark(nodeGroup, bounds, nodeData, fromId, line = 0) {
   // 字宽随字体而定，挂进文档后按实际大小铺底衬；取不到尺寸时按每字 8 估算。
   let width = (shown.length + 3) * 8;
   try {
-    const box = text.getBBox();
-    if (box.width) width = box.width;
+    const box = svgLocalBounds(text);
+    if (box?.width) width = box.width;
   } catch { /* 未渲染时用估算值 */ }
   backing.setAttribute("x", String(centerX - width / 2 - 2.5));
   backing.setAttribute("y", String(centerY - 6));
@@ -9602,15 +9599,14 @@ function renderIntraYearStages(svg) {
   const totalWidth = note ? textRight(note, x + 6) : chipsWidth;
   // 细长标题栏：年内分段与年份同一行，紧接年份右侧，右边界为设置控件。
   const compact = headerLayout().compact;
-  const yearBox = compact ? svg.querySelector(".hierarchy-year-marker text")?.getBBox() : null;
+  const yearBox = compact ? svgLocalBounds(svg.querySelector(".hierarchy-year-marker text")) : null;
   // 设置控件已移到左栏，右边界改为视图标签
   const rowMaxX = compact ? headerLayout().undoX - 16 : INTRA_YEAR_CHANGE_MAX_X;
   // 编制画板没有年份标题，紧接品牌标题（“宋朝”）右侧。
   const brandRight = () => {
     const brand = [...svg.querySelectorAll("text")].find((text) => normalizeText(text) === "宋朝");
-    const box = brand?.getBoundingClientRect();
-    const inverse = svg.getScreenCTM()?.inverse();
-    return box && inverse ? new DOMPoint(box.right, box.top).matrixTransform(inverse).x + 40 : 420;
+    const box = svgBoundsInDesign(brand, svg);
+    return box ? box.x + box.width + 40 : 420;
   };
   const offset = compact
     ? (yearBox && yearBox.width ? yearBox.x + yearBox.width + 18 : brandRight())
@@ -9654,28 +9650,6 @@ const TIMELINE_CONTROL_DROP = 144;
 const timelineControlDrop = () => (headerLayout().compact ? TIMELINE_CONTROL_DROP : 0);
 const TREE_AREA_BOTTOM_COMPACT = 895;
 // 原稿里 ◀ ▶ ＋ − 四个图标（x>1730，y 885–908）随之下移
-function dropTimelineControlIcons(svg) {
-  const dy = timelineControlDrop();
-  const dx = TIMELINE_FRAME_RIGHT - 1813.32;
-  const inverse = svg.getCTM()?.inverse();
-  if (!inverse) return;
-  for (const element of svg.querySelectorAll("path, rect, line, polygon, polyline")) {
-    if (element.closest("defs, .hierarchy-step-controls, .timeline-cancel-selection")) continue;
-    let box;
-    try {
-      const bounds = element.getBBox();
-      const matrix = inverse.multiply(element.getCTM());
-      const a = new DOMPoint(bounds.x, bounds.y).matrixTransform(matrix);
-      const b = new DOMPoint(bounds.x + bounds.width, bounds.y + bounds.height).matrixTransform(matrix);
-      box = { left: a.x, top: a.y, bottom: b.y };
-    } catch {
-      continue;
-    }
-    if (box.left > 1730 && box.top > 885 && box.bottom < 908) {
-      element.setAttribute("transform", `translate(${dx} ${dy}) ${element.getAttribute("transform") || ""}`.trim());
-    }
-  }
-}
 
 const HIERARCHY_STEP_CONTROLS = [
   { key: "pan-left", x: 1737, width: 17, label: "画布向左移动", run: () => panHierarchyHorizontally(-1) },
@@ -9926,51 +9900,6 @@ function makeEvolutionControlInteractive(control, active) {
 }
 
 // 细长标题栏：移除徽标，文字标题与左栏边线对齐，栏底线移到 ruleY。
-function compactHeaderChrome(svg) {
-  const layout = headerLayout();
-  if (!layout.compact || svg.dataset.compactHeader) return;
-  svg.dataset.compactHeader = "1";
-  // 原稿朝代名比项目标题高 3.35；缩放之前统一文字基线，层级与编制共用。
-  const headerTexts = [...svg.querySelectorAll("text")];
-  const projectTitle = headerTexts.find((element) => normalizeText(element) === "中国古代职官体系");
-  const dynasty = headerTexts.find((element) => normalizeText(element) === "宋朝");
-  const titlePoint = projectTitle ? position(projectTitle) : null;
-  const dynastyPoint = dynasty ? position(dynasty) : null;
-  if (titlePoint && dynastyPoint) {
-    dynasty.setAttribute("transform", `translate(${dynastyPoint.x} ${titlePoint.y})`);
-  }
-  const toDesign = svg.getScreenCTM()?.inverse();
-  if (!toDesign) return;
-  // 0.72：标题字约 31px，仍是全页最大的文字，高约 39px 落在栏内。
-  const brandTransform = `translate(${LEFT_FRAME_LEFT} ${layout.centerY}) scale(0.72) translate(${- (titlePoint?.x ?? 184.7)} -78)`;
-  const updates = [];
-  for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle, image")) {
-    if (element.closest("defs")) continue;
-    if (element.tagName.toLowerCase() === "line"
-      && Math.abs(Number(element.getAttribute("y1")) - 122.52) < 0.1
-      && Math.abs(Number(element.getAttribute("y2")) - 122.52) < 0.1) {
-      updates.push(() => {
-        element.setAttribute("y1", layout.ruleY);
-        element.setAttribute("y2", layout.ruleY);
-      });
-      continue;
-    }
-    const rect = element.getBoundingClientRect();
-    if (!rect.width && !rect.height) continue;
-    const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
-    const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
-    if (a.x < 70 || b.x > 700 || a.y < 40 || b.y > 112) continue;
-    // 原稿徽标由标题左侧四条 path 组成；不改动原始设计素材。
-    if (element.tagName.toLowerCase() === "path" && b.x < (titlePoint?.x ?? 184.7)) {
-      updates.push(() => element.remove());
-      continue;
-    }
-    const transform = `${brandTransform} ${element.getAttribute("transform") || ""}`.trim();
-    updates.push(() => element.setAttribute("transform", transform));
-  }
-  // 完成整图测量后再写入，避免每改一个图元就强制重新布局。
-  updates.forEach((update) => update());
-}
 
 // 细长标题栏的视图标签：三个等宽相接的分段标签，当前视图深底浅字（参照 Calli-VA）。
 function styleCompactViewTabs(svg) {
@@ -10665,45 +10594,6 @@ function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = n
 
 // 原稿时间轴的静态部分：去掉左侧“重大事件 / 朝代 / 年份”行名与右侧编码信息框，
 // 框线改为与层级区域同宽，仍可见的原稿刻度线换算到新坐标。运行数据层不在此处理。
-function arrangeTimelineFrame(svg) {
-  const runtimeLayers = ".hierarchy-step-controls, .timeline-year-ticks, [data-year-tick], .timeline-major-events, .timeline-data-labels, .timeline-range-control, .detail-panel-group, .left-panel-summary, defs";
-  // 原稿文字的位置写在自身 transform 上，getBBox 不含它；统一按屏幕框换回画板坐标。
-  const toDesign = svg.getScreenCTM()?.inverse();
-  if (!toDesign) return;
-  const designBounds = (element) => {
-    const rect = element.getBoundingClientRect();
-    const a = new DOMPoint(rect.left, rect.top).matrixTransform(toDesign);
-    const b = new DOMPoint(rect.right, rect.bottom).matrixTransform(toDesign);
-    return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
-  };
-  const updates = [];
-  for (const element of svg.querySelectorAll("text, line, rect, polygon, polyline, path, circle")) {
-    if (element.closest(runtimeLayers)) continue;
-    if (getComputedStyle(element).display === "none") continue;
-    const bounds = designBounds(element);
-    if (!bounds.width && !bounds.height) continue;
-    // 上沿 896：右上角 ◀ ▶ 控件（y≈889–903）不属于编码信息框，须保留。
-    if (bounds.y < 896 || bounds.y + bounds.height > 1032) continue;
-    if (bounds.x + bounds.width <= 190 || bounds.x >= 1590) {
-      updates.push(() => { element.style.display = "none"; });
-      continue;
-    }
-    if (element.tagName.toLowerCase() !== "line") continue;
-    const x1 = Number(element.getAttribute("x1")), x2 = Number(element.getAttribute("x2"));
-    if (Math.abs(x1 - x2) < 0.01) {
-      updates.push(() => {
-        element.setAttribute("x1", designTimelineX(x1));
-        element.setAttribute("x2", designTimelineX(x2));
-      });
-    } else if (Math.abs(x1 - 191.96) < 0.5) {
-      updates.push(() => {
-        element.setAttribute("x1", TIMELINE_FRAME_LEFT);
-        element.setAttribute("x2", TIMELINE_FRAME_RIGHT);
-      });
-    }
-  }
-  updates.forEach((update) => update());
-}
 
 function bindTimelineRange(svg) {
   const templates = bindHierarchyHistory(svg, sansiActive.value
@@ -10843,57 +10733,10 @@ function bindTimelineRange(svg) {
   if (timelineSelectionActive.value) moveBrush(pendingRange.value);
 }
 
-function installDesignFonts() {
-  if (document.getElementById("ch1t12-design-fonts")) return;
-  const style = document.createElement("style");
-  style.id = "ch1t12-design-fonts";
-  style.textContent = `
-    @font-face { font-family: FZQINGKBYSS-M--GB1-0; src: url('${versionedDesignAsset("/api/design/fzqing.ttf")}') format('truetype'); font-display: swap; }
-    @font-face { font-family: FZQINGKBYSS-R--GB1-0; src: url('${versionedDesignAsset("/api/design/fzqing.ttf")}') format('truetype'); font-display: swap; }
-    @font-face { font-family: FZQingKeBenYueSongS; src: url('${versionedDesignAsset("/api/design/fzqing.ttf")}') format('truetype'); font-display: swap; }
-    ${["AdobeSongStd-Light-GBpc-EUC-H", "AdobeSongStd-Light", "Adobe Song Std"].map((family) => (
-      // 只认本机同一款 Adobe 宋体（按 PostScript 名），否则一律下载服务器上的字体；
-      // 不能回退到 local('Songti SC')：Chrome 与 Safari 对它的匹配不同，同一台 Mac 两个浏览器字形会不一样。
-      `@font-face { font-family: "${family}"; src: local('AdobeSongStd-Light'), url('${versionedDesignAsset("/api/design/adobe-song.otf")}') format('opentype'); font-display: swap; }`
-    )).join("\n    ")}
-  `;
-  document.head.appendChild(style);
-}
-
-function softenCanvasBackground(svg) {
-  const viewBox = (svg.getAttribute("viewBox") || "")
-    .trim()
-    .split(/[\s,]+/)
-    .map(Number);
-  if (viewBox.length !== 4 || !viewBox.every(Number.isFinite)) return;
-  const [, , viewWidth, viewHeight] = viewBox;
-  const backgroundImage = [...svg.querySelectorAll("image")].find((image) => (
-    Math.abs(Number(image.getAttribute("width")) - viewWidth) < 0.5
-    && Math.abs(Number(image.getAttribute("height")) - viewHeight) < 0.5
-  ));
-  if (!backgroundImage) return;
-  svg.style.backgroundColor = "#fbfaf7";
-  backgroundImage.setAttribute("opacity", "0.35");
-}
-
-async function loadSvgTemplate(url) {
-  if (svgCache.has(url)) return;
-  const response = await fetch(url, { cache: "force-cache" });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const source = await response.text();
-  const parsed = new DOMParser().parseFromString(source, "image/svg+xml");
-  const parsedSvg = parsed.documentElement;
-  if (parsedSvg.localName !== "svg" || parsed.querySelector("parsererror")) {
-    throw new Error("原 SVG 无法解析");
-  }
-  softenCanvasBackground(parsedSvg);
-  svgCache.set(url, document.importNode(parsedSvg, true));
-}
 
 async function renderTemplate() {
   cancelSectionResize?.();
   const requestedMode = viewMode.value;
-  const revision = ++renderRevision;
   const url = DESIGN_URL_BY_MODE[requestedMode] || HIERARCHY_DESIGN_URL;
   const requiredUrls = requestedMode === "composition"
     ? [url, HIERARCHY_DESIGN_URL]
@@ -10901,96 +10744,99 @@ async function renderTemplate() {
   const needsLoad = requiredUrls.some((requiredUrl) => !svgCache.has(requiredUrl));
   if (needsLoad) { loading.value = true; emit("ready-change", false); }
   error.value = "";
-  try {
-    await Promise.all(requiredUrls.map(loadSvgTemplate));
-    if (revision !== renderRevision || requestedMode !== viewMode.value) return;
-    const svg = svgCache.get(url).cloneNode(true);
-    applyLeftColumnWidth();
-    applyTimelineFrame();
-    if (requestedMode === "composition") {
-      alignCompositionHeader(svg);
-      alignCompositionCategoryNavigation(svg);
+  return renderCoordinator.run({
+    prepare: async () => {
+      await Promise.all([
+        ...requiredUrls.map(svgCache.load),
+        prepareDesignFonts({ assetUrl: versionedDesignAsset }).firstPaint,
+      ]);
+      return designStageRef.value?.whenReady();
+    },
+    commit: stage => {
+      if (!stage || requestedMode !== viewMode.value) return;
+      const svg = svgCache.clone(url);
+      applyLeftColumnWidth();
+      applyTimelineFrame();
+      if (requestedMode === "composition") {
+        alignCompositionHeader(svg);
+        alignCompositionCategoryNavigation(svg);
+      }
+      searchBounds.value = null;
+      detailBounds.value = null;
+      timelineHtmlMountRef.value?.replaceChildren();
+      svgMountRef.value.replaceChildren(svg);
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+      svg.setAttribute("viewBox", DESIGN_VIEW_BOX);
+      svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      svg.classList.add("live-design-svg");
+      compactTemplateHeader(svg, { layout: headerLayout(), frameLeft: LEFT_FRAME_LEFT });
+      renderScene(svg, { mount: true });
+    },
+    onError: reason => { error.value = `画板渲染失败：${reason.message}`; },
+    onSettled: () => { loading.value = false; emit("ready-change", !error.value); },
+  });
+}
+
+/** Both first paint and state updates render through this same scene pipeline.
+ * Mount-only work imports the legacy shell; data-dependent layers share one path.
+ */
+function renderScene(svg, { mount = false, rebindStatic = false, rebindControls = false } = {}) {
+  if (!mount) {
+    if (viewMode.value === "hierarchy") {
+      cancelHierarchyTransition(svg);
+      svg.querySelector(".dynamic-tree-viewport")?.remove();
+      svg.querySelectorAll("clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-'], [data-tree-fade-def]")
+        .forEach(node => node.remove());
     }
-    searchBounds.value = null;
-    detailBounds.value = null;
-    timelineHtmlMountRef.value?.replaceChildren();
-    svgMountRef.value.replaceChildren(svg);
-    svg.removeAttribute("width");
-    svg.removeAttribute("height");
-    svg.setAttribute("viewBox", DESIGN_VIEW_BOX);
-    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-    svg.classList.add("live-design-svg");
-    compactHeaderChrome(svg);
-    selectedEntity();
-    populateCenter(svg);
-    bindEntityTexts(svg);
-    bindTemplateControls(svg);
-    bindCompactViewTabHover(svg);
-    renderLeftPanelSummary(svg);
+    if (viewMode.value === "evolution") {
+      svg.querySelector(".dynamic-evolution-layer")?.remove();
+      svg.querySelectorAll("[data-evolution-def]").forEach(node => node.remove());
+    }
+  }
+  selectedEntity();
+  populateCenter(svg);
+  if (mount || rebindStatic || viewMode.value === "composition") bindEntityTexts(svg);
+  if (mount || rebindControls) bindTemplateControls(svg);
+  bindCompactViewTabHover(svg);
+  renderLeftPanelSummary(svg);
+  if (mount) {
     ensureHierarchyStepControls(svg);
     bindTimelineRange(svg);
-    arrangeTimelineFrame(svg);
-    dropTimelineControlIcons(svg);
+    arrangeTemplateTimeline(svg, { frameLeft: TIMELINE_FRAME_LEFT, frameRight: TIMELINE_FRAME_RIGHT, mapX: designTimelineX });
+    moveTemplateTimelineIcons(svg, { drop: timelineControlDrop(), frameRight: TIMELINE_FRAME_RIGHT });
     setupDetailPanel(svg);
-    updateDetails(svg);
-    renderNodeChangeMarks(svg);
-    renderIntraYearStages(svg);
-    syncPersistedHierarchyExpansion();
+  }
+  updateDetails(svg);
+  if (!mount) {
+    svg.__syncTimelineSelectionStyle?.();
+    svg.__moveTimelineSelection?.();
+    svg.__syncSpaceAwareExpansionControl?.();
+    svg.__syncHierarchyAnimationControl?.();
+    svg.__syncVirtualNodeVisibilityControl?.();
+    ensureHierarchyStepControls(svg);
+  }
+  renderNodeChangeMarks(svg);
+  renderIntraYearStages(svg);
+  syncPersistedHierarchyExpansion();
+  if (mount) {
     renderLeftColumnFold(svg);
     liveSvgRoot.value = svg;
     markSansiWarp(svg);
     positionSansiFrame();
-  } catch (reason) {
-    if (revision !== renderRevision) return;
-    error.value = `SVG 设计稿加载失败：${reason.message}`;
-  } finally {
-    if (revision === renderRevision) { loading.value = false; emit("ready-change", !error.value); }
   }
 }
 
-function refreshTemplate({ rebindStatic = false, rebindControls = false } = {}) {
+function refreshTemplate(options = {}) {
+  // A pending shell commit reads current state; never draw the new mode into the old shell.
+  if (renderCoordinator.isPending()) return;
   hideHierarchyChangeHover();
   cancelReparentDrag?.();
   cancelReparentLayoutMotion?.(); cancelReparentLayoutMotion = null;
   emit("hierarchy-drag-state", false);
   const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-  if (!svg) {
-    renderTemplate();
-    return;
-  }
-
-  if (viewMode.value === "hierarchy") {
-    cancelHierarchyTransition(svg);
-    svg.querySelector(".dynamic-tree-viewport")?.remove();
-    svg.querySelectorAll(
-      "clipPath[id^='dynamic-tree-'], clipPath[id^='inline-composition-'], [data-tree-fade-def]"
-    ).forEach((clipPath) => clipPath.remove());
-  }
-  if (viewMode.value === "evolution") {
-    svg.querySelector(".dynamic-evolution-layer")?.remove();
-    svg.querySelectorAll("[data-evolution-def]").forEach((element) => element.remove());
-  }
-
-  selectedEntity();
-  populateCenter(svg);
-  // 编制画板的动态机构列由 renderDynamicComposition 生成并自带 data-entity-id，
-  // 需要整图扫描绑定悬停与点击；层级画板的动态节点在 populateCenter 内自行绑定。
-  if (rebindStatic || viewMode.value === "composition") {
-    bindEntityTexts(svg);
-  }
-  if (rebindControls) bindTemplateControls(svg);
-  bindCompactViewTabHover(svg);
-  renderLeftPanelSummary(svg);
-  updateDetails(svg);
-  svg.__syncTimelineSelectionStyle?.();
-  svg.__moveTimelineSelection?.();
-  svg.__syncSpaceAwareExpansionControl?.();
-  svg.__syncHierarchyAnimationControl?.();
-  svg.__syncVirtualNodeVisibilityControl?.();
-  ensureHierarchyStepControls(svg);
-  renderNodeChangeMarks(svg);
-  renderIntraYearStages(svg);
-  syncPersistedHierarchyExpansion();
+  if (!svg) { renderTemplate(); return; }
+  renderScene(svg, options);
 }
 
 function scheduleTimelineRefresh({ rebindStatic = false } = {}) {
@@ -11031,34 +10877,26 @@ onMounted(async () => {
   window.addEventListener("message", onSansiMessage);
   window.addEventListener("resize", positionSansiFrame);
   reduceMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") || null;
-  installDesignFonts();
-  // Safari（WebKit）在网页字体下载完成后不会重绘已插入的 SVG 文字，模板里的静态文字
-  // （机构分类卡等）会一直停在回退字体上。因此首屏先等方正字体（最多 2.5 秒）再插入画板；
-  // 字体仍晚到时，强制整张 SVG 重新排版，并重算文字布局，沿用当前选择与展开状态，不替换整张 SVG。
-  const designFontsReady = document.fonts
-    ? Promise.all(['17.14px "FZQINGKBYSS-M--GB1-0"', '17.14px "FZQINGKBYSS-R--GB1-0"']
-      .map((font) => document.fonts.load(font)))
-    : Promise.resolve();
-  void designFontsReady.then(() => {
-    const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
-    if (!svg) return;
-    svg.style.display = "none";
-    void svg.getBoundingClientRect();
-    svg.style.display = "";
-    scheduleTimelineRefresh();
-  }).catch(() => { /* 字体加载失败时继续使用回退字体。 */ });
+  const fonts = prepareDesignFonts({ assetUrl: versionedDesignAsset });
+  // Fonts settle once for all consumers. A late success triggers one complete
+  // geometry refresh; no display:none/reflow trick is needed on either engine.
+  let mountedWithFallback = false;
+  void fonts.settled.then(result => {
+    if (mountedWithFallback && result.changed && svgMountRef.value) renderTemplate();
+  });
   window.addEventListener("keydown", onHierarchyKeydown);
   applyHierarchyJump(initialState.hierarchyJump);
-  await Promise.race([
-    designFontsReady.catch(() => {}),
-    new Promise((resolve) => setTimeout(resolve, 2500)),
-  ]);
-  await renderTemplate();
+  const fontStatus = await fonts.firstPaint;
+  mountedWithFallback = fontStatus.timedOut;
+  const rendered = await renderTemplate();
+  if (rendered?.status === 'disposed' || !svgMountRef.value) return;
   await nextTick();
+  if (!svgMountRef.value) return;
   replaceHistoryOnSync = false;
   startNodeChangeWorker(props.data);
 });
 onUnmounted(() => {
+  renderCoordinator.dispose();
   hideHierarchyChangeHover();
   window.removeEventListener("resize", dismissHierarchyChangeHover);
   window.removeEventListener("scroll", dismissHierarchyChangeHover, true);
