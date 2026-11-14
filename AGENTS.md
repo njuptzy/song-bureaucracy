@@ -15,7 +15,8 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `agent-v0612/` | 两阶段抽取、增量补取、提示词和测试 |
+| `agent-v0612/` | 两阶段抽取、提示词和测试 |
+| `tools/post-extraction/` | 独立补取、存废重判、关系复核、候选缓存与应用 |
 | `agent_framework/` | 抽取客户端必要依赖 |
 | `vis/ch1t12-design-vis/` | 当前 Vue/SVG 前端、Python 服务、人工修订和证据核验 |
 | `vis/backend/`、`vis/shared/` | 当前服务依赖的数据规范化、模型辅助与共享存废语义 |
@@ -52,7 +53,7 @@
 
 ## 抽取与验证
 
-`agent-v0612/` 自带提示词、数据库操作和批跑入口。新增补取的 `--llm-helper` 动态加载 `vis/backend/rejudge_event_types.py`，该模块还依赖当前证据服务，不能作为旧工具误删。默认输出及环境变量见其 README 和 config；不能把测试目标指向正式主库。
+`agent-v0612/` 自带提示词、数据库操作和批跑入口。独立旧补取位于 `tools/post-extraction/`，不接入两阶段入口；其 `--llm-helper` 动态加载 `tools/post-extraction/rejudge_event_types.py`，该模块还依赖当前证据服务，不能作为旧工具误删。默认输出及环境变量见其 README 和 config；不能把测试目标指向正式主库。
 
 从仓库根目录按改动范围选择：
 
@@ -60,6 +61,7 @@
 python3 -m compileall -q agent-v0612 agent_framework
 bash -n agent-v0612/run.sh
 python3 -m unittest discover -s agent-v0612 -p 'test_*.py'
+python3 -m unittest discover -s tools/post-extraction -p 'test_*.py'
 python3 -m unittest discover -s vis/tests -p 'test_*.py'
 python3 -m unittest discover -s vis/ch1t12-design-vis -p 'test_*.py'
 python3 -m unittest discover -s source_linking/tests -p 'test_*.py'

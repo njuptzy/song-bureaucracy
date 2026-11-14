@@ -255,6 +255,7 @@ test("步进只显示变化节点和祖先路径，退出变化浏览后恢复�
   const context = loadFunctions(['hierarchyTreeData', 'settleStepReveal'], {
     entityMap, childrenFor: id => (id === 1 ? [2, 3, 4] : id === 2 ? [5] : id === 3 ? [6] : []).map(child => ({child})),
     compareInstitutionIds: (a, b) => a - b, expandedHierarchyPath: [1, 2],
+    collapseRowChildren: (key, nodes) => nodes,
     currentGhostPlan: null, stepVisibleEntityIds: new Set([1, 2, 5]),
     showVirtualNodes: {value: true},
     stepRevealBase: {}, stepReveal: {value: {}},
@@ -280,6 +281,7 @@ test("制度组只剩观察虚影时保留展开状态，不退回其他活节�
   const entityMap = new Map([[1, { id: 1, group: "观察组" }], [2, { id: 2, group: "其他组" }]]);
   const context = loadFunctions(["categoryForestData"], {
     hierarchyRootEntities: () => [entityMap.get(2)], compareInstitutionIds: (a, b) => a - b,
+    collapseRowChildren: (key, nodes) => nodes,
     currentGhostPlan: { rootGhosts: new Map([[1, "已撤"]]) }, entityMap,
     entityCategory: () => "中央机构", entityInstitutionGroup: (entity) => entity.group,
     institutionGroupId: (_, group) => group,
@@ -353,12 +355,17 @@ test('变化揭示在根层过滤无关兄弟，保留有关同级后继和观�
   const entityMap = new Map([1, 2, 3, 4].map(id => [id, {id}]));
   const context = loadFunctions(['categoryForestData'], {
     hierarchyRootEntities: () => [2, 3, 4].map(id => entityMap.get(id)),
+    collapseRowChildren: (key, nodes) => nodes,
     compareInstitutionIds: (a, b) => a - b,
     currentGhostPlan: {rootGhosts: new Map([[1, '撤']])}, entityMap,
     entityCategory: () => '中央机构', entityInstitutionGroup: () => '同组', institutionGroupId: () => '同组',
     expandedInstitutionGroupIds: ['同组'], collapsedHierarchyIds: new Set(),
     stepReveal: {value: {}}, stepVisibleEntityIds: new Set([1, 2]), showVirtualNodes: {value: false},
     ghostTreeNode: (id, tag) => ({id, tag}), hierarchyTreeData: id => ({id}), hierarchySubtreeIds: id => [id],
+    institutionGroupNames: {},
+    buildInstitutionGroupNodes: ({ rootIds, treeForRoot }) => [{
+      id: '同组', memberEntityIds: [...rootIds], children: rootIds.map(treeForRoot).filter(Boolean),
+    }],
   });
   const forest = context.categoryForestData('中央机构');
   assert.deepEqual(Array.from(forest.children, node => node.id), [1, 2]);

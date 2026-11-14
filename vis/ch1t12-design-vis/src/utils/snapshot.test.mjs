@@ -218,11 +218,14 @@ test("明确见存能提前确认存在，后续模糊见存不降级", () => {
     timepoint(12, 1072, "仍掌文书", { prev_id: 11, year_end: 1079, time_type: "bounded" }),
   ]);
   assert.equal(buildYearSnapshot(data, 1069).possibleEntityIds.has(1), true);
-  for (const year of [1070, 1072, 1077, 1080]) {
+  for (const year of [1070, 1072, 1077, 1079]) {
     const snapshot = buildYearSnapshot(data, year);
     assert.equal(snapshot.entityIds.has(1), true);
     assert.equal(snapshot.possibleEntityIds.has(1), false);
   }
+  // 最后一条记载（1079）之后无罢废记载：仍显示，但只推定存在。
+  assert.equal(buildYearSnapshot(data, 1080).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1080).possibleEntityIds.has(1), true);
 });
 
 test("模糊设立从下界可能存在，到上界确认存在", () => {
@@ -242,7 +245,7 @@ test("模糊设立从下界可能存在，到上界确认存在", () => {
 test("确切关系证据能确认此前仅可能存在的机构", () => {
   const data = dataFor({ id: 1, title: "某院", type: "机构" }, [
     timepoint(10, 1068, "掌管文书", { year_end: 1077, time_type: "bounded" }),
-    timepoint(11, null, "下辖某局", { time_type: "undated" }),
+    timepoint(11, 1070, "下辖某局"),
   ], [{
     id: 30, parent: 1, child: 2, periods: [],
     states: [{ id: 30, subject_timepoint_id: 11, object_timepoint_id: 20 }],
@@ -1259,4 +1262,86 @@ test("客省式无纪年上级关系不遮蔽自身有纪年的存续证据", ()
   assert.equal(partial.entityIds.has(2), true);
   assert.equal(partial.unparentedIds.has(2), true);
   assert.equal(partial.hierarchyEdges.length, 0);
+});
+
+test("模糊时段罢废不越过其后已恢复的纪年记载", () => {
+  const data = dataFor({ id: 1, title: "三衙", type: "机构" }, [
+    timepoint(10, 960, "沿置", { succ_id: 11 }),
+    timepoint(11, 1127, "体制几近废坏", {
+      prev_id: 10, succ_id: 12, year_end: 1162, time_type: "bounded",
+      event_type: "abolish", lifecycle_effect: "deactivate",
+    }),
+    timepoint(12, 1135, "渐次恢复", {
+      prev_id: 11, event_type: "restore", lifecycle_effect: "activate",
+    }),
+  ]);
+  assert.equal(buildYearSnapshot(data, 1100).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1134).entityIds.has(1), false);
+  for (const year of [1135, 1162, 1200]) assert.equal(buildYearSnapshot(data, year).entityIds.has(1), true);
+});
+
+test("本端无年份、年份借自对端事件的关系证据只算可能存在", () => {
+  const data = dataFor({ id: 1, title: "鞍作", type: "机构" }, [
+    timepoint(10, null, "后苑作生活所所属造作工坊", { time_type: "bounded" }),
+  ], [{
+    id: 30, parent: 2, child: 1, periods: [],
+    states: [{ id: 30, subject_timepoint_id: 20, object_timepoint_id: 10 }],
+  }]);
+  assert.equal(buildYearSnapshot(data, 999).entityIds.has(1), false);
+  const snapshot = buildYearSnapshot(data, 1000);
+  assert.equal(snapshot.entityIds.has(1), true);
+  assert.equal(snapshot.possibleEntityIds.has(1), true, "借来的年份不能确认存在");
+  assert.equal(snapshot.presumedEntityIds.has(1), true, "借年按推定处理，不画虚线");
+  // 对端自身有确切年份，仍为确定。
+  assert.equal(snapshot.entityIds.has(2), true);
+  assert.equal(snapshot.possibleEntityIds.has(2), false);
+});
+
+test("借年份的关系证据之后出现自身确切记载即转为确定", () => {
+  const data = dataFor({ id: 1, title: "某作", type: "机构" }, [
+    timepoint(10, null, "所属工坊", { time_type: "bounded", succ_id: 11 }),
+    timepoint(11, 1010, "增置工匠", { prev_id: 10 }),
+  ], [{
+    id: 30, parent: 2, child: 1, periods: [],
+    states: [{ id: 30, subject_timepoint_id: 20, object_timepoint_id: 10 }],
+  }]);
+  assert.equal(buildYearSnapshot(data, 1005).possibleEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1010).possibleEntityIds.has(1), false);
+});
+
+test("最后一条记载后推定存在画虚线，南宋无记载也不截断", () => {
+  const north = dataFor({ id: 1, title: "某司", type: "机构" }, [timepoint(10, 1050, "置")]);
+  assert.equal(buildYearSnapshot(north, 1050).possibleEntityIds.has(1), false);
+  assert.equal(buildYearSnapshot(north, 1051).possibleEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(north, 1200).entityIds.has(1), true);
+  assert.equal(buildYearSnapshot(north, 1200).possibleEntityIds.has(1), true);
+});
+
+test("推定存续分档：最后记载后 30 年内为推定，超过 30 年或跨过元丰改制、南渡为弱推定", () => {
+  const data = dataFor({ id: 1, title: "某司", type: "机构" }, [timepoint(10, 1000, "置")]);
+  const at = year => buildYearSnapshot(data, year);
+  assert.equal(at(1000).weakPresumedEntityIds.has(1), false);
+  assert.equal(at(1030).possibleEntityIds.has(1), true);
+  assert.equal(at(1030).weakPresumedEntityIds.has(1), false);
+  assert.equal(at(1031).weakPresumedEntityIds.has(1), true);
+  // 1070 年的记载后，未满 30 年但跨过 1082 元丰改制即为弱推定。
+  const reform = dataFor({ id: 1, title: "某司", type: "机构" }, [timepoint(10, 1070, "置")]);
+  assert.equal(buildYearSnapshot(reform, 1081).weakPresumedEntityIds.has(1), false);
+  assert.equal(buildYearSnapshot(reform, 1082).weakPresumedEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(reform, 1082).entityIds.has(1), true, "只降档，不隐藏");
+});
+
+test("推定存在单独给出：最后一条记载之后进入推定集合，记载期内不在", () => {
+  const data = dataFor({ id: 1, title: "某司", type: "机构" }, [timepoint(10, 1000, "置")]);
+  assert.equal(buildYearSnapshot(data, 1000).presumedEntityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1010).presumedEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1010).weakPresumedEntityIds.has(1), false);
+  assert.equal(buildYearSnapshot(data, 1040).presumedEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(data, 1040).weakPresumedEntityIds.has(1), true);
+  // 模糊时期未到终点只是“可能存在”，不是推定。
+  const fuzzy = dataFor({ id: 1, title: "某院", type: "机构" }, [
+    timepoint(10, 1068, "掌文书", { year_end: 1077, time_type: "bounded" }),
+  ]);
+  assert.equal(buildYearSnapshot(fuzzy, 1070).possibleEntityIds.has(1), true);
+  assert.equal(buildYearSnapshot(fuzzy, 1070).presumedEntityIds.has(1), false);
 });

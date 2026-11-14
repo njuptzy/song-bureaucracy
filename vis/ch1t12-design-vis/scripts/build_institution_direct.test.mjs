@@ -463,3 +463,21 @@ test('上级短暂复置时，没有自身记载的下级不随之重现；复�
   assert.deepEqual(build([span(0, 100), span(150, 200)], [span(10, 100, [1]), span(150, 200, [1])]),
     [[10, 100], [150, 200]]);
 });
+
+test('色带存在状态取存在与隶属中较弱者：隶属为模糊时期时到区间终点前画可能', () => {
+  const vague = { ...point(12, 1, 1000, '前期隶属记载'), time: '前期', raw_time: '前期', year_end: 1010, time_type: 'bounded' };
+  const data = {
+    entities: [{ id: 1, title: '上级机构', type: '机构' }, { id: 2, title: '下级机构', type: '机构' }],
+    timepoints: {
+      1: [point(11, 1, 1000, '始置', 'establish', 'activate'), vague, point(13, 1, 1020)],
+      2: [point(21, 2, 1000, '始置', 'establish', 'activate'), point(22, 2, 1020)],
+    },
+    hierarchyEdges: [edge(101, 1, 2, 12, 21)], staffEdges: [], evolutionEdges: [],
+    collectiveEntityIds: [], collectiveInstanceEdges: [], changeRelations: [],
+  };
+  const out = buildInstitutionSkeleton(data, 1, { start: 1000, end: 1021 });
+  const child = out.orgs.find((org) => org.id === 2);
+  // 下级本身 1000 年确切始置，但隶属只知“前期”（1000—1010），1010 年起才确定。
+  assert.deepEqual(child.existence.map((segment) => [segment.start, segment.end, segment.state]),
+    [[1000, 1010, 'possible'], [1010, 1021, 'certain']]);
+});

@@ -169,6 +169,23 @@ export function timepointMoment(timepoint) {
 }
 
 const effectiveYear = timepointMoment;
+// 推定存续分档：最后一条记载后 30 年内为推定，超过 30 年或跨过全面重组为弱推定。
+// 30 年依据库内记载间隔的存续估计（约四分之三仍存续），两个断点为元丰改制与南渡。
+const PRESUMPTION_STRONG_YEARS = 30;
+const PRESUMPTION_BREAKPOINTS = [1082, 1127];
+
+// 区间内的罢废按区间终点生效，但不能晚于同一实体此后（按区间起点排序）的下一条纪年记载：
+// 如三衙“南宋初（1127—1162）体制几近废坏”之后紧接“绍兴五年至七年渐次恢复”，
+// 罢废须落在恢复之前，否则会把已恢复的三衙在 1162 年再次撤掉。
+function clampedEffectiveYear(timepoint, datedTimepoints) {
+  const year = effectiveYear(timepoint);
+  if (timepoint.time_type !== "bounded" || timepoint.lifecycle_effect !== "deactivate") return year;
+  const next = datedTimepoints
+    .filter((other) => other !== timepoint && other.year_start > timepoint.year_start)
+    .map((other) => other.year_start);
+  // 落在下一条记载的前一年：同一年内排序会按区间终点比较，不能与下一条同年。
+  return next.length ? Math.max(timepoint.year_start, Math.min(year, Math.min(...next) - 1)) : year;
+}
 
 function isDated(timepoint) {
   return effectiveYear(timepoint) != null;
@@ -263,15 +280,42 @@ function relationEffectiveYear(state, timepointById) {
   return endpointYears.length ? Math.max(...endpointYears) : null;
 }
 
+// 隶属、编制、统称成员等关系：端点是模糊时期（bounded）时，与机构自身记载一致，
+// 从区间起点生效（可能），到区间终点才确定。前后演变（改名、并入）不用此规则，仍按区间终点。
+function affiliationMoment(timepoint) {
+  if (timepoint?.time_type === "bounded" && isDated(timepoint)) return timepoint.year_start;
+  return effectiveYear(timepoint);
+}
+
+function affiliationEffectiveYear(state, timepointById) {
+  if (state.effective_year != null) return state.effective_year;
+  const years = [state.subject_timepoint_id, state.object_timepoint_id]
+    .map((id) => timepointById.get(id)).filter(isDated).map(affiliationMoment);
+  return years.length ? Math.max(...years) : null;
+}
+
+// 关系确定的时刻：模糊端点到区间终点才确定；起止同年的模糊锚点（如“X以前”）始终不确定。
+function affiliationCertainYear(state, timepointById) {
+  if (state.effective_year != null) return state.effective_year;
+  const years = [state.subject_timepoint_id, state.object_timepoint_id]
+    .map((id) => timepointById.get(id)).filter(isDated)
+    .map((point) => point.time_type !== "bounded" ? effectiveYear(point)
+      : (point.year_end ?? point.year_start) > point.year_start ? point.year_end : Infinity);
+  return years.length ? Math.max(...years) : null;
+}
+
 function relationPresenceEvidence(data, year, timepointById) {
   const byEntity = new Map();
-  const add = (entityId, evidenceYear, timepointId, certain = true) => {
+  const add = (entityId, evidenceYear, timepointId, certain = true, borrowed = false, certainYear = evidenceYear) => {
     if (entityId == null || evidenceYear == null || evidenceYear > year) return;
     if (!byEntity.has(entityId)) byEntity.set(entityId, []);
     const timepoint = timepointById.get(timepointId) || null;
     byEntity.get(entityId).push({
       effectiveYear: evidenceYear,
       certain,
+      certainYear,
+      // 借年：本端时间点没有可用年份，年份全部来自对端事件，只能推定存在。
+      borrowed,
       // 关系另一端的宋代纪年可以证明实体在场，但不能把宋前端点本身
       // 当作宋代截面的当前事件展示。
       timepoint: isDated(timepoint) ? timepoint : null,
@@ -282,13 +326,15 @@ function relationPresenceEvidence(data, year, timepointById) {
     const objectEntityId = edge.child ?? edge.official;
     if (edge.states?.length) {
       for (const state of edge.states) {
-        const evidenceYear = relationEffectiveYear(state, timepointById);
-        const controlling = [state.subject_timepoint_id, state.object_timepoint_id]
-          .map(id => timepointById.get(id)).filter(point => point && effectiveYear(point) === evidenceYear);
-        const certain = !controlling.some(point => point.time_type === "bounded"
-          && (point.year_end ?? point.year_start) === point.year_start);
-        add(subjectEntityId, evidenceYear, state.subject_timepoint_id, certain);
-        add(objectEntityId, evidenceYear, state.object_timepoint_id, certain);
+        const evidenceYear = affiliationEffectiveYear(state, timepointById);
+        const certainYear = affiliationCertainYear(state, timepointById);
+        // 本端时间点没有可用年份时，年份全部借自对端事件（如对端的设立、合并），
+        // 只能说明到该年可能已存在，按“可能”处理，不确认存在。
+        const ownDated = (timepointId) => isDated(timepointById.get(timepointId));
+        const subjectDated = ownDated(state.subject_timepoint_id);
+        const objectDated = ownDated(state.object_timepoint_id);
+        add(subjectEntityId, evidenceYear, state.subject_timepoint_id, subjectDated, !subjectDated, certainYear);
+        add(objectEntityId, evidenceYear, state.object_timepoint_id, objectDated, !objectDated, certainYear);
       }
     } else {
       for (const period of edge.periods || []) {
@@ -324,7 +370,7 @@ function indexRelationStates(edges, timepointById, keyForEdge) {
       ? edge.states
       : fallbackYears.map((effectiveYear) => ({ id: edge.id, effective_year: effectiveYear }));
     for (const state of states) {
-      const effectiveYear = relationEffectiveYear(state, timepointById);
+      const effectiveYear = affiliationEffectiveYear(state, timepointById);
       if (effectiveYear == null) continue;
       const childEvent = edge.parent != null
         ? String(timepointById.get(state.object_timepoint_id)?.event || "")
@@ -401,7 +447,7 @@ function collectiveMemberships(data, timepointById) {
     return states.map((state) => ({
       collectiveEntityId: edge.collective,
       instanceEntityId: edge.instance,
-      effectiveYear: relationEffectiveYear(state, timepointById),
+      effectiveYear: affiliationEffectiveYear(state, timepointById),
     }));
   });
 }
@@ -517,7 +563,7 @@ export function staffChangeEvents(data) {
   for (const edge of data.staffEdges || []) {
     const states = edge.states?.length ? edge.states : (edge.periods || []).map((period) => ({ effective_year: period.start }));
     const years = states
-      .map((state) => relationEffectiveYear(state, timepointById))
+      .map((state) => affiliationEffectiveYear(state, timepointById))
       .filter(Number.isFinite)
       .sort((a, b) => a - b);
     years.forEach((moment, index) => events.push({
@@ -585,7 +631,7 @@ function snapshotIndex(data) {
   const parentEvidenceByEntity = new Map();
   for (const edge of hierarchyEdgesForSnapshot) {
     for (const state of edge.states || []) {
-      const moment = relationEffectiveYear(state, timepointById);
+      const moment = affiliationEffectiveYear(state, timepointById);
       const timepoint = timepointById.get(state.subject_timepoint_id);
       if (moment == null || !timepoint) continue;
       if (!parentEvidenceByEntity.has(timepoint.entity_id)) parentEvidenceByEntity.set(timepoint.entity_id, []);
@@ -597,25 +643,37 @@ function snapshotIndex(data) {
   for (const [entityId, entity] of entityById) {
     const timepoints = timepointsByEntity.get(entityId) || [];
     for (const timepoint of timepoints) effects.set(timepoint, classifyExistenceEffect(timepoint, entity));
+    const dated = timepoints.filter(isDated);
     const evidence = [
-      ...timepoints.filter(isDated).map(timepoint => {
+      ...dated.map(timepoint => {
         const possibleStart = timepoint.time_type === "bounded"
           && ["activate", "preserve"].includes(effects.get(timepoint));
+        const year = clampedEffectiveYear(timepoint, dated);
         return { kind: "timepoint", timepoint,
-          effectiveYear: possibleStart ? timepoint.year_start : effectiveYear(timepoint),
+          effectiveYear: possibleStart ? timepoint.year_start : year,
           // 数值区间到上界后确认已经发生；单年 bounded 只是计算锚点，仍保留不确定性。
           certainYear: possibleStart
             ? ((timepoint.year_end ?? timepoint.year_start) > timepoint.year_start ? timepoint.year_end : Infinity)
-            : effectiveYear(timepoint),
+            : year,
         };
       }),
       ...(allPresenceEvidence.get(entityId) || []).map(item => ({ kind: "relation", ...item })),
     ];
     const parents = parentEvidenceByEntity.get(entityId) || [];
+    // 最后一条记载所证明的年份（模糊时期取区间终点）。此后无罢废记载时只推定仍存在。
+    const lastEvidenceYear = Math.max(-Infinity, ...evidence.flatMap(item => [item.effectiveYear, item.certainYear])
+      .filter(Number.isFinite));
+    const presumedFrom = Number.isFinite(lastEvidenceYear) ? Math.floor(lastEvidenceYear) + 1 : Infinity;
+    // 弱推定：距最后一条记载超过 PRESUMPTION_STRONG_YEARS 年，或其间跨过元丰改制、南渡等全面重组。
+    const weakPresumedFrom = Number.isFinite(lastEvidenceYear)
+      ? Math.min(Math.floor(lastEvidenceYear) + PRESUMPTION_STRONG_YEARS + 1,
+        ...PRESUMPTION_BREAKPOINTS.filter(breakpoint => breakpoint > lastEvidenceYear))
+      : Infinity;
     localStates.set(entityId, {
-      evidence, parents,
+      evidence, parents, presumedFrom, weakPresumedFrom,
       boundaries: [...new Set([...evidence.flatMap(item => [item.effectiveYear, item.certainYear])
-        .filter(Number.isFinite), ...parents.map(item => item.moment)])].sort((a, b) => a - b),
+        .filter(Number.isFinite), ...parents.map(item => item.moment),
+        ...(Number.isFinite(presumedFrom) ? [presumedFrom, weakPresumedFrom] : [])])].sort((a, b) => a - b),
       // A local state is constant between its own evidence boundaries. Global
       // hierarchy/evolution filtering still runs below for every queried moment.
       states: new Map(), temporaryIntervals: temporaryEvidenceIntervals(entity, timepoints),
@@ -662,6 +720,9 @@ function entityPresence(index, year) {
   if (cacheable && index.presenceByYearEnd?.has(year)) return index.presenceByYearEnd.get(year);
   const currentTimepointByEntity = new Map();
   const possibleEntityIds = new Set();
+  // 推定存在：最后一条记载之后、无罢废记载（含弱推定）。视图按推定强弱淡化，不画虚线。
+  const presumedEntityIds = new Set();
+  const weakPresumedEntityIds = new Set();
   // 自身存续有明确起止（明确设立之后、其后有明确撤销）的实体：上级消失时不连带隐去。
   // 例如三司勾院 980 年设、986 年撤，983 年三司分为三部后它仍存续。
   const boundedEntityIds = new Set();
@@ -699,6 +760,8 @@ function entityPresence(index, year) {
       let currentState = null;
       let explicitlyDeactivated = false;
       let certain = false;
+      // 有“时间不精确”的证据支撑（模糊时期未到终点等，不含借年）：画虚线的“可能存在”。
+      let vague = false;
       let activatedAt = null; // 最近一次明确设立的生效时刻；明确撤销后清空
       for (const evidence of evidenceTimeline) {
         if (evidence.kind === "relation") {
@@ -707,7 +770,9 @@ function entityPresence(index, year) {
           // “复置、重建”等激活时间点。
           if (!explicitlyDeactivated) {
             exists = true;
-            certain ||= evidence.certain;
+            const settled = evidence.certain && (evidence.certainYear ?? evidence.effectiveYear) <= year;
+            certain ||= settled;
+            if (!settled && !evidence.borrowed) vague = true;
           }
           if (!currentState && evidence.timepoint) currentState = evidence.timepoint;
           continue;
@@ -717,6 +782,7 @@ function entityPresence(index, year) {
         if (effect === "activate") {
           exists = true;
           certain ||= evidence.certainYear <= year;
+          if (evidence.certainYear > year) vague = true;
           explicitlyDeactivated = false;
           activatedAt = evidence.effectiveYear;
         }
@@ -726,6 +792,7 @@ function entityPresence(index, year) {
           exists = subdivisionKeepsParent(timepoint, hierarchyParentTimepointIds, timepointById);
           explicitlyDeactivated = !exists;
           certain = exists;
+          vague = false;
           if (!exists) activatedAt = null;
         }
         else if (effect === "ignore") {
@@ -736,6 +803,7 @@ function entityPresence(index, year) {
         else {
           if (exists == null) exists = true;
           if (exists && evidence.certainYear <= year) certain = true;
+          else if (exists) vague = true;
         }
         currentState = timepoint;
       }
@@ -746,7 +814,11 @@ function entityPresence(index, year) {
         && item.effectiveYear >= activatedAt
         && effects.get(item.timepoint) === "deactivate"
       ));
-      state = { exists, currentState, bounded, activatedAt, certain };
+      // 推定存在：最后一条记载之后没有罢废记载；或当年只有借年证据支撑（年份来自对端事件）。
+      const presumed = exists && (year >= local.presumedFrom || (!certain && !vague));
+      if (presumed) certain = false;
+      const weakPresumed = presumed && year >= local.weakPresumedFrom;
+      state = { exists, currentState, bounded, activatedAt, certain, presumed, weakPresumed };
       local.states.set(intervalIndex, state);
     }
     let { exists, currentState } = state;
@@ -755,6 +827,8 @@ function entityPresence(index, year) {
       && !temporaryIntervals.some((interval) => interval.start <= year && year < interval.end)) exists = false;
     if (exists) currentTimepointByEntity.set(entityId, currentState);
     if (exists && !state.certain) possibleEntityIds.add(entityId);
+    if (exists && state.presumed) presumedEntityIds.add(entityId);
+    if (exists && state.weakPresumed) weakPresumedEntityIds.add(entityId);
     if (exists && state.bounded) boundedEntityIds.add(entityId);
     if (exists && state.activatedAt != null) activatedAtByEntity.set(entityId, state.activatedAt);
   }
@@ -770,14 +844,31 @@ function entityPresence(index, year) {
     if (!restoredLater) {
       currentTimepointByEntity.delete(entityId);
       possibleEntityIds.delete(entityId);
+      presumedEntityIds.delete(entityId);
+      weakPresumedEntityIds.delete(entityId);
     }
   }
-  const result = { currentTimepointByEntity, boundedEntityIds, activatedAtByEntity, possibleEntityIds };
+  const result = { currentTimepointByEntity, boundedEntityIds, activatedAtByEntity, possibleEntityIds, presumedEntityIds, weakPresumedEntityIds };
   if (cacheable) {
     if (!index.presenceByYearEnd) index.presenceByYearEnd = new Map();
     index.presenceByYearEnd.set(year, result);
   }
   return result;
+}
+
+/** 各实体存在状态（确定、可能、推定、弱推定）可能变化的时刻，供沿革图在无记载的年份补取截面。 */
+export function existenceBoundaryMoments(data, entityIds) {
+  const { localStates } = snapshotIndex(data);
+  const moments = new Set();
+  for (const id of entityIds) for (const moment of localStates.get(id)?.boundaries || []) moments.add(moment);
+  return [...moments].sort((a, b) => a - b);
+}
+
+/** 截面中某实体的存在状态：certain 确定、possible 可能（时间不精确）、presumed 推定、weak 弱推定；不存在为 null。 */
+export function existenceStateOf(snapshot, entityId) {
+  if (!snapshot.entityIds.has(entityId)) return null;
+  if (snapshot.presumedEntityIds?.has(entityId)) return snapshot.weakPresumedEntityIds?.has(entityId) ? "weak" : "presumed";
+  return snapshot.possibleEntityIds?.has(entityId) ? "possible" : "certain";
 }
 
 export function buildMomentSnapshot(data, moment) {
@@ -893,7 +984,9 @@ export function buildMomentSnapshot(data, moment) {
   if (staffEdges.some((edge) => edge.carriedFrom != null)) {
     staffEdges.sort((a, b) => (staffOrder.get(a.id) ?? Infinity) - (staffOrder.get(b.id) ?? Infinity));
   }
-  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, possibleEntityIds: new Set(presence.possibleEntityIds), hierarchyEdges, staffEdges, unparentedIds, independentIds,
+  return { year: calendarYear, moment, currentTimepointByEntity, entityIds, possibleEntityIds: new Set(presence.possibleEntityIds),
+    presumedEntityIds: new Set(presence.presumedEntityIds),
+    weakPresumedEntityIds: new Set(presence.weakPresumedEntityIds), hierarchyEdges, staffEdges, unparentedIds, independentIds,
     renamedFrom,
     relationEvents: relationEvents.filter(event => event.effectiveMoment <= moment) };
 }

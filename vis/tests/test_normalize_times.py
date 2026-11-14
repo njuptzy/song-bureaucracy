@@ -60,29 +60,26 @@ class NormalizeTimesTest(unittest.TestCase):
 
     def test_undated_and_pre_song(self):
         song = normalize_time("宋代（未载具体年月）")
-        self.assertEqual((song.year_start, song.year_end), (None, None))
-        self.assertEqual(song.time_type, "undated")
+        self.assertEqual((song.year_start, song.year_end), (960, 1279))
+        self.assertEqual(song.time_type, "bounded")
         self.assertEqual(normalize_time("魏文帝黄初三年").time_type, "pre_song")
 
-    def test_generic_song_period_does_not_anchor_to_960(self):
-        for raw in (
-            "宋代",
-            "两宋",
-            "宋代（未载具体年月）",
-            "宋代（左右厢店宅务）",
-            "宋代千户以上县",
-            "北宋",
-            "北宋时期",
-            "北宋（未载具体年月）",
-            "北宋（司天监时期）",
-            "南宋",
-            "南宋时期",
-            "南宋（太府寺八案制）",
-        ):
+    def test_generic_song_period_is_whole_dynasty_range(self):
+        # 只写朝代：记为整个朝代的区间，并标“仅知属于”，供截面计算排除（不锚定到 960）。
+        expected = {
+            "宋代": (960, 1279), "两宋": (960, 1279), "宋": (960, 1279),
+            "宋代（未载具体年月）": (960, 1279), "宋代（左右厢店宅务）": (960, 1279),
+            "宋代千户以上县": (960, 1279),
+            "北宋": (960, 1127), "北宋时期": (960, 1127), "北宋（未载具体年月）": (960, 1127),
+            "北宋（司天监时期）": (960, 1127),
+            "南宋": (1127, 1279), "南宋时期": (1127, 1279), "南宋（太府寺八案制）": (1127, 1279),
+        }
+        for raw, span in expected.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
-                self.assertEqual((item.year_start, item.year_end), (None, None))
-                self.assertEqual(item.time_type, "undated")
+                self.assertEqual((item.year_start, item.year_end), span)
+                self.assertEqual(item.time_type, "bounded")
+                self.assertTrue(item.parse_note.startswith("仅知属于"))
 
     def test_known_invalid(self):
         self.assertEqual(normalize_time("南宋宣庆二年").time_type, "unresolved")
@@ -113,7 +110,8 @@ class NormalizeTimesTest(unittest.TestCase):
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
                 self.assertEqual((item.year_start, item.year_end), (year, year))
-                self.assertEqual(item.time_type, "bounded")
+                # 只有“以前”起点未知，仍为模糊锚点；“以后/起”按确切年。
+                self.assertEqual(item.time_type, "bounded" if raw.endswith("前") else "exact")
 
     def test_invalid_era_year_does_not_fall_back_to_era_range(self):
         item = normalize_time("北宋淳化九年")
@@ -139,19 +137,47 @@ class NormalizeTimesTest(unittest.TestCase):
         self.assertEqual((item.year_start, item.year_end), (1063, 1063))
         self.assertEqual(item.time_type, "exact")
 
-    def test_fuzzy_song_periods_receive_numeric_anchors(self):
+    def test_fuzzy_song_periods_become_ranges(self):
+        # 模糊时期记为区间；起止相同的是边界年（即位、元丰改制），不是模糊时期。
         expected = {
-            "北宋初": 960,
-            "北宋前期": 960,
-            "北宋英宗即位之初": 1063,
-            "北宋元丰改制后": 1082,
-            "南宋初": 1127,
+            "北宋初": (960, 997),
+            "宋初": (960, 997),
+            "北宋前期": (960, 1081),
+            "南宋初": (1127, 1162),
+            "南宋前期": (1127, 1189),
+            "北宋后期": (1085, 1127),
+            "熙宁": (1068, 1077),
+        }
+        for raw, span in expected.items():
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.year_start, item.year_end), span)
+                self.assertEqual(item.time_type, "bounded")
+
+    def test_boundary_years_are_exact(self):
+        # 起止同年的边界年（改制、即位）是确定年份，不是模糊时期。
+        expected = {
+            "北宋英宗即位之初": 1063, "北宋徽宗即位": 1100,
+            "北宋元丰改制后": 1082, "北宋元丰新制": 1082, "五代、宋": 960,
         }
         for raw, year in expected.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
                 self.assertEqual((item.year_start, item.year_end), (year, year))
-                self.assertEqual(item.time_type, "bounded")
+                self.assertEqual(item.time_type, "exact")
+
+    def test_after_boundaries_are_exact_before_boundaries_stay_bounded(self):
+        # “X以后/自X起”到边界年记载必已成立，按确切年；“X以前”起点未知，仍为模糊锚点。
+        after = {"元丰以后": 1085, "北宋元丰后": 1085, "北宋英宗即位后": 1063,
+                 "北宋神宗朝起": 1067, "北宋元祐以后至南宋": 1094}
+        for raw, year in after.items():
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.year_start, item.year_end, item.time_type), (year, year, "exact"))
+        self.assertEqual(normalize_time("唐贞观后").time_type, "pre_song")
+        for raw in ("天圣前", "北宋天圣以前（年月未载）", "北宋英宗即位前"):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_time(raw).time_type, "bounded")
 
     def test_parseable_pre_song_dates_keep_numeric_years(self):
         expected = {
@@ -176,7 +202,7 @@ class NormalizeTimesTest(unittest.TestCase):
 
     def test_institution_name_does_not_collide_with_pre_song_era(self):
         item = normalize_time("北宋（司天监时期）")
-        self.assertEqual((item.year_start, item.time_type), (None, "undated"))
+        self.assertEqual((item.year_start, item.year_end, item.time_type), (960, 1127, "bounded"))
         self.assertEqual(normalize_time("南朝梁天监七年").year_start, 508)
 
     def test_only_genuinely_unparseable_values_lack_year(self):

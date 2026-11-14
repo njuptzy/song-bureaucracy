@@ -108,10 +108,11 @@ html, body {
   z-index: 20;
   max-width: 360px;
   padding: 10px 12px;
-  background: rgba(254, 254, 254, 0.97);
-  border: 1px solid var(--line);
-  border-top: 3px solid var(--trunk);
-  box-shadow: 0 6px 18px rgba(53, 23, 4, 0.18);
+  /* 全站统一悬停卡：纸纹与整页对齐（fixed），细墨线框，无投影、无色条 */
+  background: var(--paper) url("./main-project/paper.png") center / cover fixed;
+  border: 1px solid rgba(145, 128, 105, 0.6);
+  box-shadow: none;
+  color: #563905;
   font-size: 12px;
   line-height: 1.65;
   pointer-events: none;
@@ -128,6 +129,12 @@ html, body {
 .tooltip .muted, .drawer .muted { color: var(--ink-soft); }
 .tooltip ul, .drawer ul { margin: 2px 0 0; padding-left: 16px; }
 .tooltip .hint { margin-top: 4px; color: var(--gold); }
+/* 悬停卡片：与侧栏同一纸墨样式，但只给简要，限高 */
+.tooltip { max-width: 300px; max-height: 320px; overflow: hidden; }
+.tooltip .tip-note { margin: 2px 0 0; color: var(--ink); }
+.tooltip .tip-note .muted { font-size: 11px; }
+.tooltip blockquote { margin: 3px 0 0; padding: 2px 8px; background: transparent; border-left: 2px solid var(--gold-soft); font-size: 11.5px; color: var(--ink-soft); line-height: 1.55; }
+.tooltip .tip-cite { margin: 1px 0 4px; font-size: 11px; color: var(--ink-soft); }
 
 .drawer {
   position: fixed;
@@ -289,18 +296,19 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 [data-palette="spine"] #chart .band[data-depth="4"]:not(.is-selected) > rect,
 [data-palette="spine"] #chart .band[data-depth="3"]:not(.is-selected) > path.band-shape,
 [data-palette="spine"] #chart .band[data-depth="4"]:not(.is-selected) > path.band-shape { fill: #ffffff; stroke: #d6cdbd; stroke-width: 0.5; }
-[data-palette="spine"] #chart .family-frame[data-depth="1"] { fill: rgba(145, 128, 105, 0.22); stroke: rgba(117, 97, 86, 0.6); stroke-width: 0.8; }
+[data-palette="spine"] #chart .family-frame[data-depth="1"] { fill: rgba(145, 128, 105, 0.22); }
 /* 聚焦时组框只在上级自己那一行铺底色（下伸包住下级的部分只留外框线），颜色与组框一致 */
 [data-palette="spine"] #chart .family-frame-head[data-depth="1"] { fill: rgba(145, 128, 105, 0.22); }
 [data-palette="spine"] #chart .family-frame-head[data-depth="2"] { fill: #fffdf8; }
 [data-palette="spine"] #chart .family-frame-head[data-depth="3"] { fill: #ffffff; }
-[data-palette="spine"] #chart .family-frame[data-depth="2"] { fill: #fffdf8; stroke: #c4b9a5; stroke-width: 0.6; }
-[data-palette="spine"] #chart .family-frame[data-depth="3"] { fill: #ffffff; stroke: #d6cdbd; stroke-width: 0.5; }
+[data-palette="spine"] #chart .family-frame[data-depth="2"] { fill: #fffdf8; }
+[data-palette="spine"] #chart .family-frame[data-depth="3"] { fill: #ffffff; }
+/* 上下级组框：灰褐实线，比下级机构的虚线框更清楚；不随存续状态变虚、变淡（不确定性只画在机构自己的框上） */
+[data-palette="spine"] #chart .family-frame { stroke: #756156; stroke-width: 1.3; stroke-dasharray: none; }
 /* 时间不确定用清楚的完整虚线表达，浅底与边框分别控制。 */
 [data-palette="spine"] #chart .band:not(.is-selected) > .possible-outline,
 [data-palette="spine"] #chart .band[data-depth]:not(.is-selected) > rect.possible-outline,
 [data-palette="spine"] #chart .band[data-depth]:not(.is-selected) > path.possible-outline,
-[data-palette="spine"] #chart .family-frame.possible-outline:not(.is-selected),
 [data-palette="spine"] #chart .band.possible-outline:not(.is-selected) {
   stroke: #756156;
   stroke-opacity: 0.9;
@@ -320,6 +328,9 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 /* 固定焦点仍保留完整上下文；淡显条带及按钮继续接收点击。 */
 #chart.is-selected-view .chart-zoom > g:not(.grid-layer):not(.overlay-layer):not(.top-event-notes):not(.far-links) > *:not(.root-strip):not(.ctx-summary):not(.hover-on):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.26; }
 #chart.is-selected-view .chart-zoom .hover-related { opacity: 0.8; }
+/* 相关机构的组框保持原色，层级关系不被聚焦淡化 */
+#chart.is-selected-view .chart-zoom .family-frame.hover-related,
+#chart.is-hovering .chart-zoom .family-frame.hover-related { opacity: 1; }
 /* 编制层里同时有聚焦机构的编制行和别的机构的 ◆：按条目各自虚化，不因整层含聚焦元素而全部照常 */
 #chart.is-hovering:not(.is-selected-view) .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.15; }
 #chart.is-selected-view .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.26; }
@@ -360,9 +371,9 @@ body.is-embedded { background: transparent; }
   box-sizing: border-box;
   max-width: min(360px, calc(100vw - 16px));
   padding: 12px 14px;
-  background: #f5f3ec url("./main-project/paper.png") center / cover;
+  background: #f5f3ec url("./main-project/paper.png") center / cover fixed;
   color: #563905;
-  border: 1px solid #918069;
+  border: 1px solid rgba(145, 128, 105, 0.6);
   box-shadow: none;
   border-radius: 0;
   font-family: AdobeSongStd-Light-GBpc-EUC-H, "Songti SC", serif;

@@ -34,6 +34,15 @@ function quotaSegments(spans, name) {
       previous.end = end;
       continue;
     }
+    // 同一年内先记“复置某官”（未载员额）、稍后才记“某官一员”：一年内由未载变为有数不算变化，合成一段写上员额。
+    // 反方向（已知员额之后未载）不合并，已知员额不往后延伸。
+    const unknown = (sig) => sig === JSON.stringify([null]);
+    if (previous?.end === start && start - previous.start <= 1 && unknown(previous.signature)
+      && values.length === 1 && values[0] != null) {
+      const quota = values[0];
+      Object.assign(previous, { end, quota, signature, quotaDescription: quotaText(quota), displayQuota: ` ${quotaText(quota)}` });
+      continue;
+    }
     const conflict = values.length > 1;
     const quota = conflict ? null : values[0];
     const quotaDescription = conflict ? `员额记载存在差异：${values.map(quotaText).join('／')}`
@@ -44,6 +53,23 @@ function quotaSegments(spans, name) {
       signature });
   }
   return segments.map(({ signature, ...segment }) => segment);
+}
+
+// 一行可能由几条编制记载合成（如“权某官”并入本职）：只要其中一条确定，这一职位就确定，同一时段取最强的状态；相邻同状态的段合并。
+const STATE_STRENGTH = { certain: 3, presumed: 2, possible: 1, weak: 0 };
+export function mergeExistence(parts) {
+  const cuts = [...new Set(parts.flatMap(part => [part.start, part.end]))].sort((a, b) => a - b);
+  const merged = [];
+  for (let index = 0; index + 1 < cuts.length; index++) {
+    const start = cuts[index], end = cuts[index + 1];
+    const states = parts.filter(part => part.start <= start && start < part.end).map(part => part.state);
+    if (!states.length) continue;
+    const state = states.reduce((a, b) => (STATE_STRENGTH[a] >= STATE_STRENGTH[b] ? a : b));
+    const previous = merged.at(-1);
+    if (previous && previous.end === start && previous.state === state) previous.end = end;
+    else merged.push({ start, end, state });
+  }
+  return merged;
 }
 
 // Classification belongs to a dated staffing record, not to an office for all
@@ -64,8 +90,9 @@ export function buildStaffRows(posts, { orgTitle = '', staffPrefix = '', staffRo
     for (const span of post.intervals || []) {
       if (!Number.isFinite(span.start) || !Number.isFinite(span.end) || span.end <= span.start) continue;
       const type = normalizeType(span.type), key = `${type}|${name}`;
-      if (!groups.has(key)) groups.set(key, { name, type, role: staffRole(name), spans: [], events: [] });
+      if (!groups.has(key)) groups.set(key, { name, type, role: staffRole(name), spans: [], events: [], existenceParts: [] });
       groups.get(key).spans.push({ ...span, quota: normalizeQuota(span.quota) });
+      for (const part of post.existence || []) if (!groups.get(key).existenceParts.includes(part)) groups.get(key).existenceParts.push(part);
       for (const event of post.events || []) if (!groups.get(key).events.includes(event)) groups.get(key).events.push(event);
     }
   }
@@ -120,7 +147,8 @@ export function buildStaffRows(posts, { orgTitle = '', staffPrefix = '', staffRo
           ...(segment.endTimepointIds.length ? { timepointIds: segment.endTimepointIds } : {}) });
       }
     });
-    return { ...group, segments, changes, first: segments[0].start };
+    const { existenceParts, ...rest } = group;
+    return { ...rest, existence: mergeExistence(existenceParts), segments, changes, first: segments[0].start };
   });
   // 按官员、吏员（及其他类别）分组：每组先一行小标题，组内各职位逐行列出（员额未载的也单独一行）
   const typeRank = type => (type === '官' ? 0 : type === '吏' ? 1 : type === '未分类' ? 3 : 2);

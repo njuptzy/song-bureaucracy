@@ -1,6 +1,10 @@
 // 三司沿革图各版本共用：分期、节点、史料卡片、时间比例尺、数据整理、提示与详情。
 // 与具体机构有关的（时间范围、分期、大事、史料卡片、编制条、合称）取自机构配置（config.js → configs/<id>.js）
 import CONFIG from "./config.js";
+import { installHoverTips } from "./main-project/hover_tip.js?v=3";
+
+// 原生 title 提示统一换成与纸纹对齐的悬停卡（与主项目同一模块）
+installHoverTips({ paperUrl: new URL("./main-project/paper.png", import.meta.url).href });
 
 const d3 = globalThis.d3;
 

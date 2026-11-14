@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""把全库补抽候选（agent-v0612/supplement.py 的 candidates.db）写入结果库。
+"""把全库补抽候选（tools/post-extraction/supplement.py 的 candidates.db）写入结果库。
 
 用法：
-    python3 vis/backend/apply_supplement_candidates.py \
+    python3 tools/post-extraction/apply_supplement_candidates.py \
         --candidates <candidates.db> --dictionary <辞典库> --target <结果库副本> --report-dir <报告目录>
 写主库必须另加 --allow-master，并且应先在副本上试写、审过报告。
 
@@ -32,7 +32,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "agent-v0612"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO / "vis" / "backend"))
 from entry_writer import EntryWriter  # noqa: E402
 from migrate_supplement_schema import migrate as migrate_schema  # noqa: E402

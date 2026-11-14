@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import sys
 
-_PATH = Path(__file__).resolve().parents[1] / 'vis/backend/normalize_times.py'
+_PATH = Path(__file__).resolve().parents[2] / 'vis/backend/normalize_times.py'
 _SPEC = importlib.util.spec_from_file_location('_relation_calendar_tables', _PATH)
 _TABLES = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _TABLES

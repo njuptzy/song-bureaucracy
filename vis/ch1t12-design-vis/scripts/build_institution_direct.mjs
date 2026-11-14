@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { filterSongData } from '../src/utils/song_scope.js';
-import { buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives } from '../src/utils/snapshot.js';
+import { buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives, existenceBoundaryMoments, existenceStateOf } from '../src/utils/snapshot.js';
+import { hierarchyTimeEncoding } from '../src/utils/hierarchy_time_encoding.js';
+import { staffEdgeStateOf } from '../src/utils/staff_state.js';
 import { correctDirectData, readDatabaseEvidence } from './build_sansi_direct_semantics.mjs';
 import { temporalMoment } from './lib/direct_data_semantics.mjs';
 
@@ -332,8 +334,42 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   }
   const label = (moment) => momentLabels.get(moment?.toFixed(6)) || `${Math.floor(moment)}年`;
   const allMoments = [...moments].sort((a, b) => a - b);
+  // 存在状态（确定、可能、推定、弱推定）按截面逐时刻记录；状态变化的年份不一定有记载，另行补取。
+  // 色带画在上级框里，同时表示“存在”和“隶属此上级”，取两者中较弱者；隶属确定与否与层级图连线同一规则。
+  const existenceAt = new Map();
+  const staffExistenceAt = new Map();
+  const relationRows = new Map((data.timelineRelations || []).map((row) => [String(row.id), row]));
+  const STATE_STRENGTH = { certain: 3, presumed: 2, possible: 1, weak: 0 };
+  const weaker = (a, b) => (STATE_STRENGTH[a] <= STATE_STRENGTH[b] ? a : b);
+  const affiliationStateOf = (edge, moment) => {
+    const encoding = hierarchyTimeEncoding(edge, pointById, relationRows, entityById, moment);
+    if (!encoding.uncertain) return 'certain';
+    return encoding.effectivePrecision === 'borrowed' ? 'presumed' : 'possible';
+  };
+  const recordExistence = (moment, snapshot) => {
+    const edgesByChild = new Map();
+    for (const edge of snapshot.hierarchyEdges) {
+      if (!edgesByChild.has(edge.child)) edgesByChild.set(edge.child, []);
+      edgesByChild.get(edge.child).push(edge);
+    }
+    existenceAt.set(moment, new Map(scope.orgIds.map((id) => {
+      let state = existenceStateOf(snapshot, id);
+      if (state) for (const edge of edgesByChild.get(id) || []) state = weaker(state, affiliationStateOf(edge, moment));
+      return [id, state];
+    })));
+    // 编制行的状态（机构、官职、关系时间、本机构此官的记载新旧取最弱），与色带同样逐时刻记录。
+    const staffStates = new Map();
+    for (const edge of snapshot.staffEdges) if (scope.family.has(edge.org) && scope.officials.has(edge.official)) {
+      const key = `${edge.org}:${edge.official}`;
+      const state = staffEdgeStateOf(data, snapshot, edge);
+      // 同一机构同一官职有几条记载并存时，任一条确定即确定，取较强者。
+      staffStates.set(key, staffStates.has(key) && weaker(staffStates.get(key), state) === state ? staffStates.get(key) : state);
+    }
+    staffExistenceAt.set(moment, staffStates);
+  };
   for (const moment of allMoments) {
     const snapshot = buildMomentSnapshot(data, moment);
+    recordExistence(moment, snapshot);
     const parentsOf = new Map();
     for (const edge of snapshot.hierarchyEdges) {
       if (!parentsOf.has(edge.child)) parentsOf.set(edge.child, []);
@@ -382,6 +418,35 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     }
     for (const [key, interval] of openStaff) if (!currentStaff.has(key)) { interval.end = moment; openStaff.delete(key); }
   }
+  // 模糊纪年的隶属在区间起点可能、终点确定，两端都要取样。
+  const affiliationBoundaries = [...candidatePoints].map((id) => pointById.get(id))
+    .filter((point) => point?.time_type === 'bounded').flatMap((point) => [point.year_start, point.year_end])
+    .filter(Number.isFinite);
+  // 编制行：官职本身的存在边界，以及本机构此官记载之后转为推定、弱推定的年份。
+  const staffEvidence = data.staffEdges.filter((edge) => scope.family.has(edge.org) && scope.officials.has(edge.official))
+    .flatMap((edge) => edge.states || []).flatMap((state) => [state.subject_timepoint_id, state.object_timepoint_id])
+    .map((id) => pointById.get(id)).map((point) => (point?.time_type === 'bounded' ? point.year_start : timepointMoment(point)))
+    .filter(Number.isFinite);
+  const staffBoundaries = [...existenceBoundaryMoments(data, [...scope.officials]), 1082, 1127,
+    ...staffEvidence.flatMap((moment) => [Math.floor(moment) + 1, Math.floor(moment) + 31])];
+  for (const moment of [...existenceBoundaryMoments(data, scope.orgIds), ...affiliationBoundaries, ...staffBoundaries]) {
+    if (moment < start || moment >= end || existenceAt.has(moment)) continue;
+    recordExistence(moment, buildMomentSnapshot(data, moment));
+  }
+  const existenceMoments = [...existenceAt.keys()].sort((a, b) => a - b);
+  const existenceOf = (id, table = existenceAt) => {
+    const segments = [];
+    existenceMoments.forEach((moment, index) => {
+      const state = table.get(moment).get(id) ?? null;
+      const next = existenceMoments[index + 1] ?? end;
+      const last = segments.at(-1);
+      if (last && last.state === state && Math.abs(last.end - moment) < EPS) last.end = next;
+      else segments.push({ start: moment, end: next, state });
+    });
+    // 按最终显示范围裁剪：范围精化后与显式指定同一范围的结果一致。
+    return segments.filter((segment) => segment.state != null && segment.end > start + EPS && segment.start < end - EPS)
+      .map((segment) => ({ ...segment, start: Math.max(start, segment.start), end: Math.min(end, segment.end) }));
+  };
   if (options.start == null || options.end == null) {
     const refined = refineInstitutionRange(data, scope, orgIntervals, [start, end], options, officialRecords);
     if (refined[0] !== start || refined[1] !== end) {
@@ -433,6 +498,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       scopeRole: scope.rootIdentityIds.has(id) ? 'root' : scope.family.has(id) ? 'descendant' : 'related',
       collectiveProvenance: incoming.filter((edge) => edge.viaCollective != null).map((edge) => ({ parent: edge.parent, collective: edge.viaCollective, relationIds: sorted((edge.states || []).flatMap((state) => state.sourceRelationIds || [])) })),
       undated: intervals.length > 0 && intervals.every((interval) => interval.displayOnly), displayOmission,
+      existence: existenceOf(id),
       intervals: intervals.map((interval) => ({ ...interval, startLabel: interval.startLabel || ownLabel(interval.start), endLabel: interval.end === end ? '显示范围结束' : interval.endLabel || ownLabel(interval.end) })),
       events: events.filter((event) => event.moment != null && event.moment >= start && event.moment < end).sort((a, b) => a.moment - b.moment || a.id - b.id),
       undatedEvents: events.filter((event) => event.moment == null),
@@ -441,7 +507,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   });
   const staff = [...staffIntervals].map(([key, intervals]) => {
     const [org, official] = key.split(':').map(Number);
-    return { id: key, org, official, title: titleOf(official), intervals: intervals.map((span) => ({ ...span, startLabel: label(span.start), endLabel: span.end === end ? '显示范围结束' : label(span.end) })) };
+    return { id: key, org, official, title: titleOf(official), existence: existenceOf(key, staffExistenceAt), intervals: intervals.map((span) => ({ ...span, startLabel: label(span.start), endLabel: span.end === end ? '显示范围结束' : label(span.end) })) };
   });
   // Keep undated staffing rather than silently dropping officials from the selected scope.
   for (const edge of data.staffEdges.filter((item) => scope.family.has(item.org))) {

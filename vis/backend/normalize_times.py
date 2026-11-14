@@ -21,7 +21,7 @@ DEFAULT_SOURCE = ROOT / "vis/data/song_bureaucracy_best.db"
 DEFAULT_OUTPUT = ROOT / "vis/data/song_bureaucracy_visualization.db"
 DEFAULT_REPORT = ROOT / "vis/reports/time-normalization-report.md"
 
-NORMALIZATION_VERSION = "1.5.1"
+NORMALIZATION_VERSION = "1.6.2"
 REFERENCE_SOURCES = {
     "year_era_table": (
         "教育部《重编国语辞典修订本》附录：中国历代年号表（宋，960—1279）",
@@ -223,30 +223,32 @@ PRE_SONG_MARKERS = (
 )
 KNOWN_INVALID_TIMES = {"北宋东京", "南宋官品", "南宋宣庆二年"}
 
-# 模糊时期在截面计算中需要一个可用的公元年。这里记录的是“采用哪个
-# 边界作为计算锚点”，并不把原文升级为精确纪年；返回类型仍为 bounded。
-# 规则从具体到一般匹配，避免“北宋元丰改制后”先被“北宋”截获。
-TIME_ANCHOR_PATTERNS: tuple[tuple[re.Pattern[str], int, str], ...] = (
-    (re.compile(r"五代、宋"), 960, "跨五代、宋的时间按进入宋朝的960年锚定"),
-    (re.compile(r"元丰(?:改制|新制)前"), 960, "元丰改制前，按北宋起点锚定"),
-    (re.compile(r"元丰(?:改制|新制)(?:后|以后)?"), 1082, "元丰改制按元丰五年锚定"),
-    (re.compile(r"北宋末、?南宋初|南宋初|南宋中兴以来"), 1127,
-     "南宋初按南宋起点锚定"),
-    (re.compile(r"宋立国之初|北宋建国之初|宋初|北宋初|宋前期|北宋前期"), 960,
-     "宋初、宋前期按宋朝起点锚定"),
-    (re.compile(r"(?:北宋)?太祖朝"), 960, "太祖朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?太宗朝"), 976, "太宗朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?真宗朝"), 997, "真宗朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?仁宗朝"), 1022, "仁宗朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?英宗(?:朝|即位)"), 1063, "英宗朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?神宗朝"), 1067, "神宗朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?哲宗朝"), 1085, "哲宗朝按即位年锚定"),
-    (re.compile(r"(?:北宋)?徽宗(?:朝|即位)"), 1100, "徽宗朝按即位年锚定"),
-    (re.compile(r"(?:南宋)?高宗朝"), 1127, "高宗朝按即位年锚定"),
-    (re.compile(r"(?:南宋)?孝宗朝"), 1162, "孝宗朝按即位年锚定"),
-    (re.compile(r"(?:南宋)?理宗朝"), 1224, "理宗朝按即位年锚定"),
+# 模糊时期记为区间（bounded）：只知事件落在区间内某一年，不把原文升级为精确纪年。
+# 起止相同的条目是确定的边界年而非模糊时期（如“元丰改制”指元丰五年、“英宗即位”指即位年），记为 exact。
+# 规则从具体到一般匹配，避免“北宋元丰改制后”先被“北宋”截获、“南宋前期”被“宋前期”截获。
+TIME_RANGE_PATTERNS: tuple[tuple[re.Pattern[str], int, int, str], ...] = (
+    (re.compile(r"五代、宋"), 960, 960, "跨五代、宋的时间按进入宋朝的960年锚定"),
+    (re.compile(r"元丰(?:改制|新制)前"), 960, 1081, "元丰改制前，约束在宋初至元丰改制"),
+    (re.compile(r"元丰(?:改制|新制)(?:后|以后)?"), 1082, 1082, "元丰改制按元丰五年锚定"),
+    (re.compile(r"南宋中兴以来"), 1127, 1127, "南宋中兴以来，按南宋起点锚定"),
+    (re.compile(r"北宋末、?南宋初|南宋初"), 1127, 1162, "南宋初，约取高宗朝"),
+    (re.compile(r"南宋前期"), 1127, 1189, "南宋前期，约取高宗、孝宗朝"),
+    (re.compile(r"宋立国之初|北宋建国之初|宋初|北宋初"), 960, 997, "宋初，约取太祖、太宗朝"),
+    (re.compile(r"宋前期|北宋前期"), 960, 1081, "宋前期，约取元丰改制以前"),
+    (re.compile(r"(?:北宋)?英宗即位"), 1063, 1063, "英宗即位年"),
+    (re.compile(r"(?:北宋)?徽宗即位"), 1100, 1100, "徽宗即位年"),
+    (re.compile(r"(?:北宋)?太祖朝"), 960, 976, "太祖在位期"),
+    (re.compile(r"(?:北宋)?太宗朝"), 976, 997, "太宗在位期"),
+    (re.compile(r"(?:北宋)?真宗朝"), 997, 1022, "真宗在位期"),
+    (re.compile(r"(?:北宋)?仁宗朝"), 1022, 1063, "仁宗在位期"),
+    (re.compile(r"(?:北宋)?英宗朝"), 1063, 1067, "英宗在位期"),
+    (re.compile(r"(?:北宋)?神宗朝"), 1067, 1085, "神宗在位期"),
+    (re.compile(r"(?:北宋)?哲宗朝"), 1085, 1100, "哲宗在位期"),
+    (re.compile(r"(?:北宋)?徽宗朝"), 1100, 1125, "徽宗在位期"),
+    (re.compile(r"(?:南宋)?高宗朝"), 1127, 1162, "高宗在位期"),
+    (re.compile(r"(?:南宋)?孝宗朝"), 1162, 1189, "孝宗在位期"),
+    (re.compile(r"(?:南宋)?理宗朝"), 1224, 1264, "理宗在位期"),
 )
-
 PRE_SONG_TIME_ANCHORS: tuple[tuple[re.Pattern[str], int, str], ...] = (
     (re.compile(r"鲁襄公二十七年"), -546, "鲁襄公二十七年，公元前546年"),
     (re.compile(r"战国秦武王二年"), -309, "秦武王二年，公元前309年"),
@@ -524,6 +526,15 @@ def make_time_anchor(year: int, note: str, *, pre_song: bool = False) -> Normali
     )
 
 
+def make_exact_year(year: int, note: str) -> Normalized:
+    """Return a definite year given by an explicit boundary (e.g. “元丰改制”“元丰以后”)."""
+    return Normalized(
+        year, year, None, 0, None, None, 0, None,
+        None, None, None, None,
+        make_sort_order(year, None, 0, None), "exact", note,
+    )
+
+
 def make_bounded_range(start: int, end: int, note: str) -> Normalized:
     """Return an uncertain period with both known historical boundaries."""
     return Normalized(
@@ -545,6 +556,8 @@ def make_undated(note: str) -> Normalized:
 
 def is_generic_song_period(raw: str) -> bool:
     """Whether ``raw`` only says Song dynasty, without a temporal boundary."""
+    if raw in ("宋", "宋时", "宋朝"):
+        return True
     if not raw.startswith(("宋代", "两宋", "北宋", "南宋")):
         return False
     generic_named_periods = {
@@ -597,10 +610,13 @@ def normalize_time(raw: str) -> Normalized:
             make_sort_order(year, None, 0, None), "exact", note,
         )
 
-    # 裸写“宋代/北宋/南宋”只限定朝代，不能证明事件发生于朝代起点；
-    # 只有“宋初/南宋初”等明确指向边界的表达才进入下方锚点规则。
+    # 裸写“宋代/北宋/南宋”只限定朝代：记为整个朝代的区间，不能证明事件发生于朝代起点。
     if is_generic_song_period(raw):
-        return make_undated("仅知属于宋代，未载可用于年份截面的具体时间")
+        if raw.startswith("北宋"):
+            return make_bounded_range(960, 1127, "仅知属于北宋，未载具体年份")
+        if raw.startswith("南宋"):
+            return make_bounded_range(1127, 1279, "仅知属于南宋，未载具体年份")
+        return make_bounded_range(960, 1279, "仅知属于宋代，未载具体年份")
 
     named_range = NAMED_TIME_RANGES.get(raw)
     if named_range:
@@ -608,6 +624,9 @@ def normalize_time(raw: str) -> Normalized:
         if (re.search(r"(?:朝|间|时期)$", raw)
                 and not re.search(r"(?:后|前|起|以来|以后|以前)$", raw)):
             return make_bounded_range(start, end, note)
+        # “X以后/自X起/X以来”：到起始边界之年记载已成立，按确切年处理；“X以前”起点未知，仍为模糊锚点。
+        if "以前" not in note:
+            return make_exact_year(start, f"{note}；自起始边界之年确定")
         return make_time_anchor(start, f"{note}；按起始边界锚定")
 
     split = range_split(raw)
@@ -651,9 +670,12 @@ def normalize_time(raw: str) -> Normalized:
         year = -int(bce_match.group(1))
         return make_time_anchor(year, f"原文公元前年份：前{abs(year)}年", pre_song=True)
 
-    for pattern, year, note in TIME_ANCHOR_PATTERNS:
+    for pattern, start, end, note in TIME_RANGE_PATTERNS:
         if pattern.search(raw):
-            return make_time_anchor(year, note)
+            if start == end:
+                # 起止同年的是确定的边界年（元丰改制、英宗/徽宗即位等），按确切年处理。
+                return make_exact_year(start, note)
+            return make_bounded_range(start, end, note)
 
     era_matches = list(ERA_PATTERN.finditer(raw))
     if era_matches:
@@ -663,6 +685,9 @@ def normalize_time(raw: str) -> Normalized:
             anchor = 960 if any(marker in raw for marker in SONG_MARKERS) else start
             note = f"{era}以前，按可用时间范围起点锚定"
         elif "以后" in raw or re.search(rf"{re.escape(era)}后", raw):
+            # 取年号末年：到该年记载必已成立，按确切年处理；宋前年号仍为 pre_song。
+            if end >= 960:
+                return make_exact_year(end, f"{era}以后，自年号末年确定")
             anchor = end
             note = f"{era}以后，按年号末年锚定"
         elif "初" in raw:
@@ -677,22 +702,21 @@ def normalize_time(raw: str) -> Normalized:
         elif re.search(rf"{re.escape(era)}(?:年间|间|时期|朝)?$", raw):
             return make_bounded_range(start, end, f"仅识别到年号或年号时期：{era}")
         else:
-            anchor = start
-            note = f"仅识别到年号或年号时期：{era}；按元年锚定"
+            return make_bounded_range(start, end, f"仅识别到年号或年号时期：{era}")
         return make_time_anchor(anchor, note, pre_song=anchor < 960)
 
     if "北宋后期" in raw:
-        return make_time_anchor(1100, "北宋后期按徽宗即位年锚定")
+        return make_bounded_range(1085, 1127, "北宋后期，约取哲宗朝至北宋末")
     if "南宋后期" in raw:
-        return make_time_anchor(1190, "南宋后期按绍熙元年锚定")
+        return make_bounded_range(1189, 1279, "南宋后期，约取光宗朝至宋亡")
     if "宋代后期" in raw:
-        return make_time_anchor(1127, "宋代后期按南宋起点锚定")
+        return make_bounded_range(1127, 1279, "宋代后期，约取南宋")
     if "宋末" in raw:
-        return make_time_anchor(1275, "宋末按德祐元年锚定")
+        return make_bounded_range(1264, 1279, "宋末，约取度宗朝至宋亡")
     if "南宋" in raw:
-        return make_time_anchor(1127, "南宋模糊时间按南宋起点锚定")
+        return make_bounded_range(1127, 1279, "南宋模糊时间，约束在南宋")
     if any(marker in raw for marker in SONG_MARKERS) or "宋立国" in raw:
-        return make_time_anchor(960, "宋代模糊时间按宋朝起点锚定")
+        return make_bounded_range(960, 1279, "宋代模糊时间，约束在宋代")
 
     for pattern, year, note in PRE_SONG_TIME_ANCHORS:
         if pattern.search(raw):

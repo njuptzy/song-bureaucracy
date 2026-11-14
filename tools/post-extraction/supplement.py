@@ -1,6 +1,6 @@
 """Read-only whole-corpus supplementation; writes only a separate candidate store.
 
-python3 agent-v0612/supplement.py --help
+python3 tools/post-extraction/supplement.py --help
 """
 from __future__ import annotations
 import argparse, concurrent.futures, fcntl, hashlib, importlib.util, json, os, re, signal, sqlite3, threading, time

@@ -209,10 +209,15 @@ def _event_relationship_refs(event: dict) -> set[int]:
 
 def _normalized_time_payload(raw_time: str) -> dict:
     normalized = normalize_time(raw_time or "")
+    # 只写“宋代/北宋/南宋”的记载：库里记为整个朝代的区间，但不能据此确定某一年的存废或隶属，
+    # 发给前端时年份留空、不参与截面计算；区间放在 period_start/period_end 供显示。
+    dynasty_only = (normalized.parse_note or "").startswith("仅知属于")
     return {
         "raw_time": raw_time or "",
-        "year_start": normalized.year_start,
-        "year_end": normalized.year_end,
+        "year_start": None if dynasty_only else normalized.year_start,
+        "year_end": None if dynasty_only else normalized.year_end,
+        "period_start": normalized.year_start,
+        "period_end": normalized.year_end,
         "month": normalized.month,
         "is_leap_month": normalized.is_leap_month,
         "day": normalized.day,
@@ -223,7 +228,7 @@ def _normalized_time_payload(raw_time: str) -> dict:
         "day_text": normalized.day_text or "",
         "end_month_text": normalized.end_month_text or "",
         "end_day_text": normalized.end_day_text or "",
-        "sort_order": normalized.sort_order,
+        "sort_order": None if dynasty_only else normalized.sort_order,
         "time_type": normalized.time_type,
         "parse_note": normalized.parse_note or "",
     }
@@ -243,7 +248,7 @@ def _has_table(entries: sqlite3.Connection, table: str) -> bool:
     ).fetchone() is not None
 
 
-# 补抽新增的列（vis/backend/migrate_supplement_schema.py）；旧库没有时按空值处理。
+# 补抽新增的列（tools/post-extraction/migrate_supplement_schema.py）；旧库没有时按空值处理。
 SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system")
 SUPPLEMENT_RELATION_COLUMNS = ("staff_role", "quota_text", "quantity_kind")
 # 官职之间的正副、僚属关系；层级树沿用“上下级机构”的画法一并读取。

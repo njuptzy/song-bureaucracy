@@ -8,10 +8,10 @@
 逐条给出两个字段和逐字依据。结果只写入单独的结果库，不改主库；差异清单由 --report 生成，
 人工审过后再决定写回哪些。
 
-    python3 vis/backend/rejudge_event_types.py --pilot 200          # 试跑：抽样约 200 个机构
-    python3 vis/backend/rejudge_event_types.py --entities 999,1000  # 指定机构
-    python3 vis/backend/rejudge_event_types.py --show-prompt 999    # 只打印提示词，不调用
-    python3 vis/backend/rejudge_event_types.py --report             # 生成差异清单
+    python3 tools/post-extraction/rejudge_event_types.py --pilot 200          # 试跑：抽样约 200 个机构
+    python3 tools/post-extraction/rejudge_event_types.py --entities 999,1000  # 指定机构
+    python3 tools/post-extraction/rejudge_event_types.py --show-prompt 999    # 只打印提示词，不调用
+    python3 tools/post-extraction/rejudge_event_types.py --report             # 生成差异清单
 
 模型走 sub2api 的 gpt-5.6-sol（OpenAI 兼容接口），密钥读环境变量 SUB2API_API_KEY，
 或 agent-v0612/.env、仓库根目录 .env 中的同名变量。

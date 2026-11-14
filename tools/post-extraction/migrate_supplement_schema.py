@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """补抽信息所需的库结构：只加不改，可重复执行。
 
-用法：python3 vis/backend/migrate_supplement_schema.py <结果库路径>
+用法：python3 tools/post-extraction/migrate_supplement_schema.py <结果库路径>
 
-新增内容与 agent-v0612/supplement_contract.py 的候选字段一一对应：
+新增内容与 tools/post-extraction/supplement_contract.py 的候选字段一一对应：
 - Timepoints.attr_nature 任用性质（寄禄官/职事官/差遣/职名/加衔/吏职，随时期）
 - Timepoints.attr_system 人员系统（文官/武官/内侍/女官/内命妇/吏人/军职/技术官/宗室/僧道）
 - Relationships.staff_role 地位（长官/副贰/属官/吏人/兵匠）

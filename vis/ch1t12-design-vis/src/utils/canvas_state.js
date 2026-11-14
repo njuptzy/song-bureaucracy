@@ -146,6 +146,9 @@ export function sanitizeCanvasState(value) {
   if (typeof value.spaceAwareExpansion === "boolean") {
     state.spaceAwareExpansion = value.spaceAwareExpansion;
   }
+  if (typeof value.rowCollapseEnabled === "boolean") {
+    state.rowCollapseEnabled = value.rowCollapseEnabled;
+  }
   if (typeof value.showVirtualNodes === "boolean") {
     state.showVirtualNodes = value.showVirtualNodes;
   }

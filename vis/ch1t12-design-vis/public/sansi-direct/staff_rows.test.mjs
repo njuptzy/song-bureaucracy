@@ -89,3 +89,20 @@ test('机构中断后恢复，职位随之重新出现的（员额未载的吏�
   const open = buildStaffRows([post('孔目官', [10, 40, null, '吏'])], { orgIntervals: [{ start: 10, end: 40, endRecorded: false }] });
   assert.deepEqual(open.find(row => !row.header).changes.map(change => change.text), ['随机构置孔目官']);
 });
+
+test('合成一行的几条编制，同一时段取最强的状态，相邻同状态合并', () => {
+  const [row] = buildStaffRows([
+    { title: '判官', intervals: [{ start: 1000, end: 1050, quota: 2, type: '官' }],
+      existence: [{ start: 1000, end: 1010, state: 'certain' }, { start: 1010, end: 1050, state: 'presumed' }] },
+    { title: '权判官', intervals: [{ start: 1000, end: 1050, quota: null, type: '官' }],
+      existence: [{ start: 1000, end: 1030, state: 'certain' }, { start: 1030, end: 1050, state: 'weak' }] },
+  ], { orgTitle: '某院' }).filter(item => !item.header);
+  assert.deepEqual(row.existence, [
+    { start: 1000, end: 1030, state: 'certain' }, { start: 1030, end: 1050, state: 'presumed' }]);
+});
+
+test('员额由未载变为有数不切段，合成一段并写上员额', () => {
+  const [row] = build(post('某院副使', [1003, 1003.5, null], [1003.5, 1082, 1]));
+  assert.equal(row.segments.length, 1);
+  assert.deepEqual([row.segments[0].start, row.segments[0].end, row.segments[0].quota], [1003, 1082, 1]);
+});

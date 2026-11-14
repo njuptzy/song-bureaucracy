@@ -6,11 +6,13 @@ const point = (id,type,start,end=start) => ({id,entity_id:id,time:`原文${id}`,
 const points = new Map([[1,point(1,'exact',1000)],[2,point(2,'bounded',1000,1005)],[3,point(3,'range',1001,1003)],[4,point(4,'undated',null)]]);
 const edge = (a,b) => ({subject_timepoint_id:a,object_timepoint_id:b,effective_year:1005});
 test('保留两端原始纪年说明，生效来源为bounded时用短虚线',()=>{
-  const bounded=hierarchyTimeEncoding(edge(1,2),points);
-  assert.equal(bounded.dash,'5 3');
+  // 模糊端点从区间起点生效：关系生效年取 1000，到 1005 年才确定。
+  const bounded=hierarchyTimeEncoding({...edge(1,2),effective_year:1000},points);
+  assert.equal(bounded.dash,'2 1.5');
   assert.match(bounded.description,/原文2/);
-  assert.match(bounded.description,/1005年/);
-  assert.match(bounded.description,/1000—1005年解析，取上界1005年/);
+  assert.match(bounded.description,/1000—1005年解析，自1000年起可能、1005年起确定/);
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1000},points,new Map(),new Map(),1003).uncertain,true);
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1000},points,new Map(),new Map(),1005).uncertain,false);
   assert.equal(hierarchyTimeEncoding(edge(1,1),points).label,'纪年明确');
   assert.equal(hierarchyTimeEncoding(edge(1,3),points).label,'含区间纪年');
   assert.equal(hierarchyTimeEncoding(edge(1,4),points).label,'纪年依据不完整');
@@ -36,8 +38,14 @@ test('统称展开检查中间来源，来源未加载时不误称明确纪年',
 test('同一聚合边的当前状态决定线型，后续明确记载不受早期bounded污染',()=>{
   const data={entities:[{id:1,type:'机构'},{id:2,type:'机构'}],timepoints:{1:[point(1,'exact',1000)],2:[point(2,'bounded',1000,1005),{...point(3,'exact',1010),entity_id:2,event_type:'record',lifecycle_effect:'preserve'}]},hierarchyEdges:[{id:10,parent:1,child:2,periods:[{start:1005,time_type:'bounded'},{start:1010,time_type:'exact'}],states:[{id:10,subject_timepoint_id:1,object_timepoint_id:2},{id:11,subject_timepoint_id:1,object_timepoint_id:3}]}]};
   const lookup=new Map(Object.values(data.timepoints).flat().map(p=>[p.id,p]));
-  assert.equal(buildYearSnapshot(data,1004).hierarchyEdges.length,0);
-  assert.equal(hierarchyTimeEncoding(buildYearSnapshot(data,1005).hierarchyEdges[0],lookup).bounded,true);
+  // 模糊端点（1000—1005）的隶属从区间起点生效：1000—1004 年画虚线，1005 年起确定画实线。
+  assert.equal(buildYearSnapshot(data,999).hierarchyEdges.length,0);
+  const early=buildYearSnapshot(data,1002);
+  assert.equal(early.hierarchyEdges.length,1);
+  assert.equal(hierarchyTimeEncoding(early.hierarchyEdges[0],lookup,new Map(),new Map(),early.moment).uncertain,true);
+  const settled=buildYearSnapshot(data,1005);
+  assert.equal(hierarchyTimeEncoding(settled.hierarchyEdges[0],lookup,new Map(),new Map(),settled.moment).bounded,true);
+  assert.equal(hierarchyTimeEncoding(settled.hierarchyEdges[0],lookup,new Map(),new Map(),settled.moment).uncertain,false);
   assert.equal(hierarchyTimeEncoding(buildYearSnapshot(data,1010).hierarchyEdges[0],lookup).bounded,false);
 });
 
@@ -62,7 +70,7 @@ test('早期模糊端点不影响较晚明确生效时刻，反向亦同',()=>{
     assert.equal(encoding.uncertain,false);
     assert.equal(encoding.dash,'');
   }
-  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1000},new Map([[1,point(1,'bounded',1000)],[2,point(2,'exact',990)]])).dash,'5 3');
+  assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1000},new Map([[1,point(1,'bounded',1000)],[2,point(2,'exact',990)]])).dash,'2 1.5');
 });
 
 test('按年内生效时刻判断，不把同年较早的bounded当作决定端点',()=>{
@@ -73,8 +81,11 @@ test('按年内生效时刻判断，不把同年较早的bounded当作决定端�
   assert.equal(hierarchyTimeEncoding(current,lookup).dash,'');
 });
 
-test('决定生效时刻的跨年区间为虚线，单年明确及较早区间不影响实线',()=>{
-  assert.equal(hierarchyTimeEncoding({...edge(1,3),effective_year:1001},points).effectivePrecision,'range');
+test('起止区间与确切年一样画实线，与机构框判定一致',()=>{
+  const ranged=hierarchyTimeEncoding({...edge(1,3),effective_year:1001},points);
+  assert.equal(ranged.effectivePrecision,'range');
+  assert.equal(ranged.uncertain,false);
+  assert.equal(ranged.dash,'');
   const lookup=new Map([[1,point(1,'range',1000,1003)],[2,point(2,'exact',1010)]]);
   assert.equal(hierarchyTimeEncoding({...edge(1,2),effective_year:1010},lookup).uncertain,false);
   lookup.set(2,point(2,'range',1010,1010));
@@ -93,5 +104,12 @@ test('统称展开只看参与生效计算的来源，忽略成员关系统称�
   const relations=new Map([['20',{subject_id:1,object_id:2}],['21',{subject_id:4,object_id:3}]]);
   assert.equal(hierarchyTimeEncoding(derived,lookup,relations).dash,'');
   lookup.set(2,point(2,'bounded',990));
-  assert.equal(hierarchyTimeEncoding(derived,lookup,relations).dash,'5 3');
+  assert.equal(hierarchyTimeEncoding(derived,lookup,relations).dash,'2 1.5');
+});
+
+test('一端无年份、年份借自另一端的关系画虚线',()=>{
+  const encoding=hierarchyTimeEncoding({...edge(1,4),effective_year:1000},points);
+  assert.equal(encoding.effectivePrecision,'borrowed');
+  assert.equal(encoding.uncertain,true);
+  assert.equal(encoding.dash,'2 1.5');
 });

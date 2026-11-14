@@ -12,12 +12,6 @@
 
 set -euo pipefail
 
-# Incremental extraction writes a separate candidate store; the legacy two-stage path stays available.
-if [[ "${1:-}" == "--supplement" ]]; then
-  shift
-  exec python3 "$(cd "$(dirname "$0")" && pwd)/supplement.py" "$@"
-fi
-
 CALLER_DIR="$(pwd)"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 

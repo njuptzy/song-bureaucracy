@@ -4,7 +4,8 @@
 
 ## 保留的系统
 
-- `agent-v0612/`：两阶段辞典抽取、增量补取及测试；`agent_framework/` 保留其客户端必要依赖。
+- `tools/post-extraction/`：后处理工具（增量补取、存废重判、关系复核及候选应用），不接入两阶段主流程。
+- `agent-v0612/`：两阶段辞典抽取及测试；`agent_framework/` 保留其客户端必要依赖。
 - `vis/ch1t12-design-vis/`：当前层级、编制、机构沿革及人工校订系统。
 - `vis/backend/`、`vis/shared/`、`vis/tests/`：当前服务所需数据处理、共享语义与测试。
 - `source_linking/`：原文关联与证据服务。

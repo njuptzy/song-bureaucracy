@@ -1,6 +1,19 @@
 // Read the stored directed relationships, without choosing one display parent
 // or filtering by the currently selected year. Endpoints are timepoint IDs.
 // Build once per data snapshot; all focused entities share these rows/indexes.
+export function relationTimeLabel(point) {
+  const raw = point?.raw_time || point?.time || '时间未载';
+  const start = point?.year_start, end = point?.year_end;
+  // 只使用已有纪年解析，不把未知日期的占位年份显示成事实。
+  if (!['exact', 'range', 'bounded'].includes(point?.time_type) || !Number.isFinite(start)) return raw;
+  const year = value => value < 0 ? `公元前${Math.abs(value)}` : String(value);
+  const range = Number.isFinite(end) && end > start ? `${year(start)}—${year(end)}年` : `${year(start)}年`;
+  const label = point.time_type === 'bounded'
+    ? (Number.isFinite(end) && end > start ? `约${range}` : `推定锚点${range}`)
+    : range;
+  return `${raw}（${label}）`;
+}
+
 export function createEntityRelationIndex(data) {
   const entities = new Map((data?.entities || []).map(entity => [String(entity.id), entity]));
   const points = new Map(), owners = new Map();
@@ -36,6 +49,7 @@ export function createEntityRelationIndex(data) {
       sourceTitle: entities.get(String(sourceId))?.title || '来源实体未载',
       targetTitle: entities.get(String(targetId))?.title || '目标实体未载',
       sourceTime: rawTime(source), targetTime: rawTime(target),
+      sourceTimeLabel: relationTimeLabel(source), targetTimeLabel: relationTimeLabel(target),
       quotation, citations,
       staffQuota: relation.staff_quota ?? null,
       staffType: relation.staff_type || '',

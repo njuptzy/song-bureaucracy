@@ -1,31 +1,42 @@
 import { timepointMoment } from './snapshot.js';
 
-function effectiveTimePrecision(edge, points, relations) {
+// 隶属关系的模糊端点从区间起点生效（与截面计算一致），到区间终点才确定。
+const relationMomentOf = row => row?.time_type === 'bounded' ? row.year_start : timepointMoment(row);
+const settleYearOf = row => row?.time_type !== 'bounded' ? relationMomentOf(row)
+  : (row.year_end ?? row.year_start) > row.year_start ? row.year_end : Infinity;
+
+function effectiveTiming(edge, points, relations) {
   const lookup = id => points.get(id) ?? points.get(Number(id)) ?? points.get(String(id));
   let ids = [edge?.subject_timepoint_id, edge?.object_timepoint_id];
-  let momentOf = timepointMoment;
+  let momentOf = relationMomentOf;
   if (edge?.viaCollective != null) {
     // 与统称展开一致：上级→统称两端和实例端参与计算，成员关系的统称端不参与。
     const sourceId = edge.sourceRelationIds?.[0];
     const source = relations.get(String(sourceId)) ?? relations.get(sourceId);
-    if (!source) return 'unknown';
+    if (!source) return { precision: 'unknown', settleYear: Infinity };
     ids = [source.subject_id, source.object_id, edge.object_timepoint_id];
     momentOf = row => row?.year_start;
   }
   const contributors = ids.filter(id => id != null).map(lookup)
     .filter(row => row && ['exact', 'range', 'bounded'].includes(row.time_type))
     .map(row => ({ row, moment: momentOf(row) })).filter(item => Number.isFinite(item.moment));
+  // 一端没有可用年份时，关系年份全部借自另一端的事件，与机构框一致按“可能”处理。
+  if (edge?.viaCollective == null && contributors.length && contributors.length < ids.filter(id => id != null).length) {
+    return { precision: 'borrowed', settleYear: Infinity };
+  }
   const effective = edge?.effective_moment ?? edge?.effective_year;
   const target = Number.isFinite(effective) ? effective : Math.max(...contributors.map(item => item.moment));
   const controlling = contributors.filter(item => item.moment === target);
-  if (!controlling.length) return 'unknown';
-  if (controlling.some(({ row }) => row.time_type === 'bounded')) return 'bounded';
-  if (controlling.some(({ row }) => row.time_type === 'range' && row.year_end !== row.year_start)) return 'range';
-  return 'exact';
+  if (!controlling.length) return { precision: 'unknown', settleYear: Infinity };
+  const settleYear = Math.max(...controlling.map(({ row }) => settleYearOf(row)));
+  if (controlling.some(({ row }) => row.time_type === 'bounded')) return { precision: 'bounded', settleYear };
+  if (controlling.some(({ row }) => row.time_type === 'range' && row.year_end !== row.year_start)) return { precision: 'range', settleYear };
+  return { precision: 'exact', settleYear };
 }
 
 // 使用本年截面选中的关系状态，不用聚合边其他年代的 periods 给本年贴标签。
-export function hierarchyTimeEncoding(edge, points, relations = new Map(), entities = new Map()) {
+// atMoment：当前查看的时刻。模糊端点的关系在区间终点之前画虚线，之后与确切记载一样画实线；不传时按未确定处理。
+export function hierarchyTimeEncoding(edge, points, relations = new Map(), entities = new Map(), atMoment = null) {
   const ids = new Set([edge?.subject_timepoint_id, edge?.object_timepoint_id].filter(id => id != null));
   let missingSource = false;
   // 统称展开还依赖中间来源的时间，不能只看派生边的新两端。
@@ -50,7 +61,7 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map(), entit
   });
   const endpointRows = endpoints.map(endpoint => endpoint.row);
   const calculable = row => ['exact', 'range', 'bounded'].includes(row?.time_type) && Number.isFinite(row?.year_start);
-  const yearOf = row => row.time_type === 'bounded' ? (row.year_end ?? row.year_start) : row.year_start;
+  const yearOf = row => row.year_start;
   const inputs = endpoints.map(({ row, owner }) => {
     if (!row) return `${owner}时间记录未加载`;
     const raw = `${owner}“${row.time || '纪年未载'}”`;
@@ -58,7 +69,7 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map(), entit
     const year = yearOf(row);
     if (row.time_type === 'bounded') {
       return row.year_end != null && row.year_end !== row.year_start
-        ? `${raw}按${row.year_start}—${row.year_end}年解析，取上界${year}年`
+        ? `${raw}按${row.year_start}—${row.year_end}年解析，自${year}年起可能、${row.year_end}年起确定`
         : `${raw}按规则取${year}年`;
     }
     return row.time_type === 'range' && row.year_end !== row.year_start
@@ -75,9 +86,11 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map(), entit
         ? `${years.length > 1 ? '取两端较晚年份' : '取可定年的一端'}，为${effective}年`
         : `该关系采用${effective}年`;
   }
-  const effectivePrecision = effectiveTimePrecision(edge, points, relations);
-  const uncertain = effectivePrecision !== 'exact';
-  return { bounded, label, incomplete, effectivePrecision, uncertain, dash: uncertain ? '5 3' : '',
+  const { precision: effectivePrecision, settleYear } = effectiveTiming(edge, points, relations);
+  // 与机构框一致：确切年和原文明示的起止区间都算确定；模糊时期到区间终点之前画虚线，之后确定。
+  const settled = effectivePrecision === 'bounded' && Number.isFinite(atMoment) && atMoment >= settleYear;
+  const uncertain = !['exact', 'range'].includes(effectivePrecision) && !settled;
+  return { bounded, label, incomplete, effectivePrecision, uncertain, dash: uncertain ? '2 1.5' : '',
     description: [...inputs, result].filter(Boolean).join('；') + (inputs.length || result ? '。' : '') };
 
 }

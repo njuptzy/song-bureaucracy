@@ -1,0 +1,53 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "review-viz",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "visualization/server.py"
+      ],
+      "port": 8642
+    },
+    {
+      "name": "ch1t12-design-vis",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "vis/ch1t12-design-vis/server.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8050"
+      ],
+      "port": 8050
+    },
+    {
+      "name": "ch1t12-vite",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "vis/ch1t12-design-vis/node_modules/vite/bin/vite.js",
+        "vis/ch1t12-design-vis",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5185",
+        "--strictPort"
+      ],
+      "port": 5185
+    },
+    {
+      "name": "supplement-ui-test",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "/Users/zhanyi/.codex/worktrees/e77f/song-bureaucracy/vis/ch1t12-design-vis/server.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8151",
+        "--entries-db",
+        "/private/tmp/claude-501/-Users-zhanyi-Desktop-work-song-bureaucracy/7b2734a7-95a6-4a70-8f1f-078bae906122/scratchpad/supplement/ui_test.db"
+      ],
+      "port": 8151
+    }
+  ]
+}

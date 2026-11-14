@@ -39,7 +39,7 @@ import {
   START, END, LEFT, EPS, GOLD, STRIP_FILL, PHASES, MILESTONES, STRIPS, COLLECTIVE_ALIASES,
   escapeHtml, textWidth, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
   bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
-} from "./common.js?v=eventlink-1";
+} from "./common.js?v=eventlink-4";
 // 与具体机构有关的规则（根机构、主带、分期、分组表、终点等）都在机构配置里：config.js → configs/<id>.js（?org=<id>）
 import CONFIG from "./config.js";
 import { applyPhaseResponse, loadPhaseSummary, phaseProgressLabel } from "./phase_summary_client.js?v=empty-result-reset-2";
@@ -1121,6 +1121,7 @@ let lastModel = null;
 // 展开、收起下级时的过渡：记下上一次各行的位置，重排后各行从旧位置平滑移到新位置（见 flipFrom）
 let renderInfo = null;
 let animateNext = false;
+let ignoreBlankClickUntil = 0;   // 按下即生效的控件（编制菱形）重绘后，随后落在空白处的点击不算“点空白取消选中”
 let directParentOf = null;
 let reorderTimer = 0;
 let disposeHoverIntent = () => {};
@@ -1422,10 +1423,12 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const phaseTop = 20;
   // 自动生成的名称区间用于数据配色，不等于已划分的历史阶段。
   const headerPhases = CONFIG.hasConfiguredPhases ? PHASES : PHASES.filter(phase => phase.modelSuggested);
-  const phaseH = headerPhases.length ? 58 : 0;
   // 顶部注记下画根机构自己的主带（深色粗带、带内写名），示其存续、改名、撤并与复置
   const rootStripOrgs = !DIRECT_ONLY ? [] : rootHistoryOrgs.length ? rootHistoryOrgs
     : CONFIG.root.map((title) => model.orgByTitle.get(title)).filter(Boolean);
+  // 有分期（模型建议或配置）时，直属版不另画分期表头：分期名写进根机构主带里，按分期分格（见“根机构主带”）
+  const phasesInStrip = DIRECT_ONLY && rootStripOrgs.length > 0 && headerPhases.length > 0;
+  const phaseH = headerPhases.length && !phasesInStrip ? 58 : 0;
   // 选中根机构时，主带本身高亮，并在主带下展开它的编制行（与其他机构选中时框底展开编制同一画法）
   const rootSelected = rootStripOrgs.find((org) => org.id === sideState.selected) || null;
   const rootStaffRows = rootSelected && sideState.staffOpen ? staffRowsOf(model, rootSelected) : [];
@@ -1434,9 +1437,13 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const ROOT_STRIP_BASE = 32;
   const stripH = rootSelected ? Math.round(ROOT_STRIP_BASE * FOCUS_ZOOM) : ROOT_STRIP_BASE;
   const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + staffHeightOf(rootStaffRows) : 0;
-  const ROOT_STRIP_GEOMETRY = { STRIP_TOP: phaseTop + phaseH + 18, STRIP_H: stripH };
+  // 分期写进主带时，顶部的 ▲ 时间点改画在主带下方、与分格线对齐：主带上移到顶，下面多留一行写时间点
+  const NOTES_BELOW = phasesInStrip ? 14 : 0;
+  const ROOT_STRIP_GEOMETRY = { STRIP_TOP: phasesInStrip ? phaseTop + 2 : phaseTop + phaseH + 18, STRIP_H: stripH };
   ROOT_BAND_IDS = new Set(rootStripOrgs.map((org) => org.id));
-  const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phaseTop + phaseH + 26 + ROOT_STRIP_H);
+  const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phasesInStrip
+    ? ROOT_STRIP_GEOMETRY.STRIP_TOP + stripH + staffHeightOf(rootStaffRows) + NOTES_BELOW + 2
+    : ROOT_STRIP_GEOMETRY.STRIP_TOP + 8 + ROOT_STRIP_H);
   if (rootSelected) { FOCUS_NAT += ROOT_STRIP_BASE; FOCUS_ROW_COUNT += 1; }
   // 外框底边在最后一行之下留出内边距（见“根机构外框”）
   // 无定年机构紧凑排在图底，沿用机构字号；不画分隔栏或时间长度。
@@ -1517,13 +1524,14 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   }
 
 
-  // 分期表头
-  headerPhases.forEach((phase, index) => {
-    const phaseTooltip = phase.modelSuggested ? [
-      `模型建议：${phase.name}`, phase.summary, `依据：${phase.evidenceIds.join("、")}`,
-      phase.uncertainties?.length ? `不确定性：${phase.uncertainties.join("；")}` : "",
-      phaseSummaryState.disclosure || ""
-    ].filter(Boolean).join("\n") : phase.name;
+  const phaseTooltipOf = (phase) => (phase.modelSuggested ? [
+    `模型建议：${phase.name}`, phase.summary, `依据：${phase.evidenceIds.join("、")}`,
+    phase.uncertainties?.length ? `不确定性：${phase.uncertainties.join("；")}` : "",
+    phaseSummaryState.disclosure || ""
+  ].filter(Boolean).join("\n") : phase.name);
+  // 分期表头（分期写进根机构主带时不画）
+  (phasesInStrip ? [] : headerPhases).forEach((phase, index) => {
+    const phaseTooltip = phaseTooltipOf(phase);
     const x0 = index === 0 ? ROOT_X : x(phase.from);
     const x1 = x(phase.to);
     const width = x1 - x0;
@@ -1560,7 +1568,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         .attr("y1", phaseTop + 10).attr("y2", phaseTop + phaseH - 10);
     }
   });
-  for (const y of (headerPhases.length ? [phaseTop, phaseTop + phaseH] : [])) {
+  for (const y of (headerPhases.length && !phasesInStrip ? [phaseTop, phaseTop + phaseH] : [])) {
     gridLayer.append("line").attr("class", "phase-rule").attr("x1", ROOT_X).attr("x2", x(END)).attr("y1", y).attr("y2", y);
   }
 
@@ -2168,9 +2176,11 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       const depth = depthOf(item);
       if (descendants.size > 1 && (!contained || DIRECT_ONLY)) {
         const maskId = `family-mask-${org.id}-${index}`;
+        // 遮罩四周留出线宽余量，否则组框外沿的半条线被裁掉，框线发虚
+        const mpad = 3;
         const mask = defs.append("mask").attr("id", maskId).attr("maskUnits", "userSpaceOnUse")
-          .attr("x", x0).attr("y", y0).attr("width", Math.max(1, x1 - x0)).attr("height", band.h);
-        mask.append("rect").attr("x", x0).attr("y", y0).attr("width", Math.max(1, x1 - x0)).attr("height", band.h).attr("fill", "white");
+          .attr("x", x0 - mpad).attr("y", y0 - mpad).attr("width", Math.max(1, x1 - x0) + 2 * mpad).attr("height", band.h + 2 * mpad);
+        mask.append("rect").attr("x", x0 - mpad).attr("y", y0 - mpad).attr("width", Math.max(1, x1 - x0) + 2 * mpad).attr("height", band.h + 2 * mpad).attr("fill", "white");
         // Fixed rows can interleave other families. Do not visually absorb them.
         // 只遮掉别家机构实际在场的那几段；同一行在别的年份空着时（如左藏钱库那两行 993 年前曾排给别的机构），不能整行挖空
         for (const section of familyTemporalSections(band.items, org.id, interval)) {
@@ -2188,7 +2198,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         const fx0 = span && Math.abs(x(span.start) - x0) < 1 ? frameIn : 0, fx1 = span && Math.abs(x(span.end) - x1) < 1 ? frameIn : 0;
         const framePath = familyPath(band, org, interval, y0, y1, {
           frame: true, leftInset: fx0, rightInset: fx1,
-          openLeft: !contained && interval.start <= START + EPS,
         });
         // 聚焦时组框照旧画完整外框（往下伸包住下级），但下伸部分不铺底色：底色只铺在上级自己那一行
         // （只剩几个相关下级时，下伸那段的底色像多出来的一块）
@@ -2196,7 +2205,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         if (flat) {
           const headPath = familyPath(band, org, interval, y0, y1, {
             frame: true, flat: true, leftInset: fx0, rightInset: fx1,
-            openLeft: !contained && interval.start <= START + EPS,
           });
           bandLayer.append("path").attr("class", "contained-family-surface family-frame-head")
             .attr("data-depth", depth).attr("data-entity-id", org.id)
@@ -2205,7 +2213,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         }
         const framePathDrawn = flat ? familyPath(band, org, interval, y0, y1, {
           frame: true, box: true, leftInset: fx0, rightInset: fx1,
-          openLeft: !contained && interval.start <= START + EPS,
         }) : framePath;
         const frameNode = bandLayer.append("path").attr("class", "contained-family-surface family-contour family-frame")
           .datum({ org, interval })
@@ -2553,13 +2560,63 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         markLayer.raise();
         continue;
       }
-      // 全图：编制自己的变化处在框下缘内侧标一条短竖线（随机构设罢的不标），同一刻几处变化并成一个
-      const changes = d3.group(staffRowsOf(model, org).flatMap((row) => row.changes).filter((change) => inBox(change.moment) && !/^随机构/.test(change.text)), (change) => change.moment.toFixed(2));
+      // 全图：凡有编制变化（含随机构设置、罢、复置的新增编制）都在框下缘内侧标一条短竖线，同一刻几处变化并成一个；
+      // 落在段首、段尾的（随机构设、罢）标在框内侧 2px，不压框线
+      const atEdge = (moment) => box.spans.some((span) => Math.abs(span.end - moment) < 0.05);
+      const changes = d3.group(staffRowsOf(model, org).flatMap((row) => row.changes)
+        .filter((change) => inBox(change.moment) || atEdge(change.moment)), (change) => change.moment.toFixed(2));
+      // 聚焦的机构：框底画一条编制细轨，变化处放菱形——实心◆编制自身增减，空心◇随机构设罢复置；
+      // 同一刻几项合成一个；轨线两端让开尖头、凹口；悬停看说明，点菱形在框内展开编制行
+      if (FOCUS_IDS?.has(org.id)) {
+        const item = itemByOrg.get(org.id);
+        const spanBottom = (span) => (item ? Math.min(box.bottom, item.y + drawnHeight(item, span)) : box.bottom);
+        const railY = (span) => spanBottom(span) - 6;
+        const INSET = JOINT_TOOTH.d + 3;
+        const rail = staffLayer.append("g").attr("class", "staff-rail").attr("data-entity-id", org.id);
+        for (const span of box.spans.filter((item) => !item.displayOnly)) {
+          const a = x(span.start) + INSET, b = x(span.end) - INSET;
+          if (b - a > 2) rail.append("line").attr("x1", a).attr("x2", b).attr("y1", railY(span)).attr("y2", railY(span))
+            .attr("stroke", "#b4b2a9").attr("stroke-width", 0.8).attr("stroke-dasharray", "2 2").style("pointer-events", "none");
+        }
+        for (const list of changes.values()) {
+          const m = list[0].moment;
+          const span = box.spans.find((item) => item.start - EPS <= m && m <= item.end + 0.05) || box.spans[0];
+          const mx = Math.max(x(span.start) + INSET, Math.min(x(span.end) - INSET, x(m)));
+          const my = railY(span);
+          const own = list.some((change) => !/^随机构/.test(change.text));
+          const g = staffLayer.append("g").attr("class", "staff-change staff-diamond").attr("data-entity-id", org.id)
+            .attr("role", "button").attr("tabindex", 0).style("cursor", "pointer").style("pointer-events", "all");
+          g.append("rect").attr("x", mx - 6).attr("y", my - 6).attr("width", 12).attr("height", 12).attr("fill", "transparent");
+          const shape = g.append("path").attr("d", `M${mx},${my - 4} L${mx + 4},${my} L${mx},${my + 4} L${mx - 4},${my} Z`)
+            .attr("fill", own ? NOTE_INK.staffDate : "#fffdf8").attr("stroke", NOTE_INK.staffDate).attr("stroke-width", own ? 0 : 1.1);
+          const html = `<h3>${Math.floor(m + EPS)} 年 · ${escapeHtml(org.title)}编制</h3>`
+            + list.map((change) => `<div class="tip-note">${/^随机构/.test(change.text) ? "◇" : "◆"} ${escapeHtml(change.text)}</div>`).join("")
+            + `<div class="hint">点菱形在框内展开编制行</div>`;
+          g.on("mouseenter", (event) => { shape.attr("transform", `translate(${mx},${my}) scale(1.25) translate(${-mx},${-my})`).attr("stroke", "#351704").attr("stroke-width", 1.2); showTooltip(event, html); })
+            .on("mousemove", (event) => showTooltip(event, html))
+            .on("mouseleave", () => { shape.attr("transform", null).attr("stroke", NOTE_INK.staffDate).attr("stroke-width", own ? 0 : 1.1); hideTooltip(); })
+            // 按下即生效：按下后图会重绘、菱形被替换，松开时的点击会落到空白处，故屏蔽随后这一次空白点击
+            .on("mousedown", (event) => event.stopPropagation())
+            .on("click", (event) => event.stopPropagation())
+            .on("pointerdown", (event) => {
+              if (event.button !== 0) return;
+              event.stopPropagation();
+              event.preventDefault();
+              hideTooltip();
+              ignoreBlankClickUntil = performance.now() + 800;
+              if (sideState.selected !== org.id) { sideState.staffOpen = true; document.getElementById("side-staff")?.classList.add("is-on"); selectOrg(org.id); }
+              else toggleStaff();
+            });
+        }
+        continue;
+      }
       for (const list of changes.values()) {
         const g = staffLayer.append("g").attr("class", "staff-change").attr("data-entity-id", org.id);
         g.append("title").text(`${Math.floor(list[0].moment + EPS)}年 ${org.title}：${list.map((change) => change.text).join("；")}`);
         // 折叠时只示意“这一年编制有变化”，不分置、罢、员额：下边线内侧一条朱红短竖线，具体变化见悬停或展开
-        const mx = x(list[0].moment);
+        const m = list[0].moment;
+        const span = box.spans.find((item) => item.start - EPS <= m && m <= item.end + 0.05);
+        const mx = span ? Math.max(x(span.start) + 2, Math.min(x(span.end) - 2, x(m))) : x(m);
         const mark = g.append("g").attr("class", "staff-mark");
         mark.append("rect").attr("x", mx - 3).attr("y", box.bottom - 9).attr("width", 6).attr("height", 9).attr("fill", "transparent");
         mark.append("line").attr("x1", mx).attr("x2", mx).attr("y1", box.bottom - 7).attr("y2", box.bottom - 1.5)
@@ -3081,7 +3138,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   for (const [eventIndex, boundary] of boundaries.entries()) {
     const moment = boundary.moment;
     const px = x(moment);
-    const py = phaseTop + phaseH + 12;
+    const py = phasesInStrip ? ROOT_STRIP_GEOMETRY.STRIP_TOP + ROOT_STRIP_GEOMETRY.STRIP_H + staffHeightOf(rootStaffRows) + 8 : phaseTop + phaseH + 12;
     const nextMoment = boundaries[eventIndex + 1]?.moment ?? END;
     const notes = boundary.notes;
     const unique = [...new Map(notes.map((note) => [`${note.moment}:${note.text}`, note])).values()];
@@ -3089,6 +3146,14 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     const html = `<h3>${escapeHtml(heading)}</h3>${unique.map((note) =>
       `<p>${escapeHtml(note.event?.time || `${Math.floor(note.moment + EPS)}年`)}：${escapeHtml(note.text)}</p>${(note.event?.quotes || []).map((quote) =>
         `<blockquote>${escapeHtml(quote.quotation || "")}</blockquote><p>${escapeHtml(quote.citation || "")}</p>`).join("")}`).join("")}`;
+    // 悬停只给简要：每条记载一行（时间、事由），引文只摘一句、出处一行；全文点开后在侧栏看
+    const clip = (text, n) => { const chars = Array.from(String(text || "").replace(/\s+/g, "")); return chars.length > n ? `${chars.slice(0, n).join("")}…` : chars.join(""); };
+    const hoverHtml = `<h3>${escapeHtml(heading)}</h3>${unique.slice(0, 4).map((note) => {
+      const quote = (note.event?.quotes || [])[0];
+      return `<div class="tip-note"><span class="muted">${escapeHtml(note.event?.time || `${Math.floor(note.moment + EPS)}年`)}</span> ${escapeHtml(note.text)}</div>`
+        + (quote?.quotation ? `<blockquote>${escapeHtml(clip(quote.quotation, 48))}</blockquote>` : "")
+        + (quote?.citation ? `<div class="tip-cite">${escapeHtml(clip(quote.citation, 30))}</div>` : "");
+    }).join("")}${unique.length > 4 ? `<div class="muted">另有 ${unique.length - 4} 条</div>` : ""}<div class="hint">点击查看全部原文</div>`;
     const open = () => {
       hideTooltip();
       document.getElementById("drawer-body").innerHTML = html;
@@ -3096,7 +3161,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     };
     const icon = topLayer.append("g").attr("transform", `translate(${px},${py})`)
       .attr("role", "button").attr("tabindex", 0).attr("aria-label", `${heading}：${unique.map((note) => note.text).join("；")}`)
-      .style("cursor", "pointer").on("mouseenter", (event) => showTooltip(event, html)).on("mouseleave", hideTooltip)
+      .style("cursor", "pointer").on("mouseenter", (event) => showTooltip(event, hoverHtml)).on("mouseleave", hideTooltip)
       .on("click", open).on("keydown", (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); open(); } });
     const staff = false;
     icon.append("rect").attr("x", -5).attr("y", -5).attr("width", 10).attr("height", 10).attr("fill", "transparent");
@@ -3159,8 +3224,10 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       // 外框首尾的标题条铺到框边
       const frame = frameOf.get(run);
       const padLeft = frame && frame.runs[0] === run ? ROOT_FRAME_PAD : 0, padRight = frame && frame.runs.at(-1) === run ? ROOT_FRAME_PAD : 0;
-      const sx0 = Math.max(x(run.start) - padLeft, Number.isFinite(viewLeft) ? viewLeft : -Infinity) + (index > 0 && run.start <= runs[index - 1].end + 0.05 ? 1 : 0);
-      const sx1 = Math.max(sx0 + 2, x(run.end) + padRight - (renamedNext ? 1 : 0));
+      // 改名处原留 2px 细缝表示改名；分期写进主带时不留缝（改名由阶段分界与下方 ▲ 注记表示，主带只有一种分界细线）
+      const gap = phasesInStrip ? 0 : 1;
+      const sx0 = Math.max(x(run.start) - padLeft, Number.isFinite(viewLeft) ? viewLeft : -Infinity) + (index > 0 && run.start <= runs[index - 1].end + 0.05 ? gap : 0);
+      const sx1 = Math.max(sx0 + 2, x(run.end) + padRight - (renamedNext ? gap : 0));
       const rect = stripLayer.append("rect").attr("x", sx0).attr("y", STRIP_TOP).attr("width", sx1 - sx0).attr("height", STRIP_H).attr("fill", COLOR.trunk)
         .attr("stroke", rootSelected === run.org ? "#a0432e" : null).attr("stroke-width", rootSelected === run.org ? 1.6 : null)
         .attr("data-entity-id", run.org.id).style("cursor", "pointer").on("click", (event) => { event.stopPropagation(); if (DIRECT_ONLY) selectOrg(run.org.id); });
@@ -3169,7 +3236,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       const nameSize = rootSelected === run.org ? Math.max(ROOT_NAME_SIZE, focusFont()) : ROOT_NAME_SIZE;
       const name = run.org.title, nameRoom = sx1 - sx0 - 10;
       const shownName = textWidth(name, nameSize) <= nameRoom ? name : nameRoom >= nameSize + 1 ? name[0] : "";
-      if (shownName) stripLayer.append("text").attr("class", "root-strip-name").attr("x", sx0 + 8).attr("y", cy + nameSize * 0.36)
+      if (shownName && !phasesInStrip) stripLayer.append("text").attr("class", "root-strip-name").attr("x", sx0 + 8).attr("y", cy + nameSize * 0.36)
         .attr("font-size", nameSize).attr("letter-spacing", 4).style("font-family", LEVEL_FONT_FAMILY)
         .attr("fill", "#f5f1e6").attr("pointer-events", "none").text(shownName);
       if (run.end >= END - 0.05 || renamedNext) return;
@@ -3185,7 +3252,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       };
       // 断处之后写得下就写在断处右侧；否则写进本段末端内侧、右对齐（浅色字）；都写不下只留悬停
       const rightRoom = (next ? x(next.start) : x(END)) - sx1 - 12;
-      const insideRoom = sx1 - sx0 - 12 - (shownName ? textWidth(shownName, nameSize) + 16 : 0);
+      const insideRoom = phasesInStrip ? 0 : sx1 - sx0 - 12 - (shownName ? textWidth(shownName, nameSize) + 16 : 0);
       const outside = rightRoom >= Math.min(textWidth(caption, 10), 60);
       const room = outside ? rightRoom : insideRoom;
       if (room < 30) return;
@@ -3196,6 +3263,52 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       t.append("tspan").attr("fill", outside ? NOTE_INK.self : "#f5f1e6").text(shown.slice(shown.indexOf(" ") + 1));
       rect.select("title").text(`${rect.select("title").text()}\n${caption}`);
     });
+    // 分期写进主带：按分期分格，分期之间一道浅色细线；格内写分期名（写不下竖写，再不下只留悬停）。
+    // 机构名（如改名后的总计司）仍以主带断缝与悬停表示；模型建议的分期在首格后注“模型建议”
+    if (phasesInStrip) {
+      const stripLeft = Math.min(...runs.map((run) => x(run.start))) - ROOT_FRAME_PAD;
+      const ink = "#f5f1e6";
+      headerPhases.forEach((phase, index) => {
+        const px0 = index === 0 ? Math.max(stripLeft, Number.isFinite(viewLeft) ? viewLeft : -Infinity) : x(phase.from);
+        const px1 = x(phase.to);
+        const w = px1 - px0;
+        if (w <= 0) return;
+        const g = stripLayer.append("g").attr("class", "strip-phase");
+        // 悬停即显示完整阶段名与说明（格窄写不全时也能看全）
+        const tip = phase.modelSuggested
+          ? `<h3>${escapeHtml(phase.name)}</h3><div class="muted">模型建议 · ${Math.floor(phase.from + EPS)}—${Math.floor(phase.to + EPS)}</div>`
+            + `${phase.summary ? `<p>${escapeHtml(phase.summary)}</p>` : ""}<div class="muted">依据：${escapeHtml(phase.evidenceIds.join("、"))}</div>`
+            + `${phase.uncertainties?.length ? `<div class="muted">不确定性：${escapeHtml(phase.uncertainties.join("；"))}</div>` : ""}`
+          : `<h3>${escapeHtml(phase.name)}</h3><div class="muted">${Math.floor(phase.from + EPS)}—${Math.floor(phase.to + EPS)}</div>`;
+        g.append("rect").attr("x", px0).attr("y", STRIP_TOP).attr("width", w).attr("height", STRIP_H)
+          .attr("fill", "transparent").style("pointer-events", "all").style("cursor", "default")
+          .on("mouseenter mousemove", (event) => showTooltip(event, tip))
+          .on("mouseleave", hideTooltip);
+        if (index > 0) g.append("line").attr("x1", px0).attr("x2", px0).attr("y1", STRIP_TOP + 5).attr("y2", STRIP_TOP + STRIP_H - 5)
+          .attr("stroke", ink).attr("stroke-opacity", 0.55).attr("stroke-width", 1).style("pointer-events", "none");
+        const size = Math.min(ROOT_NAME_SIZE, 18);
+        const nameW = textWidth(phase.name, size) + (Array.from(phase.name).length - 1) * 2;
+        const status = index === 0 && phase.modelSuggested ? "模型建议" : "";
+        if (w > nameW + 14) {
+          g.append("text").attr("class", "root-strip-name").attr("x", px0 + 8).attr("y", STRIP_TOP + STRIP_H / 2 + size * 0.36)
+            .attr("font-size", size).attr("letter-spacing", 2).style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", ink).attr("pointer-events", "none").text(phase.name);
+          if (status && w > nameW + textWidth(status, 10) + 30) g.append("text").attr("x", px0 + 16 + nameW).attr("y", STRIP_TOP + STRIP_H / 2 + 3.6)
+            .attr("font-size", 10).attr("fill", ink).attr("fill-opacity", 0.7).attr("pointer-events", "none").text(status);
+        } else {
+          // 写不全：横写放得下的前几个字加“…”，一个字都放不下就不写（悬停看全）
+          const small = Math.min(size, 13);
+          const list = Array.from(phase.name);
+          let shown = "";
+          for (let n = list.length - 1; n >= 1; n -= 1) {
+            const text = `${list.slice(0, n).join("")}…`;
+            if (textWidth(text, small) + 8 <= w) { shown = text; break; }
+          }
+          if (shown) g.append("text").attr("class", "root-strip-name").attr("x", px0 + 4).attr("y", STRIP_TOP + STRIP_H / 2 + small * 0.36)
+            .attr("font-size", small).style("font-family", LEVEL_FONT_FAMILY).attr("fill", ink).attr("pointer-events", "none").text(shown);
+        }
+      });
+    }
   }
 
   // ── 底部时间轴：直接用主项目的历史时间轴原稿，年份比例尺换成本图的 x(year)，与色带逐年对齐。
@@ -3857,7 +3970,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     // 浏览器合成整块遮罩层会失败，整页闪成空白（逐帧录屏可见）。
     const maskedByOrg = new Map();
     // 聚焦时组框只在部名那一行铺的底色（family-frame-head）也按存续状态变淡
-    root.selectAll(".band, .family-frame, .family-frame-head").each(function (datum) {
+    // 组框只表示上下级归属，不随存续状态变淡（不确定性由机构自己的框表达）
+    root.selectAll(".band, .family-frame-head").each(function (datum) {
       const org = datum?.org || orgById.get(this.getAttribute("data-entity-id"));
       if (!org || isUndatedMember(org) || !(org.existence || []).some((segment) => segment.state !== "certain")) return;
       if (!maskedByOrg.has(org.id)) maskedByOrg.set(org.id, { org, nodes: [] });
@@ -3890,7 +4004,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   }
   if (!measureOnly) {
     let outlineId = 0;
-    root.selectAll(".band, .family-frame").each(function (datum) {
+    // 组框不画“可能”虚线：只有机构自己的框表达时间不确定，组框统一实线，避免与下级虚线框混淆
+    root.selectAll(".band").each(function (datum) {
       if (!datum?.org || isUndatedMember(datum.org)) return;
       applyPossibleOutline(this, datum.org.existence, datum.interval, x, defs.node(), `possible-outline-${outlineId++}`);
     });
@@ -4269,7 +4384,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       resolveTarget: target => {
         if (!root.node().contains(target)) return null;
         // 关系卡片属于当前聚焦的连线，不能按空白退出，否则无法点击原文。
-        if (target.closest?.('.link-kind-pill, .link-card, .staff-toggle, .band-joint')) return { keepCurrent: true };
+        if (target.closest?.('.link-kind-pill, .link-card, .staff-toggle, .band-joint, .staff-diamond')) return { keepCurrent: true };
         const owner = target.closest?.('.staff-row, .staff-header, .staff-change, .event-note-mark, text[data-full], .external-endpoint-badge, .band, .ctx-label, .direct-toggles > g[data-entity-id]');
         const rawId = owner?.closest('[data-entity-id]')?.getAttribute('data-entity-id');
         if (rawId == null) return null;
@@ -4698,7 +4813,7 @@ if (DIRECT_ONLY && document.getElementById("side-panel")) {
   svg.node().addEventListener("click", (event) => {
     // 事件路径在派发时确定，重绘删除旧 DOM 后仍能识别原点击所属的控件。
     const controls = ".band, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, [role=button]";
-    if (event.defaultPrevented || event.composedPath().some((node) => node.matches?.(controls))) return;
+    if (event.defaultPrevented || performance.now() < ignoreBlankClickUntil || event.composedPath().some((node) => node.matches?.(controls))) return;
     if (sideState.selected != null) clearSelection();
   });
   window.addEventListener("keydown", (event) => {

@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEntityRelationIndex, entityRelationDetails } from './entity_relation_details.js';
+import { createEntityRelationIndex, entityRelationDetails, relationTimeLabel } from './entity_relation_details.js';
+
+test('关系纪年保留原文，并区分确切年、区间和模糊解析锚点', () => {
+  assert.equal(relationTimeLabel({ time: '开宝三年', time_type: 'exact', year_start: 970 }), '开宝三年（970年）');
+  assert.equal(relationTimeLabel({ time: '宋初', time_type: 'bounded', year_start: 960, year_end: 997 }), '宋初（约960—997年）');
+  assert.equal(relationTimeLabel({ time: '宋前期', time_type: 'bounded', year_start: 960, year_end: 960 }), '宋前期（推定锚点960年）');
+  assert.equal(relationTimeLabel({ time: '某时期', time_type: 'range', year_start: 970, year_end: 980 }), '某时期（970—980年）');
+  assert.equal(relationTimeLabel({ time: '未详', time_type: 'unknown', year_start: 960 }), '未详');
+  assert.equal(relationTimeLabel({ time: '某年', time_type: 'exact', year_start: null }), '某年');
+  assert.equal(relationTimeLabel(null), '时间未载');
+});
+
+test('关系两端分别显示解析年份，原始纪年字段不变', () => {
+  const data = fixture();
+  Object.assign(data.timepoints[1][0], { time_type: 'bounded', year_start: 960, year_end: 997 });
+  Object.assign(data.timepoints[2][0], { time_type: 'exact', year_start: 1078, year_end: 1078 });
+  const row = entityRelationDetails(data, 1)[0];
+  assert.equal(row.sourceTime, '宋前期');
+  assert.equal(row.sourceTimeLabel, '宋前期（约960—997年）');
+  assert.equal(row.targetTimeLabel, '元丰元年（1078年）');
+});
 
 const fixture = () => ({
   entities: [{ id: 1, title: '甲' }, { id: 2, title: '乙' }, { id: 3, title: '丙' }],

@@ -33,6 +33,7 @@ import {
   hierarchyPanBounds,
   hierarchyPackingBranches,
   horizontalRangesFit,
+  institutionGroupCenterX,
   isHorizontalWheelGesture,
   nextHierarchyLayerY,
   packHorizontalRanges,
@@ -69,6 +70,55 @@ test("展开的大机构锚定在所属制度组正下方", () => {
 test("虚拟分组总线同时覆盖来源节点和全部目标节点", () => {
   assert.deepEqual(virtualBusRange(620, [970]), [620, 970]);
   assert.deepEqual(virtualBusRange(970, [620, 760]), [620, 970]);
+});
+
+test("制度组标题居中对齐下级连接点，单个下级垂直连接且不受收起按钮影响", () => {
+  for (const xs of [[160], [160, 212, 420], [160, 212, 264, 316]]) {
+    const children = xs.map((x, index) => ({ data: { id: index, isRun: index === 0 } }));
+    const close = { data: { isRunClose: true } };
+    const group = { data: { isInstitutionGroup: true }, children: [...children, close] };
+    const layouts = new Map([
+      [group, { x: 900 }], [close, { x: 1500 }],
+      ...children.map((child, i) => [child, { x: xs[i] }]),
+    ]);
+    const center = institutionGroupCenterX(group, layouts);
+    const [left, right] = virtualBusRange(center, xs);
+    assert.equal(center - left, right - center, "连接点到总线两端距离一致");
+    assert.equal(left, xs[0], "总线不因原标题位置而多出长尾");
+    assert.equal(right, xs.at(-1));
+    assert.deepEqual(children.map(child => layouts.get(child).x), xs, "机构位置不变");
+  }
+});
+
+test("空制度组保留初始位置", () => {
+  const group = { data: { isInstitutionGroup: true } };
+  assert.equal(institutionGroupCenterX(group, new Map([[group, { x: 420 }]])), 420);
+});
+
+test("居中标题参与碰撞避让，整组移动后仍与机构正中对齐", () => {
+  const groups = [[100, 180, 300], [360]].map((xs, index) => ({
+    data: { id: index, isInstitutionGroup: true },
+    children: xs.map(x => ({ data: {}, x })),
+  }));
+  const layouts = new Map(groups.flatMap(group => [
+    [group, { x: 900, width: 300, top: 0, bottom: 30 }],
+    ...group.children.map(child => [child, { x: child.x, width: 34, top: 60, bottom: 200 }]),
+  ]));
+  for (const group of groups) layouts.get(group).x = institutionGroupCenterX(group, layouts);
+  const packed = pushOverlappingBranches(groups.map(group => ({
+    id: group.data.id,
+    bounds: [group, ...group.children].map(node => {
+      const layout = layouts.get(node);
+      return { ...layout, left: layout.x - layout.width / 2, right: layout.x + layout.width / 2 };
+    }),
+  })), 24);
+  assert.ok(packed[1].offset > 0, "即使机构不碰撞，宽标题也需要避让");
+  for (const [index, group] of groups.entries()) {
+    for (const node of [group, ...group.children]) layouts.get(node).x += packed[index].offset;
+    assert.equal(layouts.get(group).x, institutionGroupCenterX(group, layouts));
+  }
+  const [a, b] = groups.map(group => layouts.get(group));
+  assert.ok((b.x - b.width / 2) - (a.x + a.width / 2) >= 24);
 });
 
 test("公共总线和制度组子树总线使用不同高度", () => {

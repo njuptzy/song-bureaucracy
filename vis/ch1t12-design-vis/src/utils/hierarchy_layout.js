@@ -7,6 +7,17 @@ export function virtualBusRange(sourceX, targetXs) {
   return [Math.min(...xs), Math.max(...xs)];
 }
 
+// 标题对齐实际连线的机构中心范围，合并格也参与；“收起”操作不算机构。
+export function institutionGroupCenterX(node, nodeLayout) {
+  const xs = (node.children || [])
+    .filter((child) => !child.data.isRunClose)
+    .map((child) => nodeLayout.get(child)?.x)
+    .filter(Number.isFinite);
+  return xs.length
+    ? (Math.min(...xs) + Math.max(...xs)) / 2
+    : nodeLayout.get(node)?.x;
+}
+
 export function virtualBusY(sourceBottom, targetTop, depth = 0, offset = 18) {
   const midpoint = (sourceBottom + targetTop) / 2;
   // 制度组与首层机构之间的垂直间隔很窄，向下错层会把总线压到

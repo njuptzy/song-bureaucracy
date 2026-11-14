@@ -2,6 +2,8 @@
 
 ## 完整字段提取（原两阶段主流程）
 
+主流程保持“原文→原子事实→工具写库”两阶段。原增量补取的属性、编制、职掌/任职、别称与制度事件要求已合入两份提示词，沿用原有工具、词条事务和运行记录，不增加额外核对或确认阶段。
+
 普通 `./run.sh` 的阶段1现在覆盖别称、职掌、任职、编制总额和官职类别，不再因旧四表没有位置而跳过；阶段2通过工具直接写入这些字段，无须跑完后手工补丁。
 
 - `Timepoints`：新增任用性质 `attr_nature`、人员系统 `attr_system`；原品级、事件类型、存废影响与引文贯通创建、更新、读回。
@@ -12,7 +14,7 @@
 
 默认辞典为 `chapter1t12`；可用 `SONG_DICT_DB_PATH`、`SONG_DICT_TABLE` 指定来源。普通入口仍应写独立版本输出库，不能把主库当重建目标。字段管线可用不等于每次模型输出与人工校订逐条一致，语义错误仍需审阅。
 
-下方增量补抽模式用于当前已有库的全量补缺：同一完整字段范围，结果先留候选库。它不是替代原两阶段字段能力的旁路补丁。
+旧库补缺的候选生成、缓存续跑及独立应用已移至 `tools/post-extraction/`，见该目录 README；当前 `run.sh` 不提供 `--supplement` 入口。
 
 基于 `agent_v0303` 的当前修复版。目标是继续使用原来的“两阶段 Agent + 四表 Schema”，但把 0304 批跑日志和 v0612 首批试跑中暴露出来的流程问题补齐。
 
@@ -151,56 +153,6 @@ sqlite3 data/database/song_bureaucracy_entries_v0612.db 'pragma integrity_check;
 sqlite3 data/database/song_bureaucracy_entries_v0612.db '.tables'
 ```
 
-## 全库增量补抽（候选模式）
+## 事件类型与存废影响
 
-入口为 `./run.sh --supplement`，与旧两阶段直接写四表的入口分开。读取完整词条、明确参见的词条、同名实体的现有记录及相邻关系端点；五组分别提取属性、编制、职掌/任职、别称和漏抽时间点。不提取换阶，不重复判断已有事件类型和存废。新增时间点先保留事实，类型与存废仍需后续既有判定流程处理。
-
-```bash
-./run.sh --supplement \
-  --entries-db /absolute/path/song_bureaucracy_entries_ch1t12.db \
-  --dictionary-db /absolute/path/song_bureaucracy_dictionary_ch1t12.db \
-  --output /absolute/path/supplement-candidates.db \
-  --llm-helper /absolute/path/vis/backend/rejudge_event_types.py \
-  --limit 100 --offset 0 --workers 3
-```
-
-也可用 `--ids 1513,1536` 选择辞典 ID；`--dry-run` 仅统计任务。`--limit -1` 读取剩余全库。模型连接复用显式指定的现有 helper，密钥由其环境读取，不记录密钥。
-
-输入库只读，输出必须是独立 SQLite。`Requests` 保存完整请求、原始回答、耗时、错误；`Candidates` 保存逐项候选与校验问题。`candidate` 仅表示通过结构和引文检查，不代表史实正确，更不代表已写回。`needs_review` 和 `quarantined` 保留待审或不合格项，不阻塞其他词条。没有自动写回主库的入口。
-
-缓存以模型与完整请求内容为键；相同请求已完成则复用，失败请求重跑。同一输出库有运行锁，使用单进程 `--workers 5` 实现五路模型并发；进度写在输出库旁的 `.progress.json`。批跑可以中断后用原命令恢复，已在飞但未落盘的最多五条可能重新调用。若输入数据、提示词或模型改变，请求键会改变。参见检索和邻接上下文不等于全库实体消歧，候选仍须去重、范围及时间核对。
-
-验证：`python3 -m unittest discover -s agent-v0612 -p 'test_supplement*.py'`。当前备份与试跑记录在项目 `output/` 下，未修改正式库。
-
-### 自适应批跑调度
-
-增量模式默认按完整来源和已有上下文长度合并请求，不截断原文或删除任务。短来源（不超过2000字符且完整上下文不超过30000字符）一次覆盖尚未完成的任务；较长来源分属性/别称、编制/职掌任职、漏抽时间点三包；超长来源（超过8000字符或完整上下文超过100000字符）仍逐组请求。`--fixed-groups` 可恢复固定五组。
-
-`Coverage` 记录合并请求覆盖的逻辑分组，已完成旧单组和新合并请求都可复用；只合并剩余任务。合并请求失败自动拆回单组，失败不会记录成功覆盖。SIGINT/SIGTERM停止派发新任务并保存当前在途响应后退出，再用原命令续跑。
-
-## 主线整合后的补取写入依赖
-
-`entry_writer.py` 是从旧逐批脚本目录迁入的事务写入辅助组件，由 `vis/backend/apply_supplement_candidates.py` 使用；原 `process/extract` 批次脚本不再维护。补取生成候选本身不自动写回正式库。写入工具应先在一致性副本上试写并核对证据，正式写入仍须备份。
-
-## 关系全项复核试跑（只生成候选）
-
-`relation_review.py` 复用补取的模型连接，逐条复核关系实体、方向、类型、时间、证据、同实体对重复和编制。必须显式给出关系 ID；不提供默认全量入口。先查看小样本效果，再决定是否扩大范围。
-
-```bash
-python3 agent-v0612/relation_review.py \
-  --entries-db /absolute/path/entries.db \
-  --dictionary-db /absolute/path/dictionary.db \
-  --output /absolute/path/relation-review/candidates.db \
-  --ids 989,5439 --workers 2 \
-  --llm-helper vis/backend/rejudge_event_types.py --execute
-```
-
-不加 `--execute` 只保存请求计划。输入库只读；输出库保留完整输入、原始回答、历次回答和候选，旁边的 `results.jsonl`、`progress.json` 表示最近一次运行。更改模型或提示词产生新缓存键，旧回答仍在 SQLite 中。没有正式写回入口。
-
-关系原始端点是时间点 ID，输入同时提供解析后的实体 ID。起止判断区分直接证据、推定、未知和冲突；见存时间与始置、纪年精度与置信度分别保存。置信度仅为模型自评。`completed` 只表示结构及引文字面校验通过，不代表历史判断正确；所有候选仍需审阅。重复检查仅覆盖输入的同实体对记录。
-
-验证：`python3 -m unittest discover -s agent-v0612 -p 'test_relation*.py'`。
-
-关系复核 v4 增加独立纪年检查：`relation_calendar.py` 只使用现有纪年表换算明确年次与帝号即位，拒绝换算不符及模糊纪年冒充 exact；不会调用可视化的 bounded 锚点计算。无法独立核验的数字标记 `calendar_unverified`，并不视为已验证。纪年参考不证明关系自该年成立。
-
-时间冲突另列待审提示：不同下界可以相容；即使月份不同，也须先核对是否同一事件。多段关系可在每个 episode 内保存 alternatives。编制单职定额与多职共享合计分开；官职上下级的副贰含义放关系子型候选。没有自动校正模型原回答或正式写回。
+两阶段提示词要求分别判断 `event_type` 和 `lifecycle_effect`，原有时间点工具负责写入。独立的整实体时间线重判仍在 `tools/post-extraction/rejudge_event_types.py`；当前实体归属、始置与见载、沿置、改名、合并、拟议未行等判断规则已融入第一阶段；第二阶段显式写入两字段，主流程不额外调用该脚本。换阶仍不单独提取。数据库仍保留 `record` / `preserve` 兼容默认值，默认值不表示已经完成有证据的判断。

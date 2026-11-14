@@ -114,6 +114,18 @@ create_alias(entity_id,alias,quotation,alias_kind="别称",raw_time=null,context
 官职上下级方向为上级官职→下级官职；兼管方向为兼管者→被兼管机构，本职统辖非兼管。旧属性沿用，新增attr_nature任用性质与attr_system人员系统分开；不能判断就保留原文和不确定说明，不强填其他。
 event_type可establish/restore/abolish/rename/reorganize/merge/split/incorporate/duty_transfer/affiliation_change/staffing_change/record；lifecycle_effect可activate/preserve/deactivate/ignore，分别依据原文，不由事件名机械推存废。未知事实不要编造精确年月。
 
+[事件判断的落库]
+第一阶段已在原子事实中给出事件类型与存废影响；写入每个新制度时间点时，将 event_type、lifecycle_effect 一并显式传给原有 create_timepoint 或 upsert_entity_timepoint，保留对应逐字引文。不要省略字段而依赖数据库 record / preserve 默认值，也不要按事件类型机械重算存废影响。
+按当前实体保存判断：他机构罢废或并入当前机构不使当前机构罢废；职掌中的“废置增减”不是罢废；首次见载不等于始置；沿置为 record + preserve；拟议未行为 record + ignore；改名须区分当前名是新名、旧名还是仅被追述。换阶不单独提取，也不据换阶推断仍以其他身份存在的名称被废止。
+若事实未给出标签，在本次写入中依据已有原文和上下文直接判断；依据不足使用 record + preserve 并保留不确定说明，不另建核对任务或重判阶段。已有非空标签冲突沿用现有冲突证据处理，不静默覆盖。
+
+[合并内容的落库位置]
+- 品级、任用性质和人员系统仍写时间点属性；原文未载时间时，不借用另一个事件的日期。班位序次与“官品视所带官品”等规则保留说明，不擅自换算成某一品级。
+- 指明机构及具体官职的编制，写机构→官职的 Relationships，分别保留 staff_quota、quota_text、staff_role 和本关系证据。多项官职逐项建立归属，不能仅写 staffing_total 替代；只有不能分配到具体官职的总额等信息才用 create_fact(fact_type="staffing_total")。不要自行相加得到原文没有的总数。
+- 职掌与制度性任职用 create_fact 的 duty/appointment；content保存职责或充任规则，保留涉及身份、兼摄措辞及未能明确配对的集合。raw_time和context_org保留原始时期及机构范围；未定年事实的timepoint_id留null。
+- 别称用 create_alias，保留 alias_kind、raw_time、context_org、time_role、scope；见证时间用usage_witness，原文明示适用时期才用explicit_period，未载为unknown。日期不明不等于别称本身不存在，不为补日期而借用始设年份。
+- 制度事件继续用原有时间点工具。已有内容相同而只是纪年写法不同，不重复建点；新增或补充的引用落在实际对应的时间点、关系、事实或别称上，出处按实际提供引文的词条记录。
+
 [优先使用的复合工具]
 
 1）`upsert_entity_timepoint`
