@@ -9,6 +9,14 @@ from vis.backend.timeline_contract import direct_evidence_sources
 
 
 def repair(connection):
+    """收窄既有 `TimelineEvents` 中关系事件与推导终止事件的直接核验引文范围，剔除混入的主体泛引文。
+
+    Args:
+        connection: 目标 SQLite 数据库连接。
+
+    Returns:
+        发生引文 ID 列表变更的事件修订摘要字典列表。
+    """
     connection.row_factory = sqlite3.Row
     citations = defaultdict(list)
     for row in connection.execute('SELECT id,target_table,target_id FROM Citations'):

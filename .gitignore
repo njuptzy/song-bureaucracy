@@ -5,7 +5,9 @@ __pycache__/
 .DS_Store
 *.log
 tmp/
+.runtime/
 .playwright-cli/
+.claude/settings.local.json
 .vscode/
 /vis/legacy/
 node_modules/
@@ -14,5 +16,7 @@ dist/
 !.env.example
 api_key.txt
 .idea/
+~$*
+.~*
 
 **/node_modules

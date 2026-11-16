@@ -6,6 +6,7 @@ Without --execute, saves the full requests and reports the pilot plan without ca
 from __future__ import annotations
 import argparse
 from collections import defaultdict
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import fcntl
@@ -20,22 +21,54 @@ from relation_time_contract import build_messages, validate_result
 
 
 def dumps(value):
+    """以键排序且保留非 ASCII 原字符的确定性格式序列化 JSON 字符串。
+
+    Args:
+        value: 待序列化的 Python 值。
+
+    Returns:
+        紧凑且键序稳定的 JSON 字符串。
+    """
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
 def read_only(path):
+    """以只读 URI 快照事务打开 SQLite 数据库，并在退出上下文时自动关闭句柄。
+
+    Args:
+        path: 数据库文件路径。
+
+    Returns:
+        包装了已开启只读事务 `sqlite3.Connection` 的 `closing` 上下文管理器。
+    """
     con = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)
     con.row_factory = sqlite3.Row
     con.execute('BEGIN')
-    return con
+    return closing(con)
 
 
 def table_rows(con, table):
+    """读取指定表的全部记录并转换为普通字典列表。
+
+    Args:
+        con: SQLite 数据库连接。
+        table: 表名字符串。
+
+    Returns:
+        表内各行组成的字典列表。
+    """
     return [dict(row) for row in con.execute('SELECT * FROM ' + table)]
 
 
 class Corpus:
+    """关系复核只读语料索引：预加载结果库实体、时间点、关系、引文、构建记录及辞典原文，支持按关系 ID 组装复核上下文。"""
     def __init__(self, entries_db, dictionary_db):
+        """从结果库与辞典库只读加载全量关系上下文与辞典词条索引。
+
+        Args:
+            entries_db: 抽取结果库路径。
+            dictionary_db: 《宋代官制辞典》数据库路径。
+        """
         with read_only(entries_db) as con:
             self.entities = {row['id']: row for row in table_rows(con, 'Entities')}
             self.points = {row['id']: row for row in table_rows(con, 'Timepoints')}
@@ -65,6 +98,14 @@ class Corpus:
         self.counts = dict(entities=len(self.entities), timepoints=len(self.points), relationships=len(self.relations), dictionary_entries=len(self.sources))
 
     def bundle(self, relation_id):
+        """围绕指定关系 ID 收集同实体对关联关系、相邻时间点、全部引文与来源辞典全文，组装单次复核输入包。
+
+        Args:
+            relation_id: 目标关系主键 ID。
+
+        Returns:
+            供提示词构造与结果校验使用的完整复核上下文数据包字典。
+        """
         relation = self.relations[relation_id]
         selected_points = [self.points.get(relation[key]) for key in ('subject_id', 'object_id')]
         entity_ids = {p['entity_id'] for p in selected_points if p}
@@ -118,6 +159,14 @@ class Corpus:
 
 
 def init_store(path):
+    """初始化关系复核旁路候选 SQLite 库（创建 `Requests`、`Reviews`、`Attempts`、`RunMetadata` 表）。
+
+    Args:
+        path: 旁路候选库文件路径。
+
+    Returns:
+        已初始化表结构的 SQLite 连接。
+    """
     con = sqlite3.connect(path)
     con.executescript('''
     CREATE TABLE IF NOT EXISTS Requests(request_hash TEXT PRIMARY KEY, relation_id INTEGER,
@@ -134,10 +183,27 @@ def init_store(path):
 
 
 def request_key(messages, model):
+    """基于模型名与完整提示词消息计算 SHA-256 请求缓存键。
+
+    Args:
+        messages: 发送给大模型的消息列表。
+        model: 模型名称。
+
+    Returns:
+        64 位十六进制 SHA-256 摘要字符串。
+    """
     return hashlib.sha256(dumps({'model': model, 'messages': messages}).encode()).hexdigest()
 
 
 def parse_response(raw):
+    """截取并解析大模型返回文本中的顶层 JSON 对象。
+
+    Args:
+        raw: 模型原始响应字符串。
+
+    Returns:
+        解析后的顶层结果字典。
+    """
     result = json.loads(raw[raw.find('{'):raw.rfind('}')+1])
     if not isinstance(result, dict):
         raise ValueError('response must be a JSON object')
@@ -145,6 +211,19 @@ def parse_response(raw):
 
 
 def save_result(store, key, bundle, raw, error, elapsed):
+    """校验模型复核响应并将请求状态、历史尝试及逐条关系复核候选写入旁路库。
+
+    Args:
+        store: 旁路候选库 SQLite 连接。
+        key: 请求哈希键。
+        bundle: 该关系的输入上下文包。
+        raw: 模型原始响应字符串。
+        error: 调用阶段错误信息（无错误为空或 None）。
+        elapsed: 请求耗时（秒）。
+
+    Returns:
+        请求最终状态字符串（`'completed'` 或 `'failed'`）。
+    """
     issues, result = [], None
     if not error:
         try:
@@ -175,6 +254,17 @@ def save_result(store, key, bundle, raw, error, elapsed):
 
 
 def export_results(store, folder, keys, manifest):
+    """将本次运行涉及的全部请求与候选复核结果导出为 `results.jsonl`，并原子更新 `progress.json`。
+
+    Args:
+        store: 旁路候选库 SQLite 连接。
+        folder: 输出目录 `Path`。
+        keys: 本次运行规划的请求哈希列表。
+        manifest: 运行元数据字典（就地更新完成／失败／待跑计数）。
+
+    Returns:
+        导出的请求结果摘要字典列表。
+    """
     rows = []
     for key in keys:
         req = store.execute('SELECT relation_id,status,error,elapsed FROM Requests WHERE request_hash=?',(key,)).fetchone()
@@ -190,6 +280,11 @@ def export_results(store, folder, keys, manifest):
 
 
 def main():
+    """命令行入口：对显式指定的关系 ID 规划或并发执行大模型全项复核，并将待审候选保存至独立旁路库。
+
+    Returns:
+        运行结束时的进度清单字典。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--entries-db', required=True)
     parser.add_argument('--dictionary-db', required=True)

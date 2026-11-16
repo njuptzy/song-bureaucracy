@@ -1,3 +1,5 @@
+"""轻量级环境变量加载与 OpenAI/OpenRouter 兼容 HTTP 聊天客户端封装。"""
+
 import os
 from pathlib import Path
 
@@ -9,6 +11,11 @@ REPOSITORY_ROOT = BRANCH_ROOT.parent
 
 
 def load_env_file(path=None):
+    """从指定 `.env` 文件或默认搜索路径（当前目录、分支根目录、仓库根目录）读取键值并注入未设置的进程环境变量。
+
+    Args:
+        path: 可选显式 `.env` 文件路径；为 None 时按默认层级顺序查找。
+    """
     if path is None:
         paths = [Path(".env"), BRANCH_ROOT / ".env", REPOSITORY_ROOT / ".env"]
     else:
@@ -47,6 +54,17 @@ class OpenRouterClient:
     """
 
     def __init__(self, model=None, api_key=None, temperature=0.3, max_tokens=4096, timeout=60, base_url=None, extra_body=None):
+        """初始化 OpenRouter / OpenAI 兼容聊天客户端，优先采用显式参数，缺省回退至环境变量。
+
+        Args:
+            model: 模型标识字符串；省略时读 `OPENROUTER_MODEL`。
+            api_key: 接口密钥；省略时读 `OPENROUTER_API_KEY`。
+            temperature: 采样温度（默认 0.3）。
+            max_tokens: 最大生成 token 数（默认 4096）。
+            timeout: HTTP 请求超时秒数（默认 60）。
+            base_url: 聊天补全接口完整 URL；省略时读 `OPENROUTER_BASE_URL`。
+            extra_body: 可选合并至请求顶层 JSON 的供应商扩展参数字典。
+        """
         load_env_file()
         if api_key is None:
             self.api_key = os.getenv("OPENROUTER_API_KEY")
@@ -70,6 +88,14 @@ class OpenRouterClient:
         self.extra_body = extra_body or {}
 
     def chat_raw(self, messages):
+        """向兼容聊天补全端点发送同步 POST 请求并返回原始响应 JSON 字典。
+
+        Args:
+            messages: OpenAI 格式的对话消息字典列表。
+
+        Returns:
+            服务端返回的完整 JSON 响应字典。
+        """
         if not self.api_key or self.api_key == "your_openrouter_api_key_here":
             raise RuntimeError(
                 "Missing OPENROUTER_API_KEY. Set it in your shell before running."
@@ -96,6 +122,14 @@ class OpenRouterClient:
             return response.json()
 
     def chat(self, messages):
+        """发送对话消息列表并提取返回首条候选回复的非空文本内容。
+
+        Args:
+            messages: OpenAI 格式的对话消息字典列表。
+
+        Returns:
+            首条候选回复的 `message.content` 字符串。
+        """
         data = self.chat_raw(messages)
         choices = data.get("choices", [])
         if len(choices) == 0:

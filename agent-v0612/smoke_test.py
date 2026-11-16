@@ -18,6 +18,7 @@ from agent_state import AgentState
 
 
 def main() -> None:
+  """在结果库的临时文件副本上执行离线冒烟测试，验证路径配置、建表迁移、辞典检索与 `AgentState` 提示词构建通路正常且绝不触碰真实库。"""
   validate_paths()
 
   # Database 初始化会执行 CREATE TABLE IF NOT EXISTS。始终在临时副本上测试，

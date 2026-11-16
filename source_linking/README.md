@@ -92,8 +92,8 @@ git diff --check
 在本 worktree 构建前端后，为服务显式指定已完成匹配的旁路库：
 
 ```bash
-pnpm --dir vis/ch1t12-design-vis build
-python3 vis/ch1t12-design-vis/server.py --port 8665 \
+pnpm --dir vis/frontend build
+python3 vis/backend/server.py --port 8665 \
   --source-links-db source_linking/.runtime/verified-0922.db \
   --revisions-db source_linking/.runtime/preview.revisions.db \
   --evidence-reviews-db source_linking/.runtime/preview.evidence.db
@@ -118,7 +118,7 @@ python3 vis/ch1t12-design-vis/server.py --port 8665 \
 从本工作树根目录启动（替换现有 8150 前先确认进程归属）：
 
 ```bash
-python3 vis/ch1t12-design-vis/server.py --host 127.0.0.1 --port 8150 \
+python3 vis/backend/server.py --host 127.0.0.1 --port 8150 \
   --source-links-db source_linking/.runtime/expanded-1020.db
 ```
 

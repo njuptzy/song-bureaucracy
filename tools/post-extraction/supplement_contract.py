@@ -40,10 +40,15 @@ RULES = {
 
 
 def resolve_groups(group):
-    """Resolve an atomic group or a combined subset in stable protocol order.
+    """将单个补抽任务组名或合并任务组表达式解析为协议固定顺序的原子任务组元组。
 
-    ``combined`` means all groups; ``combined|attributes|staffing`` requests
-    only that subset. Separators comma and plus and list/tuple input also work.
+    `combined` 表示全部分组；`combined|attributes|staffing`（支持 `|`、`,`、`+` 分隔或序列输入）表示仅请求该子集。
+
+    Args:
+        group: 任务组字符串或字符串序列。
+
+    Returns:
+        按标准协议顺序排列的原子任务组名称元组。
     """
     if isinstance(group, str):
         parts = re.split(r"[|,+]", group)
@@ -65,6 +70,15 @@ def resolve_groups(group):
 
 
 def _combined_messages(groups, bundle):
+    """为多个待补抽任务组构造合并调用的系统与用户提示词消息，避免单类为空时误丢其他类别。
+
+    Args:
+        groups: 原子任务组名称元组。
+        bundle: 词条补抽上下文数据包。
+
+    Returns:
+        合并补抽请求的 `messages` 列表。
+    """
     kinds = tuple(kind for group in groups for kind in GROUP_KINDS[group])
     example = {"kind": "从下列允许kind选择", "subject": "主体原名", "context_org": None,
                "raw_time": None, "action": "missing", "existing_record_refs": [],
@@ -95,7 +109,15 @@ def _combined_messages(groups, bundle):
 
 
 def build_messages(group, bundle):
-    """Return deterministic messages; bundle contains sources and current DB records."""
+    """根据单个或合并任务组及词条当前数据库上下文，生成确定性的增量补抽提示词消息。
+
+    Args:
+        group: 单个或合并任务组标识。
+        bundle: 含辞典原文与库内既有记录的上下文数据包。
+
+    Returns:
+        发送给大模型的 `messages` 列表。
+    """
     groups = resolve_groups(group)
     if len(groups) > 1:
         return _combined_messages(groups, bundle)
@@ -121,10 +143,17 @@ def build_messages(group, bundle):
 
 
 def validate_result(group, result, bundle):
-    """Return issues without changing data. Errors isolate (section,index), not batch.
+    """校验增量补抽输出的 JSON 结构、允许类别、字段取值约束及辞典逐字引文（错误按 `(section, index)` 局部隔离，不改写原数据）。
 
-    Warnings are review flags, not factual verdicts. Passing is schema/evidence
-    validation only; it is not historical accuracy or permission to write a DB.
+    通过校验仅代表结构与字面引文合规，不代表史实无误或自动获准写回正式库。
+
+    Args:
+        group: 本次请求的任务组标识。
+        result: 模型输出的顶层 JSON 对象。
+        bundle: 对应的词条上下文数据包。
+
+    Returns:
+        校验发现的错误与警告问题字典列表。
     """
     groups = resolve_groups(group)
     allowed_kinds = tuple(kind for selected in groups for kind in GROUP_KINDS[selected])

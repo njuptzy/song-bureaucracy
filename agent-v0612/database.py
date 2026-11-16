@@ -1,11 +1,15 @@
+"""两阶段官制抽取系统的 SQLite 数据库管理层，封装《宋代官制辞典》只读检索与实体、时间点、关系、引文、补抽事实／别称及构建溯源的事务化 CRUD。
+"""
+
 import sqlite3
 import json
+from database_relations import DatabaseRelationsMixin
 import re
 from contextlib import contextmanager
 from typing import Optional, Dict, List, Any, Tuple
 
 
-class Database:
+class Database(DatabaseRelationsMixin):
   """
   数据库管理类，负责管理《辞典》数据库和结构化数据数据库
   """
@@ -47,12 +51,12 @@ class Database:
 
   @contextmanager
   def entry_transaction(self):
-    """
-    Wrap one dictionary-entry update in a single SQLite transaction.
+    """将单个辞典词条的全部数据库写入包裹在同一个外层 SQLite 事务（嵌套调用自动降级为 `SAVEPOINT`）中。
 
-    Atomic CRUD helpers call ``_commit()``/``_rollback()`` instead of touching the
-    connection directly, so their writes are committed only when the outer
-    entry-level transaction succeeds.
+    原子 CRUD 方法通过 `_commit()`/`_rollback()` 协作，确保只有词条整体抽取成功时才真正落盘提交。
+
+    Yields:
+        当前激活事务作用域（供 `with db.entry_transaction():` 使用）。
     """
     outermost = self._transaction_depth == 0
     savepoint_name = None
@@ -89,9 +93,21 @@ class Database:
       self._entry_conn = None
 
   def __enter__(self):
+    """进入上下文管理器并返回当前 `Database` 实例。
+
+    Returns:
+        当前 `Database` 实例自身。
+    """
     return self
 
   def __exit__(self, exc_type, exc_val, exc_tb):
+    """退出上下文管理器时关闭辞典库与结果库连接。
+
+    Args:
+        exc_type: 异常类型或 None。
+        exc_val: 异常实例或 None。
+        exc_tb: 异常回溯栈或 None。
+    """
     self.close()
 
   def _recreate_tables(self):
@@ -216,10 +232,11 @@ class Database:
       cursor.close()
 
   def _expand_target_table_check(self, cursor, table):
-    """Preserve old schema/data/indexes while extending its target-table allowlist.
+    """在初始化当前抽取输出库事务内，保留旧表数据与索引的同时无损扩展 `Citations`/`BuildRecords` 的 `target_table` CHECK 白名单。
 
-    Runs only on this Database instance's extraction output connection, inside
-    initialization's transaction; never opens another database or the main DB.
+    Args:
+        cursor: 当前结果库初始化游标。
+        table: 需要检查并扩展约束的表名（`'Citations'` 或 `'BuildRecords'`）。
     """
     row = cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
     if not row or not row[0]:
@@ -262,8 +279,10 @@ class Database:
   # ========== 查询《辞典》索引 ==========
 
   def get_dictionary_index(self) -> List[Dict[str, Any]]:
-    """
-    从《辞典》数据库中获取索引数据（title-page）
+    """按词条主键顺序读取《宋代官制辞典》全表 `'title-page'` 索引列表。
+
+    Returns:
+        `'词条名-页码'` 字符串列表（查询异常时返回含 `error` 键的字典）。
     """
     cursor = self._dict_conn.cursor()
     try:
@@ -321,6 +340,11 @@ class Database:
   # ========== 获取条目表索引 ==========
 
   def get_entities_index(self) -> List[str]:
+    """按主键升序导出当前结果库中所有实体的 `'ID=... | title=... | type=...'` 索引行列表。
+
+    Returns:
+        格式化后的实体索引字符串列表（异常时返回含 `error` 键的字典）。
+    """
     cursor = self._entry_conn.cursor()
     try:
       cursor.execute(f"SELECT id, title, type FROM Entities ORDER BY id")
@@ -534,7 +558,12 @@ class Database:
 
   @staticmethod
   def _validate_officer_attributes(attr_nature, attr_system):
-    """Validate supplied values only; never rewrite legacy classifications."""
+    """校验显式传入的 `attr_nature` 与 `attr_system` 是否属于受控枚举值（不改写历史遗留分类）。
+
+    Args:
+        attr_nature: 官员性质枚举值或 None。
+        attr_system: 官员体系枚举值或 None。
+    """
     choices = {
       "attr_nature": ("寄禄官", "职事官", "差遣", "职名", "加衔", "吏职", "其他"),
       "attr_system": ("文官", "武官", "内侍", "女官", "吏人", "军职", "技术官", "宗室", "僧道", "其他"),
@@ -879,538 +908,3 @@ class Database:
     if timepoint is None:
       return None
     return timepoint.get("succ_id")
-
-  # ========== 原子操作：Relationships 表 ==========
-
-  def insert_relationship(
-    self,
-    subject_id: int,
-    object_id: int,
-    relation_type: Optional[str] = None,
-    staff_quota: Optional[int] = None,
-    staff_type: Optional[str] = None,
-    staff_role: Optional[str] = None,
-    quota_text: Optional[str] = None,
-    relation_subtype: Optional[str] = None,
-    quotation: Optional[str] = None
-  ) -> int:
-    """
-    向 Relationships 表插入一条新记录
-
-    Args:
-      subject_id: 主体时间点 id
-      object_id: 客体时间点 id
-      relation_type: 关系类型
-      staff_quota: 编制人数（可选）
-      staff_type: 职位类别（可选）
-
-    Returns:
-      新插入记录的 id
-    """
-    if relation_type in ("换阶", "conversion") or relation_subtype in ("换阶", "conversion"):
-      raise ValueError("换阶关系不在本轮提取范围")
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute(
-        """SELECT id FROM Relationships
-           WHERE subject_id = ?
-             AND object_id = ?
-             AND COALESCE(relation_type, '') = COALESCE(?, '')
-             AND COALESCE(staff_quota, -1) = COALESCE(?, -1)
-             AND COALESCE(staff_type, '') = COALESCE(?, '')
-             AND COALESCE(staff_role, '') = COALESCE(?, '')
-             AND COALESCE(quota_text, '') = COALESCE(?, '')
-             AND COALESCE(relation_subtype, '') = COALESCE(?, '')
-           ORDER BY id
-           LIMIT 1""",
-        (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype)
-      )
-      existing = cursor.fetchone()
-      if existing is not None:
-        return existing[0]
-
-      cursor.execute(
-        """INSERT INTO Relationships
-           (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation)
-      )
-      self._commit()
-      return cursor.lastrowid
-    except Exception as e:
-      self._rollback()
-      raise e
-    finally:
-      cursor.close()
-
-  def find_relationship(
-    self,
-    subject_id: int,
-    object_id: int,
-    relation_type: Optional[str] = None,
-    staff_quota: Optional[int] = None,
-    staff_type: Optional[str] = None,
-    staff_role: Optional[str] = None,
-    quota_text: Optional[str] = None,
-    relation_subtype: Optional[str] = None,
-    quotation: Optional[str] = None
-  ) -> Optional[Dict[str, Any]]:
-    """Find an existing relationship with the same semantic key."""
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute(
-        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation
-           FROM Relationships
-           WHERE subject_id = ?
-             AND object_id = ?
-             AND COALESCE(relation_type, '') = COALESCE(?, '')
-             AND COALESCE(staff_quota, -1) = COALESCE(?, -1)
-             AND COALESCE(staff_type, '') = COALESCE(?, '')
-             AND COALESCE(staff_role, '') = COALESCE(?, '')
-             AND COALESCE(quota_text, '') = COALESCE(?, '')
-             AND COALESCE(relation_subtype, '') = COALESCE(?, '')
-           ORDER BY id
-           LIMIT 1""",
-        (subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype)
-      )
-      row = cursor.fetchone()
-      if row is None:
-        return None
-      return {
-        "id": row[0],
-        "subject_id": row[1],
-        "object_id": row[2],
-        "relation_type": row[3],
-        "staff_quota": row[4],
-        "staff_type": row[5],
-        "staff_role": row[6], "quota_text": row[7],
-        "relation_subtype": row[8], "quotation": row[9]
-      }
-    finally:
-      cursor.close()
-
-  def update_relationship(
-    self,
-    relationship_id: int,
-    relation_type: Optional[str] = None,
-    staff_quota: Optional[int] = None,
-    staff_type: Optional[str] = None,
-    staff_role: Optional[str] = None,
-    quota_text: Optional[str] = None,
-    relation_subtype: Optional[str] = None,
-    quotation: Optional[str] = None
-  ) -> bool:
-    """
-    更新 Relationships 表中的记录
-
-    Args:
-      relationship_id: 关系 id
-      relation_type: 关系类型（可选）
-      staff_quota: 编制人数（可选）
-      staff_type: 职位类别（可选）
-
-    Returns:
-      是否更新成功
-    """
-    if relation_type in ("换阶", "conversion") or relation_subtype in ("换阶", "conversion"):
-      raise ValueError("换阶关系不在本轮提取范围")
-    cursor = self._entry_conn.cursor()
-    try:
-      updates = []
-      params = []
-      if relation_type is not None:
-        updates.append("relation_type = ?")
-        params.append(relation_type)
-      if staff_quota is not None:
-        updates.append("staff_quota = ?")
-        params.append(staff_quota)
-      if staff_type is not None:
-        updates.append("staff_type = ?")
-        params.append(staff_type)
-
-      for name, value in (("staff_role", staff_role), ("quota_text", quota_text),
-                          ("relation_subtype", relation_subtype), ("quotation", quotation)):
-        if value is not None:
-          updates.append(name + " = ?")
-          params.append(value)
-
-      if not updates:
-        return True
-
-      params.append(relationship_id)
-      cursor.execute(
-        f"UPDATE Relationships SET {', '.join(updates)} WHERE id = ?",
-        params
-      )
-      self._commit()
-      return cursor.rowcount > 0
-    except Exception as e:
-      self._rollback()
-      raise e
-    finally:
-      cursor.close()
-
-  def delete_relationship(self, relationship_id: int) -> bool:
-    """
-    删除 Relationships 表中的记录（注意：会级联删除相关的 Citations）
-
-    Args:
-      relationship_id: 关系 id
-
-    Returns:
-      是否删除成功
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      # 先删除相关的 Citations
-      cursor.execute(
-        "DELETE FROM Citations WHERE target_table = 'Relationships' AND target_id = ?",
-        (relationship_id,)
-      )
-      # 删除 Relationship
-      cursor.execute("DELETE FROM Relationships WHERE id = ?", (relationship_id,))
-      self._commit()
-      return cursor.rowcount > 0
-    except Exception as e:
-      self._rollback()
-      raise e
-    finally:
-      cursor.close()
-
-  def get_relationship_by_id(self, relationship_id: int) -> Optional[Dict[str, Any]]:
-    """
-    根据 id 查询 Relationships 表中的记录
-
-    Args:
-      relationship_id: 关系 id
-
-    Returns:
-      关系对象，如果未找到则返回 None
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute(
-        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation
-           FROM Relationships WHERE id = ?""",
-        (relationship_id,)
-      )
-      row = cursor.fetchone()
-      if row is None:
-        return None
-      return {
-        "id": row[0],
-        "subject_id": row[1],
-        "object_id": row[2],
-        "relation_type": row[3],
-        "staff_quota": row[4],
-        "staff_type": row[5],
-        "staff_role": row[6], "quota_text": row[7],
-        "relation_subtype": row[8], "quotation": row[9]
-      }
-    finally:
-      cursor.close()
-
-  def get_relationships_by_timepoint_id(self, timepoint_id: int) -> List[Dict[str, Any]]:
-    """
-    根据 timepoint_id 查询所有相关的 Relationships（作为 subject 或 object）
-
-    Args:
-      timepoint_id: 时间点 id
-
-    Returns:
-      关系列表
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute(
-        """SELECT id, subject_id, object_id, relation_type, staff_quota, staff_type, staff_role, quota_text, relation_subtype, quotation
-           FROM Relationships
-           WHERE subject_id = ? OR object_id = ?""",
-        (timepoint_id, timepoint_id)
-      )
-      rows = cursor.fetchall()
-      return [
-        {
-          "id": row[0],
-          "subject_id": row[1],
-          "object_id": row[2],
-          "relation_type": row[3],
-          "staff_quota": row[4],
-          "staff_type": row[5],
-        "staff_role": row[6], "quota_text": row[7],
-        "relation_subtype": row[8], "quotation": row[9]
-        }
-        for row in rows
-      ]
-    finally:
-      cursor.close()
-
-  # ========== 原子操作：Citations 表 ==========
-
-  def insert_citation(
-    self,
-    target_table: str,
-    target_id: int,
-    citation: Optional[str] = None,
-    quotation: Optional[str] = None,
-    note: Optional[str] = None,
-    conflict_flag: bool = False
-  ) -> int:
-    """
-    向 Citations 表插入一条新记录
-
-    Args:
-      target_table: 关联的表名（'Timepoints' 或 'Relationships'）
-      target_id: 对应表中的行 id
-      citation: 引文出处
-      quotation: 史料原文内容
-      note: 考证说明或备注
-      conflict_flag: 是否标记为冲突
-
-    Returns:
-      新插入记录的 id
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute(
-        """SELECT id FROM Citations
-           WHERE target_table = ?
-             AND target_id = ?
-             AND COALESCE(citation, '') = COALESCE(?, '')
-             AND COALESCE(quotation, '') = COALESCE(?, '')
-             AND COALESCE(note, '') = COALESCE(?, '')
-             AND conflict_flag = ?
-           ORDER BY id
-           LIMIT 1""",
-        (target_table, target_id, citation, quotation, note, 1 if conflict_flag else 0)
-      )
-      existing = cursor.fetchone()
-      if existing is not None:
-        return existing[0]
-
-      cursor.execute(
-        """INSERT INTO Citations
-           (target_table, target_id, citation, quotation, note, conflict_flag)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (target_table, target_id, citation, quotation, note, 1 if conflict_flag else 0)
-      )
-      self._commit()
-      return cursor.lastrowid
-    except Exception as e:
-      self._rollback()
-      raise e
-    finally:
-      cursor.close()
-
-  def update_citation(
-    self,
-    citation_id: int,
-    citation: Optional[str] = None,
-    quotation: Optional[str] = None,
-    note: Optional[str] = None,
-    conflict_flag: Optional[bool] = None
-  ) -> bool:
-    """
-    更新 Citations 表中的记录
-
-    Args:
-      citation_id: 引用 id
-      citation: 引文出处（可选）
-      quotation: 史料原文内容（可选）
-      note: 考证说明或备注（可选）
-      conflict_flag: 是否标记为冲突（可选）
-
-    Returns:
-      是否更新成功
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      updates = []
-      params = []
-      if citation is not None:
-        updates.append("citation = ?")
-        params.append(citation)
-      if quotation is not None:
-        updates.append("quotation = ?")
-        params.append(quotation)
-      if note is not None:
-        updates.append("note = ?")
-        params.append(note)
-      if conflict_flag is not None:
-        updates.append("conflict_flag = ?")
-        params.append(1 if conflict_flag else 0)
-
-      if not updates:
-        return True
-
-      params.append(citation_id)
-      cursor.execute(
-        f"UPDATE Citations SET {', '.join(updates)} WHERE id = ?",
-        params
-      )
-      self._commit()
-      return cursor.rowcount > 0
-    except Exception as e:
-      self._rollback()
-      raise e
-    finally:
-      cursor.close()
-
-  def delete_citation(self, citation_id: int) -> bool:
-    """
-    删除 Citations 表中的记录
-
-    Args:
-      citation_id: 引用 id
-
-    Returns:
-      是否删除成功
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute("DELETE FROM Citations WHERE id = ?", (citation_id,))
-      self._commit()
-      return cursor.rowcount > 0
-    except Exception as e:
-      self._rollback()
-      raise e
-    finally:
-      cursor.close()
-
-  def get_citations_by_target(self, target_table: str, target_id: int) -> List[Dict[str, Any]]:
-    """
-    根据 target_table 和 target_id 查询所有相关的 Citations
-
-    Args:
-      target_table: 关联的表名
-      target_id: 对应表中的行 id
-
-    Returns:
-      引用列表
-    """
-    cursor = self._entry_conn.cursor()
-    try:
-      cursor.execute(
-        """SELECT id, target_table, target_id, citation, quotation, note, conflict_flag
-           FROM Citations
-           WHERE target_table = ? AND target_id = ?""",
-        (target_table, target_id)
-      )
-      rows = cursor.fetchall()
-      return [
-        {
-          "id": row[0],
-          "target_table": row[1],
-          "target_id": row[2],
-          "citation": row[3],
-          "quotation": row[4],
-          "note": row[5],
-          "conflict_flag": bool(row[6])
-        }
-        for row in rows
-      ]
-    finally:
-      cursor.close()
-
-  def _supplement_evidence(self, table, target_id, quotation, citation, note,
-                           source_entry, source_page, decision):
-    """Evidence writes share the surrounding fact/alias savepoint."""
-    self.insert_citation(table, target_id, citation=citation, quotation=quotation, note=note)
-    if source_entry is not None or source_page is not None or decision is not None:
-      self.add_build_record(table, target_id, source_entry, source_page,
-                            decision or ("依据原文补充：" + quotation))
-
-  def add_build_record(self, table, target_id, source_entry, source_page, decision):
-    """Append idempotent provenance, joining any active entry transaction."""
-    allowed = ("Entities", "Timepoints", "Relationships", "Citations", "TimepointFacts", "EntityAliases")
-    if table not in allowed or not isinstance(decision, str) or not decision.strip():
-      raise ValueError("Valid target table and decision are required")
-    with self.entry_transaction():
-      if not self._entry_conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (target_id,)).fetchone():
-        raise ValueError("BuildRecords target does not exist")
-      values = (table, target_id, source_entry, source_page, decision)
-      found = self._entry_conn.execute("""SELECT id FROM BuildRecords WHERE
-        target_table=? AND target_id=? AND source_entry IS ? AND source_page IS ?
-        AND decision=? LIMIT 1""", values).fetchone()
-      if found:
-        return found[0]
-      return self._entry_conn.execute("""INSERT INTO BuildRecords
-        (target_table,target_id,source_entry,source_page,decision) VALUES(?,?,?,?,?)""", values).lastrowid
-
-  def create_fact(self, entity_id, fact_type, content, quotation, timepoint_id=None,
-                  context_org=None, raw_time=None, citation=None, note=None,
-                  source_entry=None, source_page=None, decision=None):
-    """Create/reuse an evidenced, scoped fact; undated facts need no fake timepoint."""
-    if fact_type not in ("duty", "appointment", "staffing_total"):
-      raise ValueError("Unsupported fact_type")
-    if not isinstance(quotation, str) or not quotation.strip():
-      raise ValueError("quotation is required")
-    if content is None or content == "":
-      raise ValueError("content is required")
-    encoded = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if isinstance(content, (dict, list)) else str(content)
-    with self.entry_transaction():
-      if timepoint_id is not None:
-        tp = self.get_timepoint_by_id(timepoint_id)
-        if tp is None or tp["entity_id"] != entity_id:
-          raise ValueError("timepoint must belong to entity")
-      values = (entity_id, timepoint_id, context_org, raw_time, fact_type, encoded, quotation)
-      row = self._entry_conn.execute("""SELECT id FROM TimepointFacts WHERE entity_id=?
-        AND timepoint_id IS ? AND context_org IS ? AND raw_time IS ? AND fact_type=?
-        AND content=? AND quotation=? ORDER BY id LIMIT 1""", values).fetchone()
-      if row:
-        target_id = row[0]
-      else:
-        target_id = self._entry_conn.execute("""INSERT INTO TimepointFacts
-          (entity_id,timepoint_id,context_org,raw_time,fact_type,content,quotation)
-          VALUES(?,?,?,?,?,?,?)""", values).lastrowid
-      self._supplement_evidence("TimepointFacts", target_id, quotation, citation, note,
-                                source_entry, source_page, decision)
-      return target_id
-
-  def create_alias(self, entity_id, alias, quotation, alias_kind="别称", raw_time=None,
-                   context_org=None, time_role="unknown", scope="unknown", citation=None,
-                   note=None, source_entry=None, source_page=None, decision=None):
-    """Preserve multiple dated/scoped attestations of the same alias."""
-    if not isinstance(alias, str) or not alias.strip():
-      raise ValueError("alias is required")
-    if not isinstance(quotation, str) or not quotation.strip():
-      raise ValueError("quotation is required")
-    if alias_kind not in ("简称", "省称", "全称", "旧称", "别称", "雅称", "俗称", "其他"):
-      raise ValueError("Unsupported alias_kind")
-    if time_role not in ("usage_witness", "explicit_period", "unknown"):
-      raise ValueError("Unsupported time_role")
-    if scope not in ("song", "historical_origin", "unknown"):
-      raise ValueError("Unsupported scope")
-    values = (entity_id, alias, alias_kind, raw_time, quotation, context_org, time_role, scope)
-    with self.entry_transaction():
-      row = self._entry_conn.execute("""SELECT id FROM EntityAliases WHERE entity_id=?
-        AND alias=? AND alias_kind=? AND raw_time IS ? AND quotation=?
-        AND context_org IS ? AND time_role=? AND scope=? ORDER BY id LIMIT 1""", values).fetchone()
-      if row:
-        target_id = row[0]
-      else:
-        target_id = self._entry_conn.execute("""INSERT INTO EntityAliases
-          (entity_id,alias,alias_kind,raw_time,quotation,context_org,time_role,scope)
-          VALUES(?,?,?,?,?,?,?,?)""", values).lastrowid
-      self._supplement_evidence("EntityAliases", target_id, quotation, citation, note,
-                                source_entry, source_page, decision)
-      return target_id
-
-  def _get_supplement_rows(self, table, entity_id):
-    cursor = self._entry_conn.execute(f"SELECT * FROM {table} WHERE entity_id=? ORDER BY id", (entity_id,))
-    keys = [col[0] for col in cursor.description]
-    result = [dict(zip(keys, row)) for row in cursor.fetchall()]
-    if table == "TimepointFacts":
-      for row in result:
-        try:
-          if isinstance(row["content"], str) and row["content"].lstrip().startswith(("{", "[")):
-            row["content"] = json.loads(row["content"])
-        except (ValueError, TypeError):
-          pass
-    return result
-
-  def get_facts_by_entity_id(self, entity_id):
-    return self._get_supplement_rows("TimepointFacts", entity_id)
-
-  def get_aliases_by_entity_id(self, entity_id):
-    return self._get_supplement_rows("EntityAliases", entity_id)

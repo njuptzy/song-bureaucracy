@@ -1,0 +1,1217 @@
+{
+  "source": "5abe1460:src/components/DesignTemplateCanvas.vue renderDynamicHierarchy geometry (pre-extraction)",
+  "cases": [
+    {
+      "name": "grouped-inline-virtual-and-collapsed",
+      "forest": {
+        "id": "category:test",
+        "title": "中央机构",
+        "isVirtual": true,
+        "isLayoutRoot": true,
+        "children": [
+          {
+            "id": "g1",
+            "title": "制度组g1",
+            "isVirtual": true,
+            "isInstitutionGroup": true,
+            "children": [
+              {
+                "id": 1,
+                "title": "机构1",
+                "children": [
+                  {
+                    "id": "v1",
+                    "title": "下级虚拟组",
+                    "isVirtual": true,
+                    "children": [
+                      {
+                        "id": 3,
+                        "title": "机构3"
+                      },
+                      {
+                        "id": "run",
+                        "title": "机构run",
+                        "isRun": true,
+                        "memberIds": [
+                          4,
+                          5
+                        ]
+                      },
+                      {
+                        "id": "close",
+                        "title": "机构close",
+                        "isRunClose": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "title": "机构2"
+              }
+            ]
+          },
+          {
+            "id": "g2",
+            "title": "制度组g2",
+            "isVirtual": true,
+            "isInstitutionGroup": true,
+            "children": [
+              {
+                "id": 6,
+                "title": "机构6",
+                "children": [
+                  {
+                    "id": 7,
+                    "title": "机构7"
+                  },
+                  {
+                    "id": 8,
+                    "title": "机构8"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "area": {
+          "left": 480,
+          "right": 1300,
+          "top": 59,
+          "bottom": 850
+        },
+        "virtualSize": {
+          "width": 100,
+          "height": 32
+        },
+        "templatePolygonBounds": {
+          "x": 746.56,
+          "y": 160.96,
+          "width": 34,
+          "height": 126.85
+        },
+        "expandedInstitutionGroupIds": [
+          "g1",
+          "g2"
+        ],
+        "expandedHierarchyPath": [],
+        "showVirtualNodes": true,
+        "contentShift": -59,
+        "leftColumnFolded": false,
+        "INLINE_DETAIL_BOUNDS": {
+          "top": -35.15,
+          "bottom": 91.7
+        },
+        "INSTITUTION_BRANCH_GAP": 30,
+        "ROW_RUN_CLOSE_WIDTH": 18,
+        "NODE_VIEWPORT_OUTSET": 9.1
+      },
+      "compositions": [
+        [
+          1,
+          {
+            "left": -17,
+            "right": 260
+          }
+        ]
+      ],
+      "indicators": [
+        [
+          6,
+          {
+            "width": 190,
+            "height": 36
+          }
+        ]
+      ],
+      "expected": {
+        "nodes": [
+          {
+            "id": "category:test",
+            "x": 890,
+            "y": 76.15,
+            "top": 60.150000000000006,
+            "bottom": 92.15,
+            "width": 100,
+            "height": 32
+          },
+          {
+            "id": "g1",
+            "x": 824.15,
+            "y": 76.15,
+            "top": 60.150000000000006,
+            "bottom": 92.15,
+            "width": 109.7,
+            "height": 32
+          },
+          {
+            "id": "g2",
+            "x": 1096.65,
+            "y": 76.15,
+            "top": 60.150000000000006,
+            "bottom": 92.15,
+            "width": 109.7,
+            "height": 32
+          },
+          {
+            "id": 1,
+            "x": 676.65,
+            "y": 142.15,
+            "left": 659.65,
+            "right": 936.65,
+            "top": 107,
+            "bottom": 233.85000000000002
+          },
+          {
+            "id": 2,
+            "x": 971.65,
+            "y": 142.15,
+            "left": 954.65,
+            "right": 988.65,
+            "top": 107,
+            "bottom": 233.85
+          },
+          {
+            "id": 6,
+            "x": 1096.65,
+            "y": 142.15,
+            "left": 1079.65,
+            "right": 1113.65,
+            "top": 107,
+            "bottom": 233.85
+          },
+          {
+            "id": "v1",
+            "x": 676.65,
+            "y": 292.15,
+            "top": 276.15,
+            "bottom": 308.15,
+            "width": 109.7,
+            "height": 32
+          },
+          {
+            "id": 7,
+            "x": 1070.65,
+            "y": 292.15,
+            "left": 1053.65,
+            "right": 1087.65,
+            "top": 257,
+            "bottom": 383.84999999999997
+          },
+          {
+            "id": 8,
+            "x": 1122.65,
+            "y": 292.15,
+            "left": 1105.65,
+            "right": 1139.65,
+            "top": 257,
+            "bottom": 383.84999999999997
+          },
+          {
+            "id": 3,
+            "x": 624.65,
+            "y": 442.15,
+            "left": 607.65,
+            "right": 641.65,
+            "top": 407,
+            "bottom": 533.8499999999999
+          },
+          {
+            "id": "run",
+            "x": 676.65,
+            "y": 442.15,
+            "left": 659.65,
+            "right": 693.65,
+            "top": 407,
+            "bottom": 533.8499999999999
+          },
+          {
+            "id": "close",
+            "x": 728.65,
+            "y": 442.15,
+            "left": 711.65,
+            "right": 745.65,
+            "top": 407,
+            "bottom": 533.8499999999999
+          }
+        ],
+        "links": [
+          {
+            "from": "g1",
+            "points": [
+              [
+                824.15,
+                92.15
+              ],
+              [
+                824.15,
+                99.575
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g1",
+            "points": [
+              [
+                676.65,
+                99.575
+              ],
+              [
+                971.65,
+                99.575
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g1",
+            "points": [
+              [
+                676.65,
+                99.575
+              ],
+              [
+                676.65,
+                107
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g1",
+            "points": [
+              [
+                971.65,
+                99.575
+              ],
+              [
+                971.65,
+                107
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g2",
+            "points": [
+              [
+                1096.65,
+                92.15
+              ],
+              [
+                1096.65,
+                99.575
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g2",
+            "points": [
+              [
+                1096.65,
+                99.575
+              ],
+              [
+                1096.65,
+                99.575
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g2",
+            "points": [
+              [
+                1096.65,
+                99.575
+              ],
+              [
+                1096.65,
+                107
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                676.65,
+                233.85000000000002
+              ],
+              [
+                676.65,
+                255
+              ],
+              [
+                676.65,
+                255
+              ],
+              [
+                676.65,
+                276.15
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": "v1"
+            }
+          },
+          {
+            "from": 6,
+            "points": [
+              [
+                1096.65,
+                233.85
+              ],
+              [
+                1096.65,
+                245.425
+              ],
+              [
+                1070.65,
+                245.425
+              ],
+              [
+                1070.65,
+                257
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 6,
+              "targetId": 7
+            }
+          },
+          {
+            "from": 6,
+            "points": [
+              [
+                1096.65,
+                233.85
+              ],
+              [
+                1096.65,
+                245.425
+              ],
+              [
+                1122.65,
+                245.425
+              ],
+              [
+                1122.65,
+                257
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 6,
+              "targetId": 8
+            }
+          },
+          {
+            "from": "v1",
+            "points": [
+              [
+                676.65,
+                308.15
+              ],
+              [
+                676.65,
+                375.575
+              ]
+            ]
+          },
+          {
+            "from": "v1",
+            "points": [
+              [
+                624.65,
+                375.575
+              ],
+              [
+                676.65,
+                375.575
+              ]
+            ]
+          },
+          {
+            "from": "v1",
+            "points": [
+              [
+                624.65,
+                375.575
+              ],
+              [
+                624.65,
+                407
+              ]
+            ],
+            "relation": {
+              "sourceId": 1,
+              "targetId": 3
+            }
+          },
+          {
+            "from": "v1",
+            "points": [
+              [
+                676.65,
+                375.575
+              ],
+              [
+                676.65,
+                407
+              ]
+            ],
+            "relation": null
+          }
+        ],
+        "bounds": {
+          "contentLeft": 598.55,
+          "contentRight": 1160.6,
+          "contentWidth": 562.05,
+          "viewportWidth": 820,
+          "contentHeight": 491.8999999999999,
+          "viewportHeight": 791,
+          "minPan": 0,
+          "maxPan": 0,
+          "minPanY": 7.949999999999996,
+          "maxPanY": 7.949999999999996
+        }
+      }
+    },
+    {
+      "name": "real-roots-wide-pan",
+      "forest": {
+        "id": "category:test",
+        "title": "中央机构",
+        "isVirtual": true,
+        "isLayoutRoot": true,
+        "children": [
+          {
+            "id": 1,
+            "title": "机构1",
+            "children": [
+              {
+                "id": 10,
+                "title": "机构10"
+              },
+              {
+                "id": 11,
+                "title": "机构11"
+              },
+              {
+                "id": 12,
+                "title": "机构12"
+              },
+              {
+                "id": 13,
+                "title": "机构13"
+              },
+              {
+                "id": 14,
+                "title": "机构14"
+              },
+              {
+                "id": 15,
+                "title": "机构15"
+              },
+              {
+                "id": 16,
+                "title": "机构16"
+              },
+              {
+                "id": 17,
+                "title": "机构17"
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "title": "机构2",
+            "children": [
+              {
+                "id": 20,
+                "title": "机构20"
+              },
+              {
+                "id": 21,
+                "title": "机构21"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "area": {
+          "left": 480,
+          "right": 750,
+          "top": 59,
+          "bottom": 300
+        },
+        "virtualSize": {
+          "width": 100,
+          "height": 32
+        },
+        "templatePolygonBounds": {
+          "x": 746.56,
+          "y": 160.96,
+          "width": 34,
+          "height": 126.85
+        },
+        "expandedInstitutionGroupIds": [],
+        "expandedHierarchyPath": [],
+        "showVirtualNodes": false,
+        "contentShift": -59,
+        "leftColumnFolded": false,
+        "INLINE_DETAIL_BOUNDS": {
+          "top": -35.15,
+          "bottom": 91.7
+        },
+        "INSTITUTION_BRANCH_GAP": 30,
+        "ROW_RUN_CLOSE_WIDTH": 18,
+        "NODE_VIEWPORT_OUTSET": 9.1
+      },
+      "compositions": [
+        [
+          1,
+          {
+            "left": -17,
+            "right": 200
+          }
+        ]
+      ],
+      "indicators": [],
+      "expected": {
+        "nodes": [
+          {
+            "id": "category:test",
+            "x": 615,
+            "y": 88.15,
+            "top": 72.15,
+            "bottom": 104.15,
+            "width": 100,
+            "height": 32
+          },
+          {
+            "id": 1,
+            "x": 478.5,
+            "y": 163.3,
+            "left": 461.5,
+            "right": 678.5,
+            "top": 128.15,
+            "bottom": 255
+          },
+          {
+            "id": 2,
+            "x": 751.5,
+            "y": 163.3,
+            "left": 734.5,
+            "right": 768.5,
+            "top": 128.15,
+            "bottom": 255
+          },
+          {
+            "id": 10,
+            "x": 296.5,
+            "y": 314.15,
+            "left": 279.5,
+            "right": 313.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 11,
+            "x": 348.5,
+            "y": 314.15,
+            "left": 331.5,
+            "right": 365.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 12,
+            "x": 400.5,
+            "y": 314.15,
+            "left": 383.5,
+            "right": 417.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 13,
+            "x": 452.5,
+            "y": 314.15,
+            "left": 435.5,
+            "right": 469.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 14,
+            "x": 504.5,
+            "y": 314.15,
+            "left": 487.5,
+            "right": 521.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 15,
+            "x": 556.5,
+            "y": 314.15,
+            "left": 539.5,
+            "right": 573.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 16,
+            "x": 608.5,
+            "y": 314.15,
+            "left": 591.5,
+            "right": 625.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 17,
+            "x": 660.5,
+            "y": 314.15,
+            "left": 643.5,
+            "right": 677.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 20,
+            "x": 725.5,
+            "y": 314.15,
+            "left": 708.5,
+            "right": 742.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          },
+          {
+            "id": 21,
+            "x": 777.5,
+            "y": 314.15,
+            "left": 760.5,
+            "right": 794.5,
+            "top": 279,
+            "bottom": 405.84999999999997
+          }
+        ],
+        "links": [
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                296.5,
+                267
+              ],
+              [
+                296.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 10
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                348.5,
+                267
+              ],
+              [
+                348.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 11
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                400.5,
+                267
+              ],
+              [
+                400.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 12
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                452.5,
+                267
+              ],
+              [
+                452.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 13
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                504.5,
+                267
+              ],
+              [
+                504.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 14
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                556.5,
+                267
+              ],
+              [
+                556.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 15
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                608.5,
+                267
+              ],
+              [
+                608.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 16
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                478.5,
+                255
+              ],
+              [
+                478.5,
+                267
+              ],
+              [
+                660.5,
+                267
+              ],
+              [
+                660.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 17
+            }
+          },
+          {
+            "from": 2,
+            "points": [
+              [
+                751.5,
+                255
+              ],
+              [
+                751.5,
+                267
+              ],
+              [
+                725.5,
+                267
+              ],
+              [
+                725.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 2,
+              "targetId": 20
+            }
+          },
+          {
+            "from": 2,
+            "points": [
+              [
+                751.5,
+                255
+              ],
+              [
+                751.5,
+                267
+              ],
+              [
+                777.5,
+                267
+              ],
+              [
+                777.5,
+                279
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 2,
+              "targetId": 21
+            }
+          }
+        ],
+        "bounds": {
+          "contentLeft": 270.4,
+          "contentRight": 803.6,
+          "contentWidth": 533.2,
+          "viewportWidth": 270,
+          "contentHeight": 351.9,
+          "viewportHeight": 241,
+          "minPan": -53.60000000000002,
+          "maxPan": 209.60000000000002,
+          "minPanY": -114.94999999999999,
+          "maxPanY": -4.050000000000004
+        }
+      }
+    },
+    {
+      "name": "folded-sidebar-focused-branch",
+      "forest": {
+        "id": "category:test",
+        "title": "中央机构",
+        "isVirtual": true,
+        "isLayoutRoot": true,
+        "children": [
+          {
+            "id": "g1",
+            "title": "制度组g1",
+            "isVirtual": true,
+            "isInstitutionGroup": true,
+            "children": [
+              {
+                "id": 1,
+                "title": "机构1",
+                "children": [
+                  {
+                    "id": 3,
+                    "title": "机构3"
+                  },
+                  {
+                    "id": 4,
+                    "title": "机构4"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "g2",
+            "title": "制度组g2",
+            "isVirtual": true,
+            "isInstitutionGroup": true,
+            "children": []
+          }
+        ]
+      },
+      "options": {
+        "area": {
+          "left": 80,
+          "right": 1300,
+          "top": 59,
+          "bottom": 850
+        },
+        "virtualSize": {
+          "width": 100,
+          "height": 32
+        },
+        "templatePolygonBounds": {
+          "x": 746.56,
+          "y": 160.96,
+          "width": 34,
+          "height": 126.85
+        },
+        "expandedInstitutionGroupIds": [
+          "g1",
+          "g2"
+        ],
+        "expandedHierarchyPath": [
+          1
+        ],
+        "showVirtualNodes": true,
+        "contentShift": -59,
+        "leftColumnFolded": true,
+        "INLINE_DETAIL_BOUNDS": {
+          "top": -35.15,
+          "bottom": 91.7
+        },
+        "INSTITUTION_BRANCH_GAP": 30,
+        "ROW_RUN_CLOSE_WIDTH": 18,
+        "NODE_VIEWPORT_OUTSET": 9.1
+      },
+      "compositions": [],
+      "indicators": [],
+      "expected": {
+        "nodes": [
+          {
+            "id": "category:test",
+            "x": 690,
+            "y": 76.15,
+            "top": 60.150000000000006,
+            "bottom": 92.15,
+            "width": 100,
+            "height": 32
+          },
+          {
+            "id": "g1",
+            "x": 624.15,
+            "y": 76.15,
+            "top": 60.150000000000006,
+            "bottom": 92.15,
+            "width": 109.7,
+            "height": 32
+          },
+          {
+            "id": "g2",
+            "x": 763.85,
+            "y": 76.15,
+            "top": 60.150000000000006,
+            "bottom": 92.15,
+            "width": 109.7,
+            "height": 32
+          },
+          {
+            "id": 1,
+            "x": 624.15,
+            "y": 142.15,
+            "left": 607.15,
+            "right": 641.15,
+            "top": 107,
+            "bottom": 233.85
+          },
+          {
+            "id": 3,
+            "x": 598.15,
+            "y": 292.15,
+            "left": 581.15,
+            "right": 615.15,
+            "top": 257,
+            "bottom": 383.84999999999997
+          },
+          {
+            "id": 4,
+            "x": 650.15,
+            "y": 292.15,
+            "left": 633.15,
+            "right": 667.15,
+            "top": 257,
+            "bottom": 383.84999999999997
+          }
+        ],
+        "links": [
+          {
+            "from": "g1",
+            "points": [
+              [
+                624.15,
+                92.15
+              ],
+              [
+                624.15,
+                99.575
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g1",
+            "points": [
+              [
+                624.15,
+                99.575
+              ],
+              [
+                624.15,
+                99.575
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": "g1",
+            "points": [
+              [
+                624.15,
+                99.575
+              ],
+              [
+                624.15,
+                107
+              ]
+            ],
+            "style": "group-bracket"
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                624.15,
+                233.85
+              ],
+              [
+                624.15,
+                245.425
+              ],
+              [
+                598.15,
+                245.425
+              ],
+              [
+                598.15,
+                257
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 3
+            }
+          },
+          {
+            "from": 1,
+            "points": [
+              [
+                624.15,
+                233.85
+              ],
+              [
+                624.15,
+                245.425
+              ],
+              [
+                650.15,
+                245.425
+              ],
+              [
+                650.15,
+                257
+              ]
+            ],
+            "endpoints": {
+              "sourceId": 1,
+              "targetId": 4
+            }
+          }
+        ],
+        "bounds": {
+          "contentLeft": 560.1999999999999,
+          "contentRight": 827.8000000000001,
+          "contentWidth": 267.60000000000014,
+          "viewportWidth": 1220,
+          "contentHeight": 341.9,
+          "viewportHeight": 791,
+          "minPan": -4,
+          "maxPan": -4,
+          "minPanY": 7.949999999999996,
+          "maxPanY": 7.949999999999996
+        }
+      }
+    }
+  ]
+}

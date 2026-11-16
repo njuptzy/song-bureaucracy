@@ -28,11 +28,27 @@ ALIAS_KINDS = ("简称", "省称", "全称", "旧称", "别称", "雅称", "俗�
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    """读取指定 SQLite 数据表当前的全部列名集合。
+
+    Args:
+        conn: SQLite 数据库连接。
+        table: 目标表名。
+
+    Returns:
+        该表现有列名组成的字符串集合。
+    """
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
 def migrate(conn: sqlite3.Connection) -> dict[str, int]:
-    """在调用方的事务里执行；返回各步骤的变更计数。"""
+    """在调用方事务内幂等执行补抽所需的库结构升级（新增列、创建事实与别称表、放宽 BuildRecords 约束并修正官职上下级关系类型）。
+
+    Args:
+        conn: 已开启事务的 SQLite 数据库连接。
+
+    Returns:
+        记录新增列数、修正官职关系行数与重建审计表标记的统计字典。
+    """
     report = {"added_columns": 0, "moved_official_hierarchy": 0, "rebuilt_build_records": 0}
     for table, column in (("Timepoints", "attr_nature"), ("Timepoints", "attr_system"),
                           ("Relationships", "staff_role"), ("Relationships", "quota_text"),
@@ -92,6 +108,7 @@ def migrate(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def main() -> None:
+    """命令行入口：对指定 SQLite 结果库执行事务性补抽表结构迁移并打印变更报告。"""
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     conn = sqlite3.connect(sys.argv[1])

@@ -1,0 +1,26 @@
+.compare-picker {
+  position: absolute;
+  z-index: 13;
+  width: 212px;
+  padding: 6px 8px 8px;
+  box-sizing: border-box;
+  border: .8px solid #563905;
+  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
+  color: #563905;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.compare-picker header { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+.compare-picker :is(button, input) { font: inherit; color: inherit; border: .8px solid #56390573; border-radius: 0; background: transparent; }
+.compare-picker input { width: 3.4em; padding: 0 3px; -moz-appearance: textfield; appearance: textfield; }
+.compare-picker input::-webkit-inner-spin-button, .compare-picker input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.compare-picker .compare-close { margin-inline-start: auto; border: none; padding: 0 2px; cursor: pointer; }
+.compare-hint { margin: 4px 0 0; color: #918069; }
+.compare-months { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.compare-months button { height: 18px; padding: 0 5px; cursor: pointer; white-space: nowrap; }
+.compare-months button:hover { background: #a5a68d33; }
+.month-picker .compare-months button[aria-pressed="true"] { background: #563905; color: #f5f3ec; }
+.month-event-options { padding-top: 6px; border-top: .8px solid #56390545; }
+.compare-picker :is(button, input):focus-visible { outline: 1px solid #a23a26; outline-offset: 0; }

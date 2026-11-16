@@ -18,14 +18,27 @@ _ELLIPSIS = re.compile(r"…+|\.{3,}|⋯+")
 
 @lru_cache(maxsize=16384)
 def _convert(character: str) -> str:
+    """对单个字符执行繁转简归一化（特判异体字“戸”→“户”），避免词组级误转。
+
+    Args:
+        character: 单个待转换字符。
+
+    Returns:
+        单字繁转简后的字符串。
+    """
     return _CONVERTER.convert("户" if character == "戸" else character)
 
 
 def normalize(text: str) -> tuple[str, list[int]]:
-    """NFKC, single-character t2s, letters/numbers only; retain source offsets.
+    """对文本执行 NFKC 兼容分解、单字繁转简并仅保留字母数字与汉字，同时记录每个归一化字符对应的原文字符偏移。
 
-    Phrase-level OpenCC conversion is deliberately avoided. Compatibility
-    expansions can map several normalized characters to one original index.
+    刻意不使用词组级 OpenCC 转换，兼容分解产生的多字符会映射到同一原文下标。
+
+    Args:
+        text: 原始古籍或辞典文本。
+
+    Returns:
+        二元组 `(normalized_text, source_offsets)`，分别为归一化字符串与对应的原文字符起始下标列表。
     """
     output, offsets = [], []
     index = 0
@@ -43,6 +56,17 @@ def normalize(text: str) -> tuple[str, list[int]]:
 
 
 def _span(text: str, offsets: list[int], start: int, end: int) -> dict:
+    """将归一化序列上的半开区间 `[start, end)` 映射回包含组合附加符号的原文字符起止区间。
+
+    Args:
+        text: 原始未归一化文本。
+        offsets: `normalize` 返回的原文下标映射列表。
+        start: 归一化序列起始下标。
+        end: 归一化序列结束下标（不含）。
+
+    Returns:
+        含原文 `'start'` 与 `'end'` 下标的区间字典。
+    """
     last = offsets[end - 1] + 1
     while last < len(text) and unicodedata.combining(text[last]):
         last += 1
@@ -50,7 +74,15 @@ def _span(text: str, offsets: list[int], start: int, end: int) -> dict:
 
 
 def _align(query: str, target: str) -> dict:
-    """Unit-cost semi-global Levenshtein: all query, free target ends."""
+    """执行单位代价半全局 Levenshtein 对齐：完整消费查询串，目标古籍段落首尾允许免费跳过。
+
+    Args:
+        query: 归一化后的辞典引文字符串。
+        target: 归一化后的古籍候选段落字符串。
+
+    Returns:
+        包含匹配起止位置、匹配字数、替换／插入／删除编辑计数及是否精确匹配的字典。
+    """
     found = target.find(query)
     if found >= 0:
         return dict(start=found, end=found + len(query), matches=len(query),
@@ -90,7 +122,15 @@ def _align(query: str, target: str) -> dict:
 
 
 def _align_fragments(fragments: list[str], target: str) -> list[dict]:
-    """Global fragment chain with free passage gaps only at explicit ellipses."""
+    """对含显式省略号拆分的多个引文片段执行有序链式半全局对齐（仅在省略号边界处允许免费跳过古籍中间文字）。
+
+    Args:
+        fragments: 按顺序排列的非空归一化引文片段列表。
+        target: 归一化后的古籍候选段落字符串。
+
+    Returns:
+        各引文片段在目标段落上的对齐结果字典列表。
+    """
     query = "".join(fragments)
     owners, boundaries = [], set()
     for owner, fragment in enumerate(fragments):
@@ -138,12 +178,16 @@ def _align_fragments(fragments: list[str], target: str) -> list[dict]:
 
 
 def align_quote(quote: str, passage: str) -> dict:
-    """Return JSON-compatible evidence; scores are heuristics, not probabilities.
+    """将辞典引文（支持省略号分段）与古籍段落做字符级对齐，返回覆盖率、一致率、启发式得分及原文字符跨度。
 
-    Insertions are extra passage characters; deletions are quotation characters
-    absent from the passage. Explicit ellipses split independently aligned,
-    ordered fragments; skipped passage text between fragments is not an edit.
-    Inputs above documented limits are rejected explicitly, never truncated.
+    超出最大长度限制的输入会显式标记警告并返回空跨度，绝不静默截断。
+
+    Args:
+        quote: 辞典中的原始引文文本。
+        passage: 古籍候选段落原始文本。
+
+    Returns:
+        JSON 兼容的对齐证据字典（含 `coverage`、`identity`、`score`、`spans`、`query_spans`、`edits`、`warnings`）。
     """
     query, _ = normalize(quote)
     target, target_offsets = normalize(passage)

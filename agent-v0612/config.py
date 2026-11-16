@@ -38,11 +38,10 @@ ENTRY_DB_PATH = Path(
 
 
 def _derive_run_tag() -> str:
-  """推导本次运行的版本标签，用于隔离日志与词条记录目录。
+  """根据 `SONG_RUN_TAG` 环境变量或结果库文件名推导本次运行版本标签，隔离不同实验的日志与轨迹目录。
 
-  优先用环境变量 ``SONG_RUN_TAG``；否则从结果库文件名推导
-  （``song_bureaucracy_entries_v0612.db`` → ``v0612``），保证不同版本的
-  产物落进不同目录，互不覆盖。
+  Returns:
+      运行版本标签字符串（如 `'v0612'`）。
   """
   explicit = os.getenv("SONG_RUN_TAG", "").strip()
   if explicit:
@@ -63,26 +62,39 @@ SAVE_DIR = OUTPUT_DIR
 
 
 def ensure_save_dir() -> Path:
-  """创建并返回本版本的词条记录目录 records/<RUN_TAG>/。"""
+  """确保当前运行标签对应的词条抽取轨迹目录 `records/<RUN_TAG>/` 存在。
+
+  Returns:
+      已创建的词条记录目录 `Path` 对象。
+  """
   SAVE_DIR.mkdir(parents=True, exist_ok=True)
   return SAVE_DIR
 
 
 def ensure_logs_dir() -> Path:
-  """创建并返回日志目录 logs/。"""
+  """确保运行日志目录 `logs/` 存在。
+
+  Returns:
+      已创建的日志目录 `Path` 对象。
+  """
   LOGS_DIR.mkdir(parents=True, exist_ok=True)
   return LOGS_DIR
 
 
 def log_path() -> Path:
-  """本版本运行日志的建议落盘路径 logs/<RUN_TAG>.log。"""
+  """返回当前运行版本标签建议使用的日志文件路径 `logs/<RUN_TAG>.log`。
+
+  Returns:
+      日志文件 `Path` 对象。
+  """
   return LOGS_DIR / f"{RUN_TAG}.log"
 
 
 def validate_paths() -> Dict[str, Path]:
-  """Validate required local files and return normalized paths.
+  """校验运行必需的本地辞典库存在并返回规范化数据库路径映射（结果库不存在时提示首次连接自动创建）。
 
-  辞典数据库必须存在；结果数据库允许不存在（首次运行时自动创建）。
+  Returns:
+      含 `'dictionary database'` 与 `'entry database'` 路径的字典。
   """
   required = {
     "dictionary database": DICT_DB_PATH,

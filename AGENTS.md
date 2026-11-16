@@ -18,9 +18,9 @@
 | `agent-v0612/` | 两阶段抽取、提示词和测试 |
 | `tools/post-extraction/` | 独立补取、存废重判、关系复核、候选缓存与应用 |
 | `agent_framework/` | 抽取客户端必要依赖 |
-| `vis/ch1t12-design-vis/` | 当前 Vue/SVG 前端、Python 服务、人工修订和证据核验 |
-| `vis/backend/`、`vis/shared/` | 当前服务依赖的数据规范化、模型辅助与共享存废语义 |
-| `vis/tests/` | 后端及服务契约测试 |
+| `vis/frontend/` | 当前 Vue/SVG 前端、机构沿革画布与实时沿革构建脚本 |
+| `vis/backend/`、`vis/shared/` | 当前 Python 数据服务、人工修订、证据核验、数据规范化与共享存废语义 |
+| `vis/tests/` | 可视化后端及服务契约全部 Python 单元测试 |
 | `source_linking/` | 原文关联、证据查询及测试 |
 | `data/`、`doc/`、`vis/resources/`、`vis/reports/` | 数据、史料、设计与研究材料；不作为可随意删除的构建残余 |
 
@@ -32,8 +32,8 @@
 
 ## 视图定位与证据语义
 
-- 当前视图是层级、编制和沿革。机构沿革按钮经 `DesignTemplateCanvas.vue` 的 `enterSansiView` 进入 `public/sansi-direct/direct.html` iframe；官职经 `enterEvolutionView()` 进入 `CoarseTimelineCanvas.vue` 四层 timeline，支持 `?view=evolution&entity=<官职ID>` 刷新恢复；机构仍进入沿革 iframe。不能只看保留文件名就认定它是当前入口。
-- 沿革 iframe 的模型、绘制、数据生成分别检查 `public/sansi-direct/` 与 `scripts/` 及服务入口；草稿和正式态都要验证，不能用正式响应覆盖草稿。
+- 当前视图是层级、编制和沿革。机构沿革按钮经 `BureaucracyCanvas.vue` 的 `enterInstitutionEvolutionView` 进入 `/institution-evolution/evolution.html` iframe（由 Vite 多入口 `institution-evolution/evolution.html` 与 `src/institution-evolution/` 构建，支持 `?view=institution-evolution&entity=<机构ID>` 并兼容旧 `?view=sansi` 别名）；官职独立四层演变页已下线，旧官职 `?view=evolution&entity=<官职ID>` 链接安全回退至层级视图并保留选中实体。
+- 沿革 iframe 的模型、绘制、数据生成分别检查 `src/institution-evolution/` 与 `scripts/` 及服务入口；草稿和正式态都要验证，不能用正式响应覆盖草稿。
 - 官职通过编制归属关联机构，不能冒充下属机构。虚拟分组和布局容器不冒充历史关系；图形宽高不自动代表规模、员额或确切存续。
 - 时间范围、计算锚点、原文未载、解析失败、证据冲突与模型判断必须区分。保留原始纪年、年号、帝号及来源；不把 `bounded` 计算锚点当作精确发生年。
 - 缺少记录不等于罢废；地点相同不等于隶属；首次见存不等于始设。关系必须保留自身引文、出处及来源记录，不能用主体的整条原文代替关系证据。
@@ -58,19 +58,18 @@
 从仓库根目录按改动范围选择：
 
 ```bash
-python3 -m compileall -q agent-v0612 agent_framework
-bash -n agent-v0612/run.sh
+python3 -m compileall -q agent-v0612 agent_framework tools/post-extraction source_linking vis/backend
+bash -n agent-v0612/run.sh run-current.sh vis/frontend/run.sh
 python3 -m unittest discover -s agent-v0612 -p 'test_*.py'
 python3 -m unittest discover -s tools/post-extraction -p 'test_*.py'
 python3 -m unittest discover -s vis/tests -p 'test_*.py'
-python3 -m unittest discover -s vis/ch1t12-design-vis -p 'test_*.py'
 python3 -m unittest discover -s source_linking/tests -p 'test_*.py'
 # 发现当前主系统和共享模块中的所有 Node 测试，避免遗漏新增目录
-find vis/ch1t12-design-vis/src vis/ch1t12-design-vis/public vis/ch1t12-design-vis/scripts vis/shared -name '*.test.mjs' -print0 | xargs -0 node --test
-pnpm --dir vis/ch1t12-design-vis build
+find vis/frontend/tests vis/shared -name '*.test.mjs' -print0 | xargs -0 node --test
+pnpm --dir vis/frontend build
 git diff --check
 ```
 
-`pnpm test` 覆盖 utils、public/sansi-direct 和 scripts 测试；共享模块另外运行 `node --test vis/shared/*.test.mjs`。没有 `pnpm lint`，不要声称运行不存在的检查。纯文档修改核对路径、命令与差异即可，不需要构建。依赖必须核实当前 `node_modules` 路径，不依赖已删除实验目录；不要盲目重装依赖或执行 `pnpm install`，依赖变更另行检查锁文件及任务授权。
+`pnpm test` 覆盖 `vis/frontend/tests/`（含 `app/`、`domain/`、`layout/`、`state/`、`panels/`、`institution-evolution/` 和 `scripts/`）全部前端测试；共享模块另外运行 `node --test vis/shared/*.test.mjs`。没有 `pnpm lint`，不要声称运行不存在的检查。纯文档修改核对路径、命令与差异即可，不需要构建。依赖必须核实当前 `node_modules` 路径，不依赖已删除实验目录；不要盲目重装依赖或执行 `pnpm install`，依赖变更另行检查锁文件及任务授权。
 
 发布前核实源码、工作目录、服务参数和版本。代码发布不能覆盖正式数据库、词典、修订库、证据缓存或原文关联库。恢复方法见根 README；禁止以 `git reset --hard` 或整目录清空方式恢复代码。

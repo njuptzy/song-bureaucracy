@@ -11,7 +11,14 @@ _SUFFIX = re.compile(r'\s*(?:(?:[·・.]?\s*(?:职官志|職官志|职官|職官
 
 
 def chinese_number(value):
-    """Arabic, digit-by-digit Chinese, and positional Chinese numerals."""
+    """将阿拉伯数字、逐位汉字数字（如“一六二”）或十百千位值汉字数字解析为整数。
+
+    Args:
+        value: 数字字符串。
+
+    Returns:
+        解析成功返回整数；空串或含无法识别字符时返回 None。
+    """
     value = value.strip()
     if value.isascii() and value.isdigit():
         return int(value)
@@ -33,6 +40,14 @@ def chinese_number(value):
 
 
 def _quote_spans(text):
+    """扫描文本中成对引号（中英文弯引号与直角引号）的最外层闭合区间，避免把引文内部提及的书名误判为新出处。
+
+    Args:
+        text: 辞典字段全文。
+
+    Returns:
+        最外层引号闭合区间 `(start, end)` 二元组列表。
+    """
     pairs = {'“': '”', '‘': '’', '「': '」', '『': '』'}
     stack, spans = [], []
     for index, char in enumerate(text):
@@ -48,6 +63,15 @@ def _quote_spans(text):
 def _locator(book, locator):
     # Strip locator-only whitespace before interpreting categories; regex
     # backtracking must not turn '· 职官志' into a different category.
+    """解析《宋史》或《宋会要辑稿》书名后的卷次／门类定位串，映射为语料库卷号与定位范围类别。
+
+    Args:
+        book: 目标古籍标识（`'songshi'` 或 `'huiyao'`）。
+        locator: 书名号之后的原始卷次或门类文本。
+
+    Returns:
+        三元组 `(chapter_or_book_info, scope, warnings)`，根据古籍类型返回解析后的卷号／门类及告警列表。
+    """
     locator = re.sub(r'\s+', '', locator)
     warnings = []
     if re.search(_NUM + r'\s*[—－–\-至]\s*' + _NUM, locator):
@@ -81,10 +105,15 @@ def _locator(book, locator):
 
 
 def extract_citations(text: str) -> list[dict]:
-    """Extract every explicit target-book mention and safely resolved ibid.
+    """从辞典文本中提取全部显式《宋史》《宋会要辑稿》引文出处及可安全消歧的“同上”继承引用。
 
-    Locator scope describes the requested book section, not whether its file exists.
-    Bare book names without 《》 are not parsed; ambiguous locators stay unresolved.
+    定位范围（`locator_scope`）描述辞典所指的古籍章节属性，不依赖本地语料文件是否已收录；不带书名号的裸书名不予解析。
+
+    Args:
+        text: 辞典词条正文或字段字符串。
+
+    Returns:
+        结构化引文记录字典列表（含书名、卷次、引文原文、起止偏移及告警）。
     """
     spans = _quote_spans(text)
     records = []

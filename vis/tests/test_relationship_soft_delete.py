@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVER_PATH = ROOT / "vis/ch1t12-design-vis/server.py"
-SPEC = importlib.util.spec_from_file_location("ch1t12_design_server_softdelete", SERVER_PATH)
+SERVER_PATH = ROOT / "vis/backend/server.py"
+SPEC = importlib.util.spec_from_file_location("server_softdelete", SERVER_PATH)
 SERVER = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(SERVER)

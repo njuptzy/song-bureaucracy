@@ -7,6 +7,17 @@ from .relevance import add_relevance_scores, citation_context
 
 
 def lookup(path, text, book='', locator=''):
+    """面向可视化后端提供只读古籍原文关联查询接口：根据辞典文本、书名与定位串返回匹配的古籍候选段落及辅助浏览片段。
+
+    Args:
+        path: 原文关联旁路库路径；为 None 时返回未启用空响应。
+        text: 辞典原文或局部证据文本。
+        book: 可选古籍过滤标识（`''`、`'songshi'` 或 `'huiyao'`）。
+        locator: 可选卷次定位字符串。
+
+    Returns:
+        含 `'enabled'`、`'items'` 匹配条目列表与 `'truncated'` 标记的响应字典。
+    """
     if len(text) > 30000 or len(locator) > 300 or book not in ('', 'songshi', 'huiyao'):
         raise ValueError('Invalid source-link request')
     if path is None:
@@ -62,7 +73,17 @@ def lookup(path, text, book='', locator=''):
 
 
 def locator_passages(conn, citation, title, context=""):
-    """Topic occurrences are browsing aids, never asserted quote/page matches."""
+    """针对仅有卷次出处而无逐字引文的条目，在目标古籍卷内查找词目名称出现位置以提供辅助浏览段落（不冒充逐字引文命中）。
+
+    Args:
+        conn: 旁路库只读 SQLite 连接。
+        citation: 引文定位字典。
+        title: 辞典词条标题。
+        context: 辞典中与该出处对应的上下文陈述文本。
+
+    Returns:
+        标注为辅助浏览性质的古籍段落候选字典列表。
+    """
     from .alignment import normalize
     from .store import digest
     doc = conn.execute('SELECT * FROM documents WHERE book=? AND chapter=?',
@@ -120,12 +141,17 @@ _RELATED_STOP = frozenset("之其以于於为為而及与與在有无無也者�
 
 
 def related_sentence_spans(raw, context, title):
-    """Return bounded source sentences sharing substantive dictionary vocabulary.
+    """在不改动古籍原文偏移与校勘记的前提下，标出段落中与辞典陈述共享实质制度词汇的起止句区间。
 
-    Keep raw offsets/text unchanged, including editorial readings. Remove book
-    references and the entry name before scoring so a heading alone cannot make
-    an entire paragraph look like supporting evidence. This deliberately modest
-    lexical heuristic may miss paraphrases; returned spans are related text only.
+    评分前剔除书名出处与词条标题本身，防止仅因标题重现而把整段标为证据支撑。
+
+    Args:
+        raw: 古籍候选段落原始文本。
+        context: 辞典局部陈述文本。
+        title: 当前辞典词条标题。
+
+    Returns:
+        含原文 `'start'` 与 `'end'` 偏移的相关句子区间字典列表。
     """
     from .alignment import normalize
 
@@ -179,10 +205,17 @@ def related_sentence_spans(raw, context, title):
 
 
 def verified_reading(candidate, context, title):
-    """Apply a bounded, witnessed reading without changing the stored corpus.
+    """在不修改底层存储语料的前提下，对已人工核对过板本的特定古籍讹误句提供校勘后展示文本与原文本对照。
 
-    Erudition, book 50032, reader page 22031, checked 2026-10-20.
-    Only the introductory sentence was collated; other text keeps its source.
+    依据爱如生书库核校记录（2026-10-20），仅替换已核实的导语错讹句，其余文字保持原貌。
+
+    Args:
+        candidate: 古籍候选段落字典。
+        context: 辞典对应陈述文本。
+        title: 当前辞典词条标题。
+
+    Returns:
+        若命中已核校条目则返回附带 `original_raw` 与更新跨度的新字典，否则原样返回 `candidate`。
     """
     old = '在宣义坊，掌糖、蜜、药物供马，以京朝官、二班三人监管二班三人：疑当作「三班二人」。。'
     new = '在宣义坊，掌糖、蜜、药物供马，以京朝官二班三人监管。'

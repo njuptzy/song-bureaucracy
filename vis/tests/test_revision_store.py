@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = ROOT / "vis/ch1t12-design-vis/revision_store.py"
+MODULE_PATH = ROOT / "vis/backend/revision_store.py"
 SPEC = importlib.util.spec_from_file_location("revision_store", MODULE_PATH)
 REVISION = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
@@ -201,7 +202,7 @@ class RevisionStoreTest(unittest.TestCase):
                 "evidence": self.existing_evidence(),
             }],
         })
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0], "1000年")
 
         preview = self.store.preview()
@@ -257,7 +258,7 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual(history[-1]["origin"], "baseline")
         self.assertEqual(result["commit"]["parent_hash"], self.store.state()["baseline"])
         self.assertGreaterEqual(result["commit"]["operation_count"], 3)
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0], "1005年")
             self.assertEqual(connection.execute("SELECT year_start FROM NormalizedTimes WHERE timepoint_id=10").fetchone()[0], 1005)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM Citations WHERE target_table='Timepoints' AND target_id=10").fetchone()[0], 2)
@@ -289,7 +290,7 @@ class RevisionStoreTest(unittest.TestCase):
         with self.assertRaises(REVISION.RevisionError) as context:
             self.store.get_commit(commit_hash)
         self.assertEqual(context.exception.code, "COMMIT_NOT_FOUND")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0], "1000年")
             self.assertEqual(connection.execute("SELECT year_start FROM NormalizedTimes WHERE timepoint_id=10").fetchone()[0], 1000)
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -299,7 +300,7 @@ class RevisionStoreTest(unittest.TestCase):
         """独立的测试库：先写入额外数据，再建校订存储，避免触发外部改动锁定。"""
         database = self.root / f"extra-{len(list(self.root.iterdir()))}.db"
         make_database(database)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             for sql, params in setup_sql:
                 connection.execute(sql, params)
         return database, REVISION.RevisionStore(database, normalize_time)
@@ -321,7 +322,7 @@ class RevisionStoreTest(unittest.TestCase):
         })
         self.assertTrue(store.preview()["validation"]["valid"])
         commit_hash = store.commit("合并乙司入甲司")["commit"]["hash"]
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             self.assertIsNone(connection.execute("SELECT 1 FROM Entities WHERE id=2").fetchone())
             self.assertEqual(connection.execute("SELECT entity_id,prev_id FROM Timepoints WHERE id=20").fetchone(), (1, 11))
             self.assertEqual(connection.execute("SELECT succ_id FROM Timepoints WHERE id=11").fetchone()[0], 20)
@@ -333,7 +334,7 @@ class RevisionStoreTest(unittest.TestCase):
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
         # 撤回合并提交后恢复原状。
         store.delete_commit(commit_hash)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT title FROM Entities WHERE id=2").fetchone()[0], "乙司")
             self.assertEqual(connection.execute("SELECT entity_id,prev_id FROM Timepoints WHERE id=20").fetchone(), (2, None))
             self.assertIsNone(connection.execute("SELECT succ_id FROM Timepoints WHERE id=11").fetchone()[0])
@@ -366,14 +367,14 @@ class RevisionStoreTest(unittest.TestCase):
             "evidence": [{"mode": "new", "citation": "《测试志》卷四", "quotation": "甲司不隶乙司"}],
         }]})
         store.commit("删除误建的上下级关系")
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             self.assertIsNone(connection.execute("SELECT 1 FROM Relationships WHERE id=102").fetchone())
 
     def test_deleting_relation_deactivates_its_timeline_event(self):
         from vis.backend.timeline_contract import SCHEMA
         database = self.root / "events.db"
         make_database(database)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.executescript(SCHEMA)
             for key, relation in (("R100", True), ("R999", False)):
                 connection.execute(
@@ -387,7 +388,7 @@ class RevisionStoreTest(unittest.TestCase):
             "evidence": [{"mode": "new", "citation": "《测试志》卷五", "quotation": "甲司未改为乙司"}],
         }]})
         store.commit("删除误建的演变关系")
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             # 本次删除的 R100 与此前遗留的悬空 R999 都失效。
             self.assertEqual(
                 connection.execute("SELECT source_key, active FROM TimelineEvents ORDER BY source_key").fetchall(),
@@ -468,7 +469,7 @@ class RevisionStoreTest(unittest.TestCase):
         from vis.backend.timeline_contract import SCHEMA
         database = self.root / "delete-entity.db"
         make_database(database)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.executescript(SCHEMA)
             connection.execute("CREATE TABLE MergeSources (target_table TEXT, source_group TEXT, source_id INTEGER, merged_id INTEGER, action TEXT, PRIMARY KEY(target_table,source_group,source_id))")
             connection.executemany("INSERT INTO MergeSources VALUES (?,?,?,?,?)", [
@@ -488,7 +489,7 @@ class RevisionStoreTest(unittest.TestCase):
                 connection.execute("INSERT INTO TimelineEvents(source_key,entity_id,event_type,time_type,review_status,source_record_ids,event_evidence_ids) VALUES (?,?,'observed','unknown','pending',?,?)", (key,entity,records,evidence))
         store = REVISION.RevisionStore(database, normalize_time)
         def rows():
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection, connection:
                 return {table: connection.execute(f'SELECT rowid,* FROM "{table}" ORDER BY rowid').fetchall() for table in REVISION.SUPPORTED_TABLES}
         original = rows()
         baseline = store.state()["baseline"]
@@ -508,7 +509,7 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual(store.delete_entity_preview(1)["counts"], impact["counts"])
         store.redo()
         store.commit("删除误建机构并保留证据")
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT id FROM Entities ORDER BY id").fetchall(), [(2,), (3,)])
             self.assertEqual(connection.execute("SELECT id FROM Timepoints ORDER BY id").fetchall(), [(20,), (30,)])
             self.assertEqual(connection.execute("SELECT source_key,event_evidence_ids FROM TimelineEvents").fetchall(), [("T20", "[]")])
@@ -528,7 +529,7 @@ class RevisionStoreTest(unittest.TestCase):
         self.store.add_group(payload)
         commit = self.store.commit("删除误建实体")["commit"]["hash"]
         self.store.delete_commit(commit)
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM Entities").fetchone()[0], 3)
             self.assertEqual(connection.execute("SELECT succ_id FROM Timepoints WHERE id=10").fetchone()[0], 11)
             self.assertEqual(connection.execute("SELECT count(*) FROM Citations").fetchone()[0], 2)
@@ -542,7 +543,7 @@ class RevisionStoreTest(unittest.TestCase):
             with self.subTest(evidence=evidence):
                 database, store = self.fresh_store([])
                 def rows():
-                    with sqlite3.connect(database) as connection:
+                    with closing(sqlite3.connect(database)) as connection, connection:
                         return {table: connection.execute(f'SELECT * FROM "{table}" ORDER BY 1').fetchall()
                                 for table in ("Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "BuildRecords")}
                 original = rows()
@@ -561,7 +562,7 @@ class RevisionStoreTest(unittest.TestCase):
                 self.assertEqual(rows(), original)
                 store.commit("补录关系")
                 expected = evidence[0] if evidence and (evidence[0].get("citation") or evidence[0].get("quotation")) else None
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection, connection:
                     citations = connection.execute("SELECT citation,quotation FROM Citations WHERE id>1001").fetchall()
                     self.assertEqual(citations, [(expected.get("citation", ""), expected.get("quotation", ""))] * 3 if expected else [])
                     self.assertEqual(connection.execute("SELECT quotation FROM Relationships WHERE id>101").fetchone()[0], expected.get("quotation", "") if expected else "")
@@ -597,9 +598,9 @@ class RevisionStoreTest(unittest.TestCase):
         key = self.store.draft_key()
         self.assertIsNotNone(key)
         self.assertTrue(self.store.write_draft_database(target))
-        with sqlite3.connect(target) as connection:
+        with closing(sqlite3.connect(target)) as connection, connection:
             self.assertEqual(connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0], "草稿改动")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertNotEqual(connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0], "草稿改动")
         self.store.undo()
         self.assertIsNone(self.store.draft_key())
@@ -633,13 +634,13 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertIn(10, preview["patch"]["timepoints"]["delete"])
         self.assertEqual(set(preview["patch"]["relationships"]["delete"]), {100, 101})
         self.store.commit("删除误建甲司时间点")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertIsNone(connection.execute("SELECT id FROM Timepoints WHERE id=10").fetchone())
             self.assertIsNone(connection.execute("SELECT prev_id FROM Timepoints WHERE id=11").fetchone()[0])
         restore_preview = self.store.restore_preview(baseline)
         self.assertGreater(restore_preview["operation_count"], 4)
         self.store.restore(baseline)
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT succ_id FROM Timepoints WHERE id=10").fetchone()[0], 11)
             self.assertEqual(connection.execute("SELECT prev_id FROM Timepoints WHERE id=11").fetchone()[0], 10)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM Relationships WHERE id IN (100,101)").fetchone()[0], 2)
@@ -675,7 +676,7 @@ class RevisionStoreTest(unittest.TestCase):
 
     def test_evolution_relation_subtype_is_optional_but_validated(self):
         # 与 vis/backend/migrate_relation_subtype.py 相同：加列后登记字段基线
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute("ALTER TABLE Relationships ADD COLUMN relation_subtype TEXT")
         self.store.register_schema_baseline("Relationships 新增 relation_subtype")
         evidence = [{"mode": "new", "citation": "《测试志》卷三", "quotation": "甲司后改乙司"}]
@@ -696,7 +697,7 @@ class RevisionStoreTest(unittest.TestCase):
         result = self.store.commit("补建演变关系")
         relation = next(op for op in result["commit"]["operations"]
                         if op["target_table"] == "Relationships" and not op["automatic"])
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             stored = connection.execute("SELECT relation_subtype FROM Relationships WHERE id=?",
                                         (relation["target_id"],)).fetchone()[0]
         self.assertEqual(stored, "演变·合并")
@@ -722,7 +723,7 @@ class RevisionStoreTest(unittest.TestCase):
             if item["target_table"] == "Timepoints" and not item["automatic"]
         )
         inserted_id = int(operation["target_id"])
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT succ_id FROM Timepoints WHERE id=10").fetchone()[0], inserted_id)
             self.assertEqual(connection.execute("SELECT prev_id FROM Timepoints WHERE id=11").fetchone()[0], inserted_id)
             self.assertEqual(connection.execute("SELECT prev_id,succ_id FROM Timepoints WHERE id=?", (inserted_id,)).fetchone(), (10, 11))
@@ -739,7 +740,7 @@ class RevisionStoreTest(unittest.TestCase):
             }],
         })
         updated = self.store.commit("调整甲乙演变方向")["commit"]
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT subject_id,object_id FROM Relationships WHERE id=100").fetchone(), (20, 10))
         self.store.add_group({
             "reason": "复核后确认该演变关系不成立",
@@ -749,17 +750,17 @@ class RevisionStoreTest(unittest.TestCase):
             }],
         })
         self.store.commit("删除错误的甲乙演变关系")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertIsNone(connection.execute("SELECT id FROM Relationships WHERE id=100").fetchone())
             self.assertIsNone(connection.execute("SELECT id FROM Citations WHERE id=1001").fetchone())
         self.store.restore(updated["hash"], "恢复关系删除前版本")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT subject_id,object_id FROM Relationships WHERE id=100").fetchone(), (20, 10))
 
     def test_staff_relation_quota_type_and_endpoints_are_editable(self):
         database = self.root / "staff.db"
         make_database(database)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute(
                 "INSERT INTO Relationships VALUES (102,10,30,'编制隶属',1,'官','甲官一员')"
             )
@@ -800,7 +801,7 @@ class RevisionStoreTest(unittest.TestCase):
             }],
         })
         self.store.commit("补甲司甲官编制")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             row = connection.execute(
                 "SELECT relation_type,staff_quota,staff_type,quotation FROM Relationships "
                 "WHERE subject_id=10 AND object_id=30 AND relation_type='编制隶属'"
@@ -831,7 +832,7 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual([row["title"] for row in patch["entities"]["upsert"]], ["甲司吏"])
         self.assertTrue(result["preview"]["validation"]["valid"])
         self.store.commit("补甲司吏额")
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             entity_id, entity_type, entity_quotation = connection.execute(
                 "SELECT id,type,quotation FROM Entities WHERE title='甲司吏'"
             ).fetchone()
@@ -899,7 +900,7 @@ class RevisionStoreTest(unittest.TestCase):
     def test_existing_staff_relation_update_can_be_committed(self):
         database = self.root / "staff-commit.db"
         make_database(database)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute("INSERT INTO Relationships VALUES (102,10,30,'编制隶属',1,'官','甲官一员')")
             connection.commit()
         store = REVISION.RevisionStore(database, normalize_time)
@@ -912,7 +913,7 @@ class RevisionStoreTest(unittest.TestCase):
             }],
         })
         store.commit("校正甲官员额")
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT staff_quota FROM Relationships WHERE id=102").fetchone(), (2,))
 
     def test_external_change_is_hard_validation_boundary(self):
@@ -925,7 +926,7 @@ class RevisionStoreTest(unittest.TestCase):
                 "evidence": self.existing_evidence(),
             }],
         })
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute("UPDATE Entities SET quotation='外部脚本改动' WHERE id=1")
             connection.commit()
         with self.assertRaisesRegex(REVISION.RevisionError, "外部脚本"):
@@ -935,7 +936,7 @@ class RevisionStoreTest(unittest.TestCase):
     def test_database_without_normalized_times_keeps_time_normalization_derived_only(self):
         other_database = self.root / "entries-without-normalized.db"
         make_database(other_database)
-        with sqlite3.connect(other_database) as connection:
+        with closing(sqlite3.connect(other_database)) as connection, connection:
             connection.execute("DROP TABLE NormalizedTimes")
         store = REVISION.RevisionStore(other_database, normalize_time)
         store.add_group({
@@ -949,12 +950,12 @@ class RevisionStoreTest(unittest.TestCase):
         preview = store.preview()
         self.assertEqual(preview["patch"]["normalized_times"]["upsert"], [])
         store.commit("校正无派生表结果库的纪年")
-        with sqlite3.connect(other_database) as connection:
+        with closing(sqlite3.connect(other_database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0], "1006年")
 
     def test_failure_after_business_writes_rolls_back_database_and_head_together(self):
         baseline = self.store.state()["head"]
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             old_event = connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0]
         self.store.add_group({
             "reason": "验证事务回滚",
@@ -973,7 +974,7 @@ class RevisionStoreTest(unittest.TestCase):
                 self.store.commit("不应成功")
         finally:
             self.store._database_checks = original_check
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             self.assertEqual(connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0], old_event)
         self.assertEqual(self.store.state()["head"], baseline)
         self.assertEqual(self.store.state()["draft"]["group_count"], 1)

@@ -1,3 +1,7 @@
+/**
+ * @file 统称实体整体设撤向实例派生的共享生命周期计算模块。
+ * 将统称机构的整体罢废与复置事件按规则派生为下属实例的虚拟时间点，供年度截面与时间线使用。
+ */
 import { classifyExistenceEffect } from "./entity_lifecycle.js";
 
 // 统称的整体设撤落到其下各实例：统称被罢，其下实例同时被罢；统称复置，其下实例同时复置。
@@ -17,6 +21,12 @@ import { classifyExistenceEffect } from "./entity_lifecycle.js";
 const WHOLE_ABOLISH = /^(?:诸[^，。；、]{0,4}(?:统|皆|俱)?罢|[^，。；]{0,4}(?:统|皆|俱|均|全|尽|悉)罢|随[^，。；]{1,8}罢)/;
 const DIRECTIONS = "左右东西南北上下内外前后";
 
+/**
+ * 判断事件文本在“罢”字之后是否明确点名了指定实例名称（含成对方位词共用后半名称的省略写法）。
+ * @param {string} text - 事件描述文本
+ * @param {string} title - 实例实体名称
+ * @returns {boolean} 若点名提及该实例则返回 true
+ */
 function mentionedAfterAbolish(text, title) {
   const index = text.indexOf("罢");
   const tail = index >= 0 ? text.slice(index + 1) : "";
@@ -27,6 +37,14 @@ function mentionedAfterAbolish(text, title) {
     && new RegExp(`${title[0]}[、，]?[${DIRECTIONS}]?${title.slice(1)}|[${DIRECTIONS}][、，]?${title[0]}${title.slice(1)}`).test(tail);
 }
 
+/**
+ * 判定统称实体的单个时间点是否应向其下属实例传递整体罢废或复置影响。
+ * @param {Object} timepoint - 统称实体的时间点记录
+ * @param {Object} collective - 统称实体对象
+ * @param {Function} classify - 存废影响分类函数
+ * @param {boolean} abolishedBefore - 该统称在此前是否已发生过向下传递的罢废事件
+ * @returns {"activate" | "deactivate" | null} 应向下传递的生命周期影响，不传递时返回 null
+ */
 function inheritedEffect(timepoint, collective, classify, abolishedBefore) {
   if (timepoint?.year_start == null) return null;
   const text = String(timepoint.event || "");
@@ -39,6 +57,12 @@ function inheritedEffect(timepoint, collective, classify, abolishedBefore) {
   return null;
 }
 
+/**
+ * 计算所有统称实体向各自下属实例派生的整体设撤时间点集合。
+ * @param {Object} data - 包含 entities、collectiveEntityIds、collectiveInstanceEdges 与 timepoints 的核心数据
+ * @param {Function} [classify=classifyExistenceEffect] - 判断时间点存废影响的函数
+ * @returns {Map<number, Array<Object>>} 实例实体 ID 到派生时间点列表的映射表
+ */
 export function collectiveLifecycleTimepoints(data, classify = classifyExistenceEffect) {
   const result = new Map();
   const entityById = new Map((data?.entities || []).map((entity) => [entity.id, entity]));

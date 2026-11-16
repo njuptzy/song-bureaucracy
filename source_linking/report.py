@@ -7,6 +7,15 @@ LABELS={'auto_matched':'自动文本匹配（未人工确认）','ambiguous':'�
         'not_found_in_available_corpus':'已收录文本中未找到'}
 
 def highlight(raw,spans):
+    """按给定的字符起止跨度对原始文本做 HTML 转义并包裹 `<mark>` 高亮标签。
+
+    Args:
+        raw: 原始文本字符串。
+        spans: 含 `'start'` 与 `'end'` 键的区间字典列表。
+
+    Returns:
+        安全的 HTML 片段字符串。
+    """
     output=[];position=0
     for span in sorted(spans,key=lambda x:x['start']):
         start,end=span['start'],span['end']
@@ -16,6 +25,13 @@ def highlight(raw,spans):
 
 
 def write_report(conn,run,path):
+    """读取指定匹配批次的全部引文对齐结果与人工审阅记录，生成独立可浏览的 HTML 核验报告（拒绝覆盖已有文件）。
+
+    Args:
+        conn: 旁路库只读 SQLite 连接。
+        run: 运行批次整数 ID。
+        path: 目标 `.html` 输出文件路径。
+    """
     if path.suffix.lower()!='.html':raise ValueError('Report output must have .html extension.')
     if path.exists():raise FileExistsError('Report exists; choose a new output path.')
     meta=conn.execute('SELECT * FROM runs WHERE id=?',(run,)).fetchone()

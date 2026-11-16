@@ -30,6 +30,15 @@ from config import DICT_DB_PATH, DICT_TABLE, ENTRY_DB_PATH, RUN_TAG, ensure_save
 
 
 def _parse_int_env(name, default=None):
+  """读取指定名称的整数环境变量；环境变量为空时返回默认值，非合法整数时抛出 `ValueError`。
+
+  Args:
+      name: 环境变量名称。
+      default: 环境变量未设置或为空字符串时的默认返回值。
+
+  Returns:
+      解析后的整数或默认值。
+  """
   value = os.getenv(name, "")
   if value == "":
     return default
@@ -40,7 +49,14 @@ def _parse_int_env(name, default=None):
 
 
 def _split_entries(raw):
-  """Split comma/newline separated dictionary entry indexes."""
+  """将逗号或换行分隔的《宋代官制辞典》词条索引字符串拆分为非空词条名列表。
+
+  Args:
+      raw: 逗号或换行分隔的原始词条索引字符串。
+
+  Returns:
+      去除首尾空白后的词条索引字符串列表。
+  """
   entries = []
   for chunk in raw.replace("\n", ",").split(","):
     item = chunk.strip()
@@ -50,14 +66,13 @@ def _split_entries(raw):
 
 
 def select_todo_entries(dict_index_list):
-  """Select dictionary entries from env without editing source code.
+  """根据环境变量（`SONG_TODO_ENTRIES` 或起止偏移 `SONG_ENTRY_START`/`SONG_ENTRY_LIMIT`/`SONG_ENTRY_END`）选取待处理的辞典词条子集。
 
-  Supported env vars:
-    SONG_TODO_ENTRIES: comma/newline separated exact entry indexes, e.g.
-      "河北兵马大元帅-482,都督府-483"
-    SONG_ENTRY_START: zero-based start offset, default 0
-    SONG_ENTRY_LIMIT: number of entries to run, default 25; use "all" for no cap
-    SONG_ENTRY_END: zero-based exclusive end offset; overrides LIMIT when set
+  Args:
+      dict_index_list: 辞典全量有序词条索引（`title-page`）列表。
+
+  Returns:
+      二元组 `(selected_entries, mode_label)`，分别为待跑词条列表与选取模式说明。
   """
   explicit = os.getenv("SONG_TODO_ENTRIES", "").strip()
   if explicit:
@@ -91,11 +106,10 @@ def select_todo_entries(dict_index_list):
 
 
 def acquire_entry_db_lock():
-  """Prevent two agent processes from writing the same SQLite DB.
+  """在结果数据库旁获取进程级 POSIX 排他文件锁（`.agent.lock`），防止多个抽取进程并发写同一 SQLite 库。
 
-  SQLite can recover from normal crashes, but concurrent long-running writers
-  produce persistent "database is locked" failures and misleading model traces.
-  Keep a POSIX advisory lock for the whole process lifetime.
+  Returns:
+      已持有排他锁、需在进程存活期保持打开的锁文件对象。
   """
   lock_path = Path(str(ENTRY_DB_PATH) + ".agent.lock")
   lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -202,7 +216,18 @@ ENTRY_MAX_ATTEMPTS = 2
 
 
 def run_stage(stage_name, prompt_builder, tools, finished_attr, prompt_records):
-  """运行一个 Thought/Action/Observation 阶段，统一两阶段循环控制。"""
+  """执行单个 Thought/Action/Observation 循环阶段（阶段 1 原子事实抽取或阶段 2 结构化写库），直至模型输出完成标记或达到轮数上限。
+
+  Args:
+      stage_name: 阶段显示名称（如 `'阶段 1'`、`'阶段 2'`）。
+      prompt_builder: 构建当前轮完整提示词的无参回调。
+      tools: 当前阶段允许调用的工具映射字典。
+      finished_attr: `AgentState` 上标记该阶段是否完成的属性名。
+      prompt_records: 用于归档每轮实际发送提示词的列表。
+
+  Returns:
+      完成该阶段实际消耗的循环轮数。
+  """
   for loop_count in range(1, MAX_llm_loop_count + 1):
     prompt = prompt_builder()
     prompt_records.append(prompt)
@@ -220,7 +245,12 @@ def run_stage(stage_name, prompt_builder, tools, finished_attr, prompt_records):
 
 
 def process_entry(global_idx, entry_index):
-  """处理单个词条的两阶段循环，成功后写入 records 文件。"""
+  """在单词条级数据库事务内串联执行单个《辞典》词条的两阶段抽取循环，并在成功后将轨迹记录落盘。
+
+  Args:
+      global_idx: 当前词条在全量辞典索引中的零基全局序号。
+      entry_index: 词条唯一索引键（格式为 `'词条名-页码'`）。
+  """
   entry_start_time = time.time()
 
   # 一个词条的阶段 2 写库必须整体成功；若中途异常，回滚该词条所有写入。

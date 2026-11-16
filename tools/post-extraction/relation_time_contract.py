@@ -37,7 +37,14 @@ ASSESSMENT_FIELDS = {
 
 
 def build_messages(bundle):
-    """Return deterministic messages using complete supplied sources/context."""
+    """结合完整辞典来源、同实体对已有记录与独立纪年参考表，构造关系全项复核的确定性提示词消息。
+
+    Args:
+        bundle: 单条或同组关系的完整上下文数据包。
+
+    Returns:
+        发送给大模型的 `messages` 列表。
+    """
     bundle = {**bundle, "calendar_reference": calendar_reference(bundle)}
     schema = {
         "reviews": [{
@@ -124,7 +131,15 @@ def build_messages(bundle):
 
 
 def validate_result(result, bundle):
-    """Return relation-local issues; never repair/coerce output or write data."""
+    """按关系复核契约逐项校验模型输出的字段完整性、枚举合法性、逐字引文真实性及纪年换算一致性（只报告问题，不篡改输出或写库）。
+
+    Args:
+        result: 解析后的模型输出字典。
+        bundle: 对应的关系复核输入上下文数据包。
+
+    Returns:
+        发现的校验问题字典列表（区分 `'error'` 与 `'warning'` 级别）。
+    """
     issues = []
 
     def issue(rid, code, message, severity="error"):

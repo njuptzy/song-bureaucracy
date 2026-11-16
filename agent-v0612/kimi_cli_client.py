@@ -38,6 +38,18 @@ class KimiCliClient:
         kimi_bin: Optional[str] = None,
         kimi_home: Optional[str] = None,
     ):
+        """初始化基于本地 `kimi` 命令行子进程的 LLM 客户端，并校验二进制路径与专用配置目录。
+
+        Args:
+            model: 传给 `kimi -m` 的模型名称；为 None 时使用 CLI 默认模型。
+            max_tokens: 兼容 `SimpleLLMClient` 签名的保留参数。
+            max_retries: 子进程失败或空响应时的最大重试次数（默认 3）。
+            retry_base_delay: 指数退避初始等待秒数。
+            retry_max_delay: 单次退避最大等待秒数。
+            timeout: 单次 `kimi` 子进程执行超时秒数。
+            kimi_bin: 可选 `kimi` 可执行文件路径。
+            kimi_home: 可选隔离 `KIMI_CODE_HOME` 配置目录路径。
+        """
         self.model = model              # 传给 kimi -m；None 则用其默认
         self.max_retries = max_retries
         self.retry_base_delay = retry_base_delay
@@ -64,6 +76,14 @@ class KimiCliClient:
         self.kimi_home = home
 
     def chat(self, prompt: str) -> str:
+        """通过 `kimi --output-format stream-json` 发送单轮提示词并返回助手回复正文（失败时按指数退避重试）。
+
+        Args:
+            prompt: 完整用户提示词字符串。
+
+        Returns:
+            提取出的非空助手回复文本。
+        """
         cmd = [self.kimi_bin, "-p", prompt, "--output-format", "stream-json"]
         if self.model:
             cmd.extend(["-m", self.model])
@@ -112,12 +132,13 @@ class KimiCliClient:
 
     @staticmethod
     def _parse_stream_json(stdout: str) -> str:
-        """逐行解析 stream-json，提取 role=assistant 的 content。
+        """逐行解析 `kimi` 输出的 `stream-json` 文本并拼接所有 `role='assistant'` 的内容片段。
 
-        kimi stream-json 每行一个 JSON 对象：
-          {"role":"assistant","content":"..."}
-          {"role":"meta","type":"session.resume_hint", ...}
-        若有多行 assistant，拼接（实测一般只有一行）。
+        Args:
+            stdout: `kimi` 子进程标准输出文本。
+
+        Returns:
+            拼接后的助手正文字符串。
         """
         chunks = []
         for line in stdout.splitlines():

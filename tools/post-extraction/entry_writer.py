@@ -15,7 +15,15 @@ import sqlite3
 
 
 class EntryWriter:
+    """单辞典词条级事务写入器：封装实体、时间点、关系与引文的幂等写入及 `BuildRecords` 审计留痕。"""
     def __init__(self, db_path: str, source_entry: str, source_page: str):
+        """打开目标 SQLite 数据库并启用外键约束，绑定当前来源辞典词条与页码。
+
+        Args:
+            db_path: 目标 SQLite 数据库路径。
+            source_entry: 来源辞典词条标题。
+            source_page: 来源辞典页码字符串。
+        """
         self.conn = sqlite3.connect(db_path)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.source_entry = source_entry
@@ -25,6 +33,13 @@ class EntryWriter:
     # ---- 内部 ----
 
     def _br(self, target_table: str, target_id: int, decision: str) -> None:
+        """向 `BuildRecords` 表追加一条数据构建或修改决策审计记录。
+
+        Args:
+            target_table: 被操作的目标表名。
+            target_id: 被操作记录的主键 ID。
+            decision: 写入或修改该记录的依据说明。
+        """
         self.conn.execute(
             "INSERT INTO BuildRecords (target_table, target_id, source_entry, source_page, decision)"
             " VALUES (?,?,?,?,?)",
@@ -32,6 +47,17 @@ class EntryWriter:
         )
 
     def _insert(self, sql: str, params: tuple, table: str, decision: str) -> int:
+        """执行 INSERT 语句并将新生成的行主键同步记入 `BuildRecords`。
+
+        Args:
+            sql: 参数化 INSERT SQL 语句。
+            params: SQL 绑定参数元组。
+            table: 目标表名。
+            decision: 构建审计说明。
+
+        Returns:
+            新插入记录的整数主键 ID。
+        """
         cur = self.conn.execute(sql, params)
         rid = cur.lastrowid
         self._br(table, rid, decision)
@@ -41,7 +67,17 @@ class EntryWriter:
 
     def entity(self, title: str, type_: str, decision: str,
                quotation: str | None = None) -> int:
-        """title 和 type 都一致才复用；新建时 quotation 必填。"""
+        """查找或创建实体：仅当 `title` 与 `type` 同时一致时复用既有实体，新建时强制要求辞典逐字引文。
+
+        Args:
+            title: 实体标准名称。
+            type_: 实体类型（如 `'机构'` 或 `'官职'`）。
+            decision: 构建决策说明。
+            quotation: 新建实体必填的辞典逐字引文，复用既有实体时可为 None。
+
+        Returns:
+            复用或新建的实体主键 ID。
+        """
         row = self.conn.execute(
             "SELECT id FROM Entities WHERE title = ? AND type = ?", (title, type_)
         ).fetchone()
@@ -57,6 +93,15 @@ class EntryWriter:
         )
 
     def find_entity(self, title: str, type_: str | None = None) -> int | None:
+        """按名称（及可选类型）只读查询既有实体 ID。
+
+        Args:
+            title: 实体名称。
+            type_: 可选实体类型过滤条件。
+
+        Returns:
+            命中时返回实体整数 ID，未命中返回 None。
+        """
         if type_ is None:
             row = self.conn.execute(
                 "SELECT id FROM Entities WHERE title = ?", (title,)
@@ -70,6 +115,15 @@ class EntryWriter:
     # ---- 时间点 ----
 
     def find_timepoint(self, entity_id: int, time: str) -> int | None:
+        """查询指定实体下具有相同原始时间文本的首个时间点 ID。
+
+        Args:
+            entity_id: 所属实体 ID。
+            time: 原始时间文本。
+
+        Returns:
+            命中时返回时间点整数 ID，未命中返回 None。
+        """
         row = self.conn.execute(
             "SELECT id FROM Timepoints WHERE entity_id = ? AND time = ?"
             " ORDER BY id LIMIT 1",
@@ -78,8 +132,15 @@ class EntryWriter:
         return row[0] if row else None
 
     def ensure_placeholder(self, entity_id: int, decision: str) -> int:
-        """实体无时间点时建 time="未知", event="占位" 的承载节点；已有则复用
-        （优先占位节点，否则链首）。"""
+        """确保实体拥有可供挂载无时间事实或关系的承载时间点：优先复用已有占位节点或链首节点，完全无节点时创建 `time='未知', event='占位'` 节点。
+
+        Args:
+            entity_id: 所属实体 ID。
+            decision: 创建占位节点时的构建审计说明。
+
+        Returns:
+            复用的既有时间点 ID 或新建占位时间点 ID。
+        """
         row = self.conn.execute(
             "SELECT id FROM Timepoints WHERE entity_id = ? AND time = '未知'"
             " AND event = '占位' ORDER BY id LIMIT 1",
@@ -115,12 +176,23 @@ class EntryWriter:
         event_type: str | None = None,
         lifecycle_effect: str | None = None,
     ) -> int:
-        """新建时间点。
+        """创建或复用时间点：同实体同 `time` 节点优先复用并补属性；仅含占位节点时原地替换为真实时间点；否则按指定链方向插入。
 
-        - 同实体已有相同 time 的节点：复用（补属性、记 BuildRecords），不重复造；
-        - 实体尚只有占位节点：复用该节点写入真实内容（清除占位）；
-        - chain="tail"/"head" 维护链尾/链首互反；"none" 由调用方自行 relink。
-        quotation 必填（辞典原文逐字片段）。
+        Args:
+            entity_id: 所属实体 ID。
+            time: 原始纪年文本。
+            event: 事件描述文本。
+            decision: 构建审计说明。
+            quotation: 必填的辞典原文逐字引文。
+            attr_category: 可选机构类别属性。
+            attr_officer_type: 可选官员类别属性。
+            attr_grade: 可选官品属性。
+            chain: 链维护策略，可选 `'tail'`（接链尾）、`'head'`（插链首）或 `'none'`（暂不接链）。
+            event_type: 可选事件类型枚举值。
+            lifecycle_effect: 可选存废状态影响枚举值。
+
+        Returns:
+            复用或新建的时间点主键 ID。
         """
         if not quotation:
             raise ValueError(f"时间点 {time} {event[:20]} 必须提供 quotation（辞典原文）")
@@ -213,7 +285,14 @@ class EntryWriter:
 
     def relink(self, tp_id: int, decision: str,
                prev_id: int | None = ..., succ_id: int | None = ...) -> None:
-        """修改既有节点的链指针并追加 BuildRecords（修改既有行必须留审计）。"""
+        """更新既有时间点的前后驱链指针（`prev_id` / `succ_id`），并在指针实际变化时写入 `BuildRecords` 审计记录。
+
+        Args:
+            tp_id: 待修改指针的时间点 ID。
+            decision: 链指针调整原因说明。
+            prev_id: 新的前驱节点 ID；省略（`...`）表示保持原值。
+            succ_id: 新的后继节点 ID；省略（`...`）表示保持原值。
+        """
         row = self.conn.execute(
             "SELECT prev_id, succ_id FROM Timepoints WHERE id = ?", (tp_id,)
         ).fetchone()
@@ -241,7 +320,20 @@ class EntryWriter:
         staff_quota=None,
         staff_type=None,
     ) -> int:
-        """quotation 必填；完全相同（两端+类型）的关系已存在时复用不重复建。"""
+        """创建或复用两个时间点间的关系记录：同两端同关系类型已存在时直接复用，新建时强制要求逐字引文。
+
+        Args:
+            subject_tp: 主体时间点 ID。
+            object_tp: 客体时间点 ID。
+            relation_type: 关系类型名称。
+            decision: 构建审计说明。
+            quotation: 必填的辞典原文逐字引文。
+            staff_quota: 可选整数编制员额。
+            staff_type: 可选编制类型说明。
+
+        Returns:
+            复用或新建的关系主键 ID。
+        """
         if not quotation:
             raise ValueError(f"关系 {relation_type} 必须提供 quotation（辞典原文）")
         row = self.conn.execute(
@@ -272,7 +364,20 @@ class EntryWriter:
         note: str | None = None,
         conflict_flag: int = 0,
     ) -> int:
-        """完全相同（目标+出处+quotation）的引用已存在时不重复追加。"""
+        """向 `Citations` 表幂等追加逐字引文记录；目标表、目标 ID、出处与引文完全一致时不重复插入。
+
+        Args:
+            target_table: 被引用记录所在表名。
+            target_id: 被引用记录主键 ID。
+            citation: 规范化出处文本。
+            quotation: 逐字原文引文。
+            decision: 构建审计说明。
+            note: 可选备注信息。
+            conflict_flag: 证据冲突标记（默认 0）。
+
+        Returns:
+            既有或新插入的引用主键 ID。
+        """
         row = self.conn.execute(
             "SELECT id FROM Citations WHERE target_table=? AND target_id=?"
             " AND citation=? AND quotation=?",
@@ -291,11 +396,13 @@ class EntryWriter:
     # ---- 事务 ----
 
     def commit(self) -> None:
+        """提交当前事务并关闭底层 SQLite 连接。"""
         self.conn.commit()
         self._done = True
         self.conn.close()
 
     def __del__(self):
+        """析构保护：若事务尚未显式提交，自动回滚并关闭连接以防脏事务残留。"""
         if not self._done:
             try:
                 self.conn.rollback()

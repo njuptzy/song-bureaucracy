@@ -1,533 +1,20 @@
-from typing import Optional, Dict, Any, List
-from database import Database
+"""两阶段抽取器数据写入工具函数与实体/引文格式化入口模块。"""
+
 import json
-import re
-
-def _escape_inner_quotes(json_str: str) -> str:
-  """
-  修复 JSON 字符串值内未转义的英文双引号（LLM 常见输出错误，如
-  "thought": "涉及实体"河北兵马大元帅府"（已存在..."）。
-
-  逐字符扫描：在字符串内遇到 `"` 时向前看，若跳过空白后的下一个字符不是
-  JSON 结构字符（, : } ]）或输入结尾，则视为内容引号，转义为 \\"。
-  仅为 best-effort 修复，修复后仍解析失败的由调用方按原样报错。
-  """
-  out = []
-  in_string = False
-  stack = []  # 括号上下文栈：'{' 或 '['
-  i = 0
-  n = len(json_str)
-  while i < n:
-    ch = json_str[i]
-    if not in_string:
-      if ch == '"':
-        in_string = True
-      elif ch in '{[':
-        stack.append(ch)
-      elif ch in '}]' and stack:
-        stack.pop()
-      out.append(ch)
-    elif ch == '\\':
-      out.append(ch)
-      if i + 1 < n:
-        out.append(json_str[i + 1])
-        i += 1
-    elif ch == '"':
-      j = i + 1
-      while j < n and json_str[j] in ' \t\r\n':
-        j += 1
-      if j >= n or json_str[j] in ':}]':
-        in_string = False
-        out.append(ch)
-      elif json_str[j] == ',':
-        # `",` 既可能是真正的字符串结束，也可能是值内部的伪代码，如
-        # create_entity("都督", "官职")（first20 批跑中 8 轮因此解析失败）。
-        # 数组上下文中元素间逗号是常态，按结束处理；对象上下文中向前看
-        # 逗号后的 token：必须是后跟冒号的 "key"（或可作键的字面量开头）
-        # 才视为真正的字符串结束。
-        is_close = True
-        if not stack or stack[-1] == '{':
-          k = j + 1
-          while k < n and json_str[k] in ' \t\r\n':
-            k += 1
-          if k < n and json_str[k] == '"':
-            m = k + 1
-            while m < n and json_str[m] != '"':
-              if json_str[m] == '\\':
-                m += 1
-              m += 1
-            m += 1
-            while m < n and json_str[m] in ' \t\r\n':
-              m += 1
-            if m < n and json_str[m] != ':':
-              is_close = False
-          else:
-            # 对象中逗号后只能是 "key"；其他字符说明这是值内的伪代码逗号
-            is_close = False
-        if is_close:
-          in_string = False
-          out.append(ch)
-        else:
-          out.append('\\"')
-      else:
-        out.append('\\"')
-    else:
-      out.append(ch)
-    i += 1
-  return ''.join(out)
-
-
-def load_json_string(input: str):
-  pattern = r'```json\s*\n(.*?)\n\s*```'
-  matches = re.findall(pattern, input, re.DOTALL)
-  json_str = ""
-  if len(matches) >= 1:
-    json_str = matches[0]
-  else:
-    json_str = input
-
-  try:
-    return json.loads(json_str)
-  except json.JSONDecodeError:
-    # v0612 批跑中约 31 轮因字符串值内的未转义引号解析失败，先修复再试一次
-    return json.loads(_escape_inner_quotes(json_str))
-
-def search_dictionary(db: Database, title: str, page: str) -> Dict[str, Any]:
-  """
-  查询《辞典》原始文献
-  
-  Args:
-    db: Database 实例
-    title: 词条名称
-    page: 页码
-    
-  Returns:
-    词条对象结构，如果出错则返回 {"error": "..."}
-  """
-  return db.search_dictionary(title, page)
-
-def dict_entry_to_str(entry: Dict[str, Any]) -> str:
-  """
-  将《辞典》词条对象转为结构化文本
-  
-  Args:
-    entry: 词条对象
-    
-  Returns:
-    格式化后的文本字符串
-  """
-  fields_texts = []
-  for key, value in entry.get("fields", {}).items():
-    fields_texts.append(f"{key}: {value}")
-  
-  return f"""# {entry["title"]}
-文本来源：{entry["catalog"]} {entry["page"]}页
-基本介绍：{entry["text"]}
-{"\n".join(fields_texts)}
-"""
-
-def get_entity(db: Database, entity_id: int) -> Dict[str, Any]:
-  """
-  查询数据项：获取一个词条下的全部信息
-  
-  从数据库中获取：
-  - Entities 表中对应的条目信息
-  - Timepoints 中以对应 id 为关联的所有时间点数据项
-  - Relationships 中以上述时间点为关联的所有关系数据项
-  - Citations 中以上述时间点和关系为关联的所有引用依赖数据项
-  
-  按照时间点组织信息，即当前词条在每个时间点发生了什么变化，依赖引用信息是什么。
-  
-  Args:
-    db: Database 实例
-    entity_id: 词条 id
-    
-  Returns:
-    格式化的词条信息，如果出错则返回 {"error": "..."}
-  """
-  try:
-    # 获取词条基本信息
-    entity = db.get_entity_by_id(entity_id)
-    if entity is None:
-      return {"error": f"未找到词条 id={entity_id}"}
-    
-    # 获取所有时间点
-    timepoints = db.get_timepoints_by_entity_id(entity_id)
-    
-    # 构建结果结构
-    result = {
-      "entity": entity,
-      "timepoints": [],
-      "facts": db.get_facts_by_entity_id(entity_id),
-      "aliases": db.get_aliases_by_entity_id(entity_id)
-    }
-    
-    # 为每个时间点收集相关信息
-    for tp in timepoints:
-      timepoint_id = tp["id"]
-      
-      # 获取该时间点的关系
-      relationships = db.get_relationships_by_timepoint_id(timepoint_id)
-      
-      # 获取该时间点的引用
-      citations = db.get_citations_by_target("Timepoints", timepoint_id)
-      
-      # 构建时间点信息（包含继承的属性）
-      tp_info = {
-        "id": timepoint_id,
-        "time": tp["time"],
-        "event": tp["event"],
-        "attributes": {},
-        "relationships": [],
-        "citations": []
-      }
-      
-      # 收集属性（只记录非空的属性，表示在该时间点发生了变化）
-      if tp["attr_category"] is not None:
-        tp_info["attributes"]["attr_category"] = tp["attr_category"]
-      if tp["attr_officer_type"] is not None:
-        tp_info["attributes"]["attr_officer_type"] = tp["attr_officer_type"]
-      if tp["attr_grade"] is not None:
-        tp_info["attributes"]["attr_grade"] = tp["attr_grade"]
-      
-      for key in ("attr_nature", "attr_system", "event_type", "lifecycle_effect", "quotation"):
-        if tp.get(key) is not None: tp_info["attributes"][key] = tp[key]
-      # 收集关系信息
-      for rel in relationships:
-        rel_id = rel["id"]
-        # 获取关系的引用
-        rel_citations = db.get_citations_by_target("Relationships", rel_id)
-        
-        # 获取相关实体的信息
-        other_timepoint_id = rel["object_id"] if rel["subject_id"] == timepoint_id else rel["subject_id"]
-        other_tp = db.get_timepoint_by_id(other_timepoint_id)
-        other_entity = None
-        if other_tp:
-          other_entity = db.get_entity_by_id(other_tp["entity_id"])
-        
-        rel_info = {
-          "id": rel_id,
-          "subject_id": rel["subject_id"],
-          "object_id": rel["object_id"],
-          "relation_type": rel["relation_type"],
-          "staff_quota": rel["staff_quota"],
-          "staff_type": rel["staff_type"],
-          "staff_role": rel.get("staff_role"), "quota_text": rel.get("quota_text"),
-          "relation_subtype": rel.get("relation_subtype"), "quotation": rel.get("quotation"),
-          "citations": rel_citations,
-          "other_entity_id": other_entity["id"] if other_entity else None,
-          "other_entity_title": other_entity["title"] if other_entity else None
-        }
-        tp_info["relationships"].append(rel_info)
-      
-      # 收集引用信息
-      tp_info["citations"] = citations
-      
-      result["timepoints"].append(tp_info)
-    
-    return result
-  except Exception as e:
-    return {"error": str(e)}
-
-
-def format_citations(citations: List[Dict[str, Any]], indent: str = "  ") -> List[str]:
-  """
-  格式化引用信息列表为文本行
-
-  Args:
-    citations: 引用信息列表
-    indent: 缩进字符串，默认为 "  "
-
-  Returns:
-    格式化后的文本行列表
-  """
-  lines = []
-  for citation in citations:
-    citation_text = citation.get("citation", "")
-    quotation_text = citation.get("quotation", "")
-    note_text = citation.get("note", "")
-    conflict_mark = " [冲突]" if citation.get("conflict_flag") else ""
-
-    # 构建引用信息字符串
-    citation_info_parts = []
-    if quotation_text:
-      citation_info_parts.append(f"原文：{quotation_text}")
-    if citation_text:
-      citation_info_parts.append(f"({citation_text})。")
-    if note_text:
-      citation_info_parts.append(f"备注：{note_text}")
-
-    citation_info = " ".join(citation_info_parts)
-    lines.append(f"{indent}* {citation_info}{conflict_mark}")
-
-  return lines
-
-
-_CITATION_LABEL_RE = re.compile(
-  r'(\d+)\s*页[^“”"]*[“"]?([^“”"]+?)[”"]?\s*词条\s*[“"]?([^“”"]+?)[”"]?\s*标签'
+from typing import Any, Dict, List, Optional
+from database import Database
+from entity_formatting import (
+    _escape_inner_quotes,
+    load_json_string,
+    search_dictionary,
+    dict_entry_to_str,
+    get_entity,
+    format_citations,
+    _CITATION_LABEL_RE,
+    _extract_citation_label,
+    format_citations_compact,
+    entity_to_str,
 )
-
-
-def _extract_citation_label(citation_text: str) -> str:
-  """从 citation 字符串里提取 '<页码> <词条> <标签>' 短标签，供 compact 模式使用。
-
-  匹配不上就回退到 citation 前 30 字符（去掉 '《辞典》' 等前缀）。
-  """
-  if not citation_text:
-    return ""
-  m = _CITATION_LABEL_RE.search(citation_text)
-  if m:
-    return f"{m.group(1)}页·{m.group(2)}·{m.group(3)}"
-  # fallback：去掉常见前缀后取前 30 字
-  trimmed = citation_text
-  for prefix in ("《宋代官制辞典》", "《辞典》"):
-    if trimmed.startswith(prefix):
-      trimmed = trimmed[len(prefix):]
-      break
-  return trimmed[:30].strip() or citation_text[:30]
-
-
-def format_citations_compact(citations: List[Dict[str, Any]], indent: str = "  ") -> List[str]:
-  """compact 模式：把整组 citations 折成一行 '引用 (N): 标签1; 标签2; ...'。
-
-  不展开 quotation 原文（最大压缩点）。若有冲突标记，在行尾追加 [含冲突]。
-  """
-  if not citations:
-    return []
-  labels = []
-  has_conflict = False
-  for c in citations:
-    if c.get("conflict_flag"):
-      has_conflict = True
-    labels.append(_extract_citation_label(c.get("citation", "")))
-  conflict_mark = " [含冲突]" if has_conflict else ""
-  return [f"{indent}* 引用 ({len(citations)}): {'; '.join(labels)}{conflict_mark}"]
-
-
-def entity_to_str(entity_data: Dict[str, Any], detail_level: str = "full") -> str:
-  """
-  将 get_entity 返回的数据格式化为文本字符串
-  
-  按照时间点组织信息，对于每个时间点，仅包含在这个时间点改变的属性，不考虑前后的继承问题。
-  
-  Args:
-    entity_data: get_entity 返回的数据结构
-    
-  Returns:
-    格式化后的文本字符串
-
-    # 名称 (索引编号)
-    类型
-    ## 时间点1文本 (索引编号)
-    时间点事件
-    条目具体类别名称 attr_category
-    官制类别 attr_officer_type
-    品级信息
-    引用
-      * 引用文本 (引用信息)
-    ### 上下级关系
-    上级机构：
-      * 机构1名称 (索引编号)
-    下级机构：
-      * 机构2名称 (索引编号)
-    引用
-      * 引用文本 (引用信息)
-    ### 编制隶属关系
-    编制信息：
-      * 官职名称 (索引编号) 官职类别 官职人数
-    引用
-      * 引用文本 (引用信息)
-    隶属机构：
-      * 机构名称 (索引编号)
-    ### 前后演变关系
-    源自：
-      * 条目名称 (索引编号)
-    演化成为：
-      * 条目名称 (索引编号)
-    引用
-      * 引用文本 (引用信息)
-    ### 统称与实例关系
-    统称模板：
-      * 条目名称 (索引编号)
-    统称实例：
-      * 条目名称 (索引编号)
-    引用
-      * 引用文本 (引用信息)
-  """
-  if "error" in entity_data:
-    return f"错误：{entity_data['error']}"
-
-  entity = entity_data["entity"]
-  timepoints = entity_data["timepoints"]
-  entity_type = entity.get('type', '未设置')
-
-  # compact 模式用短标签格式，full 模式保留完整 quotation
-  _render_citations = format_citations_compact if detail_level == "compact" else format_citations
-  
-  # 构建词条基本信息
-  lines = [
-    f"# {entity['title']} (索引：{entity['id']})",
-    f"类型：{entity_type}"
-  ]
-  
-  # 遍历每个时间点
-  for tp in timepoints:
-    lines.append(f"## 时间点：{tp.get('time', '')} (索引：{tp['id']})")
-    lines.append(f"事件：{tp.get('event', '')}")
-    
-    # 只显示在该时间点改变的属性
-    attrs = tp.get("attributes", {})
-    
-    # 显示所有属性（不区分机构/官职）
-    if "attr_category" in attrs and attrs["attr_category"] is not None:
-      lines.append(attrs["attr_category"])
-    if "attr_officer_type" in attrs and attrs["attr_officer_type"] is not None:
-      lines.append(f"官制类别：{attrs['attr_officer_type']}")
-    for key in ("attr_nature", "attr_system", "event_type", "lifecycle_effect"):
-      if attrs.get(key) is not None: lines.append(f"{key}：{attrs[key]}")
-    if "attr_grade" in attrs and attrs["attr_grade"] is not None:
-      lines.append(f"品级信息：{attrs['attr_grade']}")
-    
-    # 时间点的引用
-    citations = tp.get("citations", [])
-    if citations:
-      lines.append("引用")
-      lines.extend(_render_citations(citations, indent="  "))
-    
-    # 按关系类型分组处理
-    # 1. 上下级关系
-    superiors = []
-    subordinates = []
-    hierarchy_citations = []
-    
-    # 2. 编制隶属关系
-    staff_info = []  # 机构视角：编制信息
-    affiliated = []  # 官职视角：隶属机构
-    staff_relation_citations = []
-    
-    # 3. 前后演变关系
-    evolution_prev = []
-    evolution_succ = []
-    evolution_citations = []
-    
-    # 4. 统称与实例关系
-    template = []
-    instance = []
-    template_instance_citations = []
-    
-    # 收集所有关系
-    for rel in tp.get("relationships", []):
-      rel_type = rel.get("relation_type", "")
-      other_entity_title = rel.get("other_entity_title")
-      other_entity_id = rel.get("other_entity_id")
-      rel_id = rel.get("id")
-      rel_citations = rel.get("citations", [])
-      
-      if rel_type == "上下级机构":
-        if rel.get("subject_id") == tp["id"]:
-          # 当前时间点是主体，对方是客体（下级）
-          if other_entity_title and other_entity_id:
-            subordinates.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        else:
-          # 当前时间点是客体，对方是主体（上级）
-          if other_entity_title and other_entity_id:
-            superiors.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        if rel_citations:
-          hierarchy_citations.extend(rel_citations)
-      
-      elif rel_type == "编制隶属":
-        if entity_type == "机构":
-          # 机构视角：编制信息
-          if other_entity_title and other_entity_id:
-            staff_type = rel.get("staff_type", "")
-            staff_quota = rel.get("staff_quota")
-            quota_str = f"{staff_quota}" if staff_quota is not None else ""
-            staff_info.append(f"  * {other_entity_title} (索引：{other_entity_id}) 官职类型：{staff_type} 人数：{quota_str}")
-        else:
-          # 官职视角：隶属机构
-          if other_entity_title and other_entity_id:
-            affiliated.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        if rel_citations:
-          staff_relation_citations.extend(rel_citations)
-      
-      elif rel_type == "前后演变":
-        if rel.get("subject_id") == tp["id"]:
-          if other_entity_title and other_entity_id:
-            evolution_succ.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        else:
-          if other_entity_title and other_entity_id:
-            evolution_prev.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        if rel_citations:
-          evolution_citations.extend(rel_citations)
-      
-      elif rel_type == "统称与实例":
-        if rel.get("subject_id") == tp["id"]:
-          if other_entity_title and other_entity_id:
-            instance.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        else:
-          if other_entity_title and other_entity_id:
-            template.append(f"  * {other_entity_title} (索引：{other_entity_id})")
-        if rel_citations:
-          template_instance_citations.extend(rel_citations)
-    
-    # 输出上下级关系
-    if superiors or subordinates:
-      lines.append("### 上下级关系")
-      if superiors:
-        lines.append("上级机构：")
-        lines.extend(superiors)
-      if subordinates:
-        lines.append("下级机构：")
-        lines.extend(subordinates)
-      if hierarchy_citations:
-        lines.append("引用")
-        lines.extend(_render_citations(hierarchy_citations, indent="  "))
-    
-    # 输出编制隶属关系
-    if staff_info or affiliated or staff_relation_citations:
-      lines.append("### 编制隶属关系")
-      if staff_info:
-        lines.append("编制信息：")
-        lines.extend(staff_info)
-      if affiliated:
-        lines.append("隶属机构：")
-        lines.extend(affiliated)
-      if staff_relation_citations:
-        lines.append("引用")
-        lines.extend(_render_citations(staff_relation_citations, indent="  "))
-    
-    # 输出前后演变关系
-    if evolution_prev or evolution_succ or evolution_citations:
-      lines.append("### 前后演变关系")
-      if evolution_prev:
-        lines.append("源自：")
-        lines.extend(evolution_prev)
-      if evolution_succ:
-        lines.append("演化成为：")
-        lines.extend(evolution_succ)
-      if evolution_citations:
-        lines.append("引用")
-        lines.extend(_render_citations(evolution_citations, indent="  "))
-    
-    # 输出统称与实例关系
-    if template or instance or template_instance_citations:
-      lines.append("### 统称与实例关系")
-      if template:
-        lines.append("统称模板：")
-        lines.extend(template)
-      if instance:
-        lines.append("统称实例：")
-        lines.extend(instance)
-      if template_instance_citations:
-        lines.append("引用")
-        lines.extend(_render_citations(template_instance_citations, indent="  "))
-    
-    lines.append("")
-  
-  for label, key in (("补充事实", "facts"), ("别称", "aliases")):
-    if entity_data.get(key): lines.append(label + ": " + json.dumps(entity_data[key], ensure_ascii=False))
-  return "\n".join(lines)
-
 
 def create_entity(db: Database, title: str, type: str, allow_duplicate: bool = False, quotation: Optional[str] = None) -> Dict[str, Any]:
   """
@@ -951,12 +438,27 @@ def upsert_entity_timepoint(
   event_type: Optional[str] = None,
   lifecycle_effect: Optional[str] = None,
 ) -> Dict[str, Any]:
-  """一次完成实体、时间点、属性和首条引用的创建或复用。
+  """面向代理阶段 2 的复合写入辅助：单次完成实体、时间点、属性与首条引文的创建或同语义复用。
 
-  这是面向 agent 的复合写入工具。它避免模型先创建实体、等待 ID、再创建
-  时间点、等待 ID、最后补属性和引用的多轮往返。精确相同的 time+event
-  时间点会被复用；已有非空属性若与新值冲突则拒绝覆盖，交给原子工具的
-  冲突引用流程处理。
+  Args:
+      db: `Database` 实例。
+      title: 实体名称。
+      type: 实体类型（`'机构'` 或 `'官职'`）。
+      time: 原始纪年字符串。
+      event: 事件概述文本。
+      attributes: 可选附加时间点属性字典。
+      succ_timepoint_id: 可选后继时间点整数 ID。
+      citation: 可选引文出处。
+      quotation: 可选逐字原文引文。
+      note: 可选引文备注。
+      allow_duplicate: 是否允许新建同名同类型实体（默认 False）。
+      attr_nature: 可选官员性质。
+      attr_system: 可选官员体系。
+      event_type: 可选事件类型。
+      lifecycle_effect: 可选存废效应。
+
+  Returns:
+      刷新后的完整实体状态字典（或出错时含 `error` 键的字典）。
   """
   valid_types = {"机构", "官职"}
   valid_attrs = {"attr_category", "attr_officer_type", "attr_grade", "attr_nature", "attr_system"}
@@ -1069,7 +571,18 @@ def _resolve_timepoint_by_entity_time(
   time: str,
   event: Optional[str] = None,
 ) -> tuple[Dict[str, Any], Dict[str, Any]]:
-  """按精确 title+type+time（可选 event）解析唯一关系端点。"""
+  """按精确的 `title + type + time`（以及多同时间事件时的 `event`）解析唯一实体与时间点端点，拒绝同名或同时间歧义。
+
+  Args:
+      db: `Database` 实例。
+      title: 实体名称。
+      type: 实体类型。
+      time: 时间点原始纪年字符串。
+      event: 可选用于消歧的事件文本。
+
+  Returns:
+      二元组 `(entity_dict, timepoint_dict)`。
+  """
   entities = [
     entity for entity in db.get_entity_by_title(title)
     if entity.get("type") == type
@@ -1120,10 +633,30 @@ def upsert_relationship(
   quota_text: Optional[str] = None,
   relation_subtype: Optional[str] = None,
 ) -> Dict[str, Any]:
-  """按精确实体与时间选择器，一次创建/复用关系并写入引用。
+  """按精确名称与时间选择器解析主客体时间点，单次创建或复用关系并写入关系引文。
 
-  端点不使用模型猜测的数据库 ID，因此可以排在同一 Action 中更早的
-  ``upsert_entity_timepoint`` 调用之后顺序执行。
+  Args:
+      db: `Database` 实例。
+      subject_title: 主体实体名称。
+      subject_type: 主体实体类型。
+      subject_time: 主体时间点原始纪年。
+      object_title: 客体实体名称。
+      object_type: 客体实体类型。
+      object_time: 客体时间点原始纪年。
+      relation_type: 关系类型。
+      subject_event: 可选主体消歧事件文本。
+      object_event: 可选客体消歧事件文本。
+      staff_quota: 可选员额整数。
+      staff_type: 可选编制类型。
+      citation: 可选关系引文出处。
+      quotation: 可选关系逐字原文引文。
+      note: 可选关系备注。
+      staff_role: 可选编制角色。
+      quota_text: 可选原文员额表述。
+      relation_subtype: 可选演变子类型。
+
+  Returns:
+      含新建／复用状态、关系记录及主客体刷新详情的结果字典（或含 `error` 的错误字典）。
   """
   try:
     with db.entry_transaction():

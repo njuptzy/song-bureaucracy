@@ -1,0 +1,239 @@
+{
+  "source": "5abe1460 DesignTemplateCanvas sidebar geometry before extraction",
+  "cases": [
+    {
+      "name": "default",
+      "view": "hierarchy",
+      "state": {
+        "leftColumnExtra": -80,
+        "leftSectionSizes": {
+          "category": 0,
+          "filter": 0,
+          "detail": null
+        },
+        "timelineUnusedHeight": 0,
+        "categoryPanelCollapsed": false,
+        "timelinePanelCollapsed": false,
+        "detailPanelCollapsed": false,
+        "leftColumnCollapsed": false,
+        "settingsPanelCollapsed": false,
+        "entitySearchListOpen": false
+      },
+      "absent": false,
+      "expected": {
+        "leftExtra": -80,
+        "leftFrameRight": 387.5,
+        "detailPanelShift": 124.6,
+        "detailPanelBottom": 899.4,
+        "detailPanelViewportBottom": 893.73,
+        "detailPanelRight": 371.49,
+        "mainAreaLeft": 396,
+        "stripTitleY": 381.6,
+        "settingsButtonWidth": 68.25,
+        "settingsHeadingY": 260,
+        "settingsControlY": 316.4,
+        "leftColumnFolded": false,
+        "leftSettingsVisible": true,
+        "category": 0,
+        "filter": 0,
+        "detail": 0,
+        "chars": 19
+      }
+    },
+    {
+      "name": "category-and-filter-folded",
+      "view": "hierarchy",
+      "state": {
+        "leftColumnExtra": -80,
+        "leftSectionSizes": {
+          "category": 0,
+          "filter": 0,
+          "detail": null
+        },
+        "timelineUnusedHeight": 0,
+        "categoryPanelCollapsed": true,
+        "timelinePanelCollapsed": false,
+        "detailPanelCollapsed": false,
+        "leftColumnCollapsed": false,
+        "settingsPanelCollapsed": true,
+        "entitySearchListOpen": false
+      },
+      "absent": false,
+      "expected": {
+        "leftExtra": -80,
+        "leftFrameRight": 387.5,
+        "detailPanelShift": 124.6,
+        "detailPanelBottom": 899.4,
+        "detailPanelViewportBottom": 893.73,
+        "detailPanelRight": 371.49,
+        "mainAreaLeft": 396,
+        "stripTitleY": 186.99999999999997,
+        "settingsButtonWidth": 68.25,
+        "settingsHeadingY": 142.59999999999997,
+        "settingsControlY": 198.99999999999997,
+        "leftColumnFolded": false,
+        "leftSettingsVisible": false,
+        "category": 0,
+        "filter": 0,
+        "detail": 0,
+        "chars": 19
+      }
+    },
+    {
+      "name": "composition-wide-custom-sections",
+      "view": "composition",
+      "state": {
+        "leftColumnExtra": 220,
+        "leftSectionSizes": {
+          "category": 40,
+          "filter": 30,
+          "detail": 100
+        },
+        "timelineUnusedHeight": 0,
+        "categoryPanelCollapsed": false,
+        "timelinePanelCollapsed": false,
+        "detailPanelCollapsed": false,
+        "leftColumnCollapsed": false,
+        "settingsPanelCollapsed": false,
+        "entitySearchListOpen": false
+      },
+      "absent": false,
+      "expected": {
+        "leftExtra": 220,
+        "leftFrameRight": 687.5,
+        "detailPanelShift": 192.6,
+        "detailPanelBottom": 831.4,
+        "detailPanelViewportBottom": 825.73,
+        "detailPanelRight": 671.49,
+        "mainAreaLeft": 696,
+        "stripTitleY": 389.6,
+        "settingsButtonWidth": 82.96000000000001,
+        "settingsHeadingY": 300,
+        "settingsControlY": 356.4,
+        "leftColumnFolded": false,
+        "leftSettingsVisible": true,
+        "category": 40,
+        "filter": 40,
+        "detail": 100,
+        "chars": 41
+      }
+    },
+    {
+      "name": "column-folded",
+      "view": "hierarchy",
+      "state": {
+        "leftColumnExtra": -80,
+        "leftSectionSizes": {
+          "category": 0,
+          "filter": 0,
+          "detail": null
+        },
+        "timelineUnusedHeight": 0,
+        "categoryPanelCollapsed": false,
+        "timelinePanelCollapsed": false,
+        "detailPanelCollapsed": false,
+        "leftColumnCollapsed": true,
+        "settingsPanelCollapsed": false,
+        "entitySearchListOpen": false
+      },
+      "absent": false,
+      "expected": {
+        "leftExtra": 0,
+        "leftFrameRight": 467.5,
+        "detailPanelShift": 124.6,
+        "detailPanelBottom": 899.4,
+        "detailPanelViewportBottom": 893.73,
+        "detailPanelRight": 451.49,
+        "mainAreaLeft": 113.61,
+        "stripTitleY": 381.6,
+        "settingsButtonWidth": 82.96000000000001,
+        "settingsHeadingY": 260,
+        "settingsControlY": 316.4,
+        "leftColumnFolded": true,
+        "leftSettingsVisible": false,
+        "category": 0,
+        "filter": 0,
+        "detail": 0,
+        "chars": 25
+      }
+    },
+    {
+      "name": "timeline-hidden-for-relationship",
+      "view": "hierarchy",
+      "state": {
+        "leftColumnExtra": -80,
+        "leftSectionSizes": {
+          "category": 0,
+          "filter": 0,
+          "detail": null
+        },
+        "timelineUnusedHeight": 0,
+        "categoryPanelCollapsed": false,
+        "timelinePanelCollapsed": false,
+        "detailPanelCollapsed": false,
+        "leftColumnCollapsed": false,
+        "settingsPanelCollapsed": false,
+        "entitySearchListOpen": false
+      },
+      "absent": true,
+      "expected": {
+        "leftExtra": -80,
+        "leftFrameRight": 387.5,
+        "detailPanelShift": -78,
+        "detailPanelBottom": 1102,
+        "detailPanelViewportBottom": 1096.33,
+        "detailPanelRight": 371.49,
+        "mainAreaLeft": 396,
+        "stripTitleY": 381.6,
+        "settingsButtonWidth": 68.25,
+        "settingsHeadingY": 260,
+        "settingsControlY": 316.4,
+        "leftColumnFolded": false,
+        "leftSettingsVisible": true,
+        "category": 0,
+        "filter": 0,
+        "detail": 0,
+        "chars": 19
+      }
+    },
+    {
+      "name": "short-timeline-releases-detail-space",
+      "view": "hierarchy",
+      "state": {
+        "leftColumnExtra": -80,
+        "leftSectionSizes": {
+          "category": 0,
+          "filter": 0,
+          "detail": null
+        },
+        "timelineUnusedHeight": 50,
+        "categoryPanelCollapsed": false,
+        "timelinePanelCollapsed": false,
+        "detailPanelCollapsed": false,
+        "leftColumnCollapsed": false,
+        "settingsPanelCollapsed": false,
+        "entitySearchListOpen": false
+      },
+      "absent": false,
+      "expected": {
+        "leftExtra": -80,
+        "leftFrameRight": 387.5,
+        "detailPanelShift": 74.6,
+        "detailPanelBottom": 949.4,
+        "detailPanelViewportBottom": 943.73,
+        "detailPanelRight": 371.49,
+        "mainAreaLeft": 396,
+        "stripTitleY": 381.6,
+        "settingsButtonWidth": 68.25,
+        "settingsHeadingY": 260,
+        "settingsControlY": 316.4,
+        "leftColumnFolded": false,
+        "leftSettingsVisible": true,
+        "category": 0,
+        "filter": 0,
+        "detail": 0,
+        "chars": 19
+      }
+    }
+  ]
+}

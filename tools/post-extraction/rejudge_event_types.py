@@ -38,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "vis" / "ch1t12-design-vis"))
+sys.path.insert(0, str(REPO / "vis" / "backend"))
 from evidence_review import (  # noqa: E402  复用引文核验服务里定位辞典原文的函数
     _citation_entry_title,
     _dictionary_title_by_text,
@@ -61,6 +61,14 @@ SUPPLEMENT_CARRIER = re.compile(r"^(品级|任用性质|人员系统|职掌|任�
 
 
 def wanted(point: dict) -> bool:
+    """判断单个时间点是否在本次事件类型重判范围内（支持按最小 ID 过滤并跳过纯属性/职掌/编制附带节点）。
+
+    Args:
+        point: 时间点记录字典。
+
+    Returns:
+        需要纳入本次重判时返回 True，否则返回 False。
+    """
     if MIN_TIMEPOINT_ID is None:
         return True
     return point["id"] > MIN_TIMEPOINT_ID and not SUPPLEMENT_CARRIER.search(point.get("event") or "")
@@ -123,12 +131,29 @@ SYSTEM_PROMPT = """你是宋代制度史研究者，为《宋代官制辞典》�
 # ── 数据读取 ────────────────────────────────────────────────────────────────
 
 def connect_ro(path: Path) -> sqlite3.Connection:
+    """以 URI 只读模式打开 SQLite 数据库并配置 `sqlite3.Row` 行工厂。
+
+    Args:
+        path: SQLite 数据库文件路径。
+
+    Returns:
+        只读 SQLite 连接对象。
+    """
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def load_entity(conn: sqlite3.Connection, entity_id: int) -> dict:
+    """加载指定实体的基本信息及其按标准化时间排序的全部时间点与出处引文。
+
+    Args:
+        conn: 结果库只读 SQLite 连接。
+        entity_id: 目标实体 ID。
+
+    Returns:
+        含 `'entity'` 字典与 `'points'` 列表的聚合数据包。
+    """
     entity = conn.execute("SELECT id, title, type, quotation FROM Entities WHERE id=?", (entity_id,)).fetchone()
     if not entity:
         raise SystemExit(f"实体不存在：{entity_id}")
@@ -146,7 +171,14 @@ def load_entity(conn: sqlite3.Connection, entity_id: int) -> dict:
 
 
 def dictionary_texts(bundle: dict) -> list[tuple[str, str]]:
-    """当前实体自己的词条，加上各时间点引文所出的词条；最多三条，每条按核验服务的上限截断。"""
+    """收集当前实体主词条及各时间点引文来源词条的辞典原文（最多保留三条作为重判上下文）。
+
+    Args:
+        bundle: `load_entity` 返回的实体与时间点数据包。
+
+    Returns:
+        `(词条标题, 辞典原文文本)` 二元组列表。
+    """
     titles = [bundle["entity"]["title"]]
     for p in bundle["points"]:
         title = _citation_entry_title(p.get("citation") or "") or _dictionary_title_by_text(DICT_DB, DICT_TABLE, p.get("quotation") or "")
@@ -163,6 +195,14 @@ def dictionary_texts(bundle: dict) -> list[tuple[str, str]]:
 
 
 def year_text(p: dict) -> str:
+    """将时间点的标准化起止年份格式化为提示词可读年份标签。
+
+    Args:
+        p: 含 `year_start` 与 `year_end` 字段的时间点字典。
+
+    Returns:
+        单年字符串、起止年份区间字符串或 `'年份未定'`。
+    """
     a, b = p.get("year_start"), p.get("year_end")
     if a is None:
         return "年份未定"
@@ -170,6 +210,16 @@ def year_text(p: dict) -> str:
 
 
 def build_messages(bundle: dict, dictionary: list[tuple[str, str]], ids: list[int]) -> list[dict]:
+    """构造整实体时间线上下文与待判时间点列表的聊天提示词消息数组。
+
+    Args:
+        bundle: 实体与全量时间点数据包。
+        dictionary: 关联辞典原文 `(标题, 正文)` 列表。
+        ids: 本批次待判定时间点 ID 列表。
+
+    Returns:
+        符合 OpenAI Chat Completions 格式的 `messages` 列表。
+    """
     entity = bundle["entity"]
     lines = [f"当前实体：{entity['title']}（{entity['type']}，id {entity['id']}）", "", "时间线（按先后）："]
     target = set(ids)
@@ -189,6 +239,14 @@ def build_messages(bundle: dict, dictionary: list[tuple[str, str]], ids: list[in
 # ── 模型调用 ────────────────────────────────────────────────────────────────
 
 def read_env_key(name: str) -> str:
+    """从进程环境变量或仓库本地 `.env` 文件中读取指定配置密钥。
+
+    Args:
+        name: 环境变量名称（如 `'SUB2API_API_KEY'`）。
+
+    Returns:
+        去除首尾空白与引号后的密钥字符串；未找到时返回空字符串。
+    """
     if os.getenv(name):
         return os.environ[name].strip()
     for path in (REPO / "agent-v0612/.env", REPO / ".env", Path.home() / "Desktop/work/song-bureaucracy/agent-v0612/.env"):
@@ -200,7 +258,11 @@ def read_env_key(name: str) -> str:
 
 
 def ssl_context() -> ssl.SSLContext:
-    """python.org 版 Python 不带系统证书，优先用 certifi 的证书库。"""
+    """创建用于 HTTPS 模型调用的 SSL 上下文（优先加载 `certifi` 根证书库以兼容 python.org 安装环境）。
+
+    Returns:
+        配置完成的 `ssl.SSLContext` 实例。
+    """
     try:
         import certifi
         return ssl.create_default_context(cafile=certifi.where())
@@ -212,6 +274,18 @@ SSL_CONTEXT = ssl_context()
 
 
 def call_model(messages: list[dict], *, url: str, key: str, model: str, attempts: int = 3) -> str:
+    """调用兼容 OpenAI 接口的大模型聊天补全端点，支持失败退避重试。
+
+    Args:
+        messages: 发送给模型的对话消息列表。
+        url: 模型接口完整 URL。
+        key: API 访问密钥。
+        model: 模型标识名称。
+        attempts: 最大尝试次数（默认 3 次）。
+
+    Returns:
+        模型返回的首条文本内容字符串。
+    """
     payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 8192}
     if model == "gpt-5.6-sol":
         payload["reasoning_effort"] = "none"
@@ -233,6 +307,14 @@ def call_model(messages: list[dict], *, url: str, key: str, model: str, attempts
 
 
 def parse_result(text: str) -> list[dict]:
+    """从模型返回文本中提取 JSON 对象并解析出 `timepoints` 判定数组。
+
+    Args:
+        text: 模型原始返回字符串。
+
+    Returns:
+        时间点重判结果字典列表。
+    """
     match = re.search(r"\{.*\}", text or "", re.S)
     if not match:
         raise ValueError("返回中没有 JSON")
@@ -244,12 +326,25 @@ def parse_result(text: str) -> list[dict]:
 
 
 def squash(text: str) -> str:
+    """移除字符串中的全部空白字符，用于核对模型给出的证据是否为原文逐字子串。
+
+    Args:
+        text: 输入字符串。
+
+    Returns:
+        去除所有空白字符后的紧凑字符串。
+    """
     return re.sub(r"\s+", "", text or "")
 
 
 # ── 结果库 ──────────────────────────────────────────────────────────────────
 
 def open_results() -> sqlite3.Connection:
+    """打开或初始化旁路重判结果 SQLite 库（确保 `Judgments` 与 `Calls` 表及 `confidence` 列存在）。
+
+    Returns:
+        指向旁路重判结果库的 SQLite 连接。
+    """
     RESULT_DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(RESULT_DB, check_same_thread=False)
     conn.execute("""CREATE TABLE IF NOT EXISTS Judgments(
@@ -265,11 +360,33 @@ def open_results() -> sqlite3.Connection:
 
 
 def judged_entities(conn: sqlite3.Connection, model: str) -> set[int]:
+    """查询当前模型与提示词版本下已完成重判的实体 ID 集合。
+
+    Args:
+        conn: 旁路重判结果库连接。
+        model: 模型名称。
+
+    Returns:
+        已有重判记录的实体整数 ID 集合。
+    """
     return {row[0] for row in conn.execute(
         "SELECT DISTINCT entity_id FROM Judgments WHERE model=? AND prompt_version=?", (model, PROMPT_VERSION))}
 
 
 def judge_entity(entity_id: int, *, url: str, key: str, model: str, results: sqlite3.Connection, lock: threading.Lock) -> str:
+    """对单个实体的待判时间点按分块调用大模型重判，并将逐条判定与调用日志线程安全地写入旁路结果库。
+
+    Args:
+        entity_id: 待重判的实体 ID。
+        url: 模型接口 URL。
+        key: API 访问密钥。
+        model: 模型名称。
+        results: 共享的旁路结果库 SQLite 连接。
+        lock: 保护 SQLite 并发写入的互斥锁。
+
+    Returns:
+        该实体本次重判进度摘要字符串。
+    """
     with closing(connect_ro(ENTRIES_DB)) as conn:
         bundle = load_entity(conn, entity_id)
     if not bundle["points"]:
@@ -317,7 +434,15 @@ def judge_entity(entity_id: int, *, url: str, key: str, model: str, results: sql
 # ── 抽样 ────────────────────────────────────────────────────────────────────
 
 def pilot_sample(size: int, seed: int = 20261106) -> list[int]:
-    """今天人工改过的 18 条与御史台五使所属机构 + 只有一条记载的机构 + 随机机构。"""
+    """生成试跑抽样实体 ID 列表：固定包含人工修订样本与御史台等重点机构，并按比例混合单条记载机构与普通多条记载机构。
+
+    Args:
+        size: 目标抽样机构总数。
+        seed: 随机种子（默认 `20261106` 以保证可复现）。
+
+    Returns:
+        抽样选出的实体 ID 列表。
+    """
     rng = random.Random(seed)
     fixed_points = [68, 81, 1663, 2118, 2214, 2215, 2536, 2540, 2542, 2545, 2741, 2746, 3094, 3994, 4259, 6439, 8329, 8435, 8460]
     with closing(connect_ro(ENTRIES_DB)) as conn:
@@ -335,6 +460,11 @@ def pilot_sample(size: int, seed: int = 20261106) -> list[int]:
 # ── 差异清单 ────────────────────────────────────────────────────────────────
 
 def report(model: str) -> None:
+    """对比旁路重判结果与主库现值，在输出目录生成汇总指标、逐条差异 CSV 等审阅报告。
+
+    Args:
+        model: 待统计导出的模型名称。
+    """
     out = REPORT_DIR / PROMPT_VERSION
     out.mkdir(parents=True, exist_ok=True)
     with closing(open_results()) as results, closing(connect_ro(ENTRIES_DB)) as conn:
@@ -383,6 +513,7 @@ def report(model: str) -> None:
 
 
 def main() -> None:
+    """命令行入口：支持打印提示词、生成差异报告，或按抽样／指定实体／全库并发执行事件类型与存废重判。"""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--pilot", type=int, help="抽样试跑的机构数")
     parser.add_argument("--entities", help="逗号分隔的实体 id")

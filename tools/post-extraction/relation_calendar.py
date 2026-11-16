@@ -30,7 +30,14 @@ _RELATIVE = re.compile(r'以前|以后|前后|之前|之后|以来|以降|即位
 
 
 def _calendar_value(raw):
-    """Return (year, error); absent year means no safe conversion available."""
+    """利用既有纪年表将明确的帝号即位或年号年次换算为公元年份，模糊或相对纪年保持不换算。
+
+    Args:
+        raw: 原始纪年文本。
+
+    Returns:
+        二元组 `(year, error)`；无法安全换算时 `year` 为 None，帝号与朝代分期矛盾或年次越界时返回可读 `error`。
+    """
     if not isinstance(raw, str):
         return None, None
     raw = re.sub(r'\s+', '', raw)
@@ -53,15 +60,25 @@ def _calendar_value(raw):
 
 
 def exact_year(raw):
-    """Safe year only; does not infer that the relation begins in this year."""
+    """仅在原始纪年可无歧义换算为单一公元年份时返回该年份（不推断关系自该年始置）。
+
+    Args:
+        raw: 原始纪年文本。
+
+    Returns:
+        精确换算出的公元整数年份；存在歧义、越界或无法换算时返回 None。
+    """
     return _calendar_value(raw)[0]
 
 
 def validate_calendar_claim(claim):
-    """Return human-readable errors; unknown expressions remain unconverted.
+    """独立校验模型给出的关系起止或见存时间断言是否符合宋代纪年换算与上下界逻辑（仅核验算术与精度声明，不裁定史实真伪）。
 
-    Supports one-sided observation bounds, but never equates an 'after' phrase
-    with the anchor year. This only verifies arithmetic, not evidence support.
+    Args:
+        claim: 模型输出的时间断言字典（含 `raw_time`、`precision`、`earliest_year`、`latest_year` 等）。
+
+    Returns:
+        可读校验错误消息列表；无算术或契约违规时返回空列表。
     """
     if not isinstance(claim, dict):
         return []
@@ -81,7 +98,14 @@ def validate_calendar_claim(claim):
 
 
 def calendar_reference(bundle):
-    """Return relevant table rows for the prompt, separate from source evidence."""
+    """提取数据包文本中提及的年号与宋代帝号，构造仅供算术换算参考的纪年对照表注入提示词。
+
+    Args:
+        bundle: 关系复核输入上下文数据包。
+
+    Returns:
+        含年号起止年、帝号即位年及使用边界声明的字典。
+    """
     text = json.dumps({k: bundle.get(k, []) for k in ('sources', 'timepoints')}, ensure_ascii=False)
     mentioned_eras = {m.group(0) for m in _TABLES.ERA_PATTERN.finditer(text)}
     return {

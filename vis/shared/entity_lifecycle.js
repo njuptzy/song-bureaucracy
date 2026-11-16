@@ -1,7 +1,19 @@
+/**
+ * @file 实体存废语义、层级断档识别与前后演变退出年份计算的共享模块。
+ */
 
+/**
+ * 数据库中合法的生命周期影响枚举值列表。
+ * @type {Array<string>}
+ */
 export const LIFECYCLE_EFFECT_VALUES = ["activate", "preserve", "deactivate", "ignore"];
 
 // 存废影响以库里 lifecycle_effect 为准；缺失时视为不改变存废状态。
+/**
+ * 提取并规范化时间点的存废影响类别，缺失或不在枚举内时默认视为维持现状（preserve）。
+ * @param {Object} timepoint - 时间点记录对象
+ * @returns {"activate" | "preserve" | "deactivate" | "ignore"} 规范化后的存废影响值
+ */
 export function classifyExistenceEffect(timepoint) {
   const explicit = String(timepoint?.lifecycle_effect ?? timepoint?.lifecycleEffect ?? "");
   return LIFECYCLE_EFFECT_VALUES.includes(explicit) ? explicit : "preserve";
@@ -12,6 +24,11 @@ export function classifyExistenceEffect(timepoint) {
  * 不能因此被提升为虚拟中央根节点。递归处理可避免其下级继续冒充根节点。
  * assignments 必须已经按年份筛成各下级的最新关系状态；historicalChildIds
  * 则包含数据库全部历史上下级关系中的下级实体。
+ * @param {Iterable<{parentId: number, childId: number}>} assignments - 当前年份生效的上下级隶属对
+ * @param {Iterable<number>} activeEntityIds - 当前年份处于活跃状态的实体 ID 集合
+ * @param {Iterable<number>|null} [historicalChildIds=null] - 全部历史上下级关系中的下级实体 ID 集合
+ * @param {Iterable<number>|Set<number>|null} [exemptIds=null] - 上级消失时不连带隐去的豁免实体 ID 集合
+ * @returns {Set<number>} 因层级断档需隐去的实体 ID 集合
  */
 // exemptIds：自身存续有明确起止的实体（设立之后、下一次明确撤销之前），上级消失时不连带隐去。
 export function detachedHierarchyEntityIds(assignments, activeEntityIds, historicalChildIds = null, exemptIds = null) {
@@ -88,6 +105,12 @@ export function expandCollectiveInstanceTransitions(transitions, memberships) {
 // A 无纪年回到 B 不足以证明 A 比 B 更早；如果两者处在同一有向环中，
 // 不能把另一条有纪年边的撤销时间沿这条边反推。用强连通分量一次识别
 // 所有环边（O(V + E)），避免每查询一年都逐条无纪年边搜索整张图。
+/**
+ * 按演变转移边将互相连通的同源前身/后继实体归并为连通分量集合。
+ * @param {Array<{ sourceEntityId: number, targetEntityId: number }>} transitions 演变转移列表
+ * @param {Map<number, Array<object>>} incomingByTarget 入边索引
+ * @returns {Map<number, Set<number>>} 实体 ID 到所属演变连通分量的映射
+ */
 function evolutionComponents(transitions, incomingByTarget) {
   const outgoing = new Map();
   for (const transition of transitions) {

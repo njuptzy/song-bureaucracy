@@ -10,9 +10,13 @@ from supplement_contract import build_messages, validate_result, resolve_groups
 GROUPS=('attributes','staffing','duties_appointments','aliases','missing_timepoints')
 
 def failure_kind(error):
-    """Only explicit response-format errors permit splitting a combined request.
+    """区分补抽请求失败原因类别：仅明确的响应 JSON／结构错误允许将合并请求拆回单组，网络与服务端错误按传输故障退避。
 
-    Also recognizes legacy string-only errors without changing request hashes.
+    Args:
+        error: 错误描述文本或异常对象。
+
+    Returns:
+        故障分类字符串（`'response'`、`'transport'` 或 `'other'`）。
     """
     value=str(error or '').lower()
     if value.startswith(('response_json_error:', 'schema_section_error:')):
@@ -30,11 +34,39 @@ def failure_kind(error):
     return 'unknown'
 
 def ro(path):
+    """以只读 URI 模式打开输入 SQLite 数据库。
+
+    Args:
+        path: 数据库文件路径。
+
+    Returns:
+        配置好 `sqlite3.Row` 的只读连接。
+    """
     c=sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True); c.row_factory=sqlite3.Row;return c
 
-def rows(c,sql,args=()): return [dict(r) for r in c.execute(sql,args)]
+def rows(c,sql,args=()):
+    """执行只读查询并将结果集转换为字典列表。
+
+    Args:
+        c: SQLite 数据库连接。
+        sql: SQL 查询语句。
+        args: SQL 绑定参数序列。
+
+    Returns:
+        查询结果字典列表。
+    """
+    return [dict(r) for r in c.execute(sql,args)]
 
 def bundle_for(source, c):
+    """为单个辞典词条组装增量补抽输入包（含词条全文、同名既有实体、时间点、关系及邻接端点时间点）。
+
+    Args:
+        source: 辞典词条原始记录字典或 Row。
+        c: 结果库只读 SQLite 连接。
+
+    Returns:
+        供补抽提示词与校验器使用的词条上下文包字典。
+    """
     source=dict(source);source['fields']=json.loads(source.get('fields') or '{}')
     entities=rows(c,'SELECT * FROM Entities WHERE title=?',(source['title'],))
     ids=[e['id'] for e in entities];tps=[];rels=[];neighbors=[]
@@ -52,6 +84,14 @@ def bundle_for(source, c):
             'existing_additional_facts':[], 'scope_note':'同名实体未自动判为同一历史身份；请按原文机构范围核对。未载时间不可借邻接时间点定年。'}
 
 def init_store(path):
+    """初始化增量补抽候选库（创建 `Requests`、`Candidates`、`Coverage` 三张表）。
+
+    Args:
+        path: 补抽候选 SQLite 文件路径。
+
+    Returns:
+        已初始化表结构的 SQLite 连接。
+    """
     c=sqlite3.connect(path)
     c.executescript('''CREATE TABLE IF NOT EXISTS Requests(
       request_hash TEXT PRIMARY KEY,entry_id INTEGER,task_group TEXT,model TEXT,
@@ -63,12 +103,33 @@ def init_store(path):
       single_hash TEXT PRIMARY KEY,request_hash TEXT NOT NULL,task_group TEXT NOT NULL);''');c.commit();return c
 
 def make_request(b,g,model):
+    """为指定任务组与词条上下文生成提示词消息及对应的 SHA-256 缓存键。
+
+    Args:
+        b: 词条补抽上下文包。
+        g: 单个或合并任务组标识。
+        model: 模型名称。
+
+    Returns:
+        二元组 `(digest, messages)`，分别为请求哈希与提示词消息列表。
+    """
     messages=build_messages(g,b)
     digest=hashlib.sha256(json.dumps({'model':model,'messages':messages},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     return digest,messages
 
 def plan_entry(bundle, groups, model, store, adaptive=True):
-    """Plan only uncovered tasks; source and full context size determine call packing."""
+    """检查词条各补抽分组的缓存覆盖情况，并根据原文与上下文长度自适应规划合并或分组调用列表。
+
+    Args:
+        bundle: 词条补抽上下文包。
+        groups: 请求执行的原子任务组序列。
+        model: 模型名称。
+        store: 补抽候选库 SQLite 连接。
+        adaptive: 是否启用按长度自适应合并调度（默认 True）。
+
+    Returns:
+        二元组 `(planned_groups, cached_count)`，分别为待发送的任务组标识列表与已命中缓存的原子组数。
+    """
     missing=[];cached=0;keys={};verified={}
     for group in groups:
         key,_=make_request(bundle,group,model);keys[group]=key
@@ -103,6 +164,21 @@ def plan_entry(bundle, groups, model, store, adaptive=True):
     return jobs,cached
 
 def store_result(c,key,entry,g,model,messages,result,raw,error,elapsed,b):
+    """校验补抽模型返回结果，将请求状态、逐条候选（区分 `candidate`／`needs_review`／`quarantined`）及合并覆盖关系写入候选库。
+
+    Args:
+        c: 补抽候选库 SQLite 连接。
+        key: 请求 SHA-256 哈希键。
+        entry: 辞典词条 ID。
+        g: 本次执行的任务组标识。
+        model: 模型名称。
+        messages: 请求提示词消息列表。
+        result: 解析后的模型 JSON 对象（解析失败时为 None）。
+        raw: 模型原始响应文本。
+        error: 错误信息字符串（成功时为空或 None）。
+        elapsed: 请求耗时（秒）。
+        b: 词条补抽上下文包。
+    """
     issues=validate_result(g,result,b) if result is not None else []
     if any(x.get('index') is None and x.get('severity')=='error' for x in issues):
         error=error or 'schema_section_error: '+json.dumps(issues,ensure_ascii=False)
@@ -124,6 +200,11 @@ def store_result(c,key,entry,g,model,messages,result,raw,error,elapsed,b):
     c.commit()
 
 def main():
+    """命令行入口：支持单进程多路并发增量补抽、自适应请求合并與拆包回退、服务异常暂停恢复及断点续跑。
+
+    Returns:
+        运行结束时的统计与进度摘要字典。
+    """
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--entries-db',required=True);p.add_argument('--dictionary-db',required=True)
     p.add_argument('--output',required=True);p.add_argument('--ids',help='comma-separated dictionary IDs')

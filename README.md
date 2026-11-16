@@ -6,8 +6,8 @@
 
 - `tools/post-extraction/`：后处理工具（增量补取、存废重判、关系复核及候选应用），不接入两阶段主流程。
 - `agent-v0612/`：两阶段辞典抽取及测试；`agent_framework/` 保留其客户端必要依赖。
-- `vis/ch1t12-design-vis/`：当前层级、编制、机构沿革及人工校订系统。
-- `vis/backend/`、`vis/shared/`、`vis/tests/`：当前服务所需数据处理、共享语义与测试。
+- `vis/frontend/`：当前层级、编制、机构沿革及人工校订前端系统。
+- `vis/backend/`、`vis/shared/`、`vis/tests/`：当前可视化 Python 服务端（数据构建、人工修订、证据核验）、共享存废语义与全部 Python 测试。
 - `source_linking/`：原文关联与证据服务。
 - `data/`、史料、设计资源、报告及运行记录继续保留。移除旧代码不等于删除历史数据。
 

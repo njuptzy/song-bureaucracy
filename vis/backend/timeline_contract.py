@@ -38,9 +38,25 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS TimelineEvents (
 );'''
 
 def encode(value):
+    """将对象序列化为键序固定的紧凑 UTF-8 JSON 字符串。
+
+    Args:
+        value: 待序列化的 Python 值。
+
+    Returns:
+        键排序后的 JSON 字符串。
+    """
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 def decode_event(row):
+    """将数据库 `TimelineEvents` 行转换为字典，反序列化 JSON 列并将 `exact` 年份转为整数。
+
+    Args:
+        row: SQLite 查询行或映射对象。
+
+    Returns:
+        解码后的时间线事件字典。
+    """
     result = dict(row)
     for key in JSON_FIELDS:
         if isinstance(result.get(key), str):
@@ -50,6 +66,14 @@ def decode_event(row):
     return result
 
 def event_time(raw):
+    """将原始时间文本映射为 `TimelineEvents` 契约规定的 `(time_type, event_time)` 二元组。
+
+    Args:
+        raw: 原始纪年字符串。
+
+    Returns:
+        二元组 `(time_type, event_time)`，其中 `time_type` 为 `'exact'`、`'range'` 或 `'unknown'`。
+    """
     n = normalize_time(raw or '')
     a, b = n.year_start, n.year_end
     if n.time_type in {'exact', 'pre_song'} and a is not None and a == b:
@@ -59,12 +83,37 @@ def event_time(raw):
     return 'unknown', None
 
 def staff_type(value):
+    """将中文编制人员类别名称映射为契约枚举标识（如 `'assignment'`、`'functional'`、`'clerk'`）。
+
+    Args:
+        value: 原始人员类别字符串。
+
+    Returns:
+        标准人员类型枚举字符串；未命中时返回 `'unknown'`。
+    """
     return {'差遣':'assignment','差遣官':'assignment','职事官':'functional','阶官':'rank','吏':'clerk','公吏':'clerk','人吏':'clerk'}.get(value, value if value in STAFF_TYPES else 'unknown')
 
 def quota(value):
+    """将纯数字员额值安全解析为非负整数。
+
+    Args:
+        value: 原始员额字段值。
+
+    Returns:
+        十进制非负整数；空值或非纯数字文本返回 None。
+    """
     return int(str(value)) if value is not None and re.fullmatch(r'\d+', str(value).strip()) else None
 
 def validate_event(row, entity_ids=None):
+    """校验单条 `TimelineEvents` 记录的泳道、事件类型、时间格式、员额、核验状态与关联实体完整性。
+
+    Args:
+        row: 待校验的时间线事件字典。
+        entity_ids: 可选合法实体 ID 集合，用于校验外键存在性。
+
+    Returns:
+        中文校验错误列表；全部合法时返回空列表。
+    """
     errors = []
     if row.get('lane') not in LANES | {None}: errors.append('泳道无效')
     if row.get('event_type') not in EVENT_TYPES: errors.append('事件类型无效')
@@ -87,7 +136,15 @@ def validate_event(row, entity_ids=None):
     return errors
 
 def direct_evidence_sources(source_key, sources):
-    """来源记录负责追溯；只有直接关系/事件及推导终止的证据负责核验。"""
+    """筛选时间线事件用于直接证据核验的来源表与主键对（区分溯源记录与当前事件自身的直接引文来源）。
+
+    Args:
+        source_key: `TimelineEvents.source_key` 标识（如 `'T12'`、`'R34'`、`'X:...'`）。
+        sources: `(table, id)` 原始来源记录列表。
+
+    Returns:
+        可直接作为本事件核验依据的 `(table, id)` 列表。
+    """
     if re.fullmatch(r'R\d+', source_key):
         return [('Relationships', int(source_key[1:]))]
     if source_key.startswith('X:'):
@@ -96,7 +153,14 @@ def direct_evidence_sources(source_key, sources):
     return sources
 
 def migrate(connection):
-    """Idempotent synchronization; field-level expert overrides always win."""
+    """幂等同步 `Entities`、`Timepoints`、`Relationships`、`Citations` 到 `TimelineEvents` 表，已人工确认的字段级覆盖始终优先保留。
+
+    Args:
+        connection: 目标 SQLite 数据库连接。
+
+    Returns:
+        包含新增、更新、停用与当前有效事件数的同步统计字典。
+    """
     if not connection.in_transaction: connection.execute("BEGIN")
     connection.execute(SCHEMA)
     connection.execute('CREATE INDEX IF NOT EXISTS timeline_events_entity ON TimelineEvents(entity_id)')

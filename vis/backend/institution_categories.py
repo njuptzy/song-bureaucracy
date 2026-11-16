@@ -212,6 +212,14 @@ _TITLE_FU_EXCLUSIONS = ("都督府", "元帅府", "王府", "都护府", "折冲
 
 
 def _title_fallback_category(title: str) -> str | None:
+    """在缺少时间点类别与辞典目录证据时，按机构名称后缀或特征词做保守兜底分类。
+
+    Args:
+        title: 机构标准名称。
+
+    Returns:
+        命中的机构大类名称；无可靠特征时返回 None。
+    """
     for category, markers in _TITLE_FALLBACK_RULES:
         if any(marker in title for marker in markers):
             return category
@@ -241,6 +249,14 @@ _NON_CENTRAL_PRIORITY = ("州县机构", "路级机构", "军队机构", "内廷
 
 
 def _attribute_candidates(attr_categories: Iterable[str]) -> set[str]:
+    """从时间点 `attr_category` 字段集合中提取映射到的设计大类候选集合。
+
+    Args:
+        attr_categories: 时间点类别字符串可迭代对象。
+
+    Returns:
+        匹配到的机构设计大类名称集合。
+    """
     attrs = " ".join(item for item in attr_categories if item)
     return {
         category
@@ -250,6 +266,14 @@ def _attribute_candidates(attr_categories: Iterable[str]) -> set[str]:
 
 
 def _catalog_category(catalog: str) -> str | None:
+    """将单条《宋代官制辞典》目录路径映射为可视化顶层机构大类（区分第七编中的禁军与内廷章节）。
+
+    Args:
+        catalog: 辞典编章目录路径字符串。
+
+    Returns:
+        对应的机构大类名称；不在映射表内时返回 None。
+    """
     if "第七编 皇宫京城禁卫侍奉机构类" in catalog:
         if any(section in catalog for section in _CHAPTER_SEVEN_MILITARY_SECTIONS):
             return "军队机构"
@@ -261,6 +285,14 @@ def _catalog_category(catalog: str) -> str | None:
 
 
 def catalog_categories(source_catalogs: Iterable[str]) -> set[str]:
+    """将一组辞典来源目录路径汇总为去重的机构设计大类集合。
+
+    Args:
+        source_catalogs: 辞典目录字符串可迭代对象。
+
+    Returns:
+        解析出的机构大类名称集合。
+    """
     return {
         category
         for catalog in source_catalogs
@@ -275,7 +307,18 @@ def resolve_source_catalogs(
     catalogs_by_page,
     catalogs_by_title,
 ) -> set[str]:
-    """Resolve catalogs without letting ambiguous title fallback pollute precise evidence."""
+    """根据构建溯源（词条名+页码）解析机构的辞典所属编章目录，避免同名兜底污染精确页码证据。
+
+    Args:
+        entity_title: 机构实体名称。
+        source_refs: `(source_entry, source_page)` 溯源引用可迭代对象。
+        catalogs_by_reference: `(词条名, 页码) -> 目录集合` 精确索引。
+        catalogs_by_page: `页码 -> 目录集合` 索引。
+        catalogs_by_title: `词条名 -> 目录集合` 兜底索引。
+
+    Returns:
+        解析得到的辞典目录路径字符串集合。
+    """
     headword_catalogs = set()
     precise_catalogs = set()
     fallback_catalogs = set()
@@ -305,7 +348,18 @@ def resolve_source_order(
     orders_by_page,
     orders_by_title,
 ) -> tuple[int | None, str]:
-    """Resolve an institution's first dictionary position from provenance."""
+    """根据构建溯源解析机构在《宋代官制辞典》中的首次出现位置序号及定序依据。
+
+    Args:
+        entity_title: 机构实体名称。
+        source_refs: `(source_entry, source_page)` 溯源引用可迭代对象。
+        orders_by_reference: `(词条名, 页码) -> 序号集合` 精确索引。
+        orders_by_page: `页码 -> 序号集合` 索引。
+        orders_by_title: `词条名 -> 序号集合` 兜底索引。
+
+    Returns:
+        二元组 `(min_order, basis)`，分别为最小辞典顺序号（无命中为 None）与定序来源说明。
+    """
     headword_orders = set()
     precise_orders = set()
     fallback_orders = set()
@@ -346,7 +400,18 @@ def resolve_source_order(
 def classify_institution(
     attr_categories: Iterable[str], source_catalogs: Iterable[str], title: str = ""
 ) -> tuple[str | None, str]:
-    """Return a design category and an auditable classification basis."""
+    """综合时间点类别属性、辞典编章目录与机构名称，判定机构的顶层设计分类及可审计依据。
+
+    跨编章机构若同时带中央上级背景与明确非中央专门场景，优先保留非中央具体机构归类而不被宽泛中央桶吞并。
+
+    Args:
+        attr_categories: 时间点上的机构类别文本集合。
+        source_catalogs: 机构关联的辞典目录路径集合。
+        title: 机构名称（默认空字符串）。
+
+    Returns:
+        二元组 `(category, basis)`，分别为机构大类名称（无法判定为 None）与分类依据说明。
+    """
     attr_candidates = _attribute_candidates(attr_categories)
     catalog_candidates = catalog_categories(source_catalogs)
 
@@ -380,7 +445,16 @@ def classify_institution(
 def classify_central_group(
     title: str, attr_categories: Iterable[str], source_catalogs: Iterable[str]
 ) -> tuple[str | None, str]:
-    """Classify a central institution by the dictionary's institutional system."""
+    """按照《宋代官制辞典》的中央官制体系将“中央机构”细分至稳定的职能视觉分组。
+
+    Args:
+        title: 机构名称。
+        attr_categories: 时间点类别属性集合。
+        source_catalogs: 辞典目录路径集合。
+
+    Returns:
+        二元组 `(group_name, basis)`，分别为中央二级分组名称与归组依据说明。
+    """
     catalogs = " ".join(item for item in source_catalogs if item)
     attrs = " ".join(item for item in attr_categories if item)
     title_and_attrs = f"{title} {attrs}"
@@ -476,7 +550,17 @@ def classify_institution_group(
     attr_categories: Iterable[str],
     source_catalogs: Iterable[str],
 ) -> tuple[str | None, str]:
-    """Classify every institution into a stable visual group across all years."""
+    """将任意顶层类别下的机构归入跨年份稳定的二级视觉分组（中央机构委派 `classify_central_group`）。
+
+    Args:
+        category: 已判定的顶层机构大类名称。
+        title: 机构名称。
+        attr_categories: 时间点类别属性集合。
+        source_catalogs: 辞典目录路径集合。
+
+    Returns:
+        二元组 `(group_name, basis)`，分别为二级分组名称与归组依据说明。
+    """
     if category == "中央机构":
         return classify_central_group(title, attr_categories, source_catalogs)
 

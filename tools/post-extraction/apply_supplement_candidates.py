@@ -58,8 +58,16 @@ RELATIVE_TIME = {"初", "后", "寻", "旋", "既而", "其后", "是年", "是�
 
 
 def time_key(text: str | None) -> str:
-    """时间写法归一：去括号注；剩余部分带年号或帝号时，才去掉开头的朝代与帝号。
-    “北宋初”“南宋初”只剩“初”，不能互相匹配，所以笼统时期保留朝代。"""
+    """对原始纪年文本做匹配归一化：去除括号注，并在含明确年号或帝号时剥离前缀朝代与帝号。
+
+    笼统时期（如“北宋初”“南宋初”）保留朝代前缀以避免跨期误配；“宋初”“宋前期”归一为“北宋初”“北宋前期”。
+
+    Args:
+        text: 原始时间字符串或 None。
+
+    Returns:
+        归一化后的时间匹配键字符串。
+    """
     t = re.sub(r"[（(][^）)]*[）)]", "", text or "").strip()
     rest = re.sub(r"^(北宋|南宋|宋朝|宋代|宋)", "", t)
     rest = re.sub(r"(太祖|太宗|真宗|仁宗|英宗|神宗|哲宗|徽宗|钦宗|高宗|孝宗|光宗|宁宗|理宗|度宗)(朝)?", "", rest).strip()
@@ -72,12 +80,26 @@ def time_key(text: str | None) -> str:
 
 
 def is_relative_time(text: str | None) -> bool:
-    """“初”“寻”“既而”之类只相对上下文成立，不能单独定时间。"""
+    """判断时间文本是否为仅依赖上下文成立、不能单独定年的相对时间词（如“初”“寻”“既而”）。
+
+    Args:
+        text: 原始时间字符串或 None。
+
+    Returns:
+        若属于相对时间词则返回 True，否则返回 False。
+    """
     return (text or "").strip() in RELATIVE_TIME
 
 
 def chinese_numeral(n: int) -> set[str]:
-    """整数的常见汉字写法：12→十二，20→二十，100→一百/百，2→二/两，70000→七万。"""
+    """生成正整数对应的常见汉字数字写法集合（如 12→十二，2→二/两，100→一百/百）。
+
+    Args:
+        n: 待转换的非负整数。
+
+    Returns:
+        该整数所有常见汉字表记形式组成的字符串集合。
+    """
     digits = "零一二三四五六七八九"
     if n >= 10000:
         high, low = divmod(n, 10000)
@@ -106,7 +128,15 @@ def chinese_numeral(n: int) -> set[str]:
 
 
 def quota_in_evidence(quota: int, quotation: str) -> bool:
-    """引文里有没有这个整数员额的阿拉伯数字或汉字写法。"""
+    """校验逐字引文中是否包含指定整数员额的阿拉伯数字或汉字员额写法（需带员额语境词）。
+
+    Args:
+        quota: 候选提取出的整数员额。
+        quotation: 辞典逐字引文文本。
+
+    Returns:
+        引文中存在带员额语境的对应数字写法时返回 True，否则返回 False。
+    """
     # 数字须带员额语境：后接“人员名”，或前有“额置设定各”，避免把“一级”“二十四司”当员额
     for form in {str(quota)} | chinese_numeral(quota):
         if re.search(rf"(?<![一二三四五六七八九十百千万两]){re.escape(form)}[人员名]", quotation) or re.search(rf"[额置设定各员]{re.escape(form)}(?![一二三四五六七八九十百千万])", quotation):
@@ -115,7 +145,14 @@ def quota_in_evidence(quota: int, quotation: str) -> bool:
 
 
 def event_text(item: dict) -> str:
-    """补抽新建时间点的事件名：写明是什么信息，不用笼统的“某类记载”。"""
+    """为补抽新建时间点生成具体可读的事件摘要文本，避免笼统的“某类记载”占位。
+
+    Args:
+        item: 单条补抽候选项字典。
+
+    Returns:
+        描述该补抽事实具体内容的事件名称字符串。
+    """
     kind, c = item.get("kind"), item.get("content") or {}
     if kind == "timepoint":
         return c.get("event") or "补抽时间点"
@@ -138,7 +175,14 @@ OFFICE_HEAD = re.compile(r"官名|职名|阶名|阶官|吏名|吏职|差遣|乐�
 
 
 def headword_type(first_sentence: str) -> str | None:
-    """按辞典词条首句定实体类型；两类都像或都不像时返回 None（留待审）。"""
+    """依据《宋代官制辞典》词目首句定性语判断实体类别（机构或官职）。
+
+    Args:
+        first_sentence: 词目正文首句文本。
+
+    Returns:
+        明确为单一类别时返回 `'机构'` 或 `'官职'`；两类皆命中或皆未命中时返回 None 留待人工审阅。
+    """
     org, office = bool(ORG_HEAD.search(first_sentence)), bool(OFFICE_HEAD.search(first_sentence))
     if org and not office:
         return "机构"
@@ -148,7 +192,14 @@ def headword_type(first_sentence: str) -> str | None:
 
 
 def clean_item(item: dict) -> tuple[str, str]:
-    """返回 (处理, 原因)：处理为 write / drop / review。"""
+    """按写库清洗规则判定单条补抽候选应写入、剔除还是转入人工待审。
+
+    Args:
+        item: 单条补抽候选项字典（可能就地修正“内命妇”人员系统取值）。
+
+    Returns:
+        二元组 `(decision, reason)`，其中 `decision` 为 `'write'`、`'drop'` 或 `'review'`，`reason` 为原因说明。
+    """
     kind, content, action = item.get("kind"), item.get("content") or {}, item.get("action")
     quotes = "".join(ev.get("quotation", "") for ev in item.get("evidence") or [])
     if action == "conflict":
@@ -183,7 +234,14 @@ def clean_item(item: dict) -> tuple[str, str]:
 
 
 class Writer:
+    """补抽候选落库执行器：负责实体消歧、缺失词目补建、时间点定位、分类型写入与时间链重排。"""
     def __init__(self, target: Path, dictionary: Path):
+        """初始化目标结果库连接、辞典词目索引、词目首句映射与已有实体名称索引。
+
+        Args:
+            target: 目标结果库 SQLite 路径。
+            dictionary: 《宋代官制辞典》数据库路径。
+        """
         self.target = target
         self.conn = sqlite3.connect(target)
         self.conn.row_factory = sqlite3.Row
@@ -214,7 +272,17 @@ class Writer:
 
     # ── 查找 ──
     def entity(self, name, type_=None, source_title=None, org_name=None):
-        """名称→实体：先同名；再“机构名+官名”拼全称；再按别称表唯一反查。不自动新建。"""
+        """按名称解析库中既有实体：依次尝试同名、机构名拼接官名全称及别称表唯一反查，不自动新建。
+
+        Args:
+            name: 待查找的实体名称。
+            type_: 期望的实体类型（`'机构'` 或 `'官职'`），可选。
+            source_title: 来源辞典词条名，用于同名多实体时按构建记录消歧。
+            org_name: 所属机构名称，用于拼接“机构名+官名”全称查找。
+
+        Returns:
+            二元组 `(entity_id, note)`；未找到时 `entity_id` 为 None，`note` 为未命中或消歧说明。
+        """
         if not isinstance(name, str) or not name.strip():
             return None, "缺名称"
         name = name.strip()
@@ -239,7 +307,11 @@ class Writer:
         return cands[0][0], ("" if len(cands) == 1 else f"“{name}”同名 {len(cands)} 个实体，取首个")
 
     def create_headword_entities(self, items) -> None:
-        """候选里找不到、但名称正是辞典词目的实体，按词目新建（不含合称）。"""
+        """对候选中引用但结果库尚不存在、且名称恰好为辞典独立词目的实体（不含合称），依据词目首句补建实体记录。
+
+        Args:
+            items: `(候选项字典, 词条ID)` 二元组序列。
+        """
         names = {}
         for item, _ in items:
             if clean_item(item)[0] != "write":
@@ -270,6 +342,17 @@ class Writer:
         conn.close()
 
     def locate_timepoint(self, w: EntryWriter, eid: int, item: dict, why: str) -> int:
+        """为待写入事实定位或新建所属实体的承载时间点（优先显式引用，其次时间归一匹配或精确年份匹配，无确定时间则挂占位/首节点）。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 所属实体 ID。
+            item: 补抽候选项字典。
+            why: 写入审计说明。
+
+        Returns:
+            定位或新建的时间点 ID。
+        """
         for ref in item.get("existing_record_refs") or []:
             if ref.startswith("timepoint:"):
                 tid = int(ref.split(":")[1])
@@ -304,6 +387,15 @@ class Writer:
 
     # ── 写入 ──
     def cite(self, w: EntryWriter, table: str, rid: int, item: dict, why: str):
+        """将候选项附带的全部辞典逐字引文写入 `Citations` 表，出处精确到实际所在词条与字段。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            table: 引用指向的目标表名。
+            rid: 引用指向的目标记录主键 ID。
+            item: 含 `evidence` 列表的补抽候选项字典。
+            why: 引用审计说明。
+        """
         for ev in item["evidence"]:
             title, page = self.entries.get(ev["source_entry_id"], (w.source_entry, w.source_page))
             field = ev.get("field") or "text"
@@ -311,6 +403,19 @@ class Writer:
             w.citation(table, rid, citation, ev["quotation"], f"补抽引用：{why}")
 
     def set_attr(self, w, tid, column, value, item, why):
+        """按“只加不改”原则更新或校验时间点上的官职属性列（已有同值则补引用，已有异值则记入待审）。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            tid: 目标时间点 ID。
+            column: `Timepoints` 表中的属性列名。
+            value: 待写入的属性值。
+            item: 补抽候选项字典。
+            why: 写入审计说明。
+
+        Returns:
+            处理结果状态字符串（`'写入'`、`'已有相同值，追加引用'` 或 `'冲突未写'`）。
+        """
         old = w.conn.execute(f"SELECT {column} FROM Timepoints WHERE id=?", (tid,)).fetchone()[0]
         if old == value:
             self.cite(w, "Timepoints", tid, item, why)
@@ -324,6 +429,20 @@ class Writer:
         return "写入"
 
     def relation(self, w, s, o, rtype, item, why, **extra):
+        """新建或补充两个时间点之间的关系记录，并在空缺时补写员额、角色等扩展编制字段及引文。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            s: 主体（subject）时间点 ID。
+            o: 客体（object）时间点 ID。
+            rtype: 关系类型名称。
+            item: 补抽候选项字典。
+            why: 写入审计说明。
+            **extra: 可选扩展列键值（如 `staff_quota`、`staff_role`、`quota_text`、`quantity_kind`、`staff_type`）。
+
+        Returns:
+            关系处理状态字符串（`'新建关系'` 或 `'补充已有关系'`）。
+        """
         row = w.conn.execute("SELECT id FROM Relationships WHERE subject_id=? AND object_id=? AND relation_type=?", (s, o, rtype)).fetchone()
         if row is None and rtype in ("编制隶属", "官职上下级"):
             # 同一对实体已有这种关系（挂在别的时间点上）就补充它，不另建
@@ -349,12 +468,29 @@ class Writer:
         return status
 
     def row(self, item, decision, reason, entry=None):
+        """构造供审阅清单或规则剔除清单导出的标准字典行。
+
+        Args:
+            item: 补抽候选项字典。
+            decision: 处理动作（如 `'review'` 或 `'drop'`）。
+            reason: 待审或剔除原因。
+            entry: 来源主词条标题，可选。
+
+        Returns:
+            含中文表头字段的报告行字典。
+        """
         return {"处理": decision, "原因": reason, "类别": LABEL.get(item.get("kind"), item.get("kind")),
                 "词条": entry or "", "主体": item.get("subject"), "时间": item.get("raw_time"),
                 "内容": json.dumps(item.get("content"), ensure_ascii=False),
                 "引文": "｜".join(ev.get("quotation", "") for ev in item.get("evidence") or [])}
 
     def apply_item(self, item: dict, entry_id: int):
+        """对单条补抽候选执行规则清洗、主体定位与按类别事务写入；单条异常回滚并转入待审而不中断批处理。
+
+        Args:
+            item: 单条补抽候选项字典。
+            entry_id: 来源辞典词条 ID。
+        """
         main_title = self.entries.get(entry_id, ("", ""))[0]
         decision, reason = clean_item(item)
         if decision != "write":
@@ -380,10 +516,34 @@ class Writer:
         self.counts[(kind, status)] += 1
 
     def write_attribute(self, w, eid, item, content, why):
+        """写入官职类别、品级、任用性质或人员系统属性候选。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 主体实体 ID。
+            item: 补抽候选项字典。
+            content: 候选项 `content` 字段字典。
+            why: 写入审计说明。
+
+        Returns:
+            属性写入结果状态字符串。
+        """
         tid = self.locate_timepoint(w, eid, item, why)
         return self.set_attr(w, tid, ATTR_COLUMN[content["attribute"]], content["value"], item, why)
 
     def write_alias(self, w, eid, item, content, why):
+        """将不与正式名称重复的新别称写入 `EntityAliases` 表并附挂引文。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 主体实体 ID。
+            item: 补抽候选项字典。
+            content: 候选项 `content` 字段字典。
+            why: 写入审计说明。
+
+        Returns:
+            别称写入状态字符串（`'写入'`、`'已有'` 或 `'与正式名相同，跳过'`）。
+        """
         alias = (content.get("alias") or "").strip()
         title = w.conn.execute("SELECT title FROM Entities WHERE id=?", (eid,)).fetchone()[0]
         if not alias or alias == title:
@@ -398,6 +558,22 @@ class Writer:
         return "写入"
 
     def write_fact(self, w, eid, item, why, fact_type, text, holder=None, held=None, ref=None):
+        """向 `TimepointFacts` 表幂等写入职掌或任职形态事实记录并附挂引文。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 主体实体 ID。
+            item: 补抽候选项字典。
+            why: 写入审计说明。
+            fact_type: 事实类别（`'duty'` 或 `'appointment'`）。
+            text: 事实正文内容。
+            holder: 任职者文本或 JSON 字符串，可选。
+            held: 所任官职文本或 JSON 字符串，可选。
+            ref: 关联实体 ID，可选。
+
+        Returns:
+            二元组 `(timepoint_id, status)`，包含所挂时间点 ID 与写入状态。
+        """
         tid = self.locate_timepoint(w, eid, item, why)
         if w.conn.execute("SELECT 1 FROM TimepointFacts WHERE timepoint_id=? AND fact_type=? AND content=?", (tid, fact_type, text)).fetchone():
             return tid, "已有"
@@ -408,6 +584,18 @@ class Writer:
         return tid, "写入"
 
     def write_duty(self, w, eid, item, content, why):
+        """写入机构或官职的职掌事实；若带兼管目标机构则同步建立“兼管”关系。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 主体实体 ID。
+            item: 补抽候选项字典。
+            content: 候选项 `content` 字段字典。
+            why: 写入审计说明。
+
+        Returns:
+            职掌（及兼管关系）写入结果状态字符串。
+        """
         target = None
         if content.get("concurrent_target"):
             target, _ = self.entity(content["concurrent_target"], "机构")
@@ -420,6 +608,18 @@ class Writer:
         return status
 
     def write_appointment(self, w, eid, item, content, why):
+        """写入差遣或官职的任职资格、兼任方式等任职形态事实。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 主体实体 ID。
+            item: 补抽候选项字典。
+            content: 候选项 `content` 字段字典。
+            why: 写入审计说明。
+
+        Returns:
+            任职形态写入结果状态字符串。
+        """
         held = content.get("held_office")
         held = json.dumps(held, ensure_ascii=False) if isinstance(held, list) else held
         holder = content.get("holder")
@@ -428,6 +628,18 @@ class Writer:
         return self.write_fact(w, eid, item, why, "appointment", content.get("form_text") or holder or "", holder=holder, held=held, ref=ref)[1]
 
     def write_staffing(self, w, eid, item, content, why):
+        """写入编制隶属或官职上下级关系及核验后的员额、地位字段。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 词条主体实体 ID。
+            item: 补抽候选项字典。
+            content: 候选项 `content` 字段字典。
+            why: 写入审计说明。
+
+        Returns:
+            编制与官职层级关系写入状态汇总字符串。
+        """
         quotes = "".join(ev.get("quotation", "") for ev in item["evidence"])
         official, note = self.entity(content.get("official"), "官职", org_name=content.get("org"))
         if not official:
@@ -462,6 +674,18 @@ class Writer:
         return "；".join(out) or "无可挂的机构或上级"
 
     def write_timepoint(self, w, eid, item, content, why):
+        """写入补抽发现的漏抽时间点或为已有同时间点追加辞典引文。
+
+        Args:
+            w: 当前词条的事务写入器 `EntryWriter`。
+            eid: 主体实体 ID。
+            item: 补抽候选项字典。
+            content: 候选项 `content` 字段字典。
+            why: 写入审计说明。
+
+        Returns:
+            时间点写入状态字符串（`'新建时间点'` 或 `'时间点已有，追加引用'`）。
+        """
         before = len(self.new_timepoints)
         tid = self.locate_timepoint(w, eid, item, why)
         if len(self.new_timepoints) == before:
@@ -513,6 +737,14 @@ class Writer:
 
 
 def load_candidates(path: Path):
+    """从补抽候选 SQLite 库按词条与请求顺序加载所有状态为 `candidate` 的有效条目。
+
+    Args:
+        path: 补抽候选库 `candidates.db` 路径。
+
+    Returns:
+        `(候选项字典, entry_id)` 二元组列表。
+    """
     conn = sqlite3.connect(path)
     rows = conn.execute("""SELECT c.payload, r.entry_id FROM Candidates c JOIN Requests r ON r.request_hash=c.request_hash
         WHERE c.section='items' AND c.status='candidate' ORDER BY r.entry_id, c.request_hash, c.item_index""").fetchall()
@@ -521,6 +753,15 @@ def load_candidates(path: Path):
 
 
 def write_report(writer: Writer, report_dir: Path):
+    """生成补抽写库统计 JSON（`summary.json`）及待审／规则剔除审阅清单（优先输出 Excel，无 openpyxl 时输出 JSON）。
+
+    Args:
+        writer: 已执行完写库统计的 `Writer` 实例。
+        report_dir: 报告输出目录路径。
+
+    Returns:
+        按中文类别与处理结果汇总的嵌套计数字典。
+    """
     report_dir.mkdir(parents=True, exist_ok=True)
     summary = defaultdict(dict)
     for (kind, status), n in sorted(writer.counts.items()):
@@ -558,6 +799,7 @@ def write_report(writer: Writer, report_dir: Path):
 
 
 def main():
+    """命令行入口：校验目标库保护参数、迁移表结构、分阶段写入别称与其余补抽候选、重排时间链并输出审阅报告。"""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--candidates", required=True, type=Path)
     ap.add_argument("--dictionary", required=True, type=Path)

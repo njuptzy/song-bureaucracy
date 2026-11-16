@@ -1,0 +1,27 @@
+{
+  "name": "song-bureaucracy-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "dev": "python3 ../backend/server.py",
+    "dev:vite": "vite",
+    "build": "vite build",
+    "test": "node scripts/test.mjs",
+    "visual": "node scripts/visual_check.mjs",
+    "preview": "vite preview",
+    "live": "pnpm build && python3 ../backend/server.py"
+  },
+  "dependencies": {
+    "d3": "^7.9.0",
+    "highs": "1.15.3",
+    "vue": "^3.5.40"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.8",
+    "playwright": "^1.65.0",
+    "sass": "^1.101.0",
+    "vite": "^8.1.5"
+  }
+}

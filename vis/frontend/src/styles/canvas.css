@@ -1,0 +1,419 @@
+.design-template :deep(.source-citation-link) { fill: #795325; text-decoration: underline; cursor: pointer; }
+.design-template :deep(.source-citation-link:focus-visible) { outline: 2px solid #795325; }
+
+.source-sidebar-viewport { position: absolute; pointer-events: auto; }
+.entity-timeline-html { position: absolute; inset: 0; pointer-events: none; }
+
+.hierarchy-drag-label { position: fixed; z-index: 100; pointer-events: none; max-width: 260px; padding: 6px 10px; background: #fbf8f1; color: #563905; border: 1px solid #9e8962; font: 13px/1.5 "Songti SC", SimSun, serif; }
+.svg-mount :deep(.hierarchy-drop-target) { outline: 2px solid #a23a26; outline-offset: 5px; filter: drop-shadow(0 2px 3px #56390533); }
+.svg-mount :deep(.hierarchy-drop-invalid) { outline: 1px dashed #9e8962; outline-offset: 5px; }
+.svg-mount :deep(.hierarchy-drag-avatar) { pointer-events: none; filter: drop-shadow(0 4px 5px #56390540); }
+.svg-mount :deep(.hierarchy-drop-preview) { outline: 1px dashed #a23a26; outline-offset: 3px; }
+.focus-navigation-status {
+  position: absolute;
+  inset-block-start: 14%;
+  inset-inline-end: 2%;
+  max-width: 45%;
+  padding: 4px 8px;
+  background: #fbf8f1;
+  color: #563905;
+  font-size: 14px;
+  pointer-events: none;
+}
+.svg-mount :deep(.step-ghost-move) { cursor: pointer; outline: none; }
+.svg-mount :deep(.step-ghost-move-arrow) { transition: stroke-width .12s, stroke-opacity .12s; }
+.svg-mount :deep(.step-ghost-move:is(:hover, :focus-visible, .is-move-focus) .step-ghost-move-arrow) {
+  stroke-width: 2.2;
+  stroke-opacity: 1;
+}
+.svg-mount :deep(.dynamic-tree-layer.has-focused-move > :not(.is-move-focus)) {
+  opacity: .16;
+  transition: opacity .15s;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.svg-mount :deep(.detail-evidence-action) {
+  cursor: pointer;
+}
+
+.svg-mount :deep(.detail-evidence-action[aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.svg-mount :deep(.detail-evidence-action-hit) {
+  fill: transparent;
+  pointer-events: all;
+}
+
+.svg-mount :deep(.detail-evidence-action-surface) {
+  stroke: #918069;
+  stroke-width: 0.65px;
+  stroke-dasharray: 0 1.61;
+  stroke-linecap: round;
+}
+
+.svg-mount :deep(.header-text-action-hit) { fill: transparent; pointer-events: all; }
+.svg-mount :deep(.header-text-action-line) {
+  stroke: #918069; stroke-width: 0.8px; stroke-opacity: 0.7;
+  stroke-dasharray: 0 1.6; stroke-linecap: round;
+}
+.svg-mount :deep(.header-text-action:hover .header-text-action-text) { fill: #563905 !important; }
+.svg-mount :deep(.header-text-action:hover .header-text-action-line) { stroke: #563905; stroke-dasharray: none; }
+
+.svg-mount :deep(.detail-cancel-action-text) {
+  writing-mode: horizontal-tb;
+  fill: #918069;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;
+  font-size: 12px;
+  pointer-events: none;
+}
+.svg-mount :deep(.detail-cancel-action:hover .detail-cancel-action-text) {
+  fill: #563905;
+}
+
+.svg-mount :deep(.detail-evidence-action-text) {
+  writing-mode: horizontal-tb;
+  text-orientation: mixed;
+  fill: #563905;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;
+  font-size: 12px;
+  font-weight: 400;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.detail-evidence-action:not([aria-disabled="true"]):hover .detail-evidence-action-text) {
+  fill: #351704;
+}
+
+.svg-mount :deep(.detail-evidence-action:not([aria-disabled="true"]):hover .detail-evidence-action-surface) {
+  stroke: #563905;
+  stroke-dasharray: none;
+  stroke-width: 0.8px;
+}
+
+.svg-mount :deep(.detail-evidence-action:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.detail-evidence-action:focus-visible .detail-evidence-action-surface) {
+  stroke: #351704;
+  stroke-width: 1px;
+  stroke-dasharray: 2 2;
+}
+
+.design-template {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+  background: #f5f3ec;
+}
+
+.svg-mount {
+  width: 100%;
+  height: 100%;
+}
+
+.svg-mount :deep(.live-design-svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.svg-mount :deep(.detail-panel-group .detail-evidence-highlight) {
+  fill: #a0432e;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: #c9a46b;
+  text-decoration-thickness: 2px;
+}
+
+/* 名称高亮使用独立矩形底色，不沿字形描边。 */
+.svg-mount :deep(.detail-panel-group .detail-name-highlight) {
+  fill: #563905;
+  font-weight: 600;
+  stroke: none;
+}
+
+.svg-mount :deep(.detail-panel-group .detail-name-highlight-background rect) {
+  fill: #f3d36b;
+  fill-opacity: .55;
+}
+
+.svg-mount :deep(.evolution-view-control:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.evolution-view-control:focus-visible rect) {
+  stroke-width: 1.35;
+  stroke-dasharray: 3 2;
+}
+
+.svg-mount :deep(.shared-category-label) {
+  fill: #351704;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS;
+  font-size: 19.34px;
+  text-orientation: upright;
+  writing-mode: horizontal-tb;
+}
+
+.svg-mount :deep(.shared-category-outline) {
+  fill: none;
+  stroke: #563905;
+  stroke-miterlimit: 10;
+}
+
+.svg-mount :deep(.shared-category-selection) {
+  opacity: 0.4;
+}
+
+.svg-mount :deep(.shared-category-selection-shape) {
+  fill: #351704;
+  stroke: #563905;
+  stroke-miterlimit: 10;
+  stroke-width: 0.75px;
+}
+
+.svg-mount :deep(.hierarchy-step-control) {
+  user-select: none;
+  -webkit-user-select: none;
+  fill: #563905;
+  fill-opacity: 0;
+  cursor: pointer;
+  pointer-events: all;
+  outline: none;
+}
+
+.svg-mount :deep(.hierarchy-step-control:hover),
+.svg-mount :deep(.hierarchy-step-control:focus-visible) {
+  fill-opacity: 0.14;
+}
+
+.svg-mount :deep(.hierarchy-step-control:active) {
+  fill-opacity: 0.26;
+}
+
+.svg-mount :deep(.jump-highlight-ring) {
+  fill: none;
+  stroke: #a0432e;
+  stroke-width: 3.2px;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.possible-existence-outline),
+.svg-mount :deep(.is-possible-entity > .observed-node-frame),
+.svg-mount :deep(.is-possible-entity > .jump-highlight-ring),
+.svg-mount :deep(.is-possible-entity > .jump-highlight-halo) {
+  stroke-dasharray: 4 3;
+}
+
+/* 推定只淡化边框（及框内线条），机构名保持清晰。 */
+.svg-mount :deep(.is-presumed-entity :is(polygon, line, polyline, path, rect)) {
+  stroke-opacity: 0.55;
+}
+
+.svg-mount :deep(.is-weak-presumed-entity :is(polygon, line, polyline, path, rect)) {
+  stroke-opacity: 0.2;
+}
+
+.svg-mount :deep(.jump-highlight-halo) {
+  fill: none;
+  stroke: #a0432e;
+  stroke-width: 6px;
+  stroke-opacity: 0.28;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.jump-highlight-halo.pulsing) {
+  animation: jump-highlight-pulse 0.8s ease-in-out 3;
+}
+
+@keyframes jump-highlight-pulse {
+  0%, 100% { stroke-width: 6px; stroke-opacity: 0.28; }
+  50% { stroke-width: 14px; stroke-opacity: 0.5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svg-mount :deep(.jump-highlight-halo.pulsing) {
+    animation: none;
+  }
+}
+
+.svg-mount :deep(.dynamic-tree-node:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.dynamic-tree-node:focus-visible .dynamic-tree-node-hit-area) {
+  stroke: #563905;
+  stroke-width: 1.2;
+  stroke-dasharray: 3 2;
+}
+
+.svg-mount :deep(.node-change-indicator) {
+  pointer-events: all;
+}
+
+.svg-mount :deep(.node-change-indicator:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.node-change-indicator-surface) {
+  fill: #f5f3ec;
+  stroke: #866d6d;
+  stroke-width: 1px;
+}
+
+.svg-mount :deep(.node-change-indicator .is-past .node-change-indicator-surface) {
+  fill: #918069;
+  fill-opacity: 0.92;
+  stroke: #563905;
+}
+
+.svg-mount :deep(.node-change-indicator text) {
+  fill: #351704;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: 0;
+  pointer-events: none;
+}
+
+.svg-mount :deep(.node-change-indicator .is-past text) {
+  fill: #fffdf8;
+}
+
+.svg-mount :deep(.node-change-indicator:hover .node-change-indicator-surface),
+.svg-mount :deep(.node-change-indicator:focus-visible .node-change-indicator-surface) {
+  stroke-width: 1.35px;
+}
+
+.svg-mount :deep(.transition-track-type) {
+  fill: #866d6d;
+  font-weight: 400;
+}
+
+.svg-mount :deep(.transition-track-action) {
+  fill: #866d6d;
+  text-decoration: underline;
+}
+
+.svg-mount :deep(.transition-track-action:focus) {
+  outline: none;
+  fill: #563905;
+}
+
+.svg-mount :deep(.transition-track-endpoints) {
+  fill: #6f6253;
+}
+
+.svg-mount :deep(.transition-track-evidence) {
+  fill: #625545;
+}
+
+.svg-mount :deep(.is-focused) {
+  fill: #563905;
+  font-weight: 400;
+}
+
+.svg-mount :deep(.hierarchy-transition-layer) {
+  isolation: isolate;
+}
+
+.svg-mount :deep(.hierarchy-transition-link) {
+  fill: none;
+  stroke: #866d6d;
+  stroke-width: 1.3px;
+  stroke-dasharray: 4 2;
+}
+
+.svg-mount :deep(.hierarchy-transition-evolution-link) {
+  stroke: #866d6d;
+  stroke-width: 1.6px;
+  stroke-dasharray: 5 3;
+}
+
+.svg-mount :deep(.composition-detail-button:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.composition-detail-button:focus-visible .composition-detail-button-surface) {
+  fill-opacity: 0.08;
+  stroke: #563905;
+  stroke-width: 0.8;
+  stroke-dasharray: 1.5 1;
+}
+
+.svg-mount :deep(.composition-item-hit-area) {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+.svg-mount :deep(.composition-institution-border) {
+  fill: none;
+  stroke: #918069;
+  stroke-opacity: 0.6;
+}
+
+.svg-mount :deep(.composition-level-1) {
+  stroke-width: 1.15px;
+}
+
+.svg-mount :deep(.composition-level-2) {
+  stroke-width: 1.15px;
+}
+
+.svg-mount :deep(.composition-level-3) {
+  stroke-width: 1.15px;
+}
+
+.svg-mount :deep(.composition-level-4) {
+  stroke-width: 0.51px;
+}
+
+.svg-mount :deep(.space-aware-expansion-control:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.hierarchy-animation-control:focus) {
+  outline: none;
+}
+
+.svg-mount :deep(.space-aware-expansion-control:focus-visible [data-control-part="outline"]),
+.svg-mount :deep(.hierarchy-animation-control:focus-visible [data-control-part="outline"]) {
+  stroke-width: 1.35;
+  stroke-dasharray: 3 2;
+}
+
+.svg-mount :deep(.svg-entity-hover) {
+  filter: drop-shadow(0 0 2px rgba(53, 23, 4, 0.75));
+  text-decoration: underline;
+}
+
+.template-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 5;
+  color: #563905;
+  background: #f5f3ec;
+  letter-spacing: 3px;
+}
+
+/* Fold the detail content without removing the shared left-column frame. */
+.svg-mount :deep(.detail-panel-group.is-section-collapsed > :not(.detail-panel-frame):not(.left-column-top-border):not(.left-column-divider)) {
+  display: none !important;
+}

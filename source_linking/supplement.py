@@ -16,6 +16,13 @@ from .retrieval import Retriever
 
 
 def supplement(old, new, directory):
+    """在不修改原旁路库的前提下，在线备份生成新旁路库，追加导入新增古籍 JSON 卷次并重跑受影响的《宋会要》引文匹配。
+
+    Args:
+        old: 原有旁路库路径。
+        new: 待新建的扩展旁路库路径（若已存在则拒绝覆盖）。
+        directory: 存放新增古籍章节 JSON 文件的目录路径。
+    """
     target = Path(new)
     # Exclusive reservation prevents overwriting any previous artifact.
     with target.open('xb'): pass

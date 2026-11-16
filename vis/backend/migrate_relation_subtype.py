@@ -6,16 +6,25 @@
 用法：python3 vis/backend/migrate_relation_subtype.py --entries-db <主库路径>
 """
 import argparse
+from contextlib import closing
 import sqlite3
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ch1t12-design-vis"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from revision_store import RevisionStore  # noqa: E402
 
 
 def migrate(entries_db: Path) -> bool:
-    with sqlite3.connect(entries_db) as connection:
+    """向结果库 `Relationships` 表幂等补加 `relation_subtype`（前后演变子类型）列。
+
+    Args:
+        entries_db: 目标结果库 SQLite 文件路径。
+
+    Returns:
+        本次实际新增了列时返回 True，列已存在时返回 False。
+    """
+    with closing(sqlite3.connect(entries_db)) as connection, connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(Relationships)")}
         if "relation_subtype" in columns:
             return False
@@ -24,6 +33,7 @@ def migrate(entries_db: Path) -> bool:
 
 
 def main() -> None:
+    """命令行入口：检查无未提交修订草稿后为 `Relationships` 添加 `relation_subtype` 列，并登记修订库字段基线。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--entries-db", type=Path, required=True)
     parser.add_argument("--revisions-db", type=Path, default=None)

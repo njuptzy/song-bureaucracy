@@ -1,4 +1,5 @@
 """Hierarchy drag revisions use temporary databases only."""
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ class HierarchyReparentTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.db = Path(self.temp.name) / "entries.db"
         make_database(self.db)
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.executemany("INSERT INTO Entities(id,title,type) VALUES (?,?,?)",
                              [(4, "丙司", "机构"), (5, "丁司", "机构")])
             for point, entity in [(40, 4), (50, 5)]:
@@ -37,7 +38,7 @@ class HierarchyReparentTests(unittest.TestCase):
         }]}
 
     def row(self, table, key):
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             return conn.execute(f"SELECT * FROM {table} WHERE id=?", (key,)).fetchone()
 
     def test_draft_commit_restore_preserves_child_and_citation(self):
@@ -74,7 +75,7 @@ class HierarchyReparentTests(unittest.TestCase):
     def test_historical_reverse_edge_replaced_before_new_affiliation_is_allowed(self):
         # B -> C in 1010, replaced by D -> C in 1020. C -> B in 1030
         # has no simultaneous cycle despite the union of historical edges.
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             for point, entity, year in [(41, 4, 1030), (51, 5, 1020)]:
                 raw = f"{year}年"
                 conn.execute("INSERT INTO Timepoints(id,entity_id,time,event) VALUES (?,?,?,?)",
@@ -88,7 +89,7 @@ class HierarchyReparentTests(unittest.TestCase):
         self.assertEqual(self.row("Relationships", 200)[1], 41)
 
     def test_future_cycle_is_rejected_even_if_initial_snapshot_is_valid(self):
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("INSERT INTO Relationships VALUES (202,20,50,'上下级机构',NULL,NULL,'丁隶乙')")
             conn.execute("UPDATE Timepoints SET time='1030年' WHERE id=50")
             conn.execute("UPDATE NormalizedTimes SET raw_time='1030年',year_start=1030,year_end=1030 WHERE timepoint_id=50")
@@ -97,7 +98,7 @@ class HierarchyReparentTests(unittest.TestCase):
             self.store.add_group(self.payload(50))
 
     def test_undated_potential_cycle_is_not_silently_accepted(self):
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("UPDATE Timepoints SET time='时间未明' WHERE id=40")
             conn.execute("UPDATE NormalizedTimes SET raw_time='时间未明',year_start=NULL,year_end=NULL WHERE timepoint_id=40")
         self.store = REVISION.RevisionStore(self.db, normalize_time, Path(self.temp.name) / "undated.revisions.db")
@@ -153,7 +154,7 @@ class HierarchyReparentTests(unittest.TestCase):
         self.store.add_group(self.payload(50))
         # Simulate a malformed stored draft without touching the formal database.
         import json
-        with sqlite3.connect(self.store.revisions_db) as conn:
+        with closing(sqlite3.connect(self.store.revisions_db)) as conn, conn:
             row = conn.execute("SELECT after_json FROM DraftOperations WHERE target_table='Relationships'").fetchone()
             after = json.loads(row[0])
             after["subject_id"] = 40
@@ -174,7 +175,7 @@ class HierarchyReparentTests(unittest.TestCase):
         self.store.add_group(self.insert_payload(50, 40))
         self.assertEqual(self.store.preview()["validation"]["errors"], [])
         self.store.commit("补丙司分隶丁司")
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             rows = conn.execute(
                 "SELECT subject_id, object_id FROM Relationships WHERE relation_type='上下级机构' AND object_id=40"
             ).fetchall()

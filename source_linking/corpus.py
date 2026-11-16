@@ -9,11 +9,28 @@ from .store import digest, put_meta
 
 def grams(text, sizes=(2,3)):
     # ASCII tokens avoid SQLite Unicode-tokenization differences on CJK strings.
+    """将归一化文本切分为十六进制码点编码的字符 n-gram 词元，规避 SQLite FTS5 在 CJK 分词上的差异。
+
+    Args:
+        text: 归一化后的字符串。
+        sizes: n-gram 长度元组（默认为二元与三元 `(2, 3)`）。
+
+    Returns:
+        ASCII 编码的 n-gram 词元字符串列表。
+    """
     return [f'g{n}_'+''.join(f'{ord(c):x}_' for c in text[i:i+n])
             for n in sizes for i in range(len(text)-n+1)]
 
 
 def chapter_number(title):
+    """将《宋会要辑稿·职官》分卷标题（如“职官一二”）解析为整数卷号。
+
+    Args:
+        title: 原始分卷标题字符串。
+
+    Returns:
+        解析得到的整数分卷号。
+    """
     digits={'一':'1','二':'2','三':'3','四':'4','五':'5','六':'6','七':'7','八':'8','九':'9','○':'0','〇':'0','零':'0'}
     tail=re.sub(r'[\s"“”]','',title).removeprefix('职官')
     if not tail or any(c not in digits for c in tail):
@@ -22,6 +39,15 @@ def chapter_number(title):
 
 
 def import_corpus(conn, root):
+    """从语料根目录导入《宋史》与《宋会要辑稿》JSON 原文，切分重叠检索段落并写入 `documents`、`passages` 与 `passage_fts` 表。
+
+    Args:
+        conn: 旁路库 SQLite 连接。
+        root: 包含古籍来源 JSON 目录的根路径。
+
+    Returns:
+        按古籍标识映射已导入有序卷号列表的覆盖率字典。
+    """
     root=Path(root).resolve()
     groups=[('songshi',root/'来源记录'),('huiyao',root/'宋会要来源记录')]
     files=[]

@@ -8,6 +8,15 @@ from .store import digest, get_meta, put_meta
 
 
 def rrf(rankings, k=60):
+    """使用倒数秩融合（Reciprocal Rank Fusion）合并多路候选排序列表。
+
+    Args:
+        rankings: 多路候选 ID 排序序列组成的列表。
+        k: RRF 平滑常数（默认 60）。
+
+    Returns:
+        按融合得分降序排列的去重候选 ID 列表。
+    """
     scores={}
     for ranking in rankings:
         for rank,item in enumerate(dict.fromkeys(ranking),1):
@@ -16,7 +25,14 @@ def rrf(rankings, k=60):
 
 
 class Retriever:
+    """古籍原文检索与对齐器：支持 FTS5 n-gram 词法检索及可选本地句向量混合检索，并对候选段落执行半全局字符对齐。"""
     def __init__(self,conn,semantic=False):
+        """初始化检索器并加载语料覆盖元数据；启用语义模式时校验并加载本地句向量模型与全量段落向量。
+
+        Args:
+            conn: 旁路库 SQLite 连接。
+            semantic: 是否启用本地句向量混合检索（默认 False）。
+        """
         self.conn=conn;self.coverage=get_meta(conn,'coverage',{})
         self.semantic=semantic;self.encoder=None;self.vectors=None
         self.normalized_documents={}
@@ -35,6 +51,17 @@ class Retriever:
                 'SELECT p.id,d.book,d.chapter FROM passages p JOIN documents d ON p.document_id=d.id')}
 
     def lexical(self,quote,book,chapter=None,limit=30):
+        """基于字符三元组（无命中时回退二元组）通过 SQLite FTS5 执行 BM25 词法召回。
+
+        Args:
+            quote: 待检索的引文文本。
+            book: 目标古籍标识。
+            chapter: 可选目标卷号过滤条件。
+            limit: 最大召回段落数（默认 30）。
+
+        Returns:
+            召回的候选段落整数 ID 列表。
+        """
         norm,_=normalize(quote)
         tokens=list(dict.fromkeys(grams(norm,(3,)))) or list(dict.fromkeys(grams(norm,(2,))))
         # Sample throughout long quotations, not only their opening sentence.
@@ -56,6 +83,17 @@ class Retriever:
         return ids
 
     def dense(self,quote,book,chapter=None,limit=30):
+        """在已启用语义检索模式时，对目标古籍（及可选卷号）内的段落计算句向量内积召回。
+
+        Args:
+            quote: 待检索的引文文本。
+            book: 目标古籍标识。
+            chapter: 可选目标卷号过滤条件。
+            limit: 最大召回段落数（默认 30）。
+
+        Returns:
+            按向量相似度降序排列的段落整数 ID 列表；未启用语义模式时返回空列表。
+        """
         if not self.semantic:return []
         import numpy as np
         q=self.encoder.encode([quote],normalize_embeddings=True)[0]
@@ -66,6 +104,17 @@ class Retriever:
         return [self.vector_ids[valid[i]] for i in np.argsort(-scores)[:limit]]
 
     def candidates(self,quote,book,chapter,top_k=5):
+        """融合词法与向量召回候选，对前排段落执行字符级半全局对齐并筛除低覆盖率结果。
+
+        Args:
+            quote: 辞典引文原文。
+            book: 目标古籍标识。
+            chapter: 目标卷号或 None。
+            top_k: 最终保留的最高分候选数量（默认 5）。
+
+        Returns:
+            附带文档级不可变字符区间与对齐证据的候选字典列表。
+        """
         lexical=self.lexical(quote,book,chapter)
         dense=self.dense(quote,book,chapter)
         ids=rrf([lexical,dense]) if self.semantic else lexical
@@ -99,6 +148,14 @@ class Retriever:
         return unique[:top_k]
 
     def match(self,citation):
+        """对单条结构化引文执行完整定位匹配流程（含语料缺失判定、过短／超长保护、同书跨卷扩检及状态分级）。
+
+        Args:
+            citation: `extract_citations` 生成的结构化引文字典。
+
+        Returns:
+            包含匹配状态（如 `'matched'`、`'needs_review'`、`'locator_only'`、`'corpus_missing'`）、候选列表与警告的结果字典。
+        """
         c=citation;quote=c.get('quote_raw') or '';book=c['book'];chapter=c.get('chapter')
         base={'citation':c,'candidates':[],'retrieval_mode':'hybrid_rrf' if self.semantic else 'bm25',
               'warnings':list(c.get('warnings',[]))}
@@ -146,7 +203,13 @@ class Retriever:
 
 
 def build_embeddings(conn,model,allow_download=False):
-    """Optional local model. No remote inference API; weights download is explicit."""
+    """使用本地句向量模型对旁路库全部古籍段落编码并写入 `embeddings` 表（无远程推理调用，权重下载需显式允许）。
+
+    Args:
+        conn: 旁路库 SQLite 连接。
+        model: 本地或 HuggingFace 句向量模型名称／路径。
+        allow_download: 是否允许在本地缺失时下载模型权重（默认 False）。
+    """
     import numpy as np
     from sentence_transformers import SentenceTransformer
     encoder=SentenceTransformer(model,local_files_only=not allow_download)

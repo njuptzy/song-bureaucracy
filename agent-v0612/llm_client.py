@@ -61,6 +61,19 @@ class SimpleLLMClient:
         # 先加载 .env，使 os.getenv 能读到文件中的变量。
         # load_env_file() 默认不查 agent-v0612/.env；这里补充本地文件，
         # 让从仓库根目录或 notebook 启动时也能读到同一份配置。
+        """加载本地 `.env` 配置并初始化带超时、流式开关与指数退避重试的 OpenAI 兼容 LLM 客户端。
+
+        Args:
+            model: 模型名称；省略时从环境变量读取。
+            api_key: API 密钥；省略时从环境变量读取。
+            max_tokens: 单次生成最大 token 数（默认 16384）。
+            temperature: 采样温度（默认 0.0）。
+            timeout: 请求超时秒数（默认 120.0）。
+            max_retries: 失败最大重试次数（默认 5）。
+            retry_base_delay: 指数退避基础秒数。
+            retry_max_delay: 指数退避最大秒数。
+            base_url: OpenAI 兼容接口地址；省略时从环境变量读取。
+        """
         load_env_file()
         load_env_file(_local_env)
 
@@ -140,7 +153,14 @@ class SimpleLLMClient:
         self.base_url = self._client.base_url
 
     def _chat_stream(self, messages) -> str:
-        """读取 OpenAI-compatible SSE，持续接收推理片段但只返回正文。"""
+        """以 OpenAI 兼容 SSE 流式方式接收模型响应，持续消费推理心跳但仅拼接返回最终正文内容。
+
+        Args:
+            messages: OpenAI 格式的对话消息字典列表。
+
+        Returns:
+            模型生成的完整非空正文字符串。
+        """
         payload = {
             "model": self.model,
             "messages": messages,
@@ -212,11 +232,14 @@ class SimpleLLMClient:
         return content
 
     def chat(self, prompt: str, system: Optional[str] = None) -> str:
-        """
-        发送单轮 chat 请求，返回模型生成的文本内容。
+        """发送单轮对话请求并返回非空生成文本，遇到瞬时网络或限流错误时执行指数退避重试。
 
-        失败时自动重试（指数退避），重试耗尽后抛出 RuntimeError。
-        返回值保证为非空字符串，调用方无需再做 None 检查。
+        Args:
+            prompt: 用户提示词正文。
+            system: 可选系统提示词文本。
+
+        Returns:
+            非空的模型输出字符串。
         """
         messages = []
         if system:
@@ -272,18 +295,33 @@ class LLMTool:
     """
 
     def __init__(self, model_name: str, llm_client: SimpleLLMClient):
+        """使用给定的模型名称与底层 `SimpleLLMClient` 初始化兼容旧图代理接口的 `LLMTool` 包装器。
+
+        Args:
+            model_name: 模型标识名称。
+            llm_client: 实际执行请求的 `SimpleLLMClient` 实例。
+        """
         self.model_name = model_name
         self._client = llm_client
         self._compiled = False
 
     def compile(self) -> "LLMTool":
-        """空操作，仅保持接口兼容。"""
+        """标记工具已完成编译以保持与旧 `graph_agent` 调用链兼容。
+
+        Returns:
+            当前 `LLMTool` 实例自身。
+        """
         self._compiled = True
         return self
 
     def invoke(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        接收 {"prompt": ...}，返回与原接口嵌套格式一致的 dict。
+        """接收含 `'prompt'`（及可选 `'system'`）的输入字典，调用底层客户端并包装为旧版嵌套响应结构。
+
+        Args:
+            inputs: 包含 `'prompt'` 与可选 `'system'` 键的调用参数字典。
+
+        Returns:
+            与旧 `graph_agent` 嵌套 `choices[0].message.content` 结构一致的响应字典。
         """
         if not self._compiled:
             raise RuntimeError("LLMTool 尚未 compile()")

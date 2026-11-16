@@ -280,7 +280,17 @@ def build_facts2data_prompt(
   current_data_items: str,
   history_summary: str = "",
 ) -> str:
-  """拼接阶段 2 提示词。"""
+  """将实体索引摘要、当前原子事实、已加载实体详情与历史轨迹填充进阶段 2 提示词模板。
+
+  Args:
+      entity_index_summary: 全库或召回后的实体索引摘要文本。
+      current_atomic_facts: 阶段 1 提取的原子事实拼接文本。
+      current_data_items: 当前已加载实体的状态文本。
+      history_summary: 当前阶段已执行的思维链历史文本（默认空串）。
+
+  Returns:
+      可直接发送给大模型的阶段 2 完整提示词字符串。
+  """
   prompt = _TEMPLATE_FACTS2DATA
   prompt = prompt.replace("<<ENTITY_INDEX_SUMMARY>>", entity_index_summary or "")
   prompt = prompt.replace("<<CURRENT_ATOMIC_FACTS>>", current_atomic_facts or "")

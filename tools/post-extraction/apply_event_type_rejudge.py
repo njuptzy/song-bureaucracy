@@ -57,6 +57,11 @@ PROVENANCE_SCHEMA = """CREATE TABLE IF NOT EXISTS EventTypeJudgments (
 
 
 def load_reviews():
+    """读取人工复核结论表（verdicts.tsv），按时间点 ID 建立映射。
+
+    Returns:
+        以时间点整数 ID 为键、TSV 行字典为值的复核映射。
+    """
     reviews = {}
     with open(REVIEW_DIR / "review/verdicts.tsv", encoding="utf-8") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
@@ -65,16 +70,40 @@ def load_reviews():
 
 
 def load_manual_ids():
+    """从差异清单（differences.csv）中提取当日已人工修改过的时间点 ID 集合。
+
+    Returns:
+        当日已由人工修订的时间点整数 ID 集合。
+    """
     with open(REVIEW_DIR / "differences.csv", encoding="utf-8-sig") as handle:
         return {int(r["时间点id"]) for r in csv.DictReader(handle) if r["今日人工改过"] not in ("", "否", "0")}
 
 
 def parse_suggestion(text):
+    """将人工复核建议文本（如“始置/启用”）解析为标准事件类型与存废影响枚举。
+
+    Args:
+        text: 形如“事件类型中文名/存废状态中文名”的人工建议字符串。
+
+    Returns:
+        二元组 `(event_type, lifecycle_effect)`。
+    """
     type_label, effect_label = text.split("/")
     return TYPE_BY_LABEL[type_label], EFFECT_BY_LABEL[effect_label.rstrip("?")]
 
 
 def apply_supplement(db_path, prompt_version, min_id, dry_run=False):
+    """将指定提示词版本对补抽新增时间点的重判结果写回目标库，并同步 TimelineEvents。
+
+    Args:
+        db_path: 目标结果库 SQLite 路径。
+        prompt_version: 补抽重判使用的提示词版本号。
+        min_id: 仅处理大于该 ID 的新增时间点下限。
+        dry_run: 为 True 时在事务末尾回滚，仅演练统计不落盘。
+
+    Returns:
+        二元组 `(stats, timeline)`，分别为时间点写回统计字典与 TimelineEvents 同步统计。
+    """
     judgments = sqlite3.connect(REJUDGE_DB)
     judgments.row_factory = sqlite3.Row
     rows = {r["timepoint_id"]: dict(r) for r in judgments.execute(
@@ -118,6 +147,15 @@ def apply_supplement(db_path, prompt_version, min_id, dry_run=False):
 
 
 def apply(db_path, dry_run=False):
+    """结合大模型重判结果与人工审定结论，全量写回时间点事件类型与存废状态并记录追溯表。
+
+    Args:
+        db_path: 目标结果库 SQLite 路径。
+        dry_run: 为 True 时在事务末尾回滚，仅校验和统计不落盘。
+
+    Returns:
+        二元组 `(stats, timeline)`，分别为时间点决策统计字典与 TimelineEvents 同步统计。
+    """
     reviews, manual = load_reviews(), load_manual_ids()
     judgments = sqlite3.connect(REJUDGE_DB)
     judgments.row_factory = sqlite3.Row
@@ -163,6 +201,7 @@ def apply(db_path, dry_run=False):
 
 
 def main():
+    """命令行入口：解析参数并执行全量或补抽增量的事件类型重判结果写回。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=str(MASTER_DB))
     parser.add_argument("--dry-run", action="store_true")

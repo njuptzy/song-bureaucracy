@@ -10,23 +10,23 @@
       "port": 8642
     },
     {
-      "name": "ch1t12-design-vis",
+      "name": "vis-backend",
       "runtimeExecutable": "python3",
       "runtimeArgs": [
-        "vis/ch1t12-design-vis/server.py",
+        "vis/backend/server.py",
         "--host",
         "127.0.0.1",
         "--port",
-        "8050"
+        "8150"
       ],
-      "port": 8050
+      "port": 8150
     },
     {
-      "name": "ch1t12-vite",
+      "name": "vis-vite",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "vis/ch1t12-design-vis/node_modules/vite/bin/vite.js",
-        "vis/ch1t12-design-vis",
+        "vis/frontend/node_modules/vite/bin/vite.js",
+        "vis/frontend",
         "--host",
         "127.0.0.1",
         "--port",
