@@ -772,7 +772,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: EMBED })
     if (!data.orgs.some(org => CONFIG.root.includes(org.title))) throw new Error("当前时间范围没有研究机构的有效截面，请调整导出的时间范围");
     trimUnattestedStarts(data);
     // 原始关系完整保留供详情核对；只有证据日期和两端区间一致的关系进入绘制。
-    // 连到统称的关系展开到实例；只记作“记载”的演变关系按两端存废判定分合（见 relation_inference.js）
+    // 连到统称的关系展开到实例；只记作“记载”的演变关系按两端存废判定分合（见 relation_graph.js）
     const adapted = adaptRelationData(inferLifecycleKinds(expandCollectiveLinks(data, CONFIG.aliases)));
     data = { ...adapted, externalEndpointGroups: buildExternalEndpointGroups(data), allLinks: data.allLinks || data.links, links: adapted.renderLinks };
     // 关系按完整区段校验之后再拆中途改隶的显示分身

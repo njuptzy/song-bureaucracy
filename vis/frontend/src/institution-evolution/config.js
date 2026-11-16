@@ -3,8 +3,8 @@
  */
 // 沿革图配置：页面参数 ?entity=<机构 ID>，按主库实时数据出图，各机构一律用同一套通用规则。
 // 各项缺省时的通用做法：不分主带，全部按直属机构排；分期由根机构改名链生成（无改名则整段算一期）；分组按库中层级自动生成。
-import { loadInstitutionEvolution } from "./evolution_data_client.js";
-import { rootNamePhases } from "./root_history_header.js";
+import { loadInstitutionEvolution } from "./data_loader.js";
+import { rootNamePhases } from "./visual_primitives.js";
 const params = new URLSearchParams(globalThis.location?.search || "");
 const entityParam = params.get("entity");
 const entityId = entityParam == null ? null : Number(entityParam);

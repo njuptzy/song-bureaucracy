@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { institutionRelationCandidates, timelineRelationCandidates } from '../../src/institution-evolution/relation_candidates.js';
+import { institutionRelationCandidates, timelineRelationCandidates } from '../../src/institution-evolution/relation_graph.js';
 test('institution candidate scope includes all model descendants and staff, not external caches', () => {
  const data={orgs:[{id:1},{id:2,collapsed:true},{id:'split:2',displayOf:2}],staff:[{org:2,official:3}],allOrgs:[{id:99}],allStaff:[{official:100}],externalOrgs:[{id:101}]};
  assert.deepEqual(institutionRelationCandidates(data),[1,2,3]);

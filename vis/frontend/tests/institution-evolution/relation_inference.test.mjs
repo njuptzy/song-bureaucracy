@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { expandCollectiveLinks, inferLifecycleKinds } from '../../src/institution-evolution/relation_inference.js';
+import { expandCollectiveLinks, inferLifecycleKinds } from '../../src/institution-evolution/relation_graph.js';
 
 const org = (id, title, events = []) => ({ id, title, intervals: [], events });
 const ev = (moment, effect, type = 'record') => ({ moment, effect, type });

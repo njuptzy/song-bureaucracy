@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptRelationData, resolveRelationMoment } from '../../src/institution-evolution/relation_adapter.js';
+import { adaptRelationData, resolveRelationMoment } from '../../src/institution-evolution/relation_graph.js';
 const org = (id, start, end, extra = {}) => ({ id, intervals: [{ start, end, ...extra }] });
 const link = (extra = {}) => ({ id: 1, source: 1, target: 2, kind: 'rename', moment: 1082,
   sourceMoment: 1082, targetMoment: 1100.4, classification: { status: 'evidence_supported' }, ...extra });

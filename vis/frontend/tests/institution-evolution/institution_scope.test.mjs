@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectInstitutionScope } from '../../src/institution-evolution/institution_scope.js';
+import { projectInstitutionScope } from '../../src/institution-evolution/relation_graph.js';
 test('external successor is retained as evidence, never promoted to a subordinate', () => {
   const d={orgs:[{id:1,scopeRole:'root'},{id:2,scopeRole:'descendant'},{id:3,scopeRole:'related'}],staff:[{org:2},{org:3}],links:[{source:1,target:3}],relationEvidence:{R1:{quotation:'职事并入'}}};
   const before=JSON.stringify(d), p=projectInstitutionScope(d);

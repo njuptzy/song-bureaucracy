@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { familyDescendants, familyDescendantsAt, familyTemporalSections } from '../../src/institution-evolution/root_family_outlets.js';
+import { familyDescendants, familyDescendantsAt, familyTemporalSections } from '../../src/institution-evolution/layout_geometry.js';
 
 const item = (id, parents, y, start = 960, end = 1082) => ({
   org: { id, intervals: [{ start, end, parents }] }, y, h: 10, stripe: 10,

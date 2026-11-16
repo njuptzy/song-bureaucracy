@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bindHoverIntent } from '../../src/institution-evolution/hover_intent.js';
+import { bindHoverIntent } from '../../src/institution-evolution/focus_state.js';
 
 // Exercise native event dispatch without a browser or a rendered chart.
 function setup() {

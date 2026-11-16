@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { updateFocusSelection } from '../../src/institution-evolution/focus_selection.js';
+import { updateFocusSelection } from '../../src/institution-evolution/focus_state.js';
 const source = [readFileSync(new URL('../../src/institution-evolution/ribbon_warp.js', import.meta.url), 'utf8'), readFileSync(new URL('../../src/institution-evolution/ribbon_bridge.js', import.meta.url), 'utf8')].join('\n');
 const extract = name => {
  const start = source.indexOf(`function ${name}(`);

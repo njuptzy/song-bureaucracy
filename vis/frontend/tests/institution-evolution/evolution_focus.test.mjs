@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDirectFocus } from '../../src/institution-evolution/evolution_focus.js';
+import { buildDirectFocus } from '../../src/institution-evolution/focus_state.js';
 const fixture = (ids, parents = {}) => {
   const orgs = ids.map(id => ({ id })), byId = new Map(orgs.map(org => [org.id, org]));
   return { orgs, parentOf: org => byId.get(parents[org.id]) || null };
@@ -48,7 +48,7 @@ test('cycles and missing link endpoints terminate without producing absent objec
 });
 
 test('演变链顺时间追到底：合并后去向此后的变化都在链上，合并的其他来源算作本次事件但不再追', async () => {
-  const { traceLineage } = await import('../../src/institution-evolution/evolution_focus.js');
+  const { traceLineage } = await import('../../src/institution-evolution/focus_state.js');
   const links = [
     { source: 1, target: 4, moment: 991 }, { source: 2, target: 4, moment: 991 },   // 甲、乙并为丁
     { source: 9, target: 2, moment: 980 },                                            // 乙此前由壬而来（不属甲的链）

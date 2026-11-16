@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rootNamePhases, rootEventMarkers } from '../../src/institution-evolution/root_history_header.js';
+import { rootNamePhases, rootEventMarkers } from '../../src/institution-evolution/visual_primitives.js';
 
 const renameA = 1112 + 9 / 13, renameB = 1120 + 11 / 13 + 9 / 416;
 function fixture(selected = 892) {

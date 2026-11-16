@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPossibleOutline, possibleOutlineRanges, cornerDashArray, contourEdgeLengths } from '../../src/institution-evolution/possible_outline.js';
+import { applyPossibleOutline, possibleOutlineRanges, cornerDashArray, contourEdgeLengths } from '../../src/institution-evolution/visual_primitives.js';
 
 const box = { x: 0, y: 10, width: 107, height: 30 };
 const interval = { start: 960, end: 1060 };

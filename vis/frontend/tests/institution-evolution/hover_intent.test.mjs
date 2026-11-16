@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHoverIntent } from '../../src/institution-evolution/hover_intent.js';
+import { createHoverIntent } from '../../src/institution-evolution/focus_state.js';
 
 function fakeClock() {
   let now = 0, serial = 0;

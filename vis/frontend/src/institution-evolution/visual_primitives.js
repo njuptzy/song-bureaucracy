@@ -1,15 +1,84 @@
 /**
- * 机构沿革色带存续不确定区间（`possible` / `bounded`）局部虚线轮廓裁剪绘制工具：与层级图保持一致的确定性视觉语汇。
+ * 机构沿革顶部名称阶段标注与存疑区间虚线轮廓图元模块
+ * 收拢：root_history_header + possible_outline
  */
+
+const EPS = 1e-7;
 const SVG = 'http://www.w3.org/2000/svg';
 
-// Fit each straight edge separately, with a painted half-dash on both sides
-// of every vertex. Adjacent painted ends merge without adding extra shapes.
-/**
- * 根据矩形或路径各边长度生成不在转角处断裂的对称虚线 `stroke-dasharray` 序列。
- * @param {number[]} lengths 轮廓各边像素长度列表
- * @returns {number[]} 虚实交替长度数组
- */
+// ---------------------------------------------------------------------------
+// 1. 根机构主带历次改名阶段与顶部关键事件标记（原 root_history_header）
+// ---------------------------------------------------------------------------
+
+export function rootNamePhases(data) {
+  const meta = data?.meta?.case;
+  const start = meta?.start, end = meta?.end;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+  const ids = new Set([...(meta.rootIds || []), ...(meta.rootIdentityIds || [])]);
+  const names = new Map((data.orgs || []).filter(org => ids.has(org.id)).map(org => [org.id, org.title]));
+  const evidence = (data.meta.scope?.rootIdentityEvidence || []).filter(edge =>
+    names.has(edge.source) && names.has(edge.target) && Number.isFinite(edge.moment))
+    .sort((a, b) => a.moment - b.moment || a.source - b.source || a.target - b.target);
+  if (!evidence.length) return [];
+  const groups = [];
+  for (const edge of evidence) {
+    if (!groups.length || Math.abs(groups.at(-1)[0].moment - edge.moment) > EPS) groups.push([]);
+    groups.at(-1).push(edge);
+  }
+  const transitions = [];
+  for (const edges of groups) {
+    const sources = new Set(edges.map(edge => edge.source)), targets = new Set(edges.map(edge => edge.target));
+    const origins = [...sources].filter(id => !targets.has(id)), successors = [...targets].filter(id => !sources.has(id));
+    if (origins.length !== 1 || successors.length !== 1) return [];
+    transitions.push({ source: origins[0], target: successors[0], moment: edges[0].moment });
+  }
+  let current = transitions[0].source, from = start;
+  const phases = [];
+  const append = to => {
+    if (to > from + EPS) phases.push({ from, to, name: names.get(current), sub: '名称沿革' });
+    from = to;
+  };
+  for (const edge of transitions) {
+    if (edge.source !== current) return [];
+    if (edge.moment >= end) break;
+    if (edge.moment > start) append(edge.moment);
+    current = edge.target;
+  }
+  append(end);
+  return phases;
+}
+
+const EVENT_NAMES = { establish: '设置', restore: '复置', abolish: '废止', rename: '改名',
+  reorganize: '改置', merge: '合并', split: '分设', incorporate: '并入',
+  affiliation_change: '改隶', staffing_change: '编制变化', duty_transfer: '职责移交' };
+
+export function rootEventMarkers({ phases, notes, start, end, endMoment, endText, configured }) {
+  const boundaries = [...phases.map(phase => ({ moment: phase.from, text: phase.name })),
+    { moment: endMoment, text: endText, terminal: true }];
+  if (configured) return boundaries.map((boundary, index) => ({ ...boundary,
+    notes: notes.filter(note => note.moment >= boundary.moment - 0.001
+      && note.moment < (boundaries[index + 1]?.moment ?? end) - 0.001),
+  }));
+  const byMoment = new Map();
+  const entry = moment => {
+    const key = moment.toFixed(6);
+    if (!byMoment.has(key)) byMoment.set(key, { moment, labels: [], notes: [], terminal: false });
+    return byMoment.get(key);
+  };
+  for (const note of notes) {
+    if (!Number.isFinite(note.moment) || note.moment < start - EPS || note.moment >= end) continue;
+    const item = entry(note.moment);
+    item.notes.push(note);
+    if (!item.labels.length) item.labels.push(EVENT_NAMES[note.event?.type] || '机构变化');
+  }
+  return [...byMoment.values()].sort((a, b) => a.moment - b.moment)
+    .map(({ labels, ...item }) => ({ ...item, text: [...new Set(labels)].join(' · ') }));
+}
+
+// ---------------------------------------------------------------------------
+// 2. 存续不确定区间（possible / bounded）局部虚线轮廓裁剪（原 possible_outline）
+// ---------------------------------------------------------------------------
+
 export function cornerDashArray(lengths) {
   const runs = [];
   for (const length of lengths) {
@@ -28,11 +97,6 @@ export function cornerDashArray(lengths) {
   return runs.length ? [...runs, 0].join(' ') : '4 3';
 }
 
-/**
- * 提取直角 `<rect>` 或正交 `<path>` 轮廓的逐段边长序列。
- * @param {SVGElement} shape 目标几何图形元素
- * @returns {number[]} 边长数组
- */
 export function contourEdgeLengths(shape) {
   if (shape.tagName === 'rect') {
     if (Number(shape.getAttribute('rx')) || Number(shape.getAttribute('ry'))) return [];
@@ -40,7 +104,6 @@ export function contourEdgeLengths(shape) {
     return w > 0 && h > 0 ? [w, h, w, h] : [];
   }
   const d = shape.getAttribute('d') || '';
-  // Curved/multiple-subpath outlines keep their original dash pattern.
   if (!/^\s*M[\s\S]*Z\s*$/.test(d) || /[a-df-zA-DF-Z]/.test(d.replace(/[MLHVZ]/g, ''))) return [];
   const tokens = d.match(/[MLHVZ]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/g) || [];
   let at = 0, current, first;
@@ -65,31 +128,15 @@ export function contourEdgeLengths(shape) {
   return lengths;
 }
 
-/**
- * 为克隆出的不确定区间描边图形应用虚线类名与匹配透明度。
- * @param {SVGElement} shape 描边图形元素
- * @param {SVGElement} [source=shape] 原始填充色带元素
- */
 function stylePossibleContour(shape, source = shape) {
   const opacity = Number(source.ownerDocument.defaultView?.getComputedStyle(source).fillOpacity
     || source.getAttribute('fill-opacity') || 1);
   shape.setAttribute('class', `${shape.getAttribute('class') || ''} possible-outline`.trim());
   shape.style.setProperty('stroke-dasharray', cornerDashArray(contourEdgeLengths(source)));
   shape.style.setProperty('stroke-dashoffset', '0');
-  // Only the fill is faded; the contour must remain legible on the paper.
   shape.style.setProperty('fill-opacity', String(opacity * 89 / 255));
 }
 
-// Clip the original contour, rather than drawing a bounding-box substitute.
-// End teeth extend past the nominal time coordinate and belong to the end state.
-/**
- * 计算单个存续区间内属于 `possible` 状态的子时间段在像素空间中的水平裁剪范围列表。
- * @param {Array<{ start: number, end: number, state: string }>} existence 存在确定性分段数组
- * @param {{ start: number, end: number }|null} interval 当前绘制的色带区间
- * @param {{ x: number, width: number }} box 色带像素包围盒
- * @param {(year: number) => number} x 时间比例尺
- * @returns {Array<{ x: number, width: number }>} 需改画虚线外框的水平像素区间列表
- */
 export function possibleOutlineRanges(existence, interval, box, x) {
   const left = box.x - 2, right = box.x + box.width + 2;
   const spans = existence.filter(part => part.state === 'possible')
@@ -114,15 +161,6 @@ export function possibleOutlineRanges(existence, interval, box, x) {
   return { dashed, solid };
 }
 
-/**
- * 将色带在不确定存续时段内的实线外框裁剪替换为转角规整的虚线轮廓。
- * @param {SVGElement} surface 色带图形或容器元素
- * @param {Array<object>} existence 存在确定性分段列表
- * @param {object|null} interval 当前存续区间
- * @param {(year: number) => number} x 时间比例尺
- * @param {any} defs D3 `<defs>` 选择集
- * @param {string} prefix 唯一 `clipPath` ID 前缀
- */
 export function applyPossibleOutline(surface, existence, interval, x, defs, prefix) {
   if (!existence?.some(part => part.state === 'possible')) return;
   const shapes = ['rect', 'path'].includes(surface.tagName)
@@ -150,16 +188,12 @@ export function applyPossibleOutline(surface, existence, interval, x, defs, pref
       for (const [a, b] of ranges) {
         const rect = shape.ownerDocument.createElementNS(SVG, 'rect');
         for (const [key, value] of Object.entries({ x: a, y: box.y - 2, width: b - a, height: box.height + 4 })) rect.setAttribute(key, value);
-        // clipPath accepts graphics primitives directly, not a containing <g>.
-        // A group here leaves the clip empty in browsers and hides both fills.
         if (originalClip) rect.setAttribute('clip-path', originalClip);
         clip.appendChild(rect);
       }
       defs.appendChild(clip);
       node.setAttribute('clip-path', `url(#${id})`);
     }
-    // Disjoint clips preserve the existing fill, mask, selection and geometry.
-    // Cloning only the primitive leaves text and event annotations untouched.
     shape.parentNode.insertBefore(clone, shape.nextSibling);
   }
 }

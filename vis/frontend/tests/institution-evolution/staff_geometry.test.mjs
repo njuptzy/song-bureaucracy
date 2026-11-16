@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { staffSegmentGeometry } from '../../src/institution-evolution/staff_geometry.js';
+import { staffSegmentGeometry } from '../../src/institution-evolution/layout_geometry.js';
 const span = (start, end) => ({ start, end });
 test('short dated records render when the zoomed interval has enough pixels', () => {
   assert.deepEqual(staffSegmentGeometry(span(1000, 1000.01), span(990, 1010), year => (year - 1000) * 10000, 9),

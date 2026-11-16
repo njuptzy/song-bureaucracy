@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isDirectExpanded, toggleDirectExpansion, revealDirectExpansion } from '../../src/institution-evolution/evolution_expansion.js';
+import { isDirectExpanded, toggleDirectExpansion, revealDirectExpansion } from '../../src/institution-evolution/focus_state.js';
 
 const state = () => ({ expanded: new Set(), collapsed: new Set(), autoExpanded: new Set() });
 

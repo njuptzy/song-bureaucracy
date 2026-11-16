@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDisplayParentResolver } from '../../src/institution-evolution/display_parent.js';
+import { createDisplayParentResolver } from '../../src/institution-evolution/relation_graph.js';
 
 const span = (start, end, parents = []) => ({ start, end, parents });
 const org = (id, intervals) => ({ id, intervals });

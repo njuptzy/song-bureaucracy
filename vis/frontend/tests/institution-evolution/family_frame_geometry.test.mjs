@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { familyTemporalSections } from '../../src/institution-evolution/root_family_outlets.js';
+import { familyTemporalSections } from '../../src/institution-evolution/layout_geometry.js';
 
 // Exercise the renderer's actual functions without launching a browser.
 const source = readFileSync(new URL('../../src/institution-evolution/ribbon_renderer.js', import.meta.url), 'utf8');

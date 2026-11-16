@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildStaffRows } from '../../src/institution-evolution/staff_rows.js';
+import { buildStaffRows } from '../../src/institution-evolution/layout_geometry.js';
 const post = (title, ...spans) => ({ title, intervals: spans.map(([start, end, quota = null, type = '官']) => ({ start, end, quota, type })) });
 const build = (...posts) => buildStaffRows(posts, { orgTitle: '某院' }).filter(row => !row.header);
 const quotas = row => row.segments.map(({ start, end, quota }) => [start, end, quota]);

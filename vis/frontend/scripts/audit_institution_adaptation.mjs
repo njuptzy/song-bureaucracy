@@ -10,8 +10,7 @@ import { collectInstitutionScope, resolveInstitutionRange, buildInstitutionSkele
 import { readDatabaseEvidence } from './build_evolution_semantics.mjs';
 import { timepointMoment } from '../src/domain/snapshot.js';
 import { filterSongData } from '../src/domain/song_scope.js';
-import { projectInstitutionScope } from '../src/institution-evolution/institution_scope.js';
-import { adaptRelationData } from '../src/institution-evolution/relation_adapter.js';
+import { adaptRelationData, projectInstitutionScope } from '../src/institution-evolution/relation_graph.js';
 
 /**
  * 对全量核心数据执行轻量级机构沿革预检，排查缺失端点、自环及各宋代机构的候选规模。

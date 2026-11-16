@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadInstitutionEvolution } from '../../src/institution-evolution/evolution_data_client.js';
+import { loadInstitutionEvolution } from '../../src/institution-evolution/data_loader.js';
 
 const response = (status, payload) => ({ ok: status >= 200 && status < 300, status, json: async () => payload });
 const changed = () => response(409, { code: 'source_changed', retryable: true, error: '生成期间数据已更新' });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPossibleOutline } from '../../src/institution-evolution/possible_outline.js';
+import { applyPossibleOutline } from '../../src/institution-evolution/visual_primitives.js';
 import { separateDutyComposition } from '../../src/domain/dictionary_entry.js';
 import { evolutionEventDetailPayload } from '../../src/domain/evolution_event_detail.js';
 

@@ -238,7 +238,7 @@ function layout(model, x, contentTop = 104) {
               && ["establish", "merge", "restore", "split", "rename", "reorganize"].includes(e.type)
               && Math.abs(e.moment - span.start) < 0.05);
             const labels = { establish: "始置", merge: "合置", restore: "复置", split: "分置", rename: "改名", reorganize: "改置", incorporate: "合置" };
-            // 记载类型未写明的，看这一刻连进本机构的分合关系（类型可能由两端存废判定，见 relation_inference.js）
+            // 记载类型未写明的，看这一刻连进本机构的分合关系（类型可能由两端存废判定，见 relation_graph.js）
             const incoming = !event && model.links.find((link) => link.target === item.org.id && Math.abs(link.moment - span.start) < 0.05 && labels[link.kind]);
             return [{ moment: span.start, text: event ? labels[event.type] : incoming ? labels[incoming.kind] : "始见", onset: true,
               linkKind: incoming?.kind, linkId: incoming?.id,

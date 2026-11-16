@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExternalEndpointGroups } from '../../src/institution-evolution/external_endpoints.js';
-import { projectInstitutionScope } from '../../src/institution-evolution/institution_scope.js';
+import { buildExternalEndpointGroups, projectInstitutionScope } from '../../src/institution-evolution/relation_graph.js';
 
 const org = (id, title, scopeRole) => ({ id, title, scopeRole, intervals: [] });
 const link = (id, source, target) => ({ id, source, target, kind: 'unclassified', moment: null });

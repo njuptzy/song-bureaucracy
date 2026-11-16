@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lifespanEvidence, lifespanTitle, hasLocatedRecord } from '../../src/institution-evolution/lifespan_evidence.js';
+import { lifespanEvidence, lifespanTitle, hasLocatedRecord } from '../../src/institution-evolution/relation_graph.js';
 test('a bounded early-period record does not attest founding or abolition', () => {
  const lifespan=lifespanEvidence([{id:1,time:'宋初',year_start:960,time_type:'bounded',event:'沿置',lifecycle_effect:'preserve'}]);
  assert.equal(lifespan.startKnown,false); assert.equal(lifespan.uncertain,true);

@@ -1,31 +1,28 @@
 /**
  * 机构沿革丝带图（`institution-evolution`）核心可视化主渲染与交互脚本：负责多级机构存续色带、分设/并入/改隶丝带流向、非线性时间变形、编制细带展开、多机构 Shift 聚焦与 FLIP 过渡动画。
  */
-import { institutionRelationCandidates } from './relation_candidates.js';
-import { buildExternalEndpointGroups } from "./external_endpoints.js";
-import { hasLocatedRecord } from "./lifespan_evidence.js";
-import { loadTimelineBootstrap } from "./timeline_bootstrap.js";
-import { updateFocusSelection } from "./focus_selection.js";
-import { buildStaffRows } from "./staff_rows.js";
-import { staffSegmentGeometry } from "./staff_geometry.js";
-import { bindHoverIntent } from "./hover_intent.js";
-import { applyPossibleOutline } from "./possible_outline.js";
-// 通用机构设置沿革图：按选中根机构及其直属/展开下级构建嵌套家族框、榫卯分合接头与非线性聚焦时间轴。
-
 import * as d3Module from "d3";
-import { projectInstitutionScope } from "./institution_scope.js";
-import { adaptRelationData } from "./relation_adapter.js";
-import { expandCollectiveLinks, inferLifecycleKinds } from "./relation_inference.js";
-import { splitReassignedSegments } from "./reassignment_split.js";
+import {
+  applyPhaseResponse, loadPhaseSummary, loadTimelineBootstrap, phaseProgressLabel,
+} from "./data_loader.js";
+import {
+  adaptRelationData, buildExternalEndpointGroups, createDisplayParentResolver,
+  expandCollectiveLinks, hasLocatedRecord, inferLifecycleKinds,
+  institutionRelationCandidates, projectInstitutionScope, splitReassignedSegments,
+} from "./relation_graph.js";
+import {
+  buildDirectGroups, buildStaffRows, canPlaceFamilyBlock,
+  familyDescendants, familyTemporalSections, staffSegmentGeometry,
+} from "./layout_geometry.js";
+import {
+  bindHoverIntent, buildDirectFocus, isDirectExpanded,
+  revealDirectExpansion, toggleDirectExpansion, traceLineage, updateFocusSelection,
+} from "./focus_state.js";
+import { applyPossibleOutline, rootEventMarkers } from "./visual_primitives.js";
+// 通用机构设置沿革图：按选中根机构及其直属/展开下级构建嵌套家族框、榫卯分合接头与非线性聚焦时间轴。
 
 const d3 = globalThis.d3 || d3Module;
 
-import { isDirectExpanded, toggleDirectExpansion, revealDirectExpansion } from "./evolution_expansion.js";
-import { buildDirectGroups } from "./evolution_groups.js";
-import { buildDirectFocus, traceLineage } from "./evolution_focus.js";
-import { familyDescendants, familyTemporalSections } from "./root_family_outlets.js";
-import { canPlaceFamilyBlock } from "./family_row_reuse.js";
-import { createDisplayParentResolver } from "./display_parent.js";
 // 主项目的历史时间轴（重大事件、帝王、年号、年份）：原稿 SVG 与绑定代码原样拷自主项目，见 shared-timeline/SOURCE.md
 import { bindHierarchyHistory } from "../utils/hierarchy_history.js";
 import { HISTORY_GEOMETRY } from "../layout/history_geometry.js";
@@ -36,10 +33,8 @@ import {
   escapeHtml, textWidth, unionIntervals, buildTimeScale, prepareBase, orgAt, exitText,
   bandHtml, stripHtml, showTooltip, hideTooltip, openDrawer, bindPageControls,
 } from "./common.js";
-// 与具体机构有关的规则（根机构、主带、分期、分组表、终点等）都在机构配置里：config.js → configs/<id>.js（?org=<id>）
+// 与具体机构有关的规则（根机构、主带、分期、分组表、终点等）都在机构配置里：config.js → ?entity=<id>
 import CONFIG from "./config.js";
-import { applyPhaseResponse, loadPhaseSummary, phaseProgressLabel } from "./phase_summary_client.js";
-import { rootEventMarkers } from "./root_history_header.js";
 let phaseSummaryState = { status: "idle", error: "" };
 let retryPhaseSummary = null;
 

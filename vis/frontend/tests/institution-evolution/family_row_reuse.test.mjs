@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canReuseFamilyRow, canPlaceFamilyBlock } from '../../src/institution-evolution/family_row_reuse.js';
+import { canReuseFamilyRow, canPlaceFamilyBlock } from '../../src/institution-evolution/layout_geometry.js';
 
 const org = (id, start, end, parents = []) => ({ id, intervals: [{ start, end, parents }] });
 const row = (...members) => ({ chains: members.map(member => [member]) });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { updateFocusSelection } from '../../src/institution-evolution/focus_selection.js';
+import { updateFocusSelection } from '../../src/institution-evolution/focus_state.js';
 
 test('plain selection replaces the set and repeated plain selection stays selected', () => {
   assert.deepEqual(updateFocusSelection({ ids: [1, 2], activeId: 2 }, 1), { ids: [1], activeId: 1 });

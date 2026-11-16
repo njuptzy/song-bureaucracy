@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadTimelineBootstrap } from '../../src/institution-evolution/timeline_bootstrap.js';
+import { loadTimelineBootstrap } from '../../src/institution-evolution/data_loader.js';
 
 const config = { data: { orgs: '/orgs.json', entries: '/entries.json' } };
 const response = payload => ({ ok: true, status: 200, json: async () => payload, text: async () => payload });

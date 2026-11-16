@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePhaseResponse, applyPhaseResponse, loadPhaseSummary, phaseProgressLabel} from '../../src/institution-evolution/phase_summary_client.js';
+import {validatePhaseResponse, applyPhaseResponse, loadPhaseSummary, phaseProgressLabel} from '../../src/institution-evolution/data_loader.js';
 const ready = () => ({status:'ready',rootEntityId:1,phases:[{from:960,to:1082,name:'前期设置',summary:'依据记载',evidenceIds:['T1']},{from:1082,to:1120,name:'改制以后',summary:'依据关系',evidenceIds:['R2']}]});
 const config = () => ({range:[960,1120],phases:[{from:960,to:1120,name:'甲寺'}],periods:{旧色:{inst:'#563905'}},periodOf:{甲寺:'旧色'}});
 test('phase updates retain shared references and existing colors',()=>{
