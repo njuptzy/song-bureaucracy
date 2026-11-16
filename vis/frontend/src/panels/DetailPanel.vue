@@ -32,7 +32,7 @@
  * 古籍出处跳转链接、审核色调标记以及滚动偏移同步（面板外框与标题由外层 SVG 负责）。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { highlightSegments } from '../text/highlight.js';
+import { highlightSegments } from "../text/labels.js";
 import { linkedEvidenceSegments } from '../utils/source_links.js';
 
 // Bounds are already in the shared design stage's coordinates. The surrounding

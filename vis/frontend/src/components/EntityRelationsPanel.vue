@@ -93,9 +93,9 @@
  */
 import { computed, ref, watch, toRaw } from 'vue';
 import RelationRecordEditor from './RelationRecordEditor.vue';
-import { relationEditable, relationEndpointOptions } from '../domain/relation_edit.js';
-import { createEntityRelationIndex } from '../domain/entity_relation_details.js';
-import { uniqueFocusRelationGroups } from '../layout/multi_focus_panels.js';
+import { relationEditable, relationEndpointOptions } from "../domain/relation.js";
+import { createEntityRelationIndex } from "../domain/entity_detail.js";
+import { uniqueFocusRelationGroups } from "../layout/panel_layout.js";
 const props = defineProps({ candidateEntityIds: { type: Array, default: () => [] }, state: { type: Object, default: null }, busy: Boolean, error: { type: String, default: "" }, commits: { type: Array, default: () => [] }, data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['save', 'workspace', 'remove', 'commit', 'history', 'restore']);
 const editingId = ref(null);

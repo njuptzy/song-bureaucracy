@@ -2,8 +2,8 @@
  * 顶层人工修订工作区与层级拖拽改隶协同组合式模块（Composable）：管理草稿操作、预览应用、正式库提交、反向恢复与连线建边状态。
  */
 import { computed, ref, watch } from "vue";
-import { revisionDelete, revisionPost, revisionRequest } from "../state/revision_api.js";
-import { COMPACT_HEADER_LAYOUT } from "../layout/hierarchy_animation.js";
+import { revisionDelete, revisionPost, revisionRequest } from "../state/services.js";
+import { COMPACT_HEADER_LAYOUT } from "../layout/hierarchy_motion.js";
 
 /**
  * 创建人工修订工作区与层级改隶控制器状态及动作方法集合。

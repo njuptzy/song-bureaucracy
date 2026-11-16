@@ -40,7 +40,7 @@
  * 关系记录内联编辑表单组件：支持新建、修改或删除机构上下级、编制归属及前后演变关系，并维护两端时间点与引文出处。
  */
 import { computed, reactive, ref, watch } from 'vue';
-import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationCreateSelection, RELATION_SUBTYPES, EVENT_TYPE_OPTIONS, LIFECYCLE_EFFECT_OPTIONS, endpointDefaults } from '../domain/relation_edit.js';
+import { buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationCreateSelection, RELATION_SUBTYPES, EVENT_TYPE_OPTIONS, LIFECYCLE_EFFECT_OPTIONS, endpointDefaults } from "../domain/relation.js";
 const props = defineProps({ relation: { type: Object, required: true }, data: { type: Object, required: true }, busy: Boolean, create: Boolean, initialEntityId: { type: [Number, String], default: null }, initialEntityIds: { type: Array, default: () => [] }, candidateEntityIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['save', 'cancel']);
 const action = ref('update'), reason = ref(''), error = ref('');

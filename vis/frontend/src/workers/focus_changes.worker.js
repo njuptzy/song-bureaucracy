@@ -3,7 +3,7 @@
  */
 // Keep the dataset and compact facts cache alive between focus navigation queries.
 // Exhaustive candidate checks run off the UI thread, including long empty spans.
-import { focusChangeSteps } from "../domain/focus_change_navigation.js";
+import { focusChangeSteps } from "../domain/change_analysis.js";
 
 let data = null;
 let activeJob = null;

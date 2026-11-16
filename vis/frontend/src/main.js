@@ -4,7 +4,7 @@
 import { createApp } from "vue";
 import App from "./App.vue";
 import "./styles.css";
-import paperUrl from "./assets/latest-timeline/paper.png";
+import paperUrl from "./assets/timeline/paper.png";
 import { installHoverTips } from "./utils/hover_tip.js";
 
 createApp(App).mount("#app");

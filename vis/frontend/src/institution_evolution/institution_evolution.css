@@ -1,0 +1,437 @@
+@font-face {
+  font-family: FZQingKeBenYueSongS;
+  src: url("/api/design/fzqing.ttf") format("truetype"), url("/font.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* 与主项目（vis/frontend）同一套设计稿用色 */
+  --paper: #f5f3ec;
+  --paper-deep: #eceade;
+  --ink: #351704;
+  --ink-soft: #756156;
+  --trunk: #351704;
+  --bu: #563905;
+  --head: #756156;
+  --leaf: #918069;
+  --gold: #918069;
+  --gold-soft: #cdbda8;
+  --accent: #a0432e;
+  --line: rgba(86, 57, 5, 0.35);
+  color-scheme: light;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+
+/* 主项目时间轴原稿用的字体名 */
+@font-face {
+  font-family: TimelineFZ;
+  src: url("/api/design/fzqing.ttf") format("truetype"), url("/font.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+html, body {
+  margin: 0;
+  /* 与主项目同一张纸纹底（shared-timeline/paper.png），避免 WebKit 下 fixed 背景重绘抖动与缩放错位 */
+  background: var(--paper) url("../assets/timeline/paper.png") center / cover no-repeat;
+  color: var(--ink);
+  font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+}
+
+.page-head {
+  padding: 22px 28px 10px;
+  display: grid;
+  grid-template-columns: minmax(280px, auto) 1fr;
+  column-gap: 28px;
+  row-gap: 10px;
+  align-items: center;
+}
+
+.title-block h1 {
+  margin: 0;
+  font-family: FZQingKeBenYueSongS, "Songti SC", serif;
+  font-weight: normal;
+  font-size: 34px;
+  letter-spacing: 4px;
+  color: var(--trunk);
+}
+
+.title-block .range {
+  font-size: 13px;
+  color: var(--ink-soft);
+  letter-spacing: 1px;
+}
+
+.intro {
+  margin: 0;
+  max-width: 760px;
+  padding-left: 22px;
+  border-left: 2px solid var(--trunk);
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend svg { overflow: visible; }
+
+.fit { font-size: 12px; color: var(--ink-soft); cursor: pointer; }
+
+.chart-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 0 18px;
+}
+
+#chart { display: block; }
+.fit-width #chart { width: 100%; height: auto; }
+
+.tooltip {
+  position: fixed;
+  z-index: 20;
+  max-width: 360px;
+  padding: 10px 12px;
+  /* 全站统一悬停卡：纸纹底，细墨线框，无投影、无色条 */
+  background: var(--paper) url("../assets/timeline/paper.png") center / cover no-repeat;
+  border: 1px solid rgba(145, 128, 105, 0.6);
+  box-shadow: none;
+  color: #563905;
+  font-size: 12px;
+  line-height: 1.65;
+  pointer-events: none;
+}
+
+.tooltip h3, .drawer h3 {
+  margin: 0 0 4px;
+  font-family: FZQingKeBenYueSongS, "Songti SC", serif;
+  font-weight: normal;
+  font-size: 17px;
+  color: var(--trunk);
+}
+
+.tooltip .muted, .drawer .muted { color: var(--ink-soft); }
+.tooltip ul, .drawer ul { margin: 2px 0 0; padding-left: 16px; }
+.tooltip .hint { margin-top: 4px; color: var(--gold); }
+/* 悬停卡片：与侧栏同一纸墨样式，但只给简要，限高 */
+.tooltip { max-width: 300px; max-height: 320px; overflow: hidden; }
+.tooltip .tip-note { margin: 2px 0 0; color: var(--ink); }
+.tooltip .tip-note .muted { font-size: 11px; }
+.tooltip blockquote { margin: 3px 0 0; padding: 2px 8px; background: transparent; border-left: 2px solid var(--gold-soft); font-size: 11.5px; color: var(--ink-soft); line-height: 1.55; }
+.tooltip .tip-cite { margin: 1px 0 4px; font-size: 11px; color: var(--ink-soft); }
+
+.drawer {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  width: min(420px, 100vw);
+  height: 100vh;
+  overflow-y: auto;
+  padding: 22px 22px 40px;
+  background: #fefefe;
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px rgba(53, 23, 4, 0.14);
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.drawer-close {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  border: 0;
+  background: none;
+  font-size: 24px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.drawer h4 {
+  margin: 16px 0 4px;
+  font-size: 13px;
+  color: var(--bu);
+  border-bottom: 1px solid var(--paper-deep);
+}
+
+.drawer .event { margin: 8px 0; }
+.drawer .event b { color: var(--ink); font-weight: normal; }
+.drawer blockquote {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  background: var(--paper);
+  border-left: 2px solid var(--gold-soft);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* SVG */
+.phase-name { font-family: FZQingKeBenYueSongS, "Songti SC", serif; fill: #563905; }
+.phase-sub { fill: #918069; }
+/* 分期表头：照原项目时间线的帝号一行，细墨线、短竖线分隔 */
+.phase-rule { stroke: #563905; stroke-width: 0.82; stroke-opacity: 0.55; }
+.phase-separator { stroke: #563905; stroke-width: 0.82; stroke-opacity: 0.45; }
+.section-label { font-family: FZQingKeBenYueSongS, "Songti SC", serif; fill: var(--trunk); }
+.band { cursor: pointer; }
+.band:hover { filter: brightness(1.12); }
+.band-label { fill: var(--band-text, var(--paper)); pointer-events: none; font-family: FZQingKeBenYueSongS, "Songti SC", serif; font-weight: normal; }
+.leaf-label { fill: var(--bu); pointer-events: none; }
+.note { fill: var(--ink-soft); pointer-events: none; }
+.note-exit { fill: #866d6d; }
+.annotation { fill: var(--ink); pointer-events: none; }
+.annotation .date { fill: var(--accent); }
+.axis-year { fill: var(--ink-soft); }
+.milestone-date { font-weight: bold; fill: var(--ink); }
+.milestone-text { fill: var(--ink-soft); }
+.cursor-line { stroke: var(--trunk); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.cursor-label { fill: var(--trunk); pointer-events: none; }
+.card-title { fill: var(--ink); }
+.card-text { fill: var(--ink-soft); }
+
+/* Always fit the entire vector drawing to the available page width. Keep the
+   internal label-aware coordinates; resize both axes together, never crop. */
+html, body { width: 100%; max-width: 100%; overflow-x: clip; }
+.chart-scroll { width: 100%; min-width: 0; overflow-x: clip; }
+#chart { width: 100%; max-width: 100%; height: auto; }
+@media (max-width: 700px) {
+  .page-head { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; }
+  .intro { padding-left: 12px; }
+}
+
+/* Documentation is available on demand, without taking chart height. */
+.chart-help { position: fixed; top: 3px; right: 4px; z-index: 25; }
+.chart-help > summary { list-style: none; cursor: pointer; width: 22px; height: 22px; text-align: center; font: 20px/22px Georgia, serif; color: var(--ink-soft); }
+.chart-help > summary::-webkit-details-marker { display: none; }
+.chart-help > summary:focus-visible { outline: 2px solid var(--gold); }
+.help-content { position: absolute; top: 28px; right: 4px; width: min(460px, calc(100vw - 24px)); padding: 18px; background: var(--paper); border: 1px solid var(--line); box-shadow: 0 5px 20px #35170420; }
+.help-content .title-block h1 { font-size: 20px; letter-spacing: 1px; }
+.help-content .range { display: block; margin-top: 6px; font-size: 11px; }
+.help-content .intro { border: 0; padding: 0; margin: 12px 0; }
+.help-content .legend { display: grid; gap: 8px; }
+
+/* 详情里的编制表：职位 × 时段 × 员额 */
+.drawer .staff-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+.drawer .staff-table th, .drawer .staff-table td { border-bottom: 1px solid rgba(86, 57, 5, 0.15); padding: 3px 4px; text-align: left; vertical-align: top; }
+.drawer .staff-table th { color: var(--ink-soft); font-weight: normal; }
+.drawer .staff-table td:last-child { white-space: nowrap; }
+
+/* 详情里的辞典原文 */
+.drawer .entry { margin: 4px 0 10px; }
+.drawer .entry-head, .drawer details.entry summary { color: var(--ink-soft); font-size: 12px; margin-bottom: 2px; cursor: default; }
+.drawer details.entry summary { cursor: pointer; }
+.drawer .entry p { margin: 2px 0 4px; }
+.drawer .entry dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; font-size: 12.5px; }
+.drawer .entry dt { color: var(--bu); white-space: nowrap; }
+.drawer .entry dd { margin: 0; }
+
+/* ── 直属版左栏：照主项目层级视图左栏（细褐框、方正悦宋小标题加下划线与 ▾、书脊式分类签、细框按钮） */
+.side-layout { display: flex; height: 100vh; }
+.side-layout .chart-scroll { flex: 1; min-width: 0; overflow-y: auto; padding-bottom: 0; scrollbar-gutter: stable; }
+.side-panel { flex: none; width: 236px; margin: 8px 0 8px 10px; padding: 6px 12px 10px; border: 1px solid #918069; display: flex; flex-direction: column; gap: 4px; overflow: hidden; color: #563905; }
+.side-section { display: flex; flex-direction: column; min-height: 0; }
+.side-section.side-grow { flex: 1; }
+.side-section.is-folded { flex: none; }
+.side-section.is-folded .side-body { display: none; }
+.side-title { margin: 6px 0 6px; font-weight: normal; }
+.side-title button { font: 18px/1.4 TimelineFZ, "Songti SC", serif; color: #351704; background: none; border: 0; padding: 0 0 3px; border-bottom: 1px solid #918069; width: 145px; text-align: left; cursor: pointer; }
+.side-title button span { font-size: 11px; margin-left: 4px; vertical-align: middle; }
+.side-section.is-folded .side-title button span { display: inline-block; transform: rotate(-90deg); }
+.spines { display: flex; gap: 12px; padding: 4px 2px 6px; }
+.spine { writing-mode: vertical-rl; width: 25px; height: 78px; padding: 6px 0 10px; font: 14px/25px TimelineFZ, serif; letter-spacing: 1px; text-align: center; color: #563905; background: #fefefe; border: 1px solid #756156; border-radius: 3px 3px 1px 1px; box-shadow: inset 0 -4px 0 -2px #fefefe, inset 0 -5px 0 -2px #918069, inset 0 -8px 0 -5px #fefefe, inset 0 -9px 0 -5px #918069; }
+.spine.is-active { background: #918069; color: #fbf8f1; box-shadow: inset 0 -4px 0 -2px #918069, inset 0 -5px 0 -2px #fbf8f1; }
+.side-search { width: 100%; height: 24px; padding: 0 8px; font: 12px "Songti SC", serif; color: #563905; background: #fefefe; border: 1px solid #918069; border-radius: 0; }
+.side-search:focus { outline: 1px solid #563905; }
+.side-buttons { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 8px; }
+.side-buttons button { height: 22px; padding: 0; font: 12px TimelineFZ, serif; color: #563905; background: #fefefe; border: 1px solid #918069; cursor: pointer; }
+.side-buttons button.is-on { background: #a5a68d4d; border-color: #563905; }
+.side-results { margin-top: 6px; max-height: 150px; overflow: auto; font-size: 12.5px; }
+.side-results:empty { display: none; }
+.side-results button { display: block; width: 100%; text-align: left; padding: 3px 4px; font: inherit; font-family: "Songti SC", serif; color: #563905; background: none; border: 0; border-bottom: 1px solid #91806930; cursor: pointer; }
+.side-results button:hover { background: #91806920; }
+.side-results small { color: #918069; margin-left: 6px; }
+.side-scroll { flex: 1; min-height: 0; overflow: auto; font: 12.5px/1.65 "Songti SC", serif; color: #563905; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #918069 transparent; }
+.side-scroll h3 { margin: 2px 0 4px; font: 16px TimelineFZ, serif; color: #351704; }
+.side-scroll h4 { margin: 10px 0 3px; font: 13px TimelineFZ, serif; color: #756156; border-bottom: 1px solid #91806940; }
+.side-scroll ul { margin: 2px 0; padding-left: 16px; }
+.side-scroll .muted { color: #918069; }
+.side-scroll .event { margin: 6px 0; }
+.side-scroll .event b { font-weight: normal; color: #a0432e; }
+.side-scroll blockquote { margin: 3px 0 0; padding: 2px 6px; border-left: 2px solid #cdbda8; color: #756156; font-size: 12px; }
+.side-scroll .staff-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.side-scroll .staff-table th, .side-scroll .staff-table td { border-bottom: 1px solid #91806930; padding: 2px 3px; text-align: left; vertical-align: top; }
+.side-scroll .entry dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; }
+.side-scroll .entry dt { color: #563905; white-space: nowrap; }
+.side-scroll .entry dd { margin: 0; }
+.side-scroll .entry-head, .side-scroll details.entry summary { color: #918069; font-size: 11.5px; }
+/* 搜索、点选时：不相干的机构变淡 */
+#chart.has-focus:not(.is-selected-view) .band:not(.is-match) { opacity: 0.18; }
+#chart .band.is-selected path, #chart .band.is-selected rect { stroke: #a0432e; stroke-width: 1.2; }
+
+/* 书脊式条带：白底加橄榄灰细边（主项目书脊描边色 #918069）；三司根块与主带上的字用浅色 */
+[data-palette="spine"] #chart .band rect, [data-palette="spine"] #chart .band path { stroke: #918069; stroke-width: 0.8; }
+[data-palette="spine"] #chart .hierarchy-join { stroke: #918069; stroke-width: 0.8; }
+/* 层级靠嵌套：底色逐层变浅（第 1 层浅褐、第 2 层近白、第 3 层纸白），每层都留一道细边、往里一层更浅更细，
+   相邻两层的底色差要看得出来；只靠底色、不描边时纸墨色系里几层分不开（段的起止也看不清） */
+[data-palette="spine"] #chart .band[data-depth="1"]:not(.is-selected) > rect,
+[data-palette="spine"] #chart .band[data-depth="1"]:not(.is-selected) > path { fill: rgba(145, 128, 105, 0.22); stroke: rgba(117, 97, 86, 0.6); stroke-width: 0.8; }
+[data-palette="spine"] #chart .band[data-depth="2"]:not(.is-selected) > rect,
+[data-palette="spine"] #chart .band[data-depth="2"]:not(.is-selected) > path.band-shape { fill: #fffdf8; stroke: #c4b9a5; stroke-width: 0.6; }
+[data-palette="spine"] #chart .band[data-depth="3"]:not(.is-selected) > rect,
+[data-palette="spine"] #chart .band[data-depth="4"]:not(.is-selected) > rect,
+[data-palette="spine"] #chart .band[data-depth="3"]:not(.is-selected) > path.band-shape,
+[data-palette="spine"] #chart .band[data-depth="4"]:not(.is-selected) > path.band-shape { fill: #ffffff; stroke: #d6cdbd; stroke-width: 0.5; }
+[data-palette="spine"] #chart .family-frame[data-depth="1"] { fill: rgba(145, 128, 105, 0.22); }
+/* 聚焦时组框只在上级自己那一行铺底色（下伸包住下级的部分只留外框线），颜色与组框一致 */
+[data-palette="spine"] #chart .family-frame-head[data-depth="1"] { fill: rgba(145, 128, 105, 0.22); }
+[data-palette="spine"] #chart .family-frame-head[data-depth="2"] { fill: #fffdf8; }
+[data-palette="spine"] #chart .family-frame-head[data-depth="3"] { fill: #ffffff; }
+[data-palette="spine"] #chart .family-frame[data-depth="2"] { fill: #fffdf8; }
+[data-palette="spine"] #chart .family-frame[data-depth="3"] { fill: #ffffff; }
+/* 上下级组框：灰褐实线，比下级机构的虚线框更清楚；不随存续状态变虚、变淡（不确定性只画在机构自己的框上） */
+[data-palette="spine"] #chart .family-frame { stroke: #756156; stroke-width: 1.3; stroke-dasharray: none; }
+/* 时间不确定用清楚的完整虚线表达，浅底与边框分别控制。 */
+[data-palette="spine"] #chart .band:not(.is-selected) > .possible-outline,
+[data-palette="spine"] #chart .band[data-depth]:not(.is-selected) > rect.possible-outline,
+[data-palette="spine"] #chart .band[data-depth]:not(.is-selected) > path.possible-outline,
+[data-palette="spine"] #chart .band.possible-outline:not(.is-selected) {
+  stroke: #756156;
+  stroke-opacity: 0.9;
+  stroke-width: 0.9;
+}
+[data-palette] #chart .trunk-label { fill: #fbf8f1; }
+#chart.is-selected-view .band.is-selected,
+#chart.is-selected-view .band.is-selected path,
+#chart.is-selected-view .band.is-selected rect, #chart.is-selected-view .band.is-selected path.band-shape { stroke: var(--accent); stroke-width: 1.6; }
+
+/* 悬停聚焦：悬停的机构（各段色带、出根连线、名称、注记）照常，其余虚化 */
+/* 虚化与恢复都渐变（所有图层的直接子元素，不只是认出归属的）。只在悬停、选中及其复原期间（.hover-anim）生效，
+   不影响收展下级时逐帧驱动的动画 */
+#chart.hover-anim .chart-zoom > g > *, #chart.hover-anim .chart-zoom [data-entity-id], #chart.hover-anim .chart-zoom .band { transition: opacity 0.35s ease; }
+#chart.is-hovering:not(.is-selected-view) .chart-zoom > g:not(.grid-layer):not(.overlay-layer) > *:not(.hover-on):not(.ctx-summary):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.15; }
+#chart.is-hovering:not(.is-selected-view) .chart-zoom .hover-related { opacity: 0.6; }
+/* 固定焦点仍保留完整上下文；淡显条带及按钮继续接收点击。 */
+#chart.is-selected-view .chart-zoom > g:not(.grid-layer):not(.overlay-layer):not(.top-event-notes):not(.far-links) > *:not(.root-strip):not(.ctx-summary):not(.hover-on):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.26; }
+#chart.is-selected-view .chart-zoom .hover-related { opacity: 0.8; }
+/* 相关机构的组框保持原色，层级关系不被聚焦淡化 */
+#chart.is-selected-view .chart-zoom .family-frame.hover-related,
+#chart.is-hovering .chart-zoom .family-frame.hover-related { opacity: 1; }
+/* 编制层里同时有聚焦机构的编制行和别的机构的 ◆：按条目各自虚化，不因整层含聚焦元素而全部照常 */
+#chart.is-hovering:not(.is-selected-view) .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.15; }
+#chart.is-selected-view .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.26; }
+#chart .direct-toggles [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#chart.is-hovering .chart-zoom .hover-on, #chart.is-hovering .chart-zoom .hover-on * { opacity: 1; }
+
+/* 悬停或选中时，与之有演变关系的行临时移到它下面：位移与根块弧线落点都用过渡；默认演变线在重排时淡出（重排后另按新位置画） */
+#chart.hover-anim .chart-zoom .row-mover { transition: transform 0.6s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.35s ease; }
+#chart.hover-anim .chart-zoom .hierarchy-join { transition: opacity 0.35s ease; }
+#chart.hover-anim .far-links { transition: opacity 0.35s ease; }
+/* 悬停新画的连线与补写名称淡入；要挪行的等行到位（0.6 秒）再淡入 */
+@keyframes evolution-appear { from { opacity: 0; } to { opacity: 1; } }
+#chart .appear { animation: evolution-appear 0.35s ease both; }
+#chart .appear-late { animation: evolution-appear 0.4s ease 0.55s both; }
+#chart.is-reordered .far-links { opacity: 0; }
+/* 聚焦的上下文细带：不写字、不画注记与收展钮（悬停时另补名称） */
+#chart .chart-zoom .ctx-hidden { display: none; }
+
+/* 嵌入原项目层级视图主区：左栏、图例由原项目提供，这里只留图 */
+body.is-embedded .side-panel, body.is-embedded .chart-help { display: none; }
+body.is-embedded { background: transparent; }
+
+/* 分合：注字（合、分、改）带纸色描边，压在线上也看得清 */
+#chart .link-kind { fill: #f4f1ea; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
+
+/* 编制层：最深一层，近白底、浅细边；吏用虚线框 */
+#chart .staff-cell { fill: #fffefb; stroke: #c9bfae; stroke-width: 0.5; }
+/* 吏员不再用虚线框区分（虚线表示“可能”），靠“官员、吏员”分组小标题区分。 */
+#chart .staff-text { fill: #563905; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
+#chart .staff-change { cursor: help; }
+
+
+/* 去向沿用纸色与宋体；完整名称换行，不使用省略或虚线按钮边框。 */
+.external-endpoint-badge { cursor: pointer; outline-color: #918069; }
+.external-endpoint-badge .destination-paper { fill: transparent; pointer-events: all; }
+.external-endpoint-badge:hover text, .external-endpoint-badge:focus text { fill: #a0432e; }
+.tooltip.tooltip--destination {
+  box-sizing: border-box;
+  max-width: min(360px, calc(100vw - 16px));
+  padding: 12px 14px;
+  background: #f5f3ec url("../assets/timeline/paper.png") center / cover no-repeat;
+  color: #563905;
+  border: 1px solid rgba(145, 128, 105, 0.6);
+  box-shadow: none;
+  border-radius: 0;
+  font-family: AdobeSongStd-Light-GBpc-EUC-H, "Songti SC", serif;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.tooltip--destination h3 { font-size: 17px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.tooltip--destination blockquote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 2px solid #b4a58d;
+  background: transparent;
+}
+.tooltip--destination .muted, .tooltip--destination .hint { font-size: 12px; color: #756156; }
+
+@font-face {
+  font-family: AdobeSongStd-Light-GBpc-EUC-H;
+  src: url("/api/design/adobe-song.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 事件图标与左栏时间线、详情联动：可点；对应的记载被点选（is-linked）或悬停（is-hover-linked）时图标放大加圈 */
+/* 缩放原点常驻在图标自身中心：只在悬停时设原点，移开时原点先跳回画布左上角，缩回的过渡就成了一段位移 */
+#chart .event-link { cursor: pointer; transform-box: fill-box; transform-origin: center; }
+#chart .event-link:hover, #chart .event-link.is-hover-linked, #chart .event-link.is-linked {
+  opacity: 1 !important; transform: scale(1.7);
+  filter: drop-shadow(0 0 1.5px rgba(160, 67, 46, 0.9));
+}
+#side-timeline .is-linked, #side-detail .is-linked { background: rgba(145, 128, 105, 0.16); box-shadow: inset 2px 0 #a0432e; }
+
+/* 聚焦时并入“其余 N 个机构”灰带的机构不画（连线另在悬停层照画） */
+#chart .ctx-collapsed { display: none; }
+/* 灰带内的名签：悬停、选中或与焦点相关时加深，其余照常浅色 */
+#chart .ctx-summary .ctx-label { cursor: pointer; }
+#chart .ctx-summary .ctx-label.hover-on text, #chart .ctx-summary .ctx-label:hover text { fill: #563905; font-weight: 700; }
+#chart .ctx-summary .ctx-label.hover-on line, #chart .ctx-summary .ctx-label:hover line { stroke: #563905; }
+#chart .ctx-summary .ctx-name { display: none; fill: #563905; font-weight: 700; paint-order: stroke; stroke: rgba(245, 243, 236, 0.95); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+#chart .ctx-summary .ctx-label:hover .ctx-name, #chart .ctx-summary .ctx-label.hover-on .ctx-name { display: inline; }
+/* 灰带细线只作背景：与焦点有关的（连线的另一端）稍深，悬停的最深 */
+#chart .ctx-summary .ctx-label.hover-related line { stroke: #a99a83; }
+/* 连线默认只留两端短标记：注字用连线的花青色，外描一圈纸色，压在色带边上也认得出 */
+#chart .link-stub-tag { fill: #3b5b78; stroke: #f4f1ea; stroke-width: 2.4; stroke-linejoin: round; paint-order: stroke; pointer-events: none; }
+/* 点“合／分／改”小牌展开的分合卡片 */
+#chart .link-card-head { fill: #351704; font-family: FZQingKeBenYueSongS, "Songti SC", serif; }
+#chart .link-card-muted { fill: #918069; }
+#chart .link-card-body { fill: #563905; }
+#chart .link-card-box { fill: #efeae0; stroke: #8f8371; stroke-width: 0.8; }
+#chart .link-card-name { fill: #351704; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
+#chart .link-card-wire { fill: none; stroke: #3b5b78; stroke-width: 1.1; }
+/* 榫卯接头：色带外形本身表示分合（尖头、凹口），分合小图展开时，涉及的各段框线加深 */
+#chart .band.joint-active > rect, #chart .band.joint-active > path.band-shape { stroke: #351704 !important; stroke-width: 1.8 !important; }
+#chart .band-joint:hover { fill: rgba(53, 23, 4, 0.08); }
+#chart .band.joint-related:not(.is-selected) > rect, #chart .band.joint-related:not(.is-selected) > path.band-shape { stroke: #563905 !important; stroke-width: 1.3 !important; }

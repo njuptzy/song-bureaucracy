@@ -12,10 +12,8 @@
  * 等比自适应 1920×1080 设计画板舞台容器：监听宿主尺寸变化、维护设计坐标与屏幕客户区像素的双向仿射映射。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
-import { DESIGN_CANVAS, fitDesignCanvas } from '../layout/design_canvas.js';
-import { stageMapping, designToClient, designMatrixToClient, clientToDesign, designRectToClient,
-  clientRectToDesign, clientToContainer, clientRectToContainer, isStageMappingReady } from './geometry.js';
-import { readContainerMapping } from './surface_mapping.js';
+import { DESIGN_CANVAS, fitDesignCanvas } from "../layout/panel_layout.js";
+import { stageMapping, designToClient, designMatrixToClient, clientToDesign, designRectToClient, clientRectToDesign, clientToContainer, clientRectToContainer, isStageMappingReady, readContainerMapping } from "./geometry.js";
 
 const emit = defineEmits(['resize', 'ready-change']);
 const host = ref(null);

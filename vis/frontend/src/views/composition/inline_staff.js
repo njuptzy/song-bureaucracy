@@ -1,6 +1,6 @@
-import * as d3 from 'd3';
-import { staffEdgeStateOf } from '../../domain/staff_state.js';
-import { INLINE_COMPOSITION } from '../../layout/inline_composition.js';
+import * as d3 from "d3";
+import { staffEdgeStateOf } from "../../domain/composition.js";
+import { INLINE_COMPOSITION, clampCompositionScroll, compositionSliderGeometry, compositionScrollAfterDrag, layoutInlineComposition, INLINE_TITLE_POLYGON_BOUNDS } from "../../layout/composition_layout.js";
 
 /** Render officers and a single opened page; selection/navigation are host actions. */
 export function renderInlineStaff({ compositionContent, officialTemplate, pageTemplate,
@@ -193,4 +193,309 @@ export function renderInlineStaff({ compositionContent, officialTemplate, pageTe
   }
 
 
+}
+
+/**
+ * @file 内嵌编制详情卡片横向滚动与滑块交互绑定模块。
+ * 为卡片内部的裁剪视口绑定滚轮事件、滑块轨道点击定位与滑块拖拽平移，所有监听器随卡片 DOM 生命周期自动销毁。
+ */
+
+/**
+ * 为内嵌编制卡片绑定横向滚动控制（滚轮、滑块点击与滑块拖拽），并同步更新内容组平移与滑块位置。
+ * 事件处理器仅挂载在当前卡片 DOM 节点上，随卡片卸载而自然释放。
+ *
+ * @param {object} options - 滚动绑定参数
+ * @param {SVGGElement} options.card - 内嵌详情卡片根 SVG 组元素
+ * @param {object} options.geometry - 内嵌编制面板几何参数（含 `panelWidth`、`totalContentWidth`、`scrollOffset`、`maxScroll`）
+ * @param {SVGRectElement|null} options.panelRect - 卡片背景面板矩形元素
+ * @param {SVGElement|null} options.panelTrack - 底部滚动条轨道元素
+ * @param {SVGElement|null} options.panelProgress - 底部滚动条滑块元素
+ * @param {SVGGElement} options.compositionContent - 承载官职书脊与书页的可平移内容组
+ * @param {SVGGElement} options.compositionViewport - 施加裁剪路径的内嵌编制视口组
+ * @param {Function} options.onScroll - 滚动偏移更新时的回调，接收裁剪后的最新偏移量
+ * @returns {void}
+ */
+export function bindInlineScroll({ card, geometry, panelRect, panelTrack, panelProgress,
+  compositionContent, compositionViewport, onScroll }) {
+  const panelWidth = geometry.panelWidth;
+  let cardScrollOffset = geometry.scrollOffset;
+  const slider = compositionSliderGeometry({
+    panelWidth,
+    totalContentWidth: geometry.totalContentWidth,
+    scrollOffset: geometry.scrollOffset,
+    maxScroll: geometry.maxScroll,
+  });
+  const sliderEnabled = slider.enabled;
+  const { thumbWidth, thumbTravel } = slider;
+  const updateCompositionScroll = (nextOffset) => {
+    cardScrollOffset = clampCompositionScroll(nextOffset, geometry.maxScroll);
+    onScroll(cardScrollOffset);
+    compositionContent.setAttribute(
+      "transform",
+      `translate(${-cardScrollOffset} 0)`
+    );
+    if (panelProgress && sliderEnabled) {
+      const thumbX = INLINE_COMPOSITION.panelX
+        + compositionSliderGeometry({
+          panelWidth,
+          totalContentWidth: geometry.totalContentWidth,
+          scrollOffset: cardScrollOffset,
+          maxScroll: geometry.maxScroll,
+        }).thumbOffset;
+      panelProgress.setAttribute("x", String(thumbX));
+    }
+  };
+
+  if (panelTrack) {
+    panelTrack.removeAttribute("transform");
+    panelTrack.setAttribute("x", String(INLINE_COMPOSITION.panelX));
+    panelTrack.setAttribute("y", String(INLINE_COMPOSITION.trackY));
+    panelTrack.setAttribute("width", String(panelWidth));
+    panelTrack.setAttribute("height", "2.77");
+    panelTrack.style.display = sliderEnabled ? "" : "none";
+  }
+  if (panelProgress) {
+    panelProgress.removeAttribute("transform");
+    panelProgress.setAttribute("y", String(INLINE_COMPOSITION.trackY - 0.7));
+    panelProgress.setAttribute("width", String(thumbWidth));
+    panelProgress.setAttribute("height", "4.2");
+    panelProgress.setAttribute("rx", "2.1");
+    panelProgress.style.display = sliderEnabled ? "" : "none";
+    panelProgress.style.cursor = sliderEnabled ? "grab" : "default";
+  }
+  if (sliderEnabled && panelProgress) {
+    const sliderHitArea = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    sliderHitArea.classList.add("inline-composition-slider-hit-area");
+    sliderHitArea.setAttribute("x", String(INLINE_COMPOSITION.panelX));
+    sliderHitArea.setAttribute("y", String(INLINE_COMPOSITION.trackY - 5));
+    sliderHitArea.setAttribute("width", String(panelWidth));
+    sliderHitArea.setAttribute("height", "12");
+    sliderHitArea.setAttribute("fill", "transparent");
+    sliderHitArea.style.cursor = "ew-resize";
+    card.insertBefore(sliderHitArea, panelProgress);
+    d3.select(sliderHitArea).on("click.inline-composition-slider", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const [pointerX] = d3.pointer(event, card);
+      const desiredThumbOffset = Math.max(
+        0,
+        Math.min(thumbTravel, pointerX - INLINE_COMPOSITION.panelX - thumbWidth / 2)
+      );
+      updateCompositionScroll(desiredThumbOffset / Math.max(1, thumbTravel) * geometry.maxScroll);
+    });
+  }
+  updateCompositionScroll(geometry.scrollOffset);
+
+
+  const scrollComposition = (event) => {
+    if (!sliderEnabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY)
+      ? event.deltaX
+      : event.deltaY;
+    updateCompositionScroll(cardScrollOffset + delta);
+  };
+  compositionViewport.addEventListener("wheel", scrollComposition, { passive: false });
+  panelRect?.addEventListener("wheel", scrollComposition, { passive: false });
+  if (panelProgress && sliderEnabled) {
+    d3.select(panelProgress).call(
+      d3.drag()
+        .on("start", (event) => {
+          event.sourceEvent?.stopPropagation();
+          panelProgress.style.cursor = "grabbing";
+        })
+        .on("drag", (event) => {
+          updateCompositionScroll(compositionScrollAfterDrag({
+            currentOffset: cardScrollOffset,
+            deltaX: event.dx,
+            maxScroll: geometry.maxScroll,
+            thumbTravel,
+          }));
+        })
+        .on("end", () => {
+          panelProgress.style.cursor = "grab";
+        })
+    );
+  }
+
+}
+
+/**
+ * @file 层级视图内嵌编制详情卡片控制器模块。
+ * 负责维护展开机构卡片的横向滚动偏移，协调内嵌编制几何计算、裁剪视口生成、滚动交互绑定与官职书脊渲染。
+ * 所有历史模型与选中状态均经命名只读端口读取，不直接持有或修改业务实体状态。
+ */
+
+/**
+ * 创建层级视图内嵌编制卡片控制器实例；仅维护卡片滚动偏移，其余历史数据与选中状态通过只读端口读取。
+ *
+ * @param {object} options - 控制器依赖配置
+ * @param {object} options.model - 编制模型，提供机构可显示编制列表与当步变化官职集合
+ * @param {Function} options.getData - 读取完整数据集的回调
+ * @param {Function} options.getIndex - 读取实体索引表的回调
+ * @param {Function} options.getSnapshot - 读取当前时间截面快照的回调
+ * @param {Function} options.getSelection - 读取展开卡片、选中官职及跳转高亮状态的回调
+ * @param {object} options.presentation - 节点标题排版、行变化标记与卡片装饰呈现接口
+ * @param {object} options.actions - 宿主交互动作集合（如收起卡片、选中官职）
+ * @returns {object} 内嵌编制几何查询、详情卡片渲染方法及滚动偏移读写访问器
+ */
+export function createInlineCompositionController({ model, getData, getIndex, getSnapshot,
+  getSelection, presentation, actions }) {
+  let scrollOffset = 0;
+  /**
+   * 计算指定机构在内嵌编制面板中的几何布局参数（面板宽度、内容总宽、最大滚动量与书脊横坐标）。
+   *
+   * @param {number} entityId - 目标机构实体编号
+   * @returns {object} 内嵌编制面板与官职书脊的几何布局结果
+   */
+  function inlineCompositionGeometry(entityId) {
+    return layoutInlineComposition({ entityId, staff: model.displayStaffFor(entityId),
+      changedOfficials: model.stepCompositionOfficials(entityId), ...getSelection(), scrollOffset });
+  }
+  /**
+   * 克隆设计稿模板并在层级树图层中就地渲染展开的机构编制详情卡片。
+   *
+   * @param {SVGSVGElement} svg - 根 SVG 画布元素（用于挂载裁剪路径定义）
+   * @param {SVGGElement} layer - 层级树动态内容图层
+   * @param {SVGGElement|null} templateGroup - 设计稿内嵌详情卡片模板组
+   * @param {object|null} layout - 机构节点在设计坐标系中的锚点布局位置
+   * @param {object|null} entity - 机构实体对象
+   * @param {object|null} [nodeData=null] - 层级树节点附加数据（如虚影标识）
+   * @returns {void}
+   */
+  function renderInlineDetailCard(svg, layer, templateGroup, layout, entity, nodeData = null) {
+
+    if (!templateGroup || !layout || !entity) return;
+    const card = templateGroup.cloneNode(true);
+    card.classList.add("inline-design-detail", "dynamic-tree-node");
+    card.dataset.entityId = String(entity.id);
+    card.dataset.layoutId = String(entity.id);
+    if (getSelection().reparentChildId === entity.id) card.classList.add("hierarchy-drop-preview");
+    card.setAttribute("transform", `translate(${layout.x - 763.56} ${layout.y - 196.11})`);
+
+    const titleLabel = card.querySelector('[data-glyph-part="institution-label"]');
+    presentation.fitNodeLabel(titleLabel, entity.title, INLINE_TITLE_POLYGON_BOUNDS);
+
+    const geometry = inlineCompositionGeometry(entity.id);
+    const officialGroups = [...card.children].filter(
+      (element) => element.tagName.toLowerCase() === "g" && element.querySelector('[data-glyph-part="staff-label"]')
+    );
+    const officialTemplate = card.querySelector('[data-glyph-part="staff-template"]');
+    const pageGroup = card.querySelector('[data-glyph-part="duty-group"]');
+    const pageTemplate = pageGroup?.cloneNode(true);
+    officialGroups.forEach((group) => group.remove());
+    pageGroup?.remove();
+
+    // 设计稿中的七栏摘要在机构详情页重复信息且挤压核心编制视图，整体移除。
+    const directoryLabel = card.querySelector('[data-glyph-part="directory-label"]');
+    directoryLabel?.parentElement?.remove();
+
+    const panelRect = card.querySelector('[data-glyph-part="inline-panel"]');
+    if (panelRect) {
+      panelRect.setAttribute("y", String(INLINE_COMPOSITION.panelY));
+      panelRect.setAttribute("height", String(INLINE_COMPOSITION.panelHeight));
+      panelRect.setAttribute("width", String(geometry.panelRight - INLINE_COMPOSITION.panelX));
+    }
+    const panelBorder = card.querySelector('[data-glyph-part="inline-panel-border"]');
+    if (panelBorder) {
+      panelBorder.setAttribute("x1", String(geometry.panelRight + 2.42));
+      panelBorder.setAttribute("x2", String(geometry.panelRight + 2.42));
+      panelBorder.setAttribute("y1", String(INLINE_COMPOSITION.panelY));
+      panelBorder.setAttribute("y2", String(INLINE_COMPOSITION.panelY + INLINE_COMPOSITION.panelHeight));
+    }
+    const panelTrack = card.querySelector('[data-glyph-part="panel-track"]');
+    const panelProgress = card.querySelector('[data-glyph-part="panel-progress"]');
+    const panelWidth = geometry.panelWidth;
+
+    const clipId = `inline-composition-clip-${String(nodeData?.id ?? entity.id).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+    const clipPath = document.createElementNS("http://www.w3.org/2000/svg", "clipPath");
+    clipPath.id = clipId;
+    clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
+    const clipRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    clipRect.setAttribute("x", String(INLINE_COMPOSITION.panelX));
+    clipRect.setAttribute("y", String(INLINE_COMPOSITION.panelY));
+    clipRect.setAttribute("width", String(panelWidth));
+    clipRect.setAttribute("height", String(INLINE_COMPOSITION.panelHeight));
+    clipPath.appendChild(clipRect);
+    svg.querySelector("defs")?.appendChild(clipPath);
+    const compositionViewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    compositionViewport.classList.add("inline-composition-scroll-viewport");
+    compositionViewport.setAttribute("clip-path", `url(#${clipId})`);
+    const compositionContent = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    compositionContent.classList.add("inline-composition-scroll-content");
+    compositionViewport.appendChild(compositionContent);
+
+    bindInlineScroll({ card, geometry, panelRect, panelTrack, panelProgress,
+      compositionContent, compositionViewport,
+      onScroll: offset => { if (entity.id === getSelection().expandedDetailId) scrollOffset = offset; },
+    });
+    renderInlineStaff({ compositionContent, officialTemplate, pageTemplate,
+      geometry, entity, entities: getIndex().entityMap, data: getData(), snapshot: getSnapshot(),
+      selection: getSelection(), presentation, actions });
+    card.appendChild(compositionViewport);
+
+    card.setAttribute("aria-label", `${entity.title}：点击官职翻开详情书页，点击机构书脊收起`);
+    d3.select(card)
+      .on("click.inline-detail", (event) => event.stopPropagation())
+      .on("dblclick.inline-detail", (event) => event.stopPropagation());
+    if (titleLabel?.parentElement) {
+      titleLabel.parentElement.style.cursor = "zoom-out";
+      if (!nodeData?.isGhost) {
+        titleLabel.parentElement.setAttribute("tabindex", "0");
+        presentation.appendRowChanges(titleLabel.parentElement, INLINE_TITLE_POLYGON_BOUNDS, { id: entity.id, title: entity.title });
+      }
+      d3.select(titleLabel.parentElement).on("click.inline-detail-close", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        actions.closeCard(entity.id);
+      });
+    }
+    presentation.decorateCard(card, titleLabel, entity, nodeData);
+    layer.appendChild(card);
+  }
+  return { inlineCompositionGeometry, renderInlineDetailCard,
+    get scrollOffset() { return scrollOffset; }, set scrollOffset(value) { scrollOffset = value; } };
+}
+
+/**
+ * @file 内嵌编制卡片中翻开的官职执掌详情书页更新模块。
+ * 按官职详情异步加载状态同步书页内的执掌文本锚点属性与无障碍提示。
+ */
+
+/**
+ * 更新内嵌编制详情卡片中已翻开的官职书页内容与修订号，驱动外层 HTML 文本叠加层同步重绘。
+ *
+ * @param {SVGGElement} page - 官职详情书页 SVG 元素
+ * @param {object} options - 书页更新依赖配置
+ * @param {Function} options.getEntity - 按 ID 获取官职实体对象的函数
+ * @param {Function} options.getStatus - 获取详情异步加载状态表的函数
+ * @param {Function} options.detailValues - 提取官职执掌等详情字段的函数
+ * @param {Function} options.svgElement - 创建 SVG 元素的辅助函数
+ * @param {string} options.font - 执掌正文使用的字体族名称
+ * @returns {void}
+ */
+export function updateInlineOfficialPage(page, { getEntity, getStatus, detailValues, svgElement, font }) {
+  const official = getEntity(Number(page.dataset.inlineOfficialPage));
+  if (!official) return;
+  page.querySelector("text.cls-66")?.remove();
+  const loaded = !getStatus() || getStatus()[official.id] === "loaded";
+  const text = loaded ? detailValues(official).duty : "正在载入…";
+  let content = page.querySelector("[data-inline-duty-anchor]");
+  if (!content) {
+    content = svgElement("rect", {
+      "data-inline-duty-anchor": official.id, x: 822.52, y: INLINE_COMPOSITION.barY + 9,
+      width: INLINE_COMPOSITION.pageWidth - 20, height: INLINE_COMPOSITION.barHeight - 18,
+      fill: "none", "pointer-events": "none",
+    });
+    page.appendChild(content);
+  }
+  content.__htmlText = { text, heading: "执掌", fontFamily: font };
+  content.setAttribute("data-content-revision", String(Number(content.getAttribute("data-content-revision") || 0) + 1));
+  let title = page.querySelector(":scope > title");
+  if (!title) {
+    title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    page.appendChild(title);
+  }
+  title.textContent = text ? `${official.title}：${text}` : official.title;
 }

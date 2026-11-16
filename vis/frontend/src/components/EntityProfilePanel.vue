@@ -47,7 +47,7 @@
  * 右栏实体制度信息面板：按实体聚合展示品秩、员额、职掌、治所等制度属性时间线及其引文悬停提示。
  */
 import { computed, ref, toRaw } from 'vue';
-import { entityProfileRows, hasProfileContent } from '../domain/entity_profile.js';
+import { entityProfileRows, hasProfileContent } from "../domain/entity_detail.js";
 
 const props = defineProps({ data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] } });
 const folded = ref(false);

@@ -8,9 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { collectInstitutionScope, resolveInstitutionRange, buildInstitutionSkeleton, enrichInstitutionData } from './build_institution_evolution.mjs';
 import { readDatabaseEvidence } from './build_evolution_semantics.mjs';
-import { timepointMoment } from '../src/domain/snapshot.js';
-import { filterSongData } from '../src/domain/song_scope.js';
-import { adaptRelationData, projectInstitutionScope } from '../src/institution-evolution/relation_graph.js';
+import { timepointMoment, filterSongData } from "../src/domain/snapshot.js";
+import { adaptRelationData, projectInstitutionScope } from '../src/institution_evolution/relation_graph.js';
 
 /**
  * 对全量核心数据执行轻量级机构沿革预检，排查缺失端点、自环及各宋代机构的候选规模。

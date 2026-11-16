@@ -7,10 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { filterSongData } from '../src/domain/song_scope.js';
-import { buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives, existenceBoundaryMoments, existenceStateOf } from '../src/domain/snapshot.js';
-import { hierarchyTimeState } from '../src/domain/hierarchy_time_encoding.js';
-import { staffEdgeStateOf } from '../src/domain/staff_state.js';
+import { filterSongData, buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives, existenceBoundaryMoments, existenceStateOf } from "../src/domain/snapshot.js";
+import { hierarchyTimeState } from "../src/domain/hierarchy_model.js";
+import { staffEdgeStateOf } from "../src/domain/composition.js";
 import { correctDirectData, readDatabaseEvidence } from './build_evolution_semantics.mjs';
 import { temporalMoment } from './lib/evolution_data_semantics.mjs';
 

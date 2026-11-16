@@ -100,15 +100,12 @@ CBDB = CbdbOffices(find_cbdb_database(REPO_ROOT))
 DICT_TABLE = "chapter1t12"
 DIST_DIR = FRONTEND_DIR / "dist"
 EVOLUTION_BUILD_SCRIPT = FRONTEND_DIR / "scripts/build_institution_evolution.mjs"
-DESIGN_DIR = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /svg格式"
-DESIGN_HIERARCHY_SVG = DESIGN_DIR / "宋代职官体系可视化界面_画板 1 副本 4-01.svg"
-DESIGN_COMPOSITION_SVG = DESIGN_DIR / "宋代职官体系可视化界面_画板 1 副本 4-02.svg"
-DESIGN_TIMELINE_SVG = (
-    REPO_ROOT
-    / "vis/宋代职官体系可视化打包文件 /svg格式/宋代职官体系可视化界面字体转曲_画板 1 副本 4-01.svg"
-)
-DESIGN_FZQING_FONT = FRONTEND_DIR / "src/assets/FZQingKBYSJW-M.TTF"
-DESIGN_ADOBE_SONG_FONT = REPO_ROOT / "vis/宋代职官体系可视化打包文件 /字体/AdobeSongStd-Light.otf"
+DESIGN_DIR = HERE / "assets"
+DESIGN_HIERARCHY_SVG = DESIGN_DIR / "design_hierarchy.svg"
+DESIGN_COMPOSITION_SVG = DESIGN_DIR / "design_composition.svg"
+DESIGN_TIMELINE_SVG = DESIGN_DIR / "design_timeline_outlined.svg"
+DESIGN_FZQING_FONT = FRONTEND_DIR / "src/assets/fz_qingke_ben_yuesong.ttf"
+DESIGN_ADOBE_SONG_FONT = DESIGN_DIR / "adobe_song_std_light.otf"
 
 _cache = {}
 _cache_lock = threading.Lock()

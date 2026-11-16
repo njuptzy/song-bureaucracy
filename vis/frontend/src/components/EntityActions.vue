@@ -20,7 +20,7 @@
  * 实体级修订操作组件：提供删除实体的级联影响预览（关联关系、时间点、引用计数）与理由确认提交。
  */
 import { computed, ref, watch } from 'vue';
-import { revisionRequest } from '../state/revision_api.js';
+import { revisionRequest } from "../state/services.js";
 const props = defineProps({ entity: { type: Object, default: null }, busy: Boolean, locked: Boolean, error: { type: String, default: '' } });
 const emit = defineEmits(['delete']);
 const menu = ref(null), opened = ref(false), loading = ref(false), preview = ref(null), localError = ref('');

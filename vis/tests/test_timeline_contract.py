@@ -23,7 +23,7 @@ class TimelineContractTests(unittest.TestCase):
         self.assertEqual(direct_evidence_sources('X:上下级机构:406:410:T999:end',refs),[('Relationships',633),('Timepoints',999)])
 
     def test_evidence_repair_is_idempotent_and_preserves_traceability(self):
-        from vis.backend.repair_timeline_evidence_scope import repair
+        from vis.backend.migrations.repair_timeline_evidence_scope import repair
         with closing(sqlite3.connect(self.path)) as c, c:
             c.row_factory=sqlite3.Row
             before=[tuple(row) for row in c.execute('SELECT id,source_record_ids,field_overrides,event_type,event_time FROM TimelineEvents ORDER BY id')]

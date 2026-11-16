@@ -52,20 +52,17 @@
  * 顶层应用壳层组件：统筹核心官制数据加载、人工修订草稿工作区、层级拖拽改隶预览、原文检索侧栏与主设计画布协同。
  */
 import ApplicationBoundary from "./app/ApplicationBoundary.vue";
-import { fitDesignCanvas } from "./layout/design_canvas.js";
-import { COMPACT_HEADER_LAYOUT } from "./layout/hierarchy_animation.js";
+import { fitDesignCanvas, focusIdsFromCanvas } from "./layout/panel_layout.js";
+import { COMPACT_HEADER_LAYOUT } from "./layout/hierarchy_motion.js";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import { useApplicationData } from "./app/use_application_data.js";
+import { useApplicationData, createViewComponents } from "./app/use_application_data.js";
 import { useRevisionWorkspace } from "./app/use_revision_workspace.js";
-import { createNavigationStore } from "./state/navigation_store.js";
-import { readCanvasRoute, initialCanvasRouteState } from "./state/route.js";
-import { readSourceSidebarWidth, writeSourceSidebarWidth } from "./state/preferences.js";
+import { createNavigationStore, readCanvasRoute, initialCanvasRouteState } from "./state/navigation.js";
+import { readSourceSidebarWidth, writeSourceSidebarWidth } from "./state/persistence.js";
 import SourceEvidenceSidebar from "./components/SourceEvidenceSidebar.vue";
-import { focusIdsFromCanvas } from "./layout/multi_focus_panels.js";
-import { createViewComponents } from "./app/view_registry.js";
 import HierarchyRelationEditor from "./components/HierarchyRelationEditor.vue";
 import { readCanvasState } from "./state/canvas_state.js";
-import { revisionRequest } from "./state/revision_api.js";
+import { revisionRequest } from "./state/services.js";
 
 const sourceSidebarWidth = ref(readSourceSidebarWidth());
 watch(sourceSidebarWidth, (width) => writeSourceSidebarWidth(width));

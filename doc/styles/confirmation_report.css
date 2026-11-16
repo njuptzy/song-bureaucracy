@@ -1,0 +1,8 @@
+/* 数据整理确认单：用文档标记限定范围，不改变其他笔记（兼容历史 #sansi-confirmation 锚点）。 */
+#write:has(#confirmation-report, #sansi-confirmation) li.md-task-list-item.task-list-done,
+#write:has(#confirmation-report, #sansi-confirmation) li.md-task-list-item.task-list-done p,
+#write:has(#confirmation-report, #sansi-confirmation) li.md-task-list-item.task-list-done li {
+  text-decoration: line-through !important;
+  text-decoration-thickness: 1px !important;
+  text-decoration-color: currentColor !important;
+}

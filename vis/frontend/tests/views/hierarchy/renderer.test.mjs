@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendHierarchyLink } from '../../../src/views/hierarchy/renderer_links.js';
-import { createHierarchyNodeShell, appendHiddenChildBars, appendJumpHighlight } from '../../../src/views/hierarchy/renderer_nodes.js';
+import { appendHierarchyLink, createHierarchyNodeShell, appendHiddenChildBars, appendJumpHighlight } from "../../../src/views/hierarchy/renderer.js";
 class Element {
   constructor(tag, doc) {
     this.tagName=tag;this.ownerDocument=doc;this.children=[];this.attrs={};this.dataset={};

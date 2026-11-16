@@ -57,7 +57,7 @@
  * 模型辅助核验与沿革分期调用记录面板：展示提示词上下文、响应耗时、模型意见缓存及手动重跑入口。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { createModelCallMonitor, modelCallError, modelCallPrompt, modelCallStatusText } from '../state/model_call_monitor.js';
+import { createModelCallMonitor, modelCallError, modelCallPrompt, modelCallStatusText } from "../state/services.js";
 const props = defineProps({ context: { type: Object, default: null } });
 const emit = defineEmits(['result']);
 const state = ref({ payload: null, error: '', actionError: '', loading: false, retrying: false });

@@ -56,7 +56,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
 PAYLOAD_SCHEMA_VERSION = "20260915-dictionary-pages-v2"
 
-# 补抽新增的列（tools/post-extraction/migrate_supplement_schema.py）；旧库没有时按空值处理。
+# 补抽新增的列（tools/post_extraction/migrate_supplement_schema.py）；旧库没有时按空值处理。
 SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system")
 SUPPLEMENT_RELATION_COLUMNS = ("staff_role", "quota_text", "quantity_kind")
 # 官职之间的正副、僚属关系；层级树沿用“上下级机构”的画法一并读取。

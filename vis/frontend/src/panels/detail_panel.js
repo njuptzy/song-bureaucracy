@@ -1,0 +1,596 @@
+import { svgTextLength, svgSubstringLength, svgLocalBounds } from "../stage/svg_geometry.js";
+import { svgElement, DESIGN_TOKENS } from "../design/tokens.js";
+import { canvasSlot, canvasSlots } from "../design/canvas_shell.js";
+import { detailHeaderLayout } from "../domain/entity_detail.js";
+import { DETAIL_PANEL_RIGHT, DETAIL_PANEL_DESIGN_BOTTOM, DETAIL_CONTENT_LEFT_SHIFT, LEFT_PANEL_FONT } from "./left_panel.js";
+import { crossReferencedTitles, entityOriginalSections, resolveEntityDictionary, mentionNames, collectiveDictionaryTitles } from "../domain/dictionary.js";
+import { CHANGE_TYPE_LABELS, changesForEntities, changeSummaryForEntities } from "../domain/transition_model.js";
+import { ref, nextTick } from "vue";
+import { relationBasisPayload as buildRelationEvidence } from "../domain/relation.js";
+import { hierarchyTimeEncoding } from "../domain/hierarchy_model.js";
+
+/**
+ * 左栏词条详情区 SVG 标题栏、分页锚点与空状态宿主桥接模块。
+ */
+
+const DETAIL = DESIGN_TOKENS.detail;
+const { titleFontSize: DETAIL_TITLE_FONT_SIZE, iconSize: DETAIL_ICON_SIZE, iconX: DETAIL_ICON_X,
+  titleX: DETAIL_TITLE_X, endpointIconGap: ENDPOINT_ICON_GAP } = DETAIL;
+/**
+ * 安全更新目标 DOM 节点的纯文本内容。
+ * @param {Node|null} node 目标节点
+ * @param {string|number|null|undefined} value 待写入文本
+ */
+const setText = (node, value) => { if (node) node.textContent = String(value ?? ''); };
+
+/** Geometry and action callbacks are supplied by the host. No entities, snapshots or Vue refs are owned here. */
+export function createDetailPanelHost({ getGeometry, badgeFor, canCancel, onCancel, onScan,
+  computedStyle = element => getComputedStyle(element) }) {
+  function setupDetailPanel(svg) {
+    const geometry = getGeometry();
+    const panelNodes = canvasSlots(svg, 'detail-');
+    if (!panelNodes.length) return;
+    const panelGroup = svgElement('g', {class: 'detail-panel-group'});
+    if (geometry.shift) panelGroup.setAttribute('transform', `translate(0 ${geometry.shift})`);
+    svg.insertBefore(panelGroup, panelNodes[0]);
+    panelNodes.forEach(node => panelGroup.appendChild(node));
+    panelGroup.__topRightBorder = canvasSlot(svg, 'detail-border-right');
+    panelGroup.__topLeftBorder = canvasSlot(svg, 'detail-border-left');
+    for (const border of [panelGroup.__topRightBorder, panelGroup.__topLeftBorder]) {
+      border?.classList.add('detail-panel-frame');
+      const points = border?.getAttribute('points') || '';
+      border?.setAttribute('points', points.replaceAll(String(DETAIL_PANEL_DESIGN_BOTTOM), String(geometry.bottom))
+        .replaceAll(String(DETAIL.originalRight), String(DETAIL_PANEL_RIGHT)));
+    }
+  }
+
+  function clearTextWidthConstraint(element) {
+    if (!element) return;
+    element.removeAttribute("textLength");
+    element.removeAttribute("lengthAdjust");
+  }
+
+  function detailHeaderSlots(svg) {
+    return { title: canvasSlot(svg, 'detail-title'), year: canvasSlot(svg, 'detail-year') };
+  }
+
+  function detailTypeIcon(letterText, x, centerY, color, ariaLabel) {
+    const icon = svgElement("g", {
+      class: "detail-entity-type-icon",
+      transform: `translate(${-DETAIL_CONTENT_LEFT_SHIFT} 0)`,
+      role: "img", "aria-label": ariaLabel,
+    });
+    icon.appendChild(svgElement("rect", {
+      x, y: centerY - DETAIL_ICON_SIZE / 2, width: DETAIL_ICON_SIZE, height: DETAIL_ICON_SIZE, rx: 3, fill: color,
+    }));
+    const letter = svgElement("text", {
+      x: x + DETAIL_ICON_SIZE / 2, y: centerY, "text-anchor": "middle",
+      "dominant-baseline": "central", fill: "#fff",
+      "font-size": 14, "font-family": LEFT_PANEL_FONT,
+    });
+    letter.textContent = letterText;
+    icon.appendChild(letter);
+    return icon;
+  }
+
+  function layoutDetailHeader(svg, titleText, yearText, options = {}) {
+    const geometry = getGeometry();
+    const slots = detailHeaderSlots(svg);
+    slots.title?.style.setProperty("font-size", `${DETAIL_TITLE_FONT_SIZE}px`);
+    const endpoints = Array.isArray(options.endpoints) && options.endpoints.length === 2 && options.endpoints.every(Boolean)
+      ? options.endpoints : null;
+    const endpointPrefix = endpoints ? `${endpoints[0].title} → ` : "";
+    if (endpoints && slots.title) {
+      const tail = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "tspan");
+      tail.setAttribute("dx", String(ENDPOINT_ICON_GAP));
+      tail.textContent = endpoints[1].title;
+      slots.title.replaceChildren(svg.ownerDocument.createTextNode(endpointPrefix), tail);
+    } else {
+      setText(slots.title, titleText);
+    }
+    setText(slots.year, yearText);
+    slots.title?.style.removeProperty("display");
+    slots.year?.style.setProperty("display", "none");
+    clearTextWidthConstraint(slots.title);
+    clearTextWidthConstraint(slots.year);
+    if (!slots.title || !slots.year) return { ...slots, contentOffsetY: 0 };
+
+    svg.querySelectorAll(".detail-entity-type-icon").forEach((node) => node.remove());
+    const entityType = (endpoints ? endpoints[0] : options.entity)?.type;
+    const hasTypeIcon = entityType === "机构" || entityType === "官职";
+    if (hasTypeIcon) {
+      const titleBox = svgLocalBounds(slots.title) || { x: 0, y: 0, width: 0, height: 0 };
+      const centerY = DETAIL.titleY + titleBox.y + titleBox.height / 2;
+      const titleColor = computedStyle(slots.title).fill || "#563905";
+      const first = endpoints ? endpoints[0] : options.entity;
+      const letter = badgeFor(first) || (entityType === "机构" ? "机" : "官");
+      slots.title.parentNode.insertBefore(
+        detailTypeIcon(letter, DETAIL_ICON_X, centerY, titleColor, letter === "吏" ? "吏" : letter === "统" ? "统称" : entityType),
+        slots.title,
+      );
+      if (endpoints) {
+        slots.title.setAttribute("transform", `translate(${DETAIL_TITLE_X - DETAIL_CONTENT_LEFT_SHIFT} ${DETAIL.titleY})`);
+        const before = svgSubstringLength(slots.title, 0, endpointPrefix.length);
+        const second = endpoints[1];
+        const secondLetter = badgeFor(second) || (second.type === "机构" ? "机" : "官");
+        slots.title.parentNode.insertBefore(
+          detailTypeIcon(secondLetter, DETAIL_TITLE_X + before + (ENDPOINT_ICON_GAP - DETAIL_ICON_SIZE) / 2, centerY, titleColor,
+            secondLetter === "吏" ? "吏" : secondLetter === "统" ? "统称" : second.type),
+          slots.title,
+        );
+      }
+    }
+    slots.title.setAttribute("transform", `translate(${(hasTypeIcon ? DETAIL_TITLE_X : DETAIL_ICON_X) - DETAIL_CONTENT_LEFT_SHIFT} ${DETAIL.titleY})`);
+    slots.year.setAttribute("transform", `translate(${DETAIL.yearX} ${DETAIL.yearY})`);
+    const layout = detailHeaderLayout({
+      titleWidth: svgTextLength(slots.title),
+      yearWidth: svgTextLength(slots.year),
+      forceStacked: options.forceStacked === true,
+      panelRight: geometry.panelRight,
+    });
+    slots.year.setAttribute("transform", `translate(${layout.yearX} ${layout.yearY})`);
+
+    const panelGroup = svg.querySelector(".detail-panel-group");
+    const topRightBorder = panelGroup?.__topRightBorder;
+    if (geometry.compact) {
+      const frameTop = geometry.frameTop - geometry.shift;
+      if (panelGroup && !panelGroup.__frameTopLine) {
+        panelGroup.__frameTopLine = svgElement("line", { class: "left-column-top-border", stroke: "#563905", "stroke-width": 1.15 });
+        panelGroup.appendChild(panelGroup.__frameTopLine);
+      }
+      panelGroup?.__frameTopLine?.setAttribute("x1", geometry.frameLeft);
+      panelGroup?.__frameTopLine?.setAttribute("x2", geometry.frameRight);
+      panelGroup?.__frameTopLine?.setAttribute("y1", frameTop);
+      panelGroup?.__frameTopLine?.setAttribute("y2", frameTop);
+      panelGroup?.__topLeftBorder?.setAttribute("points", `${geometry.frameLeft} ${frameTop} ${geometry.frameLeft} ${geometry.bottom}`);
+      panelGroup?.__topLeftBorder?.style.setProperty("stroke", "#563905");
+      panelGroup?.__topLeftBorder?.style.setProperty("stroke-opacity", "0.3");
+      topRightBorder?.setAttribute("points", `${geometry.frameLeft} ${geometry.bottom} ${geometry.frameRight} ${geometry.bottom}`);
+      topRightBorder?.style.removeProperty("stroke");
+      topRightBorder?.style.removeProperty("stroke-opacity");
+      if (panelGroup && !panelGroup.__dividerLine) {
+        panelGroup.__dividerLine = svgElement("line", { class: "left-column-divider", stroke: "#563905", "stroke-opacity": 0.3, "stroke-width": 1.15 });
+        panelGroup.appendChild(panelGroup.__dividerLine);
+      }
+      panelGroup?.__dividerLine?.setAttribute("x1", geometry.frameRight);
+      panelGroup?.__dividerLine?.setAttribute("x2", geometry.frameRight);
+      panelGroup?.__dividerLine?.setAttribute("y1", frameTop);
+      panelGroup?.__dividerLine?.setAttribute("y2", geometry.bottom);
+    } else {
+      topRightBorder?.setAttribute(
+        "points",
+        `${DETAIL.borderStartX} ${geometry.bottom} ${DETAIL_PANEL_RIGHT} ${geometry.bottom} ${DETAIL_PANEL_RIGHT} ${DETAIL.borderY} ${layout.borderStartX} ${DETAIL.borderY}`,
+      );
+    }
+    return {
+      ...slots,
+      contentOffsetY: 0,
+    };
+  }
+
+
+  function placeDetailCancelAction(layer) {
+    const action = layer?.querySelector(":scope > .detail-cancel-action");
+    if (!action) return;
+    const right = getGeometry().actionRight - (layer.querySelector(":scope > .detail-scan-action") ? 76 : 0);
+    action.setAttribute("transform", `translate(${right} 0)`);
+  }
+
+  function appendDetailCancelAction(layer, labelY) {
+    if (!layer || !canCancel()) return;
+    const action = svgElement("g", { class: "detail-evidence-action detail-cancel-action", role: "button", tabindex: "0" });
+    action.setAttribute("aria-label", "取消选中当前机构，年份保持不变");
+    const text = svgElement("text", { class: "detail-cancel-action-text", x: 0, y: labelY, "text-anchor": "end" });
+    text.textContent = "× 取消选中";
+    const hit = svgElement("rect", { class: "detail-evidence-action-hit", x: -66, y: labelY - 21, width: 66, height: 30 });
+    const tip = svgElement("title");
+    tip.textContent = "取消选中当前机构，年份保持不变";
+    action.append(hit, text, tip);
+    action.addEventListener("click", onCancel);
+    action.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") onCancel(event);
+    });
+    layer.appendChild(action);
+    placeDetailCancelAction(layer);
+  }
+
+  function appendDictionaryScanAction(layer, labelY, entry) {
+    const pages = entry?.imagePages || [];
+    if (!layer || !pages.length) return;
+    const action = svgElement("g", { class: "detail-evidence-action detail-scan-action", role: "button", tabindex: "0" });
+    action.setAttribute("aria-label", `查看《${entry.title || "词条"}》原书第${pages.join("、")}页原图`);
+    const right = getGeometry().actionRight;
+    const hit = svgElement("rect", { class: "detail-evidence-action-hit", x: right - 73, y: labelY - 21, width: 73, height: 30 });
+    const surface = svgElement("line", { class: "detail-evidence-action-surface", x1: right - 60, x2: right, y1: labelY + 5, y2: labelY + 5 });
+    const text = svgElement("text", { class: "cls-51 detail-evidence-action-text", x: right, y: labelY, "text-anchor": "end" });
+    text.textContent = "查看原图";
+    action.append(hit, surface, text);
+    const activate = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onScan(entry);
+    };
+    action.addEventListener("click", activate);
+    action.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") activate(event);
+    });
+    layer.appendChild(action);
+    placeDetailCancelAction(layer);
+  }
+  return { setupDetailPanel, layoutDetailHeader, appendDetailCancelAction, appendDictionaryScanAction };
+}
+
+/** Serializable HTML panel binding; scrolling and Vue scheduling remain host responsibilities. */
+export function detailContentBinding(payload, geometry) {
+  return {
+    bounds: geometry.folded ? null : {
+      x: DETAIL.contentX, y: DETAIL.contentTop + geometry.shift,
+      width: DETAIL.contentWidth - geometry.narrow + geometry.extra,
+      height: Math.max(0, DETAIL.contentBottom - DETAIL.contentTop + geometry.extension),
+    },
+    sections: payload.sections || [],
+  };
+}
+
+/** Resolve detail priority and evidence sections without owning layout or navigation. */
+export function createDetailCoordinator({ data, selection, dictionary, payloads, geometry, content, chrome, actions }) {
+  const evidenceExpanded = new Set();
+function setDetailContent(svg, payload, options = {}) {
+  chrome.layoutDetailHeader(svg, payload.title, payload.year || selection.rangeLabel(), {
+    ...options, endpoints: payload.endpoints, forceStacked: payload.yearBelowTitle === true,
+  });
+  content.write(detailContentBinding(payload, geometry()));
+}
+
+function updateEvolutionDetails(svg, payload) {
+  if (payload) setDetailContent(svg, payload);
+}
+
+function transitionEndpointLabel(change) {
+  const names = (ids) => ids.map((id) => data.titleOf(id)).join("、") || "未确定";
+  if (change.type === "reparent") {
+    return `${names([change.previousParentId])} → ${names([change.nextParentId])}`;
+  }
+  if (change.type === "create" || change.type === "restore") {
+    return `来源未定 → ${names(change.targetIds)}`;
+  }
+  if (change.type === "remove") return `${names(change.sourceIds)} → 后继未定`;
+  if (["evolve", "unclassified"].includes(change.type)) {
+    return `${names(change.sourceIds)} → ${names(change.targetIds)}`;
+  }
+  return "同一机构保持对象身份";
+}
+
+function transitionEvidence(change) {
+  const values = [...(change.citations || [])];
+  if (change.quotation && !values.some((item) => item.quotation === change.quotation)) {
+    values.unshift({ quotation: change.quotation, citation: "", note: "" });
+  }
+  return values;
+}
+
+function groupTransitionSummaryText(group) {
+  const items = group.changes || changesForEntities(data.getChangeIndex(), group.memberEntityIds);
+  const summary = changeSummaryForEntities(
+    data.getChangeIndex(),
+    group.memberEntityIds,
+    selection.range()[0],
+  );
+  const parts = [
+    `组内${group.memberEntityIds.length}个机构`,
+    `共${items.length}项结构变化`,
+  ];
+  if (summary.past) parts.push(`最近过去为${summary.past.year}年`);
+  if (summary.current) parts.push(`同年${summary.current.count}项`);
+  if (summary.future) parts.push(`最近未来为${summary.future.year}年`);
+  return parts.join("；");
+}
+
+function updateGroupChangeDetails(svg, group) {
+  const items = group.changes || changesForEntities(data.getChangeIndex(), group.memberEntityIds);
+  const sections = [{ key: "extra-1", label: "组内结构变化：", value: groupTransitionSummaryText(group) }];
+  if (!items.length) sections.push({ key: "extra-2", label: "组内演变轨：", value: "当前机构暂无可定位的结构变化记录。" });
+  for (const change of items) {
+    const year = change.eventYear != null ? String(change.eventYear) : "未定";
+    const evidence = transitionEvidence(change);
+    const expanded = evidenceExpanded.has(change.key);
+    const sectionActions = [{ label: `前往${year}年`, run: () => {
+      actions.commitTimelineRange([change.eventYear, change.eventYear], { focusedChange: change });
+    } }];
+    if (evidence.length) sectionActions.push({ label: expanded ? "收起证据" : `查看证据（${evidence.length}）`, run: () => {
+      if (expanded) evidenceExpanded.delete(change.key);
+      else evidenceExpanded.add(change.key);
+      updateDetails(svg);
+    } });
+    sections.push({ key: change.key, label: `${change.eventTime || `${year}年`} · ${CHANGE_TYPE_LABELS[change.type] || "结构变化"}`,
+      value: `${change.eventText || "未载说明"}\n${transitionEndpointLabel(change)}`, actions: sectionActions });
+    if (expanded) for (const item of evidence) {
+      for (const [key, label] of [["quotation", "原文："], ["citation", "出处："], ["note", "说明："]]) {
+        if (item[key]) sections.push({ label, value: item[key] });
+      }
+    }
+  }
+  setDetailContent(svg, { title: `${group.title} · 组内变化`, sections });
+}
+
+function updateDetails(svg, { refreshTimeline = true } = {}) {
+  svg.querySelectorAll(".detail-scan-action, .detail-cancel-action").forEach((node) => node.remove());
+  chrome.appendDetailCancelAction(svg.querySelector(".detail-panel-group"), chrome.headingBaseline);
+  svg.querySelectorAll("[data-inline-official-page]").forEach(actions.updateInlineOfficialPage);
+  if (refreshTimeline) {
+    actions.renderTimeline(svg);
+    actions.renderResizers(svg);
+  }
+  if (selection.changeGroup()) return updateGroupChangeDetails(svg, selection.changeGroup());
+  if (selection.mode() === "hierarchy") {
+    const payload = selection.institutionEvolutionActive() && selection.eventFocus() && !selection.stripRelation()
+      ? payloads.evolutionEvent()
+      : selection.stripRelation() ? payloads.stripRelation()
+        : selection.hierarchyLink() ? payloads.hierarchyLink() : null;
+    if (payload) return updateEvolutionDetails(svg, payload);
+  }
+  const notice = selection.returnNotice();
+  if (notice && !notice.active) {
+    content.resetScroll();
+    return setDetailContent(svg, { title: notice.title || "返回层级", sections: [{ label: "当前实体：",
+      value: `${notice.title}在${notice.year}年未确认存续，未生成虚假节点；已返回该年份可确认的最小层级结构。` }] });
+  }
+  const entity = selection.entity();
+  if (!entity) {
+    content.resetScroll();
+    return setDetailContent(svg, { title: selection.category(), sections: [{ label: "当前截面：",
+      value: selection.rootEntities(selection.category()).length
+        ? "尚未选择机构。点击机构查看详情；合并格可点击展开。"
+        : "所选年份没有可展示的非统称根机构。统称实体仍按规则排除；可切换年份或取消时间选择查看。" }] });
+  }
+  const focusedEntities = selection.institutionEvolutionActive()
+    ? (selection.focusIds() || []).map(id => data.entityMap.get(Number(id))).filter(Boolean) : [];
+  const detailEntities = focusedEntities.length > 1 ? focusedEntities : [entity];
+  const multiDetail = detailEntities.length > 1;
+  const status = data.get().entityDetailStatus?.[entity.id];
+  if (!multiDetail && data.get().entityDetailStatus && status !== "loaded") {
+    content.resetScroll();
+    return setDetailContent(svg, { title: entity.title, sections: status === "error"
+      ? [{ value: "详情加载失败，请重新选择词条" }] : [] }, { entity });
+  }
+  const sections = [];
+  for (const item of detailEntities) {
+    const highlightTerms = dictionary.entityNameHighlightTerms(item);
+    if (multiDetail) sections.push({ label: `${item.title}：`, value: "" });
+    const status = data.get().entityDetailStatus?.[item.id];
+    if (data.get().entityDetailStatus && status !== "loaded") {
+      sections.push({ value: status === "error" ? "详情加载失败，请重新选择词条。" : "正在读取词条原文…" });
+      continue;
+    }
+    const appendBlock = block => sections.push({ label: block.label ? `${block.label}：` : "",
+      value: block.text || "", highlightTerms: block.source ? [] : highlightTerms, highlightStyle: "name" });
+    const resolved = dictionary.entityDictionary(item);
+    const blocks = entityOriginalSections(resolved, item.title);
+    blocks.forEach(appendBlock);
+    const referencedTitles = crossReferencedTitles([
+      ...blocks.filter(block => !block.source).map(block => block.text),
+      ...(resolved.via ? (resolved.sourceEntries || []).map(entry => `据“${entry.title}”条`) : []),
+    ], item.title);
+    for (const title of referencedTitles) {
+      const state = dictionary.referencedDictionaryEntry(title);
+      if (state.status !== "loaded") {
+        appendBlock({ label: `“${title}”条原文`, text: state.status === "missing" ? "辞典中没有该词条。" : "正在读取该词条原文…", source: true });
+        continue;
+      }
+      entityOriginalSections({ entry: state.entry }, title).forEach((block, index) => appendBlock(index === 0
+        ? { ...block, label: block.label ? `“${title}”条原文·${block.label}` : `“${title}”条原文` } : block));
+    }
+  }
+  setDetailContent(svg, { title: multiDetail ? `已聚焦 · ${detailEntities.length} 个机构` : entity.title, sections }, multiDetail ? {} : { entity });
+  const scanEntries = detailEntities.flatMap(item => {
+    const source = dictionary.entityDictionary(item);
+    return source.via ? source.sourceEntries : [source.entry].filter(Boolean);
+  });
+  chrome.appendDictionaryScanAction(svg.querySelector(".detail-panel-group"), chrome.headingBaseline, {
+    title: scanEntries.map(entry => entry.title).filter(Boolean).join("、"),
+    imagePages: [...new Set(scanEntries.flatMap(entry => entry.imagePages || []))],
+  });
+
+}
+return { setDetailContent, updateEvolutionDetails, updateGroupChangeDetails, updateDetails };
+}
+
+/** Read-only dictionary cache shared by all detail consumers in one canvas. */
+export function createDictionaryReader({ getData, onEntryLoaded, fetchEntry = fetch }) {
+  const collectiveEntryCache = new Map();
+  const referencedDictionaryEntries = new Map();
+  let disposed = false;
+function collectiveDictionaryEntry(title) {
+  const direct = getData().dictionary?.[title];
+  if (direct) return { ...direct, title };
+  if (collectiveEntryCache.has(title)) return collectiveEntryCache.get(title);
+  collectiveEntryCache.set(title, null);
+  fetchEntry(`/api/dictionary/entry?title=${encodeURIComponent(title)}`, { cache: "no-store" })
+    .then(response => response.ok ? response.json() : null)
+    .then(entry => {
+      if (!entry || entry.error) return;
+      collectiveEntryCache.set(title, entry);
+      if (!disposed) onEntryLoaded();
+    }).catch(() => collectiveEntryCache.delete(title));
+  return null;
+}
+
+function entityDictionary(entity) {
+  const resolved = resolveEntityDictionary(getData(), entity || {});
+  const collectiveEntries = collectiveDictionaryTitles(getData(), entity?.id)
+    .map(collectiveDictionaryEntry).filter(Boolean);
+  return { ...resolved, collectiveEntries };
+}
+
+function entityNameHighlightTerms(entity) {
+  if (!entity?.title) return [];
+  const resolvedDictionary = entityDictionary(entity);
+  const sources = resolvedDictionary.via ? resolvedDictionary.sourceEntries : [];
+  return [...new Set([
+    entity.title,
+    ...sources.flatMap((entry) => mentionNames(entity.title, entry.title)),
+  ])];
+}
+
+function referencedDictionaryEntry(title) {
+  const cached = referencedDictionaryEntries.get(title);
+  if (cached) return cached;
+  const state = { status: "loading", entry: null };
+  referencedDictionaryEntries.set(title, state);
+  fetchEntry(`/api/dictionary/entry?title=${encodeURIComponent(title)}`, { cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((entry) => {
+      state.status = entry && !entry.error ? "loaded" : "missing";
+      state.entry = entry && !entry.error ? entry : null;
+    })
+    .catch(() => { state.status = "missing"; })
+    .finally(() => {
+      if (!disposed) onEntryLoaded();
+    });
+  return state;
+}
+  return { entityDictionary, entityNameHighlightTerms, referencedDictionaryEntry,
+    dispose() { disposed = true; } };
+}
+
+/** Scan viewer state and viewport placement are independent of the SVG renderer. */
+export function useDictionaryScan(getHost) {
+  const viewer=ref(null),entry=ref({pages:[],title:''});
+  function open(source) {
+    const pages=(source?.imagePages||[]).filter(page=>Number.isFinite(Number(page)));
+    if(!pages.length)return;
+    entry.value={pages,title:source.title||''};
+    nextTick(()=>viewer.value?.open(pages[0]));
+  }
+  function placement() {
+    const rect=getHost()?.getBoundingClientRect();
+    if(!rect)return null;
+    const left=rect.left+rect.width*0.25;
+    return {left,right:Math.min(rect.right-16,left+720),top:rect.top+rect.height*0.16,bottom:rect.top+rect.height*0.8};
+  }
+  return {viewer,entry,open,placement};
+}
+
+/** Relation selection owns no layout: expand and year changes are semantic callbacks. */
+export function createRelationSelection({ data, selection, actions }) {
+function appendLinkHitArea(layer, polylines, segment, edge, encoding) {
+  const hit = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  hit.setAttribute("class", "dynamic-tree-link-hit");
+  hit.setAttribute("points", segment.map((point) => point.join(",")).join(" "));
+  hit.setAttribute("fill", "none");
+  hit.setAttribute("stroke", "transparent");
+  hit.setAttribute("stroke-width", "12");
+  hit.setAttribute("pointer-events", "stroke");
+  hit.style.cursor = "pointer";
+  const parent = data.entities().get(edge.parent);
+  const child = data.entities().get(edge.child);
+  const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  title.textContent = `查看依据：${parent?.title || edge.parent} → ${child?.title || edge.child}\n${encoding.description}`;
+  hit.setAttribute("role", "button");
+  hit.setAttribute("tabindex", "0");
+  hit.setAttribute("aria-label", title.textContent);
+  hit.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectHierarchyLink(edge);
+  });
+  hit.appendChild(title);
+  const selected = () => polylines.some(polyline => polyline.classList.contains("is-selected-relation"));
+  hit.addEventListener("mouseenter", () => {
+    if (selected()) return;
+    polylines.forEach(polyline => { polyline.style.stroke = "#563905"; polyline.style.strokeWidth = "2px"; });
+  });
+  hit.addEventListener("mouseleave", () => {
+    if (selected()) return;
+    polylines.forEach(polyline => { polyline.style.removeProperty("stroke"); polyline.style.removeProperty("stroke-width"); });
+  });
+  hit.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    selectHierarchyLink(edge);
+  });
+  layer.appendChild(hit);
+}
+
+function hierarchyLinkRelationIds(edge) {
+  return (edge.sourceRelationIds?.length ? edge.sourceRelationIds : [edge.id]).filter((id) => id != null);
+}
+
+function selectHierarchyLink(edge) {
+  const current = selection.link.value;
+  const deselect = current?.parentId === edge.parent && current?.childId === edge.child;
+  selection.link.value = deselect ? null : { parentId: edge.parent, childId: edge.child };
+  selection.relation.value = null;
+  const relationIds = hierarchyLinkRelationIds(edge);
+  actions.select( deselect ? null : {
+    kind: "relation",
+    id: relationIds[0],
+    entityId: edge.child,
+    relatedEntityIds: [edge.parent, edge.viaCollective].filter((id) => id != null),
+    item: { evidenceKeys: relationIds.map((id) => `R${id}`), hierarchyLink: true },
+  });
+  actions.resetScroll();
+  actions.refresh();
+}
+
+function hierarchyLinkDetailPayload() {
+  const link = selection.link.value;
+  const edge = (data.snapshot()?.hierarchyEdges || [])
+    .find((item) => item.parent === link?.parentId && item.child === link?.childId);
+  if (!edge) return null;
+  const via = edge.viaCollective != null ? data.entities().get(edge.viaCollective) : null;
+  return relationBasisPayload({
+    source: data.entities().get(edge.parent),
+    target: data.entities().get(edge.child),
+    via,
+    relationIds: hierarchyLinkRelationIds(edge),
+    relationLabel: via ? `上下级机构（经统称“${via.title}”）` : "上下级机构",
+    timeEvidence: hierarchyTimeEncoding(edge, data.timepoints(), new Map((data.get().timelineRelations || []).map(row => [String(row.id), row])), data.entities(), data.snapshot()?.moment).description,
+  });
+}
+
+function stripRelationDetailPayload() {
+  const relation = selection.relation.value;
+  if (!relation) return null;
+  return relationBasisPayload({
+    source: data.entities().get(relation.source),
+    target: data.entities().get(relation.target),
+    relationIds: [relation.id],
+    relationLabel: String(relation.display_relation_type || relation.relation_type || "关联"),
+  });
+}
+
+function selectStripRelation(relation, year) {
+  if (!relation) return;
+  selection.link.value = null;
+  selection.relation.value = relation;
+  const keepSelected = selection.entityId.value;
+  const ends = [relation.source, relation.target].map((id) => data.entities().get(id)).filter((entity) => entity?.type === "机构");
+  const reveal = () => {
+    selection.entityId.value = keepSelected;
+    if (selection.mode.value === "hierarchy") actions.reveal(ends);
+  };
+  actions.select( {
+    kind: "relation",
+    id: relation.id,
+    entityId: relation.target,
+    relatedEntityIds: [relation.source].filter((id) => id != null),
+    item: { evidenceKeys: [relation.evidence_key || `R${relation.id}`] },
+  });
+  actions.resetScroll();
+  const [start, end] = selection.range.value;
+  if (Number.isFinite(year) && !(start === year && end === year)) {
+    actions.commitRange([year, year], { beforeRender: reveal });
+    return;
+  }
+  reveal();
+  actions.refresh();
+}
+
+function relationBasisPayload(options) {
+  return buildRelationEvidence(options, { data: data.get(), entityMap: data.entities(), timepointRowById: data.timepoints(),
+    timepointOwner: data.pointOwner, entityDictionary: data.dictionary, year: data.year() });
+}
+return {appendLinkHitArea,hierarchyLinkRelationIds,selectHierarchyLink,hierarchyLinkDetailPayload,stripRelationDetailPayload,selectStripRelation,relationBasisPayload};
+}

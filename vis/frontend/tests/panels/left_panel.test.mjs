@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { createLeftPanelGeometry } from '../../src/panels/left_panel_geometry.js';
-import { createLeftPanelController } from '../../src/panels/left_panel_controller.js';
+import { createLeftPanelGeometry, createLeftPanelController } from "../../src/panels/left_panel.js";
 
 const fixtures = JSON.parse(readFileSync(new URL('../../src/panels/fixtures/left-panel-baseline.json', import.meta.url), 'utf8'));
 for (const fixture of fixtures.cases) {

@@ -65,9 +65,9 @@
 /**
  * CBDB 历代人物任官记录时间轴与明细列表面板：支持按实体异步查询宋代任职分布、滚轮缩放平移及点选查看原始记录。
  */
-import { readCbdbFolded, writeCbdbFolded } from '../state/preferences.js';
+import { readCbdbFolded, writeCbdbFolded } from "../state/persistence.js";
 import { nextTick, reactive, ref, watch } from 'vue';
-import { assignLanes, isFullWindow, panWindow, yearExtent, yearTicks, zoomWindow } from '../domain/year_window.js';
+import { assignLanes, isFullWindow, panWindow, yearExtent, yearTicks, zoomWindow } from "../domain/timeline.js";
 const props = defineProps({ entityIds: { type: Array, default: () => [] } });
 // pick-posting：点选一条任官记录，右栏“古籍原文”区改为显示它在 CBDB 中的原始记录
 const emit = defineEmits(['pick-posting']);

@@ -10,6 +10,7 @@ tmp/
 .claude/settings.local.json
 .vscode/
 /vis/legacy/
+/vis/宋代职官体系可视化打包文件 */
 node_modules/
 dist/
 .env.*

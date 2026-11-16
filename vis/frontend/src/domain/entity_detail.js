@@ -1,0 +1,391 @@
+import { separateDutyComposition, sourceMentions, entrySourceLabel, mergedSectionNote } from "./dictionary.js";
+
+/**
+ * 搜索结果跨年份自动定位工具：当目标实体在当前所选年份不可见时，从其有效时间点中选择最佳可展示年份。
+ */
+// 搜索可跨年份定位；普通正文点选不使用此规则。只选快照确认可见的记载年份。
+/**
+ * 按可见性检测回调从实体时间点年份候选中挑选首个能使该实体在图中显现的公元年份。
+ * @param {{ timepoints?: Array<object>, isVisible?: (year: number) => boolean, minYear: number, maxYear: number }} options 时间点列表、可见性探测函数与宋代年份上下界
+ * @returns {number|null} 命中的目标定位年份或 `null`
+ */
+export function searchNavigationYear({ timepoints = [], isVisible, minYear, maxYear }) {
+  const years = [...new Set(timepoints.flatMap(point => [point.year_start, point.year_end])
+    .filter(value => value != null && value !== '' && Number.isFinite(Number(value)))
+    .map(Number).map(Math.round)
+    .filter(year => year >= minYear && year <= maxYear))]
+    .sort((a, b) => a - b);
+  return years.find(isVisible) ?? null;
+}
+
+/**
+ * 左栏词条详情区顶部实体名称与所选年份标签同行/上下折行自适应排版计算工具。
+ */
+const DEFAULTS = {
+  titleX: 99.85,
+  titleY: 505.87,
+  yearMinX: 189.74,
+  yearY: 502.91,
+  stackedYearY: 525,
+  panelRight: 475.49,
+  inlineGap: 12,
+  borderGap: 8,
+  borderMinX: 308.55,
+};
+
+/**
+ * 将测量宽度规整为非负有限数值。
+ * @param {any} value 原始宽度值
+ * @returns {number} 合法非负宽度
+ */
+function finiteWidth(value) {
+  const width = Number(value);
+  return Number.isFinite(width) && width > 0 ? width : 0;
+}
+
+/**
+ * 根据实体标题宽度、年份标签宽度及栏宽判断同行右对齐还是上下双行堆叠排布。
+ * @param {object} options 标题宽度、年份宽度、强制折行开关与坐标覆盖项
+ * @returns {object} 标题与年份的精确坐标及总头部高度
+ */
+export function detailHeaderLayout({ titleWidth, yearWidth, forceStacked = false, ...overrides }) {
+  const geometry = { ...DEFAULTS, ...overrides };
+  const naturalTitleWidth = finiteWidth(titleWidth);
+  const naturalYearWidth = finiteWidth(yearWidth);
+  const titleRight = geometry.titleX + naturalTitleWidth;
+  const inlineYearX = Math.max(
+    geometry.yearMinX,
+    titleRight + geometry.inlineGap,
+  );
+  const inline = !forceStacked && inlineYearX + naturalYearWidth <= geometry.panelRight;
+  const yearX = inline ? inlineYearX : geometry.titleX;
+  const yearY = inline ? geometry.yearY : geometry.stackedYearY;
+  const headerRight = inline
+    ? yearX + naturalYearWidth
+    : Math.max(titleRight, yearX + naturalYearWidth);
+  const borderStartX = Math.min(
+    geometry.panelRight,
+    Math.max(geometry.borderMinX, headerRight + geometry.borderGap),
+  );
+
+  return {
+    titleX: geometry.titleX,
+    titleY: geometry.titleY,
+    yearX,
+    yearY,
+    borderStartX,
+    stacked: !inline,
+  };
+}
+
+/** Evidence presentation model. Historical text is never replaced by generated event summaries. */
+export function buildInlineDetailValues({ entity, data, resolvedDictionary, timepoints,
+  snapshotPresent, year, timepointActive, staff, children, titleOf, quotaText }) {
+  const via = resolvedDictionary.via;
+  // 没有独立词条时借用来源词条：只摘出其中提到本实体的句子，按所在栏目放置并标明
+  // 出处；来源词条讲的往往是别的机构（如“三司”条之于三司都主辖支收司），不能把它
+  // 整段沿革、职掌挪给本实体。
+  const dictionary = via ? {} : separateDutyComposition(resolvedDictionary.entry || {});
+  const mentions = { origin: [], duty: [], composition: [], other: [] };
+  for (const entry of via ? resolvedDictionary.sourceEntries : []) {
+    const found = sourceMentions(entry, entity.title);
+    for (const key of Object.keys(mentions)) {
+      mentions[key].push(...found[key].map((text) => `据“${entry.title}”条：${text}`));
+    }
+  }
+  const mentionText = (...keys) => keys.flatMap((key) => mentions[key]).join("\n");
+  const detailTimepoints = (data.timepoints[String(entity.id)] || [])
+    .filter((timepoint) => Object.keys(timepoint).some((key) => key.startsWith("detail_")))
+    .filter((timepoint) => (
+      snapshotPresent
+        ? timepoint.year_start <= year
+        : timepointActive(timepoint)
+    ))
+    .sort((a, b) => a.year_start - b.year_start || a.id - b.id);
+  const currentTimepoint = detailTimepoints.at(-1) || timepoints.at(-1) || {};
+  const events = timepoints
+    .map((item) => `${item.time || "时间未明"}：${item.event || item.quotation || "未载事件"}`)
+    .join("；");
+  const page = String(dictionary.page || "");
+  const viaSources = resolvedDictionary.sourceEntries.map((entry) => (
+    `本实体无独立词条，见${entrySourceLabel(entry)}${entry.catalog ? `（${entry.catalog}）` : ""}`
+  ));
+  const buildBasis = via && resolvedDictionary.decisions.length
+    ? [`构建依据：${resolvedDictionary.decisions.join("；")}`]
+    : [];
+  const unmatchedSources = resolvedDictionary.unmatchedSources.map((item) => (
+    `构建记录标注来源为“${item.title}”${item.page ? `（第${item.page}页）` : ""}，未匹配到辞典词条`
+  ));
+  // 有同名词条时写明条目名，如“《宋代官制辞典》第369页“药蜜库”条（九、太府寺门）”，
+  // 只写页码和门类容易被读成没有这一条。
+  const ownEntry = via ? null : resolvedDictionary.entry;
+  const ownEntryLabel = ownEntry && page && !page.startsWith("《")
+    ? `${entrySourceLabel(ownEntry)}${dictionary.catalog ? `（${dictionary.catalog}）` : ""}`
+    : "";
+  const source = [
+    ownEntryLabel || (page ? (page.startsWith("《") ? page : `《宋代官制辞典》第${page}页`) : ""),
+    ownEntryLabel ? "" : dictionary.catalog || "",
+    ...viaSources,
+    ...buildBasis,
+    ...(viaSources.length ? [] : unmatchedSources),
+    currentTimepoint.detail_source || dictionary.source || "",
+  ].filter(Boolean).join("；");
+  const hasDictionary = Boolean(resolvedDictionary.entry);
+  // 事件摘要是抽取结果而非辞典原文：只在完全没有词条时放进沿革栏并注明，
+  // 绝不填进“职掌”。
+  const eventOrigin = !hasDictionary && events ? `（无辞典原文，以下为抽取的事件摘要）${events}` : "";
+  // 词条开头释义单独显示在名称下方；沿革栏仅保留原书的沿革字段。
+  const lead = String(dictionary.text || "").trim();
+  const dictionaryOrigin = String(dictionary.origin || "").trim();
+  const merged = (key) => mergedSectionNote(dictionary, key);
+  return {
+    definition: lead,
+    source: source || "当前实体未匹配到辞典词条。",
+    origin: currentTimepoint.detail_origin || dictionaryOrigin
+      || mentionText("other", "origin")
+      || eventOrigin || "原文未单列职源与沿革。",
+    aliases: merged("aliases") || dictionary.aliases || "原文未单列简称与别名。",
+    duty: currentTimepoint.detail_duty || merged("duty") || dictionary.duty
+      || mentionText("duty")
+      || "原文未载明确职掌。",
+    children: children.length
+      ? children.map((edge) => titleOf(edge.child)).join("、")
+      : merged("children") || dictionary.children || "当前年份未载明确下级机构。",
+    office: currentTimepoint.detail_office || merged("office") || dictionary.office || "原文未单列衙署。",
+    composition: currentTimepoint.detail_composition || merged("composition") || dictionary.composition
+      || mentionText("composition")
+      || (staff.length ? staff.map(quotaText).join("；") : "当前年份未载明确编制。"),
+  };
+}
+
+/**
+ * 实体单字身份徽标（“统 / 机 / 官 / 吏”）判定工具：优先采用结构化人员系统字段，其次参考当年编制属性。
+ */
+// 详情标题前的类型徽标：统称为“统”，机构为“机”，官职实体再按人员类型分“官”“吏”。
+// 库中实体只分机构、官职两类，“都料”“专知官”这类吏额也记为官职；是否为吏看人员类型字段：
+// 先看当年截面里以它为官职端的编制（staff_type），再看它当年及以前最近一个时间点的 attr_officer_type，
+// 再退到它在各年份的全部编制记载，都没有可判的才作官。字段含“吏、公人、职役、胥”且不含“官”者为吏；“官或公吏”之类仍作官。
+const CLERK = /吏|公人|职役|胥/;
+
+/**
+ * 从人员系统或编制类型文本中识别“官”或“吏”分类。
+ * @param {string} text 属性文本
+ * @returns {'官'|'吏'|null} 官吏分类结果
+ */
+export function personnelKind(text) {
+  const value = String(text || "").trim();
+  if (!value) return null;
+  if (value.includes("官")) return "官";
+  return CLERK.test(value) ? "吏" : null;
+}
+
+/**
+ * 综合多条编制边对同一官职的官吏性质记录（一致时返回对应字，官吏兼见返回 `'兼'`）。
+ * @param {Array<object>} edges 编制归属边数组
+ * @param {number} entityId 官职实体 ID
+ * @returns {'官'|'吏'|'兼'|null} 综合判定单字
+ */
+function staffVerdict(edges, entityId) {
+  const kinds = edges
+    .filter((edge) => edge.official === entityId)
+    .map((edge) => personnelKind(edge.staff_type))
+    .filter(Boolean);
+  if (!kinds.length) return null;
+  return kinds.every((kind) => kind === "吏") ? "吏" : "官";
+}
+
+/**
+ * 计算指定实体在界面搜索框与详情标题前展示的单字身份徽标。
+ * @param {object|null} entity 实体对象
+ * @param {object} [context={}] 当年编制边、全量编制边、时间点与统称集合上下文
+ * @returns {string|null} 单字徽标（`'统'|'机'|'官'|'吏'|'兼'`）或 `null`
+ */
+export function entityRoleLetter(entity, { staffEdges = [], allStaffEdges = [], timepoints = [], year = null, collectiveIds = null } = {}) {
+  // 统称（如“三司二十四案”）是一组机构的总称，不是单个机构，徽标作“统”
+  if (entity && collectiveIds?.has?.(entity.id)) return "统";
+  if (entity?.type === "机构") return "机";
+  if (entity?.type !== "官职") return null;
+  // 补抽的人员系统是结构化判断，优先于编制人员类型和旧的官吏类别文字
+  const systems = timepoints
+    .filter((point) => point.attr_system)
+    .sort((a, b) => (a.year_start ?? -Infinity) - (b.year_start ?? -Infinity));
+  const systemPoint = (Number.isFinite(year) ? systems.filter((point) => (point.year_start ?? -Infinity) <= year) : systems).at(-1) ?? systems[0];
+  if (systemPoint) return systemPoint.attr_system === "吏人" ? "吏" : "官";
+  const current = staffVerdict(staffEdges, entity.id);
+  if (current) return current;
+  const dated = timepoints
+    .filter((point) => personnelKind(point.attr_officer_type))
+    .sort((a, b) => (a.year_start ?? -Infinity) - (b.year_start ?? -Infinity));
+  const upToYear = Number.isFinite(year) ? dated.filter((point) => (point.year_start ?? -Infinity) <= year) : dated;
+  const point = upToYear.at(-1) ?? dated[0];
+  if (point) return personnelKind(point.attr_officer_type);
+  return staffVerdict(allStaffEdges, entity.id) || "官";
+}
+
+/**
+ * 实体制度档案提取工具：从时间点序列中归类整理别称、品秩阶官、职掌记述与任用资格记录及其各自引文。
+ */
+// 侧栏“制度信息”：把补抽得到的别称、官职类别、品级、职掌与任职形态整理成按实体的展示行。
+// 只读结构化字段（attr_nature / attr_system / attr_grade 与 entityProfiles），不从事件文字推断。
+/**
+ * 生成时间点的稳定纪年排序二元键 `[sort_order ?? year_start, id]`。
+ * @param {object} point 时间点记录
+ * @returns {[number, number]} 排序键数组
+ */
+const sortKey = point => [point.sort_order ?? point.year_start ?? Number.MAX_SAFE_INTEGER, point.id];
+
+/**
+ * 按纪年先后与 ID 升序比较两个时间点。
+ * @param {object} a 时间点 A
+ * @param {object} b 时间点 B
+ * @returns {number} 比较差值
+ */
+function byTime(a, b) {
+  const [x1, x2] = sortKey(a), [y1, y2] = sortKey(b);
+  return x1 - y1 || x2 - y2;
+}
+
+/**
+ * 提取时间点的原始纪年字符串（未载时返回 `'时间未载'`）。
+ * @param {object|null} point 时间点记录
+ * @returns {string} 纪年展示文本
+ */
+const timeText = point => point?.raw_time || point?.time || '时间未载';
+
+/**
+ * 汇总指定实体名下的别称、品秩、职掌与任官规定分栏条目列表。
+ * @param {object} data 核心数据集
+ * @param {number|string} entityId 目标实体 ID
+ * @returns {{ aliases: Array<object>, classes: Array<object>, duties: Array<object>, appointments: Array<object> }} 四类制度信息行
+ */
+export function entityProfileRows(data, entityId) {
+  const key = String(entityId);
+  const points = [...(data?.preSongTimepoints?.[key] || []), ...(data?.timepoints?.[key] || [])].sort(byTime);
+  const pointById = new Map(points.map(point => [String(point.id), point]));
+  const profile = data?.entityProfiles?.[key] || { aliases: [], facts: [] };
+  const cite = (prefix, id) => data?.citations?.[`${prefix}${id}`] || [];
+
+  // 同一时期的任用性质、人员系统、品级合成一行
+  const classes = points
+    .filter(point => point.attr_nature || point.attr_system || point.attr_grade)
+    .map(point => ({
+      id: point.id, time: timeText(point),
+      nature: point.attr_nature || '', system: point.attr_system || '', grade: point.attr_grade || '',
+      citations: cite('T', point.id),
+    }));
+
+  const facts = (profile.facts || []).map(fact => ({
+    ...fact,
+    // 只显示原文时间；无时间的事实挂在首个时间点上，不能借用那个点的纪年
+    time: fact.raw_time || '时间未载',
+    citations: cite('F', fact.id),
+  }));
+  const order = fact => pointById.has(String(fact.timepoint_id)) ? points.indexOf(pointById.get(String(fact.timepoint_id))) : Number.MAX_SAFE_INTEGER;
+  facts.sort((a, b) => order(a) - order(b) || a.id - b.id);
+
+  return {
+    aliases: (profile.aliases || []).map(alias => ({ ...alias, citations: cite('A', alias.id) })),
+    classes,
+    duties: facts.filter(fact => fact.fact_type === 'duty'),
+    appointments: facts.filter(fact => fact.fact_type === 'appointment'),
+  };
+}
+
+/**
+ * 判断实体制度信息四类分栏中是否至少含有一条可展示内容。
+ * @param {object|null} rows `entityProfileRows` 返回结果
+ * @returns {boolean} 是否有非空制度信息
+ */
+export function hasProfileContent(rows) {
+  return Boolean(rows && (rows.aliases.length || rows.classes.length || rows.duties.length || rows.appointments.length));
+}
+
+/**
+ * 右栏实体关系明细索引构建工具：整理实体参与的全部上下级、编制与演变关系及其自身引文和端点时间标签。
+ */
+// Read the stored directed relationships, without choosing one display parent
+// or filtering by the currently selected year. Endpoints are timepoint IDs.
+// Build once per data snapshot; all focused entities share these rows/indexes.
+/**
+ * 格式化关系端点时间点的原始纪年与已确证公元年份括号标注（不为未知纪年伪造年份）。
+ * @param {object|null} point 关系端点时间点
+ * @returns {string} 格式化后的纪年标签
+ */
+export function relationTimeLabel(point) {
+  const raw = point?.raw_time || point?.time || '时间未载';
+  const start = point?.year_start, end = point?.year_end;
+  // 只使用已有纪年解析，不把未知日期的占位年份显示成事实。
+  if (!['exact', 'range', 'bounded'].includes(point?.time_type) || !Number.isFinite(start)) return raw;
+  const year = value => value < 0 ? `公元前${Math.abs(value)}` : String(value);
+  const range = Number.isFinite(end) && end > start ? `${year(start)}—${year(end)}年` : `${year(start)}年`;
+  const label = point.time_type === 'bounded'
+    ? (Number.isFinite(end) && end > start ? `约${range}` : `推定锚点${range}`)
+    : range;
+  return `${raw}（${label}）`;
+}
+
+/**
+ * 为整个核心数据集构建按实体分组的关系明细视图索引与原始关系查找表。
+ * @param {object} data 核心数据集
+ * @returns {{ rowsByEntity: Map<string, Array<object>>, rawRelations: Map<string, object>, pointLabels: Map<string, string> }} 实体关系索引对象
+ */
+export function createEntityRelationIndex(data) {
+  const entities = new Map((data?.entities || []).map(entity => [String(entity.id), entity]));
+  const points = new Map(), owners = new Map();
+  for (const [ownerId, list] of [...Object.entries(data?.preSongTimepoints || {}), ...Object.entries(data?.timepoints || {})]) {
+    for (const point of list || []) {
+      const id = String(point.id);
+      points.set(id, point);
+      owners.set(id, Number(ownerId));
+    }
+  }
+  const changes = new Map((data?.changeRelations || []).map(relation => [String(relation.id), relation]));
+  const rowsByEntity = new Map(), rawRelations = new Map(), seenByEntity = new Map();
+  const rawTime = point => point?.raw_time || point?.time || '时间未载';
+  for (const relation of data?.timelineRelations || []) {
+    const key = String(relation.id);
+    if (!rawRelations.has(key)) rawRelations.set(key, relation);
+    const sourceKey = String(relation.subject_id), targetKey = String(relation.object_id);
+    const source = points.get(sourceKey), target = points.get(targetKey);
+    const sourceId = owners.get(sourceKey), targetId = owners.get(targetKey);
+    // Self-relations occur only once. Deduplicate per entity, as the previous
+    // query did, even if malformed repeated relation IDs have other endpoints.
+    const entityKeys = [...new Set([String(sourceId), String(targetId)])]
+      .filter(id => !seenByEntity.get(id)?.has(key));
+    if (!entityKeys.length) continue;
+    const citations = data?.citations?.[`R${key}`] || [];
+    const quotation = relation.quotation || data?.relationQuotations?.[key]
+      || [...new Set(citations.map(citation => citation.quotation).filter(Boolean))].join('\n');
+    const row = {
+      id: relation.id,
+      type: changes.get(key)?.display_relation_type || relation.relation_type || '关系类型未载',
+      sourceId: sourceId ?? null,
+      targetId: targetId ?? null,
+      sourceTitle: entities.get(String(sourceId))?.title || '来源实体未载',
+      targetTitle: entities.get(String(targetId))?.title || '目标实体未载',
+      sourceTime: rawTime(source), targetTime: rawTime(target),
+      sourceTimeLabel: relationTimeLabel(source), targetTimeLabel: relationTimeLabel(target),
+      quotation, citations,
+      staffQuota: relation.staff_quota ?? null,
+      staffType: relation.staff_type || '',
+      staffRole: relation.staff_role || '',
+      quotaText: relation.quota_text || '',
+    };
+    for (const id of entityKeys) {
+      if (!rowsByEntity.has(id)) { rowsByEntity.set(id, []); seenByEntity.set(id, new Set()); }
+      rowsByEntity.get(id).push(row);
+      seenByEntity.get(id).add(key);
+    }
+  }
+  return { entities, rowsByEntity, rawRelations };
+}
+
+/**
+ * 查询单个实体关联的全部格式化关系明细行。
+ * @param {object} data 核心数据集
+ * @param {number|string} entityId 目标实体 ID
+ * @returns {Array<object>} 关系明细行列表
+ */
+export function entityRelationDetails(data, entityId) {
+  return createEntityRelationIndex(data).rowsByEntity.get(String(entityId)) || [];
+}

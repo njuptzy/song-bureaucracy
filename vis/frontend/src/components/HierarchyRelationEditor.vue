@@ -149,9 +149,9 @@ button:not(:disabled):hover { background: #a5a68d33; }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 12px; }
 .panel-heading strong { font-size: 18px; font-weight: 400; }
 .panel-heading button { padding: 2px 10px; font-size: 13px; }
-.reopen-panel { position: absolute; right: 0; top: var(--editor-panel-top, 85px); background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover; }
+.reopen-panel { position: absolute; right: 0; top: var(--editor-panel-top, 85px); background: #f5f3ec url('../assets/timeline/paper.png') center/cover; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #a23a26; outline-offset: 2px; }
-.editor-body { position: absolute; top: var(--editor-panel-top, 85px); right: 0; box-sizing: border-box; width: 100%; pointer-events: auto; padding: 14px; border: 1px solid #563905; background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover; max-height: min(540px, var(--editor-panel-max-height, 65vh)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #918069 transparent; overflow-wrap: anywhere; }
+.editor-body { position: absolute; top: var(--editor-panel-top, 85px); right: 0; box-sizing: border-box; width: 100%; pointer-events: auto; padding: 14px; border: 1px solid #563905; background: #f5f3ec url('../assets/timeline/paper.png') center/cover; max-height: min(540px, var(--editor-panel-max-height, 65vh)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #918069 transparent; overflow-wrap: anywhere; }
 .editor-sections { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 0 0 14px; }
 .editor-sections button { padding: 4px 2px; min-height: 32px; font-size: 14px; }
 .editor-sections button[aria-pressed='true'] { background: #a5a68d4d; }

@@ -39,7 +39,7 @@
 /**
  * 右侧可折叠、可拖宽古籍原文与辅助核验综合侧栏：整合原文阅读器、实体制度信息、关系校订、CBDB 任官及模型核验面板。
  */
-import { readSourceSidebarCollapsed, writeSourceSidebarCollapsed } from '../state/preferences.js';
+import { readSourceSidebarCollapsed, writeSourceSidebarCollapsed } from "../state/persistence.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import EntityActions from './EntityActions.vue';
 import SourceEvidencePanel from './SourceEvidencePanel.vue';
@@ -48,7 +48,7 @@ import EntityRelationsPanel from './EntityRelationsPanel.vue';
 import EntityProfilePanel from './EntityProfilePanel.vue';
 import CbdbPostingRecord from './CbdbPostingRecord.vue';
 import ModelCallPanel from './ModelCallPanel.vue';
-import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from '../layout/source_sidebar_layout.js';
+import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from "../layout/panel_layout.js";
 // cbdbEntityIds：当前详情里的实体（选中关系时为两端），右栏顶部列出它们在 CBDB 中的任官记录
 const props = defineProps({ relationEntityIds: { type: Array, default: () => [] }, revisionState: { type: Object, default: null }, revisionBusy: Boolean, revisionError: { type: String, default: "" }, revisionCommits: { type: Array, default: () => [] }, focusEntities: { type: Array, default: () => [] }, focusedId: { type: Number, default: null }, relationData: { type: Object, default: () => ({}) }, width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null }, cbdbEntityIds: { type: Array, default: () => [] }, modelContext: { type: Object, default: null } });
 const emit = defineEmits(['collapse-change', 'width-change', 'model-result', 'focus-entity', 'relation-save', 'relation-workspace', 'relation-remove', 'relation-commit', 'relation-history', 'relation-restore', 'entity-delete']);
@@ -123,7 +123,7 @@ const cbdbPick = ref(null);
 watch(() => [props.request, props.cbdbEntityIds], () => { cbdbPick.value = null; });
 </script>
 <style scoped>
-.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/latest-timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; border-left-color: rgb(86 57 5 / 30%); border-right-color: rgb(86 57 5 / 30%); box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; border-left-color: rgb(86 57 5 / 30%); border-right-color: rgb(86 57 5 / 30%); box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
 .sidebar-resizer { position: absolute; z-index: 2; left: 0; top: 0; width: 7px; height: 100%; cursor: col-resize; touch-action: none; }
 .sidebar-resizer:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
 .source-sidebar.folded { border: 0; background: transparent; }

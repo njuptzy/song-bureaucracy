@@ -30,7 +30,7 @@ const emit = defineEmits(['element', 'keep', 'leave']);
   padding: 12px 15px 13px;
   /* 全站统一悬停卡：纸纹与整页对齐（fixed），细墨线框，无投影 */
   border: 1px solid rgba(145, 128, 105, 0.6);
-  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover fixed;
+  background: #f5f3ec url('../assets/timeline/paper.png') center/cover fixed;
   box-shadow: none;
   color: #563905;
   font: 13px/1.7 FZQingKeBenYueSongS, "Songti SC", SimSun, serif;

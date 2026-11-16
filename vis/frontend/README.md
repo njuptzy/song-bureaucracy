@@ -1,12 +1,12 @@
 # 当前宋代官制系统
 
-代码已统一到主目录 main。使用仓库根目录 `./run-current.sh` 构建并启动；默认端口 8150，正式数据仍使用 e77f 的独立路径。详见根目录 README.md 和 AGENTS.md。
+代码已统一到主目录 main。使用仓库根目录 `./start_vis_server.sh` 构建并启动；默认端口 8150，正式数据仍使用 e77f 的独立路径。详见根目录 README.md 和 AGENTS.md。
 
 ## 主代码
 
 - `src/App.vue`、`src/components/BureaucracyCanvas.vue`、`src/domain/`、`src/layout/`、`src/state/`：层级、编制、领域模型、几何排版与状态导航前端模块。
-- `institution-evolution/evolution.html`、`src/institution-evolution/`：通用机构沿革图 Vite 多入口子页面与丝带图模块化源码（`evolution_ribbon.js`、`ribbon_*.js` 等），按机构 ID 读取实时数据。
-- `tests/`：集中管理的前端 Node 单元测试（按 `app/`、`domain/`、`layout/`、`state/`、`panels/`、`institution-evolution/`、`scripts/` 镜像分层）。
+- `institution-evolution/evolution.html`、`src/institution_evolution/`：通用机构沿革图 Vite 多入口子页面与丝带图模块化源码（`main.js`、`layout.js`、`renderer.js` 等），按机构 ID 读取实时数据。
+- `tests/`：集中管理的前端 Node 单元测试（按 `app/`、`domain/`、`layout/`、`state/`、`panels/`、`institution_evolution/`、`scripts/` 镜像分层）。
 - 官职四层演变页已下线并从源码目录清理；旧链接回到层级视图，机构沿革由 `/institution-evolution/evolution.html` 提供（同时兼容旧 `?view=sansi` 深链）。
 - `scripts/build_institution_evolution.mjs`、`scripts/build_evolution_semantics.mjs`、`scripts/lib/`：实时沿革数据构建与视觉回归脚本。
 - Python 服务端与测试已独立分层至上级目录：

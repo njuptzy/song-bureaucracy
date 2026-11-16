@@ -56,8 +56,8 @@
  * 古籍原文检索与比对阅读器面板：调用 `source_linking` 接口检索《宋史》《续资治通鉴长编》《宋会要辑稿》等匹配段落并支持严格度过滤与上下文展开。
  */
 import { nextTick, ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue';
-import { summarizeParagraphs, rankedParagraphs } from '../domain/source_relevance.js';
-import { evidenceSegments, safeSourceUrl } from '../utils/source_links';
+import { summarizeParagraphs, rankedParagraphs } from "../domain/dictionary.js";
+import { evidenceSegments, safeSourceUrl } from "../utils/source_links.js";
 const props = defineProps({ request: { type: Object, required: true }, docked: { type: Boolean, default: false } });
 const emit = defineEmits(['close']);
 const data = shallowRef(null), loading = ref(false), error = ref(''), closeButton = ref(null);

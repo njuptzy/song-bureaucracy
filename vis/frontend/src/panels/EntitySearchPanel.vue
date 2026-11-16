@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   overflow-y: auto;
   border: .8px solid #563905;
-  background: #f5f3ec url('../assets/latest-timeline/paper.png') center/cover;
+  background: #f5f3ec url('../assets/timeline/paper.png') center/cover;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #918069 transparent;

@@ -3,9 +3,8 @@
  */
 // Data-driven timeline renderer. Artwork glyphs carry style, never historical facts.
 import { createHistoryGlyph } from '../design/canvas_shell.js';
-import {adaptiveHistoryTicks, historyNameFits} from '../layout/history_labels.js';
-import {MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMajorEventLabels, majorEventTooltip} from '../domain/major_events.js';
-import {normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels} from '../domain/timeline_data.js';
+import {adaptiveHistoryTicks, historyNameFits} from "../layout/timeline_layout.js";
+import { MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMajorEventLabels, majorEventTooltip, normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels } from "../domain/timeline.js";
 
 /**
  * 清理独立时间轴 SVG 原稿中的静态示意刻度、年份、年号、帝号与事件节点。

@@ -1,4 +1,5 @@
-import { fitDesignCanvas } from '../layout/design_canvas.js';
+import { fitDesignCanvas, sourceSidebarBounds } from "../layout/panel_layout.js";
+import { ref, shallowRef, computed } from "vue";
 
 /**
  * 将非有限数值安全回退为 `0`。
@@ -108,4 +109,115 @@ export function clientRectToContainer(rect, surface) {
   const width = rect.width / (surface?.scaleX ?? 1), height = rect.height / (surface?.scaleY ?? 1);
   return { ...point, left: point.x, top: point.y, width, height,
     right: point.x + width, bottom: point.y + height };
+}
+
+/**
+ * 将局部轴对齐矩形经 2D 仿射矩阵变换为顺时针四角顶点多边形。
+ * @param {{ x: number, y: number, width: number, height: number }} rect 局部矩形
+ * @param {{ a: number, b: number, c: number, d: number, e: number, f: number }} matrix 2D 仿射矩阵
+ * @returns {Array<{ x: number, y: number }>} 变换后的四个顶点
+ */
+/**
+ * SVG 锚点多边形裁剪几何工具：提供矩形仿射变换、Sutherland-Hodgman 凸多边形求交与 CSS `polygon()` 序列化。
+ */
+export function rectPolygon(rect, matrix) {
+  return [[rect.x, rect.y], [rect.x + rect.width, rect.y],
+    [rect.x + rect.width, rect.y + rect.height], [rect.x, rect.y + rect.height]]
+    .map(([x, y]) => ({ x: matrix.a * x + matrix.c * y + matrix.e, y: matrix.b * x + matrix.d * y + matrix.f }));
+}
+
+/**
+ * 计算二维向量叉积以判定点相对于有向裁剪边的内外侧。
+ * @param {{ x: number, y: number }} a 裁剪边起点
+ * @param {{ x: number, y: number }} b 裁剪边终点
+ * @param {{ x: number, y: number }} point 待测点
+ * @returns {number} 二维叉积标量
+ */
+const cross = (a, b, point) => (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+
+/** Intersection of convex clipping polygons, including rotated/scaled rectangles. */
+export function intersectPolygons(subject, clip) {
+  if (subject.length < 3 || clip.length < 3) return [];
+  const area = clip.reduce((sum, a, i) => {
+    const b = clip[(i + 1) % clip.length];
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0);
+  const direction = area >= 0 ? 1 : -1;
+  let output = subject;
+  for (let i = 0; i < clip.length && output.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length];
+    const input = output;
+    output = [];
+    let previous = input.at(-1);
+    let previousDistance = direction * cross(a, b, previous);
+    for (const point of input) {
+      const distance = direction * cross(a, b, point);
+      if ((distance >= 0) !== (previousDistance >= 0)) {
+        const ratio = previousDistance / (previousDistance - distance);
+        output.push({ x: previous.x + (point.x - previous.x) * ratio, y: previous.y + (point.y - previous.y) * ratio });
+      }
+      if (distance >= 0) output.push(point);
+      previous = point;
+      previousDistance = distance;
+    }
+  }
+  return output;
+}
+
+/**
+ * 将顶点数组编码为 CSS `clip-path: polygon(...)` 字符串（退化时返回全隐藏 `inset(100%)`）。
+ * @param {Array<{ x: number, y: number }>} points 多边形顶点数组
+ * @returns {string} CSS `clip-path` 函数值
+ */
+export function polygonCss(points) {
+  return points.length >= 3 ? `polygon(${points.map(point => `${point.x}px ${point.y}px`).join(',')})` : 'inset(100%)';
+}
+
+/** Element handles and HTML-layer geometry share the design stage lifetime. */
+export function createCanvasSurface(getSidebar) {
+const designStageRef = ref(null);
+const liveSvgRoot = shallowRef(null);
+const searchBounds = shallowRef(null);
+const timelineHtmlMountRef = ref(null);
+const detailPanelRef = ref(null);
+const detailBounds = shallowRef(null);
+const detailSections = shallowRef([]);
+const detailScroll = ref(0);
+const detailScrollKey = ref(0);
+const sourceSidebarStyle = computed(() => {
+  const { x, y, width, height } = sourceSidebarBounds(!getSidebar().open, false, getSidebar().width);
+  return { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` };
+});
+const reparentDragLabel = ref("");
+const reparentDragStyle = ref({});
+const hostRef = ref(null);
+const svgMountRef = ref(null);
+const loading = ref(true);
+const error = ref("");
+const panelSurface = computed(() => ({
+  searchBounds: searchBounds.value, detailBounds: detailBounds.value, sections: detailSections.value,
+  scrollOffset: detailScroll.value, scrollKey: detailScrollKey.value, svgRoot: liveSvgRoot.value,
+  sourceStyle: sourceSidebarStyle.value,
+}));
+const bindTimelinePanel = element => { timelineHtmlMountRef.value = element; };
+const bindDetailPanel = component => { detailPanelRef.value = component; };
+return { panelSurface, bindTimelinePanel, bindDetailPanel, designStageRef, liveSvgRoot, searchBounds, timelineHtmlMountRef, detailPanelRef, detailBounds, detailSections, detailScroll, detailScrollKey, sourceSidebarStyle, reparentDragLabel, reparentDragStyle, hostRef, svgMountRef, loading, error };
+}
+
+/**
+ * The only DOM measurement needed by out-of-stage, absolutely positioned HTML.
+ * DOMRect is in client pixels; offset size, borders and scroll are CSS pixels.
+ * This supports the app's translated/scaled containing blocks (not rotation).
+ * Pass no element for a position:fixed surface in viewport coordinates.
+ */
+export function readContainerMapping(element) {
+  if (!element) return undefined;
+  const bounds = element.getBoundingClientRect();
+  return {
+    left: bounds.left, top: bounds.top,
+    scaleX: element.offsetWidth > 0 ? bounds.width / element.offsetWidth : 0,
+    scaleY: element.offsetHeight > 0 ? bounds.height / element.offsetHeight : 0,
+    borderLeft: element.clientLeft || 0, borderTop: element.clientTop || 0,
+    scrollLeft: element.scrollLeft || 0, scrollTop: element.scrollTop || 0,
+  };
 }

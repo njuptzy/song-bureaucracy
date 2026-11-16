@@ -2,7 +2,7 @@
  * 全图机构历年变化时间线计算 Web Worker：在后台线程解析核心数据快照并推算每个机构的逐年变动摘要。
  */
 // 后台推算每个机构的逐年变化点，避免在主线程逐年计算截面造成卡顿。
-import { computeNodeChangeTimeline } from "../domain/node_change_timeline.js";
+import { computeNodeChangeTimeline } from "../domain/change_analysis.js";
 
 self.onmessage = (event) => {
   const { token, payload, yearMin, yearMax } = event.data || {};

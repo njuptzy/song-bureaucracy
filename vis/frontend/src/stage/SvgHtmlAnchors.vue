@@ -12,8 +12,8 @@
  * SVG 内嵌编制卡片 HTML 职掌富文本锚点同步层：实时追踪 SVG 局部矩阵、裁剪路径与渐变遮罩，将 HTML 浮层精确贴合于 SVG 卡片视口。
  */
 import { onUnmounted, shallowRef, watch } from 'vue';
-import { DESIGN_CANVAS } from '../layout/design_canvas.js';
-import { rectPolygon, intersectPolygons, polygonCss } from './anchor_geometry.js';
+import { DESIGN_CANVAS } from "../layout/panel_layout.js";
+import { rectPolygon, intersectPolygons, polygonCss } from "./geometry.js";
 import { IDENTITY_MATRIX, multiplyMatrices, translateMatrix, scaleMatrix,
   svgLocalTransform, svgLocalBounds, svgMatrixInDesign } from './svg_geometry.js';
 

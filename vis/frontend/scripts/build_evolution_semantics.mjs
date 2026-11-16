@@ -1,7 +1,7 @@
 /**
  * 机构沿革图数据库证据读取与关系语义校订模块：对齐 SQLite 正式库/预览库中的时间点、引用及关系子类型，生成可审计的沿革关系分类。
  */
-import { adaptRelationData, lifespanEvidence, resolveRelationMoment } from "../src/institution-evolution/relation_graph.js";
+import { adaptRelationData, lifespanEvidence, resolveRelationMoment } from "../src/institution_evolution/relation_graph.js";
 // 修正现有沿革数据的证据语义，不改结果库，不重算/缩减图中实体和编制范围。
 // node scripts/build_evolution_semantics.mjs --input public/institution-evolution/data.json \
 //   --core http://127.0.0.1:8150/data/song-bureaucracy-core.json \

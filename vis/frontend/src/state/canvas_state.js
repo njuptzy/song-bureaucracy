@@ -1,8 +1,12 @@
+import { readJSON, writeJSON } from "./persistence.js";
+import { normalizeWindow } from "../layout/timeline_layout.js";
+import { ref, computed, watch } from "vue";
+import { buildDataIndexes, createYearSnapshotCache, intraYearStages } from "../domain/transition_model.js";
+import { buildMomentSnapshot } from "../domain/snapshot.js";
+
 /**
  * 画布浏览状态本地持久化消毒与读写工具：清洗视图模式、年份范围、选中实体及层级展开路径，防止脏缓存破坏状态契约。
  */
-import { readJSON, writeJSON } from './persistence.js';
-import {normalizeWindow} from '../layout/timeline_viewport.js';
 export const CANVAS_STATE_STORAGE_KEY = "song-bureaucracy:canvas-state:v1";
 
 const CANVAS_STATE_VERSION = 1;
@@ -174,4 +178,334 @@ export function readCanvasState(storage) {
 export function writeCanvasState(value, storage) {
   const state = sanitizeCanvasState(value);
   return Boolean(state) && writeJSON(CANVAS_STATE_STORAGE_KEY, { version: CANVAS_STATE_VERSION, state }, storage);
+}
+
+/** One session owns selection, observation, expansion and comparison intent.
+ * DOM nodes, timers, workers and caches belong to their controllers, not this store.
+ * Ref identities are stable; consumers receive explicit signals rather than copies.
+ */
+export function createCanvasStore(initialState = {}) {
+const evidenceReviewAnnouncement = ref("");
+const hierarchySelectedLink = ref(null);
+const stripSelectedRelation = ref(null);
+const selectedRange = ref(Array.isArray(initialState.selectedRange)
+  ? initialState.selectedRange.slice(0, 2)
+  : [1080, 1080]);
+const pendingRange = ref([...selectedRange.value]);
+const timelineSelectionActive = ref(initialState.timelineSelectionActive ?? true);
+const selectedId = ref(initialState.selectedId ?? null);
+const jumpHighlightId = ref(null);
+const jumpHighlightOfficialId = ref(null);
+const evolutionEntryContext = ref(null);
+const hierarchyReturnNotice = ref(null);
+const changeTrackEntityId = ref(null);
+const changeTrackGroup = ref(null);
+const focusedTransition = ref(null);
+const compositionFocusId = ref(initialState.compositionFocusId ?? null);
+const selectedCategory = ref(initialState.selectedCategory || "中央机构");
+const expandedDetailId = ref(null);
+const inlineDetailField = ref("duty");
+const inlineDetailOfficialId = ref(null);
+const persistedHierarchyExpansion = ref(null);
+const rowCollapseEnabled = ref(initialState.rowCollapseEnabled !== false);
+const showVirtualNodes = ref(initialState.showVirtualNodes !== false);
+const hierarchyAnimationEnabled = ref(false);
+const intraYearMoment = ref(initialState.intraYearMoment ?? null);
+const intraYearAnchorId = ref(initialState.observedId ?? null);
+const observationCleared = ref(initialState.observationCleared === true);
+const comparePicker = ref(null);
+const monthPicker = ref(null);
+const compareYearInput = ref("");
+const pinnedNodeChange = ref(null);
+const navigationStep = ref(null);
+const nodeChangeGroupFocus = ref(null);
+const stepReveal = ref(null);
+const ghostDetailSelection = ref(null);
+const stepDetailsOpen = ref(false);
+return {
+  evidenceReviewAnnouncement,
+  hierarchySelectedLink,
+  stripSelectedRelation,
+  selectedRange,
+  pendingRange,
+  timelineSelectionActive,
+  selectedId,
+  jumpHighlightId,
+  jumpHighlightOfficialId,
+  evolutionEntryContext,
+  hierarchyReturnNotice,
+  changeTrackEntityId,
+  changeTrackGroup,
+  focusedTransition,
+  compositionFocusId,
+  selectedCategory,
+  expandedDetailId,
+  inlineDetailField,
+  inlineDetailOfficialId,
+  persistedHierarchyExpansion,
+  rowCollapseEnabled,
+  showVirtualNodes,
+  hierarchyAnimationEnabled,
+  intraYearMoment,
+  intraYearAnchorId,
+  observationCleared,
+  comparePicker,
+  monthPicker,
+  compareYearInput,
+  pinnedNodeChange,
+  navigationStep,
+  nodeChangeGroupFocus,
+  stepReveal,
+  ghostDetailSelection,
+  stepDetailsOpen
+};
+}
+
+/**
+ * 机构沿革视图会话状态（展开/收起组、多聚焦机构 ID、时间视窗、无纪年抽屉开关）消毒规整工具。
+ */
+// Navigation-only state. Do not persist this session context to localStorage.
+/**
+ * 清洗并去重排序沿革子页面上报的视图交互状态对象。
+ * @param {any} value 原始视图状态载荷
+ * @returns {object} 结构合法的沿革视图状态
+ */
+export function sanitizeEvolutionViewState(value) {
+  const ids = values => [...new Set((Array.isArray(values) ? values : [])
+    .filter(id => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b);
+  const collapsed = ids(value?.collapsed);
+  const state = {
+    expanded: ids(value?.expanded).filter(id => !collapsed.includes(id)),
+    collapsed,
+    showUndated: value?.showUndated === true,
+    expandAll: value?.expandAll === true,
+  };
+  // Missing focus fields mean a legacy expansion-only snapshot. An explicit
+  // empty collection is a real unfocused state, not an instruction to select root.
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'focusIds')) {
+    state.focusIds = [...new Set((Array.isArray(value.focusIds) ? value.focusIds : [])
+      .filter(id => Number.isSafeInteger(id) && id > 0))];
+    state.focusedId = Object.prototype.hasOwnProperty.call(value, 'focusedId')
+      ? (state.focusIds.includes(value.focusedId) ? value.focusedId : null)
+      : state.focusIds.at(-1) ?? null;
+  }
+  return state;
+}
+
+/** Serializes/restores navigation intent and coordinates history notifications across views. */
+export function createCanvasSession({selection, hierarchy, evolution, composition, institutionEvolution,
+  viewModes, yearMin, yearMax, getFixedViewMode, initialHierarchyJump,
+  renderTemplate, flushTimelineRefresh, onStateChange, onDetailEntityChange}) {
+  const {viewMode, viewModeLocked, selectedRange, pendingRange, timelineSelectionActive,
+    selectedId, intraYearAnchorId, intraYearMoment, observationCleared, selectedCategory} = selection;
+  const {rowCollapseEnabled, showVirtualNodes, persistedHierarchyExpansion, hierarchyExpansion,
+    expandedDetailId, inlineDetailOfficialId, applyHierarchyExpansion, hierarchyReturnNotice,
+    hierarchySelectedLink, stripSelectedRelation, jumpHighlightId, jumpHighlightOfficialId} = hierarchy;
+  const {evolutionEntryNotice, changeTrackEntityId, changeTrackGroup, focusedTransition} = evolution;
+  const {compositionFocusId} = composition;
+  const {institutionEvolutionOn, evolutionCaseKey, evolutionCase, evolutionEntity, evolutionViewStates, evolutionFrameKey,
+    cancelEvolutionSelectionTimer, evolutionDescriptorFor, syncEvolutionRoute, postEvolutionSelection, postEvolutionViewState} = institutionEvolution;
+  const persistedCanvasState = computed(() => ({
+    viewMode: viewMode.value,
+    institutionEvolutionView: institutionEvolutionOn.value,
+    institutionEvolutionCase: evolutionCaseKey.value,
+    institutionEvolutionEntityId: evolutionCase.value.rootId,
+    evolutionViewState: evolutionViewStates.value[evolutionCase.value.rootId] || sanitizeEvolutionViewState(null),
+    selectedRange: [...selectedRange.value],
+    timelineSelectionActive: timelineSelectionActive.value,
+    selectedId: selectedId.value,
+    observedId: intraYearAnchorId.value,
+    intraYearMoment: intraYearMoment.value,
+    observationCleared: observationCleared.value,
+    compositionFocusId: compositionFocusId.value,
+    selectedCategory: selectedCategory.value,
+    rowCollapseEnabled: rowCollapseEnabled.value,
+    showVirtualNodes: showVirtualNodes.value,
+    hierarchyExpansion: persistedHierarchyExpansion.value,
+  }));
+
+  function restoreCanvasState(state) {
+    if (!state || typeof state !== "object") return;
+    cancelEvolutionSelectionTimer();
+    const previousFrameKey = evolutionFrameKey.value;
+    const nextViewMode = viewModeLocked.value
+      ? getFixedViewMode()
+      : viewModes.includes(state.viewMode)
+        ? state.viewMode
+        : viewMode.value;
+    const savedActive = (state.institutionEvolutionView ?? state.sansiView) === true;
+    const savedEntityId = state.institutionEvolutionEntityId ?? state.sansiEntityId;
+    const savedViewState = state.evolutionViewState ?? state.sansiViewState;
+    const viewChanged = nextViewMode !== viewMode.value || savedActive !== institutionEvolutionOn.value;
+
+    institutionEvolution.state.restoredSelection = savedActive
+      ? { rootId: Number(savedEntityId), selectedId: state.selectedId ?? null } : null;
+    viewMode.value = nextViewMode;
+    institutionEvolutionOn.value = nextViewMode === "hierarchy" && savedActive;
+    const restoredEvolutionEntity = evolutionDescriptorFor(savedEntityId);
+    if (restoredEvolutionEntity) {
+      evolutionEntity.value = restoredEvolutionEntity;
+      evolutionCaseKey.value = restoredEvolutionEntity.key;
+    }
+    if (savedViewState) {
+      evolutionViewStates.value[evolutionCase.value.rootId] = sanitizeEvolutionViewState(savedViewState);
+    }
+
+    const rawRange = Array.isArray(state.selectedRange) ? state.selectedRange : selectedRange.value;
+    const rangeStart = Number.isFinite(Number(rawRange[0])) ? Number(rawRange[0]) : yearMin;
+    const rangeEnd = Number.isFinite(Number(rawRange[1])) ? Number(rawRange[1]) : rangeStart;
+    const normalizedRange = [
+      Math.max(yearMin, Math.min(yearMax, Math.round(rangeStart))),
+      Math.max(yearMin, Math.min(yearMax, Math.round(rangeEnd))),
+    ].sort((a, b) => a - b);
+    selectedRange.value = normalizedRange;
+    pendingRange.value = [...normalizedRange];
+    intraYearMoment.value = Number.isFinite(state.intraYearMoment)
+      && normalizedRange[0] === normalizedRange[1]
+      && Math.floor(state.intraYearMoment) === normalizedRange[0] ? state.intraYearMoment : null;
+    timelineSelectionActive.value = state.timelineSelectionActive !== false;
+    selectedId.value = state.selectedId ?? null;
+    intraYearAnchorId.value = state.observedId ?? null;
+    observationCleared.value = state.observationCleared === true;
+    compositionFocusId.value = state.compositionFocusId ?? null;
+    if (typeof state.selectedCategory === "string" && state.selectedCategory.trim()) {
+      selectedCategory.value = state.selectedCategory.trim();
+    }
+    rowCollapseEnabled.value = state.rowCollapseEnabled !== false;
+    showVirtualNodes.value = state.showVirtualNodes !== false;
+
+    // 这些是当前点击产生的临时高亮，不属于上一个画布状态。
+    hierarchyReturnNotice.value = null;
+    changeTrackEntityId.value = null;
+    changeTrackGroup.value = null;
+    focusedTransition.value = null;
+    if (state.hierarchyExpansion) {
+      applyHierarchyExpansion(state.hierarchyExpansion);
+    } else {
+      expandedDetailId.value = null;
+      inlineDetailOfficialId.value = null;
+      hierarchyExpansion.collapsedHierarchyIds.clear();
+      hierarchyExpansion.expandedHierarchyPath = [];
+      hierarchyExpansion.lastExpandedHierarchyId = null;
+    }
+
+    evolutionEntryNotice.value = "";
+    syncEvolutionRoute(institutionEvolutionOn.value && nextViewMode === "hierarchy");
+    if (viewChanged) renderTemplate();
+    else flushTimelineRefresh(true);
+    if (institutionEvolutionOn.value && institutionEvolution.state.ready && previousFrameKey === evolutionFrameKey.value) {
+      institutionEvolution.state.restoredSelection = null;
+      postEvolutionSelection(true, true);
+      postEvolutionViewState();
+    }
+  }
+
+  const history = {replaceOnSync: Boolean(initialHierarchyJump)};
+  watch(persistedCanvasState, (state) => {
+    onStateChange(state, { replace: history.replaceOnSync || institutionEvolution.state.replaceInitialState || institutionEvolution.state.replaceDetailState });
+    institutionEvolution.state.replaceInitialState = false;
+    institutionEvolution.state.replaceDetailState = false;
+  }, {
+    immediate: true,
+    deep: true,
+  });
+
+  watch(selectedId, (entityId) => {
+    evolutionEntryNotice.value = "";
+    if (jumpHighlightId.value != null && entityId !== jumpHighlightId.value) {
+      jumpHighlightId.value = null;
+      jumpHighlightOfficialId.value = null;
+    }
+  }, { flush: "sync" });
+  watch(inlineDetailOfficialId, (officialId) => {
+    if (jumpHighlightOfficialId.value != null && officialId !== jumpHighlightOfficialId.value) {
+      jumpHighlightOfficialId.value = null;
+    }
+  });
+  // 选中的机构一变（搜索、点节点、时间线跳转等），就退出“看关系”的状态，详情回到机构
+  watch(selectedId, () => {
+    hierarchySelectedLink.value = null;
+    stripSelectedRelation.value = null;
+  });
+  watch(selectedId, (entityId) => onDetailEntityChange(entityId), {
+    immediate: true,
+  });
+
+  return {persistedCanvasState, restoreCanvasState, history};
+}
+
+/**
+ * 画布核心数据状态封装：连接实体/关系索引构建、年份截面快照缓存与同年分月阶段切片。
+ */
+
+/** Owns data indexes and bounded snapshot/stage caches for one canvas. */
+export function createCanvasData({getData,selection,getObservedId,yearMin}) {
+  let index=buildDataIndexes(getData());
+  const years=createYearSnapshotCache();
+  const stages=new Map();
+  function rebuild(data) {index=buildDataIndexes(data);}
+  function yearSnapshot(year) {return years.get(getData(),year);}
+  function singleSelectedYear() {
+    return selection.active.value && selection.range.value[0]===selection.range.value[1]
+      ? selection.range.value[0] : null;
+  }
+  function activeIntraYearMoment() {
+    const moment=selection.moment.value;
+    return moment!=null && Math.floor(moment)===singleSelectedYear() ? moment : null;
+  }
+  const currentSnapshot=computed(()=>{
+    if (!selection.active.value) return null;
+    const moment=activeIntraYearMoment();
+    return moment!=null ? buildMomentSnapshot(getData(),moment) : yearSnapshot(selection.range.value[0]);
+  });
+  function intraYearStagesFor(year) {
+    const anchor=index.entityMap.get(getObservedId());
+    if (!anchor || anchor.type!=='机构') return [];
+    const key=`${year}:${anchor.id}`;
+    if (!stages.has(key)) {
+      stages.set(key,intraYearStages(getData(),year,anchor.id));
+      if (stages.size>64) stages.delete(stages.keys().next().value);
+    }
+    return stages.get(key);
+  }
+  function currentIntraYearStages() {
+    const year=singleSelectedYear();
+    return year==null || selection.mode.value!=='hierarchy' ? [] : intraYearStagesFor(year);
+  }
+  function currentCanvasYear() {
+    return Number.isFinite(Number(selection.range.value[0])) ? Math.round(Number(selection.range.value[0])) : yearMin;
+  }
+  function invalidate(data) {
+    stages.clear();
+    const affectedYears=data?.revisionPreview?.affectedYears || [];
+    if (!data?.revisionPreview) years.clear();
+    else if (affectedYears.length) years.invalidateFrom(Math.min(...affectedYears));
+  }
+  return {get index(){return index;},rebuild,invalidate,currentSnapshot,yearSnapshot,
+    singleSelectedYear,activeIntraYearMoment,intraYearStagesFor,currentIntraYearStages,currentCanvasYear};
+}
+
+/** Evidence hydration updates details only; structural replacement resets derived navigation. */
+export function createCanvasDataObserver({getData,model,getDetailContext,getMount,
+  resetReveal,scheduleChanges,updateDetails,refreshTemplate}) {
+  function onData(data) {
+    model.rebuild(data);
+    const detailOnly=data?.detailUpdateEntityId!=null && !data?.revisionPreview;
+    if (detailOnly) {
+      const svg=getMount()?.querySelector('svg.live-design-svg');
+      const detail=getDetailContext();
+      const id=Number(data.detailUpdateEntityId);
+      if (svg && (id===Number(detail.selectedId) || detail.focusIds.includes(id)
+        || detail.relationSelected || detail.eventEntityIds.includes(id))) {
+        updateDetails(svg,{refreshTimeline:false});
+      }
+      return;
+    }
+    resetReveal();
+    scheduleChanges(data);
+    model.invalidate(data);
+    if (getMount()) refreshTemplate({rebindStatic:true,rebindControls:true});
+  }
+  function connect() {return watch(getData,onData,{flush:'post'});}
+  return {onData,connect};
 }
