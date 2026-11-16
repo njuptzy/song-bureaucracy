@@ -1,6 +1,6 @@
-import { buildHierarchyReparentProposal } from "../../domain/hierarchy_queries.js";
+import { buildHierarchyReparentProposal } from "../../domain/hierarchy_model.js";
 import { captureReparentLayout, animateReparentLayout } from "../../layout/hierarchy_motion.js";
-import { svgMatrixInDesign } from "../../stage/svg_geometry.js";
+import { svgMatrixInDesign } from "../../stage/geometry.js";
 
 /**
  * 层级视图拖拽调整上下级关系交互控制器：管理指针拖拽轨迹、目标父机构碰撞命中与改隶提案生成。

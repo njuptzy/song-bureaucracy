@@ -6,7 +6,7 @@ if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 import copy
 import unittest
-from phase_evidence import build_phase_evidence_package, phase_evidence_fingerprint
+from phase_summary import build_phase_evidence_package, phase_evidence_fingerprint
 
 
 class PhaseEvidenceTests(unittest.TestCase):

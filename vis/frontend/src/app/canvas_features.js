@@ -4,18 +4,18 @@ import { createObservationController, createChangeJump, createStepExpansion, cre
 import { createObservedChanges, summaryFromYearChanges, staffMarksForChange, nodeChangeEvidence, createStepEvidence } from "../domain/change_analysis.js";
 import { changeSummaryForEntity } from "../domain/transition_model.js";
 import { YEAR_END_FRACTION } from "../domain/snapshot.js";
-import { resolveHierarchyReturnContext, resolveHierarchyReturnContexts, evolutionEventDetailPayload as buildEvolutionEventDetail } from "../domain/evolution.js";
+import { resolveHierarchyReturnContext, resolveHierarchyReturnContexts, evolutionEventDetailPayload as buildEvolutionEventDetail } from "../domain/entity_detail.js";
 import { createTemporalFocus } from "../domain/timeline.js";
 import { createTemporalNavigation, createTimelineCommit } from "../views/hierarchy/temporal_motion.js";
 import { createHierarchyKeyboard } from "../views/hierarchy/viewport.js";
 import { createTimePickers } from "../panels/top_controls.js";
 import { navigationDataIdentity } from "../state/persistence.js";
-import { resolveHierarchyContext } from "../domain/hierarchy_queries.js";
+import { resolveHierarchyContext } from "../domain/hierarchy_model.js";
 import { entityInstitutionGroup, institutionGroupId } from "../domain/hierarchy_model.js";
 import { searchNavigationYear, buildInlineDetailValues } from "../domain/entity_detail.js";
 import { createDictionaryReader, useDictionaryScan, createDetailPanelHost, createRelationSelection, createDetailCoordinator } from "../panels/detail_panel.js";
 import { createEntityTimelinePanel } from "../panels/timeline_panel.js";
-import { updateInlineOfficialPage as refreshOfficialPage } from "../views/composition/inline_staff.js";
+import { updateInlineOfficialPage as refreshOfficialPage } from "../views/composition/renderer.js";
 import { svgElement } from "../design/tokens.js";
 import { LEFT_COLUMN_NARROW, LEFT_FRAME_TOP, LEFT_FRAME_LEFT, DETAIL_HEADING_BASE, LEFT_PANEL_FONT, CATEGORY_HEADING_SCALE } from "../panels/left_panel.js";
 

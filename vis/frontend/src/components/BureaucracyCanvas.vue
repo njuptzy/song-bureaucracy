@@ -45,18 +45,18 @@
 /**
  * 核心可视化主画布组件：承载 1920×1080 SVG 模板舞台，协调机构层级视图、官职编制视图、机构沿革 iframe、左栏检索/详情及底部时间轴。
  */
-import * as evolutionEvidence from "../views/evolution_host/navigation.js";
-import { createEvolutionTimeline, createEvolutionNavigation } from "../views/evolution_host/navigation.js";
+import * as evolutionEvidence from "../views/evolution_host/use_evolution_host.js";
+import { createEvolutionTimeline, createEvolutionNavigation } from "../views/evolution_host/use_evolution_host.js";
 import { createCanvasFoundation, CANVAS_PROPS, CANVAS_EVENTS, createCanvasControls, createCanvasComposition, createCanvasRenderer, useCanvasLifecycle } from "../app/canvas_runtime.js";
 import { createCanvasObservationFeature, createCanvasDetailFeature, createCanvasDetailState, createHierarchyNavigationFeature, createCanvasEntitySelection, createCanvasNavigation } from "../app/canvas_features.js";
 import { useHierarchyView } from '../views/hierarchy/use_hierarchy_view.js';
 import CanvasPanels from '../panels/CanvasPanels.vue';
 import { createTimelineLayers } from "../panels/timeline_panel.js";
 import { createCanvasDataObserver, createCanvasSession } from "../state/canvas_state.js";
-import { hierarchyChangeHoverPayload as buildHierarchyHover } from "../domain/hierarchy_queries.js";
+import { hierarchyChangeHoverPayload as buildHierarchyHover } from "../domain/hierarchy_model.js";
 import { createReparentPreview, previewHierarchyEdges, createHierarchyReparentDrag, reparentProposalKey } from "../views/hierarchy/reparent.js";
 import { createChangeText } from "../domain/change_analysis.js";
-import { createHierarchyExpansionSession } from "../state/navigation.js";
+import { createHierarchyExpansionSession } from "../state/canvas_state.js";
 import HierarchyChangeHover from '../panels/HierarchyChangeHover.vue';
 import StepChangeDetails from '../panels/StepChangeDetails.vue';
 import MonthPicker from '../panels/MonthPicker.vue';

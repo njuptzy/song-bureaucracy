@@ -57,7 +57,7 @@ import { COMPACT_HEADER_LAYOUT } from "./layout/hierarchy_motion.js";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { useApplicationData, createViewComponents } from "./app/use_application_data.js";
 import { useRevisionWorkspace } from "./app/use_revision_workspace.js";
-import { createNavigationStore, readCanvasRoute, initialCanvasRouteState } from "./state/navigation.js";
+import { createNavigationStore, readCanvasRoute, initialCanvasRouteState } from "./state/canvas_state.js";
 import { readSourceSidebarWidth, writeSourceSidebarWidth } from "./state/persistence.js";
 import SourceEvidenceSidebar from "./components/SourceEvidenceSidebar.vue";
 import HierarchyRelationEditor from "./components/HierarchyRelationEditor.vue";

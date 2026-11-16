@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { nodeChangeGlyph, drawNodeChangeCard, drawNodeChangeCaption } from "../../src/panels/change_controls.js";
-import { svgTextRight } from "../../src/stage/svg_geometry.js";
+import { svgTextRight } from "../../src/stage/geometry.js";
 import { fitVerticalBarLabel, fitQuotaLabel } from "../../src/text/labels.js";
 
 class Element {

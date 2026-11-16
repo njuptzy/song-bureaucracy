@@ -76,7 +76,7 @@ class PhaseSummaryTests(unittest.TestCase):
             self.assertEqual(self.service._read((original['fingerprint'], generated['promptVersion'], generated['model']))['sourceVersion'], 'old-file-version')
 
     def test_legacy_recovery_requires_complete_identical_evidence(self):
-        from phase_evidence import _hash, phase_evidence_fingerprint
+        from phase_summary import _hash, phase_evidence_fingerprint
         original = package(); original.pop('fingerprint')
         original['sourceVersion'] = 'old-file-version'
         original['fingerprint'] = _hash(original)

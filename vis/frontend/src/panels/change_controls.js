@@ -1,7 +1,7 @@
 import { select } from "d3";
 import { svgElement } from "../design/tokens.js";
-import { svgTextRight as textRight, svgBoundsInDesign, svgLocalBounds } from "../stage/svg_geometry.js";
-import { canvasSlot } from "../design/canvas_shell.js";
+import { svgTextRight as textRight, svgBoundsInDesign, svgLocalBounds } from "../stage/geometry.js";
+import { canvasSlot } from "../design/tokens.js";
 
 /**
  * 底部时间轴机构历年变化图例、悬浮摘要卡片与分类几何图元（改隶/设废/编制/改名）绘制工具。

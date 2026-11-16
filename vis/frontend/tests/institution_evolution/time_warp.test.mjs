@@ -500,15 +500,33 @@ await (async () => {
 
   function setup() {
    const calls = [];
-   const state = { selected: null, focusIds: new Set() };
-   const context = vm.createContext({ sideState: state, updateFocusSelection,
-   lastModel: { orgById: new Map([1,2,3].map(id => [id, { id }])) }, lastData: {},
-   revealOrg: org => calls.push(['reveal', org.id]), resetZoom: () => {}, animateNext: false,
-   draw: () => calls.push(['draw']), openDrawer: (_, org) => calls.push(['detail', org.id]),
-   tellParent: id => calls.push(['parent', id]), notifyDirectViewState: () => calls.push(['state']),
-   renderFocusControls: () => {}, restSelection: () => {}, directState: { ctxExpanded: false } });
+   const state = { selected: null, focusIds: new Set(), expandAll: false };
+   const runtime = {
+    sideState: state,
+    directState: { ctxExpanded: false, expanded: new Set(), collapsed: new Set(), showUndated: false },
+    lastModel: { orgById: new Map([1,2,3].map(id => [id, { id }])) },
+    lastData: {},
+    animateNext: false,
+    restSelection: () => {},
+    viewStateNotifyTimer: 0,
+    lastViewStateSignature: null,
+    EMBED: false,
+    config: { root: ['根'] },
+    actions: { draw: () => calls.push(['draw']) },
+   };
+   const context = vm.createContext({
+    runtime,
+    updateFocusSelection,
+    revealOrg: org => calls.push(['reveal', org.id]),
+    resetZoom: () => {},
+    draw: () => calls.push(['draw']),
+    openDrawer: (_, org) => calls.push(['detail', org.id]),
+    tellParent: id => calls.push(['parent', id]),
+    notifyDirectViewState: () => calls.push(['state']),
+    renderFocusControls: () => {},
+   });
    vm.runInContext(extract('selectOrg')+'\n'+extract('clearSelection'), context);
-   return { context, state, calls };
+   return { context, state, runtime, calls };
   }
 
   test('actual renderer supports ordinary single selection, Shift additions and removal', () => {
@@ -536,20 +554,23 @@ await (async () => {
   });
 
   test('actual iframe restoration retains multiple members and an explicitly empty focus', () => {
-   const { context: c, state: s } = setup();
-   c.clearTimeout = () => {}; c.viewStateNotifyTimer = 0;
-   c.EMBED = true; c.CONFIG = {root:['根']};
-   c.lastModel.orgByTitle = new Map([['根',{id:99}]]);
-   c.directState = {expanded:new Set(),collapsed:new Set(),showUndated:false};
-   c.window = {parent:{},location:{origin:'http://local'}};
-   c.document = {getElementById:()=>null}; c.lastViewStateSignature=null;
-   vm.runInContext(extract('currentDirectViewState')+'\n'+extract('restoreDirectViewState'),c);
-   const restore = state => c.restoreDirectViewState({source:c.window.parent,origin:'http://local',
-    data:{type:'evolution:restore-view-state',rootId:99,state}});
-   restore({expanded:[],collapsed:[],focusIds:[1,2],focusedId:1});
-   assert.deepEqual([...s.focusIds],[1,2]); assert.equal(s.selected,1);
-   restore({expanded:[],collapsed:[],focusIds:[],focusedId:null});
-   assert.equal(s.focusIds.size,0); assert.equal(s.selected,null);
+   const { context: c, state: s, runtime: r } = setup();
+   c.clearTimeout = () => {};
+   r.viewStateNotifyTimer = 0;
+   r.EMBED = true;
+   r.config = { root: ['根'] };
+   r.lastModel.orgByTitle = new Map([['根', { id: 99 }]]);
+   r.directState = { expanded: new Set(), collapsed: new Set(), showUndated: false };
+   c.window = { parent: {}, location: { origin: 'http://local' } };
+   c.document = { getElementById: () => null };
+   r.lastViewStateSignature = null;
+   vm.runInContext(extract('currentDirectViewState')+'\n'+extract('restoreDirectViewState'), c);
+   const restore = state => c.restoreDirectViewState({ source: c.window.parent, origin: 'http://local',
+    data: { type: 'evolution:restore-view-state', rootId: 99, state } });
+   restore({ expanded: [], collapsed: [], focusIds: [1, 2], focusedId: 1 });
+   assert.deepEqual([...s.focusIds], [1, 2]); assert.equal(s.selected, 1);
+   restore({ expanded: [], collapsed: [], focusIds: [], focusedId: null });
+   assert.equal(s.focusIds.size, 0); assert.equal(s.selected, null);
   });
 })();
 
@@ -557,14 +578,15 @@ await (async () => {
 await (async () => {
   const source = readFileSync(new URL('../../src/institution_evolution/time_warp.js', import.meta.url), 'utf8');
 
-  const start = source.indexOf('  const TOP_TRIM = EMBED ? 18 : 0;');
+  const start = source.indexOf('  const TOP_TRIM = runtime.EMBED ? 18 : 0;');
 
   const end = source.indexOf('\n  if (measureOnly) return', start);
 
   function bounds(options = {}) {
+    const { EMBED = true, EMBED_AXIS = {}, ...rest } = options;
     return vm.runInNewContext(`${source.slice(start, end)}; ({axisY,height:height-TOP_TRIM})`, {
-      EMBED: true, EMBED_AXIS: {}, measureOnly: false, viewportHeight: 1120,
-      bottom: 510, footerGap: 47, HISTORY_H: 0, ...options,
+      runtime: { EMBED, EMBED_AXIS }, measureOnly: false, viewportHeight: 1120,
+      bottom: 510, footerGap: 47, HISTORY_H: 0, ...rest,
     });
   }
 

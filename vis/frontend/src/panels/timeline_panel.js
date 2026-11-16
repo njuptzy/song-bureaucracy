@@ -5,7 +5,7 @@ import { primaryChangeKind } from "../domain/change_analysis.js";
 import { nodeChangeGlyph, NODE_CHANGE_AXIS_Y, drawIntraYearStages, drawNodeChangeCard, drawNodeChangeCaption } from "./change_controls.js";
 import { drawSelectedYearHeader } from "./top_controls.js";
 import { formatTimelineSelectionHeader, createEntityTimelineCache, compareTimelineEvents, timelineChainPositions, CONTRACT_EVENT_LABELS } from "../domain/timeline.js";
-import { hierarchyMonthLabel } from "../domain/hierarchy_queries.js";
+import { hierarchyMonthLabel } from "../domain/hierarchy_model.js";
 
 const bindTimelineAxis = bindTimelineRange;
 

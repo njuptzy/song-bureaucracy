@@ -22,8 +22,7 @@ if str(AGENT_DIR) not in sys.path:
   sys.path.insert(0, str(AGENT_DIR))
 
 from dotenv import load_dotenv
-from llm_client import SimpleLLMClient
-from kimi_cli_client import KimiCliClient
+from llm_client import SimpleLLMClient, KimiCliClient
 from database import Database
 from agent_state import AgentState
 from config import DICT_DB_PATH, DICT_TABLE, ENTRY_DB_PATH, RUN_TAG, ensure_save_dir, validate_paths

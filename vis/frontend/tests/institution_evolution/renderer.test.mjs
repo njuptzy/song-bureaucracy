@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyPossibleOutline, possibleOutlineRanges, cornerDashArray, contourEdgeLengths, rootNamePhases, rootEventMarkers } from "../../src/institution_evolution/renderer.js";
 import { separateDutyComposition } from "../../src/domain/dictionary.js";
-import { evolutionEventDetailPayload } from "../../src/domain/evolution.js";
+import { evolutionEventDetailPayload } from "../../src/domain/entity_detail.js";
 import vm from "node:vm";
 
 // ── browser_compat ──
@@ -113,10 +113,12 @@ await (async () => {
   function harness(selected = null, ids = []) {
     const calls = [];
     const layer = { remove() {}, selectAll() { return this; } };
+    const sideState = { selected, focusIds: new Set(ids) };
     const context = vm.createContext({
-      clearTimeout: id => calls.push(['cancel', id]), reorderTimer: 7, pendingReorder: true,
+      clearTimeout: id => calls.push(['cancel', id]), pendingReorder: true,
+      runtime: { reorderTimer: 7, rowShift: () => 0, pauseHoverReorder: () => {}, restSelection: () => {} },
       externalLayer: layer, root: { select: () => layer }, clearHoverLinks() {},
-      sideState: { selected, focusIds: new Set(ids) },
+      sideState,
       hovering: true, focusKeep: new Set(ids), farLinks: [],
       reorderRows: id => { calls.push(['reorder', id]); return true; },
       focusOrg: id => calls.push(['focus', id]),

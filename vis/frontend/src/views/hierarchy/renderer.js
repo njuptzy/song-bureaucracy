@@ -5,7 +5,7 @@ import { hierarchy } from "d3";
 import { layoutHierarchy } from "../../layout/hierarchy_layout.js";
 import { createHierarchyViewport, bindHierarchyPan, ROW_RUN_BRACKET_GAP } from "./viewport.js";
 import { fitDynamicNodeLabel } from "../../text/labels.js";
-import { svgLocalBounds } from "../../stage/svg_geometry.js";
+import { svgLocalBounds } from "../../stage/geometry.js";
 
 /**
  * 层级视图父子连线与制度分组括号线绘制模块：支持时间确定性虚实线编码、选中高亮及透明宽点击热区。

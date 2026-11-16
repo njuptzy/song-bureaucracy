@@ -1,7 +1,7 @@
 import { collapseRuns, joinYearUnder, orderRow, rowYearChanges, runTitle, nodeChangeIndicatorItems, nodeChangeIndicatorLayout } from "../../layout/hierarchy_motion.js";
 import { CATEGORY_NAMES, createInstitutionGlyphs } from "../../design/tokens.js";
 import { groupInstitutionRootIds, institutionGroupId, createHierarchyForest, hierarchyTimeEncoding, expansionAfterLayout, institutionGroupsAfterLayout } from "../../domain/hierarchy_model.js";
-import { createHierarchyQueries } from "../../domain/hierarchy_queries.js";
+import { createHierarchyQueries } from "../../domain/hierarchy_model.js";
 import { ref, nextTick } from "vue";
 import { drawNodeChangeIndicator } from "./step.js";
 import { createNodeMarks, createHierarchyNodeLayerRenderer, createHierarchyRenderer, removeWithdrawnGhostPositions, NODE_VIEWPORT_OUTSET } from "./renderer.js";

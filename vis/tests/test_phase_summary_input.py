@@ -5,7 +5,7 @@ _BACKEND_DIR = _Path(__file__).resolve().parents[1] / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 import unittest
-from phase_summary_input import build_summary_input, _lexical_excerpt
+from phase_summary import build_summary_input, _lexical_excerpt
 
 
 class SummaryInputTests(unittest.TestCase):

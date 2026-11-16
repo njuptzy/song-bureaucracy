@@ -11,6 +11,8 @@ tmp/
 .vscode/
 /vis/legacy/
 /vis/宋代职官体系可视化打包文件 */
+/vis/resources/pdf-pages/
+output/
 node_modules/
 dist/
 .env.*

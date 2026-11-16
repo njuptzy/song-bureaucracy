@@ -9,7 +9,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from query_indexes import ensure_indexes
+from payload_builder import ensure_indexes
 
 
 class QueryIndexesTests(unittest.TestCase):

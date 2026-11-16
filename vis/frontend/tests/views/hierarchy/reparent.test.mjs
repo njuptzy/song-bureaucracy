@@ -5,7 +5,7 @@ import { createHoverCard } from "../../../src/views/hierarchy/viewport.js";
 import fs from "node:fs";
 import vm from "node:vm";
 import { clientToDesign, designMatrixToClient } from "../../../src/stage/geometry.js";
-import { svgMatrixInDesign } from "../../../src/stage/svg_geometry.js";
+import { svgMatrixInDesign } from "../../../src/stage/geometry.js";
 
 // ── interactions ──
 await (async () => {

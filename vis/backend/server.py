@@ -85,8 +85,7 @@ from payload_builder import (  # noqa: E402
     build_relation_details_from_dbs,
     soft_deleted_relationship_ids,
 )
-from phase_evidence import build_phase_evidence_package  # noqa: E402
-from phase_summary import PhaseSummaryError, PhaseSummaryService  # noqa: E402
+from phase_summary import PhaseSummaryError, PhaseSummaryService, build_phase_evidence_package  # noqa: E402
 from revision_store import RevisionError, RevisionStore  # noqa: E402
 
 DEFAULT_HOST = os.environ.get("SONG_HOST", "127.0.0.1")

@@ -318,10 +318,10 @@ await (async () => {
 
   const start = source.indexOf('function staffRowsOf(');
 
-  const end = source.indexOf('\nconst staffHeightOf', start);
+  const end = source.indexOf('\nexport const staffHeightOf', start);
 
   function rowsFor(posts) {
-    const context = vm.createContext({ buildStaffRows, STAFF_PREFIX: '',
+    const context = vm.createContext({ buildStaffRows, runtime: { STAFF_PREFIX: '' },
       STAFF_ROLE_ORDER: { 属官: 2 }, staffRole: () => '属官' });
     vm.runInContext(source.slice(start, end), context);
     return context.staffRowsOf({ staffByOrg: new Map([[1, posts]]) }, { id: 1, title: '某院' });

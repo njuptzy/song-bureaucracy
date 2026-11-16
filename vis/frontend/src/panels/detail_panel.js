@@ -1,6 +1,6 @@
-import { svgTextLength, svgSubstringLength, svgLocalBounds } from "../stage/svg_geometry.js";
+import { svgTextLength, svgSubstringLength, svgLocalBounds } from "../stage/geometry.js";
 import { svgElement, DESIGN_TOKENS } from "../design/tokens.js";
-import { canvasSlot, canvasSlots } from "../design/canvas_shell.js";
+import { canvasSlot, canvasSlots } from "../design/tokens.js";
 import { detailHeaderLayout } from "../domain/entity_detail.js";
 import { DETAIL_PANEL_RIGHT, DETAIL_PANEL_DESIGN_BOTTOM, DETAIL_CONTENT_LEFT_SHIFT, LEFT_PANEL_FONT } from "./left_panel.js";
 import { crossReferencedTitles, entityOriginalSections, resolveEntityDictionary, mentionNames, collectiveDictionaryTitles } from "../domain/dictionary.js";

@@ -2,7 +2,7 @@ import { DESIGN_TOKENS, svgElement } from "../design/tokens.js";
 import { clampSectionBoundary } from "../layout/panel_layout.js";
 import { writeLeftColumnExtra, writeSectionSizes, readLeftColumnExtra, readSectionSizes } from "../state/persistence.js";
 import { shallowReactive } from "vue";
-import { svgBoundsInDesign } from "../stage/svg_geometry.js";
+import { svgBoundsInDesign } from "../stage/geometry.js";
 
 /**
  * 左栏（机构分类、数据筛选、实体时间线、词条详情）设计画板基准坐标、折叠阈值与区段最小高度常量定义。

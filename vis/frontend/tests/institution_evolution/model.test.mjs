@@ -6,14 +6,22 @@ const source = fs.readFileSync(new URL('../../src/institution_evolution/time_war
 function harness() {
   let now = 0, serial = 0;
   const timers = new Map(), messages = [];
-  const context = vm.createContext({ EMBED: true, lastModel: { orgByTitle: new Map([['root', { id: 60 }]]) },
-    CONFIG: { root: ['root'] }, flipUntil: 460, lastViewStateSignature: null,
+  const runtime = {
+    viewStateNotifyTimer: 0,
+    EMBED: true,
+    lastModel: { orgByTitle: new Map([['root', { id: 60 }]]) },
+    config: { root: ['root'] },
+    flipUntil: 460,
+    lastViewStateSignature: null,
+  };
+  const context = vm.createContext({
+    runtime,
     state: { focusIds: [1] }, performance: { now: () => now },
     window: { location: { origin: 'http://localhost' }, parent: { postMessage: msg => messages.push(msg) } },
     setTimeout: (fn, ms) => { const id = ++serial; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: id => timers.delete(id),
   });
-  vm.runInContext('function currentDirectViewState() { return state; }\n' + source.slice(source.indexOf('let viewStateNotifyTimer'), source.indexOf('function restoreDirectViewState')), context);
+  vm.runInContext('function currentDirectViewState() { return state; }\n' + source.slice(source.indexOf('function notifyDirectViewState'), source.indexOf('/**\n * 接收并应用宿主父窗口')), context);
   return { context, messages, timers, advance(t) { now = t; for (const [id, timer] of [...timers]) if (timer.at <= t) { timers.delete(id); timer.fn(); } } };
 }
 test('host detail hydration does not start during FLIP; complete multifocus set delivered afterwards', () => {

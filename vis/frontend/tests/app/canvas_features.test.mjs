@@ -5,7 +5,7 @@ import { createCanvasStore, createCanvasDataObserver } from "../../src/state/can
 import { createHierarchyNavigationFeature, createCanvasEntitySelection, createCanvasNavigation } from "../../src/app/canvas_features.js";
 import { readFileSync } from "node:fs";
 import vm, { runInNewContext } from "node:vm";
-import { replaceCanvasRoute } from "../../src/state/navigation.js";
+import { replaceCanvasRoute } from "../../src/state/canvas_state.js";
 import { resolveInitialEvolutionState } from "../../src/app/use_application_data.js";
 
 // ── hierarchy_navigation_feature ──

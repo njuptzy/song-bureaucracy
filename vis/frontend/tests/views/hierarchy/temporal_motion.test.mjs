@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createTemporalNavigation } from "../../../src/views/hierarchy/temporal_motion.js";
 import { createTemporalFocus } from "../../../src/domain/timeline.js";
-import { hierarchyMonthOptions, hierarchyMonthEvents, hierarchyMonthLabel } from "../../../src/domain/hierarchy_queries.js";
+import { hierarchyMonthOptions, hierarchyMonthEvents, hierarchyMonthLabel } from "../../../src/domain/hierarchy_model.js";
 import { buildMomentSnapshot, timepointMoment } from "../../../src/domain/snapshot.js";
 
 // ── temporal_navigation ──

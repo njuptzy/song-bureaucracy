@@ -1,6 +1,6 @@
 import * as d3 from "d3";
 import { relativeAffineMatrix } from "../../layout/hierarchy_layout.js";
-import { svgLocalBounds as elementBounds } from "../../stage/svg_geometry.js";
+import { svgLocalBounds as elementBounds } from "../../stage/geometry.js";
 import { svgElement } from "../../design/tokens.js";
 import { momentText, buildSnapshotTransition, resolveTransitionSelection } from "../../domain/transition_model.js";
 import { hierarchyAnimationShouldRun } from "../../layout/hierarchy_motion.js";

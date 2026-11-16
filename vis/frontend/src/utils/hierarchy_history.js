@@ -2,7 +2,7 @@
  * 主画布底部时间轴朝代分界、帝王在位色带、年号刻度与宋代重大政治官制事件图层绑定工具。
  */
 // Data-driven timeline renderer. Artwork glyphs carry style, never historical facts.
-import { createHistoryGlyph } from '../design/canvas_shell.js';
+import { createHistoryGlyph } from '../design/tokens.js';
 import {adaptiveHistoryTicks, historyNameFits} from "../layout/timeline_layout.js";
 import { MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMajorEventLabels, majorEventTooltip, normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels } from "../domain/timeline.js";
 

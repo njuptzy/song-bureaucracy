@@ -1,5 +1,5 @@
 import { diffFocusFacts } from "../../domain/transition_model.js";
-import { resolveHierarchyContext } from "../../domain/hierarchy_queries.js";
+import { resolveHierarchyContext } from "../../domain/hierarchy_model.js";
 import * as d3 from "d3";
 import { svgElement } from "../../design/tokens.js";
 import { nodeChangeIndicatorAriaLabel } from "../../layout/hierarchy_motion.js";

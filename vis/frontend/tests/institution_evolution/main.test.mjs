@@ -41,18 +41,27 @@ await (async () => {
       };
       return selection;
     };
-    const context = vm.createContext({
+    const runtime = {
       renderInfo: { root, available: 100, plotLeft: 0, axisY: 100, rows: new Map([[1, { y: 20, y0: 0, y1: 40 }], [2, { y: 60, y0: 40, y1: 80 }]]) },
-      currentScale: () => 1, lastModel: { orgById: new Map([[2, { id: 2 }]]) },
+      lastModel: { orgById: new Map([[2, { id: 2 }]]) },
       directParentOf: org => org.id === 2 ? { id: 1 } : null,
-      DOMPoint: Point, performance: { now: () => 0 }, flipUntil: 0,
-      hoverAnimTimer: 0, clearTimeout() {},
+      flipUntil: 0,
+      hoverAnimTimer: 0,
+      lastData: null,
+      animateNext: false,
+      zoom: { k: 1 },
+    };
+    const context = vm.createContext({
+      runtime,
+      currentScale: () => 1,
+      DOMPoint: Point, performance: { now: () => 0 },
+      clearTimeout() {},
       d3: { select, easeCubicInOut: () => {}, interpolateString: () => {} },
       svg: { node: () => ({ querySelector: () => null, classList: { remove() {} } }) },
     });
     vm.runInContext(flipSource, context);
     const prev = { scale: 1, available: 100, plotLeft: 0, axisY: 100, rows: new Map([[1, { y: 10 }]]), fans: new Map() };
-    return { context, prev, log, changes, durations, root, element, layer, measurements: () => measurements };
+    return { context, runtime, prev, log, changes, durations, root, element, layer, measurements: () => measurements };
   }
 
   test('FLIP measures all unowned geometry before applying any animation transform', () => {
@@ -94,13 +103,16 @@ await (async () => {
       classList: { contains: () => false },
     }));
     const context = vm.createContext({
-      lastData: null, hoverAnimTimer: 0, clearTimeout() {}, animateNext: true,
-      svg: { node: () => ({ classList: { remove() {} } }) }, zoom: { k: 1 },
+      runtime: {
+        lastData: null, hoverAnimTimer: 0, animateNext: true, zoom: { k: 1 },
+        renderInfo: { rows: new Map(bands.map((_, index) => [index + 1, { y: index * 20 }])), root: {
+          getCTM: () => matrix, querySelectorAll() { queries++; return bands; },
+          querySelector(selector) { assert.equal(selector, '.parent-ribbon-body'); return null; },
+        } },
+      },
+      clearTimeout() {},
+      svg: { node: () => ({ classList: { remove() {} } }) },
       window: { matchMedia: () => ({ matches: false }) }, currentScale: () => 1,
-      renderInfo: { rows: new Map(bands.map((_, index) => [index + 1, { y: index * 20 }])), root: {
-        getCTM: () => matrix, querySelectorAll() { queries++; return bands; },
-        querySelector(selector) { assert.equal(selector, '.parent-ribbon-body'); return null; },
-      } },
       DOMPoint: Point, drawNow() {}, flipFrom: prev => { snapshot = prev; },
     });
     vm.runInContext(drawSource, context);
@@ -117,7 +129,7 @@ await (async () => {
       h.root.children = [h.layer([band])];
       h.prev.scale = oldScale; h.prev.viewBoxY = oldOrigin;
       h.prev.rows = new Map([[1, { y: 200 }]]);
-      h.context.renderInfo.rows = new Map([[1, { y: 360, y0: 350, y1: 400 }]]);
+      h.runtime.renderInfo.rows = new Map([[1, { y: 360, y0: 350, y1: 400 }]]);
       h.context.currentScale = () => newScale;
       h.context.svg = { node: () => ({ getAttribute: () => `0 ${newOrigin} 100 500`, querySelector: () => null, classList: { remove() {} } }) };
       h.context.flipFrom(h.prev);
@@ -154,13 +166,16 @@ await (async () => {
       matrixTransform(transform) { return { x: this.x, y: this.y + transform.offset }; }
     }
     const context = vm.createContext({
-      lastData: null, hoverAnimTimer: 0, clearTimeout() {}, animateNext: true,
-      svg: { node: () => ({ getAttribute: () => '0 18 100 500', classList: { remove() { reads.push('remove'); hovering = false; } } }) }, zoom: { k: 1 },
+      runtime: {
+        lastData: null, hoverAnimTimer: 0, animateNext: true, zoom: { k: 1 },
+        renderInfo: { rows: new Map([[1, { y: 100 }]]), root: {
+          getCTM: () => ({ inverse: () => ({ multiply: other => other }) }),
+          querySelectorAll: () => [node], querySelector: () => null,
+        } },
+      },
+      clearTimeout() {},
+      svg: { node: () => ({ getAttribute: () => '0 18 100 500', classList: { remove() { reads.push('remove'); hovering = false; } } }) },
       window: { matchMedia: () => ({ matches: false }) }, currentScale: () => 1,
-      renderInfo: { rows: new Map([[1, { y: 100 }]]), root: {
-        getCTM: () => ({ inverse: () => ({ multiply: other => other }) }),
-        querySelectorAll: () => [node], querySelector: () => null,
-      } },
       DOMPoint: ScreenPoint, drawNow() {}, flipFrom: prev => { snapshot = prev; },
     });
     vm.runInContext(drawSource, context); context.draw({ orgs: [] });
@@ -191,8 +206,8 @@ await (async () => {
       };
       return selection;
     };
+    h.runtime.animateNext = true;
     Object.assign(h.context, {
-      lastData: null, animateNext: true, zoom: { k: 1 },
       window: { matchMedia: () => ({ matches: false }) },
       drawNow() { cssTransition = true; events.push('selection reopens CSS'); },
     });
@@ -202,7 +217,7 @@ await (async () => {
     const write = events.indexOf('D3 write');
     assert.ok(reopen >= 0 && write > reopen);
     assert.equal(events[reopen + 1], 'disable CSS');
-    assert.equal(h.context.flipUntil, 460, 'later hover calls wait for FLIP to finish');
+    assert.equal(h.runtime.flipUntil, 460, 'later hover calls wait for FLIP to finish');
   });
 })();
 
@@ -218,32 +233,36 @@ await (async () => {
     const attrs = {};
     const node = { style: {}, getAttribute: name => attrs[name], classList: { contains: () => { throw new Error('sizing must not read painted selection'); } } };
     const scroll = { clientWidth: width, getBoundingClientRect: () => ({ top: 0 }) };
-    const context = vm.createContext({
-      svg: { node: () => node }, document: { getElementById: () => scroll },
-      window: { location: { origin: 'http://localhost' }, innerHeight: availHeight + 4, parent: { postMessage: message => posted.push(message) } },
+    const runtime = {
       FIT_SCREEN: true, EMBED: embedded, EMBED_AXIS: embedded ? { left: 0, right: width } : null,
       EMBED_SCALE: 1, FOCUS_ZOOM: 1, ALL_ROW_EXTRA: 0, CTX_ROW: 4,
-      FOCUS_ROW_COUNT: 0, FOCUS_NAT: 0, CTX_ROWS: [], CTX_LANE_COUNT: 0, CTX_SUMMARY_LANE: 6, FOCUS_ZOOM_MAX: 2.5, CTX_MAX: 12, ROW2: 18,
+      FOCUS_ROW_COUNT: 0, FOCUS_NAT: 0, CTX_ROWS: [], CTX_LANE_COUNT: 0, CTX_SUMMARY_LANE: 6,
       sideState: { selected: focused ? 1 : null }, CURRENT_WARP: null, lastWarpKey: '',
       SHOWN_START: null, lastCaseMessage: null, lastSentStart: null,
-      CONFIG: { root: ['三司'] }, lastModel: { orgByTitle: new Map([['三司', { id: 406 }]]) },
+      config: { root: ['三司'] }, lastModel: { orgByTitle: new Map([['三司', { id: 406 }]]) },
       directState: { undatedHidden: [], undatedShown: false },
+    };
+    const context = vm.createContext({
+      runtime,
+      svg: { node: () => node }, document: { getElementById: () => scroll },
+      window: { location: { origin: 'http://localhost' }, innerHeight: availHeight + 4, parent: { postMessage: message => posted.push(message) } },
+      FOCUS_ZOOM_MAX: 2.5, CTX_MAX: 12, ROW2: 18,
       d3: { sum: (values, fn) => values.reduce((sum, value) => sum + fn(value), 0) },
       prepareBase: data => { builds++; const model = { ...data, orgs: [] }; prepared.push(model); return model; },
       createDisplayParentResolver: () => { parents++; return () => null; },
     });
     context.render = (data, renderWidth, options = {}) => {
-      context.FOCUS_ROW_COUNT = focused ? 1 : 0;
-      context.FOCUS_NAT = focused ? natural : 0;
-      context.CTX_ROWS = focused ? contextRows : [];
-      const metrics = { width: renderWidth ?? width, height: height(renderWidth ?? width, context), selected: focused };
+      runtime.FOCUS_ROW_COUNT = focused ? 1 : 0;
+      runtime.FOCUS_NAT = focused ? natural : 0;
+      runtime.CTX_ROWS = focused ? contextRows : [];
+      const metrics = { width: renderWidth ?? width, height: height(renderWidth ?? width, runtime), selected: focused };
       calls.push({ width: renderWidth, measureOnly: !!options.measureOnly, preparedContext: options.preparedContext,
-        scale: context.EMBED_SCALE, focus: context.FOCUS_ZOOM, ctx: context.CTX_ROW, extra: context.ALL_ROW_EXTRA, ...metrics });
+        scale: runtime.EMBED_SCALE, focus: runtime.FOCUS_ZOOM, ctx: runtime.CTX_ROW, extra: runtime.ALL_ROW_EXTRA, ...metrics });
       if (!options.measureOnly) { attrs.width = metrics.width; attrs.height = metrics.height; }
       return options.measureOnly ? metrics : undefined;
     };
     vm.runInContext(drawSource, context);
-    return { context, calls, node, builds: () => builds, parents: () => parents, posted };
+    return { context, runtime, calls, node, builds: () => builds, parents: () => parents, posted };
   }
 
   test('focus sizing paints once after fitting, and builds indexes only once per draw', () => {
@@ -266,7 +285,7 @@ await (async () => {
     const h = harness({ focused: false, height: () => 1200 });
     h.context.drawNow({});
     assert.deepEqual(h.calls.map(call => [call.width, call.measureOnly]), [[1000, true], [2000, true], [2000, false]]);
-    assert.equal(h.context.EMBED_SCALE, 0.5);
+    assert.equal(h.runtime.EMBED_SCALE, 0.5);
     assert.equal(h.node.style.width, '1000px');
     assert.equal(h.node.style.height, '600px');
   });
@@ -294,15 +313,18 @@ await (async () => {
     const rootOrg = { id: 1, title: '根', intervals: [] };
     const model = { orgs: [], links: [], orgById: new Map(), orgByTitle: new Map([['根', rootOrg]]), rootHistoryIds: [] };
     const context = vm.createContext({
-      EMBED: false, EMBED_AXIS: null, START: 960, END: 1083, EPS: 1e-6,
-      CONFIG: { root: ['根'], hasConfiguredPhases: false }, PHASES: [], FONT: { level1: 20, level2: 14 },
-      BANDS: [{ key: 'trunk', lanes: ['根'], items: [], trunk: true }], ORIGINAL_BANDS: null,
-      TRUNK_TITLES: new Set(['根']), ROOT_FRAME_PAD: 5, FOCUS_ZOOM: 1, ROOT_BAND_IDS: new Set(),
-      SHOWN_START: 960, lastModel: null, directParentOf: null, CTX_COLLAPSED: null,
-      sideState: { focusIds: new Set(), selected: null, staffOpen: false },
-      directState: { expanded: new Set(), collapsed: new Set(), autoExpanded: new Set(), showUndated: false, hidden: new Map(), undatedHidden: [], undatedShown: false, urlExpandDone: true },
-      FOCUS_IDS: null, FOCUS_ROW_COUNT: 0, FOCUS_NAT: 0, CTX_ROWS: [], CTX_LANE_COUNT: 0, CTX_SUMMARY_LANE: 6, CURRENT_WARP: null,
-      viewRange: [960, 1083],
+      runtime: {
+        EMBED: false, EMBED_AXIS: null, EMBED_SCALE: 1, START: 960, END: 1083,
+        config: { root: ['根'], hasConfiguredPhases: false }, PHASES: [],
+        BANDS: [{ key: 'trunk', lanes: ['根'], items: [], trunk: true }], ORIGINAL_BANDS: null,
+        TRUNK_TITLES: new Set(['根']), FOCUS_ZOOM: 1, ROOT_BAND_IDS: new Set(),
+        SHOWN_START: 960, lastModel: null, directParentOf: null, CTX_COLLAPSED: null,
+        sideState: { focusIds: new Set(), selected: null, staffOpen: false },
+        directState: { expanded: new Set(), collapsed: new Set(), autoExpanded: new Set(), showUndated: false, hidden: new Map(), undatedHidden: [], undatedShown: false, urlExpandDone: true },
+        FOCUS_IDS: null, FOCUS_ROW_COUNT: 0, FOCUS_NAT: 0, CTX_ROWS: [], CTX_LANE_COUNT: 0, CTX_SUMMARY_LANE: 6, CURRENT_WARP: null,
+        viewRange: [960, 1083],
+      },
+      EPS: 1e-6, FONT: { level1: 20, level2: 14 }, ROOT_FRAME_PAD: 5,
       isDirectExpanded: () => false, isUndatedMember: () => false,
       buildDirectFocus: () => null, buildDirectGroups: () => [], songStartAttested: () => false,
       staffHeightOf: () => 0, textWidth: () => 10,
@@ -321,20 +343,20 @@ await (async () => {
     const h = harness({ focused: false, height: width => width < 1500 ? 1200 : 400 });
     h.context.drawNow({});
     assert.deepEqual(h.calls.map(call => [call.width, call.measureOnly]), [[1000, true], [2000, true], [1000, true], [2000, true], [1000, true], [1000, false]]);
-    assert.equal(h.context.EMBED_SCALE, 1);
+    assert.equal(h.runtime.EMBED_SCALE, 1);
     assert.equal(h.builds(), 1); assert.equal(h.parents(), 1);
   });
 
   test('embedded footer receives the current undated expansion state after each draw', () => {
     const h = harness();
-    h.context.directState.undatedHidden = [{ id: 430 }];
+    h.runtime.directState.undatedHidden = [{ id: 430 }];
     h.context.drawNow({});
     let state = h.posted.filter(message => message.type === 'evolution:undated-state').at(-1);
     assert.equal(state.rootId, 406);
     assert.equal(state.available, true);
     assert.equal(state.shown, false);
-    h.context.directState.undatedHidden = [];
-    h.context.directState.undatedShown = true;
+    h.runtime.directState.undatedHidden = [];
+    h.runtime.directState.undatedShown = true;
     h.context.drawNow({});
     state = h.posted.filter(message => message.type === 'evolution:undated-state').at(-1);
     assert.equal(state.available, true);
@@ -348,17 +370,19 @@ await (async () => {
 
   const start = source.indexOf('const readOrGeneratePhases = async');
 
-  const fn = source.slice(start, source.indexOf('      retryPhaseSummary =', start));
+  const fn = source.slice(start, source.indexOf('      runtime.retryPhaseSummary =', start));
 
   function harness(load) {
     let paints = 0;
-    const context = vm.createContext({ phaseSummaryState: { status: 'idle', error: '' }, requestSerial: 0,
+    const runtime = { phaseSummaryState: { status: 'idle', error: '' } };
+    const context = vm.createContext({
+      runtime, requestSerial: 0,
       controller: new AbortController(), rootOrg: { id: 60 }, data: {},
       draw: () => paints++, loadPhaseSummary: load, phaseProgressLabel: () => '读取中',
     });
-    context.applyResult = () => { context.phaseSummaryState = { status: 'ready', error: '' }; };
+    context.applyResult = () => { runtime.phaseSummaryState = { status: 'ready', error: '' }; };
     vm.runInContext(fn + '; globalThis.run = readOrGeneratePhases;', context);
-    return { context, paints: () => paints };
+    return { context, runtime, paints: () => paints };
   }
 
   test('no cached phases: no extra chart redraws or model generation', async () => {
@@ -381,7 +405,7 @@ await (async () => {
 
   test('failed read still paints error, stale response does not repaint', async () => {
     const h = harness(async () => { throw new Error('读取失败'); });
-    await h.context.run(); assert.equal(h.paints(), 1); assert.equal(h.context.phaseSummaryState.status, 'error');
+    await h.context.run(); assert.equal(h.paints(), 1); assert.equal(h.runtime.phaseSummaryState.status, 'error');
     let finish;
     const stale = harness(() => new Promise(resolve => { finish = resolve; }));
     const pending = stale.context.run(); stale.context.requestSerial++; finish({ status: 'ready' });

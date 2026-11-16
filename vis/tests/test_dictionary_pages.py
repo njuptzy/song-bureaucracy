@@ -5,7 +5,7 @@ _BACKEND_DIR = _Path(__file__).resolve().parents[1] / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 import unittest
-from dictionary_pages import entry_pages, MANIFEST
+from dictionary_entries import entry_pages, MANIFEST
 
 class DictionaryPagesTest(unittest.TestCase):
     def test_single_and_multiple_pages(self):

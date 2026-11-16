@@ -19,7 +19,7 @@ if str(_REPO_ROOT) not in sys.path:
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-from dictionary_pages import page_image  # noqa: E402
+from dictionary_entries import page_image  # noqa: E402
 from evidence_review import EvidenceReviewError  # noqa: E402
 from institution_evolution import InstitutionEvolutionError  # noqa: E402
 from phase_summary import PhaseSummaryError  # noqa: E402

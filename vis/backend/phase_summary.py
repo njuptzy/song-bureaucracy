@@ -1,21 +1,452 @@
-"""Evidence-bound phase suggestions with a separate persistent cache."""
+#!/usr/bin/env python3
+"""机构沿革阶段证据包构建、输入裁剪与大模型分期生成服务模块。"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
-import uuid
+import hashlib
 import json
 import logging
-import time
+import math
 import os
 from pathlib import Path
+import re
+import sqlite3
 import ssl
 import sys
-import sqlite3
 import threading
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from urllib.error import URLError, HTTPError
+import uuid
+
 from evidence_review import EvidenceReviewService
-from phase_summary_input import build_summary_input
-from phase_evidence import _hash
+
+
+CHANGE_TYPES = frozenset(('establish', 'restore', 'abolish', 'rename', 'reorganize',
+                          'merge', 'split', 'incorporate', 'duty_transfer',
+                          'affiliation_change', 'staffing_change'))
+
+
+def _canonical(value):
+    """将 Python 对象序列化为禁止 NaN、键排序且无多余空白的规范化 JSON 字符串。
+
+    Args:
+        value: 待序列化的对象。
+
+    Returns:
+        确定性的紧凑 JSON 字符串。
+    """
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def _hash(value):
+    """计算任意可 JSON 序列化对象的确定性 SHA-256 十六进制哈希值。
+
+    Args:
+        value: 待哈希的 Python 对象。
+
+    Returns:
+        64 位十六进制 SHA-256 字符串。
+    """
+    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+
+
+def phase_evidence_fingerprint(package):
+    """基于单个机构沿革证据包内容计算独立于整库文件身份的确定性指纹（排除 `fingerprint` 与 `sourceVersion` 自身以便复核）。
+
+    Args:
+        package: 机构阶段分析证据包字典。
+
+    Returns:
+        64 位十六进制内容指纹字符串。
+    """
+    return _hash({key: value for key, value in package.items()
+                  if key not in ('fingerprint', 'sourceVersion')})
+
+
+def _clean(value):
+    """递归剥离导出对象中的生成时间戳字段（如 `generatedAt`、`exportedAt`），保证内容指纹幂等稳定。
+
+    Args:
+        value: 任意嵌套字典、列表或标量值。
+
+    Returns:
+        移除易变时间戳键后的副本对象。
+    """
+    if isinstance(value, dict):
+        return {k: _clean(v) for k, v in value.items()
+                if k not in ('generatedAt', 'generated_at', 'exportedAt', 'exported_at')}
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    return value
+
+
+def build_phase_evidence_package(data, entries, *, source_version=None):
+    """索引机构沿革导出数据中的全部时间点、关系与辞典引文，按确定性数值时间点归并候选阶段分界点（仅作候选分界，不冒充模型或人工定论）。
+
+    Args:
+        data: `build_institution_evolution.mjs` 输出的沿革数据字典。
+        entries: 按机构 ID 索引的辞典词条列表字典。
+        source_version: 可选底层数据指纹或版本标识。
+
+    Returns:
+        含 `records`、`entities`、`boundaries`、`windowBoundaries`、`diagnostics` 与 `fingerprint` 的阶段证据包。
+    """
+    records, entities, diagnostics, boundary_map, unplaced = {}, {}, [], {}, set()
+    moments = {}
+
+    def diagnostic(code, key, message):
+        item = {'code': code, 'evidenceId': key, 'message': message}
+        if item not in diagnostics:
+            diagnostics.append(item)
+
+    def put(key, payload):
+        payload = _clean(payload)
+        if key not in records:
+            records[key] = payload
+        elif records[key] != payload:
+            current = records[key]
+            variants = current.get('representations', [current]) if current.get('recordType') == 'representations' else [current]
+            if payload not in variants:
+                records[key] = {'recordType': 'representations', 'representations': variants + [payload]}
+        return key
+
+    def citations(values):
+        ids = []
+        for c in values or []:
+            if not isinstance(c, dict):
+                continue
+            key = 'C' + str(c['id']) if c.get('id') is not None else 'Csha256:' + _hash(c)
+            if key in records and records[key] != _clean(c):
+                diagnostic('citation_id_conflict', key, '同一引用 ID 的内容不同，保留全部版本。')
+            put(key, c)
+            if c.get('conflict_flag'):
+                diagnostic('source_conflict', key, '原始引用标有冲突，阶段总结必须保留争议。')
+            ids.append(key)
+        return sorted(set(ids))
+
+    def indexed(payload):
+        result = _clean(dict(payload))
+        refs = citations(result.pop('citations', []) + result.pop('quotes', []))
+        result['citationIds'] = refs
+        return result
+
+    def remember_moment(point_id, moment):
+        if point_id is not None and isinstance(moment, (int, float)) and not isinstance(moment, bool) and math.isfinite(moment):
+            moments.setdefault(str(point_id), set()).add(moment)
+
+    def candidate(key, moment, time_info, applicability):
+        if not isinstance(moment, (int, float)) or isinstance(moment, bool) or not math.isfinite(moment):
+            unplaced.add(key)
+            return
+        number = float(moment)
+        boundary = boundary_map.setdefault(number, {
+            'id': 'B' + _hash(number)[:16], 'moment': number,
+            'kind': 'change_candidate', 'evidenceIds': [], 'timeTypes': [],
+            'uncertain': False, 'applicability': []})
+        time_type = (time_info or {}).get('time_type', 'unknown')
+        for field, item in [('evidenceIds', key), ('timeTypes', time_type), ('applicability', applicability)]:
+            if item not in boundary[field]:
+                boundary[field].append(item)
+        boundary['uncertain'] |= time_type != 'exact'
+
+    def point(p, entity_key=None, applicability='institution'):
+        if p.get('id') is None:
+            diagnostic('missing_timepoint_id', entity_key, '时间点缺少 ID，不能作为可追溯阶段证据。')
+            return None
+        key = 'T' + str(p['id'])
+        put(key, indexed(p))
+        if not p.get('quotation') and not p.get('citations') and not p.get('quotes'):
+            diagnostic('missing_evidence', key, '时间点没有引文或引用。')
+        info = p.get('sourceTime') or p
+        if info.get('time_type') in ('undated', 'unresolved') or (p.get('moment') is None and not moments.get(str(p['id'])) and info.get('year_start') is None):
+            unplaced.add(key)
+        if p.get('event') == '占位' or p.get('displayOnly'):
+            diagnostic('display_only_placeholder', key, '占位不是历史事件，不用于阶段划分。')
+        elif p.get('event_type', p.get('type')) in CHANGE_TYPES:
+            values = moments.get(str(p['id']), set())
+            if p.get('moment') is not None:
+                values = values | {p['moment']}
+            if not values:
+                unplaced.add(key)
+                diagnostic('missing_exported_moment', key, '保留原始纪年，但共享导出器未提供数值时刻，不另行推算。')
+            for moment in values:
+                candidate(key, moment, info, applicability)
+        return key
+
+    for org in data.get('orgs', []):
+        for field in ('events', 'undatedEvents', 'outsideRangeEvents'):
+            for event in org.get(field, []):
+                remember_moment(event.get('id'), event.get('moment'))
+    for link in data.get('links', []):
+        for side in ('source', 'target'):
+            remember_moment(link.get(side + '_timepoint_id'), link.get(side + 'Moment'))
+    evidence = data.get('relationEvidence', {})
+    for rel in evidence.values():
+        basis = rel.get('timeBasis') or {}
+        remember_moment(rel.get('subjectTimepointId'), basis.get('sourceMoment'))
+        remember_moment(rel.get('objectTimepointId'), basis.get('targetMoment'))
+
+    for org in data.get('orgs', []):
+        key = 'E' + str(org['id'])
+        entity = _clean(dict(org))
+        entity['timepointIds'] = sorted(set(filter(None, [point(p, key) for field in ('events', 'undatedEvents', 'outsideRangeEvents') for p in entity.pop(field, [])])))
+        entity['dictionaryIds'] = []
+        entities[key] = entity
+    for official in data.get('officialDetails', {}).values():
+        key = 'E' + str(official['id'])
+        entity = _clean(dict(official))
+        entity['scopeRole'] = 'official'
+        entity['scopeNote'] = '官职实体完整记载；每条变化是否适用于当前机构，必须结合当时的编制关系核对。'
+        entity['timepointIds'] = sorted(set(filter(None, [point(p, key, 'official_scope_requires_staffing_evidence') for p in entity.pop('timepoints', [])])))
+        entity['dictionaryIds'] = []
+        entities[key] = entity
+
+    for rel in evidence.values():
+        r = indexed(rel)
+        for side in ('sourcePoint', 'targetPoint'):
+            p = r.pop(side, None)
+            if p:
+                r[side + 'Id'] = point(p, applicability='relation_endpoint_requires_scope_check')
+        put('R' + str(rel['id']), r)
+        if not rel.get('quotation') and not rel.get('citations'):
+            diagnostic('missing_evidence', 'R' + str(rel['id']), '关系没有独立引文或引用。')
+    for link in data.get('links', []):
+        key = link.get('evidenceKey') or 'R' + str(link['id'])
+        put(key, indexed(link))
+        if link.get('semanticKind', link.get('kind')) in CHANGE_TYPES:
+            candidate(key, link.get('moment'), link.get('sourceTime'), 'relation')
+        if link.get('moment') is None:
+            unplaced.add(key)
+
+    attachments = {}
+    for title, documents in (entries or {}).items():
+        attachments[title] = []
+        for doc in documents:
+            payload = {k: v for k, v in doc.items() if k != 'own'}
+            key = 'D' + _hash(payload)
+            put(key, payload)
+            attachments[title].append({'id': key, 'own': doc.get('own')})
+        if not documents:
+            diagnostic('missing_dictionary_entry', None, title + '：原文接口未返回词条。')
+        for entity in entities.values():
+            if entity.get('title') == title:
+                entity['dictionaryIds'] = sorted(set(a['id'] for a in attachments[title]))
+
+    meta = data.get('meta', {})
+    case = meta.get('case', {})
+    for item in data.get('relationDisplayDiagnostics', []):
+        diagnostic('relation_display', None, item)
+    for b in boundary_map.values():
+        for field in ('evidenceIds', 'timeTypes', 'applicability'):
+            b[field].sort()
+    window_boundaries = [
+        {'id': key, 'moment': case.get(field), 'kind': 'display_window',
+         'isHistoricalEvent': False, 'isAbolitionEvidence': False}
+        for key, field in [('window-start', 'start'), ('window-end', 'end')]
+        if case.get(field) is not None
+    ]
+    for entity in entities.values():
+        if not entity.get('dictionaryIds'):
+            diagnostic('missing_dictionary_entry', 'E' + str(entity['id']),
+                       entity.get('title', '') + '：没有可引用的完整辞典原文。')
+    result = {
+        'schemaVersion': 1,
+        'sourceVersion': source_version or meta.get('sourceCoreSha256'),
+        'sourceEvidenceSha256': (meta.get('semantics') or {}).get('sourceEvidenceSha256'),
+        'root': {'entityIds': ['E' + str(i) for i in case.get('rootIds', data.get('roots', []))], 'title': case.get('rootTitle')},
+        'scope': {'case': _clean(case), 'range': meta.get('range'),
+                  'displayCutoff': {'moment': case.get('end'), 'isDisplayOnly': bool(meta.get('rangeEndIsDisplayCutoff')), 'isAbolitionEvidence': False}},
+        'entities': entities, 'records': records,
+        'staffing': _clean(data.get('staff', [])),
+        'dictionaryAttachments': attachments,
+        'boundaries': [boundary_map[m] for m in sorted(boundary_map)],
+        'windowBoundaries': window_boundaries,
+        'unplacedEvidenceIds': sorted(unplaced),
+        'diagnostics': diagnostics,
+        'rules': ['阶段边界只能从候选 ID 选择；候选不是已确认阶段。',
+                  '显示跨度及窗口截止不是史实存续期或废止证据。',
+                  '一般记载不是变化；官职完整记载不自动适用于本机构。',
+                  '模糊纪年锚点保留不确定性；原文与引文不得改写。']}
+    result['fingerprint'] = phase_evidence_fingerprint(result)
+    return result
+
+
+EVENT_FIELDS = ['evidenceIds', 'entityIds', 'event', 'eventType', 'lifecycleEffect', 'time']
+
+
+def _variants(record):
+    """展开证据记录中的多表征变体列表（无 `representations` 字段时退回单元素列表 `[record]`）。
+
+    Args:
+        record: 阶段证据包中的单条证据记录字典。
+
+    Returns:
+        表征记录字典列表。
+    """
+    if not isinstance(record, dict):
+        return []
+    return record.get('representations', [record])
+
+
+def _raw_time(record):
+    """从时间点或关系证据记录中提取可读原始纪年字符串。
+
+    Args:
+        record: 单条证据或表征字典。
+
+    Returns:
+        原始纪年字符串；缺失时返回空字符串。
+    """
+    value = record.get('time') or record.get('raw_time')
+    if isinstance(value, str):
+        return value
+    for field in ('sourceTime', 'targetTime'):
+        value = record.get(field)
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict) and value.get('raw_time'):
+            return value['raw_time']
+    return ''
+
+
+def _lexical_excerpt(text, query, limit=100):
+    """从辞典词条原文中按双字词与数字词法重合度截取一段连续逐字摘录（绝不改写或拼接不相邻片段）。
+
+    Args:
+        text: 辞典词条完整原文。
+        query: 当前机构候选事件组成的检索词串。
+        limit: 单段逐字摘录最大字符数（默认 100）。
+
+    Returns:
+        连续逐字原文片段字符串；输入为空时返回 None。
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    chunks = list(re.finditer(r'[^。；！？\n]+[。；！？]?|\n', text))
+    tokens = {query[i:i + 2] for i in range(len(query) - 1)
+              if re.fullmatch(r'[\u3400-\u9fff]{2}', query[i:i + 2])}
+    tokens.update(re.findall(r'\d+', query))
+    candidates = []
+    for match in chunks:
+        sentence = match.group()
+        if not sentence.strip():
+            continue
+        score = sum(len(token) for token in tokens if token in sentence)
+        start = match.start()
+        if len(sentence) > limit:
+            # Centre a bounded contiguous span near a lexical hit, not at a fixed entity/date.
+            hits = [sentence.find(token) for token in tokens if token in sentence]
+            offset = max(0, min(hits, default=0) - 20)
+            start += min(offset, max(0, len(sentence) - limit))
+        end = min(match.end(), start + limit)
+        candidates.append((score, -start, start, end))
+    if not candidates:
+        return None
+    score, _, start, end = max(candidates)
+    return {'text': text[start:end], 'start': start, 'end': end,
+            'isExcerpt': True, 'selection': 'lexical' if score else 'fallback_start'}
+
+
+def build_summary_input(package):
+    """将完整阶段证据包浓缩为单次大模型阶段划分所需的紧凑确定性输入（含窗口内候选分界、关联证据、实体概览与辞典逐字摘录）。
+
+    Args:
+        package: `build_phase_evidence_package` 生成的阶段证据包。
+
+    Returns:
+        供大模型读取并附带 `providedEvidenceIds` 核验范围的紧凑字典。
+    """
+    records = package.get('records', {})
+    source_entities = package.get('entities', {})
+    roots = set(package.get('root', {}).get('entityIds', []))
+    owners = defaultdict(set)
+    for entity_id, entity in source_entities.items():
+        for point_id in entity.get('timepointIds', []):
+            owners[point_id].add(entity_id)
+    windows = package.get('windowBoundaries', [])
+    bounds = {item['id']: item['moment'] for item in windows}
+    lo, hi = bounds.get('window-start'), bounds.get('window-end')
+    used_entities, provided = set(), set()
+    output, outside, missing = [], 0, 0
+    for boundary in package.get('boundaries', []):
+        moment = boundary.get('moment')
+        if (not isinstance(moment, (int, float)) or isinstance(moment, bool) or not math.isfinite(moment)
+                or lo is None or hi is None or moment < lo or moment > hi):
+            outside += 1
+            continue
+        groups = {}
+        excerpt_options = []
+        evidence_ids = []
+        for evidence_id in boundary.get('evidenceIds', []):
+            if evidence_id not in records:
+                missing += 1
+                continue
+            evidence_ids.append(evidence_id)
+            provided.add(evidence_id)
+            variants = _variants(records[evidence_id])
+            entity_ids = set(owners[evidence_id])
+            for variant in variants:
+                for field in ('entity_id', 'entityId', 'source', 'target'):
+                    value = variant.get(field)
+                    if isinstance(value, (str, int)) and not isinstance(value, bool):
+                        entity_ids.add(str(value) if str(value).startswith('E') else 'E' + str(value))
+            used_entities.update(entity_ids)
+            # Preserve conflicting representations, deduplicating only identical event fields.
+            for variant in variants:
+                event = variant.get('event') or variant.get('note') or ''
+                event_type = variant.get('event_type') or variant.get('type') or variant.get('relationType') or variant.get('kind') or ''
+                if not event and variant.get('relationType'):
+                    event = ' '.join(str(variant.get(k) or '') for k in ('sourceTitle', 'relationType', 'targetTitle')).strip()
+                effect = variant.get('lifecycle_effect') or variant.get('effect') or ''
+                time = _raw_time(variant)
+                signature = (tuple(sorted(entity_ids)), str(event), str(event_type), str(effect), time)
+                groups.setdefault(signature, set()).add(evidence_id)
+                query = str(event) + time
+                texts = [(evidence_id, variant.get('quotation'))]
+                for citation_id in variant.get('citationIds', []):
+                    for citation in _variants(records.get(citation_id)):
+                        texts.append((citation_id, citation.get('quotation')))
+                for source_id, text in texts:
+                    excerpt = _lexical_excerpt(text, query)
+                    if excerpt:
+                        relevance = sum(query[i:i + 2] in excerpt['text'] for i in range(max(0, len(query) - 1)))
+                        excerpt_options.append((relevance, evidence_id, source_id, excerpt))
+        excerpts, seen_text = [], set()
+        max_excerpts = 2 if len(groups) > 3 else 1
+        # At most two distinct original snippets per boundary; all structured events remain.
+        for _, evidence_id, source_id, excerpt in sorted(excerpt_options, key=lambda x: (-x[0], x[1], x[2], x[3]['start'])):
+            if excerpt['text'] in seen_text:
+                continue
+            seen_text.add(excerpt['text'])
+            provided.add(source_id)
+            excerpts.append([evidence_id, source_id, excerpt['text']])
+            if len(excerpts) == max_excerpts:
+                break
+        events = [[sorted(ids), list(key[0]), *key[1:]] for key, ids in groups.items()]
+        output.append({'id': boundary['id'], 'moment': moment, 'uncertain': bool(boundary.get('uncertain')),
+                       'evidenceIds': sorted(set(evidence_ids)), 'events': events, 'excerpts': excerpts})
+    entities = {}
+    for entity_id in sorted(used_entities | roots):
+        entity = source_entities.get(entity_id, {})
+        role = 'root' if entity_id in roots else entity.get('scopeRole', 'unknown')
+        if role == 'descendant':
+            role = 'subordinate'
+        if entity.get('type') == '官职':
+            role = 'official'
+        entities[entity_id] = {'title': entity.get('title', ''), 'scopeRole': role}
+    diagnostics = Counter(item.get('code', 'unknown') for item in package.get('diagnostics', []))
+    return {'root': package.get('root', {}), 'windowBoundaries': windows, 'entities': entities,
+            'eventFields': EVENT_FIELDS, 'excerptFields': ['evidenceId', 'sourceRecordId', 'text'],
+            'excerptPolicy': {'isExcerpt': True, 'notFullQuotation': True, 'selection': 'lexical_overlap_or_source_start', 'maxChars': 100},
+            'boundaries': output, 'providedEvidenceIds': sorted(provided),
+            'diagnostics': {'counts': dict(diagnostics), 'unplacedEvidenceCount': len(package.get('unplacedEvidenceIds', [])),
+                            'outsideWindowBoundaryCount': outside, 'missingCandidateRecordCount': missing},
+            'inputDisclosure': '这是程序整理的事件提纲，不是模型核验结果。events每行按eventFields排列，excerpts按excerptFields排列；保留窗口内全部候选事件。原文仅给少量连续摘句，按词面相关性选择，未作语义核验；excerpt不是完整引文或全文。未定年记录仅计数，不补造年份。官职记录、下属与外部相关对象须区分，不能把所有变化都归因当前机构。完整原文与关系可在phase-evidence回溯；只需据此选阶段起点、命名、简述，不做逐条核验。'}
+
 
 def model_ssl_context():
     """创建严格校验证书的 HTTPS SSL 上下文（在 macOS 缺少 Python 默认 CA 路径时回退加载系统 `/etc/ssl/cert.pem`）。

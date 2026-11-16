@@ -15,7 +15,7 @@ import { onUnmounted, shallowRef, watch } from 'vue';
 import { DESIGN_CANVAS } from "../layout/panel_layout.js";
 import { rectPolygon, intersectPolygons, polygonCss } from "./geometry.js";
 import { IDENTITY_MATRIX, multiplyMatrices, translateMatrix, scaleMatrix,
-  svgLocalTransform, svgLocalBounds, svgMatrixInDesign } from './svg_geometry.js';
+  svgLocalTransform, svgLocalBounds, svgMatrixInDesign } from './geometry.js';
 
 const props = defineProps({ svgRoot: { type: Object, default: null } });
 const items = shallowRef([]);

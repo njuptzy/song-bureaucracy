@@ -2,6 +2,27 @@
  * 机构沿革 SVG 视觉绘制总模块（renderer.js）
  * 合并原 visual_primitives.js（顶部阶段与存疑虚线框）、ribbon_renderer.js（底带与套框）与 ribbon_overlays.js（S 形分合丝带、榫卯接头与注记浮层）
  */
+import { bindHierarchyHistory } from "../utils/hierarchy_history.js";
+import { HISTORY_GEOMETRY } from "../layout/timeline_layout.js";
+import { rootNamePhases } from "./data_loader.js";
+import {
+  COLOR, CTX_LABEL_MIN, CTX_SUMMARY_HEAD, FONT, KEY_TYPES, LEFT,
+  LEVEL_FONT_FAMILY, LINK_INK, NEST_PAD, NOTE_INK, NOTE_ROW, ON_BAND,
+  ROOT_FRAME_PAD, ROOT_NAME_SIZE, ROW, STAFF_FILL, STAFF_ROW, STAFF_STRIPE,
+  STRIPE, STRIP_FILL, TYPE, appendLabel, bandHtml, bindEventLink,
+  bindHoverIntent, ctxSummaryBox, d3, drawEventIcon, escapeHtml, exitText,
+  fitItemLabel, focusFont, fontOfItem, foundingNote, hideTooltip,
+  isDirectExpanded, isFocusOrg, isUndatedMember, noteEvidence, noteKind,
+  openDrawer, orgAt, periodColor, permanentlyAbolished, runtime,
+  showTooltip, staffNotes, stripHtml, svg, textWidth,
+  toggleDirectExpansion, traceLineage,
+} from "./model.js";
+import {
+  STAFF_LINE, drawStaffLabels, familyDescendants, familyTemporalSections,
+  jointInSizes, jointUnits, staffHeightOf, staffRowsOf, staffSegmentGeometry,
+} from "./layout.js";
+
+export { rootNamePhases };
 
 const EPS = 1e-7;
 const SVG = 'http://www.w3.org/2000/svg';
@@ -9,44 +30,6 @@ const SVG = 'http://www.w3.org/2000/svg';
 // ---------------------------------------------------------------------------
 // 1. 根机构主带历次改名阶段与顶部关键事件标记（原 root_history_header）
 // ---------------------------------------------------------------------------
-
-export function rootNamePhases(data) {
-  const meta = data?.meta?.case;
-  const start = meta?.start, end = meta?.end;
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
-  const ids = new Set([...(meta.rootIds || []), ...(meta.rootIdentityIds || [])]);
-  const names = new Map((data.orgs || []).filter(org => ids.has(org.id)).map(org => [org.id, org.title]));
-  const evidence = (data.meta.scope?.rootIdentityEvidence || []).filter(edge =>
-    names.has(edge.source) && names.has(edge.target) && Number.isFinite(edge.moment))
-    .sort((a, b) => a.moment - b.moment || a.source - b.source || a.target - b.target);
-  if (!evidence.length) return [];
-  const groups = [];
-  for (const edge of evidence) {
-    if (!groups.length || Math.abs(groups.at(-1)[0].moment - edge.moment) > EPS) groups.push([]);
-    groups.at(-1).push(edge);
-  }
-  const transitions = [];
-  for (const edges of groups) {
-    const sources = new Set(edges.map(edge => edge.source)), targets = new Set(edges.map(edge => edge.target));
-    const origins = [...sources].filter(id => !targets.has(id)), successors = [...targets].filter(id => !sources.has(id));
-    if (origins.length !== 1 || successors.length !== 1) return [];
-    transitions.push({ source: origins[0], target: successors[0], moment: edges[0].moment });
-  }
-  let current = transitions[0].source, from = start;
-  const phases = [];
-  const append = to => {
-    if (to > from + EPS) phases.push({ from, to, name: names.get(current), sub: '名称沿革' });
-    from = to;
-  };
-  for (const edge of transitions) {
-    if (edge.source !== current) return [];
-    if (edge.moment >= end) break;
-    if (edge.moment > start) append(edge.moment);
-    current = edge.target;
-  }
-  append(end);
-  return phases;
-}
 
 const EVENT_NAMES = { establish: '设置', restore: '复置', abolish: '废止', rename: '改名',
   reorganize: '改置', merge: '合并', split: '分设', incorporate: '并入',
@@ -200,6 +183,10 @@ export function applyPossibleOutline(surface, existence, interval, x, defs, pref
 
 
 export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart, undatedList, rootHistoryOrgs, shownRange, viewWidth, zoomedStart, plotLeft, right, ROOT_X, linearScale, width, x, invert, available, warp, zoomed, viewLeft, summaryRows, footerGap, HISTORY_H, phaseTop, headerPhases, rootStripOrgs, phasesInStrip, phaseH, rootSelected, rootStaffRows, ROOT_STRIP_BASE, stripH, ROOT_STRIP_H, NOTES_BELOW, ROOT_STRIP_GEOMETRY, bands, itemByOrg, laneBand, layoutBottom, listCells, font, rowH, left, rightEdge, listHeight, bottom, TOP_TRIM, axisY, height, defs, phaseGradient, hatch, chartFrame, root, hoverDetails, gridLayer, branchLayer, bandLayer, itemLayer, linkLayer, textLayer, overlay, phaseTooltipOf }) {
+  const { START, config: CONFIG, FOCUS_IDS, SHOWN_START, EMBED, sideState } = runtime;
+  const { selectOrg, toggleStaff } = runtime.actions;
+  const pauseHoverReorder = (id) => runtime.pauseHoverReorder(id);
+  const rowShift = (y) => runtime.rowShift(y);
   const trunk = bands[0];
   const titleSpans = new Map();
 
@@ -950,7 +937,7 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
             event.stopPropagation();
             event.preventDefault();
             hideTooltip();
-            ignoreBlankClickUntil = performance.now() + 800;
+            runtime.ignoreBlankClickUntil = performance.now() + 800;
             if (sideState.selected !== org.id) { sideState.staffOpen = true; document.getElementById("side-staff")?.classList.add("is-on"); selectOrg(org.id); }
             else toggleStaff();
           });
@@ -1083,6 +1070,16 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
 
 
 export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownStart, undatedList, rootHistoryOrgs, shownRange, viewWidth, zoomedStart, plotLeft, right, ROOT_X, linearScale, width, x, invert, available, warp, zoomed, viewLeft, summaryRows, footerGap, HISTORY_H, phaseTop, headerPhases, rootStripOrgs, phasesInStrip, phaseH, rootSelected, rootStaffRows, ROOT_STRIP_BASE, stripH, ROOT_STRIP_H, NOTES_BELOW, ROOT_STRIP_GEOMETRY, bands, itemByOrg, laneBand, layoutBottom, listCells, font, rowH, left, rightEdge, listHeight, bottom, TOP_TRIM, axisY, height, defs, phaseGradient, hatch, chartFrame, root, hoverDetails, gridLayer, branchLayer, bandLayer, itemLayer, linkLayer, textLayer, overlay, phaseTooltipOf, trunk, titleSpans, familyBottom, familyPath, openAtRoot, bandFill, drawBandTitle, labelRightOf, labelMidOf, linkTargets, jointCount, JOINT_TOOTH, jointTeeth, jointShape, headNotch, drawnHeight, sprouts, mergeOut, absorbs, laneMergeResults, laneMergeCut, memberCenter, rowsY, memberFill, depthOf, enclosingSpan, externalLayer, showDestinations }) {
+  const {
+    START, END, config: CONFIG, PHASES, COLLECTIVE_ALIASES, HISTORY,
+    EMBED, EMBED_AXIS, EMBED_SCALE, SHOW_STAFF, TIME_ZOOM,
+    CTX_ROW, ALL_ROW_EXTRA, CTX_COLLAPSED, CTX_SUMMARY_AT,
+    directState, sideState, viewRange, zoom, lastModel,
+  } = runtime;
+  const {
+    tagByOrg, selectOrg, clearSelection, draw, applyZoom, resetZoom,
+    setViewRange, drawStaffToggle, applySideFocus, focusOrg, notifyDirectViewState,
+  } = runtime.actions;
   // ── 分合关系收集
   const placeOf = (orgId) => {
     const item = itemByOrg.get(orgId);
@@ -1973,7 +1970,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
   };
   const focusWithLinks = (id, { reorder = true } = {}) => {
     // 切换到不重排的官职或已选机构时，也必须取消上一对象的待执行重排。
-    clearTimeout(reorderTimer);
+    clearTimeout(runtime.reorderTimer);
     pendingReorder = false;
     externalLayer.selectAll('*').remove();
     clearHoverLinks();
@@ -1989,12 +1986,14 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
   };
   const pauseHoverReorder = id => {
     if (!pendingReorder) return;
-    clearTimeout(reorderTimer);
+    clearTimeout(runtime.reorderTimer);
     pendingReorder = false;
     drawFocusMarks(id, false);
   };
-  if (typeof syncHoverReorderHooks === "function") syncHoverReorderHooks((y) => rowShift(y), pauseHoverReorder);
-  restSelection = () => { hovering = false; focusWithLinks(sideState.selected); };
+  const restSelection = () => { hovering = false; focusWithLinks(sideState.selected); };
+  runtime.rowShift = (y) => rowShift(y);
+  runtime.pauseHoverReorder = pauseHoverReorder;
+  runtime.restSelection = restSelection;
   // 存在状态与层级图一致：确定画实色；可能（时间是区间、未到终点）底色变淡并沿完整轮廓画虚线；
   // 推定、弱推定保留实线并整体淡化（55%、20%）。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
   // 名称在文字层，不受遮罩影响，始终清晰。
@@ -2060,7 +2059,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
   // badge：色带太短、写不下名称的，按钮做成贴在色带右上角的圆角小角标（深底浅字），不排在色带右边——
   // 排在右边的方块像是又一段时段
   const button = (px, py, text, title, onClick, orgId = null, badge = false) => {
-    const activate = (event) => { event.stopPropagation(); event.preventDefault(); onClick(); animateNext = true; draw(lastData); notifyDirectViewState(); };
+    const activate = (event) => { event.stopPropagation(); event.preventDefault(); onClick(); runtime.animateNext = true; draw(runtime.lastData); notifyDirectViewState(); };
     const g = toggles.append("g").attr("data-entity-id", orgId).attr("role", "button").attr("tabindex", 0)
       .attr("aria-label", title).style("cursor", "pointer").on("click", activate)
       .on("keydown", (event) => { if (["Enter", " "].includes(event.key)) activate(event); });
@@ -2156,22 +2155,22 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     .on("pointerdown", (event) => {
       if (event.button !== 0) return;
       const [px] = d3.pointer(event, svg.node());
-      historyDrag = { start: px, end: px, moved: false };
+      runtime.historyDrag = { start: px, end: px, moved: false };
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* 合成事件无指针 */ }
     })
     .on("pointermove", (event) => {
-      if (!historyDrag) return;
-      historyDrag.end = Math.max(plotLeft, Math.min(plotRight, d3.pointer(event, svg.node())[0]));
-      historyDrag.moved ||= Math.abs(historyDrag.end - historyDrag.start) >= 4;
-      if (historyDrag.moved) brushRect.style("display", null).attr("x", Math.min(historyDrag.start, historyDrag.end)).attr("width", Math.abs(historyDrag.end - historyDrag.start));
+      if (!runtime.historyDrag) return;
+      runtime.historyDrag.end = Math.max(plotLeft, Math.min(plotRight, d3.pointer(event, svg.node())[0]));
+      runtime.historyDrag.moved ||= Math.abs(runtime.historyDrag.end - runtime.historyDrag.start) >= 4;
+      if (runtime.historyDrag.moved) brushRect.style("display", null).attr("x", Math.min(runtime.historyDrag.start, runtime.historyDrag.end)).attr("width", Math.abs(runtime.historyDrag.end - runtime.historyDrag.start));
     })
     .on("pointerup", () => {
-      const drag = historyDrag;
-      historyDrag = null;
+      const drag = runtime.historyDrag;
+      runtime.historyDrag = null;
       brushRect.style("display", "none");
       if (drag?.moved) { resetZoom(false); setViewRange([Math.floor(screenYear(Math.min(drag.start, drag.end))), Math.ceil(screenYear(Math.max(drag.start, drag.end)))]); }
     })
-    .on("pointercancel", () => { historyDrag = null; brushRect.style("display", "none"); })
+    .on("pointercancel", () => { runtime.historyDrag = null; brushRect.style("display", "none"); })
     .on("dblclick", () => { resetZoom(false); setViewRange([START, END]); });
 
   // 每一格都要有名字：画完后逐格查，格里没有本机构名字的（接续段、并入后变粗的段等），在格内补写
@@ -2265,7 +2264,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       }
     }
     g.append("title").text(`与焦点无关的 ${summary.orgs.length} 个机构：${summary.orgs.map((org) => org.title).join("、")}\n点击展开成逐行`);
-    g.on("click", (event) => { event.stopPropagation(); directState.ctxExpanded = true; animateNext = true; draw(lastData); });
+    g.on("click", (event) => { event.stopPropagation(); directState.ctxExpanded = true; runtime.animateNext = true; draw(runtime.lastData); });
   }
   // ── 行位：主带各算一块，直属各组按行；相邻行位首尾相接，铺满纵向
   const slotTops = [...new Set(bands.flatMap((band) => band.virtualNodeId
@@ -2330,7 +2329,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     svg.node().classList.toggle("is-reordered", shiftOfSlot.size > 0);
   };
   reorderRows = (id) => {
-    clearTimeout(reorderTimer);
+    clearTimeout(runtime.reorderTimer);
     const next = new Map();
     if (id != null) {
       const own = [...root.node().querySelectorAll(`.band[data-entity-id="${id}"]`)]
@@ -2368,7 +2367,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     if (same) return false;
     // 悬停稍停一会儿才挪，移开稍等才回，免得鼠标划过时整图来回跳；挪完后连线与名称再淡入
     pendingReorder = true;
-    reorderTimer = setTimeout(() => {
+    runtime.reorderTimer = setTimeout(() => {
       pendingReorder = false;
       shiftOfSlot = next;
       applyShift();
@@ -2378,9 +2377,9 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
   };
   restSelection();   // 重画后旧的高亮已随旧元素清掉：有选中的重新聚焦，没有就复位，免得整图虚化
   // ?hover=机构名：打开时即聚焦该机构（核对与截图用）
-  const askedHover = new URLSearchParams(location.search).get("hover");
+  const askedHover = new URLSearchParams(window.location.search).get("hover");
   if (askedHover && sideState.selected == null && model.orgByTitle.get(askedHover)) (hovering = true, focusWithLinks)(model.orgByTitle.get(askedHover).id);
-  disposeHoverIntent = bindHoverIntent(svg.node(), {
+  runtime.disposeHoverIntent = bindHoverIntent(svg.node(), {
     initialId: hovering ? model.orgByTitle.get(askedHover)?.id : null,
     focus: (id, options) => { hovering = true; focusWithLinks(id, options); },
     restore: () => { hideTooltip(); restSelection(); },
@@ -2394,7 +2393,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       return { id: Number(rawId), reorder: owner.matches('.band, .ctx-label, .direct-toggles > g'), detail: hoverDetails.get(owner) };
     },
   });
-  zoomCtx = { width, axisY, plotLeft, plotRight, x, invert, root, paintHistory, hint };
+  runtime.zoomCtx = { width, axisY, plotLeft, plotRight, x, invert, root, paintHistory, hint };
   applyZoom(true);
   applySideFocus();
   drawStaffToggle(root);
@@ -2407,6 +2406,6 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
   branchLayer.selectAll("path.hierarchy-join").each(function () {
     try { const id = this.hasAttribute("data-entity-id") ? Number(this.getAttribute("data-entity-id")) : rowOf(this.getPointAtLength(this.getTotalLength() / 2).y); if (id != null) fans.set(id, this.getAttribute("d")); } catch { /* 空路径 */ }
   });
-  renderInfo = { root: root.node(), width, plotLeft, available: plotRight - plotLeft, axisY, rows, rowOf, fans,
+  runtime.renderInfo = { root: root.node(), width, plotLeft, available: plotRight - plotLeft, axisY, rows, rowOf, fans,
     rootBody: body.empty() ? null : { y: +body.attr("y"), height: +body.attr("height") } };
 }

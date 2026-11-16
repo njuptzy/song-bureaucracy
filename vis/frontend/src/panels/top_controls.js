@@ -1,11 +1,11 @@
 import * as d3 from "d3";
 import { select } from "d3";
 import { svgElement, DESIGN_TOKENS, CATEGORY_NAMES, categoryGlyphBounds } from "../design/tokens.js";
-import { canvasSlot } from "../design/canvas_shell.js";
-import { svgLocalBounds, svgBoundsInDesign } from "../stage/svg_geometry.js";
+import { canvasSlot } from "../design/tokens.js";
+import { svgLocalBounds, svgBoundsInDesign } from "../stage/geometry.js";
 import { stackCategoryLabel } from "../text/labels.js";
 import { computed, nextTick } from "vue";
-import { hierarchyMonthOptions, hierarchyMonthEvents } from "../domain/hierarchy_queries.js";
+import { hierarchyMonthOptions, hierarchyMonthEvents } from "../domain/hierarchy_model.js";
 import { compareStageOptions, momentText } from "../domain/transition_model.js";
 import { LEFT_PANEL_FONT } from "./left_panel.js";
 
