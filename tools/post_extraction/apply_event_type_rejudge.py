@@ -34,7 +34,7 @@ TYPE_BY_LABEL = {
     "合并": "merge", "分拆": "split", "并入": "incorporate", "职能移交": "duty_transfer",
     "隶属变化": "affiliation_change", "编制变化": "staffing_change", "一般记载": "record",
 }
-EFFECT_BY_LABEL = {"启用": "activate", "存续": "preserve", "罢废": "deactivate", "拟议未行": "ignore"}
+EFFECT_BY_LABEL = {"启用": "activate", "见存": "attest", "存续": "preserve", "罢废": "deactivate", "拟议未行": "ignore"}
 
 PROVENANCE_SCHEMA = """CREATE TABLE IF NOT EXISTS EventTypeJudgments (
   timepoint_id INTEGER PRIMARY KEY,

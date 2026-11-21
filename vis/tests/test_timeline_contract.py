@@ -75,7 +75,12 @@ class TimelineContractTests(unittest.TestCase):
 
     def test_child_event_repeated_on_parent_is_not_parent_lifecycle(self):
         with closing(sqlite3.connect(self.path)) as c, c:
-            c.execute("UPDATE Timepoints SET time='大中祥符三年',event_type='establish',quotation='同一原文' WHERE id IN (10,20)")
+            c.execute("UPDATE Timepoints SET time='大中祥符三年',event_type='establish' WHERE id IN (10,20)")
+            c.execute("DELETE FROM Citations WHERE target_table='Timepoints' AND target_id IN (10,20)")
+            c.executemany(
+                "INSERT INTO Citations(target_table,target_id,citation,quotation) VALUES ('Timepoints',?,?,?)",
+                [(10, '测试志', '同一原文'), (20, '测试志', '同一原文')],
+            )
             c.execute("UPDATE Relationships SET relation_type='上下级机构' WHERE id=100")
             migrate(c)
             self.assertIsNone(c.execute("SELECT lane FROM TimelineEvents WHERE source_key='T10'").fetchone()[0])
@@ -87,7 +92,12 @@ class TimelineContractTests(unittest.TestCase):
             if 'lifecycle_effect' not in [r[1] for r in c.execute('pragma table_info(Timepoints)')]:
                 c.execute('ALTER TABLE Timepoints ADD COLUMN lifecycle_effect TEXT')
             c.execute("UPDATE Relationships SET relation_type='上下级机构' WHERE id=100")
-            c.execute("UPDATE Timepoints SET time='咸平六年',event_type='merge',quotation='同一次合并',lifecycle_effect='preserve' WHERE id IN (10,20)")
+            c.execute("UPDATE Timepoints SET time='咸平六年',event_type='merge',lifecycle_effect='preserve' WHERE id IN (10,20)")
+            c.execute("DELETE FROM Citations WHERE target_table='Timepoints' AND target_id IN (10,20)")
+            c.executemany(
+                "INSERT INTO Citations(target_table,target_id,citation,quotation) VALUES ('Timepoints',?,?,?)",
+                [(10, '测试志', '同一次合并'), (20, '测试志', '同一次合并')],
+            )
             c.execute("UPDATE Timepoints SET lifecycle_effect='activate' WHERE id=10")
             c.execute("INSERT INTO Timepoints(id,entity_id,time,event,event_type,lifecycle_effect) VALUES(91,1,'元丰五年','结束并移交职责','duty_transfer','deactivate')")
             migrate(c)

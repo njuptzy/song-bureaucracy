@@ -6,13 +6,13 @@ import sys
 import unittest
 from pathlib import Path
 
-TOOLS_DIR = Path(__file__).resolve().parents[1]
-if str(TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(TOOLS_DIR))
+LEGACY_DIR = Path(__file__).resolve().parents[1] / "legacy"
+if str(LEGACY_DIR) not in sys.path:
+    sys.path.insert(0, str(LEGACY_DIR))
 
 import change_facts as C  # noqa: E402
 
-GOLD = TOOLS_DIR / "change_facts_gold.json"
+GOLD = LEGACY_DIR / "change_facts_gold.json"
 
 
 def body(name, **kw):
