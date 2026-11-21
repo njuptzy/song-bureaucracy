@@ -1,11 +1,13 @@
 import reviews from './relation_judgment_reviews.json' with { type: 'json' };
-
-const eventLabels = {
-  establish: '始置', restore: '复置', abolish: '罢废', rename: '改名',
-  reorganize: '改置', split: '分拆', merge: '合并', incorporate: '并入',
-  affiliation_change: '改隶', duty_transfer: '职事移交', duty_change: '职掌变化',
-  staffing_change: '编制变化',
-};
+import {
+  CHANGE_EVENT_LABELS,
+  CHANGE_GROUP_ORDER,
+  CHANGE_RELATION_TYPES,
+  REVIEW_STATES,
+  normalizeChangeType,
+  normalizeEventType,
+  normalizeRelationType,
+} from '../../../shared/change_taxonomy.js';
 
 function uniqueQuotes(quotes) {
   const key = quote => JSON.stringify([quote.text, quote.source]);
@@ -32,15 +34,19 @@ export function recognizeInstitutionChanges(data, relationCatalog = [], timepoin
   for (const org of orgs) {
     for (const event of [...org.events || [], ...org.undatedEvents || [], ...org.outsideRangeEvents || []]) {
       timepoints.set(Number(event.id), event);
-      if (!Object.hasOwn(eventLabels, event.type)) continue;
+      if (!Object.hasOwn(CHANGE_EVENT_LABELS, event.type)) continue;
       const result = [batch.timepoints?.[event.id], timepointCatalog[event.id]].find(stored =>
         stored?.time === event.time && stored.summary === event.event && stored.kind === event.type);
       rows.set(`T${event.id}`, {
         ref: `T${event.id}`, title: org.title, time: event.time, moment: event.moment, date: event.sourceTime,
         entityIds: [Number(org.id)],
-        originalType: eventLabels[event.type], summary: event.event,
+        eventType: event.type,
+        originalType: CHANGE_EVENT_LABELS[event.type], summary: event.event,
         status: !result?.actions?.length ? '未判定' : actionDisposition(result.actions) === null ? '待核' : '模型建议',
         modelReview: result?.actions?.length ? 'available' : 'missing',
+        modelCategoryConflict: Boolean(result?.modelCategoryConflict),
+        modelDetailConflict: Boolean(result?.modelDetailConflict),
+        modelResponses: result?.modelCategoryConflict || result?.modelDetailConflict ? result.modelResponses : [],
         actions: result?.actions || [],
         requiresVisualization: actionDisposition(result?.actions),
         quotes: uniqueQuotes([...modelQuotes(result?.quotes), ...databaseQuotes(event.quotes || event.citations)]),
@@ -59,6 +65,7 @@ export function recognizeInstitutionChanges(data, relationCatalog = [], timepoin
       && candidate.sourcePoint === Number(evidence.subjectTimepointId) && candidate.targetPoint === Number(evidence.objectTimepointId)
       && candidate.sourceTime === sourcePoint.time && candidate.targetTime === targetPoint.time;
     const model = [batchRelations.get(id), byId.get(id)].find(matches);
+    if (!model && !CHANGE_RELATION_TYPES.has(evidence.relationType)) continue;
     const actions = model?.actions;
     const batchDisposition = actionDisposition(actions);
     const review = model && !actions && reviews[id];
@@ -74,7 +81,8 @@ export function recognizeInstitutionChanges(data, relationCatalog = [], timepoin
     const participants = [evidence.sourceTitle, evidence.targetTitle].filter(Boolean);
     let type = classified ? (model.refinedVerdict || model.verdict || model.subtype) : verdict;
     if (classified && type === '职事移交') {
-      type = Number(root?.id) === Number(evidence.source) ? '职事转出' : '职事转入';
+      if (root && Number(root.id) === Number(evidence.source)) type = '职事转出';
+      else if (root && Number(root.id) === Number(evidence.target)) type = '职事转入';
     }
     const legacyAction = { type, participants, reason: reviewed?.note || model?.reason };
     if (classified && type === '分拆') {
@@ -87,6 +95,8 @@ export function recognizeInstitutionChanges(data, relationCatalog = [], timepoin
       ref: `R${id}`, title: participants.join(' → '), time,
       timelineTime: targetPoint.time || sourcePoint.time,
       date, isRelation: true,
+      relationType: evidence.relationType,
+      relationSubtype: evidence.relationSubtype || '',
       entityIds: [Number(evidence.source), Number(evidence.target)],
       moment: targetPoint.time
         ? timepoints.get(Number(evidence.objectTimepointId))?.moment ?? date?.year_start
@@ -95,6 +105,7 @@ export function recognizeInstitutionChanges(data, relationCatalog = [], timepoin
       modelReview: failed ? 'failed' : judgments.length ? 'available' : 'missing',
       reviewOverride: Boolean(reviewed),
       modelCategoryConflict: Boolean(model?.modelCategoryConflict),
+      modelDetailConflict: Boolean(model?.modelDetailConflict),
       modelResponses: model?.modelCategoryConflict || model?.modelDetailConflict ? model.modelResponses : [],
       requiresVisualization: actions ? batchDisposition : identified ? true : outOfScope ? false : null,
       actions: judgments,
@@ -106,8 +117,11 @@ export function recognizeInstitutionChanges(data, relationCatalog = [], timepoin
 }
 
 function actionDisposition(actions = []) {
-  if (actions.some(action => !['待核', '非变化', '类外'].includes(action.type))) return true;
-  if (actions.length && actions.every(action => ['非变化', '类外'].includes(action.type))) return false;
+  if (actions.some(action => {
+    const { group } = normalizeChangeType(action.type);
+    return group !== '待核' && group !== '非变化';
+  })) return true;
+  if (actions.length && actions.every(action => normalizeChangeType(action.type).group === '非变化')) return false;
   return null;
 }
 
@@ -127,10 +141,7 @@ function normalizedQuote(text) {
 }
 
 function changeCategory(action) {
-  return action.type.replace(/^演变·/, '')
-    .replace(/^改称$/, '改名')
-    .replace(/^合成另一机构$/, '合成新机构')
-    .replace(/^并入既有$/, '并入既有机构');
+  return normalizeChangeType(action.type).type;
 }
 
 function calendarYear(date) {
@@ -181,6 +192,19 @@ function subjectLabel(row, action, type, root, lowerNames) {
   return '关联机构变化';
 }
 
+function formatSubjectText(subject, participants, row, root) {
+  if (subject !== '关联机构变化') return subject;
+  const names = [...new Set(participants.filter(name => name && name !== root.title))];
+  if (!names.length && !row.isRelation && row.title && row.title !== root.title) names.push(row.title);
+  return names.length ? `${names.join('、')}变化` : subject;
+}
+
+function computeReviewState({ group, coarse, categoryConflict, detailConflict, issues }) {
+  if (group === '非变化') return '非变化';
+  if (group === '待核' || coarse || categoryConflict || detailConflict || issues.length > 0) return '待核';
+  return '已归类';
+}
+
 /** Merge records of the same dated action while retaining the original references. */
 export function buildChronologicalChanges(data, records) {
   const organizations = data.allOrgs || data.orgs || [];
@@ -192,17 +216,58 @@ export function buildChronologicalChanges(data, records) {
   const ordered = [...records].sort((a, b) =>
     (a.moment ?? Infinity) - (b.moment ?? Infinity) || Number(b.ref.startsWith('T')) - Number(a.ref.startsWith('T')));
   for (const row of ordered) {
-    if (row.isRelation && !row.actions.length) {
-      entries.push({
-        time: row.timelineTime || row.time, year: calendarYear(row.date), type: row.originalType,
-        description: row.title, quotes: row.quotes, issues: [], refs: new Set([row.ref]),
-        source: '数据库原字段',
-      });
+    if (!row.actions.length) {
+      if (row.isRelation) {
+        const canonical = normalizeRelationType(row.relationType, row.relationSubtype);
+        const failed = row.modelReview === 'failed';
+        const participants = row.title ? row.title.split(' → ').filter(Boolean) : [];
+        const subject = subjectLabel(row, { participants }, canonical.type, root, lowerNames);
+        const issues = failed ? [{ label: '模型调用或校验失败' }] : [];
+        entries.push({
+          time: row.timelineTime || row.time, year: calendarYear(row.date), moment: row.moment,
+          group: failed ? '待核' : canonical.group,
+          type: failed ? '待核' : canonical.type,
+          coarse: canonical.coarse,
+          subject,
+          subjectText: formatSubjectText(subject, participants, row, root),
+          participants,
+          description: row.title,
+          title: row.title,
+          quotes: row.quotes,
+          snippets: [],
+          issues,
+          refs: new Set([row.ref]),
+          source: '数据库原字段',
+          reviewState: failed ? '待核' : '未判定',
+        });
+      } else {
+        const canonical = normalizeEventType(row.eventType);
+        const participants = row.title ? [row.title] : [];
+        const subject = subjectLabel(row, { participants }, canonical.type, root, lowerNames);
+        entries.push({
+          time: row.time, year: calendarYear(row.date), moment: row.moment,
+          group: canonical.group,
+          type: canonical.type,
+          coarse: canonical.coarse,
+          subject,
+          subjectText: formatSubjectText(subject, participants, row, root),
+          participants,
+          description: row.summary || row.title,
+          title: row.title,
+          quotes: row.quotes,
+          snippets: [],
+          issues: [],
+          refs: new Set([row.ref]),
+          source: '数据库原字段',
+          reviewState: '未判定',
+        });
+      }
       continue;
     }
     for (const action of row.actions) {
-      const type = changeCategory(action);
-      const stateOnly = ['非变化', '类外'].includes(type);
+      const canonical = normalizeChangeType(action.type);
+      const { group, type, coarse } = canonical;
+      const stateOnly = group === '非变化';
       if (stateOnly && !row.isRelation) continue;
       const quotes = row.modelResponses?.length
         ? uniqueQuotes([...modelQuotes(action.quotes), ...row.quotes])
@@ -210,13 +275,21 @@ export function buildChronologicalChanges(data, records) {
       const snippets = quotes.map(quote => normalizedQuote(quote.text)).filter(quote => quote.length >= 12);
       const participants = action.participants || [];
       const subject = stateOnly ? '' : subjectLabel(row, action, type, root, lowerNames);
-      let subjectText = subject;
-      if (subject === '关联机构变化') {
-        const names = [...new Set(participants.filter(name => name && name !== root.title))];
-        if (!names.length && !row.isRelation && row.title && row.title !== root.title) names.push(row.title);
-        if (names.length) subjectText = `${names.join('、')}变化`;
-      }
+      const subjectText = stateOnly ? '' : formatSubjectText(subject, participants, row, root);
       const source = row.reviewOverride ? '补充复核' : '模型判断';
+      const issues = uncertaintyDetails(action);
+      if (coarse && group !== '待核' && group !== '非变化' && !issues.some(item => /类别/.test(item.label))) {
+        issues.push({ label: '类别待细分', detail: '当前仅识别到大类，具体形态待核。' });
+      }
+      if (row.modelCategoryConflict) issues.push({ label: '双模型类别分歧' });
+      if (row.modelDetailConflict) issues.push({ label: '双模型细节分歧' });
+      const reviewState = computeReviewState({
+        group,
+        coarse,
+        categoryConflict: row.modelCategoryConflict,
+        detailConflict: row.modelDetailConflict,
+        issues,
+      });
       const groupType = type === '整体拆分为新机构' ? '分拆' : type;
       const key = !stateOnly && !row.modelCategoryConflict && Number.isFinite(row.moment)
         ? JSON.stringify([row.moment, groupType, source]) : null;
@@ -228,8 +301,19 @@ export function buildChronologicalChanges(data, records) {
       if (same) {
         same.refs.add(row.ref);
         same.quotes = uniqueQuotes([...same.quotes, ...quotes]);
-        same.issues.push(...uncertaintyDetails(action));
-        if (same.type === '分拆' && type === '整体拆分为新机构') same.type = type;
+        same.issues.push(...issues);
+        if (same.type === '分拆' && type === '整体拆分为新机构') {
+          same.type = type;
+          same.coarse = false;
+          same.issues = same.issues.filter(item => item.label !== '类别待核' && item.label !== '类别待细分');
+        }
+        same.reviewState = computeReviewState({
+          group: same.group,
+          coarse: same.coarse,
+          categoryConflict: same.categoryConflict || row.modelCategoryConflict,
+          detailConflict: same.detailConflict || row.modelDetailConflict,
+          issues: same.issues,
+        });
         if (same.subject === '关联机构变化' && subject !== same.subject) {
           Object.assign(same, { subject, subjectText, participants, title: row.title, reason: action.reason,
             description: changeDescription(type, participants, action.participantDetails, row.title) });
@@ -237,10 +321,14 @@ export function buildChronologicalChanges(data, records) {
         continue;
       }
       const entry = {
-        time: row.timelineTime || row.time, year: calendarYear(row.date), moment: row.moment, type, subject, subjectText, participants,
+        time: row.timelineTime || row.time, year: calendarYear(row.date), moment: row.moment,
+        group, type, coarse, subject, subjectText, participants,
         description: changeDescription(type, participants, action.participantDetails, row.title),
-        title: row.title, reason: action.reason, quotes, snippets, source, categoryConflict: row.modelCategoryConflict,
-        refs: new Set([row.ref]), issues: uncertaintyDetails(action),
+        title: row.title, reason: action.reason, quotes, snippets, source,
+        reviewState,
+        categoryConflict: row.modelCategoryConflict,
+        detailConflict: row.modelDetailConflict,
+        refs: new Set([row.ref]), issues,
       };
       entries.push(entry);
       if (key !== null) byMomentAndType.set(key, [...previous, entry]);
@@ -255,6 +343,13 @@ export function buildChronologicalChanges(data, records) {
     if (!decided) return true;
     for (const ref of entry.refs) decided.refs.add(ref);
     if (entry.reason) decided.issues.push({ label: '对应关系待核', detail: entry.reason });
+    decided.reviewState = computeReviewState({
+      group: decided.group,
+      coarse: decided.coarse,
+      categoryConflict: decided.categoryConflict,
+      detailConflict: decided.detailConflict,
+      issues: decided.issues,
+    });
     decided.quotes = uniqueQuotes([...decided.quotes, ...entry.quotes]);
     return false;
   });
@@ -265,9 +360,9 @@ export function showInstitutionChanges(records, data = {}) {
   if (!panel) return;
   const changes = buildChronologicalChanges(data, records);
   const rowsByRef = new Map(records.map(row => [row.ref, row]));
-  const evolutionRelations = records.filter(row => row.isRelation && row.originalType.split(' · ')[0] === '前后演变');
-  const pending = records.filter(row => !row.isRelation && row.modelReview !== 'available').length;
-  panel.hidden = !changes.length && !pending;
+  const evolutionRelations = records.filter(row => row.isRelation && row.relationType === '前后演变');
+  const pendingTimepoints = records.filter(row => !row.isRelation && row.modelReview !== 'available').length;
+  panel.hidden = !changes.length;
   if (panel.hidden) return;
   panel.querySelector('summary').textContent = '变化识别';
   const content = panel.querySelector('.help-content');
@@ -278,19 +373,42 @@ export function showInstitutionChanges(records, data = {}) {
     return node;
   };
   content.replaceChildren();
+
+  const counts = { 已归类: 0, 待核: 0, 未判定: 0, 非变化: 0 };
+  for (const change of changes) {
+    if (Object.hasOwn(counts, change.reviewState)) counts[change.reviewState] += 1;
+  }
+  const summaryParts = [
+    `共 ${changes.length} 条`,
+    `已归类 ${counts.已归类}`,
+    `待核 ${counts.待核}`,
+    `未判定 ${counts.未判定}`,
+  ];
+  if (counts.非变化) summaryParts.push(`非变化 ${counts.非变化}`);
+  const summaryBar = add(content, 'p', summaryParts.join(' · '));
+  summaryBar.className = 'change-record-summary';
+
   const filters = add(content, 'div', '');
   filters.className = 'change-record-filters';
-  const filter = (label, key) => {
+  const filter = (label, values) => {
     const field = add(filters, 'label', label);
     const select = add(field, 'select', '');
     add(select, 'option', '全部').value = '';
-    for (const value of new Set(changes.map(change => change[key]))) {
+    for (const value of values) {
       add(select, 'option', value).value = value;
     }
     return select;
   };
-  const categoryFilter = filter('变化类别', 'type');
-  const sourceFilter = filter('判断来源', 'source');
+  const groupSet = new Set(changes.map(change => change.group));
+  const orderedGroups = [
+    ...CHANGE_GROUP_ORDER.filter(group => groupSet.has(group)),
+    ...[...groupSet].filter(group => !CHANGE_GROUP_ORDER.includes(group)),
+  ];
+  const groupFilter = filter('大类', orderedGroups);
+  const categoryFilter = filter('细类', [...new Set(changes.map(change => change.type))]);
+  const stateSet = new Set(changes.map(change => change.reviewState));
+  const stateFilter = filter('状态', REVIEW_STATES.filter(state => stateSet.has(state)));
+
   const list = add(content, 'div', '');
   list.className = 'change-record-list';
   const items = [];
@@ -312,22 +430,33 @@ export function showInstitutionChanges(records, data = {}) {
       label.dataset.tone = change.subject === '母体变化' ? 'identity'
         : change.subject === '下级变化' ? 'structure' : 'source';
     }
-    add(labels, 'span', change.type).className = 'change-action-type';
-    const source = add(labels, 'span', change.source);
-    source.className = 'change-badge';
-    source.dataset.tone = change.source === '数据库原字段' ? 'source' : 'merge';
-    if (change.issues.length) add(labels, 'span', '有待核项').className = 'change-record-time';
+    const categoryText = change.group && change.group !== change.type
+      ? `${change.group} · ${change.type}` : change.type;
+    add(labels, 'span', categoryText).className = 'change-action-type';
+    const stateBadge = add(labels, 'span', change.reviewState);
+    stateBadge.className = 'change-badge';
+    stateBadge.dataset.tone = change.reviewState === '已归类' ? 'merge'
+      : change.reviewState === '待核' ? 'uncertain' : 'source';
+    if (change.source !== '数据库原字段' || change.reviewState === '待核') {
+      const source = add(labels, 'span', change.source);
+      source.className = 'change-badge';
+      source.dataset.tone = 'source';
+    }
     add(summary, 'span', change.description).className = 'change-record-title';
     if (change.reason) add(entry, 'p', change.reason);
     for (const ref of change.refs) {
       const row = rowsByRef.get(ref);
-      if (!row?.isRelation) continue;
-      const judgment = row.actions.length
-        ? `${row.reviewOverride ? '补充复核' : '模型判断'}：${row.actions.map(changeCategory).join('、')}`
-        : row.modelReview === 'failed' ? '模型调用或校验失败' : '无可用模型判断';
-      add(entry, 'p', `${row.title} · 数据库原字段：${row.originalType} · ${judgment}`);
-      if (row.time && row.time !== change.time) add(entry, 'p', `两端纪年：${row.time}`);
-      for (const note of row.notes) add(entry, 'p', note);
+      if (!row) continue;
+      if (row.isRelation) {
+        const judgment = row.actions.length
+          ? `${row.reviewOverride ? '补充复核' : '模型判断'}：${row.actions.map(changeCategory).join('、')}`
+          : row.modelReview === 'failed' ? '模型调用或校验失败' : '尚未经过模型复核';
+        add(entry, 'p', `${row.title} · 数据库原字段：${row.originalType} · ${judgment}`);
+        if (row.time && row.time !== change.time) add(entry, 'p', `两端纪年：${row.time}`);
+        for (const note of row.notes) add(entry, 'p', note);
+      } else if (change.source === '数据库原字段') {
+        add(entry, 'p', `${row.title} · 数据库原字段：${row.originalType} · 尚未经过模型复核`);
+      }
       for (const response of row.modelResponses || []) {
         for (const action of response.actions) {
           const parties = action.participants.map(participant => {
@@ -353,18 +482,22 @@ export function showInstitutionChanges(records, data = {}) {
     let visible = 0;
     for (const { change, entry } of items) {
       entry.hidden = Boolean(
-        (categoryFilter.value && change.type !== categoryFilter.value)
-        || (sourceFilter.value && change.source !== sourceFilter.value)
+        (groupFilter.value && change.group !== groupFilter.value)
+        || (categoryFilter.value && change.type !== categoryFilter.value)
+        || (stateFilter.value && change.reviewState !== stateFilter.value)
       );
       if (!entry.hidden) visible += 1;
     }
     empty.hidden = visible > 0;
   };
+  groupFilter.addEventListener('change', applyFilters);
   categoryFilter.addEventListener('change', applyFilters);
-  sourceFilter.addEventListener('change', applyFilters);
+  stateFilter.addEventListener('change', applyFilters);
   if (evolutionRelations.length) {
     const reviewedRelations = evolutionRelations.filter(row => row.modelReview === 'available').length;
     add(content, 'p', `前后演变关系有模型结果 ${reviewedRelations} / ${evolutionRelations.length} 条。`);
   }
-  if (pending) add(content, 'p', `还有 ${pending} 条时间点记录暂无模型复核结果。`);
+  if (pendingTimepoints) {
+    add(content, 'p', `其中 ${pendingTimepoints} 条时间点记录暂按数据库原字段展示，待批量模型复核。`);
+  }
 }
