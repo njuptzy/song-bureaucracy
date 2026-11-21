@@ -3,6 +3,10 @@
  * 使用显式 ES 模块具名导入导出与 runtime 共享上下文，彻底移除裸副作用导入与 globalThis 注入
  */
 import { CONFIG } from "./config.js";
+import { recognizeInstitutionChanges, showInstitutionChanges } from "./relation_judgments.js";
+import relationJudgments from "./relation_judgments.json";
+import timepointJudgments from "./timepoint_judgments.json";
+import batchChangeJudgments from "./batch_change_judgments.json";
 import {
   applyPhaseResponse, loadPhaseSummary, loadTimelineBootstrap,
   phaseProgressLabel,
@@ -769,6 +773,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
   .then(({ data, history }) => { runtime.HISTORY.svg = history.svg; runtime.HISTORY.meta = history.meta; return data; })
   .then((data) => {
     data = projectInstitutionScope(data);
+    showInstitutionChanges(recognizeInstitutionChanges(data, relationJudgments, timepointJudgments, batchChangeJudgments), data);
     if (!data.orgs.some(org => CONFIG.root.includes(org.title))) throw new Error("当前时间范围没有研究机构的有效截面，请调整导出的时间范围");
     trimUnattestedStarts(data);
     const adapted = adaptRelationData(inferLifecycleKinds(expandCollectiveLinks(data, CONFIG.aliases)));
