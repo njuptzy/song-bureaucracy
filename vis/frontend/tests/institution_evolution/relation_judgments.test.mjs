@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  availableSubtypesForGroup,
   recognizeInstitutionChanges,
   buildChronologicalChanges,
+  showInstitutionChanges,
 } from '../../src/institution_evolution/relation_judgments.js';
 import batchJudgments from '../../src/institution_evolution/batch_change_judgments.json' with { type: 'json' };
 import relationJudgments from '../../src/institution_evolution/relation_judgments.json' with { type: 'json' };
@@ -255,5 +257,90 @@ test('现有三个 JSON 产物中出现的所有类别都能无遗漏地映射�
     if (normalized.group === '待核') {
       assert.ok(['待核', '请求或校验失败'].includes(raw) || raw.startsWith('待核'), `unmapped type fell into 待核: ${raw}`);
     }
+  }
+});
+
+test('选择大类后，细类下拉选项只保留该大类下的细类并自动重置失效选择', () => {
+  const sampleChanges = [
+    { group: '合并', type: '合成新机构' },
+    { group: '分拆', type: '分拆' },
+    { group: '分拆', type: '整体拆分为新机构' },
+    { group: '分拆', type: '分出独立机构' },
+    { group: '存废变化', type: '始置' },
+  ];
+  assert.deepEqual(availableSubtypesForGroup(sampleChanges, '分拆'), [
+    '分出独立机构',
+    '整体拆分为新机构',
+    '分拆',
+  ]);
+  assert.deepEqual(availableSubtypesForGroup(sampleChanges, '合并'), ['合成新机构']);
+  assert.deepEqual(availableSubtypesForGroup(sampleChanges, ''), [
+    '始置',
+    '分出独立机构',
+    '整体拆分为新机构',
+    '合成新机构',
+    '分拆',
+  ]);
+
+  // 轻量 mock DOM 验证 showInstitutionChanges 的大类→细类联动与重置
+  function createMockElement(tag) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      dataset: {},
+      className: '',
+      textContent: '',
+      hidden: false,
+      value: '',
+      listeners: new Map(),
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      addEventListener(event, handler) { this.listeners.set(event, handler); },
+      dispatch(event) { this.listeners.get(event)?.(); },
+      querySelector(selector) {
+        if (selector === 'summary') return this.children.find(c => c.tagName === 'SUMMARY');
+        if (selector === '.help-content') return this.children.find(c => c.className === 'help-content');
+        return null;
+      },
+    };
+    return el;
+  }
+
+  const panel = createMockElement('details');
+  panel.append(createMockElement('summary'));
+  const helpContent = createMockElement('div');
+  helpContent.className = 'help-content';
+  panel.append(helpContent);
+
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    getElementById(id) { return id === 'relation-judgments' ? panel : null; },
+    createElement: createMockElement,
+  };
+  try {
+    const data = sampleData();
+    const records = recognizeInstitutionChanges(data, [], {}, {});
+    showInstitutionChanges(records, data);
+
+    const filters = helpContent.children.find(c => c.className === 'change-record-filters');
+    const [groupSelect, categorySelect] = filters.children.map(label => label.children[0]);
+    const list = helpContent.children.find(c => c.className === 'change-record-list');
+
+    // 先选一个属于存废变化的细类「始置」
+    categorySelect.value = '始置';
+    categorySelect.dispatch('change');
+    assert.equal(list.children.filter(entry => !entry.hidden).length, 1);
+
+    // 切换大类为「编制变化」，细类下拉选项应只剩「全部」和「编制变化」，且选中值重置为全部
+    groupSelect.value = '编制变化';
+    groupSelect.dispatch('change');
+    assert.deepEqual(
+      categorySelect.children.map(option => option.textContent),
+      ['全部', '编制变化'],
+    );
+    assert.equal(categorySelect.value, '');
+    assert.equal(list.children.filter(entry => !entry.hidden).length, 1);
+  } finally {
+    globalThis.document = prevDocument;
   }
 });

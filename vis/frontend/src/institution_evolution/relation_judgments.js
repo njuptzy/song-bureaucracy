@@ -1,6 +1,7 @@
 import reviews from './relation_judgment_reviews.json' with { type: 'json' };
 import {
   CHANGE_EVENT_LABELS,
+  CHANGE_GROUPS,
   CHANGE_GROUP_ORDER,
   CHANGE_RELATION_TYPES,
   REVIEW_STATES,
@@ -8,6 +9,21 @@ import {
   normalizeEventType,
   normalizeRelationType,
 } from '../../../shared/change_taxonomy.js';
+
+const SUBTYPE_ORDER = new Map(
+  CHANGE_GROUPS.flatMap(group => group.subtypes).map((subtype, index) => [subtype, index]),
+);
+
+/** 返回指定大类（或全部大类）下实际出现的细类列表，按标准分类顺序排列。 */
+export function availableSubtypesForGroup(changes, selectedGroup = '') {
+  const scoped = selectedGroup ? changes.filter(change => change.group === selectedGroup) : changes;
+  const seen = new Set(scoped.map(change => change.type));
+  return [...seen].sort((a, b) => {
+    const rankA = SUBTYPE_ORDER.has(a) ? SUBTYPE_ORDER.get(a) : Infinity;
+    const rankB = SUBTYPE_ORDER.has(b) ? SUBTYPE_ORDER.get(b) : Infinity;
+    return rankA - rankB;
+  });
+}
 
 function uniqueQuotes(quotes) {
   const key = quote => JSON.stringify([quote.text, quote.source]);
@@ -390,13 +406,19 @@ export function showInstitutionChanges(records, data = {}) {
 
   const filters = add(content, 'div', '');
   filters.className = 'change-record-filters';
-  const filter = (label, values) => {
-    const field = add(filters, 'label', label);
-    const select = add(field, 'select', '');
+  const populateSelect = (select, values) => {
+    const previous = select.value;
+    select.replaceChildren();
     add(select, 'option', '全部').value = '';
     for (const value of values) {
       add(select, 'option', value).value = value;
     }
+    select.value = values.includes(previous) ? previous : '';
+  };
+  const filter = (label, values) => {
+    const field = add(filters, 'label', label);
+    const select = add(field, 'select', '');
+    populateSelect(select, values);
     return select;
   };
   const groupSet = new Set(changes.map(change => change.group));
@@ -405,7 +427,7 @@ export function showInstitutionChanges(records, data = {}) {
     ...[...groupSet].filter(group => !CHANGE_GROUP_ORDER.includes(group)),
   ];
   const groupFilter = filter('大类', orderedGroups);
-  const categoryFilter = filter('细类', [...new Set(changes.map(change => change.type))]);
+  const categoryFilter = filter('细类', availableSubtypesForGroup(changes, ''));
   const stateSet = new Set(changes.map(change => change.reviewState));
   const stateFilter = filter('状态', REVIEW_STATES.filter(state => stateSet.has(state)));
 
@@ -490,7 +512,10 @@ export function showInstitutionChanges(records, data = {}) {
     }
     empty.hidden = visible > 0;
   };
-  groupFilter.addEventListener('change', applyFilters);
+  groupFilter.addEventListener('change', () => {
+    populateSelect(categoryFilter, availableSubtypesForGroup(changes, groupFilter.value));
+    applyFilters();
+  });
   categoryFilter.addEventListener('change', applyFilters);
   stateFilter.addEventListener('change', applyFilters);
   if (evolutionRelations.length) {
