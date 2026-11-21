@@ -319,6 +319,12 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
   stroke-opacity: 0.9;
   stroke-width: 0.9;
 }
+/* 根机构主带的“可能”段：与下级色带同一虚线轮廓（空心底在 renderer 里设定） */
+#chart .root-strip > rect.possible-outline {
+  stroke: #756156;
+  stroke-opacity: 0.9;
+  stroke-width: 1.2;
+}
 [data-palette] #chart .trunk-label { fill: #fbf8f1; }
 #chart.is-selected-view .band.is-selected,
 #chart.is-selected-view .band.is-selected path,
@@ -435,3 +441,80 @@ body.is-embedded { background: transparent; }
 #chart .band.joint-active > rect, #chart .band.joint-active > path.band-shape { stroke: #351704 !important; stroke-width: 1.8 !important; }
 #chart .band-joint:hover { fill: rgba(53, 23, 4, 0.08); }
 #chart .band.joint-related:not(.is-selected) > rect, #chart .band.joint-related:not(.is-selected) > path.band-shape { stroke: #563905 !important; stroke-width: 1.3 !important; }
+
+/* 沿革关系判定沿用图例的纸面样式。 */
+.relation-judgments { right: 32px; }
+body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px; }
+.relation-judgments > summary {
+  width: auto;
+  height: auto;
+  padding: 2px 7px;
+  font: inherit;
+  font-size: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.relation-judgments .help-content {
+  max-height: min(65vh, 440px);
+  overflow: auto;
+  font-size: 12px;
+}
+.change-record-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.change-record-filters label { display: grid; gap: 3px; color: var(--ink-soft); }
+.change-record-filters select {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.change-record-list > details { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.change-record-list > details > summary {
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+  padding-inline-start: 15px;
+  line-height: 1.45;
+}
+.change-record-list > details > summary::-webkit-details-marker { display: none; }
+.change-record-list > details > summary::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 0.42em;
+  border-inline-start: 5px solid currentColor;
+  border-block: 4px solid transparent;
+}
+.change-record-list > details[open] > summary::before { transform: rotate(90deg); }
+.change-record-list > details > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.change-record-heading, .change-record-labels { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+.change-action-type, .change-record-date { font-weight: 700; }
+.change-badge {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-weight: 700;
+  color: #443928;
+  background: #eae4d8;
+}
+.change-badge[data-tone="split"] { color: #25466a; background: #e3ebf5; }
+.change-badge[data-tone="merge"] { color: #31533c; background: #e0ebe2; }
+.change-badge[data-tone="identity"] { color: #5c3f6d; background: #eee5f2; }
+.change-badge[data-tone="structure"] { color: #275552; background: #e0ecea; }
+.change-badge[data-tone="uncertain"] { color: #7e351f; background: #fff0df; border-color: #b76b4c; }
+.change-badge[data-tone="source"] { color: var(--ink-soft); background: transparent; font-weight: 400; border-color: var(--line); }
+.change-record-title { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.change-record-time { color: var(--ink-soft); }
+.relation-judgments .help-content p { margin: 5px 0; }
+.relation-judgments .help-content blockquote { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--gold-soft); }
