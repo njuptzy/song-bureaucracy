@@ -510,12 +510,12 @@ return {selectLinkedEntity,searchEntities,locateSearchEntity,focusHierarchyConte
 
 /**
  * 创建画布详情面板初始可变状态（滚动偏移、待定位分节与条带焦点）。
- * @returns {{ scrollOffset: number, pendingSection: string|null, stripFocus: object|null }} 详情状态对象
+ * @returns {{ scrollOffset: number, pendingSection: string|null, stripFocus: object|null, quoteFocus: object|null }} 详情状态对象（quoteFocus：时间线所选记载的引文定位）
  */
-export function createCanvasDetailState(){return {scrollOffset:0,pendingSection:null,stripFocus:null};}
+export function createCanvasDetailState(){return {scrollOffset:0,pendingSection:null,stripFocus:null,quoteFocus:null,pendingQuote:null,pendingQuoteNotice:''};}
 
 /** Detail feature owns scroll/selection-local evidence surfaces; source data stays read-only. */
-export function createCanvasDetailFeature({state,data,selection,layout,institutionEvolution,navigation,surface,onSelection}) {
+export function createCanvasDetailFeature({state,data,selection,layout,institutionEvolution,navigation,surface,onSelection,revision=null}) {
   const dataModel=data.model;
   const currentSnapshot=dataModel.currentSnapshot;
   const {selectedId,selectedRange,viewMode,expandedDetailId,inlineDetailOfficialId,
@@ -574,10 +574,10 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
   const {setupDetailPanel,layoutDetailHeader,appendDetailCancelAction,appendDictionaryScanAction}=detailPanelHost;
 
   const entityTimelinePanel = createEntityTimelinePanel({
-    getMount: () => timelineHtmlMountRef.value,
+    getMount: () => timelineHtmlMountRef.value, revision,
     data: { get: () => data.get(), entities: () => dataModel.index.entityMap },
     selection: { mode: () => viewMode.value, range: () => selectedRange.value, entity: selectedEntity,
-      timeActive: () => timelineSelectionActive.value, focus: () => state.stripFocus,
+      timeActive: () => timelineSelectionActive.value, focus: () => state.stripFocus, quoteFocus: () => state.quoteFocus,
       institutionEvolutionActive: () => institutionEvolutionActive.value, eventFocus: () => evolutionHost.state.eventFocus,
       relationId: () => stripSelectedRelation.value?.id, yearMin: layout.yearMin, yearMax: layout.yearMax },
     layout: { state: leftPanel.state, header: headerLayout, folded: leftColumnFolded, extra: leftExtra,
@@ -586,7 +586,9 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       foldToggle: sectionFoldToggle },
     actions: { selectEntity: selectLinkedEntity, selectRelation: selectStripRelation, postEventLink: postEvolutionEventLink,
       focusEvent(entity, event, year) {
-        evolutionHost.state.eventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id) };
+        // fromTimeline：详情栏仍显示原文，只高亮这条记载的引文（沿革图上点事件图标仍显示事件详情）
+        evolutionHost.state.eventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id), fromTimeline: true };
+        state.quoteFocus = timelineQuoteFocus(entity, event, year ?? null);
         requestEvolutionEventDetails(evolutionHost.state.eventFocus);
         stripSelectedRelation.value = null; state.scrollOffset = 0;
         postEvolutionEventLink('evolution:event-focus', [Number(event.id)], year);
@@ -596,13 +598,47 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       activateEvent(entity, event, year) {
         stripSelectedRelation.value = null;
         state.stripFocus = { entityId: entity.id, year, ids: [event.id] };
+        state.quoteFocus = timelineQuoteFocus(entity, event, year);
         state.scrollOffset = 0;
         commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entity.id; } });
+      },
+      // 时间线“取消选择”：撤销所选记载及其原文高亮，详情回到本机构原文；所选年份不变
+      clearQuote() {
+        state.quoteFocus = null; state.pendingQuote = null; state.stripFocus = null;
+        if (evolutionHost.state.eventFocus?.fromTimeline) {
+          evolutionHost.state.eventFocus = null;
+          postEvolutionEventLink('evolution:event-focus', [], null);
+        }
+        state.scrollOffset = 0;
+        const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+        if (svg) updateDetails(svg);
+      },
+      // 无纪年记载：不跳年，只在详情原文中定位其引文
+      quoteEvent(entity, event) {
+        stripSelectedRelation.value = null;
+        state.quoteFocus = timelineQuoteFocus(entity, event, null);
+        state.scrollOffset = 0;
+        const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+        if (svg) updateDetails(svg, { refreshTimeline: false });
       },
     }, svgElement,
   });
 
   function renderEntityTimelineStrip(svg){return entityTimelinePanel.render(svg);}
+
+  /**
+   * 生成时间线记载的引文定位焦点：引文按点击时的数据（草稿态即草稿数据）逐字取出，scroll 表示下次渲染需滚动到引文。
+   * @param {object} entity 时间线所属实体
+   * @param {object} event 时间线记载（id 为时间点编号，item 为时间点行）
+   * @param {number|null} year 记载年份（无纪年为 null）
+   * @returns {object} 引文定位焦点
+   */
+  function timelineQuoteFocus(entity, event, year) {
+    const item = event.item || {};
+    return { entityId: entity.id, year, timepointId: event.id, keys: [`T${event.id}`],
+      fallback: '', label: `${String(item.raw_time || item.time || '').trim() || '年月未载'}　${String(item.event || '').trim() || '未载事件'}`,
+      index: 0, scroll: true };
+  }
 
   function evolutionEventDetailPayload() {
     return buildEvolutionEventDetail({ data: data.get(), focus: evolutionHost.state.eventFocus, selectedId: selectedId.value, entityMap: dataModel.index.entityMap });
@@ -626,14 +662,30 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       eventFocus: () => evolutionHost.state.eventFocus, stripRelation: () => stripSelectedRelation.value,
       hierarchyLink: () => hierarchySelectedLink.value, returnNotice: () => hierarchyReturnNotice.value,
       category: () => selectedCategory.value, rootEntities: hierarchyRootEntities,
+      quoteFocus: () => {
+        const focus = state.quoteFocus;
+        if (!focus) return null;
+        // 改选了别的机构即作废，回到原机构时不再残留旧高亮
+        if (selectedId.value !== focus.entityId) { state.quoteFocus = null; return null; }
+        const [start, end] = selectedRange.value;
+        // 年份已移出所选范围（用户改选了别的年份）时不再沿用旧记载的引文定位
+        return focus.year == null || (start <= focus.year && focus.year <= end) ? focus : null;
+      },
       focusIds: () => evolutionViewStates.value[evolutionCase.value.rootId]?.focusIds },
     dictionary: dictionaryReader,
     payloads: { evolutionEvent: evolutionEventDetailPayload, stripRelation: stripRelationDetailPayload, hierarchyLink: hierarchyLinkDetailPayload },
     geometry: () => ({ folded: leftColumnFolded() || leftPanel.state.detailPanelCollapsed,
       shift: detailPanelShift(), narrow: LEFT_COLUMN_NARROW, extra: leftExtra(), extension: detailPanelExtension() }),
-    content: { resetScroll: () => { state.scrollOffset = 0; }, write(binding) {
+    content: { resetScroll: () => { state.scrollOffset = 0; }, requestQuoteScroll: (quote, notice = '') => { state.pendingQuote = quote; state.pendingQuoteNotice = notice; }, write(binding) {
       detailBounds.value = binding.bounds; detailSections.value = binding.sections;
       detailScroll.value = state.scrollOffset; detailScrollKey.value += 1;
+      if (state.pendingQuote != null) {
+        const quote = state.pendingQuote, notice = state.pendingQuoteNotice; state.pendingQuote = null; state.pendingQuoteNotice = '';
+        nextTick(() => {
+          if (quote >= 0) detailPanelRef.value?.scrollToQuote(quote);
+          if (notice) detailPanelRef.value?.showNotice(notice);
+        });
+      }
       if (state.pendingSection) {
         const key = state.pendingSection; state.pendingSection = null;
         nextTick(() => detailPanelRef.value?.scrollToSection(key));

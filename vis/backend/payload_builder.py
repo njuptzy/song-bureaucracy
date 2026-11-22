@@ -215,13 +215,13 @@ def build_entity_details_from_dbs(
             raise ValueError(f"机构或官职不存在: {entity_id}")
 
         timepoint_rows = list(entries.execute(
-            "SELECT id, quotation FROM Timepoints WHERE entity_id = ? ORDER BY id",
+            "SELECT id FROM Timepoints WHERE entity_id = ? ORDER BY id",
             (entity_id,),
         ))
         timepoint_ids = [row["id"] for row in timepoint_rows]
         relation_rows = list(entries.execute(
             """
-            SELECT DISTINCT r.id, r.quotation
+            SELECT DISTINCT r.id
             FROM Relationships r
             JOIN Timepoints s ON s.id = r.subject_id
             JOIN Timepoints o ON o.id = r.object_id
@@ -299,14 +299,6 @@ def build_entity_details_from_dbs(
                 entity["title"]: _dictionary_row_payload(dictionary_row, full_sections=True)
             } if dictionary_row else {},
             "citations": citations,
-            "timepointQuotations": {
-                str(row["id"]): row["quotation"] or ""
-                for row in timepoint_rows if row["quotation"]
-            },
-            "relationQuotations": {
-                str(row["id"]): row["quotation"] or ""
-                for row in relation_rows if row["quotation"]
-            },
         }
 
 
@@ -399,10 +391,10 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20260915-dictionary-pages-v2"
+PAYLOAD_SCHEMA_VERSION = "20261120-duty-state-v1"
 
-# 补抽新增的列（tools/post_extraction/migrate_supplement_schema.py）；旧库没有时按空值处理。
-SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system")
+# 补抽与职事状态新增的列；旧库没有时按空值处理。
+SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system", "duty_state")
 SUPPLEMENT_RELATION_COLUMNS = ("staff_role", "quota_text", "quantity_kind")
 # 官职之间的正副、僚属关系；层级树沿用“上下级机构”的画法一并读取。
 HIERARCHY_RELATION_TYPES = ("上下级机构", "官职上下级")
@@ -474,15 +466,12 @@ def _normalized_time_payload(raw_time: str) -> dict:
 def _build_change_relations(
     entries: sqlite3.Connection,
     normalized_by_id: dict[int, dict],
-    *,
-    include_quotation: bool = True,
 ) -> list[dict]:
     """从结果库查询全部前后演变及演变子类型关系边，保留双端原始时间结构而不推断缺失年份或分组。
 
     Args:
         entries: 结果库 SQLite 连接。
         normalized_by_id: `timepoint_id -> 标准化时间字典` 映射。
-        include_quotation: 是否包含关系自身的原文引文文本（首屏核心负载设为 False 以减小体积）。
 
     Returns:
         结构化演变／转移关系字典列表。
@@ -495,7 +484,7 @@ def _build_change_relations(
     rows = entries.execute(
         f"""
         SELECT r.id AS rid, r.subject_id, r.object_id, r.relation_type,
-               r.quotation, s.entity_id AS subj, o.entity_id AS obj,
+               s.entity_id AS subj, o.entity_id AS obj,
                {", ".join(optional_selects)}
         FROM Relationships r
         JOIN Timepoints s ON r.subject_id = s.id
@@ -531,8 +520,6 @@ def _build_change_relations(
             "relation_group_id": row["relation_group_id"],
             "relation_scope": row["relation_scope"] or None,
         }
-        if include_quotation:
-            relation["quotation"] = row["quotation"] or ""
         relations.append(relation)
     return relations
 
@@ -605,7 +592,7 @@ def _build_payload_from_connections(
     ]
     for r in entries.execute(
         "SELECT id, entity_id, time, event, event_type, lifecycle_effect,"
-        " prev_id, succ_id, attr_category, attr_officer_type, attr_grade, quotation"
+        " prev_id, succ_id, attr_category, attr_officer_type, attr_grade"
         + "".join(f", {column}" for column in supplement_point_columns)
         + " FROM Timepoints ORDER BY entity_id, id"
     ):
@@ -628,8 +615,6 @@ def _build_payload_from_connections(
             },
             **normalized_payload,
         }
-        if include_details:
-            timepoint["quotation"] = r["quotation"] or ""
         timepoints.setdefault(r["entity_id"], []).append(timepoint)
 
     def entity_edges(relation_type: str):
@@ -744,7 +729,7 @@ def _build_payload_from_connections(
     ]
 
     change_relations = _build_change_relations(
-        entries, normalized_by_id, include_quotation=include_details
+        entries, normalized_by_id
     )
     if deleted_relationship_ids:
         change_relations = [
@@ -873,6 +858,17 @@ def _build_payload_from_connections(
                     target_order,
                     f"沿{relation_type}继承辞典顺序自实体 #{target_id}",
                 )
+                changed = True
+
+    # 人工修订新增的机构没有辞典条目与编章目录；其类别既无时间点类别可判时，沿上下级关系取上级的类别。
+    # 只补仍未判定的机构，不改动已有分类。
+    changed = True
+    while changed:
+        changed = False
+        for edge in hierarchy_edges:
+            parent_category = category_by_entity.get(edge["parent"], (None, ""))[0]
+            if parent_category and edge["child"] in category_by_entity and not category_by_entity[edge["child"]][0]:
+                category_by_entity[edge["child"]] = (parent_category, f"沿上下级机构继承自上级 #{edge['parent']}")
                 changed = True
 
     unresolved_category_ids = [

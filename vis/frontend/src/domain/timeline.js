@@ -2,6 +2,7 @@ import { focusFacts, focusLineage, diffFocusFacts } from "./transition_model.js"
 import { YEAR_END_FRACTION } from "./snapshot.js";
 import { toRaw } from "vue";
 import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
+import { EVENT_TYPE_LABELS } from "./relation.js";
 
 /**
  * 局部时间轴（如 CBDB 任官分布条）年份视窗范围计算、缩放平移、自适应刻度与无重叠泳道分配工具。
@@ -255,7 +256,10 @@ function stripRelationIndex() {
     const list = index.get(timepointId);
     if (!list.some((item) => item.otherId === entry.otherId && item.outgoing === entry.outgoing)) list.push(entry);
   };
+  // 草稿里删掉的关系、改动前的旧版本仍留在数据中供对照，时间线只列现行关系
+  const retired = (row) => row?._revision_status === "deleted" || row?._revision_status === "before";
   for (const relation of data?.changeRelations || []) {
+    if (retired(relation)) continue;
     const label = String(relation.display_relation_type || relation.relation_type || "关联").replace(/（[^）]*）|\([^)]*\)/g, "");
     push(relation.source_timepoint_id, { otherId: relation.target, outgoing: true, label, relation });
     push(relation.target_timepoint_id, { otherId: relation.source, outgoing: false, label, relation });
@@ -702,7 +706,7 @@ function statusMarkerRecord(point, focus, inherited) {
     reason:'机构状态字段直接生成的存续起止标记（不依赖合同派生记录），点击可校订该时间点',
     date:{start,end,raw:point.time||'',timeType:point.time_type||'unknown',basis:`机构状态字段（时间点 T${point.id}）`},
     review:'pending', rowKey:`entity:${point.entity_id}`, rowLabel:focus.title, hideLabel:true,
-    label:CONTRACT_EVENT_LABELS[point.event_type]||'状态', description:point.event||'',
+    label:EVENT_TYPE_LABELS[point.event_type]||'状态', description:point.event||'',
     quota:null, quotaText:'员额未载', personnel:null, personnelText:'', disputed:false,
     ...(inherited?{inheritedFrom:inherited,ownerEntityId:inherited.id}:{}),
   };
@@ -793,7 +797,7 @@ export function buildEventTimeline(data, focusId, index = timelineIndex(data)) {
     const rowKey=isRelation?`relation:${event.relation_type}:${event.source_entity_id}:${event.target_entity_id}`:`entity:${event.entity_id}`;
     // 机构状态独立于事件类型：优先取状态派生记录本身，其次取来源时间点的 lifecycle_effect。
     const statusEvent=/^E:T\d+:(activate|deactivate)$/.test(String(event.source_key||''));
-    const pointStatus=['activate','preserve','deactivate','ignore'].includes(sourceRaw?.lifecycle_effect)?sourceRaw.lifecycle_effect:null;
+    const pointStatus=['activate','preserve','deactivate','ignore','attest'].includes(sourceRaw?.lifecycle_effect)?sourceRaw.lifecycle_effect:null;
     // 机构状态以来源时间点的当前值为准：草稿里改了状态时，早先派生的状态记录
     //（event_type=abolish/establish）不能再用旧值把端点压回去。
     const status=isRelation

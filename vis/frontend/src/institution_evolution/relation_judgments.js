@@ -218,6 +218,7 @@ export function buildChronologicalChanges(data, records) {
           reviewState: direct ? '已归类' : '未判定',
         });
       } else {
+        if (row.date?.time_type === 'pre_song') continue;
         const canonical = normalizeEventType(row.eventType);
         const direct = !canonical.coarse;
         const participants = row.title ? [row.title] : [];

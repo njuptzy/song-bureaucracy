@@ -30,4 +30,22 @@ defineEmits(['select', 'search-open', 'detail-scroll', 'source-reference']);
 <style scoped>
 .source-sidebar-viewport { position: absolute; pointer-events: auto; }
 .entity-timeline-html { position: absolute; inset: 0; pointer-events: none; }
+/* 左栏时间线“变化类型”筛选弹层：沿用年内月份、截面比较弹层（panels/month_compare.css）的纸纹底、细框与方角小格 */
+.entity-timeline-html :deep(.timeline-kind-filter-panel) {
+  position: absolute; z-index: 3; top: 20px; right: 0; width: 212px; padding: 6px 8px 8px; box-sizing: border-box;
+  border: .8px solid #563905; background: #f5f3ec url('../assets/timeline/paper.png') center/cover; color: #563905;
+  font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif; font-size: 11px; font-weight: 400; line-height: 1.5; white-space: normal;
+}
+.entity-timeline-html :deep(.timeline-kind-filter-panel header) { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.entity-timeline-html :deep(.timeline-kind-filter-panel button) { font: inherit; color: inherit; border: .8px solid #56390573; border-radius: 0; background: transparent; cursor: pointer; }
+.entity-timeline-html :deep(.timeline-kind-filter-panel .kind-filter-all) { margin-inline-start: auto; height: 18px; padding: 0 5px; }
+.entity-timeline-html :deep(.timeline-kind-filter-panel .kind-filter-close) { border: none; padding: 0 2px; }
+.entity-timeline-html :deep(.timeline-kind-filter-panel .kind-filter-all + .kind-filter-close) { margin-inline-start: 0; }
+.entity-timeline-html :deep(.timeline-kind-filter-panel .kind-filter-close:first-of-type) { margin-inline-start: auto; }
+.entity-timeline-html :deep(.kind-filter-options) { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.entity-timeline-html :deep(.kind-filter-options button) { height: 18px; padding: 0 5px; white-space: nowrap; }
+.entity-timeline-html :deep(.kind-filter-options button:hover) { background: #a5a68d33; }
+.entity-timeline-html :deep(.kind-filter-options button[aria-pressed="true"]) { background: #563905; color: #f5f3ec; }
+.entity-timeline-html :deep(.kind-filter-count) { margin-left: 3px; opacity: .7; }
+.entity-timeline-html :deep(.timeline-kind-filter-panel button:focus-visible) { outline: 1px solid #a23a26; outline-offset: 0; }
 </style>
