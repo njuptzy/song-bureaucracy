@@ -8,6 +8,7 @@ import { CHANGE_TYPE_LABELS, changesForEntities, changeSummaryForEntities } from
 import { ref, nextTick } from "vue";
 import { relationBasisPayload as buildRelationEvidence } from "../domain/relation.js";
 import { hierarchyTimeEncoding } from "../domain/hierarchy_model.js";
+import { recordQuotations, locateQuotations, quotationSources, dictionarySourceKey } from "../domain/quote_locate.js";
 
 /**
  * 左栏词条详情区 SVG 标题栏、分页锚点与空状态宿主桥接模块。
@@ -313,6 +314,61 @@ function updateGroupChangeDetails(svg, group) {
   setDetailContent(svg, { title: `${group.title} · 组内变化`, sections });
 }
 
+/**
+ * 在词条原文上标出时间线所选记载的逐字引文位置并滚动到第一处。
+ * 引文全都不在当前原文中、而出自另一词条（出处中的“某”条）时，详情栏直接打开那个词条：
+ * 原文整页换成该词条，在其中高亮引文；当前机构与左栏时间线不变。
+ * @param {object[]} sections 已组装的原文分节（会就地写入 quoteRanges；打开出处词条时整体替换）
+ * @param {object} focus 引文定位焦点（见 canvas_features 的 timelineQuoteFocus）
+ * @param {boolean} pending 原文或引文是否仍在读取（读完前不下结论）
+ * @param {Set<string>} shownTitles 已在详情中完整显示的词条名
+ * @returns {{ title: string, entry: object }|null} 打开的出处词条，未切换时为 null
+ */
+function applyQuoteFocus(sections, focus, pending, shownTitles) {
+  const quotations = recordQuotations(data.get(), focus.keys, focus.fallback);
+  const locateIn = list => {
+    const targets = list.map((section, index) => (section.locatable ? index : -1)).filter(index => index >= 0);
+    const located = locateQuotations(targets.map(index => list[index].value), quotations);
+    targets.forEach((sectionIndex, n) => { if (located.ranges[n].length) list[sectionIndex].quoteRanges = located.ranges[n]; });
+    return located;
+  };
+  let located = locateIn(sections);
+  let opened = null;
+  const sources = quotationSources(data.get(), focus.keys);
+  if (quotations.length && !located.found.length) {
+    // 同名词条按页码区分：已显示的是另一页的同名词条时，仍要打开出处所指的那一页
+    const refs = [...new Map(located.missing.flatMap(quote => sources.get(quotations[quote]) || [])
+      .map(ref => [dictionarySourceKey(ref.title, ref.page), ref])).values()]
+      .filter(ref => !shownTitles.has(dictionarySourceKey(ref.title, ref.page)));
+    for (const { title, page } of refs) {
+      const state = dictionary.referencedDictionaryEntry(title, page);
+      if (state.status === "loading") { pending = true; continue; }
+      if (state.status !== "loaded") continue;
+      const owner = [...data.entityMap.values()].find(item => item.title === title);
+      const terms = owner ? dictionary.entityNameHighlightTerms(owner) : [title];
+      const entrySections = entityOriginalSections({ entry: state.entry }, title).map(block => ({
+        label: block.label ? `${block.label}：` : "", value: block.text || "",
+        highlightTerms: block.source ? [] : terms, highlightStyle: "name", locatable: !block.source }));
+      const inEntry = locateIn(entrySections);
+      if (!inEntry.found.length) continue;
+      sections.splice(0, sections.length, ...entrySections);
+      located = inEntry; opened = { title, entry: { ...state.entry, title } };
+      break;
+    }
+  }
+  if (!focus.scroll || (pending && !opened && located.found.length < quotations.length)) return opened;
+  focus.scroll = false;
+  if (located.found.length) {
+    // 一条记载常同时引几个词条；本页只高亮属于本页的引文，其余出自别的词条，不再提示
+    content.requestQuoteScroll(located.found[0]);
+    return opened;
+  }
+  if (!quotations.length) { content.requestQuoteScroll(-1, "这条记载没有逐字引文"); return opened; }
+  const titles = [...new Set([...sources.values()].flat().map(ref => ref.title))];
+  content.requestQuoteScroll(-1, `引文在${titles.length ? titles.map(title => `“${title}”条`).join("、") : "原文"}中找不到逐字对应`);
+  return opened;
+}
+
 function updateDetails(svg, { refreshTimeline = true } = {}) {
   svg.querySelectorAll(".detail-scan-action, .detail-cancel-action").forEach((node) => node.remove());
   chrome.appendDetailCancelAction(svg.querySelector(".detail-panel-group"), chrome.headingBaseline);
@@ -323,7 +379,8 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
   }
   if (selection.changeGroup()) return updateGroupChangeDetails(svg, selection.changeGroup());
   if (selection.mode() === "hierarchy") {
-    const payload = selection.institutionEvolutionActive() && selection.eventFocus() && !selection.stripRelation()
+    // 左栏时间线点记载产生的事件焦点不替换详情：照常显示词条原文，只高亮该记载的引文
+    const payload = selection.institutionEvolutionActive() && selection.eventFocus() && !selection.eventFocus().fromTimeline && !selection.stripRelation()
       ? payloads.evolutionEvent()
       : selection.stripRelation() ? payloads.stripRelation()
         : selection.hierarchyLink() ? payloads.hierarchyLink() : null;
@@ -354,17 +411,24 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
       ? [{ value: "详情加载失败，请重新选择词条" }] : [] }, { entity });
   }
   const sections = [];
+  // 原文是否仍有未读完的部分（词条或互见词条），读完前不判定“未定位到”
+  let originalPending = false;
+  const shownTitles = new Set();
   for (const item of detailEntities) {
     const highlightTerms = dictionary.entityNameHighlightTerms(item);
     if (multiDetail) sections.push({ label: `${item.title}：`, value: "" });
     const status = data.get().entityDetailStatus?.[item.id];
     if (data.get().entityDetailStatus && status !== "loaded") {
+      if (status !== "error") originalPending = true;
       sections.push({ value: status === "error" ? "详情加载失败，请重新选择词条。" : "正在读取词条原文…" });
       continue;
     }
     const appendBlock = block => sections.push({ label: block.label ? `${block.label}：` : "",
-      value: block.text || "", highlightTerms: block.source ? [] : highlightTerms, highlightStyle: "name" });
+      value: block.text || "", highlightTerms: block.source ? [] : highlightTerms, highlightStyle: "name", locatable: !block.source });
     const resolved = dictionary.entityDictionary(item);
+    // 经“据某条”转述的来源词条只显示提及本机构的部分，不算完整显示
+    [...(resolved.via ? [] : [resolved.entry]), ...(resolved.collectiveEntries || [])]
+      .forEach(entry => { if (entry?.title) shownTitles.add(entry.title).add(dictionarySourceKey(entry.title, entry.page)); });
     const blocks = entityOriginalSections(resolved, item.title);
     blocks.forEach(appendBlock);
     const referencedTitles = crossReferencedTitles([
@@ -372,8 +436,11 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
       ...(resolved.via ? (resolved.sourceEntries || []).map(entry => `据“${entry.title}”条`) : []),
     ], item.title);
     for (const title of referencedTitles) {
+      shownTitles.add(title);
       const state = dictionary.referencedDictionaryEntry(title);
+      if (state.entry) shownTitles.add(dictionarySourceKey(title, state.entry.page));
       if (state.status !== "loaded") {
+        if (state.status === "loading") originalPending = true;
         appendBlock({ label: `“${title}”条原文`, text: state.status === "missing" ? "辞典中没有该词条。" : "正在读取该词条原文…", source: true });
         continue;
       }
@@ -381,8 +448,17 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
         ? { ...block, label: block.label ? `“${title}”条原文·${block.label}` : `“${title}”条原文` } : block));
     }
   }
-  setDetailContent(svg, { title: multiDetail ? `已聚焦 · ${detailEntities.length} 个机构` : entity.title, sections }, multiDetail ? {} : { entity });
-  const scanEntries = detailEntities.flatMap(item => {
+  const quoteFocus = selection.quoteFocus?.();
+  const opened = quoteFocus && detailEntities.some(item => item.id === quoteFocus.entityId)
+    ? applyQuoteFocus(sections, quoteFocus, originalPending, shownTitles) : null;
+  if (opened) {
+    // 打开引文出处词条：标题即该词条名，图版也换成该词条的
+    const owner = [...data.entityMap.values()].find(item => item.title === opened.title);
+    setDetailContent(svg, { title: opened.title, sections }, owner ? { entity: owner } : {});
+  } else {
+    setDetailContent(svg, { title: multiDetail ? `已聚焦 · ${detailEntities.length} 个机构` : entity.title, sections }, multiDetail ? {} : { entity });
+  }
+  const scanEntries = opened ? [opened.entry] : detailEntities.flatMap(item => {
     const source = dictionary.entityDictionary(item);
     return source.via ? source.sourceEntries : [source.entry].filter(Boolean);
   });
@@ -432,12 +508,15 @@ function entityNameHighlightTerms(entity) {
   ])];
 }
 
-function referencedDictionaryEntry(title) {
-  const cached = referencedDictionaryEntries.get(title);
+/** 按词条名（同名词条再按页码）读取并缓存辞典原文。 */
+function referencedDictionaryEntry(title, page = "") {
+  const key = dictionarySourceKey(title, page);
+  const cached = referencedDictionaryEntries.get(key);
   if (cached) return cached;
   const state = { status: "loading", entry: null };
-  referencedDictionaryEntries.set(title, state);
-  fetchEntry(`/api/dictionary/entry?title=${encodeURIComponent(title)}`, { cache: "no-store" })
+  referencedDictionaryEntries.set(key, state);
+  const pageQuery = String(page ?? "").trim() ? `&page=${encodeURIComponent(String(page).trim())}` : "";
+  fetchEntry(`/api/dictionary/entry?title=${encodeURIComponent(title)}${pageQuery}`, { cache: "no-store" })
     .then((response) => (response.ok ? response.json() : null))
     .then((entry) => {
       state.status = entry && !entry.error ? "loaded" : "missing";
