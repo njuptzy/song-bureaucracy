@@ -10,7 +10,7 @@
       <template #html>
         <CanvasPanels :surface="panelSurface" :search="searchEntities" :font-family="LEFT_PANEL_FONT"
           :bind-timeline="bindTimelinePanel" :bind-details="bindDetailPanel"
-          @select="locateSearchEntity" @search-open="onSearchOpenChange" @detail-scroll="onDetailScroll"
+          @select="selectSearchResult" @search-open="onSearchOpenChange" @detail-scroll="onDetailScroll"
           @source-reference="request => emit('source-reference', request)">
           <template #source-sidebar><slot name="source-sidebar" /></template>
         </CanvasPanels>
@@ -266,6 +266,10 @@ const { restoreCanvasState } = canvasSession;
 
 defineExpose({ restoreCanvasState, proposeHierarchyReparent, focusEvolutionEntity });
 evolutionHost.connect();
+// 沿革事件焦点（左栏时间线点记载或图上点事件）上报给右栏，关系栏据此只列该事件的关系；
+// 同步触发，保证“点记载下的关系子行”时关系选中晚于事件焦点到达
+watch(() => evolutionHost.state.eventFocus, (focus) => emit("event-focus-change", focus
+  ? { entityId: focus.entityId, timepointIds: [...(focus.ids || [])], relationIds: [...(focus.relationIds || [])] } : null), { flush: "sync" });
 
 const timepointOwner = timepointId => evolutionEvidence.timepointOwner(props.data, timepointId);
 const relationIdsAtTimepoint = timepointId => evolutionEvidence.relationIdsAtTimepoint(props.data, timepointId);
@@ -288,6 +292,18 @@ const evolutionNavigation = createEvolutionNavigation({
 });
 const { jump: evolutionJump, evolutionEntryEntity, enterInstitutionEvolutionView,
   leaveInstitutionEvolutionView, evolutionHierarchyTarget } = evolutionNavigation;
+
+/**
+ * 搜索结果选中：沿革视图里选中机构时直接切到该机构的沿革图；官职没有独立沿革页，其余情况照常在当前视图定位。
+ * @param {object} entity 搜索命中的实体
+ */
+function selectSearchResult(entity) {
+  if (institutionEvolutionActive.value && entity?.type === "机构") {
+    enterInstitutionEvolutionView(entity.id, "hierarchy");
+    return;
+  }
+  locateSearchEntity(entity);
+}
 
 const evolutionTimeline = createEvolutionTimeline({
   getSvg: () => svgMountRef.value?.querySelector('svg.live-design-svg'),
@@ -339,6 +355,9 @@ const detailFeature = createCanvasDetailFeature({
   navigation: { selectLinkedEntity, revealHierarchyEntities, commitTimelineRange, refreshTemplate },
   surface: { hostRef, svgMountRef, timelineHtmlMountRef, detailPanelRef, detailBounds, detailSections, detailScroll, detailScrollKey },
   onSelection: value => emit('selection-change', value),
+  // 时间线记载行内编辑：草稿交给 App 的修订工作区，回调返回错误信息（成功为 null）
+  revision: { locked: () => props.timepointEditLocked,
+    save: payload => new Promise(resolve => emit("timepoint-edit", payload, resolve)) },
 });
 const { dictionaryReader, scanViewerRef, scanView, scanPlacementBox, detailPanelHost, entityTimelinePanel, relationSelection, detailCoordinator } = detailFeature;
 const { setupDetailPanel } = detailPanelHost;
