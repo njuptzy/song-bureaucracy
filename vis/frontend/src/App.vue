@@ -25,11 +25,14 @@
       @state-change="handleCanvasStateChange"
       @relation-entity-ids="relationEntityIds = $event"
       @selection-change="handleSelectionChange"
+      @timepoint-edit="handleTimepointEdit"
+      :timepoint-edit-locked="Boolean(revisionBusy || revisionState?.edit_locked)"
+      @event-focus-change="handleEventFocusChange"
       @details-request="(request) => request.entityIds.forEach((id) => void loadEntityDetails(id))"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :model-context="modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :focus-entities="evolutionFocusEntities" :focused-id="evolutionFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :relation-entity-ids="relationEntityIds" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :model-context="modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :relation-filter="sidebarRelationFilter" :focus-entities="evolutionFocusEntities" :focused-id="evolutionFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :relation-entity-ids="relationEntityIds" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </component>
     <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
     </ApplicationBoundary>
@@ -53,6 +56,7 @@
  */
 import ApplicationBoundary from "./app/ApplicationBoundary.vue";
 import { fitDesignCanvas, focusIdsFromCanvas } from "./layout/panel_layout.js";
+import { selectionRelationIds } from "./domain/relation.js";
 import { COMPACT_HEADER_LAYOUT } from "./layout/hierarchy_motion.js";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { useApplicationData, createViewComponents } from "./app/use_application_data.js";
@@ -162,7 +166,31 @@ const {
 dataHooks = { applyPreview, refreshRevision, refreshData, loadEntityDetails };
 
 const evolutionFocusIds = computed(() => focusIdsFromCanvas(canvasState.value));
-const sidebarEntityIds = computed(() => evolutionFocusIds.value ?? cbdbEntityIds.value);
+// 沿革图未聚焦任何机构（[]）时，右栏退回左栏详情或所选关系两端，不能整栏变空
+const sidebarEntityIds = computed(() =>
+  evolutionFocusIds.value?.length ? evolutionFocusIds.value : cbdbEntityIds.value,
+);
+// 左栏时间线点选关系或记载时，右栏关系栏只列对应关系；以最近一次点选为准
+const sidebarRelationFilter = shallowRef(null);
+
+/**
+ * 把左栏时间线记载的行内修改存为修订草稿，并把结果（错误信息或 null）回传给时间线。
+ * @param {object} payload 时间点修改草稿载荷
+ * @param {(error: string|null) => void} done 保存结束回调
+ */
+async function handleTimepointEdit(payload, done) {
+  await addOperation(payload, { openDrawer: false });
+  done?.(revisionError.value || null);
+}
+
+/**
+ * 接收沿革事件焦点变更，令右栏关系栏只列该事件关联的关系；焦点取消时只撤销由事件产生的筛选。
+ * @param {{ relationIds: number[] }|null} focus 事件焦点摘要
+ */
+function handleEventFocusChange(focus) {
+  if (focus) sidebarRelationFilter.value = { kind: "event", ids: focus.relationIds.map(String) };
+  else if (sidebarRelationFilter.value?.kind === "event") sidebarRelationFilter.value = null;
+}
 const evolutionFocusedId = computed(
   () =>
     (canvasState.value?.evolutionViewState ?? canvasState.value?.sansiViewState)?.focusedId ??
@@ -247,14 +275,9 @@ function handleSelectionChange(selection) {
   } else if (!selection && activeDetailEntityId.value != null) {
     cbdbEntityIds.value = [activeDetailEntityId.value];
   }
-  const relationIds = [
-    ...new Set(
-      [
-        ...(selection?.kind === "relation" ? [selection.id] : []),
-        ...(selection?.item?.evidenceKeys || []).map((key) => /^R(\d+)$/.exec(String(key))?.[1]),
-      ].filter(Boolean),
-    ),
-  ];
+  const relationIds = selectionRelationIds(selection);
+  if (relationIds.length) sidebarRelationFilter.value = { kind: "relation", ids: relationIds };
+  else if (sidebarRelationFilter.value?.kind === "relation") sidebarRelationFilter.value = null;
   relationIds.forEach((relationId) => {
     void loadRelationDetails(relationId);
     const relation = (baseData.value?.timelineRelations || []).find(
