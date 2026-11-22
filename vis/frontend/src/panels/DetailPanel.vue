@@ -1,6 +1,8 @@
 <template>
   <div v-show="bounds" ref="viewport" class="detail-panel-body" :style="panelStyle" aria-label="详情正文"
     tabindex="0" @scroll="onScroll" @wheel.stop @pointerdown.stop @click.stop>
+    <!-- 引文定位的临时提示：浮在原文上方，不占版面，几秒后自动消失 -->
+    <div class="detail-notice-anchor"><p v-if="notice" class="detail-quote-notice" role="status">{{ notice }}</p></div>
     <div ref="content" class="detail-panel-content">
       <section v-for="section in renderedSections" :key="section.key"
         class="detail-section" :data-detail-section="section.key">
@@ -19,7 +21,7 @@
           :data-detail-section-content="section.key"><template v-for="(part, index) in section.parts" :key="index"><a v-if="part.reference" href="#" class="source-citation-link"
               :aria-label="`查看${part.reference.label}古籍原文`"
               @click.prevent="openReference(part.reference, section, $event)"
-              @keydown.space.prevent="openReference(part.reference, section, $event)"><mark v-if="part.highlighted" :class="highlightClass(section)" :title="highlightTitle(section)">{{ part.text }}</mark><template v-else>{{ part.text }}</template></a><mark v-else-if="part.highlighted" :class="highlightClass(section)" :title="highlightTitle(section)">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></div>
+              @keydown.space.prevent="openReference(part.reference, section, $event)"><mark v-if="part.highlighted || part.located" :class="markClass(section, part)" :title="markTitle(section, part)" :data-quote="part.located ? part.quote : null">{{ part.text }}</mark><template v-else>{{ part.text }}</template></a><mark v-else-if="part.highlighted || part.located" :class="markClass(section, part)" :title="markTitle(section, part)" :data-quote="part.located ? part.quote : null">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></div>
       </section>
     </div>
   </div>
@@ -31,9 +33,10 @@
  * 在共享设计舞台坐标系下渲染当前实体、关系或演变事件的分节正文，处理关键词与逐字证据高亮、
  * 古籍出处跳转链接、审核色调标记以及滚动偏移同步（面板外框与标题由外层 SVG 负责）。
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { highlightSegments } from "../text/labels.js";
 import { linkedEvidenceSegments } from '../utils/source_links.js';
+import { layeredSegments } from "../domain/quote_locate.js";
 
 // Bounds are already in the shared design stage's coordinates. The surrounding
 // SVG owns the title, frame and header actions; this component owns only text.
@@ -66,7 +69,10 @@ const renderedSections = computed(() => props.sections.filter(Boolean).map((sect
   key: section.key ?? `section-${index}`,
   value: String(section.value ?? ''),
   actions: [section.evidenceAction, ...(section.actions || [])].filter(Boolean),
-  parts: linkedEvidenceSegments(highlightSegments(section.value, section.highlightTerms)),
+  // quoteRanges：所选时间线记载的逐字引文在本段原文中的位置，与名称高亮叠加
+  parts: linkedEvidenceSegments(section.quoteRanges?.length
+    ? layeredSegments(section.value, section.highlightTerms, section.quoteRanges)
+    : highlightSegments(section.value, section.highlightTerms)),
 })));
 
 /**
@@ -91,6 +97,22 @@ const highlightClass = section => section.highlightStyle === 'name' ? 'detail-na
  */
 const highlightTitle = section => section.highlightTitle || (section.highlightStyle === 'name'
   ? '本实体名称或作为依据的原文句子' : '该片段是当前关系的逐字原文证据');
+
+/**
+ * 合并名称/证据高亮与“所选记载引文定位”两层标记的样式类。
+ * @param {Object} section - 详情分节配置对象
+ * @param {Object} part - 文本片段
+ * @returns {string[]} 样式类名
+ */
+const markClass = (section, part) => [part.highlighted ? highlightClass(section) : '', part.located ? 'detail-quote-located' : ''].filter(Boolean);
+
+/**
+ * 高亮片段的悬停提示：引文定位优先。
+ * @param {Object} section - 详情分节配置对象
+ * @param {Object} part - 文本片段
+ * @returns {string} 提示文本
+ */
+const markTitle = (section, part) => part.located ? '左栏时间线所选记载的逐字引文' : highlightTitle(section);
 
 /**
  * 触发详情分节标题或操作按钮的回调动作。
@@ -143,9 +165,36 @@ async function scrollToSection(key) {
   scrollTo(target.offsetTop);
   return true;
 }
+/**
+ * 等待 DOM 更新后滚动到第 index 条记载引文的首个高亮处，并使其居于视口上部。
+ * @param {number} index - 引文序号（与分节 quoteRanges 的 quote 一致）
+ * @returns {Promise<boolean>} 找到并定位时返回 `true`
+ */
+async function scrollToQuote(index) {
+  await nextTick();
+  const target = content.value?.querySelector(`mark[data-quote="${Number(index)}"]`);
+  if (!target || !viewport.value) return false;
+  // offsetTop 以 .detail-panel-content（position: relative）为基准，不受舞台整体缩放影响
+  let top = 0;
+  for (let node = target; node && node !== content.value; node = node.offsetParent) top += node.offsetTop;
+  scrollTo(top - Math.min(48, viewport.value.clientHeight / 4));
+  return true;
+}
 watch(() => [props.scrollKey, props.scrollOffset], () => scrollTo(props.scrollOffset), { flush: 'post' });
 onMounted(() => scrollTo(props.scrollOffset));
-defineExpose({ scrollToSection, scrollTo, getScrollOffset: () => viewport.value?.scrollTop ?? 0 });
+const notice = ref('');
+let noticeTimer = 0;
+/**
+ * 在原文上方浮出一条临时提示（如“未在原文中定位到该引文”），不改动原文内容。
+ * @param {string} text - 提示文字
+ */
+function showNotice(text) {
+  clearTimeout(noticeTimer);
+  notice.value = String(text || '');
+  if (notice.value) noticeTimer = setTimeout(() => { notice.value = ''; }, 4000);
+}
+onBeforeUnmount(() => clearTimeout(noticeTimer));
+defineExpose({ scrollToSection, scrollToQuote, showNotice, scrollTo, getScrollOffset: () => viewport.value?.scrollTop ?? 0 });
 </script>
 
 <style scoped>
@@ -181,6 +230,9 @@ defineExpose({ scrollToSection, scrollTo, getScrollOffset: () => viewport.value?
 mark { padding: 0; background: transparent; font: inherit; }
 .detail-name-highlight { color: #563905; background: rgb(243 211 107 / 55%); border-radius: 1.5px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .detail-evidence-highlight { color: #a0432e; text-decoration: underline; text-decoration-color: #c9a46b; text-decoration-thickness: 2px; }
+.detail-notice-anchor { position: sticky; top: 0; height: 0; z-index: 1; }
+.detail-quote-notice { position: absolute; left: 0; right: 10px; top: 4px; margin: 0; padding: 4px 8px; font-size: 12px; line-height: 18px; color: #8a611f; background: rgb(250 246 238 / 96%); border: 1px solid rgb(145 128 105 / 45%); box-shadow: 0 2px 6px rgb(53 23 4 / 12%); pointer-events: none; }
+.detail-quote-located { color: #351704; background: rgb(214 168 80 / 42%); box-shadow: inset 0 -2px #a0432e; border-radius: 1.5px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .source-citation-link { color: #795325; text-decoration: underline; cursor: pointer; }
 .source-citation-link:hover { color: #351704; }
 .source-citation-link:focus-visible { outline: 2px solid #795325; outline-offset: 2px; }
