@@ -337,6 +337,46 @@ def make_handler_class(runtime):
                 except Exception as exc:  # noqa: BLE001
                     self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
                 return
+            if path == "/api/dictionary/verify/search":
+                try:
+                    q_text = query.get("q", [""])[0]
+                    ent_type = query.get("type", [""])[0]
+                    lim_text = query.get("limit", ["30"])[0]
+                    limit = int(lim_text) if re.fullmatch(r"\d+", lim_text) else 30
+                    self._send_json(
+                        200,
+                        runtime.search_dictionary_verify_entities(q_text, entity_type=ent_type, limit=limit),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(400 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
+            verify_match = re.fullmatch(r"/api/dictionary/verify/(\d+)", path)
+            if verify_match:
+                try:
+                    include_mentions = query.get("include_mentions", ["1"])[0] not in {"0", "false", "no"}
+                    max_text = query.get("max_mentions", ["16"])[0]
+                    max_mentions = max(0, min(int(max_text), 40)) if re.fullmatch(r"\d+", max_text) else 16
+                    self._send_json(
+                        200,
+                        runtime.build_dictionary_verify(
+                            int(verify_match.group(1)),
+                            include_mentions=include_mentions,
+                            max_mentions=max_mentions,
+                        ),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
+            judgment_match = re.fullmatch(r"/api/change-judgments/entity/(\d+)", path)
+            if judgment_match:
+                try:
+                    self._send_json(
+                        200,
+                        runtime.build_change_judgments_for_entity(int(judgment_match.group(1))),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
             if path == "/data/song-bureaucracy-core.json":
                 try:
                     requested_version = query.get("v", [""])[0]

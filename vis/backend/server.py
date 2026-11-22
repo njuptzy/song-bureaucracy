@@ -51,6 +51,11 @@ from dictionary_entries import (  # noqa: E402
     build_dictionary_entry_from_db,
     dictionary_sections,
 )
+from dictionary_verify import (  # noqa: E402
+    build_dictionary_verify_payload,
+    build_entity_change_judgments,
+    search_verify_entities,
+)
 from evidence_review import (  # noqa: E402
     EvidenceReviewError,
     EvidenceReviewService,
@@ -228,6 +233,53 @@ def build_dictionary_entry(title: str, page: str | None = None) -> dict:
         dict_db=DICT_DB,
         dict_table=DICT_TABLE,
         page=page,
+    )
+
+
+def build_dictionary_verify(
+    entity_id: int,
+    *,
+    include_mentions: bool = True,
+    max_mentions: int = 16,
+) -> dict:
+    """按实体 ID 构建 SVS 多词条空间对读核验载荷（原子沿革清单 + 4 级辞典原文/PDF 页图召回）。"""
+    batch_json = REPO_ROOT / "vis/frontend/src/institution_evolution/batch_change_judgments.json"
+    return build_dictionary_verify_payload(
+        entity_id,
+        connect_fn=_connect,
+        entries_db=ENTRIES_DB,
+        dict_db=DICT_DB,
+        dict_table=DICT_TABLE,
+        batch_json_path=batch_json if batch_json.is_file() else None,
+        include_mentions=include_mentions,
+        max_mentions=max_mentions,
+    )
+
+
+def search_dictionary_verify_entities(
+    query: str = "",
+    *,
+    entity_type: str = "",
+    limit: int = 30,
+) -> dict:
+    """按关键词搜索可进入辞典空间对读核验的机构或官职实体。"""
+    return search_verify_entities(
+        ENTRIES_DB,
+        connect_fn=_connect,
+        query=query,
+        entity_type=entity_type,
+        limit=limit,
+    )
+
+
+def build_change_judgments_for_entity(entity_id: int) -> dict:
+    """按实体 ID 按需读取离线模型变化判定理由、疑点与双模型分歧（供左栏时间线展开核查）。"""
+    batch_json = REPO_ROOT / "vis/frontend/src/institution_evolution/batch_change_judgments.json"
+    return build_entity_change_judgments(
+        entity_id,
+        connect_fn=_connect,
+        entries_db=ENTRIES_DB,
+        batch_judgments_path=batch_json if batch_json.is_file() else None,
     )
 
 

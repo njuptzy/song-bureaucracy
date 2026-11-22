@@ -263,6 +263,19 @@ def build_dictionary_entry_from_db(
     return payload
 
 
+_NON_EVIDENCE_BUILD_PREFIXES = (
+    "链指针修改",
+    "修复时间链",
+    "人工复核重排",
+)
+
+
+def is_non_evidence_build_decision(decision: str | None) -> bool:
+    """判定 `BuildRecords.decision` 是否为纯链表指针/排序维护日志，而非该记录的史料出处。"""
+    text = (decision or "").strip()
+    return bool(text and any(text.startswith(prefix) for prefix in _NON_EVIDENCE_BUILD_PREFIXES))
+
+
 def _relationship_source_records(
     entries: sqlite3.Connection,
     dictionary: sqlite3.Connection,
@@ -321,6 +334,8 @@ def _build_record_sources(
         source_entry = (build_row["source_entry"] or "").strip()
         source_page = str(build_row["source_page"] or "").strip()
         decision = (build_row["decision"] or "").strip()
+        if is_non_evidence_build_decision(decision):
+            continue
         record_key = (source_entry, source_page, decision)
         if record_key in seen_records:
             continue
@@ -410,4 +425,5 @@ __all__ = [
     "_relationship_source_records",
     "build_dictionary_entry_from_db",
     "dictionary_sections",
+    "is_non_evidence_build_decision",
 ]
