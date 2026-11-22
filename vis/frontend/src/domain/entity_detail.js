@@ -1,8 +1,7 @@
 import { separateDutyComposition, sourceMentions, entrySourceLabel, mergedSectionNote } from "./dictionary.js";
 import { resolveHierarchyContext } from "./hierarchy_model.js";
-import { evidenceLinesForKeys } from "./relation.js";
+import { evidenceLinesForKeys, EVENT_TYPE_LABELS } from "./relation.js";
 import { timepointOwner } from "../views/evolution_host/use_evolution_host.js";
-import { CONTRACT_EVENT_LABELS } from "./timeline.js";
 
 /**
  * 搜索结果跨年份自动定位工具：当目标实体在当前所选年份不可见时，从其有效时间点中选择最佳可展示年份。
@@ -108,7 +107,7 @@ export function buildInlineDetailValues({ entity, data, resolvedDictionary, time
     .sort((a, b) => a.year_start - b.year_start || a.id - b.id);
   const currentTimepoint = detailTimepoints.at(-1) || timepoints.at(-1) || {};
   const events = timepoints
-    .map((item) => `${item.time || "时间未明"}：${item.event || item.quotation || "未载事件"}`)
+    .map((item) => `${item.time || "时间未明"}：${item.event || "未载事件"}`)
     .join("；");
   const page = String(dictionary.page || "");
   const viaSources = resolvedDictionary.sourceEntries.map((entry) => (
@@ -282,26 +281,39 @@ export function entityProfileRows(data, entityId) {
     ...fact,
     // 只显示原文时间；无时间的事实挂在首个时间点上，不能借用那个点的纪年
     time: fact.raw_time || '时间未载',
+    dutyState: pointById.get(String(fact.timepoint_id))?.duty_state || '',
     citations: cite('F', fact.id),
   }));
   const order = fact => pointById.has(String(fact.timepoint_id)) ? points.indexOf(pointById.get(String(fact.timepoint_id))) : Number.MAX_SAFE_INTEGER;
   facts.sort((a, b) => order(a) - order(b) || a.id - b.id);
 
+  const emptyDuties = points
+    .filter(point => point.duty_state === 'none')
+    .map(point => ({
+      id: `duty-none-${point.id}`,
+      timepoint_id: point.id,
+      time: timeText(point),
+      dutyState: 'none',
+      content: '无职事（名存实废）',
+      citations: cite('T', point.id),
+    }));
+
   return {
     aliases: (profile.aliases || []).map(alias => ({ ...alias, citations: cite('A', alias.id) })),
     classes,
-    duties: facts.filter(fact => fact.fact_type === 'duty'),
+    duties: [...emptyDuties, ...facts.filter(fact => fact.fact_type === 'duty')].sort((a, b) => order(a) - order(b)),
+    dutyHolders: facts.filter(fact => fact.fact_type === 'duty_holder'),
     appointments: facts.filter(fact => fact.fact_type === 'appointment'),
   };
 }
 
 /**
- * 判断实体制度信息四类分栏中是否至少含有一条可展示内容。
+ * 判断实体制度信息分栏中是否至少含有一条可展示内容。
  * @param {object|null} rows `entityProfileRows` 返回结果
  * @returns {boolean} 是否有非空制度信息
  */
 export function hasProfileContent(rows) {
-  return Boolean(rows && (rows.aliases.length || rows.classes.length || rows.duties.length || rows.appointments.length));
+  return Boolean(rows && (rows.aliases.length || rows.classes.length || rows.duties.length || rows.dutyHolders?.length || rows.appointments.length));
 }
 
 /**
@@ -358,8 +370,7 @@ export function createEntityRelationIndex(data) {
       .filter(id => !seenByEntity.get(id)?.has(key));
     if (!entityKeys.length) continue;
     const citations = data?.citations?.[`R${key}`] || [];
-    const quotation = relation.quotation || data?.relationQuotations?.[key]
-      || [...new Set(citations.map(citation => citation.quotation).filter(Boolean))].join('\n');
+    const quotation = [...new Set(citations.map(citation => citation.quotation).filter(Boolean))].join('\n');
     const row = {
       id: relation.id,
       type: changes.get(key)?.display_relation_type || relation.relation_type || '关系类型未载',
@@ -629,12 +640,12 @@ export function evolutionEventDetailPayload({ data, focus, selectedId, entityMap
     ...(data.timepoints?.[String(focus.entityId)] || []).filter((point) => focus.ids.includes(Number(point.id))),
   ].filter((point) => !focus.primary?.length || focus.primary.includes(String(point.id)));
   if (!entity || !points.length) return null;
-  const effects = { activate: "启用（存续开始）", deactivate: "罢废（存续结束）", preserve: "普通记载（延续）", ignore: "拟议未行" };
+  const effects = { activate: "启用（存续开始）", deactivate: "罢废（存续结束）", preserve: "普通记载（延续）", ignore: "拟议未行", attest: "见存（此时存在，不表示起止）" };
   // 几条记载常引同一段原文：已列过的不再重复
   const shown = new Set();
   const fresh = (text) => (shown.has(text) ? false : (shown.add(text), true));
   const sections = points.flatMap((point) => {
-    const evidence = evidenceLinesForKeys(data, [`T${point.id}`], point.quotation || "");
+    const evidence = evidenceLinesForKeys(data, [`T${point.id}`], "");
     const quotation = evidence.quotation.startsWith("当前记录没有") ? evidence.quotation
       : relevantQuotation(evidence.quotation, point.raw_time || point.time);
     const evidenceFresh = fresh(quotation);
@@ -652,7 +663,7 @@ export function evolutionEventDetailPayload({ data, focus, selectedId, entityMap
     }).join("；");
     return [
       { label: point.owner ? `${entityMap.get(point.owner)?.title || ""}记载：` : "记载：", value: `${point.raw_time || point.time || "年月未载"}　${String(point.event || "未载事件").trim()}` },
-      { label: "类型：", value: `${CONTRACT_EVENT_LABELS[point.event_type] || "记载"}；${effects[point.lifecycle_effect] || "普通记载（延续）"}` },
+      { label: "类型：", value: `${EVENT_TYPE_LABELS[point.event_type] || "一般记载"}；${effects[point.lifecycle_effect] || "普通记载（延续）"}` },
       ...(relationText ? [{ label: "牵涉关系：", value: relationText }] : []),
       ...(evidenceFresh ? [{ label: "原文：", value: quotation }, { label: "出处：", value: evidence.source }]
         : [{ label: "原文：", value: "同上（见前条原文）" }]),

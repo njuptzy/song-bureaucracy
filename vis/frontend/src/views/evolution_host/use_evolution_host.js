@@ -21,6 +21,7 @@ export const EVOLUTION_MESSAGES = Object.freeze({
   'evolution:event-highlight': { direction: 'host-to-frame', fields: 'timepointIds:ID[],relationIds:ID[],year?:number|null', meaning: '侧栏悬停临时高亮，不改变焦点' },
   'evolution:phase-result': { direction: 'host-to-frame', fields: 'entityId:number,result:object', meaning: '用户主动请求得到的阶段结果同步，不触发新调用' },
   'evolution:case': { direction: 'frame-to-host', fields: 'CasePayload', meaning: '当前案例已就绪；隐藏预热时可先缓存' },
+  'evolution:changes': { direction: 'frame-to-host', fields: 'rootId:number,rootTitle:string,items:object[]', meaning: '当前沿革案例的变化识别清单，合并展示到左栏时间线' },
   'evolution:undated-state': { direction: 'frame-to-host', fields: 'rootId:number,available:boolean,shown:boolean', meaning: '时间未载按钮状态' },
   'evolution:event': { direction: 'frame-to-host', fields: 'EventPayload', meaning: '点击事件的原时间点及关系证据' },
   'evolution:view-state': { direction: 'frame-to-host', fields: 'rootId:number,state:FocusState,initial?:boolean', meaning: '聚焦/展开状态同步，用于撤回恢复' },
@@ -158,6 +159,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     warp:null, ready:false, pendingCase:null, lastSent:undefined, lastReceived:undefined,
     viewStates:{}, restoredSelection:null, replaceInitialState:false, replaceDetailState:false, eventFocus:null,
     undated:{rootId:null,available:false,shown:false},
+    changesByRoot:{},
   });
   if(savedViewState && Number.isSafeInteger(Number(savedEntityId))) {
     state.viewStates[Number(savedEntityId)] = sanitizeEvolutionViewState(savedViewState);
@@ -238,6 +240,17 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
   }
   function receive(message) {
     if(message.type==='evolution:case')state.pendingCase=message;
+    if(message.type==='evolution:changes' && Number.isSafeInteger(Number(message.rootId))){
+      const rid=Number(message.rootId);
+      state.changesByRoot={...state.changesByRoot,[rid]:{
+        rootId:rid, rootTitle:message.rootTitle||'',
+        items:Array.isArray(message.items)?message.items:[],
+        reviewedRelations:Number(message.reviewedRelations)||0,
+        totalEvolutionRelations:Number(message.totalEvolutionRelations)||0,
+      }};
+      if(active.value && rid===currentCase.value.rootId)details.refresh({refreshTimeline:true});
+      return;
+    }
     if(!active.value)return;
     if(message.type==='evolution:undated-state'){
       if(Number(message.rootId)===currentCase.value.rootId)state.undated={rootId:Number(message.rootId),available:message.available===true,shown:message.shown===true};
