@@ -219,11 +219,13 @@ def build_dictionary_entry_from_db(
     connect_fn,
     dict_db: Path,
     dict_table: str = "chapter1t12",
+    page: str | None = None,
 ) -> dict:
-    """按精确词条标题从指定辞典库与表中查询单条完整原文及扫描页信息。
+    """按精确词条标题（可再按页码区分同名词条）从指定辞典库与表中查询单条完整原文及扫描页信息。
 
     Args:
         title: 待查询的辞典词条标题。
+        page: 可选页码；辞典有同名词条时用它取出处所指的那一条，查不到时退回首条同名词条。
         connect_fn: 打开只读 SQLite 连接的工厂函数。
         dict_db: 《宋代官制辞典》SQLite 数据库路径。
         dict_table: 辞典表名（默认 `'chapter1t12'`）。
@@ -237,12 +239,21 @@ def build_dictionary_entry_from_db(
     if not dict_table.replace("_", "a").isalnum() or dict_table[0].isdigit():
         raise ValueError("辞典表配置不合法")
     dictionary = connect_fn(dict_db)
+    wanted_page = str(page or "").strip()
     try:
-        row = dictionary.execute(
-            f'SELECT title, catalog, page, text, fields FROM "{dict_table}" '
-            "WHERE trim(title) = ? ORDER BY rowid LIMIT 1",
-            (wanted,),
-        ).fetchone()
+        row = None
+        if wanted_page:
+            row = dictionary.execute(
+                f'SELECT title, catalog, page, text, fields FROM "{dict_table}" '
+                "WHERE trim(title) = ? AND trim(CAST(page AS TEXT)) = ? ORDER BY rowid LIMIT 1",
+                (wanted, wanted_page),
+            ).fetchone()
+        if row is None:
+            row = dictionary.execute(
+                f'SELECT title, catalog, page, text, fields FROM "{dict_table}" '
+                "WHERE trim(title) = ? ORDER BY rowid LIMIT 1",
+                (wanted,),
+            ).fetchone()
     finally:
         dictionary.close()
     if row is None:

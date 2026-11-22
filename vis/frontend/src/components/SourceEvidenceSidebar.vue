@@ -19,7 +19,7 @@
       <!-- CBDB 任官暂时停用：恢复时把 CBDB_ENABLED 改为 true -->
       <CbdbOfficePanel v-if="CBDB_ENABLED" :entity-ids="cbdbEntityIds" @pick-posting="cbdbPick = $event" />
       <EntityProfilePanel :data="relationData" :entity-ids="cbdbEntityIds" />
-      <EntityRelationsPanel :candidate-entity-ids="relationEntityIds" :data="relationData" :entity-ids="cbdbEntityIds"
+      <EntityRelationsPanel :candidate-entity-ids="relationEntityIds" :data="relationData" :entity-ids="cbdbEntityIds" :relation-filter="relationFilter"
         :state="revisionState" :busy="revisionBusy" :error="revisionError" :commits="revisionCommits"
         @save="emit('relation-save', $event)" @workspace="emit('relation-workspace', $event)"
         @remove="emit('relation-remove', $event)" @commit="emit('relation-commit', $event)"
@@ -50,7 +50,7 @@ import CbdbPostingRecord from './CbdbPostingRecord.vue';
 import ModelCallPanel from './ModelCallPanel.vue';
 import { clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MIN_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH } from "../layout/panel_layout.js";
 // cbdbEntityIds：当前详情里的实体（选中关系时为两端），右栏顶部列出它们在 CBDB 中的任官记录
-const props = defineProps({ relationEntityIds: { type: Array, default: () => [] }, revisionState: { type: Object, default: null }, revisionBusy: Boolean, revisionError: { type: String, default: "" }, revisionCommits: { type: Array, default: () => [] }, focusEntities: { type: Array, default: () => [] }, focusedId: { type: Number, default: null }, relationData: { type: Object, default: () => ({}) }, width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null }, cbdbEntityIds: { type: Array, default: () => [] }, modelContext: { type: Object, default: null } });
+const props = defineProps({ relationEntityIds: { type: Array, default: () => [] }, revisionState: { type: Object, default: null }, revisionBusy: Boolean, revisionError: { type: String, default: "" }, revisionCommits: { type: Array, default: () => [] }, focusEntities: { type: Array, default: () => [] }, focusedId: { type: Number, default: null }, relationData: { type: Object, default: () => ({}) }, width: { type: Number, default: SOURCE_SIDEBAR_DEFAULT_WIDTH }, request: { type: Object, default: null }, cbdbEntityIds: { type: Array, default: () => [] }, relationFilter: { type: Object, default: null }, modelContext: { type: Object, default: null } });
 const emit = defineEmits(['collapse-change', 'width-change', 'model-result', 'focus-entity', 'relation-save', 'relation-workspace', 'relation-remove', 'relation-commit', 'relation-history', 'relation-restore', 'entity-delete']);
 // Only offer destructive actions for one explicitly displayed entity, never both relationship endpoints.
 const actionEntity = computed(() => {

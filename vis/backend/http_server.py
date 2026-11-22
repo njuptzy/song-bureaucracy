@@ -332,7 +332,8 @@ def make_handler_class(runtime):
                 return
             if path == "/api/dictionary/entry":
                 try:
-                    self._send_json(200, runtime.build_dictionary_entry(query.get("title", [""])[0]))
+                    self._send_json(200, runtime.build_dictionary_entry(
+                        query.get("title", [""])[0], query.get("page", [""])[0] or None))
                 except Exception as exc:  # noqa: BLE001
                     self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
                 return

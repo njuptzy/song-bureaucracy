@@ -212,11 +212,12 @@ def build_payload(*, include_details: bool = True, entries_db: Path | None = Non
     )
 
 
-def build_dictionary_entry(title: str) -> dict:
-    """按精确词条标题查询当前辞典库中的单条完整原文及扫描页信息。
+def build_dictionary_entry(title: str, page: str | None = None) -> dict:
+    """按精确词条标题（同名词条再按页码区分）查询当前辞典库中的单条完整原文及扫描页信息。
 
     Args:
         title: 待查询的辞典词条标题。
+        page: 可选页码，用于在同名词条中取出处所指的那一条。
 
     Returns:
         含词条标题、页码、扫描页码数组、完整分栏与完整原文的字典。
@@ -226,6 +227,7 @@ def build_dictionary_entry(title: str) -> dict:
         connect_fn=_connect,
         dict_db=DICT_DB,
         dict_table=DICT_TABLE,
+        page=page,
     )
 
 
