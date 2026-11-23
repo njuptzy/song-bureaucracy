@@ -25,6 +25,8 @@
         </select>
       </label>
       </div>
+      <p v-if="pickedRelationIds" class="relations-picked">{{ !relationPicked ? '已列全部关系' : pickedEmpty ? `${pickedLabel}没有关系记录` : relationFilter.kind === 'event' ? `仅列${pickedLabel}的关系` : `仅列${pickedLabel}` }}
+        <button type="button" @click="showAllRelations = !showAllRelations">{{ relationPicked ? '显示全部' : '只看所选' }}</button></p>
       <RelationRecordEditor :candidate-entity-ids="candidateEntityIds" v-if="adding" create :initial-entity-ids="selectedIds" :relation="{}" :data="data" :busy="busy" @save="saveRelation" @cancel="adding = false" />
       <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
       <details class="relation-workspace">
@@ -96,7 +98,7 @@ import RelationRecordEditor from './RelationRecordEditor.vue';
 import { relationEditable, relationEndpointOptions } from "../domain/relation.js";
 import { createEntityRelationIndex } from "../domain/entity_detail.js";
 import { uniqueFocusRelationGroups } from "../layout/panel_layout.js";
-const props = defineProps({ candidateEntityIds: { type: Array, default: () => [] }, state: { type: Object, default: null }, busy: Boolean, error: { type: String, default: "" }, commits: { type: Array, default: () => [] }, data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] } });
+const props = defineProps({ candidateEntityIds: { type: Array, default: () => [] }, state: { type: Object, default: null }, busy: Boolean, error: { type: String, default: "" }, commits: { type: Array, default: () => [] }, data: { type: Object, default: () => ({}) }, entityIds: { type: Array, default: () => [] }, relationFilter: { type: Object, default: null } });
 const emit = defineEmits(['save', 'workspace', 'remove', 'commit', 'history', 'restore']);
 const editingId = ref(null);
 const adding = ref(false);
@@ -160,10 +162,19 @@ const selectedType = ref('');
 const selectedScope = ref('');
 const hasUnknownEndpoints = computed(() => groups.value.some(group => group.rows.some(row => row.focusScope === 'unknown')));
 const relationTypes = computed(() => [...new Set(groups.value.flatMap(group => group.rows.map(row => row.type)))]);
+// 左栏时间线点选关系或记载时只列对应关系（记载没有关系时如实说明，不退回全部）
+const showAllRelations = ref(false);
+const pickedRelationIds = computed(() => props.relationFilter ? new Set(props.relationFilter.ids.map(String)) : null);
+const relationPicked = computed(() => Boolean(pickedRelationIds.value) && !showAllRelations.value);
+const pickedLabel = computed(() => props.relationFilter?.kind === 'event' ? '所选记载' : '所选关系');
+const pickedEmpty = computed(() => relationPicked.value && !filteredGroups.value.length);
+// 每次在左栏重新点选（含再次点同一条）都回到只看所选
+watch(() => props.relationFilter, () => { showAllRelations.value = false; });
 const filteredGroups = computed(() => groups.value.map(group => ({ ...group, total: group.rows.length,
-  rows: group.rows.filter(row => (!selectedType.value || row.type === selectedType.value)
+  rows: group.rows.filter(row => (!relationPicked.value || pickedRelationIds.value.has(String(row.id)))
+    && (!selectedType.value || row.type === selectedType.value)
     && (!selectedScope.value || row.focusScope === selectedScope.value)),
-})));
+})).filter(group => !relationPicked.value || group.rows.length));
 watch(() => props.entityIds.map(Number).join(','), () => { selectedType.value = ''; selectedScope.value = ''; editingId.value = null; if (!selectedIds.value.length) adding.value = false; });
 watch(relationTypes, types => { if (selectedType.value && !types.includes(selectedType.value)) selectedType.value = ''; });
 /**
@@ -205,6 +216,9 @@ p { margin: 0; }
 .relation-quotation { white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
 .relation-source { white-space: pre-wrap; }
 .relations-count { font-size: 12px; color: #918069; margin-left: 5px; white-space: nowrap; }
+.relations-picked { margin: 0 0 6px; font-size: 12px; color: #918069; }
+.relations-picked button { border: 0; padding: 0; margin-left: 6px; background: none; font: inherit; color: #918069; border-bottom: 1px dotted #918069; cursor: pointer; }
+.relations-picked button:hover { color: #563905; border-bottom-style: solid; }
 .relation-type { margin-right: 5px; }
 .relations-filters { display: flex; flex-wrap: nowrap; gap: 10px; padding-bottom: 5px; }
 .relations-filter { display: flex; flex: 1 1 0; min-width: 0; white-space: nowrap; align-items: center; gap: 5px; padding: 0; font-size: 13px; color: #786657; }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test_1, { test } from "node:test";
-import { basisParagraphs, relationMentionNames, relationBasisHighlightTerms, timepointBasisHighlightTerms, relationCreateSelection, buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable, endpointDefaults, relationshipSourceOriginal, mergedRelationshipEntries } from "../../src/domain/relation.js";
+import { basisParagraphs, relationMentionNames, relationBasisHighlightTerms, timepointBasisHighlightTerms, relationCreateSelection, buildRelationCreate, buildRelationEdit, relationEndpointOptions, relationEditable, endpointDefaults, relationshipSourceOriginal, mergedRelationshipEntries, selectionRelationIds, buildTimepointEdit, buildTimepointDelete } from "../../src/domain/relation.js";
 
 // ── relation_basis ──
 await (async () => {
@@ -123,7 +123,7 @@ await (async () => {
 
   test('create builds a sourced insertion without an invented database ID', () => {
    const result=buildRelationCreate(createArgs);
-   assert.deepEqual(result.operations[0], {action:'insert',target_table:'Relationships',after:{relation_type:'上下级机构',subject_id:10,object_id:20,quotation:'甲领乙'},evidence:[{mode:'new',citation:'辞典',quotation:'甲领乙',note:''}]});
+   assert.deepEqual(result.operations[0], {action:'insert',target_table:'Relationships',after:{relation_type:'上下级机构',subject_id:10,object_id:20},evidence:[{mode:'new',citation:'辞典',quotation:'甲领乙',note:''}]});
   });
 
   test('create validates evidence, endpoints and relationship direction; reason is optional', () => {
@@ -139,10 +139,10 @@ await (async () => {
    assert.throws(()=>buildRelationCreate({...createArgs,data:draft,form:{...createArgs.form,object_id:'deleted:20'}}),/有效/);
   });
 
-  test('create rejects identical existing evidence records but permits distinct evidence', () => {
-   const existing={...data,timelineRelations:[{...relation,quotation:'甲领乙'}]};
+  test('create rejects identical existing relation records but permits distinct endpoints', () => {
+   const existing={...data,timelineRelations:[{...relation}]};
    assert.throws(()=>buildRelationCreate({...createArgs,data:existing}),/已存在/);
-   assert.equal(buildRelationCreate({...createArgs,data:existing,evidence:{...createArgs.evidence,quotation:'乙属甲'}}).operations[0].after.quotation,'乙属甲');
+   assert.equal(buildRelationCreate({...createArgs,data:existing,form:{...createArgs.form,subject_id:11}}).operations[0].after.subject_id,11);
   });
 
   test('create staff quota keeps original prose and records both endpoint types', () => {
@@ -192,7 +192,7 @@ await (async () => {
    const [point,relation]=result.operations;
    assert.equal(point.target_table,'Timepoints');
    assert.match(point.target_id,/^tmp:/);
-   assert.deepEqual(point.after,{entity_id:1,time:'宋初',event:'见于记载',event_type:'record',lifecycle_effect:'preserve',quotation:'甲领乙'});
+   assert.deepEqual(point.after,{entity_id:1,time:'宋初',event:'见于记载',event_type:'record',lifecycle_effect:'preserve'});
    assert.equal(relation.after.subject_id,point.target_id);
    assert.equal(relation.after.object_id,20);
    assert.deepEqual(relation.evidence,point.evidence);
@@ -239,7 +239,7 @@ await (async () => {
    for (const evidence of [undefined, null, {}, {mode:'new'}, {mode:'new',citation:' ',quotation:' '}]) {
      const operation=buildRelationCreate({...createArgs,evidence}).operations[0];
      assert.deepEqual(operation.evidence,[]);
-     assert.equal(operation.after.quotation,'');
+     assert.equal('quotation' in operation.after,false);
    }
   });
 
@@ -247,7 +247,7 @@ await (async () => {
    for(const [evidence,expected] of [[{mode:'new',citation:' 辞典 '},{mode:'new',citation:'辞典',quotation:'',note:''}],[{mode:'new',quotation:' 甲领乙 '},{mode:'new',citation:'',quotation:'甲领乙',note:''}]]) {
     const operation=buildRelationCreate({...createArgs,evidence}).operations[0];
     assert.deepEqual(operation.evidence,[expected]);
-    assert.equal(operation.after.quotation,expected.quotation);
+    assert.equal('quotation' in operation.after,false);
    }
    assert.throws(()=>buildRelationCreate({...createArgs,evidence:{mode:'existing',citation_id:7}}),/不支持/);
   });
@@ -257,8 +257,8 @@ await (async () => {
    for(const evidence of [undefined,{mode:'new',citation:'辞典'},{mode:'new',quotation:'甲领乙'}]) {
     const [point,relation]=buildRelationCreate({...createArgs,newTimepoints,evidence}).operations;
     assert.deepEqual(point.evidence,relation.evidence);
-    assert.equal(point.after.quotation,evidence?.quotation || '');
-    assert.equal(relation.after.quotation,evidence?.quotation || '');
+    assert.equal('quotation' in point.after,false);
+    assert.equal('quotation' in relation.after,false);
     if(!evidence)assert.deepEqual(point.evidence,[]);
    }
   });
@@ -346,5 +346,39 @@ await (async () => {
       text: '隶三司户部。', originalText: '隶三司户部。\n别称：户税案。' }] }] } };
     assert.equal(relationshipSourceOriginal(data, ['R9'], { plain: true }).text,
       '正文：隶三司户部。\n别称：户税案。\n——《宋代官制辞典》第135页“两税案”条');
+  });
+
+  test('选中关系 ID：合并选中 ID 与证据键 R<ID>，非关系选中为空', () => {
+    assert.deepEqual(selectionRelationIds({ kind: 'relation', id: 12, item: { evidenceKeys: ['R12', 'R30', 'T5'] } }), ['12', '30']);
+    assert.deepEqual(selectionRelationIds({ kind: 'relation', id: undefined, item: { evidenceKeys: ['R7'] } }), ['7']);
+    assert.deepEqual(selectionRelationIds({ kind: 'timepoint', id: 3 }), []);
+    assert.deepEqual(selectionRelationIds(null), []);
+  });
+
+  test('记载编辑：只提交改动字段，纪年以 time 为准', () => {
+    const point = { id: 385, time: '北宋熙宁间', raw_time: '北宋熙宁间', event: '与诸司敕式所并存', event_type: 'record', lifecycle_effect: 'preserve', attr_category: '编修法令机构名' };
+    const payload = buildTimepointEdit({ point, entityType: '机构', entityTitle: '详定一司敕令所',
+      form: { time: '北宋熙宁间', event: '与诸司敕式所并存 ', event_type: 'merge', lifecycle_effect: 'preserve', quotation: '忽略', attr_category: '编修法令机构名', attr_grade: '忽略' } });
+    assert.equal(payload.label, '修改记载 T385（详定一司敕令所）');
+    assert.equal(payload.reason, payload.label);
+    assert.deepEqual(payload.operations, [{ action: 'update', target_table: 'Timepoints', target_id: 385, after: { event_type: 'merge' }, evidence: [] }]);
+  });
+
+  test('记载编辑：未改动、纪年为空、非法类型都拒绝', () => {
+    const point = { id: 1, time: '宋初', event: 'a', event_type: 'record', lifecycle_effect: 'preserve' };
+    assert.throws(() => buildTimepointEdit({ point, form: { time: '宋初', event: 'a' } }), /尚未修改/);
+    assert.throws(() => buildTimepointEdit({ point, form: { time: ' ' } }), /纪年不能为空/);
+    assert.throws(() => buildTimepointEdit({ point, form: { event_type: 'xx' } }), /事件类型/);
+    assert.throws(() => buildTimepointEdit({ point, entityType: '机构', form: { duty_state: 'bad' } }), /职事状态/);
+    assert.deepEqual(buildTimepointEdit({ point, entityType: '机构', form: { duty_state: 'residual' } }).operations[0].after, { duty_state: 'residual' });
+    assert.deepEqual(buildTimepointEdit({ point: { ...point, duty_state: 'none' }, entityType: '机构', form: { duty_state: '' } }).operations[0].after, { duty_state: null });
+    assert.deepEqual(buildTimepointEdit({ point, entityType: '官职', form: { attr_grade: '从三品' } }).operations[0].after, { attr_grade: '从三品' });
+  });
+
+  test('记载删除：单条 Timepoints delete 操作，关系联动交给修订服务', () => {
+    assert.deepEqual(buildTimepointDelete({ point: { id: 414 }, entityTitle: '详定一司敕令所' }),
+      { label: '删除记载 T414（详定一司敕令所）', reason: '删除记载 T414（详定一司敕令所）',
+        operations: [{ action: 'delete', target_table: 'Timepoints', target_id: 414, evidence: [] }] });
+    assert.throws(() => buildTimepointDelete({ point: null }), /记载不存在/);
   });
 })();

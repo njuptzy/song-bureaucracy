@@ -185,7 +185,7 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual(preview["validation"], {"valid": True, "errors": []})
         self.assertEqual(set(preview["patch"]), {
             "entities", "timepoints", "relationships", "citations",
-            "normalized_times", "timeline_events",
+            "normalized_times", "timeline_events", "timepoint_facts",
         })
         self.assertTrue(all(value == {"upsert": [], "delete": []}
                             for value in preview["patch"].values()))
@@ -234,6 +234,59 @@ class RevisionStoreTest(unittest.TestCase):
         draft = self.store.state()["draft"]
         self.assertEqual(draft["groups"][-1].get("reason") or "", "")
         self.assertTrue(self.store.preview()["validation"]["valid"])
+
+    def _add_supplement_tables(self, fact_citation_target=1):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.executescript(
+                """
+                CREATE TABLE EntityAliases (id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL,
+                    alias TEXT NOT NULL, kind TEXT NOT NULL, quotation TEXT NOT NULL);
+                CREATE TABLE TimepointFacts (id INTEGER PRIMARY KEY, timepoint_id INTEGER NOT NULL,
+                    fact_type TEXT NOT NULL, content TEXT NOT NULL, quotation TEXT NOT NULL);
+                INSERT INTO EntityAliases VALUES (1, 1, '甲省', '简称', '甲司亦称甲省');
+                INSERT INTO TimepointFacts VALUES (1, 10, 'duty', '掌甲事', '甲司掌甲事');
+                """
+            )
+            connection.executemany(
+                "INSERT INTO Citations VALUES (?,?,?,?,?,?,?)",
+                [
+                    (1100, "EntityAliases", 1, "《测试志》卷一", "甲司亦称甲省", "", 0),
+                    (1101, "TimepointFacts", fact_citation_target, "《测试志》卷一", "甲司掌甲事", "", 0),
+                ],
+            )
+        # 与真实补抽迁移一致：外部加表后在无草稿时登记新基线。
+        store = REVISION.RevisionStore(self.database, normalize_time)
+        store.register_schema_baseline("测试：补抽别称与职掌任职表")
+        return store
+
+    def _timepoint_time_group(self):
+        return {
+            "label": "校正甲司纪年",
+            "reason": "原时间录入错误",
+            "operations": [{
+                "action": "update",
+                "target_table": "Timepoints",
+                "target_id": 10,
+                "after": {"time": "1005年"},
+                "evidence": self.existing_evidence(),
+            }],
+        }
+
+    def test_commit_accepts_valid_supplement_table_citations(self):
+        store = self._add_supplement_tables()
+        store.add_group(self._timepoint_time_group())
+        store.commit("校正甲司纪年", origin="manual")
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            self.assertEqual(connection.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0], "1005年")
+
+    def test_commit_rejects_orphan_supplement_table_citation(self):
+        store = self._add_supplement_tables(fact_citation_target=999)
+        store.add_group(self._timepoint_time_group())
+        with self.assertRaises(REVISION.RevisionError) as raised:
+            store.commit("校正甲司纪年", origin="manual")
+        self.assertEqual(raised.exception.code, "ORPHAN_CITATION_CHECK_FAILED")
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            self.assertEqual(connection.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0], "1000年")
 
     def test_commit_updates_four_tables_and_sidecar_atomically(self):
         self.store.add_group({
@@ -490,12 +543,16 @@ class RevisionStoreTest(unittest.TestCase):
         store = REVISION.RevisionStore(database, normalize_time)
         def rows():
             with closing(sqlite3.connect(database)) as connection, connection:
-                return {table: connection.execute(f'SELECT rowid,* FROM "{table}" ORDER BY rowid').fetchall() for table in REVISION.SUPPORTED_TABLES}
+                existing = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                return {
+                    table: connection.execute(f'SELECT rowid,* FROM "{table}" ORDER BY rowid').fetchall()
+                    for table in REVISION.SUPPORTED_TABLES if table in existing
+                }
         original = rows()
         baseline = store.state()["baseline"]
         before_state = store.state()
         impact = store.delete_entity_preview(1)
-        self.assertEqual(impact["counts"], {"Entities": 1, "Timepoints": 2, "Relationships": 2, "Citations": 3, "NormalizedTimes": 2, "TimelineEvents": 3, "BuildRecords": 2, "MergeSources": 2})
+        self.assertEqual(impact["counts"], {"Entities": 1, "Timepoints": 2, "Relationships": 2, "Citations": 3, "NormalizedTimes": 2, "TimelineEvents": 3, "TimepointFacts": 0, "BuildRecords": 2, "MergeSources": 2})
         self.assertEqual(store.state(), before_state)
         self.assertEqual(rows(), original)
         store.add_group({"label": "删除误建机构", "reason": "原文为乐工分类", "operations": [{"action": "delete", "target_table": "Entities", "target_id": 1, "evidence": self.existing_evidence(1002)}]})
@@ -565,7 +622,6 @@ class RevisionStoreTest(unittest.TestCase):
                 with closing(sqlite3.connect(database)) as connection, connection:
                     citations = connection.execute("SELECT citation,quotation FROM Citations WHERE id>1001").fetchall()
                     self.assertEqual(citations, [(expected.get("citation", ""), expected.get("quotation", ""))] * 3 if expected else [])
-                    self.assertEqual(connection.execute("SELECT quotation FROM Relationships WHERE id>101").fetchone()[0], expected.get("quotation", "") if expected else "")
                     self.assertEqual(connection.execute("SELECT event_type,lifecycle_effect FROM Timepoints WHERE id>30").fetchall(), [("record", "preserve")] * 2)
                     self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
                 store.restore(baseline)
@@ -608,7 +664,7 @@ class RevisionStoreTest(unittest.TestCase):
     def test_relationship_changes_do_not_require_evidence(self):
         # 关系的修改与删除不强制补出处、引文
         self.store.add_group({"operations": [
-            {"action": "update", "target_table": "Relationships", "target_id": 100, "after": {"quotation": "校正"}}]})
+            {"action": "update", "target_table": "Relationships", "target_id": 100, "after": {"subject_id": 10, "object_id": 20}}]})
         self.store.add_group({"operations": [
             {"action": "delete", "target_table": "Relationships", "target_id": 100}]})
         self.assertEqual(self.store.state()["draft"]["group_count"], 2)
@@ -803,10 +859,15 @@ class RevisionStoreTest(unittest.TestCase):
         self.store.commit("补甲司甲官编制")
         with closing(sqlite3.connect(self.database)) as connection, connection:
             row = connection.execute(
-                "SELECT relation_type,staff_quota,staff_type,quotation FROM Relationships "
+                "SELECT id,relation_type,staff_quota,staff_type FROM Relationships "
                 "WHERE subject_id=10 AND object_id=30 AND relation_type='编制隶属'"
             ).fetchone()
-        self.assertEqual(row, ("编制隶属", 1, "官", "甲司置甲官一员"))
+            citation = connection.execute(
+                "SELECT citation,quotation FROM Citations WHERE target_table='Relationships' AND target_id=?",
+                (row[0],),
+            ).fetchone()
+        self.assertEqual(row[1:], ("编制隶属", 1, "官"))
+        self.assertEqual(citation, ("《测试志》卷五", "甲司置甲官一员"))
 
     def _new_official_group(self, title="甲司吏", quota=34):
         evidence = [{"mode": "new", "citation": "《测试志》卷二",
@@ -861,10 +922,37 @@ class RevisionStoreTest(unittest.TestCase):
         self.assertEqual(rows[10]["year_start"], 1000)
         self.assertEqual(rows[11]["year_start"], 1020)
 
+    def test_institution_entity_can_be_inserted_with_hierarchy_and_committed(self):
+        evidence = [{"mode": "new", "citation": "《测试志》卷三", "quotation": "甲司分左、右曹"}]
+        result = self.store.add_group({
+            "reason": "原文载甲司分左曹，库中无该机构",
+            "operations": [
+                {"action": "insert", "target_table": "Entities", "target_id": "tmp:cao",
+                 "after": {"title": "甲司左曹", "type": "机构"}, "evidence": evidence},
+                {"action": "insert", "target_table": "Timepoints", "target_id": "tmp:cao-point",
+                 "after": {"entity_id": "tmp:cao", "time": "1020年", "event": "甲司分置左曹",
+                           "event_type": "establish", "lifecycle_effect": "activate"}, "evidence": evidence},
+                {"action": "insert", "target_table": "Relationships",
+                 "after": {"subject_id": 11, "object_id": "tmp:cao-point", "relation_type": "上下级机构"},
+                 "evidence": evidence},
+            ],
+        })
+        self.assertTrue(result["preview"]["validation"]["valid"])
+        self.store.commit("补甲司左曹")
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            entity_id, entity_type = connection.execute(
+                "SELECT id,type FROM Entities WHERE title='甲司左曹'").fetchone()
+            row = connection.execute(
+                "SELECT t.entity_id FROM Relationships r JOIN Timepoints t ON t.id=r.object_id "
+                "WHERE r.subject_id=11 AND r.relation_type='上下级机构'").fetchone()
+        self.assertEqual(entity_type, "机构")
+        self.assertEqual(row, (entity_id,))
+
     def test_entity_insert_rejects_institution_duplicates_and_extra_fields(self):
         base = self._new_official_group()
         for after, message in (
-            ({"title": "丙司", "type": "机构"}, "只能新增官职"),
+            ({"title": "丙统称", "type": "统称"}, "只能新增官职、机构"),
+            ({"title": "甲司", "type": "机构"}, "已有同名机构"),
             ({"title": "甲官", "type": "官职"}, "已有同名官职"),
             ({"title": "丁官", "type": "官职", "id": 99}, "不可填写字段"),
             ({"title": " ", "type": "官职"}, "必须填写名称"),
@@ -978,6 +1066,66 @@ class RevisionStoreTest(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT event FROM Timepoints WHERE id=10").fetchone()[0], old_event)
         self.assertEqual(self.store.state()["head"], baseline)
         self.assertEqual(self.store.state()["draft"]["group_count"], 1)
+
+    def test_duty_state_and_timepoint_facts_draft_commit_and_restore(self):
+        db = self.root / "duty_entries.db"
+        make_database(db)
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute(
+                "ALTER TABLE Timepoints ADD COLUMN duty_state TEXT "
+                "CHECK(duty_state IS NULL OR duty_state IN ('none','full','residual','added'))"
+            )
+            connection.execute(
+                """
+                CREATE TABLE TimepointFacts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timepoint_id INTEGER NOT NULL REFERENCES Timepoints(id),
+                    fact_type TEXT NOT NULL CHECK(fact_type IN ('duty','appointment','duty_holder')),
+                    content TEXT NOT NULL,
+                    holder TEXT,
+                    held_office TEXT,
+                    ref_entity_id INTEGER REFERENCES Entities(id),
+                    raw_time TEXT,
+                    quotation TEXT NOT NULL
+                )
+                """
+            )
+        store = REVISION.RevisionStore(db, normalize_time, self.root / "duty_entries.revisions.db")
+        baseline = store.state()["baseline"]
+        store.add_group({
+            "reason": "标定名存实废及承担方",
+            "operations": [
+                {"action": "update", "target_table": "Timepoints", "target_id": 10, "after": {"duty_state": "none"}},
+                {"action": "insert", "target_table": "TimepointFacts", "target_id": "tmp:holder",
+                 "after": {"timepoint_id": 10, "fact_type": "duty_holder", "content": "甲司职事",
+                           "ref_entity_id": 2, "quotation": "宋前期无职事，事归乙司"}},
+            ],
+        })
+        preview = store.preview()
+        self.assertTrue(preview["validation"]["valid"])
+        self.assertEqual(len(preview["patch"]["timepoint_facts"]["upsert"]), 1)
+        store.commit("补录职事状态与承担方")
+        with closing(sqlite3.connect(db)) as connection:
+            self.assertEqual(connection.execute("SELECT duty_state FROM Timepoints WHERE id=10").fetchone()[0], "none")
+            fact_id, ftype, ref_id = connection.execute(
+                "SELECT id, fact_type, ref_entity_id FROM TimepointFacts WHERE timepoint_id=10"
+            ).fetchone()
+            self.assertEqual((ftype, ref_id), ("duty_holder", 2))
+        # 支持删除 TimepointFacts 并清空 duty_state
+        store.add_group({
+            "reason": "清理承担方并恢复空值",
+            "operations": [
+                {"action": "delete", "target_table": "TimepointFacts", "target_id": fact_id},
+                {"action": "update", "target_table": "Timepoints", "target_id": 10, "after": {"duty_state": ""}},
+            ],
+        })
+        store.commit("清空职事状态")
+        with closing(sqlite3.connect(db)) as connection:
+            self.assertIsNone(connection.execute("SELECT duty_state FROM Timepoints WHERE id=10").fetchone()[0])
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM TimepointFacts").fetchone()[0], 0)
+        store.restore(baseline)
+        with closing(sqlite3.connect(db)) as connection:
+            self.assertIsNone(connection.execute("SELECT duty_state FROM Timepoints WHERE id=10").fetchone()[0])
 
 
 if __name__ == "__main__":

@@ -335,11 +335,66 @@ export const EVENT_TYPE_OPTIONS = [
   { value: 'split', label: '分拆' }, { value: 'incorporate', label: '并入' }, { value: 'duty_transfer', label: '职掌移交' },
   { value: 'affiliation_change', label: '隶属变化' }, { value: 'staffing_change', label: '编制变化' }, { value: 'record', label: '一般记载' },
 ];
+// 记载（Timepoints.event_type）事件类型的中文名称：左栏时间线、变化类型筛选、详情“类型”与编辑表单统一用这一套
+export const EVENT_TYPE_LABELS = Object.fromEntries(EVENT_TYPE_OPTIONS.map(({ value, label }) => [value, label]));
 // 机构状态独立于事件类型：只有启用/罢废决定存续线的起止。
 export const LIFECYCLE_EFFECT_OPTIONS = [
   { value: 'activate', label: '启用（存续开始）' }, { value: 'preserve', label: '普通记载（延续）' },
   { value: 'deactivate', label: '罢废（存续结束）' }, { value: 'ignore', label: '拟议未行（不计入）' },
+  { value: 'attest', label: '见存（此时存在，不表示起止）' },
 ];
+// 机构职事状态（Timepoints.duty_state）：与存续独立，组合推导名存实废与举职。
+export const DUTY_STATE_OPTIONS = [
+  { value: '', label: '未载（空）' },
+  { value: 'full', label: '全部职事' },
+  { value: 'residual', label: '残余职事（名存实废）' },
+  { value: 'none', label: '无职事（名存实废）' },
+  { value: 'added', label: '新增职事' },
+];
+// 时间线记载（Timepoints）行内编辑可改的字段；机构另有职事状态，官职另有官员类型与品级
+export const TIMEPOINT_EDIT_FIELDS = ['time', 'event', 'event_type', 'lifecycle_effect', 'attr_category'];
+export const INSTITUTION_TIMEPOINT_FIELDS = ['duty_state'];
+export const OFFICER_TIMEPOINT_FIELDS = ['attr_officer_type', 'attr_grade'];
+/**
+ * 构建修改单条时间线记载（时间点）的草稿操作载荷，只提交与原值不同的字段。
+ * @param {{ point: object, form: object, reason?: string, entityType?: string, entityTitle?: string }} params 原时间点、表单值、校订理由与所属实体
+ * @returns {{ label: string, reason: string, operations: Array<object> }} 修订接口可直接消费的操作组载荷
+ */
+export function buildTimepointEdit({ point, form = {}, reason, entityType = '', entityTitle = '' }) {
+  if (!point || point.id == null) throw new Error('记载不存在');
+  const fields = [
+    ...TIMEPOINT_EDIT_FIELDS,
+    ...(entityType === '机构' ? INSTITUTION_TIMEPOINT_FIELDS : []),
+    ...(entityType === '官职' ? OFFICER_TIMEPOINT_FIELDS : []),
+  ];
+  const values = Object.fromEntries(fields.filter(key => key in form).map(key => [key, String(form[key] ?? '').trim()]));
+  if ('time' in values && !values.time) throw new Error('纪年不能为空');
+  if ('event_type' in values && !EVENT_TYPE_OPTIONS.some(item => item.value === values.event_type)) throw new Error('请选择有效的事件类型');
+  if ('lifecycle_effect' in values && !LIFECYCLE_EFFECT_OPTIONS.some(item => item.value === values.lifecycle_effect)) throw new Error('请选择有效的存废影响');
+  if ('duty_state' in values && !DUTY_STATE_OPTIONS.some(item => item.value === values.duty_state)) throw new Error('请选择有效的职事状态');
+  // 原文纪年以 time 字段为准；载荷里的 raw_time 只是它的展示副本
+  const original = key => String((key === 'time' ? point.time ?? point.raw_time : point[key]) ?? '').trim();
+  const after = Object.fromEntries(
+    Object.entries(values)
+      .filter(([key, value]) => value !== original(key))
+      .map(([key, value]) => [key, key === 'duty_state' && !value ? null : value]),
+  );
+  if (!Object.keys(after).length) throw new Error('记载字段尚未修改');
+  const label = `修改记载 T${point.id}${entityTitle ? `（${entityTitle}）` : ''}`;
+  return { label, reason: String(reason ?? '').trim() || label,
+    operations: [{ action: 'update', target_table: 'Timepoints', target_id: point.id, after, evidence: [] }] };
+}
+/**
+ * 构建删除单条时间线记载的草稿操作载荷；挂在该记载上的关系、引用与前后链接由修订服务联动处理。
+ * @param {{ point: object, reason?: string, entityTitle?: string }} params 原时间点、删除理由与所属实体名
+ * @returns {{ label: string, reason: string, operations: Array<object> }} 修订接口可直接消费的操作组载荷
+ */
+export function buildTimepointDelete({ point, reason, entityTitle = '' }) {
+  if (!point || point.id == null) throw new Error('记载不存在');
+  const label = `删除记载 T${point.id}${entityTitle ? `（${entityTitle}）` : ''}`;
+  return { label, reason: String(reason ?? '').trim() || label,
+    operations: [{ action: 'delete', target_table: 'Timepoints', target_id: point.id, evidence: [] }] };
+}
 // 新建端点时间点的默认事件类型与机构状态；side 为 subject_id（来源）或 object_id（目标）
 /**
  * 根据关系子类型与主体/客体端位置返回新建时间点的默认 `event_type` 与 `lifecycle_effect`。
@@ -362,6 +417,18 @@ function checkedSubtype(value) {
   if (!subtype) return null;
   if (!RELATION_SUBTYPES.some(item => item.value === subtype)) throw new Error('变化类型无效');
   return subtype;
+}
+/**
+ * 取出一次画布选中所指向的数据库关系 ID（选中本身的 ID 与证据键中的 `R<ID>`），非关系选中返回空数组。
+ * @param {object|null} selection 画布选中事实描述对象
+ * @returns {string[]} 去重关系 ID 字符串数组
+ */
+export function selectionRelationIds(selection) {
+  if (selection?.kind !== 'relation') return [];
+  return [...new Set([
+    selection.id,
+    ...(selection.item?.evidenceKeys || []).map(key => /^R(\d+)$/.exec(String(key))?.[1]),
+  ].filter(id => id != null && id !== '').map(String))];
 }
 /**
  * 判断给定关系大类是否支持前端内联编辑（上下级机构、编制隶属、前后演变）。
@@ -464,7 +531,7 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
       const id = `tmp:${globalThis.crypto.randomUUID()}`;
       const eventType = input.event_type || 'record', effect = input.lifecycle_effect || 'preserve';
       if (!EVENT_TYPE_OPTIONS.some(item => item.value === eventType) || !LIFECYCLE_EFFECT_OPTIONS.some(item => item.value === effect)) throw new Error('新增时间点的事件类型或机构状态无效');
-      const after = {entity_id: entity.id, time, event, event_type: eventType, lifecycle_effect: effect, quotation: proof.quotation};
+      const after = {entity_id: entity.id, time, event, event_type: eventType, lifecycle_effect: effect};
       operations.push({action: 'insert', target_table: 'Timepoints', target_id: id, after, evidence: proofs});
       point = {id, ...after, entityId: entity.id, entityType: entity.type};
       created.set(identity, point);
@@ -480,14 +547,14 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
   if (type === '上下级机构' && source.entityId === target.entityId) throw new Error('机构不能作为自己的上级');
   if (type === '编制隶属' && (source.entityType !== '机构' || target.entityType !== '官职')) throw new Error('编制隶属必须由机构指向官职');
   if (type === '前后演变' && source.entityType !== target.entityType) throw new Error('前后演变两端须为相同实体类型');
-  const after = { relation_type: type, subject_id: source.id, object_id: target.id, quotation: proof.quotation };
+  const after = { relation_type: type, subject_id: source.id, object_id: target.id };
   if (type === '前后演变' && checkedSubtype(form.relation_subtype)) after.relation_subtype = checkedSubtype(form.relation_subtype);
   if (type === '编制隶属') {
     after.staff_quota = String(form.staff_quota ?? '').trim() || null;
     after.staff_type = String(form.staff_type ?? '').trim() || null;
   }
   const existing = [...(data?.timelineRelations || []), ...(data?.changeRelations || [])];
-  if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.quotation || '').trim() === after.quotation && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
+  if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
   return { label: `新增${type}关系`, reason: String(reason ?? '').trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: proofs }] };
 }
 

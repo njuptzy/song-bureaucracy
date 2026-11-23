@@ -25,16 +25,19 @@ from timeline_contract import EDIT_FIELDS as TIMELINE_FIELDS, validate_event  # 
 
 EDITABLE_FIELDS = {
     # 实体本身不直接改字段，支持合并重复实体（merge）、可恢复删除（delete），
-    # 以及新增官职实体（action=insert），用于补原文明载而库中缺失的官职（如
-    # 只写“某司吏额若干人”而未抽出官职的整体吏额）。
+    # 以及新增官职、机构实体（action=insert），用于补原文明载而库中缺失的官职（如
+    # 只写“某司吏额若干人”而未抽出官职的整体吏额）或机构（如“刑部司分左、右曹”的两曹）。
     "Entities": set(),
     "TimelineEvents": TIMELINE_FIELDS,
     "Timepoints": {
-        "time", "event", "event_type", "lifecycle_effect", "attr_category",
-        "attr_officer_type", "attr_grade", "quotation",
+        "time", "event", "event_type", "lifecycle_effect", "duty_state",
+        "attr_category", "attr_officer_type", "attr_grade",
     },
     "Relationships": {
-        "subject_id", "object_id", "staff_quota", "staff_type", "quotation", "relation_subtype",
+        "subject_id", "object_id", "staff_quota", "staff_type", "relation_subtype",
+    },
+    "TimepointFacts": {
+        "fact_type", "content", "holder", "ref_entity_id", "raw_time", "quotation",
     },
 }
 EVENT_TYPES = {
@@ -42,13 +45,19 @@ EVENT_TYPES = {
     "incorporate", "duty_transfer", "affiliation_change", "staffing_change",
     "record",
 }
-LIFECYCLE_EFFECTS = {"activate", "preserve", "deactivate", "ignore"}
+# attest（见存）：此时间或区间内实体存在，但不表示从此开始或到此结束。
+LIFECYCLE_EFFECTS = {"activate", "preserve", "deactivate", "ignore", "attest"}
+# 职事状态：NULL=未载，none=无职事，full=全部，residual=残余，added=新增。
+DUTY_STATES = {None, "none", "full", "residual", "added"}
+FACT_TYPES = {"duty", "appointment", "duty_holder"}
 SUPPORTED_TABLES = (
-    "Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes", "TimelineEvents", "BuildRecords", "MergeSources",
+    "Entities", "Timepoints", "Relationships", "Citations", "NormalizedTimes",
+    "TimelineEvents", "TimepointFacts", "BuildRecords", "MergeSources",
 )
 ROW_KEYS = {
     "MergeSources": "rowid",
     "TimelineEvents": "id",
+    "TimepointFacts": "id",
     "BuildRecords": "id",
     "Entities": "id",
     "Timepoints": "id",
@@ -106,9 +115,9 @@ def is_temp(value) -> bool:
 # 上下级机构可新增：用于补辞典明载而原抽取遗漏的隶属（如“分隶”机构在另一上级设立后
 # 的并行隶属）；新增边与改挂一样经过端点类型、自指与时序环校验。
 INSERTABLE_RELATION_TYPES = ("前后演变", "编制隶属", "上下级机构")
-# 可新增的实体类型：目前只开放官职。机构的新增牵涉层级、分类与辞典条目序，
-# 仍须经抽取管线。
-INSERTABLE_ENTITY_TYPES = ("官职",)
+# 可新增的实体类型：官职与机构。新增机构没有辞典条目序，分类由其时间点的类别（attr_category）
+# 与上下级关系决定，须随同补上时间点与上下级关系，否则层级图无处安放。
+INSERTABLE_ENTITY_TYPES = ("官职", "机构")
 # 前后演变的变化类型（Relationships.relation_subtype）：沿用原有“演变·…”“职掌·移交”写法。
 # 选填：写明的，沿革图据此画分合；不填的仍按引文措辞推断。
 RELATION_SUBTYPES = ("演变·改称", "演变·改置", "演变·分拆", "演变·合并", "演变·并入", "职掌·移交")
@@ -468,6 +477,8 @@ class RevisionValidationMixin:
                 errors.append(f"时间点 {point_id} 的事件类型无效")
             if row.get("lifecycle_effect") not in LIFECYCLE_EFFECTS:
                 errors.append(f"时间点 {point_id} 的存废影响无效")
+            if row.get("duty_state") not in DUTY_STATES:
+                errors.append(f"时间点 {point_id} 的职事状态无效")
             for field, reverse in (("prev_id", "succ_id"), ("succ_id", "prev_id")):
                 neighbor_id = row.get(field)
                 if neighbor_id is None:
@@ -502,6 +513,25 @@ class RevisionValidationMixin:
             elif source_entity and target_entity and source_entity.get("type") != target_entity.get("type"):
                 errors.append(f"关系 {relation_id} 两端实体类型不一致")
         errors.extend(self._hierarchy_errors(state, changed_relations))
+        changed_facts = {
+            token(operation["target_id"])
+            for operation in operations
+            if operation["target_table"] == "TimepointFacts" and operation["action"] != "delete"
+        }
+        for fact_id in changed_facts:
+            row = state["TimepointFacts"].get(fact_id)
+            if not row:
+                continue
+            if row.get("fact_type") not in FACT_TYPES:
+                errors.append(f"职掌/任职事实 {fact_id} 的类型无效")
+            if token(row.get("timepoint_id")) not in state["Timepoints"]:
+                errors.append(f"职掌/任职事实 {fact_id} 指向的时间点不存在")
+            if not str(row.get("content") or "").strip():
+                errors.append(f"职掌/任职事实 {fact_id} 的内容不能为空")
+            if not str(row.get("quotation") or "").strip():
+                errors.append(f"职掌/任职事实 {fact_id} 的原文引文不能为空")
+            if row.get("ref_entity_id") is not None and token(row["ref_entity_id"]) not in state["Entities"]:
+                errors.append(f"职掌/任职事实 {fact_id} 指向的相关实体不存在")
         return errors
 
     def _database_checks(self, connection: sqlite3.Connection, realized: list[dict]) -> None:
@@ -526,13 +556,23 @@ class RevisionValidationMixin:
                     SELECT 1 FROM data.Timepoints t WHERE t.id=c.target_id))
                OR (c.target_table='Relationships' AND NOT EXISTS(
                     SELECT 1 FROM data.Relationships r WHERE r.id=c.target_id))
-               OR c.target_table NOT IN ('Entities','Timepoints','Relationships','TimelineEvents')
+               OR c.target_table NOT IN ('Entities','Timepoints','Relationships',
+                                         'TimelineEvents','EntityAliases','TimepointFacts')
             """
         ).fetchone()[0]
-        if self._table_exists(connection, 'TimelineEvents', 'data'):
-            orphan_citations += connection.execute("SELECT count(*) FROM data.Citations c WHERE c.target_table='TimelineEvents' AND NOT EXISTS (SELECT 1 FROM data.TimelineEvents e WHERE e.id=c.target_id)").fetchone()[0]
-        else:
-            orphan_citations += connection.execute("SELECT count(*) FROM data.Citations WHERE target_table='TimelineEvents'").fetchone()[0]
+        # 可选表：时间线事件，以及补抽新增的别称、职掌任职（tools/post_extraction/migrate_supplement_schema.py）。
+        # 表存在时核对引用目标；表不存在时，指向它的引用一律算孤儿。
+        for optional_table in ("TimelineEvents", "EntityAliases", "TimepointFacts"):
+            if self._table_exists(connection, optional_table, 'data'):
+                orphan_citations += connection.execute(
+                    f"SELECT count(*) FROM data.Citations c WHERE c.target_table=? "
+                    f"AND NOT EXISTS (SELECT 1 FROM data.{optional_table} e WHERE e.id=c.target_id)",
+                    (optional_table,),
+                ).fetchone()[0]
+            else:
+                orphan_citations += connection.execute(
+                    "SELECT count(*) FROM data.Citations WHERE target_table=?", (optional_table,)
+                ).fetchone()[0]
         if orphan_citations:
             raise RevisionError("引用孤儿检查失败", code="ORPHAN_CITATION_CHECK_FAILED")
         chain_error = connection.execute(
@@ -611,10 +651,11 @@ PREVIEW_PATCH_TABLES = (
     ("Citations", "citations"),
     ("NormalizedTimes", "normalized_times"),
     ("TimelineEvents", "timeline_events"),
+    ("TimepointFacts", "timepoint_facts"),
 )
 
 TEMP_ID_REF_COLUMNS = {
-    "id", "timepoint_id", "entity_id", "prev_id",
+    "id", "timepoint_id", "entity_id", "ref_entity_id", "prev_id",
     "succ_id", "subject_id", "object_id", "target_id",
 }
 
@@ -721,6 +762,17 @@ class RevisionPreviewMixin:
                 for key in ("year_start", "year_end"):
                     if isinstance(normalized_row.get(key), int):
                         affected_years.add(normalized_row[key])
+        for operation in operations:
+            if operation["target_table"] != "TimepointFacts":
+                continue
+            for row in (operation.get("before"), operation.get("after")):
+                if not row:
+                    continue
+                point = all_timepoints.get(token(row.get("timepoint_id")))
+                if point:
+                    affected_entities.add(point.get("entity_id"))
+                if row.get("ref_entity_id") is not None:
+                    affected_entities.add(row.get("ref_entity_id"))
         sorted_entities = sorted(
             (value for value in affected_entities if value is not None),
             key=lambda value: (isinstance(value, str), str(value) if isinstance(value, str) else value),
@@ -1450,7 +1502,7 @@ class RevisionOperationsMixin:
             if action == "delete":
                 return
             if action != "merge":
-                raise RevisionError("实体只支持合并、删除与新增官职", code="INVALID_ACTION")
+                raise RevisionError("实体只支持合并、删除与新增官职、机构", code="INVALID_ACTION")
             if not isinstance(after, dict) or after.get("into") is None:
                 raise RevisionError("合并操作须在 after.into 指定并入的实体", code="MISSING_AFTER")
             return
@@ -1628,15 +1680,15 @@ class RevisionOperationsMixin:
                 if token(after["entity_id"]) not in state["Entities"]:
                     raise RevisionError("新增时间点所属实体不存在", code="INVALID_ENTITY")
                 for field in (
-                    "time", "event", "attr_category", "attr_officer_type", "attr_grade", "quotation",
+                    "time", "event", "attr_category", "attr_officer_type", "attr_grade",
                 ):
                     after.setdefault(field, "")
                 after.setdefault("event_type", "record")
                 after.setdefault("lifecycle_effect", "preserve")
+                if "duty_state" in after and after["duty_state"] == "":
+                    after["duty_state"] = None
                 after.setdefault("prev_id", None)
                 after.setdefault("succ_id", None)
-                if evidence and not after.get("quotation"):
-                    after["quotation"] = evidence[0]["quotation"]
                 operations.append(self._new_operation(
                     state, group_id=group_id, action="insert", table=table,
                     target_id=target_id, after=after, automatic=False, reason=reason,
@@ -1665,8 +1717,8 @@ class RevisionOperationsMixin:
                 if not current:
                     raise RevisionError("时间点不存在", code="ROW_NOT_FOUND", status=404)
                 after = dict(after_input)
-                if evidence and evidence[0]["mode"] == "new" and evidence[0]["quotation"]:
-                    after.setdefault("quotation", evidence[0]["quotation"])
+                if "duty_state" in after and after["duty_state"] == "":
+                    after["duty_state"] = None
                 operations.append(self._new_operation(
                     state, group_id=group_id, action="update", table=table,
                     target_id=target_id, after=after, automatic=False, reason=reason,
@@ -1702,6 +1754,25 @@ class RevisionOperationsMixin:
                         state, group_id=group_id, action="delete", table="Relationships",
                         target_id=relation["id"], after=None, automatic=True, reason=reason,
                     ))
+                related_facts = [
+                    row for row in state["TimepointFacts"].values()
+                    if token(row.get("timepoint_id")) == token(target_id)
+                ]
+                fact_ids = {token(row["id"]) for row in related_facts}
+                for citation_row in list(state["Citations"].values()):
+                    if (
+                        citation_row.get("target_table") == "TimepointFacts"
+                        and token(citation_row.get("target_id")) in fact_ids
+                    ):
+                        operations.append(self._new_operation(
+                            state, group_id=group_id, action="delete", table="Citations",
+                            target_id=citation_row["id"], after=None, automatic=True, reason=reason,
+                        ))
+                for fact_row in related_facts:
+                    operations.append(self._new_operation(
+                        state, group_id=group_id, action="delete", table="TimepointFacts",
+                        target_id=fact_row["id"], after=None, automatic=True, reason=reason,
+                    ))
                 for citation_row in list(state["Citations"].values()):
                     if (
                         citation_row.get("target_table") == "Timepoints"
@@ -1731,6 +1802,60 @@ class RevisionOperationsMixin:
                     state, group_id=group_id, action="delete", table=table,
                     target_id=target_id, after=None, automatic=False, reason=reason,
                 ))
+        elif table == "TimepointFacts":
+            if action == "insert":
+                after = dict(after_input)
+                if after.get("timepoint_id") is None or token(after["timepoint_id"]) not in state["Timepoints"]:
+                    raise RevisionError("新增职掌/任职事实必须指向有效时间点", code="INVALID_TIMEPOINT")
+                fact_type = str(after.get("fact_type") or "").strip()
+                if fact_type not in FACT_TYPES:
+                    raise RevisionError(f"无效的事实类型：{fact_type}", code="INVALID_FACT_TYPE")
+                after["fact_type"] = fact_type
+                after["content"] = str(after.get("content") or "").strip()
+                after["quotation"] = str(after.get("quotation") or "").strip()
+                if not after["content"]:
+                    raise RevisionError("职掌/任职事实的内容不能为空", code="MISSING_CONTENT")
+                if not after["quotation"]:
+                    raise RevisionError("职掌/任职事实的原文引文不能为空", code="MISSING_QUOTATION")
+                if after.get("ref_entity_id") == "":
+                    after["ref_entity_id"] = None
+                if after.get("ref_entity_id") is not None and token(after["ref_entity_id"]) not in state["Entities"]:
+                    raise RevisionError("相关实体不存在", code="INVALID_ENTITY")
+                after.setdefault("holder", None)
+                after.setdefault("raw_time", None)
+                after.setdefault("ref_entity_id", None)
+                operations.append(self._new_operation(
+                    state, group_id=group_id, action="insert", table=table,
+                    target_id=target_id, after=after, automatic=False, reason=reason,
+                ))
+            elif action == "update":
+                current = state["TimepointFacts"].get(token(target_id))
+                if not current:
+                    raise RevisionError("职掌/任职事实不存在", code="ROW_NOT_FOUND", status=404)
+                after = dict(after_input)
+                if "ref_entity_id" in after and after["ref_entity_id"] == "":
+                    after["ref_entity_id"] = None
+                operations.append(self._new_operation(
+                    state, group_id=group_id, action="update", table=table,
+                    target_id=target_id, after=after, automatic=False, reason=reason,
+                ))
+            else:
+                current = state["TimepointFacts"].get(token(target_id))
+                if not current:
+                    raise RevisionError("职掌/任职事实不存在", code="ROW_NOT_FOUND", status=404)
+                for citation_row in list(state["Citations"].values()):
+                    if (
+                        citation_row.get("target_table") == "TimepointFacts"
+                        and token(citation_row.get("target_id")) == token(target_id)
+                    ):
+                        operations.append(self._new_operation(
+                            state, group_id=group_id, action="delete", table="Citations",
+                            target_id=citation_row["id"], after=None, automatic=True, reason=reason,
+                        ))
+                operations.append(self._new_operation(
+                    state, group_id=group_id, action="delete", table=table,
+                    target_id=target_id, after=None, automatic=False, reason=reason,
+                ))
         else:
             if action == "insert":
                 after = dict(after_input)
@@ -1745,7 +1870,6 @@ class RevisionOperationsMixin:
                 check_relation_subtype(relation_type, after)
                 after.setdefault("staff_quota", None)
                 after.setdefault("staff_type", None)
-                after.setdefault("quotation", evidence[0]["quotation"] if evidence else "")
             elif action == "update":
                 after = dict(after_input)
                 current = state["Relationships"].get(token(target_id))
@@ -1756,8 +1880,6 @@ class RevisionOperationsMixin:
                     )
                 if "relation_subtype" in after:
                     check_relation_subtype(current.get("relation_type"), after)
-                if evidence and evidence[0]["mode"] == "new" and evidence[0]["quotation"]:
-                    after.setdefault("quotation", evidence[0]["quotation"])
             else:
                 current = state["Relationships"].get(token(target_id))
                 if not current or editable_relation_kind(current.get("relation_type")) is None:
@@ -1845,6 +1967,8 @@ class RevisionOperationsMixin:
         deleted["Relationships"] = {key for key, row in state["Relationships"].items()
                                     if any(token(row.get(field)) in deleted["Timepoints"]
                                            for field in ("subject_id", "object_id"))}
+        deleted["TimepointFacts"] = {key for key, row in state["TimepointFacts"].items()
+                                     if token(row.get("timepoint_id")) in deleted["Timepoints"]}
         deleted["NormalizedTimes"] = set(state["NormalizedTimes"]) & deleted["Timepoints"]
         for key, row in state["TimelineEvents"].items():
             records = json.loads(row.get("source_record_ids") or "[]")
@@ -1882,8 +2006,13 @@ class RevisionOperationsMixin:
                 operations.append(self._new_operation(state, group_id=group_id, action="update",
                     table="TimelineEvents", target_id=row["id"],
                     after={"event_evidence_ids": canonical_json(remaining)}, automatic=True, reason=reason))
+        for key, row in list(state["TimepointFacts"].items()):
+            if key not in deleted["TimepointFacts"] and row.get("ref_entity_id") is not None and token(row["ref_entity_id"]) == token(entity_id):
+                operations.append(self._new_operation(state, group_id=group_id, action="update",
+                    table="TimepointFacts", target_id=row["id"], after={"ref_entity_id": None},
+                    automatic=True, reason=reason))
         for table in ("MergeSources", "BuildRecords", "Citations", "TimelineEvents",
-                      "Relationships", "NormalizedTimes", "Timepoints", "Entities"):
+                      "TimepointFacts", "Relationships", "NormalizedTimes", "Timepoints", "Entities"):
             for key in sorted(deleted[table]):
                 operations.append(self._new_operation(state, group_id=group_id, action="delete",
                     table=table, target_id=state[table][key][ROW_KEYS[table]], after=None,

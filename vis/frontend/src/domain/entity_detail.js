@@ -649,9 +649,17 @@ export function evolutionEventDetailPayload({ data, focus, selectedId, entityMap
     const quotation = evidence.quotation.startsWith("当前记录没有") ? evidence.quotation
       : relevantQuotation(evidence.quotation, point.raw_time || point.time);
     const evidenceFresh = fresh(quotation);
-    // 草稿里新建的关系与时间点编号是“tmp:…”字符串，按字符串比对
-    const relations = (data.timelineRelations || []).filter((row) => String(row.subject_id ?? row.source_timepoint_id) === String(point.id)
-      || String(row.object_id ?? row.target_timepoint_id) === String(point.id));
+    // 草稿里新建的关系与时间点编号是“tmp:…”字符串，按字符串比对；
+    // 若焦点已指明关系集合则只列对应关系，若焦点显式不含关系（机构自身事件图标）则排除借用本时间点作锚点的无关编制隶属
+    const focusedRelIds = Array.isArray(focus.relationIds) ? new Set(focus.relationIds.map(String)) : null;
+    const relations = (data.timelineRelations || []).filter((row) => {
+      const touches = String(row.subject_id ?? row.source_timepoint_id) === String(point.id)
+        || String(row.object_id ?? row.target_timepoint_id) === String(point.id);
+      if (!touches) return false;
+      if (focusedRelIds && focusedRelIds.size > 0) return focusedRelIds.has(String(row.id));
+      if (focusedRelIds && focusedRelIds.size === 0 && !point.owner && row.relation_type === "编制隶属") return false;
+      return true;
+    });
     const relationText = relations.map((row) => {
       // 两端机构：演变关系自带两端；其余按端点时间点所属的机构查
       const change = (data.changeRelations || []).find((item) => String(item.id) === String(row.id));
