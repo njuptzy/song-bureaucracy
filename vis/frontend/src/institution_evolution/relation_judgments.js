@@ -133,25 +133,115 @@ function calendarYear(date) {
   return `${start}年${qualifier}`;
 }
 
-function changeDescription(type, participants, details, fallback) {
-  if (type === '罢废' && participants.length) return `${participants.join('、')}罢废`;
-  if (['职事转入', '职事转出'].includes(type) && !details?.length && participants.length === 2) {
-    return `${participants[0]}将职事移交${participants[1]}`;
+function isOrgDetailRole(role = '') {
+  return /(所属机构|原属机构|接收机构|统辖机构|改隶机构|原隶机构|新隶机构|母体|机构之一|的机构|新上级|原上级|机构$)/.test(role);
+}
+
+function isPositionDetailRole(role = '') {
+  return !isOrgDetailRole(role) && /(职位|属官|差遣官|官名|监官|僚佐|长官|兼领官|官职)/.test(role);
+}
+
+function changeDescription(type, participants, details, fallback, summary = '') {
+  const list = Array.isArray(participants) ? participants.filter(Boolean) : [];
+  const dets = Array.isArray(details) ? details.filter(d => d?.name) : [];
+  const namesOf = pred => [...new Set(dets.filter(d => pred(d.role || '', d)).map(d => d.name))];
+
+  if (type === '罢废' && list.length) return `${list.join('、')}罢废`;
+  if (['始置', '复置', '名存实废', '职掌扩大', '职掌收窄'].includes(type) && list.length === 1) {
+    return `${list[0]}${type}`;
   }
-  const parent = details?.find(({ role }) => /^(母体|分出方|分拆母体)/.test(role));
+
+  if (['增置职位', '省罢职位', '裁撤职位'].includes(type)) {
+    const verb = type === '增置职位' ? '增置' : '省罢';
+    const orgs = namesOf(isOrgDetailRole);
+    const positions = namesOf(isPositionDetailRole);
+    if (orgs.length && positions.length) return `${orgs.join('、')}${verb}${positions.join('、')}`;
+    if (positions.length && !orgs.length) return `${verb}${positions.join('、')}`;
+    if (summary) {
+      const host = orgs[0] || list[0] || '';
+      return host && !summary.includes(host) ? `${host}：${summary}` : summary;
+    }
+    if (!dets.length && list.length === 2) return `${list[0]}${verb}${list[1]}`;
+  }
+
+  if (type === '员额增减') {
+    const orgs = namesOf(isOrgDetailRole);
+    const positions = namesOf(isPositionDetailRole);
+    if (summary) {
+      const host = orgs[0] || list[0] || '';
+      return host && !summary.includes(host) ? `${host}：${summary}` : summary;
+    }
+    if (orgs.length && positions.length) return `${orgs.join('、')}${positions.join('、')}员额变动`;
+    if (positions.length) return `${positions.join('、')}员额变动`;
+  }
+
+  if (type === '改名' || type === '更名') {
+    const oldNames = namesOf(role => /原称|原名|改名前|更名前|旧名|旧称/.test(role));
+    const newNames = namesOf(role => /改称|新名|新称|改名后|更名后/.test(role));
+    if (oldNames.length && newNames.length) return `${oldNames.join('、')}改称${newNames.join('、')}`;
+    if (list.length === 2) return `${list[0]}改称${list[1]}`;
+  }
+
+  if (['并入既有机构', '部分并入', '归并'].includes(type)) {
+    const verb = type === '部分并入' ? '部分并入' : '并入';
+    const incoming = namesOf(role => /并入方|并出方|被并|合并来源|合并前|送出方/.test(role));
+    const target = namesOf(role => /接收|并入后|存续/.test(role) && !/并入方|并出方|合并来源/.test(role));
+    if (incoming.length && target.length) return `${incoming.join('、')}${verb}${target.join('、')}`;
+    if (list.length === 2) return `${list[0]}${verb}${list[1]}`;
+  }
+
+  if (type === '改置') {
+    const oldOrgs = namesOf(role => /被改置|原机构|改置前/.test(role));
+    const newOrgs = namesOf(role => /改置后|新机构/.test(role));
+    if (oldOrgs.length && newOrgs.length) return `${oldOrgs.join('、')}改置为${newOrgs.join('、')}`;
+    if (list.length === 2) return `${list[0]}改置为${list[1]}`;
+  }
+
+  if (type === '改隶') {
+    const subject = namesOf(role => /改隶机构|被改隶|隶属变更/.test(role));
+    const newParents = namesOf(role => /新隶|新上级|新统辖/.test(role));
+    if (subject.length && newParents.length) return `${subject.join('、')}改隶${newParents.join('、')}`;
+    if (!dets.length && list.length === 2) return `${list[0]}改隶${list[1]}`;
+  }
+
+  if (type === '划为下属') {
+    const child = namesOf(role => /被划归|下属/.test(role));
+    const parent = namesOf(role => /上级|统辖|接收/.test(role) && !/被划归/.test(role));
+    if (child.length && parent.length) return `${child.join('、')}划归${parent.join('、')}`;
+    if (list.length === 2) return `${list[0]}划归${list[1]}`;
+  }
+
+  if (type === '转为独立') {
+    const child = namesOf(role => /转为独立|独立/.test(role));
+    const oldParent = namesOf(role => /原上级|母体/.test(role));
+    if (child.length) return `${child.join('、')}${oldParent.length ? `由${oldParent.join('、')}` : ''}转为独立`;
+  }
+
+  if (['职事转入', '职事转出'].includes(type)) {
+    const sender = namesOf(role => /移出|转出|送出/.test(role));
+    const receiver = namesOf(role => /承接|接收|转入/.test(role) && !/移出|转出/.test(role));
+    if (sender.length && receiver.length) return `${sender.join('、')}将职事移交${receiver.join('、')}`;
+    if (!dets.length && list.length === 2) return `${list[0]}将职事移交${list[1]}`;
+  }
+
+  const parent = dets.find(({ role }) => /^(母体|分出方|分拆母体|拆分前母体|被分机构)/.test(role || ''));
   if (parent && ['分出独立机构', '分设下属机构', '分拆', '整体拆分为新机构'].includes(type)) {
-    const others = participants.filter(name => name !== parent.name);
+    const others = list.filter(name => name !== parent.name);
     if (others.length) {
       const verb = type === '分设下属机构' ? '下设' : type === '分出独立机构' ? '分出' : '分为';
       return `${parent.name}${verb}${others.join('、')}`;
     }
   }
-  if (type === '合成新机构' && details?.length) {
-    const incoming = details.filter(({ role }) => /合并来源|合并前|送出方/.test(role));
-    const result = details.find(({ role }) => /合并结果|合并形成|新合成|合成的接收建制/.test(role));
+  if (type === '合成新机构' && dets.length) {
+    const incoming = dets.filter(({ role }) => /合并来源|合并前|送出方/.test(role || ''));
+    const result = dets.find(({ role }) => /合并结果|合并形成|新合成|合成的接收建制/.test(role || ''));
     if (incoming.length && result) return `${incoming.map(({ name }) => name).join('、')}合为${result.name.replace(/^合并后的/, '')}`;
   }
-  return participants.join('、') || fallback;
+  if (summary && list.length) {
+    const host = namesOf(isOrgDetailRole)[0] || list[0];
+    return host && !summary.includes(host) ? `${host}：${summary}` : summary;
+  }
+  return list.join('、') || fallback;
 }
 
 function subjectLabel(row, action, type, root, lowerNames) {
@@ -162,19 +252,23 @@ function subjectLabel(row, action, type, root, lowerNames) {
     isStaffing || (type === '改隶' ? names[0] === root.title
       : !/所属机构|存续的母体|接收方|仍分/.test(rootRole))
   );
-  if (rootActs || (!names.length && row.entityIds.includes(Number(root.id)))) return '母体变化';
+  if (rootActs || (!names.length && row.entityIds.includes(Number(root.id)))) return '本机构';
 
   const isLower = name => lowerNames.has(name) || name.split('、').some(part => lowerNames.has(part));
-  if (names.some(isLower) || isLower(row.title)) return '下级变化';
+  if (names.some(isLower) || isLower(row.title)) return '下属机构';
   if (!names.length && row.entityIds.length > 1) return '归属待核';
-  return '关联机构变化';
+  return '关联机构';
 }
 
-function formatSubjectText(subject, participants, row, root) {
-  if (subject !== '关联机构变化') return subject;
-  const names = [...new Set(participants.filter(name => name && name !== root.title))];
+function formatSubjectText(subject, participants, details, row, root) {
+  if (subject !== '关联机构') return subject;
+  const positionNames = new Set(
+    (details || []).filter(d => isPositionDetailRole(d?.role || '')).map(d => d.name)
+  );
+  const filtered = (participants || []).filter(name => name && name !== root.title && !positionNames.has(name));
+  const names = [...new Set(filtered.length ? filtered : (participants || []).filter(name => name && name !== root.title))];
   if (!names.length && !row.isRelation && row.title && row.title !== root.title) names.push(row.title);
-  return names.length ? `${names.join('、')}变化` : subject;
+  return names.length ? names.join('、') : subject;
 }
 
 function computeReviewState({ group, coarse, categoryConflict, detailConflict, issues }) {
@@ -206,7 +300,7 @@ export function buildChronologicalChanges(data, records) {
           type: canonical.type,
           coarse: canonical.coarse,
           subject,
-          subjectText: formatSubjectText(subject, participants, row, root),
+          subjectText: formatSubjectText(subject, participants, null, row, root),
           participants,
           description: row.title,
           title: row.title,
@@ -229,7 +323,7 @@ export function buildChronologicalChanges(data, records) {
           type: canonical.type,
           coarse: canonical.coarse,
           subject,
-          subjectText: formatSubjectText(subject, participants, row, root),
+          subjectText: formatSubjectText(subject, participants, null, row, root),
           participants,
           description: row.summary || row.title,
           title: row.title,
@@ -254,7 +348,7 @@ export function buildChronologicalChanges(data, records) {
       const snippets = quotes.map(quote => normalizedQuote(quote.text)).filter(quote => quote.length >= 12);
       const participants = action.participants || [];
       const subject = stateOnly ? '' : subjectLabel(row, action, type, root, lowerNames);
-      const subjectText = stateOnly ? '' : formatSubjectText(subject, participants, row, root);
+      const subjectText = stateOnly ? '' : formatSubjectText(subject, participants, action.participantDetails, row, root);
       const source = '模型判断';
       const issues = uncertaintyDetails(action);
       if (coarse && group !== '待核' && group !== '非变化' && !issues.some(item => /类别/.test(item.label))) {
@@ -293,16 +387,16 @@ export function buildChronologicalChanges(data, records) {
           detailConflict: same.detailConflict || row.modelDetailConflict,
           issues: same.issues,
         });
-        if (same.subject === '关联机构变化' && subject !== same.subject) {
+        if (same.subject === '关联机构' && subject !== same.subject) {
           Object.assign(same, { subject, subjectText, participants, title: row.title, reason: action.reason,
-            description: changeDescription(type, participants, action.participantDetails, row.title) });
+            description: changeDescription(type, participants, action.participantDetails, row.title, row.summary) });
         }
         continue;
       }
       const entry = {
         time: row.timelineTime || row.time, year: calendarYear(row.date), moment: row.moment,
         group, type, coarse, subject, subjectText, participants,
-        description: changeDescription(type, participants, action.participantDetails, row.title),
+        description: changeDescription(type, participants, action.participantDetails, row.title, row.summary),
         title: row.title, reason: action.reason, quotes, snippets, source,
         reviewState,
         categoryConflict: row.modelCategoryConflict,
@@ -334,9 +428,98 @@ export function buildChronologicalChanges(data, records) {
   });
 }
 
-export function showInstitutionChanges(records, data = {}) {
+export function serializeChronologicalChanges(records, data = {}) {
+  const changes = buildChronologicalChanges(data, records);
+  const rowsByRef = new Map(records.map(row => [row.ref, row]));
+  const evolutionRelations = records.filter(row => row.isRelation && row.relationType === '前后演变');
+  const reviewedRelations = evolutionRelations.filter(row => row.modelReview === 'available').length;
+  const items = changes.map((change, index) => {
+    const refs = [...(change.refs || [])];
+    const timepointIds = [];
+    const relationIds = [];
+    const entityIds = [];
+    const rawDetails = [];
+    const pushUnique = (arr, value) => {
+      const n = Number(value);
+      if (Number.isSafeInteger(n) && n > 0 && !arr.includes(n)) arr.push(n);
+    };
+    for (const ref of refs) {
+      if (ref.startsWith('T')) pushUnique(timepointIds, ref.slice(1));
+      else if (ref.startsWith('R')) pushUnique(relationIds, ref.slice(1));
+      const row = rowsByRef.get(ref);
+      if (!row) continue;
+      for (const eid of row.entityIds || []) pushUnique(entityIds, eid);
+      if (row.isRelation) {
+        const judgment = row.actions.length
+          ? `模型判断：${row.actions.map(changeCategory).join('、')}`
+          : '尚未经过模型复核';
+        rawDetails.push(`${row.title} · 数据库原字段：${row.originalType} · ${judgment}`);
+        if (row.time && row.time !== change.time) rawDetails.push(`两端纪年：${row.time}`);
+        for (const note of row.notes || []) rawDetails.push(note);
+      } else if (change.source === '直接迁移') {
+        rawDetails.push(`${row.title} · 数据库原字段：${row.originalType} · 直接迁移`);
+      } else if (change.source === '数据库原字段') {
+        rawDetails.push(`${row.title} · 数据库原字段：${row.originalType} · 待模型细分`);
+      }
+      for (const response of row.modelResponses || []) {
+        for (const action of response.actions || []) {
+          const parties = (action.participants || []).map(participant => {
+            const state = participant.continues == null ? '' : participant.continues ? '，存续' : '，终止';
+            return `${participant.name}（${participant.role}${state}）`;
+          }).join('、');
+          rawDetails.push(
+            [`第 ${response.attempt} 次模型回复 ${changeCategory(action)}`, action.time, parties, action.reason]
+              .filter(Boolean).join(' · ')
+          );
+        }
+      }
+    }
+    const issues = [...new Set(
+      (change.issues || []).map(({ label, detail }) => (detail ? `${label} · ${detail}` : label))
+    )];
+    const year = Number.isFinite(change.moment) ? Math.round(change.moment) : null;
+    return {
+      id: `${refs.join('+') || 'item'}#${index}`,
+      refs,
+      timepointIds,
+      relationIds,
+      entityIds,
+      year,
+      yearText: change.year || '',
+      time: change.time || '',
+      moment: Number.isFinite(change.moment) ? change.moment : null,
+      group: change.group || '',
+      type: change.type || '',
+      coarse: Boolean(change.coarse),
+      subject: change.subject || '',
+      subjectText: change.subjectText || '',
+      participants: [...(change.participants || [])],
+      description: change.description || change.title || '',
+      title: change.title || '',
+      reason: change.reason || '',
+      source: change.source || '',
+      reviewState: change.reviewState || '',
+      categoryConflict: Boolean(change.categoryConflict),
+      detailConflict: Boolean(change.detailConflict),
+      issues,
+      rawDetails,
+      quotes: (change.quotes || []).map(q => ({ text: q.text || '', source: q.source || '' })),
+    };
+  });
+  return {
+    items,
+    reviewedRelations,
+    totalEvolutionRelations: evolutionRelations.length,
+  };
+}
+
+export function showInstitutionChanges(records, data = {}, { embedded = false } = {}) {
   const panel = document.getElementById('relation-judgments');
-  if (!panel) return;
+  if (embedded) {
+    if (panel) panel.hidden = true;
+    return serializeChronologicalChanges(records, data);
+  }
+  if (!panel) return serializeChronologicalChanges(records, data);
   const changes = buildChronologicalChanges(data, records);
   const rowsByRef = new Map(records.map(row => [row.ref, row]));
   const evolutionRelations = records.filter(row => row.isRelation && row.relationType === '前后演变');
@@ -407,8 +590,8 @@ export function showInstitutionChanges(records, data = {}) {
     if (change.subject) {
       const label = add(labels, 'span', change.subjectText);
       label.className = 'change-badge';
-      label.dataset.tone = change.subject === '母体变化' ? 'identity'
-        : change.subject === '下级变化' ? 'structure' : 'source';
+      label.dataset.tone = change.subject === '本机构' ? 'identity'
+        : change.subject === '下属机构' ? 'structure' : 'source';
     }
     const categoryText = change.group && change.group !== change.type
       ? `${change.group} · ${change.type}` : change.type;

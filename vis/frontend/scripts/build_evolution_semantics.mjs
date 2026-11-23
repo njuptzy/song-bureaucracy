@@ -133,7 +133,7 @@ export function correctDirectData(original, core, evidence) {
     for (const key of ["time", "event", "event_type", "lifecycle_effect"]) {
       if ((row[key] || "") !== (normalized[key] || "")) throw new Error(`core 与当前库的 T${row.id}.${key} 不一致，请刷新 core`);
     }
-    points.set(row.id, { ...row, ...normalized, quotation: row.quotation || "", citations: evidence.citations[`T${row.id}`] || [] });
+    points.set(row.id, { ...row, ...normalized, citations: evidence.citations[`T${row.id}`] || [] });
   }
   const byEntity = new Map();
   for (const point of points.values()) {
@@ -153,7 +153,7 @@ export function correctDirectData(original, core, evidence) {
       sourceTitle: out.entityTitles[sourcePoint.entity_id], targetTitle: out.entityTitles[targetPoint.entity_id],
       subjectTimepointId: row.subject_id, objectTimepointId: row.object_id,
       sourcePoint, targetPoint, sourceTime: timeOf(sourcePoint), targetTime: timeOf(targetPoint),
-      quotation: row.quotation || "", citations: evidence.citations[`R${row.id}`] || [],
+      citations: evidence.citations[`R${row.id}`] || [],
       buildRecords: evidence.buildRecords?.[`R${row.id}`] || [], evidenceKey: `R${row.id}`,
       staffQuota: row.staff_quota, staffType: row.staff_type, timeBasis: basis,
     });
@@ -173,7 +173,7 @@ export function correctDirectData(original, core, evidence) {
       sourceEvent: relation.sourcePoint.event, targetEvent: relation.targetPoint.event,
       sourceMoment: relation.timeBasis.sourceMoment, targetMoment: relation.timeBasis.targetMoment,
       sameTime: relation.timeBasis.sameTime, temporalStatus: relation.timeBasis.status, timeBasis: relation.timeBasis,
-      quotation: relation.quotation, citations: relation.citations, evidenceKey: relation.evidenceKey,
+      citations: relation.citations, evidenceKey: relation.evidenceKey,
     });
     const resolution = resolveRelationMoment(link, relation, out.orgs);
     link.moment = resolution.status === "resolved" ? resolution.moment : null;
@@ -200,7 +200,7 @@ export function correctDirectData(original, core, evidence) {
     if (!point) throw new Error(`图中事件 T${event.id} 不在当前库范围内`);
     const basis = relationTemporalBasis(point, point);
     return { ...event, time: point.time, event: point.event, type: point.event_type, effect: point.lifecycle_effect,
-      quotation: point.quotation, quotes: point.citations.map((citation) => ({ ...citation })), citations: point.citations,
+      quotes: point.citations.map((citation) => ({ ...citation })), citations: point.citations,
       sourceTime: timeOf(point), timeBasis: basis, evidenceIds: [`T${point.id}`, ...point.citations.map((citation) => `C${citation.id}`)] };
   };
   for (const org of out.orgs) {

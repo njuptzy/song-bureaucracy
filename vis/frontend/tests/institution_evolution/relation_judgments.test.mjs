@@ -141,13 +141,13 @@ test('过滤非演变关系并保留未判定的时间点变化', () => {
   assert.equal(establish.type, '始置');
   assert.equal(establish.reviewState, '已归类');
   assert.equal(establish.source, '直接迁移');
-  assert.equal(establish.subject, '母体变化');
+  assert.equal(establish.subject, '本机构');
 
   const staffing = changes.find(item => item.refs.has('T200'));
   assert.equal(staffing.group, '编制变化');
   assert.equal(staffing.type, '未细分');
   assert.equal(staffing.reviewState, '未判定');
-  assert.equal(staffing.subject, '下级变化');
+  assert.equal(staffing.subject, '下属机构');
 
   const concurrent = changes.find(item => item.refs.has('R4'));
   assert.equal(concurrent.group, '隶属变化');
@@ -212,4 +212,114 @@ test('最新 batch_change_judgments.json 中出现的所有类别都能无遗漏
       assert.ok(raw === '待核' || raw.startsWith('待核'), `unmapped type fell into 待核: ${raw}`);
     }
   }
+});
+
+test('pre_song 宋前源流时间点不会被直接迁移成宋代已归类变化', () => {
+  const data = {
+    orgs: [
+      {
+        id: 2744,
+        title: '左龙武军',
+        scopeRole: 'root',
+        events: [
+          {
+            id: 5583,
+            type: 'establish',
+            time: '唐贞观中',
+            event: '始置左、右龙武军',
+            moment: 634,
+            sourceTime: { time_type: 'pre_song', year_start: 634, year_end: 642 },
+            citations: [],
+          },
+          {
+            id: 809,
+            type: 'establish',
+            time: '北宋太平兴国五年十月',
+            event: '始置',
+            moment: 980,
+            sourceTime: { time_type: 'exact', year_start: 980, year_end: 980 },
+            citations: [],
+          },
+        ],
+      },
+    ],
+    relationEvidence: {},
+  };
+  const changes = buildChronologicalChanges(data, recognizeInstitutionChanges(data, {}));
+  assert.equal(changes.some(item => item.refs.has('T5583')), false);
+  assert.equal(changes.some(item => item.refs.has('T809') && item.reviewState === '已归类'), true);
+});
+
+test('增置职位、改名、改隶、并入等变化表述区分机构与职位，不把机构与职位并用顿号硬拼', () => {
+  const data = {
+    allOrgs: [
+      { id: 173, title: '太常礼院', scopeRole: 'root', events: [] },
+      {
+        id: 174,
+        title: '太常寺',
+        scopeRole: 'related',
+        events: [
+          {
+            id: 4412,
+            type: 'staffing_change',
+            time: '北宋咸平元年五月五日',
+            moment: 998,
+            event: '始置有职事太庙宫闱令',
+            sourceTime: { year_start: 998, year_end: 998, time_type: 'exact' },
+            quotes: [],
+          },
+          {
+            id: 6452,
+            type: 'affiliation_change',
+            time: '北宋元丰改制后',
+            moment: 1082,
+            event: '改隶',
+            sourceTime: { year_start: 1082, year_end: 1082, time_type: 'exact' },
+            quotes: [],
+          },
+        ],
+      },
+    ],
+    relationEvidence: {},
+  };
+  const batch = {
+    timepoints: {
+      4412: {
+        time: '北宋咸平元年五月五日',
+        summary: '始置有职事太庙宫闱令',
+        kind: 'staffing_change',
+        actions: [{
+          type: '增置职位',
+          participants: ['太常寺', '太庙宫闱令'],
+          participantDetails: [
+            { name: '太常寺', role: '增置该职位的所属机构之一', continues: true },
+            { name: '太庙宫闱令', role: '新置的有职事差遣官职位', continues: true },
+          ],
+        }],
+      },
+      6452: {
+        time: '北宋元丰改制后',
+        summary: '改隶',
+        kind: 'affiliation_change',
+        actions: [{
+          type: '改隶',
+          participants: ['左藏库', '三司', '太府寺', '户部'],
+          participantDetails: [
+            { name: '左藏库', role: '改隶机构', continues: true },
+            { name: '三司', role: '原隶机构', continues: null },
+            { name: '太府寺', role: '新隶机构', continues: true },
+            { name: '户部', role: '新隶机构', continues: true },
+          ],
+        }],
+      },
+    },
+    relations: [],
+  };
+  const changes = buildChronologicalChanges(data, recognizeInstitutionChanges(data, batch));
+  const posChange = changes.find(c => c.refs.has('T4412'));
+  assert.equal(posChange.description, '太常寺增置太庙宫闱令');
+  assert.equal(posChange.subjectText, '太常寺');
+
+  const reparentChange = changes.find(c => c.refs.has('T6452'));
+  assert.equal(reparentChange.description, '左藏库改隶太府寺、户部');
 });
