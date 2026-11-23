@@ -539,7 +539,8 @@ export function entityPresence(index, year) {
           currentState = timepoint;
           continue;
         }
-        // 模糊见存先允许可能存在；确切见存可提前确认，但不能覆盖明确罢废。
+        // 见存（attest）与延续（preserve）：模糊见存先允许可能存在；确切见存可提前确认，但不能覆盖明确罢废。
+        // 兼容：库内重判之前，延续仍按见存处理；重判后延续只表示“不改变存废”，届时再收窄。
         else {
           if (exists == null) exists = true;
           if (exists && evidence.certainYear <= year) certain = true;
@@ -926,17 +927,27 @@ export function collectiveMemberships(data, timepointById) {
  * @returns {Array<object>} 演变转移记录列表
  */
 export function evolutionTransitions(data, timepointById, memberships) {
+  const subtypeById = new Map((data.timelineRelations || [])
+    .filter(row => row.relation_type === "前后演变" && row.relation_subtype)
+    .map(row => [Number(row.id), row.relation_subtype]));
   const transitions = (data.evolutionEdges || []).flatMap((edge) => {
     const states = edge.states?.length ? edge.states : [{
       subject_timepoint_id: null,
       object_timepoint_id: null,
       effective_year: (edge.periods || []).map((period) => period.start).find(Number.isFinite) ?? null,
     }];
-    return states.map((state) => ({
-      sourceEntityId: edge.source,
-      targetEntityId: edge.target,
-      effectiveYear: relationEffectiveYear(state, timepointById),
-    }));
+    return states.map((state) => {
+      const source = timepointById.get(state.subject_timepoint_id);
+      const subtype = state.relation_subtype ?? subtypeById.get(Number(state.id ?? edge.id));
+      const continuingSplit = source?.lifecycle_effect === "preserve"
+        && (subtype === "演变·分拆" || (!subtype && source.event_type === "split"));
+      return {
+        sourceEntityId: edge.source,
+        targetEntityId: edge.target,
+        effectiveYear: relationEffectiveYear(state, timepointById),
+        ...(continuingSplit ? { endsSource: false } : {}),
+      };
+    });
   });
   return expandCollectiveInstanceTransitions(transitions, memberships);
 }
@@ -1114,7 +1125,7 @@ function snapshotIndex(data) {
     const evidence = [
       ...dated.map(timepoint => {
         const possibleStart = timepoint.time_type === "bounded"
-          && ["activate", "preserve"].includes(effects.get(timepoint));
+          && ["activate", "preserve", "attest"].includes(effects.get(timepoint));
         const year = clampedEffectiveYear(timepoint, dated);
         return { kind: "timepoint", timepoint,
           effectiveYear: possibleStart ? timepoint.year_start : year,
