@@ -1,3 +1,4 @@
+import { t } from "../text/dict.js";
 import { SOURCE_SIDEBAR_DEFAULT_WIDTH, sourceMainRight, DESIGN_VIEW_BOX } from "../layout/panel_layout.js";
 import { ref, computed, toRaw, onMounted, onUnmounted, nextTick } from "vue";
 import { createCanvasSurface } from "../stage/geometry.js";
@@ -30,12 +31,14 @@ export const CANVAS_PROPS = {
   sourcePanelOpen: { type: Boolean, default: false },
   revisionPanelActive: { type: Boolean, default: false },
   editMode: { type: Boolean, default: false },
+  // 修订工作区锁定或忙碌时，时间线记载的行内编辑只读
+  timepointEditLocked: { type: Boolean, default: false },
   hierarchyReparentEnabled: { type: Boolean, default: false },
   hierarchyReparentProposal: { type: Object, default: null },
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 };
-export const CANVAS_EVENTS = ["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request"];
+export const CANVAS_EVENTS = ["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request", "event-focus-change", "timepoint-edit"];
 
 /**
  * 主画布基础设施装配模块：初始化画布响应式状态仓库、索引快照缓存、URL 路由同步与基础舞台表面。
@@ -174,7 +177,7 @@ export function createCanvasControls({ view, selection, settings, expansion, pan
       return { mode: view.mode.value, institutionEvolutionActive: view.institutionEvolutionActive.value, locked: view.locked.value,
         officialSelected: entry?.type === '官职',
         returnYear: navigation.returnYear(), compositionTitle: navigation.compositionEntity()?.title,
-        evolutionTip: target?.year != null ? `在${target.year}年层级图中定位「${getEntity(target.entityId)?.title}」` : null };
+        evolutionTip: target?.year != null ? t('host.hierarchy.locate', {year:target.year,title:getEntity(target.entityId)?.title}) : null };
     },
     actions: { activateView: activateHeaderView }, measureLabel: element => { try { return svgLocalBounds(element); } catch { return null; } },
   });

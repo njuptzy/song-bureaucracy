@@ -378,7 +378,7 @@ class ServerContractTest(unittest.TestCase):
                 self.assertEqual(preview["counts"], {
                     "Entities": 1, "Timepoints": 2, "Relationships": 2,
                     "Citations": 2, "NormalizedTimes": 2, "BuildRecords": 1,
-                    "TimelineEvents": 0, "MergeSources": 0,
+                    "TimelineEvents": 0, "TimepointFacts": 0, "MergeSources": 0,
                 })
                 self.assertEqual(preview["total"], 10)
                 self.assertEqual(preview["updated_records"], 2)

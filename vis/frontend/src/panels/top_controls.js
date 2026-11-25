@@ -1,3 +1,4 @@
+import { label as translateLabel, locale, t } from "../text/dict.js";
 import * as d3 from "d3";
 import { select } from "d3";
 import { svgElement, DESIGN_TOKENS, CATEGORY_NAMES, categoryGlyphBounds } from "../design/tokens.js";
@@ -27,10 +28,10 @@ export function viewTabPresentation(mode, state) {
     ? ['composition', 'evolution'].includes(state.mode) || state.institutionEvolutionActive : state.mode === 'hierarchy');
   return {
     active, canActivate, disabled: officialBlocked,
-    label: mode === 'hierarchy' ? (returning ? `返回层级（${state.returnYear}年）` : '层级视图') : mode === 'composition' ? '编制视图' : '演变视图',
-    aria: mode === 'evolution' ? (active ? '当前为演变视图' : officialBlocked ? '官职独立演变页已移除，请在详情和编制视图中查看' : '查看选中机构的沿革')
-      : mode === 'composition' ? (state.compositionTitle ? `进入${state.compositionTitle}的编制视图` : '编制视图：进入当前选中机构的编制')
-      : returning ? `返回层级（${state.returnYear}年）` : state.evolutionTip || '层级视图',
+    label: mode === 'hierarchy' ? (returning ? t('host.header.return_year', {year: state.returnYear}) : t('host.top.controls.hierarchy')) : mode === 'composition' ? t('host.top.controls.staffing') : t('host.top.controls.evolution'),
+    aria: mode === 'evolution' ? (active ? t('host.top.controls.current_view_evolution') : officialBlocked ? t('host.top.controls.see_offices_in_details_or_staffing') : t('host.top.controls.view_the_selected_institution_s_evolution'))
+      : mode === 'composition' ? (state.compositionTitle ? t('host.header.staffing_of', {title: state.compositionTitle}) : t('host.top.controls.view_the_selected_institution_s_staffing'))
+      : returning ? t('host.header.return_year', {year: state.returnYear}) : state.evolutionTip || t('host.top.controls.hierarchy'),
   };
 }
 
@@ -49,11 +50,12 @@ export function createHeaderControls({ getLayout, getState, actions, measureLabe
       label.removeAttribute('data-slot'); label.removeAttribute('data-view-mode');
       label.setAttribute('text-anchor', 'middle');
       if (layout.viewFontSize) label.style.fontSize = `${layout.viewFontSize}px`;
-      setText(label, '演变视图'); control.append(surface, label); svg.appendChild(control);
+      setText(label, t('host.top.controls.evolution')); control.append(surface, label); svg.appendChild(control);
     }
     if (state.locked) { control.style.display = 'none'; return; }
     control.style.display = '';
     const surface = control.querySelector('rect'), label = control.querySelector('text');
+    setText(label, info.label);
     surface.setAttribute('x', String(layout.evolutionViewX));
     label.setAttribute('transform', `translate(${layout.evolutionViewLabelX} ${layout.viewLabelY})`);
     surface.setAttribute('fill-opacity', info.active ? '0.30' : '0');
@@ -99,7 +101,7 @@ export function createHeaderControls({ getLayout, getState, actions, measureLabe
       const info = viewTabPresentation(mode,state);
       label.setAttribute('text-anchor','middle'); label.setAttribute('transform',`translate(${layout[`${mode}ViewLabelX`]} ${layout.viewLabelY})`);
       if (layout.compact) { label.style.fontSize=`${layout.viewFontSize}px`; label.style.fill=info.active?'#fbf8f1':'#918069'; }
-      if (mode === 'hierarchy') setText(label,info.label);
+      setText(label,info.label);
       label.style.cursor=info.canActivate?'pointer':'default'; label.style.fontWeight='400'; label.setAttribute('aria-label',info.aria);
       const activate = event => { event.stopPropagation(); if(info.canActivate) actions.activateView(mode); };
       select(label).on('click.view-mode',info.canActivate?activate:null);
@@ -147,7 +149,19 @@ function categoryItems(svg) {
   return [...svg.querySelectorAll('.shared-category-navigation > .shared-category-item')]
     .map(group => {
       const textElement = group.querySelector('.shared-category-label');
-      stackCategoryLabel(textElement);
+      if (textElement && locale.value !== 'zh-CN') {
+        textElement.replaceChildren();
+        textElement.textContent = translateLabel(group.dataset.category);
+        delete textElement.dataset.stackedLabel;
+        textElement.style.writingMode = 'vertical-rl';
+        textElement.style.textOrientation = 'mixed';
+      } else if (textElement && textElement.dataset.stackedLabel !== '1') {
+        textElement.textContent = group.dataset.category;
+        textElement.style.removeProperty('writing-mode');
+        textElement.style.removeProperty('text-orientation');
+        stackCategoryLabel(textElement);
+      }
+      group.setAttribute("aria-label", translateLabel(group.dataset.category));
       return { category: group.dataset.category, textElement, group };
     });
 }
@@ -161,6 +175,7 @@ export function arrangeCategoryPanel(svg, { shift, compact, extra, folded, compa
   if (svg.dataset.leftPanelArranged) return;
   svg.dataset.leftPanelArranged = "1";
   const heading = canvasSlot(svg, 'category-heading');
+  if (heading) heading.textContent = t('host.left.panel_title');
   const point = { x: DESIGN_TOKENS.category.headingX, y: DESIGN_TOKENS.category.headingY };
   heading?.setAttribute('transform', `translate(${point.x} ${point.y + shift + compactOffsets.heading})${compact ? ` scale(${DESIGN_TOKENS.category.headingScale})` : ""}`);
   const rule = canvasSlot(svg, 'category-rule');
@@ -253,9 +268,9 @@ export function bindCategoryControls(svg, {selectedCategory, interactive, onSele
  */
 
 const SPECS = {
-  collapse: { className: 'space-aware-expansion-control', index: 0, layoutX: 'spaceControlX', icon: 'pages', label: '空间展开', compactLabel: '折叠', syncKey: '__syncSpaceAwareExpansionControl' },
-  animation: { className: 'hierarchy-animation-control', index: 1, layoutX: 'animationControlX', icon: 'switch', label: '层级动画', compactLabel: '动画', syncKey: '__syncHierarchyAnimationControl' },
-  virtual: { className: 'virtual-node-visibility-control', index: 2, layoutX: 'virtualNodeControlX', icon: 'switch', label: '虚拟节点', compactLabel: '虚拟节点', syncKey: '__syncVirtualNodeVisibilityControl' },
+  collapse: { className: 'space-aware-expansion-control', index: 0, layoutX: 'spaceControlX', icon: 'pages', label: 'host.top.controls.expand_layout', compactLabel: 'host.top.controls.fold', syncKey: '__syncSpaceAwareExpansionControl' },
+  animation: { className: 'hierarchy-animation-control', index: 1, layoutX: 'animationControlX', icon: 'switch', label: 'host.top.controls.hierarchy_motion', compactLabel: 'host.top.controls.motion', syncKey: '__syncHierarchyAnimationControl' },
+  virtual: { className: 'virtual-node-visibility-control', index: 2, layoutX: 'virtualNodeControlX', icon: 'switch', label: 'host.top.controls.virtual_nodes', compactLabel: 'host.top.controls.virtual_nodes', syncKey: '__syncVirtualNodeVisibilityControl' },
 };
 
 /** Accessibility and tooltip copy share the same state computation. */
@@ -263,14 +278,14 @@ export function settingsControlState(kind, state) {
   const disabled = kind === 'animation' && state.reducedMotion === true;
   const enabled = Boolean(state[kind]) && !disabled;
   if (kind === 'collapse') return { enabled, disabled,
-    aria: enabled ? '关闭折叠：不再合并，全部机构照常画出' : '开启折叠：同级当年无变化的机构合成一格',
-    title: enabled ? '折叠已开启：同级当年无变化的机构合成一格，点格展开' : '折叠已关闭：全部机构照常画出' };
+    aria: enabled ? t('host.top.controls.disable_folding_to_show_every_institution') : t('host.top.controls.fold_unchanged_peers_into_one_node'),
+    title: enabled ? t('host.top.controls.folding_is_on_click_a_folded_node_to_expand_its_unchanged_institutions') : t('host.top.controls.folding_is_off_all_institutions_are_visible') };
   if (kind === 'animation') return { enabled, disabled,
-    aria: disabled ? '系统已开启减少动态，层级动画不可用' : enabled ? '关闭层级动画，时间切换立即完成' : '开启层级动画，展示机构退出、移动和新增',
-    title: disabled ? '系统减少动态已开启：年份切换将直接完成' : enabled ? '层级动画已开启：依次展示退出、平移和新增' : '层级动画已关闭：年份切换直接完成' };
+    aria: disabled ? t('host.top.controls.your_system_s_reduce_motion_setting_disables_hierarchy_animation') : enabled ? t('host.top.controls.turn_off_hierarchy_motion_to_switch_years_instantly') : t('host.top.controls.animate_institutions_leaving_moving_and_entering'),
+    title: disabled ? t('host.top.controls.reduce_motion_is_on_the_year_changes_instantly') : enabled ? t('host.top.controls.hierarchy_motion_is_on_nodes_exit_shift_and_enter_in_sequence') : t('host.top.controls.hierarchy_motion_is_off_the_year_changes_instantly') };
   return { enabled, disabled,
-    aria: enabled ? '隐藏虚拟节点，保留真实机构和上下级关系' : '显示虚拟节点',
-    title: enabled ? '虚拟节点已显示：包括类别、制度组和下属分组' : '虚拟节点已隐藏：只显示真实机构及其历史上下级关系' };
+    aria: enabled ? t('host.top.controls.hide_virtual_nodes_and_keep_institutions_and_their_hierarchy') : t('host.top.controls.show_virtual_nodes'),
+    title: enabled ? t('host.top.controls.virtual_nodes_are_visible_including_categories_and_groups') : t('host.top.controls.virtual_nodes_are_hidden_only_historical_institutions_and_their_hierarchy_are_visible') };
 }
 
 /**
@@ -292,7 +307,7 @@ function appendControlParts(control, spec, layout) {
     control.appendChild(part('circle', 'thumb', { cy: 18, r: 4.5, fill: '#563905' }));
   }
   const label = svgElement('text', { class: 'cls-49', x: spec.icon === 'pages' ? 38 : 51, y: 18, 'dominant-baseline': 'central' });
-  label.textContent = spec.label; label.style.fontSize = `${layout.settingsFontSize}px`;
+  label.textContent = t(spec.label); label.style.fontSize = `${layout.settingsFontSize}px`;
   control.append(label, svgElement('title'));
 }
 
@@ -317,8 +332,10 @@ export function createSettingsControls({ getLayout, getState, geometry, actions 
         else node.style.display = 'none';
       }
       const label = control.querySelector('text');
-      label.textContent = spec.compactLabel; label.setAttribute('x', String(width / 2)); label.setAttribute('text-anchor', 'middle');
+      label.textContent = t(spec.compactLabel); label.setAttribute('x', String(width / 2)); label.setAttribute('text-anchor', 'middle');
     }
+    const controlLabel = control.querySelector('text');
+    controlLabel.textContent = t(layout.compact ? spec.compactLabel : spec.label);
     const sync = () => {
       const state = getState(), presentation = settingsControlState(kind, state);
       const { enabled, disabled, aria, title } = presentation;
@@ -379,7 +396,7 @@ export function createTimePickers({monthPicker,comparePicker,compareYearInput,ge
     const year = getYear();
     if (year == null) return "";
     const stages = getStages();
-    if (!stages.length) return `${year}年`; // 无年内变化：年初即年末
+    if (!stages.length) return t('host.year', {year}); // 无年内变化：年初即年末
     const moment = getMoment();
     const stage = moment == null ? null : stageContaining(stages, moment);
     return momentText(year, moment, stage?.label);
@@ -523,7 +540,7 @@ export function renderUndoControl(svg, { layout, available, onUndo }) {
     label.style.fontFamily = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
     label.style.fontSize = "12px";
     label.style.fontWeight = "400";
-    label.textContent = "撤回";
+    label.textContent = t('host.top.controls.undo');
     control.appendChild(label);
   }
   control.setAttribute("transform", `translate(${x} ${y})`);
@@ -534,13 +551,14 @@ export function renderUndoControl(svg, { layout, available, onUndo }) {
   const icon = control.querySelector(".global-undo-icon");
   icon.setAttribute("transform", `translate(${compact ? 3 : 10} ${(height - 22) / 2})`);
   const label = control.querySelector("text");
+  label.textContent = t('host.top.controls.undo');
   label.setAttribute("x", "25");
   label.setAttribute("y", String(height / 2 + 4));
   label.style.display = compact ? "" : "none";
   label.style.fill = "currentColor";
-  control.querySelector("title").textContent = active ? "撤回上一步界面操作" : "暂无可撤回的界面操作";
+  control.querySelector("title").textContent = active ? t('host.top.controls.undo_the_last_interface_action') : t('host.top.controls.no_interface_action_to_undo');
   control.setAttribute("tabindex", active ? "0" : "-1");
-  control.setAttribute("aria-label", "撤回上一步界面操作");
+  control.setAttribute("aria-label", t('host.top.controls.undo_the_last_interface_action'));
   control.setAttribute("aria-disabled", String(!active));
   control.style.cursor = active ? "pointer" : "default";
   const paint = highlighted => {
