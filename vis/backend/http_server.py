@@ -20,6 +20,7 @@ if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
 from dictionary_entries import page_image  # noqa: E402
+from dictionary_page_ocr import locate_page_highlights  # noqa: E402
 from evidence_review import EvidenceReviewError  # noqa: E402
 from institution_evolution import InstitutionEvolutionError  # noqa: E402
 from phase_summary import PhaseSummaryError  # noqa: E402
@@ -517,8 +518,36 @@ def make_handler_class(runtime):
             self._send(200, target.read_bytes(), ctype, cache_control=cache_control)
 
         def do_POST(self):
-            """分发处理阶段摘要生成、引文核验触发以及修订草稿新增、撤回、重做、丢弃、提交与历史版本恢复等 POST 请求。"""
+            """分发处理阶段摘要生成、扫描页引文定位、引文核验触发以及修订草稿新增、撤回、重做、丢弃、提交与历史版本恢复等 POST 请求。"""
             path = urlparse(self.path).path
+            page_hl_match = re.fullmatch(r"/api/dictionary-page/(\d+)/highlights", path)
+            if page_hl_match:
+                origin = self.headers.get("Origin", "")
+                if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site" or (origin and urlparse(origin).netloc != self.headers.get("Host", "")):
+                    self._send_json(403, {"error": "不允许跨站定位扫描页引文", "code": "forbidden"})
+                    return
+                try:
+                    body = self._read_json()
+                    raw_quotes = body.get("quotes")
+                    if not isinstance(raw_quotes, list):
+                        self._send_json(400, {"error": "quotes 必须为字符串数组", "code": "invalid_quotes"})
+                        return
+                    quotes = [str(q).strip() for q in raw_quotes[:24] if isinstance(q, str) and q.strip()]
+                    entry_title = str(body.get("entryTitle") or "").strip()
+                    result = locate_page_highlights(
+                        int(page_hl_match.group(1)),
+                        runtime.REPO_ROOT,
+                        quotes,
+                        entry_title=entry_title,
+                    )
+                    self._send_json(200, result)
+                except RevisionError as exc:
+                    self._send_json(exc.status, exc.payload())
+                except FileNotFoundError as exc:
+                    self._send_json(404, {"error": str(exc)})
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(500, {"error": f"扫描页引文定位失败：{exc}"})
+                return
             phase_match = re.fullmatch(r"/api/institution-evolution/(\d+)/phases", path)
             if phase_match:
                 origin = self.headers.get("Origin", "")

@@ -1,3 +1,4 @@
+import { label as translateLabel, t } from "../../text/dict.js";
 import { svgElement } from "../../design/tokens.js";
 import { hierarchyTimeSegments, compositionDetailButtonVisible } from "../../domain/hierarchy_model.js";
 import * as d3 from "d3";
@@ -139,7 +140,7 @@ export function createHierarchyNodeShell(layer, node, layout, {
   if (!node.data.isVirtual && !node.data.isGhost && !node.data.isRun) nodeGroup.dataset.entityId = String(node.data.id);
   if (node.data.isVirtual) {
     nodeGroup.dataset.virtualRole = node.data.isInstitutionGroup ? "institution-group" : "category-root";
-    nodeGroup.setAttribute("aria-label", `${node.data.title}，${node.data.childCount}项`);
+    nodeGroup.setAttribute("aria-label", t('host.hierarchy.group_size', {title:translateLabel(node.data.title),count:node.data.childCount}));
     const rootRect = emperorRect.cloneNode(true);
     rootRect.style.removeProperty("display");
     rootRect.setAttribute("x", String(-layout.width / 2));
@@ -519,8 +520,8 @@ function render(layer, { templates, hierarchyNodes, nodeLayout, compositionFor,
         className: "inline-composition-button",
         x: buttonX,
         y: polygonBounds.y + 3,
-        ariaLabel: `展开${node.data.title}的编制关系`,
-        titleText: "就地展开编制关系",
+        ariaLabel: t('host.hierarchy.expand_staffing', {title:node.data.title}),
+        titleText: t('host.renderer.expand_staffing_here'),
         onActivate: (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -545,11 +546,11 @@ return { render };
 const PARENT_STATUS_MARKS = {
   independent: {
     text: "独立",
-    tip: (title) => `${title}：由原上级拆分而出，原文明确此时独立`,
+    tip: (title) => t('host.hierarchy.independence_evidence', {title}),
   },
   unparented: {
     text: "上级未载",
-    tip: (title) => `${title}：有存续记录，但当前没有可确定的有效上级关系`,
+    tip: (title) => t('host.hierarchy.parent_evidence', {title}),
   },
 };
 // 小字基线距节点底边。节点底边线宽 2（外扩 1）；底边到下一层连线横段约 11.6，
@@ -592,14 +593,14 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   tag.style.fontSize = "9px";
   tag.style.fontWeight = "600";
   tag.style.fill = "#a23a26";
-  tag.textContent = nodeData.ghostTag;
+  tag.textContent = translateLabel(nodeData.ghostTag);
   nodeGroup.appendChild(tag);
   if (nodeData.ghostTag !== "移出") return;
   // 移出：虚影本身淡化后不易察觉，标签改为朱红底白字。去向优先由移出箭头表达：
   // 有箭头时只写“移出”，避免并排标签相互重叠；画不出箭头（新位置不在画布）
   // 时才在下方补一行去向。完整去向见悬停提示。
   const tip = svgElement("title");
-  tip.textContent = `${nodeData.title}：移出至${ghostDestinationText(nodeData.ghostOf, Infinity)}`;
+  tip.textContent = t('host.hierarchy.moved', {title:nodeData.title,destination:ghostDestinationText(nodeData.ghostOf, Infinity)});
   nodeGroup.appendChild(tip);
   if (!hasMoveArrow(nodeData.id)) {
     const line = svgElement("text", {
@@ -650,7 +651,7 @@ function appendParentStatusMark(nodeGroup, bounds, nodeData, kind) {
   mark.style.strokeWidth = "2px";
   mark.style.strokeLinejoin = "round";
   mark.style.paintOrder = "stroke";
-  mark.textContent = spec.text;
+  mark.textContent = translateLabel(spec.text);
   const tip = svgElement("title");
   tip.textContent = spec.tip(nodeData.title);
   mark.appendChild(tip);
@@ -675,17 +676,17 @@ function appendRenameMark(nodeGroup, bounds, nodeData, fromId, line = 0) {
   text.style.fontSize = "8px";
   const oldName = svgElement("tspan");
   oldName.style.fill = "#6f5a44";
-  oldName.textContent = `原${shown}`;
+  oldName.textContent = t('host.hierarchy.formerly', {title:shown});
   const tag = svgElement("tspan", { dx: "2" });
   tag.style.fill = "#a0432e";
-  tag.textContent = "改名";
+  tag.textContent = t('host.renderer.renamed');
   text.append(oldName, tag);
   const backing = svgElement("rect", { rx: 2, ry: 2 });
   backing.style.fill = "#f5f3ec";
   backing.style.stroke = "#a0432e";
   backing.style.strokeWidth = "0.6px";
   const tip = svgElement("title");
-  tip.textContent = `${nodeData.title}：由${fromTitle}改名而来，为同一机构；原下级随之留在本机构下`;
+  tip.textContent = t('host.hierarchy.rename_evidence', {title:nodeData.title,from:fromTitle});
   group.append(backing, text, tip);
   nodeGroup.appendChild(group);
   // 字宽随字体而定，挂进文档后按实际大小铺底衬；取不到尺寸时按每字 8 估算。

@@ -2,7 +2,7 @@
   <div ref="hostRef" class="design-template"
     :class="{ loading: loading, 'revision-panel-active': revisionPanelActive, 'edit-mode': editMode }">
     <div v-if="error" class="template-message">{{ error }}</div>
-    <div v-else-if="loading" class="template-message">载入 SVG 设计画板…</div>
+    <div v-else-if="loading" class="template-message">{{ t('vue.bureaucracyCanvas.loadingTheSvgCanvas') }}</div>
     <DesignStage ref="designStageRef" @resize="positionEvolutionFrame" @pointerdown.capture="dismissCanvasPickers">
       <template #svg>
         <div ref="svgMountRef" class="svg-mount" @pointerdown.capture="onSvgMountPointerDown" @click.capture="guardReparentClick"></div>
@@ -34,14 +34,15 @@
       :frame-style="evolutionFrameStyle" :jump="evolutionJump" :undated="evolutionUndated" :current-case="evolutionCase"
       :bind-frame="evolutionHost.bindFrame" @ready="postEvolutionAxis(); postEvolutionViewState()"
       @toggle-undated="toggleEvolutionUndated" @leave="leaveInstitutionEvolutionView" />
-    <span v-if="evolutionEntryNotice" class="focus-navigation-status" role="status">{{ evolutionEntryNotice }}</span>
-    <span class="sr-only" aria-live="polite">{{ evidenceReviewAnnouncement }}</span>
+    <span v-if="evolutionEntryNotice" class="focus-navigation-status" role="status">{{ label(evolutionEntryNotice) }}</span>
+    <span class="sr-only" aria-live="polite">{{ label(evidenceReviewAnnouncement) }}</span>
     <span v-if="focusNavigationStatus.includes('失败')"
-      class="focus-navigation-status" role="status">{{ focusNavigationStatus }}</span>
+      class="focus-navigation-status" role="status">{{ label(focusNavigationStatus) }}</span>
   </div>
 </template>
 
 <script setup>
+import { t, label, locale } from '../text/dict.js';
 /**
  * 核心可视化主画布组件：承载 1920×1080 SVG 模板舞台，协调机构层级视图、官职编制视图、机构沿革 iframe、左栏检索/详情及底部时间轴。
  */
@@ -71,7 +72,7 @@ import { createHierarchyTransition } from "../views/hierarchy/temporal_motion.js
 import { computed, ref, toRaw, watch } from "vue";
 import DictionaryPageButtons from "./DictionaryPageButtons.vue";
 import DesignStage from "../stage/DesignStage.vue";
-import { prepareDesignFonts } from "../design/tokens.js";
+import { localizeCanvasShell, prepareDesignFonts } from "../design/tokens.js";
 import { sourceMainRight } from "../layout/panel_layout.js";
 import { entityInstitutionGroup, institutionGroupId } from "../domain/hierarchy_model.js";
 import { entityRoleLetter } from "../domain/entity_detail.js";
@@ -269,14 +270,25 @@ evolutionHost.connect();
 // 沿革事件焦点（左栏时间线点记载或图上点事件）上报给右栏，关系栏据此只列该事件的关系；
 // 同步触发，保证“点记载下的关系子行”时关系选中晚于事件焦点到达
 watch(() => evolutionHost.state.eventFocus, (focus) => emit("event-focus-change", focus
-  ? { entityId: focus.entityId, timepointIds: [...(focus.ids || [])], relationIds: [...(focus.relationIds || [])] } : null), { flush: "sync" });
+  ? {
+      entityId: focus.entityId,
+      fromCaseChange: Boolean(focus.fromCaseChange),
+      label: focus.label || "",
+      timepointIds: [...(focus.ids || [])],
+      relationIds: [...(focus.relationIds || [])],
+      evidenceTimepointIds: Array.isArray(focus.evidenceTimepointIds) ? [...focus.evidenceTimepointIds] : null,
+      evidenceRelationIds: Array.isArray(focus.evidenceRelationIds) ? [...focus.evidenceRelationIds] : null,
+      quotes: Array.isArray(focus.quotes) ? [...focus.quotes] : [],
+    }
+  : null), { flush: "sync" });
 
 const timepointOwner = timepointId => evolutionEvidence.timepointOwner(props.data, timepointId);
 const relationIdsAtTimepoint = timepointId => evolutionEvidence.relationIdsAtTimepoint(props.data, timepointId);
 const evolutionEventEntityIds = focus => evolutionEvidence.evolutionEventEntityIds(props.data, focus);
 const requestEvolutionEventDetails = focus => emit("details-request", { entityIds: evolutionEventEntityIds(focus) });
-const postEvolutionEventLink = (type, timepointIds, year = null) =>
-  evolutionHost.post({ type, timepointIds, year, relationIds: timepointIds.flatMap(relationIdsAtTimepoint) });
+// 严格按调用方提供的 timepointIds / relationIds 联动沿革图高亮，不再自动把时间点扩散为所有挂接其上的无关编制隶属关系
+const postEvolutionEventLink = (type, timepointIds, year = null, relationIds = []) =>
+  evolutionHost.post({ type, timepointIds, year, relationIds });
 
 const evolutionNavigation = createEvolutionNavigation({
   host: evolutionHost,
@@ -340,8 +352,8 @@ function entityTypeLetter(entity) {
   });
 }
 function quotaText(edge) {
-  const quota = edge.staff_quota ? `${edge.staff_quota}人` : "员额未载";
-  return `${titleOf(edge.official)}（${quota}${edge.staff_type ? `，${edge.staff_type}` : ""}）`;
+  const quota = edge.staff_quota ? t('vue.bureaucracyCanvas.quotaPeople', { count: edge.staff_quota }) : t('vue.bureaucracyCanvas.quotaUnrecorded');
+  return t('vue.bureaucracyCanvas.officeAndQuota', { office: titleOf(edge.official), quota, type: edge.staff_type ? t('vue.bureaucracyCanvas.quotaType', { type: label(edge.staff_type) }) : "" });
 }
 
 const detailFeature = createCanvasDetailFeature({
@@ -357,6 +369,7 @@ const detailFeature = createCanvasDetailFeature({
   onSelection: value => emit('selection-change', value),
   // 时间线记载行内编辑：草稿交给 App 的修订工作区，回调返回错误信息（成功为 null）
   revision: { locked: () => props.timepointEditLocked,
+    version: () => JSON.stringify([props.dataVersion, props.draftVersion]),
     save: payload => new Promise(resolve => emit("timepoint-edit", payload, resolve)) },
 });
 const { dictionaryReader, scanViewerRef, scanView, scanPlacementBox, detailPanelHost, entityTimelinePanel, relationSelection, detailCoordinator } = detailFeature;
@@ -481,18 +494,26 @@ const timelineControlDrop = () => (headerLayout().compact ? TIMELINE_CONTROL_DRO
 const TREE_AREA_BOTTOM_COMPACT = 895;
 
 const HIERARCHY_STEP_CONTROLS = [
-  { key: "pan-left", x: 1737, width: 17, label: "画布向左移动", run: () => panHierarchyHorizontally(-1) },
-  { key: "pan-right", x: 1761, width: 17, label: "画布向右移动", run: () => panHierarchyHorizontally(1) },
-  { key: "year-plus", x: 1781.87, width: 13.99, label: "下一年：展开该年所有变化", glyph: "plus", run: () => stepHierarchyYear(1) },
-  { key: "year-minus", x: 1799.32, width: 13.99, label: "上一年：展开该年所有变化", glyph: "minus", run: () => stepHierarchyYear(-1) },
+  { key: "pan-left", x: 1737, width: 17, labelKey: 'vue.bureaucracyCanvas.panLeft', run: () => panHierarchyHorizontally(-1) },
+  { key: "pan-right", x: 1761, width: 17, labelKey: 'vue.bureaucracyCanvas.panRight', run: () => panHierarchyHorizontally(1) },
+  { key: "year-plus", x: 1781.87, width: 13.99, labelKey: 'vue.bureaucracyCanvas.stepNextYear', glyph: "plus", run: () => stepHierarchyYear(1) },
+  { key: "year-minus", x: 1799.32, width: 13.99, labelKey: 'vue.bureaucracyCanvas.stepPreviousYear', glyph: "minus", run: () => stepHierarchyYear(-1) },
 ];
 function ensureHierarchyStepControls(svg) {
-  drawHierarchyStepControls(svg, { controls: HIERARCHY_STEP_CONTROLS, drop: timelineControlDrop(),
+  drawHierarchyStepControls(svg, { controls: HIERARCHY_STEP_CONTROLS.map(control => ({ ...control, label: t(control.labelKey) })), drop: timelineControlDrop(),
     frameRight: timelineGeometry.state.frameRight, visible: viewMode.value === 'hierarchy' });
 }
 
 watch(() => [props.sourcePanelOpen, props.sourcePanelWidth], () => renderTemplate());
 watch(viewMode, () => { cancelReparentDrag?.(); renderTemplate(); });
+watch(locale, () => {
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  if (svg) {
+    localizeCanvasShell(svg);
+    evolutionTimeline.refresh();
+    refreshTemplate({ rebindControls: true });
+  }
+});
 watch(() => props.hierarchyReparentEnabled, () => cancelReparentDrag?.());
 watch(() => props.hierarchyReparentProposal, (proposal) => {
   if (!proposal) clearReparentLayout();
@@ -509,7 +530,7 @@ const canvasRenderer = createCanvasRenderer({
       searchBounds.value = null; detailBounds.value = null; timelineHtmlMountRef.value?.replaceChildren();
     } },
   status: { start() { if (!liveSvgRoot.value) { loading.value = true; emit('ready-change', false); } error.value = ''; },
-    error(reason) { error.value = `画板渲染失败：${reason.message}`; },
+    error(reason) { error.value = t('vue.bureaucracyCanvas.canvasRenderError', { reason: reason.message }); },
     settled() { loading.value = false; emit('ready-change', !error.value); } },
   prepare: async () => { await prepareDesignFonts({ assetUrl: versionedDesignAsset }).firstPaint; return designStageRef.value?.whenReady(); },
   layout: { applyFrame: applyTimelineFrame, header: headerLayout, left: LEFT_FRAME_LEFT,

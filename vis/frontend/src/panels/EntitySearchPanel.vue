@@ -3,12 +3,12 @@
     @wheel.stop @pointerdown.stop @mousedown.stop @click.stop @dblclick.stop @keydown.stop>
     <div class="entity-search-box">
       <input ref="inputRef" class="entity-search-input" type="search"
-        placeholder="搜索机构或官职" aria-label="搜索机构或官职"
+        :placeholder="t('vue.entitySearchPanel.searchInstitutionsOrOffices')" :aria-label="t('vue.entitySearchPanel.searchInstitutionsOrOffices')"
         role="combobox" aria-autocomplete="list" aria-controls="entity-search-options"
         :aria-expanded="open" :aria-activedescendant="activeOptionId" :value="query"
         @input="onInput" @focus="onFocus" @blur="onBlur" @keydown="onKeydown"
         @compositionstart="composing = true" @compositionend="onCompositionEnd" />
-      <button class="entity-search-clear" type="button" aria-label="清除搜索" :hidden="!query"
+      <button class="entity-search-clear" type="button" :aria-label="t('vue.entitySearchPanel.clearSearch')" :hidden="!query"
         @mousedown.prevent @click="clear">
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M2 2L8 8M8 2L2 8" fill="none" stroke="currentColor" stroke-width="1" />
@@ -23,15 +23,16 @@
           :aria-selected="index === activeIndex" :class="{ 'is-active': index === activeIndex }"
           @mouseenter="activeIndex = index" @click="choose(entity)">
           <span class="entity-search-title">{{ entity.title }}</span>
-          <span class="entity-search-tag">{{ entity.type === '机构' ? `机构 · ${entity.category || '中央机构'}` : '官职' }}</span>
+          <span class="entity-search-tag">{{ entity.type === '机构' ? t('vue.entitySearchPanel.institution', { value1: label(entity.category || '中央机构') }) : t('vue.entitySearchPanel.office') }}</span>
         </div>
-        <div v-if="!results.length && query.trim()" class="entity-search-empty">没有匹配的机构或官职</div>
+        <div v-if="!results.length && query.trim()" class="entity-search-empty">{{ t('vue.entitySearchPanel.noMatchingInstitutionsOrOffices') }}</div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { t, label } from '../text/dict.js';
 /**
  * 左栏机构与官职搜索框及下拉候选列表组件。
  * 在共享设计舞台坐标系下渲染组合框搜索控件，处理中文输入法合成态（IME）、键盘上下导航、

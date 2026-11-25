@@ -1,6 +1,6 @@
 import { collapseRuns, joinYearUnder, orderRow, rowYearChanges, runTitle, nodeChangeIndicatorItems, nodeChangeIndicatorLayout } from "../../layout/hierarchy_motion.js";
 import { CATEGORY_NAMES, createInstitutionGlyphs } from "../../design/tokens.js";
-import { groupInstitutionRootIds, institutionGroupId, createHierarchyForest, hierarchyTimeEncoding, expansionAfterLayout, institutionGroupsAfterLayout } from "../../domain/hierarchy_model.js";
+import { groupInstitutionRootIds, institutionGroupId, createHierarchyForest, hierarchyTimeEncoding } from "../../domain/hierarchy_model.js";
 import { createHierarchyQueries } from "../../domain/hierarchy_model.js";
 import { ref, nextTick } from "vue";
 import { drawNodeChangeIndicator } from "./step.js";
@@ -390,21 +390,6 @@ const { styleGhostNode, appendParentStatusMark, appendRenameMark, appendStepChan
   moveArrows, appendGhostMoveArrows, ensureGhostMoveArrowhead,
   hierarchyChangeHover, hierarchyHoverCard } = hierarchyPresentation;
 
-
-function renderExpansionCandidate() {
-  hierarchyExpansion.expandedHierarchyPath = expansionAfterLayout({
-    candidateIds: hierarchyExpansion.expandedHierarchyPath,
-  });
-  actions.refresh();
-}
-
-function renderInstitutionGroupCandidate() {
-  hierarchyExpansion.expandedInstitutionGroupIds = institutionGroupsAfterLayout({
-    candidateIds: hierarchyExpansion.expandedInstitutionGroupIds,
-  });
-  actions.refresh();
-}
-
 const nodeSelectionController = createNodeSelectionController({
   expansion: hierarchyExpansion, getOpenRuns: () => hierarchyRows.state.openRuns, subtreeIds: hierarchySubtreeIds,
   actions: {
@@ -420,8 +405,8 @@ const nodeSelectionController = createNodeSelectionController({
       selectedId.value = nodeData.ghostOf; changeTrackGroup.value = null; hierarchyReturnNotice.value = null;
       actions.resetDetailScroll(); actions.refresh();
     },
-    revealBranch: (...args) => steps().controller.revealManualBranch(...args), renderGroupCandidate: renderInstitutionGroupCandidate,
-    renderExpansionCandidate, refresh: actions.refresh,
+    revealBranch: (...args) => steps().controller.revealManualBranch(...args),
+    refresh: actions.refresh,
     flushPending: flushPendingNodeClick, queueGhost: queueGhostNodeClick,
   },
 });
@@ -472,7 +457,6 @@ const hierarchyRenderer = createHierarchyRenderer({
     return { expandedDetailId: expandedDetailId.value, bracketColor: VIRTUAL_GROUP_BRACKET,
       layout: {
         ...layout(),
-        expandedInstitutionGroupIds: hierarchyExpansion.expandedInstitutionGroupIds, expandedHierarchyPath: hierarchyExpansion.expandedHierarchyPath,
         showVirtualNodes: showVirtualNodes.value,
         INLINE_DETAIL_BOUNDS, INSTITUTION_BRANCH_GAP, ROW_RUN_CLOSE_WIDTH, NODE_VIEWPORT_OUTSET,
       },
@@ -491,6 +475,5 @@ const hierarchyRenderer = createHierarchyRenderer({
 });
   return { model: hierarchyModel, pan: hierarchyPan, presentation: hierarchyPresentation,
     runs: { renderRowRunNode, renderRowRunClose, appendOpenRunRails }, selection: nodeSelectionController, nodes: hierarchyNodeRenderer, renderer: hierarchyRenderer,
-    renderExpansionCandidate, renderInstitutionGroupCandidate,
     render: hierarchyRenderer.render };
 }

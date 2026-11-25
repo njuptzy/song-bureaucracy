@@ -1,3 +1,4 @@
+import { label as translateLabel, t } from "../text/dict.js";
 import * as d3 from "d3";
 import { bindHierarchyHistory } from "../utils/hierarchy_history.js";
 import { svgElement } from "../design/tokens.js";
@@ -94,7 +95,7 @@ export function bindTimelineRange(svg, { meta, yearScale, yearMin, yearMax, scal
     label.setAttribute("pointer-events", "none");
 
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    title.textContent = index === 0 ? "所选时段起始年份" : "所选时段结束年份";
+    title.textContent = index === 0 ? t('host.timeline.panel.first_year_of_the_selected_range') : t('host.timeline.panel.last_year_of_the_selected_range');
 
     group.append(guide, triangle, label, title);
     timelineLayer.appendChild(group);
@@ -123,8 +124,8 @@ export function bindTimelineRange(svg, { meta, yearScale, yearMin, yearMax, scal
       handle.guide.setAttribute("x2", String(x));
       handle.triangle.setAttribute("transform", `translate(${x - 837.69} 0)`);
       handle.label.setAttribute("transform", `translate(${x + 7} 1035.22)`);
-      handle.label.replaceChildren(document.createTextNode(`${year}年`));
-      handle.title.textContent = `${handle.index === 0 ? "所选时段起始" : "所选时段结束"}：${year}年`;
+      handle.label.replaceChildren(document.createTextNode(t('host.year', {year})));
+      handle.title.textContent = handle.index === 0 ? t('host.timeline.range_start', {year}) : t('host.timeline.range_end', {year});
     }
   };
 
@@ -188,7 +189,7 @@ export function drawTimelineChangeMarks(svg, {visible, subject, yearMin: YEAR_MI
   if (!visible) return;
   if (!subject) return;
 
-  const layer = svgElement("g", { class: "timeline-node-changes", "aria-label": `${subject.title}的结构变化点` });
+  const layer = svgElement("g", { class: "timeline-node-changes", "aria-label": t('host.timeline.structure_changes', {title:subject.title}) });
   svg.appendChild(layer);
   const changes = subject.changes
     ? subject.changes.filter((change) => change.year >= YEAR_MIN && change.year <= YEAR_MAX)
@@ -209,7 +210,7 @@ export function drawTimelineChangeMarks(svg, {visible, subject, yearMin: YEAR_MI
       class: "node-change-mark",
       role: "button",
       tabindex: 0,
-      "aria-label": `${change.year}年：${lines(change, subject).map((line) => line.text).join("；")}`,
+      "aria-label": t('host.timeline.year_change', {year:change.year,details:lines(change, subject).map((line) => line.text).join("；")}),
     });
     if (change.year === singleYear) {
       group.appendChild(svgElement("circle", {
@@ -282,7 +283,7 @@ export function createTimelineLayers({getData,getIndex,selection,observation,cal
     let model = null;
     if (change) {
       const header = formatTimelineSelectionHeader({ selectionActive: true,
-        range: [change.year, change.year], rangeLabel: `${change.year}年`,
+        range: [change.year, change.year], rangeLabel: t('host.year', {year:change.year}),
         eras: getData().meta?.eras, reigns: getData().meta?.emperorReigns });
       // Group evidence comes from an actual changed member; the group has no independent source.
       const source = subject.isGroup
@@ -291,7 +292,7 @@ export function createTimelineLayers({getData,getIndex,selection,observation,cal
         : { id: subject.entityId, text: nodeChangeEvidence(subject.entityId, change.year) };
       model = { kind: primaryChangeKind(change), markerX: yearScale(change.year),
         heading: `${subject.title} · ${header}`, lines: nodeChangeLines(change, subject),
-        evidence: source?.text ? `${subject.isGroup ? `依据（${titleOf(source.id)}）：` : '依据：'}${source.text}` : '' };
+        evidence: source?.text ? t('host.timeline.evidence', {prefix: subject.isGroup ? t('host.timeline.subject_evidence', {title:titleOf(source.id)}) : t('host.timeline.general_evidence'), text:source.text}) : '' };
     }
     drawNodeChangeCard(layer, model, { pinned, minX: geometry.state.min,
       onDismiss: () => { pinnedNodeChange.value = null; renderNodeChangeMarks(layer.ownerSVGElement); } });
@@ -301,10 +302,10 @@ export function createTimelineLayers({getData,getIndex,selection,observation,cal
     const progress = observation.progress();
     drawNodeChangeCaption(layer, {
       pending: !changes,
-      progressText: progress == null ? '' : `正在推算${subject.title}的变化点… ${Math.round(progress * 100)}%`,
+      progressText: progress == null ? '' : t('host.timeline.progress', {title:subject.title,progress:Math.round(progress*100)}),
       text: changes?.length
-        ? `${subject.title}${subject.isGroup ? '（分组）' : ''} · ${changes.length} 处${subject.isGroup ? '成员' : '结构'}变化`
-        : `${subject.title} · 各年无结构变化`,
+        ? (subject.isGroup ? t('host.timeline.members_count', {title:subject.title,count:changes.length}) : t('host.timeline.structure_count', {title:subject.title,count:changes.length}))
+        : t('host.timeline.no_changes', {title:subject.title}),
       legend: changes?.length ? (subject.isGroup ? NODE_CHANGE_GROUP_LEGEND : NODE_CHANGE_LEGEND) : [],
     });
   }
@@ -427,10 +428,10 @@ export function renderEntityTimelineContent({
       return btn;
     };
     const pendingTotal = caseChanges.items.filter((i) => i.reviewState === '待核').length;
-    const caseCount = pendingTotal ? `${caseChanges.items.length} · ${pendingTotal}待核` : `${caseChanges.items.length}`;
+    const caseCount = pendingTotal ? t('host.timeline.pending_count', {total:caseChanges.items.length,pending:pendingTotal}) : `${caseChanges.items.length}`;
     tabs.append(
-      makeTab('entity', entity?.title || '本机构'),
-      makeTab('case', '全案变化', caseCount),
+      makeTab('entity', entity?.title || t('host.timeline.panel.this_institution')),
+      makeTab('case', t('host.timeline.panel.all_changes'), caseCount),
     );
     scroll.appendChild(tabs);
   }
@@ -513,19 +514,19 @@ export function renderEntityTimelineContent({
   }
 
   if (!entity) {
-    scroll.appendChild(html('div', 'font-size:12px;color:#756156;padding-top:6px;', '点选一个机构，这里列出它的逐条记载'));
+    scroll.appendChild(html('div', 'font-size:12px;color:#756156;padding-top:6px;', t('host.timeline.panel.select_an_institution_to_list_its_records_here')));
     measure();
     return { viewport, scroll };
   }
   if (!events.length) {
-    scroll.appendChild(html('div', 'font-size:12px;color:#756156;', '没有记载'));
+    scroll.appendChild(html('div', 'font-size:12px;color:#756156;', t('host.timeline.panel.no_records')));
     measure();
     return { viewport, scroll };
   }
   // 变化类型与待核筛选只决定列出哪些记载；类型选项按本机构全部记载统计，隐藏的类型不影响其他视图
   const pendingCount = events.filter((ev) => isTimelineEventPending(ev, relationsByTimepoint)).length;
   const onlyPending = Boolean(kindFilter?.onlyPending && pendingCount > 0);
-  let shownEvents = kindFilter ? filterTimelineEvents(events, kindFilter.hidden) : events;
+  let shownEvents = kindFilter ? filterTimelineEvents(events, kindFilter.hidden, eventLabels) : events;
   if (onlyPending) {
     shownEvents = shownEvents.filter((ev) => isTimelineEventPending(ev, relationsByTimepoint));
   }
@@ -546,7 +547,7 @@ export function renderEntityTimelineContent({
     }));
   }
   if (!shownEvents.length) {
-    scroll.appendChild(html('div', 'font-size:12px;color:#756156;padding:2px 6px;', '所选条件下没有记载'));
+    scroll.appendChild(html('div', 'font-size:12px;color:#756156;padding:2px 6px;', t('host.timeline.panel.no_records_match_the_selected_filters')));
     measure();
     return { viewport, scroll };
   }
@@ -587,7 +588,7 @@ export function renderEntityTimelineContent({
     // 原文只给年代区间（如“庆历初”1041–1043）时写整个区间，不写成单一年份，免得读成确定年份
     const spanStart = Number(event.item.year_start), spanEnd = Number(event.item.year_end);
     const ranged = dated && event.item.time_type === 'bounded' && Number.isFinite(spanStart) && Number.isFinite(spanEnd) && spanEnd > spanStart;
-    const yearText = !dated ? '未详年份' : ranged ? `${spanStart}–${spanEnd}年` : `${rowYear}年`;
+    const yearText = !dated ? t('host.timeline.panel.year_unknown') : ranged ? t('host.year_range', {start:spanStart,end:spanEnd}) : t('host.year', {year:rowYear});
     // 只编辑本机构自己的记载；随统称继承来的记载属于统称，不在这里改
     const editable = Boolean(editor) && !event.item.inheritedFrom;
     const editing = editable && editor.state?.id === event.id;
@@ -599,18 +600,18 @@ export function renderEntityTimelineContent({
     row.appendChild(date);
     const body = html('div', 'margin-top:3px;font-size:12.5px;line-height:1.6;color:#563905;');
     const cls = displayEventClassification(event.item, eventLabels);
-    body.appendChild(html('span', 'display:inline-block;background:#563905;color:#fff;font-size:11px;line-height:17px;padding:0 4px;border-radius:2px;margin-right:6px;vertical-align:1px;', cls.badge));
+    body.appendChild(html('span', 'display:inline-block;background:#563905;color:#fff;font-size:11px;line-height:17px;padding:0 4px;border-radius:2px;margin-right:6px;vertical-align:1px;', translateLabel(cls.badge)));
     if (cls.isPending) {
-      body.appendChild(html('span', 'font-size:11px;color:#9a493b;margin-right:5px;', '待核'));
+      body.appendChild(html('span', 'font-size:11px;color:#9a493b;margin-right:5px;', translateLabel('待核')));
     } else if (cls.isNonChange) {
-      body.appendChild(html('span', 'font-size:11px;color:#918069;margin-right:5px;', '非变化'));
+      body.appendChild(html('span', 'font-size:11px;color:#918069;margin-right:5px;', translateLabel('非变化')));
     }
-    body.appendChild(document.createTextNode(String(event.item.event || '未载事件').trim()));
+    body.appendChild(document.createTextNode(String(event.item.event || t('host.timeline.panel.event_not_recorded')).trim()));
     row.appendChild(body);
     const inherited = event.item.inheritedFrom ? entityMap.get(event.item.inheritedFrom.collectiveId) : null;
     if (inherited) {
       const sub = html('div', 'display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;');
-      sub.appendChild(html('span', 'flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;', '随统称'));
+      sub.appendChild(html('span', 'flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;', t('host.timeline.panel.via_collective_entry')));
       const name = html('span', 'color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;', inherited.title);
       name.addEventListener('click', (pointer) => {
         pointer.stopPropagation();
@@ -621,13 +622,13 @@ export function renderEntityTimelineContent({
     }
     const dutyState = event.item?.duty_state || '';
     if (dutyState) {
-      const label = dutyState === 'none' ? '名存实废·无职事'
-        : dutyState === 'residual' ? '名存实废·残余职事'
-        : dutyState === 'added' ? '新增职事'
-        : dutyState === 'full' ? '全部职事' : '';
-      if (label) {
+      const dutyLabel = dutyState === 'none' ? t('host.timeline.panel.nominal_only_no_duties')
+        : dutyState === 'residual' ? t('host.timeline.panel.nominal_only_residual_duties')
+        : dutyState === 'added' ? t('host.timeline.panel.duties_added')
+        : dutyState === 'full' ? t('host.timeline.panel.full_duties') : '';
+      if (dutyLabel) {
         const sub = html('div', 'display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;');
-        sub.appendChild(html('span', 'flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;', label));
+        sub.appendChild(html('span', 'flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;', dutyLabel));
         row.appendChild(sub);
       }
     }
@@ -635,11 +636,11 @@ export function renderEntityTimelineContent({
       const other = entityMap.get(relation.otherId);
       if (!other) continue;
       const sub = html('div', 'display:flex;align-items:baseline;gap:6px;margin:3px 0 0 14px;font-size:11.5px;line-height:1.5;color:#756156;');
-      sub.appendChild(html('span', 'flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;', relation.label));
+      sub.appendChild(html('span', 'flex:none;background:#e6dcd4;color:#563905;font-size:10.5px;line-height:16px;padding:0 4px;border-radius:2px;', translateLabel(relation.label)));
       const selectedRelation = selectedRelationId === relation.relation?.id;
       if (selectedRelation) sub.style.background = '#e6dcd4b3';
       const name = html('span', `color:#563905;cursor:pointer;border-bottom:1px dotted #91806999;${selectedRelation ? 'font-weight:600;' : ''}`, `${relation.outgoing ? '→ ' : '← '}${other.title}`);
-      name.title = '查看这条关系：层级展开到两端，详情显示依据';
+      name.title = t('host.timeline.panel.show_both_institutions_in_the_hierarchy_and_view_the_supporting_evidence');
       name.addEventListener('click', (pointer) => {
         pointer.stopPropagation();
         remember(`${event.id}`);
@@ -647,7 +648,7 @@ export function renderEntityTimelineContent({
       });
       sub.appendChild(name);
       if (relation.relation?.change_review_status === '待核') {
-        sub.appendChild(html('span', 'font-size:10.5px;color:#9a493b;', '待核'));
+        sub.appendChild(html('span', 'font-size:10.5px;color:#9a493b;', translateLabel('待核')));
       }
       row.appendChild(sub);
       // 关系的判定依据各自挂在该关系子行下，不与主时间点的判定依据混并
@@ -657,7 +658,7 @@ export function renderEntityTimelineContent({
         const relDisclosure = renderJudgmentDisclosure(
           document,
           relDetails,
-          relDetails.issues.length ? `关系判定依据（${relDetails.issues[0].split('：')[0]}）` : '关系判定依据',
+          relDetails.issues.length ? t('host.timeline.relation_assessment_note', {issue:translateLabel(relDetails.issues[0].split('：')[0])}) : t('host.timeline.panel.relationship_assessment'),
         );
         if (relDisclosure) row.appendChild(relDisclosure);
       }
@@ -668,16 +669,16 @@ export function renderEntityTimelineContent({
       const disclosure = renderJudgmentDisclosure(
         document,
         tpDetails,
-        tpDetails.issues.length ? `判定依据（${tpDetails.issues[0].split('：')[0]}）` : '判定依据',
+        tpDetails.issues.length ? t('host.timeline.assessment_note', {issue:translateLabel(tpDetails.issues[0].split('：')[0])}) : t('host.timeline.panel.assessment'),
       );
       if (disclosure) row.appendChild(disclosure);
     }
     row.dataset.timepointId = String(event.id);
     if (editable) {
-      const edit = html('button', `position:absolute;right:6px;top:3px;border:0;padding:0;background:none;font:inherit;font-size:12px;line-height:16px;cursor:pointer;color:${editing ? '#563905' : '#918069'};border-bottom:1px dotted #918069;opacity:${editing ? 1 : 0};`, editing ? '收起' : '编辑');
+      const edit = html('button', `position:absolute;right:6px;top:3px;border:0;padding:0;background:none;font:inherit;font-size:12px;line-height:16px;cursor:pointer;color:${editing ? '#563905' : '#918069'};border-bottom:1px dotted #918069;opacity:${editing ? 1 : 0};`, editing ? translateLabel('收起') : t('host.timeline.panel.edit'));
       edit.type = 'button';
       edit.className = 'timepoint-edit-action';
-      edit.title = `编辑这条记载（T${event.id}）`;
+      edit.title = t('host.timeline.edit_record', {id:event.id});
       row.addEventListener('mouseenter', () => { edit.style.opacity = '1'; });
       row.addEventListener('mouseleave', () => { if (!editing) edit.style.opacity = '0'; });
       edit.addEventListener('focus', () => { edit.style.opacity = '1'; });
@@ -786,15 +787,17 @@ export function createEntityTimelinePanel({ getMount, data, selection, layout, a
   const pendingJudgmentFetches = new Set();
   const ensureEntityJudgments = (entityId) => {
     if (entityId == null || typeof globalThis.fetch !== 'function') return null;
-    const key = String(entityId);
+    const id = String(entityId);
+    const version = revision?.version?.() ?? '';
+    const key = JSON.stringify([id, version]);
     if (judgmentCache.has(key)) return judgmentCache.get(key);
     if (!pendingJudgmentFetches.has(key)) {
       pendingJudgmentFetches.add(key);
-      globalThis.fetch(`/api/change-judgments/entity/${encodeURIComponent(key)}`)
+      globalThis.fetch(`/api/change-judgments/entity/${encodeURIComponent(id)}`)
         .then((res) => (res.ok ? res.json() : null))
         .then((payload) => {
           judgmentCache.set(key, payload || { timepoints: {}, relations: {} });
-          if (String(selection.entity()?.id ?? '') === key) rerender();
+          if (String(selection.entity()?.id ?? '') === id && (revision?.version?.() ?? '') === version) rerender();
         })
         .catch(() => {
           judgmentCache.set(key, { timepoints: {}, relations: {} });
@@ -865,7 +868,17 @@ export function createEntityTimelinePanel({ getMount, data, selection, layout, a
       state: editState,
       locked: Boolean(revision.locked?.()),
       onStart(event) {
-        editState = { entityId: entity.id, id: event.id, form: timepointFormValues(event.item, entity.type), reason: '', error: '', saving: false, focusKey: 'event' };
+        editState = {
+          entityId: entity.id,
+          id: event.id,
+          form: timepointFormValues(event.item, entity.type),
+          legacyEventType: String(event.item?.event_type || ''),
+          originalChangeGroup: String(event.item?.change_group || ''),
+          reason: '',
+          error: '',
+          saving: false,
+          focusKey: 'event',
+        };
         rerender();
       },
       onCancel() { editState = null; rerender(); },
@@ -874,11 +887,11 @@ export function createEntityTimelinePanel({ getMount, data, selection, layout, a
       },
       onDelete() {
         submit((point, current) => {
-          if (!point) throw new Error('记载不存在');
+          if (!point) throw new Error(t('host.timeline.panel.record_not_found'));
           // 修订服务会连带删除挂在这条记载上的关系及其引用，删除前写明数量
           const relations = (data.get().timelineRelations || []).filter((row) => [row.subject_id, row.object_id].map(String).includes(String(point.id)));
-          const tail = relations.length ? `\n将同时删除挂在这条记载上的 ${relations.length} 条关系及其引文。` : '';
-          if (!globalThis.confirm?.(`删除记载 T${point.id}「${point.time || point.raw_time || ''} ${point.event || ''}」？${tail}\n删除先存为草稿，提交前可撤销。`)) return null;
+          const tail = relations.length ? t('host.timeline.delete_related', {count: relations.length}) : '';
+          if (!globalThis.confirm?.(t('host.timeline.delete_confirm', {id: point.id, time: point.time || point.raw_time || '', event: point.event || '', tail}))) return null;
           return buildTimepointDelete({ point, reason: current.reason, entityTitle: entity.title });
         });
       },
@@ -938,18 +951,18 @@ function renderEntityTimelineStrip(svg) {
     layer.appendChild(svgElement("line", { x1: 88.53, x2: 261.28, y1: baseline + 14.4, y2: baseline + 14.4, stroke: "#351704", "stroke-width": 0.82 }));
   };
   const absent = layout.absent();
-  if (!absent) sectionHeading("时间线", titleY);
+  if (!absent) sectionHeading(t('host.timeline.panel.timeline'), titleY);
   // 选中了某条记载（详情原文正在高亮它的引文）时，标题行右端给出“取消选择”
   const quoteFocus = selection.quoteFocus?.();
   const quoteCancelShown = !absent && !layout.state.timelinePanelCollapsed && quoteFocus && quoteFocus.entityId === selection.entity()?.id;
   if (quoteCancelShown) {
     const cancel = svgElement("g", { class: "detail-evidence-action timeline-quote-cancel", role: "button", tabindex: "0", style: "cursor:pointer;" });
-    cancel.setAttribute("aria-label", "取消选择这条记载，撤销原文中的引文高亮");
+    cancel.setAttribute("aria-label", t('host.timeline.panel.deselect_this_record_and_clear_the_quotation_highlight'));
     const text = svgElement("text", { class: "detail-cancel-action-text", x: right, y: titleY, "text-anchor": "end", fill: "#563905", "font-size": 14 });
-    text.textContent = "× 取消选择";
+    text.textContent = t('host.timeline.panel.deselect');
     const hit = svgElement("rect", { x: right - 80, y: titleY - 21, width: 80, height: 30, fill: "transparent" });
     const tip = svgElement("title");
-    tip.textContent = "取消选择这条记载，撤销原文中的引文高亮（年份不变）";
+    tip.textContent = t('host.timeline.panel.deselect_this_record_and_clear_the_quotation_highlight_keep_the_current_year');
     cancel.append(hit, text, tip);
     const run = (event) => { event.preventDefault(); event.stopPropagation(); actions.clearQuote?.(); };
     cancel.addEventListener("click", run);
@@ -957,17 +970,17 @@ function renderEntityTimelineStrip(svg) {
     cancel.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") run(event); });
     layer.appendChild(cancel);
   }
-  sectionHeading("详情", detailTitleY);
+  sectionHeading(t('host.timeline.panel.details'), detailTitleY);
   const detailHeadingNodes = [...layer.children].slice(-2);
   svg.appendChild(layer);
   if (!absent) {
     layer.appendChild(layout.foldToggle({
-      name: "时间线", baseline: titleY, arrowX: 156, collapsed: layout.state.timelinePanelCollapsed,
+      name: t('host.timeline.panel.timeline'), baseline: titleY, arrowX: 156, collapsed: layout.state.timelinePanelCollapsed,
       onFlip: () => { layout.state.timelinePanelCollapsed = !layout.state.timelinePanelCollapsed; },
     }));
   }
   layer.appendChild(layout.foldToggle({
-    name: "详情", baseline: detailTitleY, arrowX: 136, collapsed: layout.state.detailPanelCollapsed,
+    name: t('host.timeline.panel.details'), baseline: detailTitleY, arrowX: 136, collapsed: layout.state.detailPanelCollapsed,
     onFlip: () => { layout.state.detailPanelCollapsed = !layout.state.detailPanelCollapsed; },
   }));
   detailHeadingNodes.push(layer.lastElementChild);
@@ -988,7 +1001,6 @@ function renderEntityTimelineStrip(svg) {
   const yearActive = selection.timeActive() && !(rangeStart === selection.yearMin && rangeEnd === selection.yearMax);
   const filterPlacement = { top: titleY - 13 - listTop, right: quoteCancelShown ? 92 : 2 };
   const activeCaseChanges = selection.institutionEvolutionActive() ? (selection.caseChanges?.() || null) : null;
-  if (!activeCaseChanges?.items?.length && timelineScope === 'case') timelineScope = 'entity';
   const entityJudgments = entity ? ensureEntityJudgments(entity.id) : null;
   renderEntityTimelineContent({
     mount: getMount(),

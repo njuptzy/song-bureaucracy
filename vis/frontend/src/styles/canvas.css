@@ -78,7 +78,8 @@
   font-size: 12px;
   pointer-events: none;
 }
-.svg-mount :deep(.detail-cancel-action:hover .detail-cancel-action-text) {
+.svg-mount :deep(.detail-cancel-action:hover .detail-cancel-action-text),
+.svg-mount :deep(.timeline-quote-cancel:hover .detail-cancel-action-text) {
   fill: #563905;
 }
 

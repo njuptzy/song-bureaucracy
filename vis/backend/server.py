@@ -246,7 +246,7 @@ def build_dictionary_verify(
     batch_json = REPO_ROOT / "vis/frontend/src/institution_evolution/batch_change_judgments.json"
     return build_dictionary_verify_payload(
         entity_id,
-        connect_fn=_connect,
+        connect_fn=lambda path: _connect_current_entries() if path == ENTRIES_DB else _connect(path),
         entries_db=ENTRIES_DB,
         dict_db=DICT_DB,
         dict_table=DICT_TABLE,
@@ -277,7 +277,7 @@ def build_change_judgments_for_entity(entity_id: int) -> dict:
     batch_json = REPO_ROOT / "vis/frontend/src/institution_evolution/batch_change_judgments.json"
     return build_entity_change_judgments(
         entity_id,
-        connect_fn=_connect,
+        connect_fn=lambda _path: _connect_current_entries(),
         entries_db=ENTRIES_DB,
         batch_judgments_path=batch_json if batch_json.is_file() else None,
     )
@@ -509,7 +509,7 @@ _institution_evolution_service = InstitutionEvolutionService(
 
 # 草稿预览：有未提交的草稿时，沿革图从“正式库 + 当前草稿”的临时副本生成，加入草稿即可看到，
 # 不必先提交；正式库不动。副本按“正式库指纹 + 草稿指纹”缓存，草稿或正式库一变就重建。
-_draft_preview_lock = threading.Lock()
+_draft_preview_lock = threading.RLock()
 _draft_preview = {"key": None, "db": None, "core": None}
 
 
@@ -537,6 +537,13 @@ def _current_draft_preview():
             if previous and previous != target:
                 previous.unlink(missing_ok=True)
         return dict(_draft_preview)
+
+
+def _connect_current_entries():
+    # Keep the preview file available until its SQLite connection is open.
+    with _draft_preview_lock:
+        preview = _current_draft_preview()
+        return _connect(preview["db"] if preview is not None else ENTRIES_DB)
 
 
 _draft_evolution_service = InstitutionEvolutionService(
