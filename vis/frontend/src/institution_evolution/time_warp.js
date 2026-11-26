@@ -14,6 +14,12 @@ import {
 } from "./model.js";
 import { buildDirectGroups, layout, staffHeightOf, staffRowsOf } from "./layout.js";
 import { renderBandsAndStaff, renderOverlaysAndHover } from "./renderer.js";
+import {
+  buildClusterActiveWarp, buildLayeredClusters, buildLayeredTimeMapping, extractRootGovernancePhases,
+} from "./layered_clusters.js";
+import {
+  measureLayeredView, renderBreadcrumbBar, renderLayeredView,
+} from "./layered_renderer.js";
 
 export {
   NEST_PAD, bindHoverIntent, buildDirectFocus, createHoverIntent,
@@ -32,8 +38,8 @@ const WARP_MAX = 60;
  * @returns {object} 可持久化的沿革视图状态对象
  */
 function currentDirectViewState() {
-  const { directState, sideState } = runtime;
-  return {
+  const { directState, sideState, layeredState } = runtime;
+  const state = {
     expanded: [...directState.expanded].sort((a, b) => a - b),
     collapsed: [...directState.collapsed].sort((a, b) => a - b),
     showUndated: directState.showUndated,
@@ -41,6 +47,8 @@ function currentDirectViewState() {
     focusIds: [...sideState.focusIds],
     focusedId: sideState.selected,
   };
+  if (layeredState?.expandedClusterKey) state.expandedClusterKey = layeredState.expandedClusterKey;
+  return state;
 }
 
 /**
@@ -91,6 +99,11 @@ function restoreDirectViewState(event) {
   if (Array.isArray(state.focusIds)) {
     sideState.focusIds = ids(state.focusIds);
     sideState.selected = sideState.focusIds.has(state.focusedId) ? state.focusedId : [...sideState.focusIds].at(-1) ?? null;
+  }
+  if (runtime.layeredState) {
+    runtime.layeredState.expandedClusterKey = typeof state.expandedClusterKey === "string" && state.expandedClusterKey
+      ? state.expandedClusterKey
+      : null;
   }
   runtime.lastViewStateSignature = JSON.stringify(currentDirectViewState());
   const button = document.getElementById("side-expand");
@@ -389,6 +402,140 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const summaryRows = Number(directState.undatedHidden.length > 0 || directState.undatedShown) + Number(focusKeep != null);
   const footerGap = runtime.EMBED_AXIS ? (14 / Math.max(0.1, runtime.EMBED_SCALE)) : Math.max(38, 22 * summaryRows + 16);
   const HISTORY_H = runtime.EMBED_AXIS ? 0 : 156;
+  // ── 三层聚合与分层展开判定（第 1 层宏观 / 第 2 层原地展开 / 第 3 层单机构详图）
+  if (typeof buildLayeredClusters === "function" && runtime.layeredState) {
+    const rootIdentityList = (model.meta?.case?.rootIdentityIds?.length
+      ? model.meta.case.rootIdentityIds
+      : CONFIG.root.map((title) => model.orgByTitle.get(title)?.id).filter((id) => id != null));
+    const rootOrgsForHeader = rootIdentityList.map((id) => model.orgById.get(id)).filter(Boolean);
+    const parentResolver = preparedContext?.parentOf || runtime.directParentOf;
+    const clusterModel = preparedContext?.clusterModel || buildLayeredClusters(model, {
+      rootIds: rootIdentityList,
+      parentOf: parentResolver,
+      range: [START, END],
+      rootTitle: CONFIG.rootLabel,
+    });
+    if (preparedContext) preparedContext.clusterModel = clusterModel;
+    runtime.layeredState.clusterModel = clusterModel;
+
+    // 校验已记住的展开簇仍有效；无效时安全退回宏观
+    let expandedKey = runtime.layeredState.expandedClusterKey;
+    if (expandedKey && (!clusterModel.trackByKey.has(expandedKey) || clusterModel.trackByKey.get(expandedKey)?.kind !== "stacked_cluster")) {
+      expandedKey = null;
+      runtime.layeredState.expandedClusterKey = null;
+    }
+
+    const useLayeredCanvas = clusterModel.defaultLayer === "macro"
+      && !runtime.layeredState.forceDetail
+      && !sideState.expandAll;
+
+    if (useLayeredCanvas) {
+      const activeLayer = expandedKey ? "expanded" : "macro";
+      runtime.layeredState.activeLayer = activeLayer;
+      runtime.layeredScrollOverflow = activeLayer === "expanded";
+      const expandedCluster = expandedKey ? clusterModel.trackByKey.get(expandedKey) : null;
+      const rootPhases = preparedContext?.rootPhases || extractRootGovernancePhases(model, rootOrgsForHeader, [START, END]);
+      if (preparedContext) preparedContext.rootPhases = rootPhases;
+
+      // 统一计算第 1/2 层时间跨度与非线性拉伸（为右侧独立外部去向套框和短改名阶段留出清晰空间）
+      const mapping = buildLayeredTimeMapping({
+        clusterModel,
+        rootPhases,
+        expandedCluster,
+        baseRange: shownRange,
+        available,
+        distributeFn: distribute,
+      });
+      const layeredRange = mapping.displayRange;
+      runtime.SHOWN_END = layeredRange[1];
+      let layeredWarp = mapping.warp;
+      if (!layeredWarp && expandedCluster && viewRange[0] <= START + 1e-6 && viewRange[1] >= END - 1e-6) {
+        layeredWarp = buildClusterActiveWarp(expandedCluster, model, layeredRange, available, distribute);
+      }
+      runtime.CURRENT_WARP = layeredWarp;
+      const [lr0, lr1] = layeredRange;
+      const layeredX = layeredWarp
+        ? (moment) => plotLeft + warpAt(layeredWarp, moment) * available
+        : (moment) => plotLeft + ((moment - lr0) / Math.max(1e-6, lr1 - lr0)) * available;
+      const layeredInvert = layeredWarp
+        ? (px) => Math.max(lr0, Math.min(lr1, warpInvert(layeredWarp, (px - plotLeft) / available)))
+        : (px) => Math.max(lr0, Math.min(lr1, lr0 + ((px - plotLeft) / Math.max(1e-6, available)) * (lr1 - lr0)));
+      const layeredPlotRight = layeredX(lr1);
+
+      // 同步未定年状态给宿主页脚按钮
+      const allUndatedDirect = clusterModel.undatedDirect || [];
+      directState.undatedHidden = directState.showUndated ? [] : allUndatedDirect;
+      directState.undatedShown = Boolean(directState.showUndated && allUndatedDirect.length > 0);
+      runtime.ROOT_BAND_IDS = new Set(rootOrgsForHeader.map((org) => org.id));
+      runtime.FOCUS_IDS = null;
+      runtime.FOCUS_ROW_COUNT = 0;
+      runtime.FOCUS_NAT = 0;
+      runtime.CTX_ROWS = [];
+
+      const topTrim = runtime.EMBED ? 4 : 0;
+      if (measureOnly) {
+        const geo = measureLayeredView({
+          model,
+          clusterModel,
+          expandedClusterKey: expandedKey,
+          rootPhases,
+          rootEnd: mapping.rootEnd,
+          hasRightDestZone: mapping.hasRightDestZone,
+          x: layeredX,
+          plotLeft,
+          plotRight: layeredPlotRight,
+          width,
+          footerGap,
+          HISTORY_H,
+          TOP_TRIM: topTrim,
+          EMBED_AXIS: runtime.EMBED_AXIS,
+          viewportHeight: 0,
+          showUndated: directState.showUndated,
+        });
+        return { width, height: geo.height - topTrim, selected: false, usesBreadcrumb: true };
+      }
+
+      renderBreadcrumbBar({
+        layer: activeLayer,
+        rootId: rootIdentityList[0] ?? null,
+        rootTitle: CONFIG.rootLabel,
+        directCount: clusterModel.directCount,
+        expandedCluster,
+        breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
+        onSelectRootMacro: () => runtime.actions.collapseCluster(),
+        onCollapseCluster: () => runtime.actions.collapseCluster(),
+        onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
+      });
+      return renderLayeredView({
+        svg,
+        model,
+        clusterModel,
+        expandedClusterKey: expandedKey,
+        rootPhases,
+        rootEnd: mapping.rootEnd,
+        hasRightDestZone: mapping.hasRightDestZone,
+        x: layeredX,
+        invert: layeredInvert,
+        shownRange: layeredRange,
+        plotLeft,
+        plotRight: layeredPlotRight,
+        width,
+        footerGap,
+        HISTORY_H,
+        TOP_TRIM: topTrim,
+        EMBED_AXIS: runtime.EMBED_AXIS,
+        viewportHeight,
+        showUndated: directState.showUndated,
+        warp: layeredWarp,
+        selectedIds: sideState.focusIds,
+        activeSelectedId: sideState.selected,
+        actions: runtime.actions,
+      });
+    }
+    runtime.SHOWN_END = END;
+    runtime.layeredState.activeLayer = "detail";
+    runtime.layeredScrollOverflow = false;
+  }
   runtime.FOCUS_IDS = focusKeep;
   runtime.FOCUS_ROW_COUNT = 0;
   runtime.FOCUS_NAT = 0;
@@ -536,6 +683,18 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
 
   const renderCtx = { measureOnly, model, focusKeep, shownStart, undatedList, rootHistoryOrgs, shownRange, viewWidth, zoomedStart, plotLeft, right, ROOT_X, linearScale, width, x, invert, available, warp, zoomed, viewLeft, summaryRows, footerGap, HISTORY_H, phaseTop, headerPhases, rootStripOrgs, phasesInStrip, phaseH, rootSelected, rootStaffRows, ROOT_STRIP_BASE, stripH, ROOT_STRIP_H, NOTES_BELOW, ROOT_STRIP_GEOMETRY, bands, itemByOrg, laneBand, layoutBottom, listCells, font, rowH, left, rightEdge, listHeight, bottom, TOP_TRIM, axisY, height, defs, phaseGradient, hatch, chartFrame, root, hoverDetails, gridLayer, branchLayer, bandLayer, itemLayer, linkLayer, textLayer, overlay, phaseTooltipOf };
   Object.assign(renderCtx, renderBandsAndStaff(renderCtx));
+  svg.classed("is-layered-view", false);
+  if (typeof renderBreadcrumbBar === "function" && runtime.layeredState) {
+    renderBreadcrumbBar({
+      layer: "detail",
+      rootId: model.orgByTitle.get(CONFIG.root[0])?.id ?? null,
+      rootTitle: CONFIG.rootLabel,
+      directCount: runtime.layeredState.clusterModel?.directCount || 0,
+      expandedCluster: null,
+      breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
+      onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
+    });
+  }
   return renderOverlaysAndHover(renderCtx);
 }
 

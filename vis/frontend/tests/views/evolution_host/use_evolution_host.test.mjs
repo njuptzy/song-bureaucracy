@@ -338,3 +338,54 @@ await (async () => {
    const {c,events}=harness();c.institutionEvolutionActive.value=false;c.run({data:{type:'evolution:external-relation',id:142,source:96,target:97}});assert.equal(events.length,0);
   });
 })();
+
+// ── layered_breadcrumb_navigation ──
+await (async () => {
+  test('drilling to a subordinate pushes breadcrumb trail and returning restores root macro or expanded cluster', async () => {
+    const fixture = hostFixture();
+    fixture.host.connect();
+    fixture.send({ type: 'evolution:case', rootId: 60, start: 960, end: 1083, relationEntityIds: [60, 68] });
+    assert.deepEqual(fixture.host.state.breadcrumbTrail, []);
+
+    // 从枢纽机构（60）的第 2 层展开簇钻入下级机构（68）第 3 层详图
+    fixture.send({
+      type: 'evolution:navigate-root',
+      action: 'drill',
+      entityId: 68,
+      fromClusterKey: 'ext:608',
+      fromClusterLabel: '太府寺系（×5）',
+      fromDirectCount: 53,
+    });
+    assert.equal(fixture.host.currentCase.value.rootId, 68);
+    assert.equal(fixture.host.state.breadcrumbTrail.length, 1);
+    assert.equal(fixture.host.state.breadcrumbTrail[0].entityId, 60);
+    assert.equal(fixture.host.state.breadcrumbTrail[0].expandedClusterKey, 'ext:608');
+
+    // 新 iframe 就绪后宿主立即回传面包屑栈
+    fixture.host.state.ready = false;
+    fixture.send({ type: 'evolution:case', rootId: 68, start: 960, end: 1211, relationEntityIds: [68] });
+    const crumbMsg = fixture.messages.filter(m => m.type === 'evolution:breadcrumb').at(-1);
+    assert.ok(crumbMsg);
+    assert.equal(crumbMsg.trail.length, 1);
+    assert.equal(crumbMsg.trail[0].entityId, 60);
+
+    // 点面包屑里的簇节点返回机构 60，同时请求恢复展开 ext:608
+    fixture.send({
+      type: 'evolution:navigate-root',
+      action: 'return',
+      entityId: 60,
+      crumbIndex: 0,
+      expandedClusterKey: 'ext:608',
+    });
+    assert.equal(fixture.host.currentCase.value.rootId, 60);
+    assert.deepEqual(fixture.host.state.breadcrumbTrail, []);
+    assert.equal(fixture.host.state.viewStates[60].expandedClusterKey, 'ext:608');
+
+    fixture.host.state.ready = false;
+    fixture.send({ type: 'evolution:case', rootId: 60, start: 960, end: 1083, relationEntityIds: [60, 68] });
+    const returnCrumb = fixture.messages.filter(m => m.type === 'evolution:breadcrumb').at(-1);
+    assert.deepEqual(returnCrumb.trail, []);
+    assert.equal(returnCrumb.initialExpandedClusterKey, 'ext:608');
+    fixture.host.dispose();
+  });
+})();

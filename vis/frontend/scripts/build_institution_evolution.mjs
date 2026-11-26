@@ -445,6 +445,33 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     if (moment != null && moment >= start && moment < end) moments.add(moment);
   }
   const orgIntervals = new Map(scope.orgIds.map((id) => [id, []]));
+  // 为家族内机构收集指向家族外上级的历史归属轨迹（不改变主窗口与存续区段），供三层聚合按真实外部去向分簇。
+  const externalAncestorsByParent = new Map();
+  for (const edge of scope.hierarchy) {
+    if (scope.family.has(edge.child) || scope.family.has(edge.parent)) continue;
+    if (!externalAncestorsByParent.has(edge.child)) externalAncestorsByParent.set(edge.child, new Set());
+    externalAncestorsByParent.get(edge.child).add(edge.parent);
+  }
+  const externalAncestorsOf = (id, memo = new Map()) => {
+    if (memo.has(id)) return memo.get(id);
+    const out = new Set();
+    const queue = [...(externalAncestorsByParent.get(id) || [])];
+    for (let i = 0; i < queue.length; i += 1) {
+      const parent = queue[i];
+      if (out.has(parent)) continue;
+      out.add(parent);
+      for (const next of externalAncestorsByParent.get(parent) || []) queue.push(next);
+    }
+    memo.set(id, out);
+    return out;
+  };
+  const externalEdgesByChild = new Map();
+  for (const edge of scope.hierarchy) {
+    if (!scope.family.has(edge.child) || scope.rootIdentityIds.has(edge.child) || scope.family.has(edge.parent)) continue;
+    if (entityById.get(edge.parent)?.type !== '机构') continue;
+    if (!externalEdgesByChild.has(edge.child)) externalEdgesByChild.set(edge.child, []);
+    externalEdgesByChild.get(edge.child).push(edge);
+  }
   const staffIntervals = new Map();
   const openOrg = new Map();
   const openStaff = new Map();
@@ -612,6 +639,75 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       reason: outside ? '定年记载均在所选范围外，且范围内没有有效截面' : '存在定年记载，但所选机构范围内没有有效截面',
       range: [start, evidenceStop], evidenceTimepointIds: sorted(points.filter((point) => temporalMoment(point) != null).map((point) => point.id)) };
   };
+  const externalParentIds = new Set();
+  const ancestorMemo = new Map();
+  const buildExternalAffiliations = (id, intervals) => {
+    const rawEdges = externalEdgesByChild.get(id) || [];
+    const byParent = new Map();
+    const realSpans = intervals.filter((span) => !span.displayOnly);
+    const inRootStart = realSpans.length ? Math.min(...realSpans.map((span) => span.start)) : null;
+    const inRootEnd = realSpans.length ? Math.max(...realSpans.map((span) => span.end)) : null;
+    for (const edge of rawEdges) {
+      const states = edge.states || [];
+      const relIds = sorted(states.flatMap((state) => [state.id, ...(state.sourceRelationIds || [])]).filter((v) => v != null));
+      let earliest = null;
+      let earliestTime = '';
+      for (const state of states) {
+        const sp = pointById.get(state.subject_timepoint_id);
+        const op = pointById.get(state.object_timepoint_id);
+        const dated = [sp, op].map((pt) => ({ pt, m: timepointMoment(pt) })).filter((entry) => entry.m != null);
+        const eff = dated.length ? dated.reduce((a, b) => (b.m > a.m ? b : a)) : null;
+        if (eff && (earliest == null || eff.m < earliest)) {
+          earliest = eff.m;
+          earliestTime = eff.pt?.raw_time || eff.pt?.time || `${Math.floor(eff.m)}年`;
+        }
+      }
+      const prev = byParent.get(edge.parent);
+      if (!prev || (earliest != null && (prev.start == null || earliest < prev.start))) {
+        byParent.set(edge.parent, {
+          parentId: edge.parent,
+          parentTitle: titleOf(edge.parent),
+          start: earliest,
+          time: earliestTime || '年月未定',
+          relationIds: sorted([...(prev?.relationIds || []), ...relIds]),
+        });
+      } else {
+        prev.relationIds = sorted([...prev.relationIds, ...relIds]);
+      }
+    }
+    for (const span of realSpans) {
+      if (span.exit?.kind !== '移出') continue;
+      for (const target of span.exit.to || []) {
+        if (scope.family.has(target.id) || entityById.get(target.id)?.type !== '机构') continue;
+        if (!byParent.has(target.id)) {
+          byParent.set(target.id, {
+            parentId: target.id,
+            parentTitle: target.title || titleOf(target.id),
+            start: span.end,
+            time: span.endLabel || `${Math.floor(span.end)}年`,
+            relationIds: [],
+          });
+        }
+      }
+    }
+    const entries = [...byParent.values()].sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || a.parentId - b.parentId);
+    // 同一时刻同时存在上下两级外部机构（如太府寺与尚书省户部）时，标注较粗的祖先上级，避免聚合时把同一去向拆裂。
+    return entries.map((entry) => {
+      const sameMomentPeers = entries.filter((other) => other.parentId !== entry.parentId
+        && ((entry.start == null && other.start == null)
+          || (entry.start != null && other.start != null && Math.abs(entry.start - other.start) < 1)));
+      const supersededBy = sameMomentPeers.find((other) => externalAncestorsOf(other.parentId, ancestorMemo).has(entry.parentId))?.parentId ?? null;
+      const phase = entry.start == null
+        ? 'undated'
+        : inRootEnd != null && entry.start >= inRootEnd - 1
+          ? 'post_exit'
+          : inRootStart != null && entry.start < inRootStart - EPS
+            ? 'pre_entry'
+            : 'concurrent';
+      externalParentIds.add(entry.parentId);
+      return { ...entry, phase, ...(supersededBy != null ? { supersededBy } : {}) };
+    });
+  };
   const orgs = scope.orgIds.map((id) => {
     let intervals = orgIntervals.get(id).filter((interval) => interval.end > interval.start + EPS);
     const incoming = scope.hierarchy.filter((edge) => edge.child === id && scope.family.has(edge.parent));
@@ -636,9 +732,20 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       || (point.time_type === 'bounded' && Math.abs(Number(point.year_start) - moment) < EPS)))?.time;
     const ownLabel = (moment) => events.find((event) => event.moment != null && Math.abs(event.moment - moment) < EPS)?.time
       || timeAt(ownPoints, moment) || timeAt(linkedPoints, moment) || timeAt(linkedEntityPoints, moment) || `${Math.floor(moment)}年`;
+    if (scope.rootIdentityIds.has(id)) {
+      for (const span of intervals) {
+        for (const target of span.exit?.to || []) {
+          if (!scope.family.has(target.id) && entityById.get(target.id)?.type === '机构') externalParentIds.add(target.id);
+        }
+      }
+    }
+    const externalAffiliations = scope.family.has(id) && !scope.rootIdentityIds.has(id)
+      ? buildExternalAffiliations(id, intervals)
+      : [];
     return { id, title: titleOf(id), entityType: '机构', hierarchyDepth: scope.depth.get(id) ?? null,
       scopeRole: scope.rootIdentityIds.has(id) ? 'root' : scope.family.has(id) ? 'descendant' : 'related',
       collectiveProvenance: incoming.filter((edge) => edge.viaCollective != null).map((edge) => ({ parent: edge.parent, collective: edge.viaCollective, relationIds: sorted((edge.states || []).flatMap((state) => state.sourceRelationIds || [])) })),
+      ...(externalAffiliations.length ? { externalAffiliations } : {}),
       undated: intervals.length > 0 && intervals.every((interval) => interval.displayOnly), displayOmission,
       existence: existenceOf(id),
       intervals: intervals.map((interval) => ({ ...interval, startLabel: interval.startLabel || ownLabel(interval.start), endLabel: interval.end === end ? '显示范围结束' : interval.endLabel || ownLabel(interval.end) })),
@@ -646,6 +753,22 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       undatedEvents: events.filter((event) => event.moment == null),
       outsideRangeEvents: events.filter((event) => event.moment != null && (event.moment < start || event.moment >= evidenceStop)),
     };
+  });
+  const externalParents = sorted(externalParentIds).map((pid) => {
+    const spans = [];
+    for (let index = 0; index < existenceMoments.length; index += 1) {
+      const moment = existenceMoments[index];
+      const next = existenceMoments[index + 1] ?? end;
+      if (next <= start + EPS || moment >= end - EPS) continue;
+      const alive = Boolean(existenceStateOf(snapshotAt(moment), pid));
+      if (!alive) continue;
+      const a = Math.max(start, moment);
+      const b = Math.min(end, next);
+      const last = spans.at(-1);
+      if (last && Math.abs(last.end - a) < EPS) last.end = b;
+      else spans.push({ start: a, end: b });
+    }
+    return { id: pid, title: titleOf(pid), spans };
   });
   // 改名同一体：新名从改名时点（年代区间取计算锚点）起算。旧名在此之前一直存在的，新名在年代区间内的
   // “可能存在”段只是区间纪年的副产品，机构本身确定存在，只是改名年份未定；不另画，免得主带把确定误画成空心。
@@ -714,6 +837,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     rangeEndIsDisplayCutoff: true,
     note: '由当前数据与共享截面引擎重新生成。区间是截面显示段；年月未定关系仅作虚线范围，不是确切存续。关系两端纪年分别保留。' },
     roots: [...scope.rootIdentityIds], orgs, staff, links,
+    ...(externalParents.length ? { externalParents } : {}),
     officials: Object.fromEntries(sorted(scope.officials).map((id) => [id, titleOf(id)])) };
 }
 

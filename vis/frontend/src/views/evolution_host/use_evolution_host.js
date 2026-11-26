@@ -29,6 +29,8 @@ export const EVOLUTION_MESSAGES = Object.freeze({
   'evolution:warp': { direction: 'frame-to-host', fields: 'warp:AxisWarp|null', meaning: '时间轴分段映射，不能作为历史时间证据' },
   'evolution:external-relation': { direction: 'frame-to-host', fields: 'id:number,source:number,target:number', meaning: '关系详情的两端及记录编号' },
   'evolution:selected': { direction: 'frame-to-host', fields: 'id:number|null', meaning: '动画后的详情目标；null 取消待执行选择' },
+  'evolution:navigate-root': { direction: 'frame-to-host', fields: 'action:drill|return,entityId:number,crumbIndex?:number,expandedClusterKey?:string|null,fromClusterKey?:string|null,fromClusterLabel?:string|null,fromDirectCount?:number|null', meaning: '三层视图钻取进入下级机构第 3 层详图或经面包屑返回上游机构第 1/2 层' },
+  'evolution:breadcrumb': { direction: 'host-to-frame', fields: 'trail:object[],initialExpandedClusterKey?:string|null', meaning: '向子页面同步当前面包屑祖先路径与返回后应恢复展开的簇' },
 });
 
 /** Strict source/origin boundary. Payload interpretation belongs to the store. */
@@ -161,6 +163,8 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     viewStates:{}, restoredSelection:null, replaceInitialState:false, replaceDetailState:false, eventFocus:null,
     undated:{rootId:null,available:false,shown:false},
     changesByRoot:{},
+    breadcrumbTrail:[],
+    pendingExpandedClusterKey:null,
   });
   if(savedViewState && Number.isSafeInteger(Number(savedEntityId))) {
     state.viewStates[Number(savedEntityId)] = sanitizeEvolutionViewState(savedViewState);
@@ -211,6 +215,67 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     const saved=state.viewStates[currentCase.value.rootId];
     if(saved && active.value)post({type:'evolution:restore-view-state',rootId:currentCase.value.rootId,state:sanitizeEvolutionViewState(saved)});
   }
+  function postBreadcrumb() {
+    if(!active.value || !frameRef.value?.contentWindow)return;
+    const payload = {
+      type: 'evolution:breadcrumb',
+      trail: state.breadcrumbTrail.map(item => ({ ...item })),
+    };
+    if (state.pendingExpandedClusterKey !== null) {
+      payload.initialExpandedClusterKey = state.pendingExpandedClusterKey;
+    }
+    post(payload);
+  }
+  function navigateToRoot(message) {
+    const targetId = Number(message?.entityId);
+    const nextDescriptor = descriptorFor(targetId);
+    if (!active.value || !nextDescriptor) return false;
+    if (message.action === 'drill') {
+      const current = currentCase.value;
+      if (current.rootId != null && current.rootId !== targetId) {
+        const existingIndex = state.breadcrumbTrail.findIndex(item => item.entityId === targetId);
+        if (existingIndex >= 0) {
+          state.breadcrumbTrail = state.breadcrumbTrail.slice(0, existingIndex);
+        } else {
+          state.breadcrumbTrail = [
+            ...state.breadcrumbTrail,
+            {
+              entityId: current.rootId,
+              title: current.title,
+              directCount: Number.isSafeInteger(Number(message.fromDirectCount)) ? Number(message.fromDirectCount) : null,
+              expandedClusterKey: typeof message.fromClusterKey === 'string' && message.fromClusterKey ? message.fromClusterKey : null,
+              expandedClusterLabel: typeof message.fromClusterLabel === 'string' && message.fromClusterLabel ? message.fromClusterLabel : null,
+            },
+          ];
+        }
+      }
+      state.pendingExpandedClusterKey = null;
+    } else if (message.action === 'return') {
+      const idx = Number.isSafeInteger(Number(message.crumbIndex)) ? Number(message.crumbIndex) : state.breadcrumbTrail.length - 1;
+      state.breadcrumbTrail = idx >= 0 ? state.breadcrumbTrail.slice(0, idx) : [];
+      state.pendingExpandedClusterKey = typeof message.expandedClusterKey === 'string' && message.expandedClusterKey
+        ? message.expandedClusterKey
+        : '';
+    } else {
+      return false;
+    }
+    // 切换根机构时同步清空旧焦点并写入目标展开簇（用于返回第 2 层）
+    const targetViewState = sanitizeEvolutionViewState({
+      ...state.viewStates[nextDescriptor.rootId],
+      focusIds: [],
+      focusedId: null,
+      ...(typeof state.pendingExpandedClusterKey === 'string' ? { expandedClusterKey: state.pendingExpandedClusterKey } : {}),
+    });
+    state.viewStates[nextDescriptor.rootId] = targetViewState;
+    selectionScheduler.cancel();
+    state.lastSent = nextDescriptor.rootId;
+    state.lastReceived = nextDescriptor.rootId;
+    selection.selectedId.value = nextDescriptor.rootId;
+    state.entity = nextDescriptor;
+    state.caseKey = nextDescriptor.key;
+    syncRoute(true);
+    return true;
+  }
   function postSelection(force=false,restoring=false) {
     const id=selection.selectedId.value ?? null;
     if(!frameRef.value?.contentWindow || !state.ready || (!force && (id===state.lastSent || id===state.lastReceived)))return;
@@ -236,6 +301,8 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
         selection.selectedId.value=state.restoredSelection.selectedId;state.restoredSelection=null;postSelection(true,true);details.refresh();
       }else{state.lastSent=Number(rootId);state.lastReceived=Number(rootId);selection.selectLinked(Number(rootId));}
       postViewState();
+      postBreadcrumb();
+      state.pendingExpandedClusterKey = null;
     }
     if(shouldRender && active.value && (rangeChanged || firstReady)){timeline.refreshWarp();postAxis();}else postAxis();
   }
@@ -270,6 +337,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     if(!state.ready)return;
     if(message.type==='evolution:warp'){state.warp=message.warp||null;if(active.value)timeline.refreshWarp();return;}
     if(message.type==='evolution:external-relation'){details.onExternalRelation(message);return;}
+    if(message.type==='evolution:navigate-root'){navigateToRoot(message);return;}
     if(message.type==='evolution:selected'){
       const id=message.id??null;state.lastReceived=id;state.lastSent=id;selectionScheduler.schedule(id);
     }
@@ -311,8 +379,8 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
   function dispose(){disposed=true;stops.forEach(stop=>stop());channel.dispose();selectionScheduler.dispose();prewarmScheduler.dispose();}
   return {state,descriptorFor,currentCase,active,frameCase,frameKey,frameSrc,frameRef,frameStyle,
     refs:Object.fromEntries(['entity','caseKey','on','range','viewStates','undated'].map(key=>[key,toRef(state,key)])),
-    bindFrame:element=>{frameRef.value=element;},isConnected:()=>connected,connect,start:channel.start,dispose,position,post,postAxis,postViewState,postSelection,
-    focusEntity,applyCase,receiveEvent:channel.receive,syncRoute,
+    bindFrame:element=>{frameRef.value=element;},isConnected:()=>connected,connect,start:channel.start,dispose,position,post,postAxis,postViewState,postBreadcrumb,postSelection,
+    focusEntity,applyCase,navigateToRoot,receiveEvent:channel.receive,syncRoute,
     cancelSelection:selectionScheduler.cancel,scheduleSelection:selectionScheduler.schedule,
     toggleUndated:()=>post({type:'evolution:toggle-undated'}),
   };
@@ -456,6 +524,8 @@ function enterInstitutionEvolutionView(entityId = null, sourceView = selection.m
   const descriptor = host.descriptorFor(focus?.id);
   if (!descriptor) return;
   // 正常进入先看全貌；详情仍显示入口机构。撤回走独立的状态恢复路径。
+  if (Array.isArray(host.state.breadcrumbTrail)) host.state.breadcrumbTrail = [];
+  host.state.pendingExpandedClusterKey = null;
   host.state.viewStates[descriptor.rootId] = sanitizeEvolutionViewState({
     ...host.state.viewStates[descriptor.rootId], focusIds: [], focusedId: null,
   });
@@ -474,6 +544,8 @@ function leaveInstitutionEvolutionView() {
   const target = evolutionHierarchyTarget();
   host.state.on = false;
   host.state.warp = null;
+  if (Array.isArray(host.state.breadcrumbTrail)) host.state.breadcrumbTrail = [];
+  host.state.pendingExpandedClusterKey = null;
   host.syncRoute(false);
   if (target) actions.returnHierarchy({ ...target, reason: "evolution-entry" });
   actions.render();

@@ -2465,7 +2465,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       const owner = target.closest?.('.staff-row, .staff-header, .staff-change, .event-note-mark, text[data-full], .external-endpoint-badge, .band, .ctx-label, .direct-toggles > g[data-entity-id]');
       const rawId = owner?.closest('[data-entity-id]')?.getAttribute('data-entity-id');
       if (rawId == null) return null;
-      return { id: Number(rawId), reorder: owner.matches('.band, .ctx-label, .direct-toggles > g'), detail: hoverDetails.get(owner) };
+      return { id: Number(rawId), reorder: false, detail: hoverDetails.get(owner) };
     },
   });
   runtime.zoomCtx = { width, axisY, plotLeft, plotRight, x, invert, root, paintHistory, hint };

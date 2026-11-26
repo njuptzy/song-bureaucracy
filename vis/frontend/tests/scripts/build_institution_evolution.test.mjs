@@ -67,11 +67,11 @@ test('单独打开下级机构时，范围覆盖入边上级端点，不漏掉�
     collectiveEntityIds: [], collectiveInstanceEdges: [], changeRelations: [],
   };
   const out = buildInstitutionSkeleton(data, 2);
-  assert.deepEqual(out.meta.range, [1001, 1003]);
+  assert.deepEqual(out.meta.evidenceRange, [1001, 1003]);
   const root = out.orgs.find((org) => org.id === 2);
   assert.equal(root.displayOmission, null);
   // 自身见存早于上级关系生效：先保留无有效上级的一段，再展示真实隶属。
-  assert.deepEqual(root.intervals.map((span) => [span.start, span.end, span.parents]), [[1001, 1002, []], [1002, 1003, [1]]]);
+  assert.deepEqual(root.intervals.map((span) => [span.start, span.end, span.parents]), [[1001, 1002, []], [1002, out.meta.range[1], [1]]]);
   assert.deepEqual(out.orgs.map((org) => org.id), [2]);
   // Explicit user bounds still win, even if they exclude the relationship date.
   assert.deepEqual(buildInstitutionSkeleton(data, 2, { start: 1001, end: 1002 }).meta.range, [1001, 1002]);
@@ -97,9 +97,9 @@ test('单独打开统称实例时也评估派生入边的上级端点年份', ()
   data.evolutionEdges = [];
   data.staffEdges = [];
   const out = buildInstitutionSkeleton(data, 3);
-  assert.deepEqual(out.meta.range, [1002, 1021]);
+  assert.deepEqual(out.meta.evidenceRange, [1002, 1021]);
   assert.equal(out.orgs[0].displayOmission, null);
-  assert.deepEqual(out.orgs[0].intervals.map((span) => [span.start, span.end, span.parents]), [[1002, 1020, []], [1020, 1021, [1]]]);
+  assert.deepEqual(out.orgs[0].intervals.map((span) => [span.start, span.end, span.parents]), [[1002, 1020, []], [1020, out.meta.range[1], [1]]]);
 });
 
 test('从当前时间点重建断续，不依赖旧案例；不明编制和隶属保留为显示占位', () => {
@@ -166,15 +166,15 @@ test('通用导出按改名事件端点定年，不以来源始置年替代；�
   assert.equal(skeleton.links[0].moment, null);
   const evidence = {
     timepoints: Object.values(data.timepoints).flat(),
-    relations: [{ id: 105, subject_id: 21, object_id: 41, relation_type: '前后演变', quotation: '1005年由机构2改名为机构4。' }],
-    citations: {}, buildRecords: {},
+    relations: [{ id: 105, subject_id: 21, object_id: 41, relation_type: '前后演变' }],
+    citations: { R105: [{ id: 1, quotation: '1005年由机构2改名为机构4。' }] }, buildRecords: {},
   };
   const out = enrichInstitutionData(skeleton, data, evidence);
   assert.equal(out.links[0].moment, 1005);
   assert.equal(out.links[0].sourceMoment, 1000);
   assert.equal(out.links[0].targetMoment, 1005);
   assert.equal(out.links.length, 1);
-  assert.ok(out.relationEvidence.R105.quotation);
+  assert.ok(out.relationEvidence.R105.citations.length);
   assert.equal(out.relationDisplayDiagnostics.length, 1);
 });
 
@@ -297,6 +297,35 @@ test('单端改名、改置合并、年月日精度不一致与同时竞争后�
   }
 });
 
+test('两端同为同一年代区间（如庆历初 1041–1043）的改名构成根身份，区间不同则拒绝', () => {
+  const bounded = (data, end) => {
+    for (const p of [data.timepoints[1][1], data.timepoints[2][0]]) Object.assign(p, { time_type: 'bounded', year_start: 1010, year_end: end });
+  };
+  const data = renameFixture();
+  data.evolutionEdges = [data.evolutionEdges[0]];
+  bounded(data, 1012);
+  assert.deepEqual(rootRenameIdentity(data, 1).ids, [1, 2]);
+  const mismatched = renameFixture();
+  mismatched.evolutionEdges = [mismatched.evolutionEdges[0]];
+  bounded(mismatched, 1012);
+  mismatched.timepoints[2][0].year_end = 1013;
+  assert.deepEqual(rootRenameIdentity(mismatched, 1).ids, [1]);
+});
+
+test('年代区间改名：新名从区间锚点起算，旧名仍在的区间内不另画新名的可能存在段', () => {
+  const data = renameFixture();
+  data.evolutionEdges = [data.evolutionEdges[0]];
+  data.timepoints[2] = [data.timepoints[2][0]];
+  data.hierarchyEdges = [];
+  for (const p of [data.timepoints[1][1], data.timepoints[2][0]]) Object.assign(p, { time_type: 'bounded', year_start: 1010, year_end: 1012 });
+  data.timepoints[2][0].lifecycle_effect = 'activate';
+  const out = buildInstitutionSkeleton(data, 1);
+  const renamed = out.orgs.find(org => org.id === 2);
+  assert.ok(renamed.existence.length > 0);
+  assert.ok(renamed.existence.every(part => part.start >= 1012), JSON.stringify(renamed.existence));
+  assert.ok(renamed.intervals.every(span => span.start >= 1012), JSON.stringify(renamed.intervals));
+});
+
 test('改名端点必须属于关系两端机构，同年粗精度竞争保守拒绝', () => {
   const data = renameFixture();
   data.evolutionEdges = [data.evolutionEdges[0]];
@@ -336,7 +365,7 @@ test('曾属下级的离开后记载和编制端点不撑大窗口，退出当�
   const data = formerChildFixture();
   assert.deepEqual(resolveInstitutionRange(data, collectInstitutionScope(data, 1)), [1000, 1201]);
   const out = buildInstitutionSkeleton(data, 1);
-  assert.deepEqual(out.meta.range, [1000, 1011]);
+  assert.deepEqual(out.meta.evidenceRange, [1000, 1011]);
   const child = out.orgs.find(org => org.id === 2);
   assert.deepEqual(child.intervals.map(span => [span.start, span.end]), [[1000, 1010]]);
   assert.equal(child.events.at(-1).id, 22);
@@ -352,8 +381,8 @@ test('曾属下级重新归属时保留后段及其变化，不裁成首次归�
   data.timepoints[2].push(point(24, 2, 1220, '复归原属机构', 'affiliation_change'), point(25, 2, 1225));
   data.hierarchyEdges[0].states.push({ id: 104, subject_timepoint_id: 12, object_timepoint_id: 24 });
   const out = buildInstitutionSkeleton(data, 1);
-  assert.deepEqual(out.meta.range, [1000, 1226]);
-  assert.deepEqual(out.orgs.find(org => org.id === 2).intervals.map(span => [span.start, span.end]), [[1000, 1010], [1220, 1226]]);
+  assert.deepEqual(out.meta.evidenceRange, [1000, 1226]);
+  assert.deepEqual(out.orgs.find(org => org.id === 2).intervals.map(span => [span.start, span.end]), [[1000, 1010], [1220, out.meta.range[1]]]);
 });
 
 test('根撤后明确的职事交接记载保留，不能以最后存续年裁断', () => {
@@ -369,7 +398,7 @@ test('根撤后明确的职事交接记载保留，不能以最后存续年裁�
 test('显式范围优先，单侧范围仅精化另一端', () => {
   const data = formerChildFixture();
   assert.deepEqual(buildInstitutionSkeleton(data, 1, { start: 960, end: 1250 }).meta.range, [960, 1250]);
-  assert.deepEqual(buildInstitutionSkeleton(data, 1, { start: 960 }).meta.range, [960, 1011]);
+  assert.deepEqual(buildInstitutionSkeleton(data, 1, { start: 960 }).meta.evidenceRange, [960, 1011]);
   assert.deepEqual(buildInstitutionSkeleton(data, 1, { end: 1250 }).meta.range, [1000, 1250]);
 });
 
@@ -377,7 +406,7 @@ test('根直接绑定的较晚编制证据不因未见有效截面被裁掉', ()
   const data = formerChildFixture();
   data.staffEdges[0].org = 1;
   data.staffEdges[0].states[0].subject_timepoint_id = 11;
-  assert.deepEqual(buildInstitutionSkeleton(data, 1).meta.range, [1000, 1201]);
+  assert.deepEqual(buildInstitutionSkeleton(data, 1).meta.evidenceRange, [1000, 1201]);
 });
 
 test('全部未定年时不凭范围精化伪造精确存续', () => {
@@ -394,15 +423,17 @@ test('后来关系复用下属旧端点时按关系生效时间判断，不借�
   data.staffEdges[0].states[0].subject_timepoint_id = 21;
   data.timepoints[3].push(point(33, 3, 1200));
   data.hierarchyEdges[1].states.push({ id: 105, subject_timepoint_id: 33, object_timepoint_id: 21 });
-  assert.deepEqual(buildInstitutionSkeleton(data, 1).meta.range, [1000, 1011]);
+  assert.deepEqual(buildInstitutionSkeleton(data, 1).meta.evidenceRange, [1000, 1011]);
 });
 
 test('精化复用的区间与显式窄窗口重新计算一致', () => {
   for (const data of [formerChildFixture(), fixture()]) {
     const refined = buildInstitutionSkeleton(data, 1);
     const recomputed = buildInstitutionSkeleton(data, 1, { start: refined.meta.range[0], end: refined.meta.range[1] });
-    assert.deepEqual(refined.orgs, recomputed.orgs);
-    assert.deepEqual(refined.staff, recomputed.staff);
+    // 区间与存在状态必须一致；记载归属与无截面原因按证据窗口划分，显式窗口则以所给范围为准，二者不比
+    const shape = (rows) => rows.map(({ events, outsideRangeEvents, displayOmission, ...row }) => row);
+    assert.deepEqual(shape(refined.orgs), shape(recomputed.orgs));
+    assert.deepEqual(shape(refined.staff), shape(recomputed.staff));
     assert.deepEqual(refined.links, recomputed.links);
   }
 });
@@ -419,7 +450,7 @@ function independentOfficeRecordFixture() {
 test('有效编制中的官职独立记载扩展机构范围并保留展示事件', () => {
   const data = independentOfficeRecordFixture();
   const out = buildInstitutionSkeleton(data, 1);
-  assert.deepEqual(out.meta.range, [960, 974]);
+  assert.deepEqual(out.meta.evidenceRange, [960, 974]);
   assert.equal(out.staff[0].events.find(event => event.id === 22)?.time, '973年');
   assert.equal(out.orgs[0].events.some(event => event.id === 22), false);
 });
@@ -439,7 +470,7 @@ test('同名官职同时属于多机构时不把无归属独立记载分给每�
   data.timepoints[3] = [point(31, 3, 960)];
   data.staffEdges.push({ id: 101, org: 3, official: 2, periods: [], states: [{ id: 101, subject_timepoint_id: 31, object_timepoint_id: 21 }] });
   const out = buildInstitutionSkeleton(data, 1);
-  assert.deepEqual(out.meta.range, [960, 961]);
+  assert.deepEqual(out.meta.evidenceRange, [960, 961]);
   assert.equal(out.staff[0].events.some(event => event.id === 22), false);
 });
 
@@ -480,4 +511,61 @@ test('色带存在状态取存在与隶属中较弱者：隶属为模糊时期�
   // 下级本身 1000 年确切始置，但隶属只知“前期”（1000—1010），1010 年起才确定。
   assert.deepEqual(child.existence.map((segment) => [segment.start, segment.end, segment.state]),
     [[1000, 1010, 'possible'], [1010, 1021, 'certain']]);
+});
+
+test('复置后再无记载的机构：显示范围与层级图一致延到截面仍存在的末端，证据窗口不变', () => {
+  const data = {
+    entities: [{ id: 1, title: '冰井务', type: '机构' }],
+    timepoints: { 1: [point(11, 1, 961, '设置', 'establish', 'activate'), point(12, 1, 1072, '罢置', 'abolish', 'deactivate'), point(13, 1, 1073, '复置', 'restore', 'activate')] },
+    hierarchyEdges: [], staffEdges: [], evolutionEdges: [], collectiveEntityIds: [], collectiveInstanceEdges: [], changeRelations: [],
+  };
+  const out = buildInstitutionSkeleton(data, 1);
+  assert.deepEqual(out.meta.evidenceRange, [961, 1074]);
+  assert.ok(out.meta.range[1] > 1074);
+  const org = out.orgs[0];
+  assert.equal(org.intervals.at(-1).end, out.meta.range[1]);
+  // 尾段按截面状态显示（推定、弱推定），不冒充确定存在
+  assert.ok(org.existence.some((part) => part.start >= 1074 && part.state !== 'certain'));
+  assert.deepEqual(org.events.map((event) => event.id), [11, 12, 13]);
+});
+
+test('罢废后不再延长显示范围', () => {
+  const data = {
+    entities: [{ id: 1, title: '某司', type: '机构' }],
+    timepoints: { 1: [point(11, 1, 961, '设置', 'establish', 'activate'), point(12, 1, 1072, '罢', 'abolish', 'deactivate')] },
+    hierarchyEdges: [], staffEdges: [], evolutionEdges: [], collectiveEntityIds: [], collectiveInstanceEdges: [], changeRelations: [],
+  };
+  const out = buildInstitutionSkeleton(data, 1);
+  assert.deepEqual(out.meta.range, out.meta.evidenceRange);
+});
+
+test('导出直属下级的多跳外部归属轨迹与外部上级存续，不拉宽根机构窗口', () => {
+  const data = {
+    entities: [
+      { id: 1, title: '甲司', type: '机构' },
+      { id: 2, title: '属场', type: '机构' },
+      { id: 3, title: '提举司', type: '机构' },
+      { id: 4, title: '将作监', type: '机构' },
+    ],
+    timepoints: {
+      1: [point(11, 1, 960, '始置', 'establish', 'activate'), point(12, 1, 1082, '罢', 'abolish', 'deactivate')],
+      2: [point(21, 2, 960), point(22, 2, 1005, '改隶提举司', 'affiliation_change'), point(23, 2, 1082, '改隶将作监', 'affiliation_change'), point(24, 2, 1180, '南宋后期记载')],
+      3: [point(31, 3, 1005, '始置', 'establish', 'activate')],
+      4: [point(41, 4, 960), point(42, 4, 1082)],
+    },
+    hierarchyEdges: [
+      edge(101, 1, 2, 11, 21),
+      edge(102, 3, 2, 31, 22),
+      edge(103, 4, 2, 42, 23),
+    ],
+    staffEdges: [], evolutionEdges: [], collectiveEntityIds: [], collectiveInstanceEdges: [], changeRelations: [],
+  };
+  const out = buildInstitutionSkeleton(data, 1);
+  assert.deepEqual(out.meta.range, [960, 1083]);
+  const child = out.orgs.find((org) => org.id === 2);
+  assert.deepEqual(child.externalAffiliations.map((item) => [item.parentId, item.parentTitle, item.start]), [
+    [3, '提举司', 1005],
+    [4, '将作监', 1082],
+  ]);
+  assert.deepEqual(out.externalParents.map((p) => p.title).sort(), ['将作监', '提举司']);
 });

@@ -41,6 +41,10 @@ Object.assign(runtime.actions, {
   focusOrg,
   tagByOrg,
   notifyDirectViewState,
+  expandCluster,
+  collapseCluster,
+  drillToDetail,
+  returnToCrumb,
 });
 
 // ── 悬停聚焦：悬停某机构时，它的各段色带、出根连线、名称与注记照常，其余虚化。
@@ -415,6 +419,12 @@ function selectOrg(id, { restoring = false, toggle = false, preserve = false } =
   id = runtime.lastModel?.orgById.get(id)?.displayOf ?? id;
   const org = runtime.lastModel?.orgById.get(id);
   if (!org) return;
+  // 若当前处于第 1 层宏观态，外部搜索或宿主点选了某个簇内机构时自动展开该簇（进入第 2 层）
+  if (runtime.layeredState?.activeLayer === "macro" && runtime.layeredState.clusterModel) {
+    const clusterKey = runtime.layeredState.clusterModel.clusterKeyOfOrg.get(id);
+    const track = clusterKey ? runtime.layeredState.clusterModel.trackByKey.get(clusterKey) : null;
+    if (track?.kind === "stacked_cluster") runtime.layeredState.expandedClusterKey = clusterKey;
+  }
   const next = updateFocusSelection({ ids: [...sideState.focusIds], activeId: sideState.selected }, id, { toggle, preserve });
   sideState.focusIds = new Set(next.ids);
   sideState.selected = next.activeId;
@@ -424,6 +434,82 @@ function selectOrg(id, { restoring = false, toggle = false, preserve = false } =
   draw(runtime.lastData);
   if (sideState.selected != null) openDrawer(runtime.lastModel, runtime.lastModel.orgById.get(sideState.selected));
   if (!restoring) { tellParent(sideState.selected); notifyDirectViewState(); }
+}
+
+/**
+ * 第 1 层 -> 第 2 层：原地一次展开指定外部去向簇（零二次折叠）。
+ * @param {string} clusterKey 簇唯一键
+ */
+function expandCluster(clusterKey) {
+  if (!runtime.layeredState || !clusterKey) return;
+  runtime.layeredState.expandedClusterKey = clusterKey;
+  resetZoom(false);
+  runtime.animateNext = false;
+  if (runtime.lastData) draw(runtime.lastData);
+  notifyDirectViewState();
+}
+
+/**
+ * 第 2 层 -> 第 1 层：收起当前展开簇，回到根机构宏观聚合视图。
+ */
+function collapseCluster() {
+  if (!runtime.layeredState || runtime.layeredState.expandedClusterKey == null) return;
+  runtime.layeredState.expandedClusterKey = null;
+  resetZoom(false);
+  runtime.animateNext = false;
+  if (runtime.lastData) draw(runtime.lastData);
+  notifyDirectViewState();
+}
+
+/**
+ * 第 2 层（或单条带） -> 第 3 层：钻取进入指定下级机构的单机构详图。
+ * 嵌入模式通过 `evolution:navigate-root` 通知宿主切换根机构并压入面包屑栈；独立页直接跳转 URL。
+ * @param {number} entityId 目标机构 ID
+ * @param {string|null} [fromClusterKey=null] 来源展开簇键
+ * @param {string|null} [fromClusterLabel=null] 来源展开簇展示名
+ */
+function drillToDetail(entityId, fromClusterKey = null, fromClusterLabel = null) {
+  const id = Number(entityId);
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  const directCount = runtime.layeredState?.clusterModel?.directCount ?? null;
+  if (runtime.EMBED) {
+    window.parent.postMessage({
+      type: "evolution:navigate-root",
+      action: "drill",
+      entityId: id,
+      fromClusterKey: fromClusterKey || null,
+      fromClusterLabel: fromClusterLabel || null,
+      fromDirectCount: directCount,
+    }, window.location.origin);
+    return;
+  }
+  const dest = new URL(window.location.href);
+  dest.searchParams.set("entity", String(id));
+  window.location.href = dest.href;
+}
+
+/**
+ * 从顶部面包屑栏返回指定上游祖先机构（可选同时恢复其第 2 层簇展开态）。
+ * @param {number} crumbIndex 面包屑路径下标
+ * @param {string|null} [expandedClusterKey=null] 返回后是否自动展开对应簇
+ */
+function returnToCrumb(crumbIndex, expandedClusterKey = null) {
+  const trail = runtime.layeredState?.breadcrumbTrail || [];
+  const step = trail[crumbIndex];
+  if (!step || !Number.isSafeInteger(Number(step.entityId))) return;
+  if (runtime.EMBED) {
+    window.parent.postMessage({
+      type: "evolution:navigate-root",
+      action: "return",
+      entityId: Number(step.entityId),
+      crumbIndex,
+      expandedClusterKey: expandedClusterKey || null,
+    }, window.location.origin);
+    return;
+  }
+  const dest = new URL(window.location.href);
+  dest.searchParams.set("entity", String(step.entityId));
+  window.location.href = dest.href;
 }
 
 if (document.getElementById("side-panel")) {
@@ -455,6 +541,17 @@ if (document.getElementById("side-panel")) {
     runtime.animateNext = true; draw(runtime.lastData); notifyDirectViewState();
   });
   window.addEventListener("message", restoreDirectViewState);
+  window.addEventListener("message", (event) => {
+    if (!runtime.EMBED || event.source !== window.parent || event.origin !== window.location.origin || event.data?.type !== "evolution:breadcrumb") return;
+    if (!runtime.layeredState) return;
+    runtime.layeredState.breadcrumbTrail = Array.isArray(event.data.trail) ? event.data.trail : [];
+    if (Object.prototype.hasOwnProperty.call(event.data, "initialExpandedClusterKey")) {
+      runtime.layeredState.expandedClusterKey = typeof event.data.initialExpandedClusterKey === "string" && event.data.initialExpandedClusterKey
+        ? event.data.initialExpandedClusterKey
+        : null;
+    }
+    if (runtime.lastData) draw(runtime.lastData);
+  });
   for (const id of ["side-timeline", "side-detail"]) {
     const host = document.getElementById(id);
     const evidenceAt = (target) => {
@@ -477,7 +574,7 @@ if (document.getElementById("side-panel")) {
     applyLinkedMarks();
   });
   svg.node().addEventListener("click", (event) => {
-    const controls = ".band, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, [role=button]";
+    const controls = ".band, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, .layered-cluster-card, .layered-drill-btn, .expanded-bay-collapse, [role=button]";
     if (event.defaultPrevented || performance.now() < runtime.ignoreBlankClickUntil || event.composedPath().some((node) => node.matches?.(controls))) return;
     if (sideState.selected != null) clearSelection();
   });
@@ -532,6 +629,7 @@ if (document.getElementById("side-panel")) {
   document.getElementById("side-reset").addEventListener("click", () => {
     resetZoom(false);
     runtime.viewRange = [runtime.START, runtime.END];
+    if (runtime.layeredState) runtime.layeredState.expandedClusterKey = null;
     sideState.query = "";
     sideState.matches.clear();
     document.getElementById("side-search").value = "";
@@ -712,12 +810,18 @@ function drawNow(data) {
   node.style.width = "";
   node.style.height = "";
   const availW = scroll.clientWidth;
-  const availH = Math.max(320, window.innerHeight - scroll.getBoundingClientRect().top - 4);
+  const crumb = document.getElementById("evolution-breadcrumb");
+  let crumbH = crumb && crumb !== scroll && !crumb.hidden ? (crumb.getBoundingClientRect?.().height || 0) : 0;
+  let availH = Math.max(320, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - 4);
   if (!runtime.EMBED_AXIS || runtime.sideState.selected != null) runtime.EMBED_SCALE = 1;
   const baseW = runtime.EMBED_AXIS ? availW / runtime.EMBED_SCALE : Math.max(1100, availW);
   let finalWidth = baseW;
   const measure = (width) => { finalWidth = width; return render(data, width, { measureOnly: true, preparedContext }); };
   let metrics = measure(baseW);
+  if (metrics.usesBreadcrumb && crumbH === 0) {
+    crumbH = 36;
+    availH = Math.max(320, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - 4);
+  }
   const h = metrics.height;
   if (h > availH && !runtime.EMBED_AXIS && !metrics.selected) metrics = measure(Math.max(1100, Math.round(h * availW / availH)));
   if (metrics.selected && (runtime.FOCUS_ROW_COUNT || runtime.CTX_ROWS.length)) {
@@ -738,25 +842,35 @@ function drawNow(data) {
     }
   }
   if (runtime.EMBED_AXIS) {
+    // 优先一屏完整装下（包括第 2 层展开态）；仅在超大簇需缩到 0.72 以下时保底可读字号并允许纵向滚动
+    const minScale = runtime.layeredScrollOverflow ? 0.72 : 0.25;
     for (let i = 0; i < 4; i += 1) {
-      const target = Math.min(1, availH / metrics.height);
+      const target = Math.max(minScale, Math.min(1, availH / metrics.height));
       if (Math.abs(target - runtime.EMBED_SCALE) < 0.002) break;
       runtime.EMBED_SCALE = target;
       metrics = measure(availW / runtime.EMBED_SCALE);
     }
+    finalWidth = availW / runtime.EMBED_SCALE;
   }
   render(data, finalWidth, { preparedContext, viewportHeight: runtime.EMBED_AXIS ? availH / runtime.EMBED_SCALE : 0 });
-  if (runtime.EMBED && runtime.SHOWN_START != null && runtime.SHOWN_START !== runtime.lastSentStart && runtime.lastCaseMessage) {
+  if (runtime.EMBED && runtime.lastCaseMessage
+    && ((runtime.SHOWN_START != null && runtime.SHOWN_START !== runtime.lastSentStart)
+      || (runtime.SHOWN_END != null && runtime.SHOWN_END !== runtime.lastSentEnd))) {
     runtime.lastSentStart = runtime.SHOWN_START;
+    runtime.lastSentEnd = runtime.SHOWN_END;
     runtime.lastWarpKey = "";
-    window.parent.postMessage({ ...runtime.lastCaseMessage, start: runtime.SHOWN_START }, window.location.origin);
+    window.parent.postMessage({
+      ...runtime.lastCaseMessage,
+      ...(runtime.SHOWN_START != null ? { start: runtime.SHOWN_START } : {}),
+      ...(runtime.SHOWN_END != null ? { end: runtime.SHOWN_END } : {}),
+    }, window.location.origin);
   }
   if (runtime.EMBED) {
     const key = JSON.stringify(runtime.CURRENT_WARP);
     if (key !== runtime.lastWarpKey) { runtime.lastWarpKey = key; window.parent.postMessage({ type: "evolution:warp", warp: runtime.CURRENT_WARP }, "*"); }
   }
   const w = +node.getAttribute("width"), h2 = +node.getAttribute("height");
-  const scale = runtime.EMBED_AXIS ? runtime.EMBED_SCALE : Math.min(availW / w, availH / h2, 1);
+  const scale = runtime.EMBED_AXIS ? runtime.EMBED_SCALE : runtime.layeredScrollOverflow ? Math.min(availW / w, 1) : Math.min(availW / w, availH / h2, 1);
   node.style.width = `${Math.floor(w * scale)}px`;
   node.style.height = `${Math.floor(h2 * scale)}px`;
   node.style.maxWidth = "none";

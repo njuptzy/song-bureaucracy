@@ -203,6 +203,14 @@ export const runtime = {
     ctxExpanded: false,
     urlExpandDone: false,
   },
+  layeredState: {
+    expandedClusterKey: null,
+    forceDetail: false,
+    breadcrumbTrail: [],
+    clusterModel: null,
+    activeLayer: "detail",
+  },
+  layeredScrollOverflow: false,
   sideState: {
     query: "",
     matches: new Set(),
@@ -231,8 +239,10 @@ export const runtime = {
   CURRENT_WARP: null,
   lastWarpKey: "null",
   SHOWN_START: null,
+  SHOWN_END: null,
   lastCaseMessage: null,
   lastSentStart: null,
+  lastSentEnd: null,
   hoverAnimTimer: 0,
   flipUntil: 0,
   historyTimer: 0,
@@ -251,6 +261,10 @@ export const runtime = {
     focusOrg: () => {},
     tagByOrg: () => {},
     notifyDirectViewState: () => {},
+    expandCluster: () => {},
+    collapseCluster: () => {},
+    drillToDetail: () => {},
+    returnToCrumb: () => {},
   },
 };
 

@@ -289,6 +289,10 @@ export function sanitizeEvolutionViewState(value) {
       ? (state.focusIds.includes(value.focusedId) ? value.focusedId : null)
       : state.focusIds.at(-1) ?? null;
   }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'expandedClusterKey')) {
+    const key = typeof value.expandedClusterKey === 'string' ? value.expandedClusterKey.trim() : '';
+    if (key && key.length <= 200) state.expandedClusterKey = key;
+  }
   return state;
 }
 
