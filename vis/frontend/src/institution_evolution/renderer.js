@@ -7,7 +7,7 @@ import { bindHierarchyHistory } from "../utils/hierarchy_history.js";
 import { HISTORY_GEOMETRY } from "../layout/timeline_layout.js";
 import { rootNamePhases } from "./data_loader.js";
 import {
-  COLOR, CTX_LABEL_MIN, CTX_SUMMARY_HEAD, FONT, KEY_TYPES, LEFT,
+  COLOR, CTX_LABEL_MIN, CTX_SUMMARY_HEAD, EVENT_TYPE_ICON, FONT, KEY_TYPES, LEFT,
   LEVEL_FONT_FAMILY, LINK_INK, NEST_PAD, NOTE_INK, NOTE_ROW, ON_BAND,
   ROOT_FRAME_PAD, ROOT_NAME_SIZE, ROW, STAFF_FILL, STAFF_ROW, STAFF_STRIPE,
   STRIPE, STRIP_FILL, TYPE, appendLabel, bandHtml, bindEventLink,
@@ -22,8 +22,78 @@ import {
   STAFF_LINE, drawStaffLabels, familyDescendants, familyTemporalSections,
   jointInSizes, jointUnits, staffHeightOf, staffRowsOf, staffSegmentGeometry,
 } from "./layout.js";
+import {
+  NORM,
+  drawDisjointBridge,
+  drawEndCapBar,
+  drawFlowRibbon,
+  drawNormEventGlyph,
+  drawRenameChevron,
+  drawStartDoubleBar,
+  endsWithReorganize,
+  hasExplicitStartMark,
+  installNormDefs,
+} from "./evolution_encoding.js";
 
 export { rootNamePhases };
+
+/**
+ * 将 `rootStripOrgs` 的真实存续段合并并按时间并发度分道（纯数据驱动，零机构硬编码）：
+ * - 无并发（单线/改名/暂罢复置）保持 1 道；
+ * - 存在并行分设/合并（如三司勾院与三部勾院、审官东西院）时，为并发分支分配稳定行道，
+ *   独存合体段自动居中对齐，便于上下以平滑 S 形弯带承接。
+ */
+export function packRootStripRuns(rootStripOrgs = []) {
+  const runs = [];
+  for (const { org, span } of rootStripOrgs
+    .flatMap((org) => (org.intervals || []).filter((entry) => !entry.displayOnly).map((span) => ({ org, span })))
+    .sort((a, b) => a.span.start - b.span.start || a.org.id - b.org.id)) {
+    const prevSame = [...runs].reverse().find((r) => r.org === org && Math.abs(span.start - r.end) < 0.05);
+    if (prevSame) {
+      prevSame.end = Math.max(prevSame.end, span.end);
+      prevSame.endSpan = span;
+    } else {
+      runs.push({ org, start: span.start, end: span.end, startSpan: span, endSpan: span, lane: 0 });
+    }
+  }
+  const overlaps = (a, b) => a !== b && a.start < b.end - 0.05 && b.start < a.end - 0.05;
+  const hasOverlap = runs.map((run) => runs.some((other) => overlaps(run, other)));
+  if (!hasOverlap.some(Boolean)) {
+    return { runs, laneCount: 1, laneH: 32, laneGap: 0, totalHeight: 32 };
+  }
+  const laneByOrg = new Map();
+  const laneEnds = [];
+  const parallelRuns = runs.filter((_, idx) => hasOverlap[idx]);
+  for (const run of parallelRuns) {
+    let chosen = laneByOrg.get(run.org.id);
+    if (chosen != null && laneEnds[chosen] <= run.start + 0.05) {
+      laneEnds[chosen] = Math.max(laneEnds[chosen], run.end);
+    } else {
+      chosen = laneEnds.findIndex((end) => end <= run.start + 0.05);
+      if (chosen < 0) {
+        chosen = laneEnds.length;
+        laneEnds.push(run.end);
+      } else {
+        laneEnds[chosen] = Math.max(laneEnds[chosen], run.end);
+      }
+      if (!laneByOrg.has(run.org.id)) laneByOrg.set(run.org.id, chosen);
+    }
+    run.lane = chosen;
+    run.isParallel = true;
+  }
+  const laneCount = Math.max(1, laneEnds.length);
+  const centerLane = (laneCount - 1) / 2;
+  runs.forEach((run, idx) => {
+    if (!hasOverlap[idx]) {
+      run.lane = centerLane;
+      run.isParallel = false;
+    }
+  });
+  const laneH = laneCount >= 4 ? 22 : 26;
+  const laneGap = laneCount >= 4 ? 5 : 7;
+  const totalHeight = laneCount * laneH + (laneCount - 1) * laneGap;
+  return { runs, laneCount, laneH, laneGap, totalHeight };
+}
 
 const EPS = 1e-7;
 const SVG = 'http://www.w3.org/2000/svg';
@@ -32,10 +102,10 @@ const SVG = 'http://www.w3.org/2000/svg';
 // 1. 根机构主带历次改名阶段与顶部关键事件标记（原 root_history_header）
 // ---------------------------------------------------------------------------
 
-// 主带“可能”段的空心底：下级色带底色 22% × 0.35（stylePossibleContour 的 89/255）得到的等效浓度
-const ROOT_POSSIBLE_FILL_OPACITY = 0.22 * 89 / 255;
-// 空心段内的字色：与下级色带名称同一深墨
-const ROOT_HOLLOW_INK = "#351704";
+// 主带“可能”段保持赭褐实底、仅轮廓虚线（对齐统一规范编码）
+const ROOT_POSSIBLE_FILL_OPACITY = 0.88;
+// 主带内墨色：与统一规范根机构字色一致
+const ROOT_HOLLOW_INK = NORM.rootText;
 // 主带推定、弱推定段的浓度：与下级色带存在遮罩（EXIST_ALPHA）同值
 const ROOT_FADE_ALPHA = { presumed: 0.55, weak: 0.2 };
 const EVENT_NAMES = { establish: '设置', restore: '复置', abolish: '废止', rename: '改名',
@@ -196,6 +266,23 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
   const rowShift = (y) => runtime.rowShift(y);
   const trunk = bands[0];
   const titleSpans = new Map();
+  if (defs) {
+    installNormDefs(defs, {
+      width,
+      height,
+      plotLeft,
+      plotRight: rightEdge,
+      idPrefix: "detail",
+    });
+  }
+  // 数据驱动识别多源合成新机构（>=2 来源在合并/并入时汇入同一目标，使用统一规范淡缥灰青 `#dde5ea`）
+  const synthIncomingCount = new Map();
+  for (const link of model.links || []) {
+    if (link.kind === "merge" || link.kind === "incorporate") {
+      synthIncomingCount.set(link.target, (synthIncomingCount.get(link.target) || 0) + 1);
+    }
+  }
+  const synthOrgIds = new Set([...synthIncomingCount.entries()].filter(([, cnt]) => cnt >= 2).map(([id]) => id));
 
   // 后设的色带平头起笔，设立年份见 ▲ 注记
 
@@ -581,36 +668,29 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
       // 结束方式：相邻并入——平头接进并成的粗带，两带间的缝收拢；隔行并入——收窄流进目标；撤销或延续——平头
       const flowLen = 36;
       const bodyEnd = mergeTarget ? Math.max(x0, x1 - flowLen) : x1;
-      const g = itemLayer.append("g").attr("class", contained ? "band contained-member" : "band")
+      const g = itemLayer.append("g").attr("class", `${contained ? "band contained-member" : "band"}${synthOrgIds.has(org.id) ? " is-synth" : ""}`)
         .attr("data-depth", depth).attr("data-continues", previous && Math.abs(previous.end - interval.start) < 0.05 ? 1 : null).attr("data-virtual-node", band.virtualNodeId || null).attr("data-entity-id", org.id).datum({ org, band, item, interval });
       // 本段内的占行：并入发生后把来源行也占上
       const cuts = [interval.start, ...(absorbs.get(org.id) || []).map((entry) => entry.moment)
         .filter((moment) => moment > interval.start + EPS && moment < interval.end - EPS), interval.end].sort((a, b) => a - b);
       let firstRows = null;
-      for (let index = 0; index + 1 < cuts.length; index += 1) {
-        const a = cuts[index];
-        const b = cuts[index + 1];
+      for (let cutIndex = 0; cutIndex + 1 < cuts.length; cutIndex += 1) {
+        const a = cuts[cutIndex];
+        const b = cuts[cutIndex + 1];
         const taken = (absorbs.get(org.id) || []).filter((entry) => entry.moment <= a + EPS);
         const row0 = contained ? item.row0 : Math.min(item.row0, ...taken.map((entry) => entry.row0));
         const row1 = contained ? item.row1 : Math.max(item.row1, ...taken.map((entry) => entry.row1));
         const fullRows = rowsY(band, row0, row1);
         // 框高按本机构自己的级别（与二级同行时不被撑高），并入他行后的粗带仍按所占各行
-        let rows = row0 === item.row0 && row1 === item.row1 ? { ...fullRows, y1: Math.min(fullRows.y1, fullRows.y0 + item.h) } : fullRows;
-        // 聚焦时按本段自己的尖、口数定框高（几处就几个标准框高，顶端对齐），各尖、口都是一个标准框高，与对面拼得上
-        const unit = FOCUS_IDS && row0 === row1 ? band.jointUnit?.[row0] : null;
-        const hasTeeth = jointCount(org.id, interval.end, "out") > 0 || jointCount(org.id, interval.start, "in") > 0;
-        if (unit > 0 && hasTeeth) {
-          const k = jointUnits(model, org.id, interval);
-          rows = { ...rows, y1: Math.min(rows.y1, rows.y0 + k * unit + (item.staffH || 0)) };
-        }
+        const rows = row0 === item.row0 && row1 === item.row1 ? { ...fullRows, y1: Math.min(fullRows.y1, fullRows.y0 + item.h) } : fullRows;
         firstRows ||= rows;
-        const abutsOther = band.existenceOnly && index === 0 && band.items.some((other) =>
+        const abutsOther = band.existenceOnly && cutIndex === 0 && band.items.some((other) =>
           other.org.id !== org.id && other.row0 === item.row0
           && other.org.intervals.some((span) => Math.abs(span.end - interval.start) < EPS));
         // 相邻实体仍共用一行，但留出窄缝，避免被读成同一实体连续存续。
         const boundaryGap = abutsOther ? Math.min(3, (bodyEnd - x0) / 4) : 0;
-        const sx0 = index === 0 ? x0 + boundaryGap : x(a);
-        const sx1 = index + 2 === cuts.length ? bodyEnd : x(b);
+        const sx0 = cutIndex === 0 ? x0 + boundaryGap : x(a);
+        const sx1 = cutIndex + 2 === cuts.length ? bodyEnd : x(b);
         if (contained && laneMergeResults.has(`${org.id}:${interval.start.toFixed(3)}`)) continue;   // 由下面跨两行的方框画
         const cut = contained ? laneMergeCut.get(`${org.id}:${interval.start.toFixed(3)}`) : undefined;
         let ex1 = cut != null ? Math.min(sx1, x(cut)) : sx1;
@@ -619,24 +699,36 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
         if (outer && Math.abs(x(outer.start) - nx0) < 1) nx0 += NEST_PAD;
         if (outer && Math.abs(x(outer.end) - ex1) < 1) ex1 -= NEST_PAD;
         if (ex1 - nx0 < 0.5) continue;
-        const outN = index + 2 === cuts.length && ex1 === sx1 ? jointCount(org.id, interval.end, "out") : 0;
-        const inN = index === 0 && !continues ? jointCount(org.id, interval.start, "in") : 0;
-        if (outN || inN) {
-          // 凹口大小取对面尖头的大小（聚焦时按标准行高换算），按来源的上下顺序叠放
-          const sameRow = (source) => itemByOrg.get(source)?.row0 === item.row0 && itemByOrg.get(source)?.band === band;
-          const inSizes = inN && unit > 0 ? jointInSizes(model, org.id, interval)
-            .sort((p, q) => (sameRow(q.source) - sameRow(p.source)) || ((itemByOrg.get(p.source)?.y ?? 0) - (itemByOrg.get(q.source)?.y ?? 0)))
-            .map((item) => item.size * unit) : null;
-          const shape = jointShape(nx0, Math.max(nx0 + 1, ex1), rows.y0, rows.y1, inN, outN, rows.y1 - rows.y0 - (item.staffH || 0), inSizes);
-          if (index === 0) headNotch.set(`${org.id}:${interval.start.toFixed(3)}`, shape.dIn);
-          g.append("path").attr("class", "band-shape").attr("d", shape.d).attr("fill", contained ? "transparent" : fill);
-        } else {
-          g.append("rect").attr("x", nx0).attr("y", rows.y0).attr("width", Math.max(1, ex1 - nx0)).attr("height", Math.max(0, rows.y1 - rows.y0))
-            .attr("fill", contained ? "transparent" : fill).call(openAtRoot, contained || index > 0 ? null : a);
-        }
+        // 统一规范：机构条带一律平正直边（strict rx="0"），分合由跨行 S 形弯带表达，彻底取消锯齿榫卯
+        if (cutIndex === 0) headNotch.set(`${org.id}:${interval.start.toFixed(3)}`, 0);
+        g.append("rect").attr("x", nx0).attr("y", rows.y0).attr("width", Math.max(1, ex1 - nx0)).attr("height", Math.max(0, rows.y1 - rows.y0))
+          .attr("fill", contained ? "transparent" : fill).call(openAtRoot, contained || cutIndex > 0 ? null : a);
         // 中途并入后变粗的一段（如修造案并竹木案），在粗带起点重写名称
-        const reFit = index > 0 ? fitItemLabel(item, org.title, sx1 - sx0 - (contained ? 28 + NEST_PAD : 8), rows.y1 - rows.y0 - 1 - (item.staffH || 0)) : null;
+        const reFit = cutIndex > 0 ? fitItemLabel(item, org.title, sx1 - sx0 - (contained ? 28 + NEST_PAD : 8), rows.y1 - rows.y0 - 1 - (item.staffH || 0)) : null;
         if (reFit) appendLabel(textLayer, { x: sx0 + (contained ? 24 : 3), cy: contained && !item.staffH ? memberCenter(item, a) : (rows.y0 + rows.y1 - (item.staffH || 0)) / 2, fit: reFit });
+      }
+      // 统一规范端面标记：始置/复置双竖线、暂罢复置双细虚线桥、废止朱红竖杠 / 改置赭红竖杠
+      const spanY0 = firstRows?.y0 ?? y0;
+      const spanY1 = firstRows?.y1 ?? y1;
+      const startPossible = (org.existence || []).some((part) => part.state === "possible" && part.start <= interval.start + EPS && part.end > interval.start + EPS);
+      const hasDoubleStart = !continues && !startPossible && hasExplicitStartMark(org, interval, index);
+      if (hasDoubleStart) {
+        drawStartDoubleBar(g, x0, spanY0, spanY1, x1 - x0, {
+          outerStroke: synthOrgIds.has(org.id) ? NORM.synthStroke : NORM.startBar,
+          innerStroke: synthOrgIds.has(org.id) ? NORM.synthStroke : NORM.subStroke,
+        });
+      }
+      if (index > 0 && previous && interval.start > previous.end + 0.05) {
+        const prevX1 = x(previous.end);
+        drawEndCapBar(g, prevX1, spanY0, spanY1, "abolish");
+        drawDisjointBridge(g, prevX1, x0, spanY0, spanY1);
+      }
+      if (index === org.intervals.length - 1) {
+        if (permanentlyAbolished(model, org)) {
+          drawEndCapBar(g, x1, spanY0, spanY1, "abolish");
+        } else if (endsWithReorganize(org, interval)) {
+          drawEndCapBar(g, x1, spanY0, spanY1, "reorganize");
+        }
       }
       if (merge?.adjacent && !contained) {
         // 两带之间的缝在并入处收拢
@@ -677,7 +769,8 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
         for (const span of org.intervals) if (span.start > interval.start && Math.abs(span.start - runEnd) < 0.05) runEnd = span.end;
         const runX = x(runEnd);
         const notch = headNotch.get(`${org.id}:${interval.start.toFixed(3)}`) || 0;
-        const startX = x0 + (contained && linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`) ? Math.max(inset, 24) : inset + notch);
+        const startInset = hasDoubleStart ? Math.max(inset, 8) : inset;
+        const startX = x0 + (contained && linkTargets.has(`${org.id}:${interval.start.toFixed(3)}`) ? Math.max(startInset, 24) : startInset + notch);
         const boxEnd = x1;
         const fit = fitItemLabel(item, labelText, (contained ? boxEnd - NEST_PAD : Math.max(boxEnd, runX)) - startX - 4, labelH);
         if (fit) {
@@ -685,6 +778,25 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
           if (!labelRightOf.has(org.id)) {
             labelRightOf.set(org.id, startX + d3.max(fit.lines, (line) => textWidth(line, fit.size)));
             labelMidOf.set(org.id, labelCy);
+          }
+        } else {
+          // 窄条带内写不下时，按真实空档落在右外侧或左外侧，杜绝无名空条
+          const outSize = Math.max(9.5, Math.min(11.5, fontOfItem(item)));
+          const outW = textWidth(labelText, outSize);
+          const sameRowRight = Math.min(rightEdge - 4, ...band.items
+            .filter((other) => other !== item && other.row0 <= item.row1 && other.row1 >= item.row0)
+            .flatMap((other) => other.org.intervals.map((span) => x(span.start)))
+            .filter((sx) => sx > x1 + 2));
+          const sameRowLeft = Math.max(plotLeft + 4, ...band.items
+            .filter((other) => other !== item && other.row0 <= item.row1 && other.row1 >= item.row0)
+            .flatMap((other) => other.org.intervals.map((span) => x(span.end)))
+            .filter((ex) => ex < x0 - 2));
+          if (sameRowRight - (x1 + 5) >= outW) {
+            appendLabel(textLayer, { x: x1 + 5, cy: labelCy, fit: { size: outSize, lines: [labelText] }, family, fill: NORM.subText });
+            runLabeled = true;
+          } else if ((x0 - 5) - sameRowLeft >= outW) {
+            appendLabel(textLayer, { x: x0 - 5, cy: labelCy, fit: { size: outSize, lines: [labelText] }, anchor: "end", family, fill: NORM.subText });
+            runLabeled = true;
           }
         }
       }
@@ -967,13 +1079,13 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
     }
   }
 
-  // 彻底废置的机构，末端画“机构终止”竖杠（#563905 粗竖线，略高出色带）
+  // 彻底废置的机构，末端画规范齐高朱红竖杠（#9e3b28 2.25px）
   for (const item of itemByOrg.values()) {
     if (isUndatedMember(item.org) || !item.band.virtualNodeId || !permanentlyAbolished(model, item.org)) continue;
     const end = x(Math.max(...item.org.intervals.map((span) => span.end)));
-    itemLayer.append("rect").attr("class", "abolish-end").attr("x", end - 2).attr("y", item.y - 1.5)
-      .attr("width", 4).attr("height", item.stripe + 3).attr("fill", "#563905")
-      .append("title").text(t("evolution.chart.abolished", { org: item.org.title }));
+    const endBarG = itemLayer.append("g").attr("class", "abolish-end-wrap");
+    drawEndCapBar(endBarG, end, item.y, item.y + item.stripe, "abolish");
+    endBarG.append("title").text(t("evolution.chart.abolished", { org: item.org.title }));
   }
 
   // 内部合并跨行框
@@ -997,7 +1109,7 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
         .datum({ org: target.org, band, item: target })
         .attr("x", join - .3).attr("y", top).attr("width", end - join + .3).attr("height", bottom - top)
         .attr("fill", "transparent")
-        .attr("stroke", "#918069").attr("stroke-width", 0.8);
+        .attr("stroke", NORM.subStroke).attr("stroke-width", 1.15);
       // 结果机构此前已在的（修造案、衣粮案），名称原只写在它原来那一行的开头：在跨两行的方框里再写一次
       const resultFit = result.start < moment - EPS ? fitItemLabel(target, target.org.title, end - join - 16, bottom - top - 2) : null;
       if (resultFit) appendLabel(textLayer, { x: join + 12, cy: center, fit: resultFit });
@@ -1169,11 +1281,12 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       else d3.select(node).on("mouseenter.full", reveal).on("mouseleave.full", close);
     });
   };
-  // 注记图标：色带的起止、断开表示存续，图标表示是哪一种变化，两者一起读（图例见 EVENT_ICONS）
+  // 统一规范微标：○ 始置、◎ 复置、■ 废止、□ 改置、◐ 改名、▼ 并入/合并、▲ 分拆、▶ 改隶、◇ 编制/职事
   const drawNoteMark = (px, mid, kind, note, orgId) => {
     const g = textLayer.append("g").attr("class", "event-note-mark").attr("data-kind", kind).attr("data-staff", kind === "staff" || kind === "staffEnd" ? "true" : "false");
-    if (kind === "staff" || kind === "staffEnd") drawEventIcon(g, kind, px, mid);
-    else g.append("path").attr("d", `M${px - 3.5},${mid + 3} L${px + 3.5},${mid + 3} L${px},${mid - 3} Z`).attr("fill", NOTE_INK.selfDate);
+    drawNormEventGlyph(g, kind, px, mid, {
+      color: kind === "staff" || kind === "staffEnd" ? NOTE_INK.staffDate : NORM.accent,
+    });
     if (orgId != null) g.attr("data-entity-id", orgId);
     bindEventLink(g, orgId, noteEvidence(note), note.moment);
     return g;
@@ -1379,11 +1492,10 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       .style("cursor", "pointer").on("mouseenter", (event) => showTooltip(event, hoverHtml)).on("mouseleave", hideTooltip)
       .on("click", open).on("keydown", (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); open(); } });
     const staff = false;
+    const primaryType = unique[0]?.event?.type;
+    const topGlyphKind = EVENT_TYPE_ICON[primaryType] || (boundary.terminal ? "abolish" : "establish");
     icon.append("rect").attr("x", -5).attr("y", -5).attr("width", 10).attr("height", 10).attr("fill", "transparent");
-    icon.append("path").attr("d", staff
-      ? "M0,-3.5 L3.5,0 L0,3.5 L-3.5,0 Z"
-      : "M-3.5,3 L3.5,3 L0,-3 Z")
-      .attr("fill", staff ? NOTE_INK.staffDate : NOTE_INK.selfDate);
+    drawNormEventGlyph(icon, topGlyphKind, 0, 0, { color: staff ? NOTE_INK.staffDate : NORM.accent });
     const terminal = boundary.terminal;
     const caption = `${yearText} ${boundary.text}`;
     const rightRoom = x(nextMoment) - px - 16;
@@ -1402,22 +1514,35 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     }
   }
 
-  // ── 根机构主带：图顶一条深色粗带，与下级的浅色细条显然不同。同一名称首尾相接的各段连成一段，
-  // 改名处留一道细缝并在带内换写新名；撤并处断开，断处写本机构在该时刻的记载（复置已由上面的 ▲ 注明）
+  // ── 根机构主带：支持单线改名/暂罢复置与并行分合多道自动排布（纯数据驱动，零硬编码）
   if (rootStripOrgs.length) {
     const stripLayer = root.append("g").attr("class", "root-strip");
-    // 主带“可能”时段的虚线段裁剪区；段内白字最后另叠一层深字
+    const stripRibbonLayer = stripLayer.append("g").attr("class", "root-strip-ribbons");
+    const stripBarLayer = stripLayer.append("g").attr("class", "root-strip-bars");
+    const stripSeamLayer = stripLayer.append("g").attr("class", "root-strip-seams");
+    // 主带“可能”时段的虚线段裁剪区；段内文字保持深墨清晰
     const hollowClipIds = [];
-    const { STRIP_TOP, STRIP_H } = ROOT_STRIP_GEOMETRY, cy = STRIP_TOP + STRIP_H / 2;
-    const runs = [];
-    for (const { org, span } of rootStripOrgs.flatMap((org) => org.intervals.filter((entry) => !entry.displayOnly).map((span) => ({ org, span })))
-      .sort((a, b) => a.span.start - b.span.start)) {
-      const last = runs.at(-1);
-      if (last && last.org === org && Math.abs(span.start - last.end) < 0.05) { last.end = Math.max(last.end, span.end); last.endSpan = span; }
-      else runs.push({ org, start: span.start, end: span.end, startSpan: span, endSpan: span });
-    }
-    // ── 根机构外框：与下级家族框同一编码——根机构主带即框顶的标题条，全部下级都在框内。
-    // 首尾相接的改名同属一框；撤后复置的另起一框。框线用根机构的深色，比下级框粗
+    const { STRIP_TOP, STRIP_H } = ROOT_STRIP_GEOMETRY;
+    const packed = packRootStripRuns(rootStripOrgs);
+    const { runs, laneCount } = packed;
+    const laneH = laneCount > 1 ? packed.laneH : STRIP_H;
+    const laneGap = laneCount > 1 ? packed.laneGap : 0;
+    const totalStripH = laneCount > 1 ? packed.totalHeight : STRIP_H;
+    const rootStripIds = new Set(rootStripOrgs.map((org) => org.id));
+    const rootSynthIds = new Set(
+      [...d3.group((model.links || []).filter((l) => l.kind === "merge" || l.kind === "incorporate"), (l) => l.target).entries()]
+        .filter(([, arr]) => arr.length >= 2)
+        .map(([id]) => id),
+    );
+    const isRenamePair = (a, b) => {
+      if (!a || !b || a.org.id === b.org.id) return false;
+      if ((model.links || []).some((l) => l.source === a.org.id && l.target === b.org.id && l.kind === "rename" && Math.abs(l.moment - a.end) < 0.6)) return true;
+      if ((model.meta?.scope?.rootIdentityEvidence || []).some((ev) => ev.source === a.org.id && ev.target === b.org.id && Math.abs((ev.moment ?? -999) - a.end) < 0.6)) return true;
+      return laneCount === 1 && b.start <= a.end + 0.05 && !(model.links || []).some((l) => l.source === a.org.id && l.target === b.org.id && l.kind !== "rename");
+    };
+
+    // ── 根机构赭褐外框（统一规范 `#e0d2bc` 温润纸墨底 + `#7a583b` 1.25px 边，strict rx="0"）：
+    // 底色置于 bandLayer（下级色带之后），外框边线保持清晰，框套框一目了然。
     const frameOf = new Map();
     const frames = [];
     for (const run of runs) {
@@ -1425,7 +1550,6 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       if (last && run.start <= last.end + 0.05) { last.end = Math.max(last.end, run.end); last.runs.push(run); }
       else frames.push({ start: run.start, end: run.end, runs: [run] });
     }
-    // 没有下级（下级色带、根机构编制行、时间未载的机构都没有）时外框里空无一物，不画外框
     const hasSubordinates = bands.some((band) => !band.trunk && (band.items?.length || band.lanes?.length))
       || rootStaffRows.length > 0 || (undatedList?.length ?? 0) > 0;
     for (const frame of frames) {
@@ -1433,27 +1557,115 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       if (!hasSubordinates) continue;
       const fx0 = Math.max(x(frame.start) - ROOT_FRAME_PAD, Number.isFinite(viewLeft) ? viewLeft : -Infinity);
       const fx1 = x(frame.end) + ROOT_FRAME_PAD;
-      stripLayer.append("rect").attr("class", "root-frame").attr("x", fx0).attr("y", STRIP_TOP)
-        .attr("width", Math.max(0, fx1 - fx0)).attr("height", bottom - STRIP_TOP)
-        .attr("fill", "none").attr("stroke", COLOR.trunk).attr("stroke-width", 1.6).style("pointer-events", "none");
+      const fw = Math.max(0, fx1 - fx0);
+      const fh = bottom - STRIP_TOP;
+      const frameContinues = frame.end >= CONFIG.endNear && !frame.runs.some((r) => permanentlyAbolished(model, r.org));
+      bandLayer.insert("rect", ":first-child")
+        .attr("class", "root-frame-bg")
+        .attr("x", fx0).attr("y", STRIP_TOP)
+        .attr("width", fw).attr("height", fh)
+        .attr("fill", NORM.rootFill).attr("fill-opacity", 0.36)
+        .attr("mask", frameContinues ? "url(#detail-right-fade-mask)" : null)
+        .style("pointer-events", "none");
+      stripSeamLayer.append("rect").attr("class", "root-frame").attr("x", fx0).attr("y", STRIP_TOP)
+        .attr("width", fw).attr("height", fh)
+        .attr("fill", "none").attr("stroke", NORM.rootStroke).attr("stroke-width", 1.25)
+        .attr("mask", frameContinues ? "url(#detail-right-fade-mask)" : null)
+        .style("pointer-events", "none");
     }
-    runs.forEach((run, index) => {
-      const next = runs[index + 1];
-      const renamedNext = next && next.start <= run.end + 0.05;
-      // 外框首尾的标题条铺到框边
+
+    // 预计算每段主带的真实像素包络
+    const runBoxes = runs.map((run, index) => {
       const frame = frameOf.get(run);
-      const padLeft = frame && frame.runs[0] === run ? ROOT_FRAME_PAD : 0, padRight = frame && frame.runs.at(-1) === run ? ROOT_FRAME_PAD : 0;
-      // 改名处原留 2px 细缝表示改名；分期写进主带时不留缝（改名由阶段分界与下方 ▲ 注记表示，主带只有一种分界细线）
-      const gap = phasesInStrip ? 0 : 1;
-      const sx0 = Math.max(x(run.start) - padLeft, Number.isFinite(viewLeft) ? viewLeft : -Infinity) + (index > 0 && run.start <= runs[index - 1].end + 0.05 ? gap : 0);
-      const sx1 = Math.max(sx0 + 2, x(run.end) + padRight - (renamedNext ? gap : 0));
-      const rect = stripLayer.append("rect").attr("x", sx0).attr("y", STRIP_TOP).attr("width", sx1 - sx0).attr("height", STRIP_H).attr("fill", COLOR.trunk)
-        .attr("stroke", rootSelected === run.org ? "#a0432e" : null).attr("stroke-width", rootSelected === run.org ? 1.6 : null)
+      const padLeft = laneCount === 1 && frame && frame.runs[0] === run ? ROOT_FRAME_PAD : 0;
+      const padRight = laneCount === 1 && frame && frame.runs.at(-1) === run ? ROOT_FRAME_PAD : 0;
+      const sx0 = Math.max(x(run.start) - padLeft, Number.isFinite(viewLeft) ? viewLeft : -Infinity);
+      const sx1 = Math.max(sx0 + 2, x(run.end) + padRight);
+      const ry0 = STRIP_TOP + run.lane * (laneH + laneGap);
+      const ry1 = ry0 + laneH;
+      return { run, index, sx0, sx1, ry0, ry1, cy: (ry0 + ry1) / 2, h: laneH };
+    });
+
+    // 并行分合多道时，先在底层绘制主带机构间的 S 形流转弯带（分设/合并/改置）
+    if (laneCount > 1) {
+      const drawnPair = new Set();
+      for (const link of model.links || []) {
+        if (!rootStripIds.has(link.source) || !rootStripIds.has(link.target) || link.source === link.target) continue;
+        const srcBox = runBoxes.find((b) => b.run.org.id === link.source && Math.abs(b.run.end - link.moment) < 0.8);
+        const tgtBox = runBoxes.find((b) => b.run.org.id === link.target && Math.abs(b.run.start - link.moment) < 0.8);
+        if (!srcBox || !tgtBox || Math.abs(srcBox.cy - tgtBox.cy) < 1) continue;
+        const key = `${srcBox.index}->${tgtBox.index}`;
+        if (drawnPair.has(key)) continue;
+        drawnPair.add(key);
+        const halfW = Math.min(18, Math.max(10, Math.abs(tgtBox.cy - srcBox.cy) * 0.35));
+        const midX = (srcBox.sx1 + tgtBox.sx0) / 2;
+        const rx0 = Math.max(srcBox.sx0 + 2, Math.min(srcBox.sx1, midX - halfW));
+        const rx1 = Math.min(tgtBox.sx1 - 2, Math.max(tgtBox.sx0, midX + halfW));
+        drawFlowRibbon(stripRibbonLayer, {
+          sx: rx0,
+          sy0: srcBox.ry0,
+          sy1: srcBox.ry1,
+          tx: rx1,
+          ty0: tgtBox.ry0,
+          ty1: tgtBox.ry1,
+          kind: link.kind || "merge",
+          synthTarget: rootSynthIds.has(link.target),
+          inferred: Boolean(link.inferredTime),
+          idPrefix: "detail",
+          strokeWidth: 1.15,
+        });
+      }
+    }
+
+    const fitRootName = (name, maxW, maxFont) => {
+      const steps = [maxFont, 16, 13.5, 11.5, 10].filter((s, idx, arr) => s <= maxFont && arr.indexOf(s) === idx);
+      for (const sz of steps) {
+        const spacing = sz >= 16 ? 2 : sz >= 13 ? 1 : 0;
+        const w = textWidth(name, sz) + Math.max(0, Array.from(name).length - 1) * spacing;
+        if (w <= maxW) return { text: name, size: sz, spacing };
+      }
+      if (maxW < 24) return null;
+      const chars = Array.from(name);
+      for (let n = chars.length - 1; n >= 2; n -= 1) {
+        const cand = `${chars.slice(0, n).join("")}…`;
+        if (textWidth(cand, 10) <= maxW) return { text: cand, size: 10, spacing: 0 };
+      }
+      return null;
+    };
+
+    runBoxes.forEach((box) => {
+      const { run, index, sx0, sx1, ry0, ry1, cy } = box;
+      const prevBox = runBoxes.slice(0, index).reverse().find((b) => Math.abs(b.ry0 - ry0) < 1) || null;
+      const nextBox = runBoxes.slice(index + 1).find((b) => Math.abs(b.ry0 - ry0) < 1) || null;
+      const prev = prevBox?.run || null;
+      const next = nextBox?.run || null;
+      const renamedNext = next && isRenamePair(run, next);
+      const renamedPrev = prev && isRenamePair(prev, run);
+      const isSynthRoot = laneCount > 1 && rootSynthIds.has(run.org.id);
+      const runFill = isSynthRoot
+        ? NORM.synthFill
+        : laneCount > 1 && run.isParallel
+          ? NORM.subFill
+          : NORM.rootShades[index % NORM.rootShades.length];
+      const runStroke = rootSelected === run.org
+        ? NORM.abolishBar
+        : isSynthRoot
+          ? NORM.synthStroke
+          : laneCount > 1 && run.isParallel
+            ? NORM.subStroke
+            : NORM.rootStroke;
+      const runInk = isSynthRoot ? NORM.synthText : NORM.rootText;
+      const runContinues = !renamedNext && run.end >= CONFIG.endNear && !permanentlyAbolished(model, run.org);
+
+      const rect = stripBarLayer.append("rect").attr("x", sx0).attr("y", ry0).attr("width", sx1 - sx0).attr("height", laneH)
+        .attr("fill", runFill)
+        .attr("stroke", runStroke)
+        .attr("stroke-width", rootSelected === run.org ? 1.6 : 1.2)
         .attr("data-entity-id", run.org.id).style("cursor", "pointer").on("click", (event) => { event.stopPropagation(); selectOrg(run.org.id); });
       const tip = `${run.org.title}：${run.startSpan.startLabel || Math.floor(run.start + EPS)}—${run.endSpan.endLabel || Math.floor(run.end + EPS)}`;
       rect.append("title").text(tip);
-      // 存在“可能”的时段与下级色带同一编码：空心（底色与下级色带同一等效浓度，近乎纸色）、沿轮廓画虚线。
-      // 下级色带底色本身只有 22%，乘 0.35 后近乎空心；主带底色不透明，须直接取同一等效浓度。外框仍为实线
+
+      // 存在“可能”的时段：保持实底色，外轮廓虚线
       if (!measureOnly && (run.org.existence || []).some((part) => part.state === "possible")) {
         const prefix = `root-possible-${index}`;
         applyPossibleOutline(rect.node(), run.org.existence, { start: run.start, end: run.end }, x, defs.node(), prefix);
@@ -1468,11 +1680,11 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
           } else hollowClipIds.push(null);
         }
       }
-      // 推定、弱推定与下级色带同一淡化（55%、20%）：遮罩按时间分段改深浅；段内浅字同样另叠深字
+      // 推定、弱推定淡化
       const faded = !measureOnly ? (run.org.existence || []).filter((part) => ROOT_FADE_ALPHA[part.state] != null
         && part.end > run.start + EPS && part.start < run.end - EPS) : [];
       if (faded.length) {
-        const mx0 = sx0 - 2, mw = sx1 - sx0 + 4, my0 = STRIP_TOP - 2, mh = STRIP_H + 4;
+        const mx0 = sx0 - 2, mw = sx1 - sx0 + 4, my0 = ry0 - 2, mh = laneH + 4;
         const maskId = `root-fade-${index}`;
         const mask = defs.append("mask").attr("id", maskId).attr("maskUnits", "userSpaceOnUse")
           .attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh);
@@ -1488,21 +1700,53 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
         }
         rect.attr("mask", `url(#${maskId})`);
         hollowClipIds.push(`${maskId}-clip`);
+      } else if (runContinues) {
+        rect.attr("mask", "url(#detail-right-fade-mask)");
       }
-      // 带内写名：写得下全名写全名，只够一字的写首字
-      const nameSize = rootSelected === run.org ? Math.max(ROOT_NAME_SIZE, focusFont()) : ROOT_NAME_SIZE;
-      const name = run.org.title, nameRoom = sx1 - sx0 - 10;
-      const shownName = textWidth(name, nameSize) <= nameRoom ? name : nameRoom >= nameSize + 1 ? name[0] : "";
-      if (shownName && !phasesInStrip) stripLayer.append("text").attr("class", "root-strip-name").attr("x", sx0 + 8).attr("y", cy + nameSize * 0.36)
-        .attr("font-size", nameSize).attr("letter-spacing", 4).style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", "#f5f1e6").attr("pointer-events", "none").text(shownName);
-      if (run.end >= END - 0.05 || renamedNext) return;
+
+      // 规范端面与改名折缝统一绘入顶层 stripSeamLayer，杜绝被后续矩形覆盖
+      const runStartPossible = (run.org.existence || []).some((part) => part.state === "possible" && part.start <= run.start + EPS && part.end > run.start + EPS);
+      const hasDoubleStart = !renamedPrev && !runStartPossible && hasExplicitStartMark(run.org, run.startSpan, prev && prev.org.id === run.org.id ? 1 : 0);
+      if (hasDoubleStart) {
+        drawStartDoubleBar(stripSeamLayer, sx0, ry0, ry1, sx1 - sx0, {
+          outerStroke: isSynthRoot ? NORM.synthStroke : NORM.startBar,
+          innerStroke: isSynthRoot ? NORM.synthStroke : NORM.subStroke,
+        });
+      }
+      if (prevBox && !renamedPrev && prevBox.run.org.id === run.org.id && sx0 > prevBox.sx1 + 3.5) {
+        drawEndCapBar(stripSeamLayer, prevBox.sx1, ry0, ry1, "abolish");
+        drawDisjointBridge(stripSeamLayer, prevBox.sx1, sx0, ry0, ry1);
+      }
+      if (renamedNext && !phasesInStrip) {
+        drawRenameChevron(stripSeamLayer, sx1, ry0, ry1, { leftFill: runFill });
+      } else if (!renamedNext && !nextBox && permanentlyAbolished(model, run.org)) {
+        drawEndCapBar(stripSeamLayer, sx1, ry0, ry1, "abolish");
+      } else if (!renamedNext && endsWithReorganize(run.org, run.endSpan)) {
+        drawEndCapBar(stripSeamLayer, sx1, ry0, ry1, "reorganize");
+      }
+
+      // 带内写名：按条带宽度自适应字号，保留完整机构名，绝不强截为孤字
+      const maxNameSize = laneCount > 1 ? 13 : (rootSelected === run.org ? Math.max(ROOT_NAME_SIZE, focusFont()) : ROOT_NAME_SIZE);
+      const padL = renamedPrev ? 10 : hasDoubleStart ? 9 : 8;
+      const fitted = !phasesInStrip ? fitRootName(run.org.title, sx1 - sx0 - padL - 6, maxNameSize) : null;
+      if (fitted) {
+        stripSeamLayer.append("text").attr("class", "root-strip-name")
+          .attr("x", laneCount > 1 ? (sx0 + sx1) / 2 : sx0 + padL)
+          .attr("y", cy + fitted.size * 0.36)
+          .attr("text-anchor", laneCount > 1 ? "middle" : "start")
+          .attr("font-size", fitted.size)
+          .attr("letter-spacing", fitted.spacing)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", runInk)
+          .attr("pointer-events", "none")
+          .text(fitted.text);
+      }
+      if (run.end >= END - 0.05 || renamedNext || laneCount > 1) return;
       const atEnd = run.org.events.filter((event) => Math.abs(event.moment - run.end) < 0.05 && event.event)
         .sort((a, b) => Number(b.effect === "deactivate") - Number(a.effect === "deactivate"));
       const ending = atEnd[0]?.event || (run.endSpan.exit?.to?.length ? exitText(run.endSpan.exit) : "");
       if (!ending) return;
       const caption = `${Math.floor(run.end + EPS)} ${ending}`;
-      // 顶部已有同一时刻的事件标记（▲ 年份 类型）时，断处不再重复写；原文事件文字留在悬停里
       if (atEnd.some((event) => KEY_TYPES.has(event.type) && !event.event.startsWith("所属"))) {
         rect.select("title").text(`${rect.select("title").text()}\n${caption}`);
         return;
@@ -1512,40 +1756,39 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
         while (label.length > 1 && textWidth(label + (label === caption ? "" : "…"), 10) > room) label = label.slice(0, -1);
         return label === caption ? label : `${label}…`;
       };
-      // 断处之后写得下就写在断处右侧；否则写进本段末端内侧、右对齐（浅色字）；都写不下只留悬停
       const rightRoom = (next ? x(next.start) : x(END)) - sx1 - 12;
-      const insideRoom = phasesInStrip ? 0 : sx1 - sx0 - 12 - (shownName ? textWidth(shownName, nameSize) + 16 : 0);
+      const insideRoom = phasesInStrip ? 0 : sx1 - sx0 - 12 - (fitted ? textWidth(fitted.text, fitted.size) + 16 : 0);
       const outside = rightRoom >= Math.min(textWidth(caption, 10), 60);
       const room = outside ? rightRoom : insideRoom;
       if (room < 30) return;
       const shown = fit(room);
-      const t = stripLayer.append("text").attr("class", "annotation").attr("data-full", shown === caption ? null : caption).attr("x", outside ? sx1 + 5 : sx1 - 6).attr("y", cy + 3.6)
+      const t = stripSeamLayer.append("text").attr("class", "annotation").attr("data-full", shown === caption ? null : caption).attr("x", outside ? sx1 + 5 : sx1 - 6).attr("y", cy + 3.6)
         .attr("font-size", 10).attr("text-anchor", outside ? "start" : "end").attr("pointer-events", "none");
-      t.append("tspan").attr("fill", outside ? NOTE_INK.selfDate : "#f5f1e6").text(shown.slice(0, shown.indexOf(" ") + 1));
-      t.append("tspan").attr("fill", outside ? NOTE_INK.self : "#f5f1e6").text(shown.slice(shown.indexOf(" ") + 1));
+      t.append("tspan").attr("fill", NORM.accent).text(shown.slice(0, shown.indexOf(" ") + 1));
+      t.append("tspan").attr("fill", NORM.rootText).text(shown.slice(shown.indexOf(" ") + 1));
       rect.select("title").text(`${rect.select("title").text()}\n${caption}`);
     });
-    // 分期写进主带：按分期分格，分期之间一道浅色细线；格内写分期名（写不下竖写，再不下只留悬停）。
+    // 分期写进主带：按分期分格，分期之间一道细线；格内写深墨分期名
     if (phasesInStrip) {
       const stripLeft = Math.min(...runs.map((run) => x(run.start))) - ROOT_FRAME_PAD;
-      const ink = "#f5f1e6";
+      const ink = NORM.rootText;
       headerPhases.forEach((phase, index) => {
         const px0 = index === 0 ? Math.max(stripLeft, Number.isFinite(viewLeft) ? viewLeft : -Infinity) : x(phase.from);
         const px1 = x(phase.to);
         const w = px1 - px0;
         if (w <= 0) return;
-        const g = stripLayer.append("g").attr("class", "strip-phase");
+        const g = stripSeamLayer.append("g").attr("class", "strip-phase");
         const tip = phase.modelSuggested
           ? `<h3>${escapeHtml(phase.name)}</h3><div class="muted">${t("evolution.phase.suggested")} · ${Math.floor(phase.from + EPS)}—${Math.floor(phase.to + EPS)}</div>`
             + `${phase.summary ? `<p>${escapeHtml(phase.summary)}</p>` : ""}<div class="muted">${escapeHtml(t("evolution.phase.evidence", { evidence: phase.evidenceIds.join("、") }))}</div>`
             + `${phase.uncertainties?.length ? `<div class="muted">${escapeHtml(t("evolution.phase.uncertainty", { uncertainty: phase.uncertainties.join("；") }))}</div>` : ""}`
           : `<h3>${escapeHtml(phase.name)}</h3><div class="muted">${Math.floor(phase.from + EPS)}—${Math.floor(phase.to + EPS)}</div>`;
-        g.append("rect").attr("x", px0).attr("y", STRIP_TOP).attr("width", w).attr("height", STRIP_H)
+        g.append("rect").attr("x", px0).attr("y", STRIP_TOP).attr("width", w).attr("height", totalStripH)
           .attr("fill", "transparent").style("pointer-events", "all").style("cursor", "default")
           .on("mouseenter mousemove", (event) => showTooltip(event, tip))
           .on("mouseleave", hideTooltip);
-        if (index > 0) g.append("line").attr("x1", px0).attr("x2", px0).attr("y1", STRIP_TOP + 5).attr("y2", STRIP_TOP + STRIP_H - 5)
-          .attr("stroke", ink).attr("stroke-opacity", 0.55).attr("stroke-width", 1).style("pointer-events", "none");
+        if (index > 0) g.append("line").attr("x1", px0).attr("x2", px0).attr("y1", STRIP_TOP + 4).attr("y2", STRIP_TOP + totalStripH - 4)
+          .attr("stroke", NORM.rootStroke).attr("stroke-opacity", 0.55).attr("stroke-width", 1).style("pointer-events", "none");
         const size = Math.min(ROOT_NAME_SIZE, 18);
         const nameW = textWidth(phase.name, size) + (Array.from(phase.name).length - 1) * 2;
         const status = index === 0 && phase.modelSuggested ? t("evolution.phase.suggested") : "";
@@ -1768,6 +2011,51 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     };
     const into = (link, n) => drawJoint(g, { id: link.target, px, y: link.y1, h: link.h1, n, head: true, bundle, kind });
     const namesOf = (ids) => [...new Set(ids.map(titleOfOrg))].join("、");
+    // 统一规范：可见的跨行分合/改置一律绘制平滑实心三次贝塞尔 S 形弯带（替代旧锯齿榫卯与盲标），点击展开原分合证据卡
+    const ribbonOpacity = level === "context" ? 0.16 : level === "mid" ? 0.52 : 0.92;
+    const synthTargets = new Set(
+      [...d3.group(model.links || [], (l) => l.target).entries()]
+        .filter(([, arr]) => arr.filter((l) => l.kind === "merge" || l.kind === "incorporate").length >= 2)
+        .map(([id]) => id),
+    );
+    const drawnRibbons = new Set();
+    for (const link of bundle.links) {
+      if (link.sameRow || CTX_COLLAPSED.has(link.source) || CTX_COLLAPSED.has(link.target)) continue;
+      if (Math.abs(link.y1 - link.y0) < 2) continue;
+      const rKey = `${link.source}->${link.target}:${Math.round(px)}`;
+      if (drawnRibbons.has(rKey)) continue;
+      drawnRibbons.add(rKey);
+      const srcH = Math.max(8, Math.min(20, (link.h0 || 16) * 0.72));
+      const tgtH = Math.max(8, Math.min(20, (link.h1 || 16) * 0.72));
+      const halfSpan = Math.min(14, Math.max(9, Math.abs(link.y1 - link.y0) * 0.28));
+      const sx = Math.max(plotLeft + 2, px - halfSpan);
+      const tx = Math.min(rightEdge - 2, px + halfSpan);
+      const rec = model.links.find((other) => other.source === link.source && other.target === link.target && sameMoment(other, link));
+      const flowKind = rec?.kind === "reorganize"
+        ? "reorganize"
+        : rec?.kind === "split" || kind === "分"
+          ? "split"
+          : "merge";
+      const rg = drawFlowRibbon(g, {
+        sx,
+        sy0: link.y0 - srcH / 2,
+        sy1: link.y0 + srcH / 2,
+        tx,
+        ty0: link.y1 - tgtH / 2,
+        ty1: link.y1 + tgtH / 2,
+        kind: flowKind,
+        synthTarget: synthTargets.has(link.target),
+        inferred: link.inferredTime,
+        idPrefix: "detail",
+        strokeWidth: level === "strong" ? 1.35 : 1.08,
+        opacity: ribbonOpacity,
+      });
+      rg.style("pointer-events", "all").style("cursor", "pointer")
+        .on("click", (event) => {
+          event.stopPropagation();
+          toggleLinkCard(bundle, kind, px, (link.y0 + link.y1) / 2, true);
+        });
+    }
     if (bundle.kind === "merge") {
       const last = bundle.links[0];
       const sources = new Set([...bundle.links, ...model.links.filter((other) => other.target === last.target && sameMoment(other, last))]
@@ -1776,14 +2064,22 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       for (const link of bundle.links.filter((item) => !item.sameRow)) {
         if (seen.has(link.y0)) continue;
         seen.add(link.y0);
-        out(link, 1, titleOfOrg(link.target), (VERB[kind] || kind) + q);
+        if (CTX_COLLAPSED.has(link.source) || CTX_COLLAPSED.has(link.target)) {
+          out(link, 1, titleOfOrg(link.target), (VERB[kind] || kind) + q);
+        } else {
+          drawJoint(g, { id: link.source, px, y: link.y0, h: link.h0, n: 1, head: false, bundle, kind });
+        }
       }
       into(last, Math.max(1, sources));
     } else {
       const first = bundle.links[0];
       const targets = new Set([...bundle.links, ...model.links.filter((other) => other.source === first.source && sameMoment(other, first))]
         .map((link) => link.target));
-      out(first, targets.size, namesOf([...targets]), targets.size > 1 ? `${kind === "改" ? "改为" : "分为"}${targets.size}处${q}` : `${VERB[kind] || kind}${q}`);
+      if (bundle.links.some((l) => CTX_COLLAPSED.has(l.source) || CTX_COLLAPSED.has(l.target))) {
+        out(first, targets.size, namesOf([...targets]), targets.size > 1 ? `${kind === "改" ? "改为" : "分为"}${targets.size}处${q}` : `${VERB[kind] || kind}${q}`);
+      } else {
+        drawJoint(g, { id: first.source, px, y: first.y0, h: first.h0, n: targets.size, head: false, bundle, kind });
+      }
       const seen = new Set();
       for (const link of bundle.links) { if (!seen.has(link.y1)) { seen.add(link.y1); into(link, 1); } }
     }
@@ -1852,9 +2148,9 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     const by = below ? py + 24 : Math.max(4, py - h / 2);
     const card = linkCardLayer.append("g").attr("class", "link-card").style("pointer-events", "all").style("cursor", "pointer")
       .on("click", (event) => { event.stopPropagation(); closeLinkCard(); });
-    card.append("path").attr("d", below ? `M${px},${py} V${by}` : `M${px + 4},${py} H${bx}`).attr("stroke", LINK_INK).attr("stroke-width", 0.8).attr("stroke-dasharray", "3 2");
-    card.append("rect").attr("x", bx).attr("y", by).attr("width", W).attr("height", h).attr("rx", 3)
-      .attr("fill", "#fbf8f1").attr("stroke", LINK_INK).attr("stroke-width", 0.9);
+    card.append("path").attr("d", below ? `M${px},${py} V${by}` : `M${px + 4},${py} H${bx}`).attr("stroke", NORM.rootStroke).attr("stroke-width", 0.85).attr("stroke-dasharray", "3 2");
+    card.append("rect").attr("x", bx).attr("y", by).attr("width", W).attr("height", h)
+      .attr("fill", NORM.subFill).attr("stroke", NORM.rootStroke).attr("stroke-width", 1.1);
     topLines.forEach(([cls, text], index) => card.append("text").attr("class", `link-card-${cls}`).attr("x", bx + PAD)
       .attr("y", by + PAD + SIZE + index * LINE - 2).attr("font-size", SIZE).text(text));
     const fitName = (text, width) => {
@@ -1866,7 +2162,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       const y0 = by + diagramTop + (diagramH - colH(list)) / 2;
       return list.map((text, index) => {
         const y = y0 + index * (BOX_H + BOX_GAP);
-        card.append("rect").attr("class", "link-card-box").attr("x", left).attr("y", y).attr("width", width).attr("height", BOX_H).attr("rx", 2);
+        card.append("rect").attr("class", "link-card-box").attr("x", left).attr("y", y).attr("width", width).attr("height", BOX_H);
         card.append("text").attr("class", "link-card-name").attr("x", left + width / 2).attr("y", y + BOX_H / 2 + SIZE * 0.36)
           .attr("text-anchor", "middle").attr("font-size", SIZE).text(fitName(text, width));
         return y + BOX_H / 2;
@@ -2139,15 +2435,15 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       .attr("aria-label", title).style("cursor", "pointer").on("click", activate)
       .on("keydown", (event) => { if (["Enter", " "].includes(event.key)) activate(event); });
     if (badge) {
-      const w = textWidth(text, 9) + 6, h = 12;
-      g.append("rect").attr("x", px - w / 2).attr("y", py - h / 2).attr("width", w).attr("height", h).attr("rx", h / 2)
-        .attr("fill", "#918069");
-      g.append("text").attr("x", px).attr("y", py + 3.2).attr("text-anchor", "middle").attr("font-size", 9).attr("fill", "#fbf8f1").text(text);
+      const w = textWidth(text, 9) + 6, h = 13;
+      g.append("rect").attr("x", px - w / 2).attr("y", py - h / 2).attr("width", w).attr("height", h)
+        .attr("fill", NORM.subFill).attr("stroke", NORM.accent).attr("stroke-width", 0.9);
+      g.append("text").attr("x", px).attr("y", py + 3.2).attr("text-anchor", "middle").attr("font-size", 9).attr("fill", NORM.accent).text(text);
     } else {
-      const w = textWidth(text, 10) + 10, h = 14;
-      g.append("rect").attr("x", px).attr("y", py - h / 2).attr("width", w).attr("height", h).attr("rx", h / 2)
-        .attr("fill", "#918069");
-      g.append("text").attr("x", px + 5).attr("y", py + 3.5).attr("font-size", 10).attr("fill", "#fbf8f1").text(text);
+      const w = textWidth(text, 10) + 10, h = 15;
+      g.append("rect").attr("x", px).attr("y", py - h / 2).attr("width", w).attr("height", h)
+        .attr("fill", NORM.subFill).attr("stroke", NORM.rootStroke).attr("stroke-width", 0.9);
+      g.append("text").attr("x", px + 5).attr("y", py + 3.5).attr("font-size", 10).attr("fill", NORM.rootText).text(text);
     }
     g.append("title").text(title);
   };

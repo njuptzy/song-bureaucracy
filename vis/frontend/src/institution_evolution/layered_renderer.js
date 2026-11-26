@@ -13,41 +13,44 @@ import { t } from "../text/dict.js";
 import { bindHierarchyHistory } from "../utils/hierarchy_history.js";
 import { HISTORY_GEOMETRY } from "../layout/timeline_layout.js";
 import {
-  EPS, LEVEL_FONT_FAMILY, LINK_INK, ON_BAND,
+  EPS, LEVEL_FONT_FAMILY, ON_BAND,
   bandHtml, d3, escapeHtml, hideTooltip, permanentlyAbolished,
   runtime, showTooltip, textWidth,
 } from "./model.js";
-import { applyPossibleOutline } from "./renderer.js";
+import {
+  EXT_SLEEVE_PALETTE,
+  NORM,
+  buildBiArcEdgeSegment,
+  computeBiArcParams,
+  drawExpandingShoulderBand,
+  drawFlowRibbon,
+  drawNormBar,
+  drawRenameChevron,
+  installNormDefs,
+} from "./evolution_encoding.js";
 import { layoutExpandedCluster } from "./layered_clusters.js";
 
 const RULER_TOP = 16;
 const ROOT_STRIP_TOP_BASE = 30;
 const SUCCESSOR_BAND_H = 22;
 const ROOT_STRIP_H = 28;
-const STACKED_TRACK_H = 30;
-const SINGLE_TRACK_H = 24;
-const TRACK_GAP = 7;
-const EXPANDED_GAP = 8;
+const STACKED_TRACK_H = 27;
+const SINGLE_TRACK_H = 22;
+const TRACK_GAP = 6;
+const EXPANDED_GAP = 7;
 const SLEEVE_HEAD_H = 18;
-const SLEEVE_GROUP_GAP = 6;
+const SLEEVE_GROUP_GAP = 7;
 const SLEEVE_PAD_BOTTOM = 5;
+const SLEEVE_CONT_GAP = 4;
 // 第 2 层展开单个簇时，其余淡化背景轨收紧为紧凑索引条，把纵向空间优先让给展开湾以实现一屏全览
 const CTX_TRACK_H = 16;
 const CTX_TRACK_GAP = 3;
 const CTX_SLEEVE_HEAD_H = 13;
-const CTX_SLEEVE_GROUP_GAP = 3;
-const CTX_SLEEVE_PAD_BOTTOM = 2;
+const CTX_SLEEVE_GROUP_GAP = 4;
+const CTX_SLEEVE_PAD_BOTTOM = 3;
+const CTX_SLEEVE_CONT_GAP = 2.5;
 const UNDATED_CARD_H = 24;
-const EXIST_FADE = { presumed: 0.55, weak: 0.2 };
-
-// 宋代矿物浅色套框轮换表：让相邻独立外部套框一目了然，不抢主内容视觉
-const SLEEVE_PALETTES = [
-  { bg: "rgba(218, 229, 217, 0.48)", head: "rgba(198, 214, 197, 0.78)", border: "#5c735c", ink: "#2f4430" },
-  { bg: "rgba(218, 226, 234, 0.48)", head: "rgba(197, 209, 221, 0.78)", border: "#4e6478", ink: "#2a3e52" },
-  { bg: "rgba(229, 220, 231, 0.46)", head: "rgba(211, 198, 214, 0.76)", border: "#6f5b75", ink: "#433148" },
-  { bg: "rgba(235, 225, 209, 0.50)", head: "rgba(221, 206, 183, 0.78)", border: "#846845", ink: "#4d381e" },
-  { bg: "rgba(226, 222, 214, 0.48)", head: "rgba(209, 203, 193, 0.76)", border: "#6d655b", ink: "#3f382f" },
-];
+const YEAR_FONT_FAMILY = NORM.yearFont;
 
 /**
  * 在 `#evolution-breadcrumb` 吸顶容器内渲染当前层级标识与可点击面包屑导航。
@@ -134,6 +137,11 @@ export function renderBreadcrumbBar({
   badge.textContent = t(badgeKey);
   container.appendChild(badge);
 
+  const prefix = doc.createElement("span");
+  prefix.className = "evo-crumb-prefix";
+  prefix.textContent = "路径：";
+  container.appendChild(prefix);
+
   const navList = doc.createElement("div");
   navList.className = "evo-crumb-list";
   crumbs.forEach((crumb, idx) => {
@@ -214,7 +222,8 @@ function clipLabel(text, size, maxWidth) {
 
 /**
  * 纯几何试算第 1/2 层画布的全部纵向与横向包络（零 DOM 写入）。
- * 每进入一个新的右侧独立外部套框分组时，自动预留套框标题行高，确保外部套框互不重叠、绝不遮压轨道。
+ * 左侧根内轨道紧致排布，右侧独立外部上级外袖框按各自标题与内嵌续带独立顺排，
+ * 由中间走廊内的单调三次贝塞尔 S 形弯带平滑衔接，既杜绝根内大块空白，又从几何上确保外袖框零重叠。
  */
 export function measureLayeredView({
   model,
@@ -243,9 +252,9 @@ export function measureLayeredView({
     ? rootEnd
     : (rootPhases?.runs?.length ? Math.max(...rootPhases.runs.map((r) => r.end)) : null);
   const rootRightX = effectiveRootEnd != null
-    ? Math.min(hasRightDestZone ? plotRight - 176 : plotRight, Math.max(plotLeft + 180, x(effectiveRootEnd)))
+    ? Math.min(hasRightDestZone ? plotRight - 220 : plotRight, Math.max(plotLeft + 180, x(effectiveRootEnd)))
     : plotRight;
-  const destX0 = hasRightDestZone ? Math.max(rootRightX + 24, Math.min(plotRight - 144, rootRightX + 34)) : null;
+  const destX0 = hasRightDestZone ? Math.max(rootRightX + 56, Math.min(plotRight - 144, rootRightX + 74)) : null;
 
   // 建立轨道键 -> 所属右侧最终外部套框 ID 映射（仅针对真正承接于根期末/后的 destination 套框；
   // 根期内早退的 mid_era 套框留在根内对应历史时段，绝不错误画到 1082—1279 区域）
@@ -261,11 +270,10 @@ export function measureLayeredView({
     }
   }
 
-  let y = rootStripTop + rootStripH + (expandedClusterKey ? 6 : 10);
+  let y = rootStripTop + rootStripH + (expandedClusterKey ? 6 : 8);
   const tracksLayout = [];
   let expandedLayout = null;
   const trackRectByKey = new Map();
-  let currentDestSleeveId = null;
   const isAnyExpanded = expandedClusterKey != null;
 
   // 预计算每个右侧外部套框是否包含当前展开簇（未展开套框在展开态自动收紧标题与边距，避免抢占一屏空间）
@@ -276,6 +284,7 @@ export function measureLayeredView({
       headH: compact ? CTX_SLEEVE_HEAD_H : SLEEVE_HEAD_H,
       padBottom: compact ? CTX_SLEEVE_PAD_BOTTOM : SLEEVE_PAD_BOTTOM,
       groupGap: compact ? CTX_SLEEVE_GROUP_GAP : SLEEVE_GROUP_GAP,
+      contGap: compact ? CTX_SLEEVE_CONT_GAP : SLEEVE_CONT_GAP,
       compact,
     };
   };
@@ -288,26 +297,10 @@ export function measureLayeredView({
     return { rowH: 15, rowGap: 2, chainGap: 4, headerH: 22, padY: 4, fontSize: 10, maxPerRow: hasDest ? 1 : undefined };
   };
 
-  // 为每条轨分配不冲突的纵向位置；换到新右侧外部套框时预留套框标题高度
+  // 左侧根内轨道紧致顺排（不在根框内部预留右侧外袖框标题空隙，彻底消除根框内部大块空洞）
   for (let i = 0; i < clusterModel.tracks.length; i += 1) {
     const track = clusterModel.tracks[i];
     const destId = hasRightDestZone ? (destSleeveByTrack.get(track.key) ?? null) : null;
-    if (destId != null && destId !== currentDestSleeveId) {
-      if (currentDestSleeveId != null) {
-        const prevM = sleeveMetricsFor(currentDestSleeveId);
-        y += prevM.padBottom + prevM.groupGap;
-      } else if (i > 0) {
-        y += isAnyExpanded ? 2 : 4;
-      }
-      const nextM = sleeveMetricsFor(destId);
-      y += nextM.headH + (nextM.compact ? 2 : 4);
-      currentDestSleeveId = destId;
-    } else if (destId == null && currentDestSleeveId != null) {
-      const prevM = sleeveMetricsFor(currentDestSleeveId);
-      y += prevM.padBottom + prevM.groupGap;
-      currentDestSleeveId = null;
-    }
-
     const isExpanded = isAnyExpanded && track.key === expandedClusterKey && track.kind === "stacked_cluster";
     if (isExpanded) {
       const em = expandedMetricsFor(track.count, destId != null);
@@ -323,6 +316,8 @@ export function measureLayeredView({
         h: detail.totalHeight,
         cy: y + detail.totalHeight / 2,
         detail,
+        destCont: null,
+        destRowPositions: null,
       };
       tracksLayout.push(rect);
       trackRectByKey.set(track.key, rect);
@@ -341,53 +336,113 @@ export function measureLayeredView({
         h,
         cy: y + h / 2,
         detail: null,
+        destCont: null,
+        destRowPositions: null,
       };
       tracksLayout.push(rect);
       trackRectByKey.set(track.key, rect);
       y += h + gap;
     }
   }
-  if (currentDestSleeveId != null) y += sleeveMetricsFor(currentDestSleeveId).padBottom;
 
-  const rootContainerBottom = y;
+  const rootContainerBottom = y + 4;
 
-  // 计算右侧独立外部套框矩形（严格按纵向连续段切分，保证 y0 < y1 且相邻套框零重叠）
+  // 右侧独立外部上级外袖框按各自包络独立顺排（每个外袖框为内部每条续带/展开行分配独立 destCont，
+  // 自然形成从紧凑根框向右渐次舒展的平行单调 S 形流转弯带，且任意相邻外袖框零重叠）
   const sleeveLayouts = [];
   if (hasRightDestZone && destX0 != null) {
-    let colorIdx = 0;
     const contiguousRuns = [];
-    for (const rect of tracksLayout) {
-      if (rect.destSleeveId == null) continue;
+    tracksLayout.forEach((rect, idx) => {
+      if (rect.destSleeveId == null) return;
       const last = contiguousRuns.at(-1);
-      if (last && last.sid === rect.destSleeveId && last.lastIdx === tracksLayout.indexOf(rect) - 1) {
+      if (last && last.sid === rect.destSleeveId && last.lastIdx === idx - 1) {
         last.rects.push(rect);
-        last.lastIdx = tracksLayout.indexOf(rect);
+        last.lastIdx = idx;
       } else {
-        contiguousRuns.push({ sid: rect.destSleeveId, rects: [rect], lastIdx: tracksLayout.indexOf(rect) });
+        contiguousRuns.push({ sid: rect.destSleeveId, rects: [rect], lastIdx: idx });
       }
-    }
-    let prevBottom = rootStripTop + rootStripH + 2;
-    for (const { sid, rects } of contiguousRuns) {
+    });
+    // 记录每条左侧轨道的实际可见条带纵坐标区间 `[visTop, visBot]`，保证同一外袖内相邻条带
+    // 左右两端保持 100% 相同的带厚与间距（同一外袖内全部弯带 Δy 严格相等，形成真正同心平行双圆弧）
+    const visRangeOf = (r) => {
+      if (r.isExpanded && r.detail?.rows?.length) {
+        const first = r.detail.rows[0];
+        const last = r.detail.rows.at(-1);
+        return { top: r.y + first.y + 1, bot: r.y + last.y + Math.max(10, last.h - 2) + 1 };
+      }
+      if (r.track.kind === "stacked_cluster") {
+        const ch = r.isCompactContext ? Math.max(13, r.h - 2) : r.h - 6;
+        return { top: r.y, bot: r.y + ch };
+      }
+      const pad = r.isCompactContext ? 1 : 2;
+      const bh = Math.max(12, r.h - pad * 2);
+      return { top: r.y + pad, bot: r.y + pad + bh };
+    };
+
+    const minSleeveTop = rootStripTop + rootStripH + 6;
+    const runSpecs = contiguousRuns.map(({ sid, rects }) => {
       const sleeve = sleeveById.get(sid);
-      if (!sleeve || !rects.length) continue;
       const sm = sleeveMetricsFor(sid);
-      const rawTop = Math.min(...rects.map((r) => r.y)) - sm.headH - (sm.compact ? 2 : 4);
-      const y0 = Math.max(prevBottom + (sm.compact ? 2 : 4), rawTop);
-      const y1 = Math.max(y0 + sm.headH + 10, Math.max(...rects.map((r) => r.y + r.h)) + sm.padBottom);
+      const ranges = rects.map(visRangeOf);
+      const srcTop = ranges[0].top;
+      const srcBot = ranges.at(-1).bot;
+      const bodySpan = Math.max(12, srcBot - srcTop);
+      const boxH = Math.max(sm.headH + 10, sm.headH + (sm.compact ? 2 : 3) + bodySpan + sm.padBottom);
+      return { sid, sleeve, sm, rects, ranges, srcTop, srcBot, bodySpan, boxH };
+    }).filter((sp) => sp.sleeve && sp.rects.length);
+
+    let prevBottom = minSleeveTop - (runSpecs[0]?.sm.groupGap ?? SLEEVE_GROUP_GAP);
+    for (const sp of runSpecs) {
+      const { sleeve, sm, rects, ranges, srcTop, srcBot } = sp;
+      // 每个外袖尽量以首个成员条带平齐起排（若上方已有外袖则顺延向下），确保与顶部展肩同向顺畅向下舒展，杜绝上下反向折锯
+      const idealTop = srcTop - sm.headH - (sm.compact ? 2 : 3);
+      const y0 = Math.max(prevBottom + sm.groupGap, minSleeveTop, idealTop);
+      const firstDestTop = y0 + sm.headH + (sm.compact ? 2 : 3);
+      const sleeveShiftY = firstDestTop - srcTop;
+
+      rects.forEach((r, idx) => {
+        const rg = ranges[idx];
+        if (r.isExpanded && r.detail?.rows?.length) {
+          const rowPositions = r.detail.rows.map((row) => {
+            const rh = Math.max(10, row.h - 2);
+            const ry0 = (r.y + row.y + 1) + sleeveShiftY;
+            return { y0: ry0, y1: ry0 + rh, h: rh, cy: ry0 + rh / 2 };
+          });
+          r.destRowPositions = rowPositions;
+          r.destCont = {
+            y0: rowPositions[0].y0,
+            y1: rowPositions.at(-1).y1,
+            h: rowPositions.at(-1).y1 - rowPositions[0].y0,
+            cy: (rowPositions[0].y0 + rowPositions.at(-1).y1) / 2,
+          };
+        } else {
+          const ky0 = rg.top + sleeveShiftY;
+          const kh = rg.bot - rg.top;
+          r.destCont = { y0: ky0, y1: ky0 + kh, h: kh, cy: ky0 + kh / 2 };
+        }
+      });
+
+      const lastDestBot = rects.at(-1).destCont.y1;
+      const y1 = Math.max(y0 + sm.headH + 10, lastDestBot + sm.padBottom);
+      const groupSrcCy = (srcTop + srcBot) / 2;
+      const groupMaxOffset = (srcBot - srcTop) / 2;
+      const groupBiArc = computeBiArcParams(destX0 - rootRightX, sleeveShiftY, groupMaxOffset);
       sleeveLayouts.push({
         sleeve,
-        palette: SLEEVE_PALETTES[colorIdx % SLEEVE_PALETTES.length],
+        palette: EXT_SLEEVE_PALETTE,
         headH: sm.headH,
         compact: sm.compact,
         x0: destX0,
         x1: plotRight,
         y0,
         y1,
+        groupSrcCy,
+        groupDy: sleeveShiftY,
+        groupBiArc,
         isPreOnly: false,
         rects,
       });
       prevBottom = y1;
-      colorIdx += 1;
     }
   }
 
@@ -396,7 +451,6 @@ export function measureLayeredView({
   // 2) 有右侧去向区但属于根期内早退终结的 mid_era 套框（如 1005 改隶提举库务司）：
   //    留在真实历史时段 [barRight + 20, rootRightX - 8]，绝不推进 1082—1279 右侧列。
   const inlineSleeveLayouts = [];
-  let inlineColor = 0;
   for (const rect of tracksLayout) {
     if (rect.isExpanded || !rect.track.trail?.length) continue;
     const { track } = rect;
@@ -410,7 +464,7 @@ export function measureLayeredView({
         side: "left",
         track,
         rect,
-        palette: SLEEVE_PALETTES[inlineColor % SLEEVE_PALETTES.length],
+        palette: EXT_SLEEVE_PALETTE,
         x0: ix0,
         x1: ix1,
         y0: rect.y + 1,
@@ -418,7 +472,6 @@ export function measureLayeredView({
         title: (track.finalStageTitles || [track.trail[0].parentTitle]).join("、"),
         moment: track.minStart,
       });
-      inlineColor += 1;
     } else if (!hasRightDestZone || isMidEraTerminal) {
       const barLeft = Math.max(plotLeft + 6, x(track.minStart));
       const barRight = track.kind === "stacked_cluster"
@@ -434,7 +487,7 @@ export function measureLayeredView({
         isMidEra: isMidEraTerminal,
         track,
         rect,
-        palette: SLEEVE_PALETTES[(inlineColor + 3) % SLEEVE_PALETTES.length],
+        palette: EXT_SLEEVE_PALETTE,
         x0: ix0,
         x1: ix1,
         y0: rect.y + 1,
@@ -442,7 +495,6 @@ export function measureLayeredView({
         title: dedupTitles.join(" → "),
         moment: track.finalStageMoment ?? track.maxEnd,
       });
-      inlineColor += 1;
     }
   }
 
@@ -460,7 +512,7 @@ export function measureLayeredView({
     if (!contiguous) continue;
     const earliestExitX = Math.max(...rects.map((r) => x(r.track.maxEnd)));
     const mx0 = earliestExitX + 18;
-    const mx1 = rootRightX - 8;
+    const mx1 = rootRightX;
     if (mx1 - mx0 < 76) continue;
     const y0 = Math.min(...rects.map((r) => r.y)) - 1;
     const y1 = Math.max(...rects.map((r) => r.y + r.h)) + 1;
@@ -475,11 +527,16 @@ export function measureLayeredView({
   }
 
   // 根内未定年机构虚线卡区
+  const maxSleeveBottom = sleeveLayouts.length
+    ? Math.max(...sleeveLayouts.map((s) => s.y1))
+    : rootContainerBottom;
+  const contentBottom = Math.max(rootContainerBottom, maxSleeveBottom);
   const undatedCells = [];
   const undatedPool = showUndated ? clusterModel.rootUndated : [];
-  let undatedTop = y;
+  let undatedTop = contentBottom;
+  let finalY = contentBottom;
   if (undatedPool.length) {
-    undatedTop = y + 8;
+    undatedTop = contentBottom + 8;
     let cx = plotLeft + 8;
     let cy = undatedTop + 20;
     const maxRight = rootRightX - 8;
@@ -492,10 +549,10 @@ export function measureLayeredView({
       undatedCells.push({ org, x: cx, y: cy, w, h: UNDATED_CARD_H });
       cx += w + 8;
     }
-    y = cy + UNDATED_CARD_H + 12;
+    finalY = cy + UNDATED_CARD_H + 12;
   }
 
-  const bottom = Math.max(y + 10, rootStripTop + rootStripH + 80);
+  const bottom = Math.max(finalY + 10, rootStripTop + rootStripH + 80);
   const axisY = Math.max(
     bottom + footerGap,
     EMBED_AXIS && viewportHeight > 0 ? viewportHeight + TOP_TRIM - HISTORY_H : 0,
@@ -526,82 +583,7 @@ export function measureLayeredView({
 }
 
 /**
- * 渲染单条机构的真实存续段（含 `possible` 虚线轮廓、`presumed`/`weak` 淡化遮罩，
- * 以及同机构多段不连续存续之间的浅虚续线；严格约束在 `[clampLeft, clampRight]` 内绝不越界）。
- */
-function drawExistenceIntervals(host, defs, org, x, y, h, prefix, {
-  selected = false,
-  fill = "rgba(255, 253, 248, 0.92)",
-  stroke = "#8a7660",
-  clampLeft = -Infinity,
-  clampRight = Infinity,
-} = {}) {
-  const realSpans = (org.intervals || []).filter((span) => !span.displayOnly && span.end > span.start + EPS);
-  let firstX0 = Infinity;
-  let lastX1 = -Infinity;
-  const segments = [];
-  realSpans.forEach((span, idx) => {
-    const rawX0 = x(span.start);
-    const rawX1 = x(span.end);
-    const x0 = Math.max(clampLeft, rawX0);
-    const x1 = Math.min(clampRight, Math.max(x0 + 3, rawX1));
-    if (x1 <= x0 + 0.5) return;
-    firstX0 = Math.min(firstX0, x0);
-    lastX1 = Math.max(lastX1, x1);
-    segments.push({ x0, x1, w: x1 - x0, span });
-    const rect = host.append("rect")
-      .attr("class", "layered-bar-rect")
-      .attr("x", x0)
-      .attr("y", y)
-      .attr("width", x1 - x0)
-      .attr("height", h)
-      .attr("rx", 2)
-      .attr("fill", fill)
-      .attr("stroke", selected ? "#a0432e" : stroke)
-      .attr("stroke-width", selected ? 1.6 : 0.9);
-    const fades = (org.existence || []).filter((part) => EXIST_FADE[part.state] != null && part.end > span.start + EPS && part.start < span.end - EPS);
-    if (fades.length) {
-      const maskId = `${prefix}-fade-${org.id}-${idx}`;
-      const mask = defs.append("mask").attr("id", maskId).attr("maskUnits", "userSpaceOnUse")
-        .attr("x", x0 - 2).attr("y", y - 2).attr("width", x1 - x0 + 4).attr("height", h + 4);
-      mask.append("rect").attr("x", x0 - 2).attr("y", y - 2).attr("width", x1 - x0 + 4).attr("height", h + 4).attr("fill", "#fff");
-      for (const part of fades) {
-        const fx0 = Math.max(x0 - 2, x(part.start));
-        const fx1 = Math.min(x1 + 2, x(part.end));
-        if (fx1 <= fx0) continue;
-        const level = Math.round(255 * EXIST_FADE[part.state]);
-        mask.append("rect").attr("x", fx0).attr("y", y - 2).attr("width", fx1 - fx0).attr("height", h + 4)
-          .attr("fill", `rgb(${level},${level},${level})`);
-      }
-      rect.attr("mask", `url(#${maskId})`);
-    }
-    if ((org.existence || []).some((part) => part.state === "possible")) {
-      applyPossibleOutline(rect.node(), org.existence, span, x, defs.node(), `${prefix}-pos-${org.id}-${idx}`);
-    }
-  });
-  // 同机构多段不连续存续（如罢而复置）之间画极轻的虚线桥，明确标示属于同一机构
-  for (let i = 1; i < segments.length; i += 1) {
-    const prev = segments[i - 1];
-    const curr = segments[i];
-    if (curr.x0 - prev.x1 > 4) {
-      host.append("line")
-        .attr("class", "layered-disjoint-bridge")
-        .attr("x1", prev.x1).attr("x2", curr.x0)
-        .attr("y1", y + h / 2).attr("y2", y + h / 2)
-        .attr("stroke", "#918069")
-        .attr("stroke-opacity", 0.55)
-        .attr("stroke-width", 0.9)
-        .attr("stroke-dasharray", "3 3");
-    }
-  }
-  const bestSeg = segments.length
-    ? segments.reduce((best, cur) => (cur.w > best.w ? cur : best), segments[0])
-    : null;
-  return { firstX0, lastX1, segments, bestSeg };
-}
-
-/**
- * 绘制第 1 层（宏观聚合）或第 2 层（原地展开）完整 SVG 画布。
+ * 绘制第 1 层（宏观聚合）或第 2 层（原地展开）完整 SVG 画布（严格对齐统一编码规范版）。
  */
 export function renderLayeredView({
   svg,
@@ -659,28 +641,13 @@ export function renderLayeredView({
   svg.selectAll("*").remove();
 
   const defs = svg.append("defs");
-  defs.append("marker")
-    .attr("id", "layered-arrow-ext")
-    .attr("viewBox", "0 0 8 8")
-    .attr("refX", 6.5)
-    .attr("refY", 4)
-    .attr("markerWidth", 5.5)
-    .attr("markerHeight", 5.5)
-    .attr("orient", "auto")
-    .append("path")
-    .attr("d", "M1,1 L7,4 L1,7 Z")
-    .attr("fill", "#6e5539");
-  defs.append("marker")
-    .attr("id", "layered-arrow-link")
-    .attr("viewBox", "0 0 8 8")
-    .attr("refX", 6.5)
-    .attr("refY", 4)
-    .attr("markerWidth", 5.5)
-    .attr("markerHeight", 5.5)
-    .attr("orient", "auto")
-    .append("path")
-    .attr("d", "M1,1 L7,4 L1,7 Z")
-    .attr("fill", LINK_INK);
+  installNormDefs(defs, {
+    width,
+    height: geo.height,
+    plotLeft,
+    plotRight,
+    idPrefix: "layered",
+  });
 
   const root = svg.append("g").attr("class", "chart-zoom layered-root");
   const gridLayer = root.append("g").attr("class", "grid-layer");
@@ -692,7 +659,7 @@ export function renderLayeredView({
   const stripLayer = root.append("g").attr("class", "root-strip layered-root-strip");
   const overlayLayer = root.append("g").attr("class", "overlay-layer").style("pointer-events", "none");
 
-  // ── 1. 顶部防重叠年份标尺 + 背景辅助虚线（同一年内出现多个结构节点时自动补月份，杜绝重复 993）
+  // ── 1. 顶部防重叠年份标尺 + 背景辅助虚线（严格对齐规范示意图标尺色值与 Times 宋体）
   const rulerCandidates = [];
   const addTick = (moment, label, priority = 1, rawMoment = moment) => {
     if (!Number.isFinite(moment)) return;
@@ -710,9 +677,13 @@ export function renderLayeredView({
   if (hasRightDestZone && Number.isFinite(rootEnd)) {
     addTick(rootEnd, `${Math.floor(rootEnd)}`, 3);
   }
-  addTick(shownRange[1], hasRightDestZone ? `${Math.floor(rootEnd ?? 1082)}—${Math.floor(shownRange[1] - 1)}` : `${Math.floor(shownRange[1] - 1)}`, 3);
+  addTick(
+    shownRange[1],
+    hasRightDestZone ? `${Math.floor(rootEnd ?? 1082)}–${Math.floor(shownRange[1] - 1)}` : `${Math.floor(shownRange[1] - 1)}`,
+    3,
+  );
 
-  // 检测同一整数年内是否有多个结构边界，若有则补精确月份（如 993.5 / 993.10）
+  // 同一整数年内有多个结构节点时自动补月份（如 993.5 / 993.10）
   const yearCounts = new Map();
   for (const c of rulerCandidates) {
     if (c.customLabel) continue;
@@ -730,17 +701,17 @@ export function renderLayeredView({
     }
   }
 
+  const rulerBaselineY = RULER_TOP + 10;
   gridLayer.append("line")
     .attr("x1", plotLeft).attr("x2", plotRight)
-    .attr("y1", RULER_TOP + 10).attr("y2", RULER_TOP + 10)
-    .attr("stroke", "#918069").attr("stroke-opacity", 0.35).attr("stroke-width", 0.8);
+    .attr("y1", rulerBaselineY).attr("y2", rulerBaselineY)
+    .attr("stroke", NORM.axisRule).attr("stroke-opacity", 0.52).attr("stroke-width", 0.85);
 
-  // 按优先级先占重要年份（起点、改名、罢废、终点），再填其余年份，确保字距 >= 38px 绝不叠字
   const placedTicks = [];
   for (const cand of rulerCandidates.sort((a, b) => b.priority - a.priority || a.px - b.px)) {
     const isRightEnd = Math.abs(cand.px - plotRight) < 12;
     const isLeftStart = Math.abs(cand.px - plotLeft) < 12;
-    const w = textWidth(cand.label, 9.5);
+    const w = textWidth(cand.label, 10.8);
     const lx0 = isRightEnd ? cand.px - w : isLeftStart ? cand.px : cand.px - w / 2;
     const lx1 = lx0 + w;
     if (placedTicks.some((p) => lx0 < p.lx1 + 10 && lx1 > p.lx0 - 10)) continue;
@@ -749,101 +720,173 @@ export function renderLayeredView({
   for (const tick of placedTicks) {
     gridLayer.append("line")
       .attr("x1", tick.px).attr("x2", tick.px)
-      .attr("y1", RULER_TOP + 7).attr("y2", RULER_TOP + 11)
-      .attr("stroke", "#756156").attr("stroke-width", 0.9);
+      .attr("y1", rulerBaselineY - 4).attr("y2", rulerBaselineY)
+      .attr("stroke", NORM.axisRule).attr("stroke-opacity", 0.68).attr("stroke-width", 0.85);
     gridLayer.append("text")
       .attr("class", "layered-guide-year")
       .attr("x", tick.px)
-      .attr("y", RULER_TOP + 4)
+      .attr("y", rulerBaselineY - 6)
       .attr("text-anchor", tick.anchor)
-      .attr("font-size", 9.5)
-      .attr("fill", "#756156")
+      .attr("font-size", 10.8)
+      .style("font-family", YEAR_FONT_FAMILY)
+      .attr("fill", NORM.axisText)
       .text(tick.label);
     if (tick.px > plotLeft + 10 && tick.px < plotRight - 10) {
       gridLayer.append("line")
         .attr("class", "layered-guide-line")
         .attr("x1", tick.px).attr("x2", tick.px)
-        .attr("y1", geo.rootStripTop + geo.rootStripH)
-        .attr("y2", geo.rootContainerBottom)
-        .attr("stroke", "#918069")
-        .attr("stroke-opacity", 0.16)
-        .attr("stroke-width", 0.8)
-        .attr("stroke-dasharray", "3 4");
+        .attr("y1", rulerBaselineY)
+        .attr("y2", Math.max(geo.rootContainerBottom, geo.bottom - 8))
+        .attr("stroke", NORM.guideLine)
+        .attr("stroke-opacity", 0.3)
+        .attr("stroke-width", 0.65)
+        .attr("stroke-dasharray", "2 3.5");
     }
   }
 
-  // ── 2. 根机构纸墨外框（把根期内全部直属轨温柔收进同一体系框内）
+  // ── 2. 根机构赭褐父框（strict rx="0"，`#e0d2bc` 实底 + `#7a583b` 1.25px 边；宋初起年未载左侧三边虚线）
   const { rootStripTop, rootStripH, rootRightX, destX0, rootContainerBottom } = geo;
-  containerLayer.append("rect")
+  const rootFrameW = Math.max(60, rootRightX - plotLeft);
+  const rootFrameH = Math.max(rootStripH + 20, rootContainerBottom - rootStripTop);
+  const rootOrg = (clusterModel.rootIds || []).map((id) => model?.orgById?.get(id)).find(Boolean) || null;
+  const rootStartPossible = (rootOrg?.existence || []).find(
+    (part) => part.state === "possible" && part.start <= shownRange[0] + 0.5,
+  );
+  const rootDashEndX = rootStartPossible
+    ? Math.min(plotLeft + Math.min(rootFrameW * 0.24, 96), Math.max(plotLeft + 24, x(rootStartPossible.end)))
+    : plotLeft;
+
+  const lastRootSeg = rootPhases.segments.at(-1) || null;
+  const rootContinuesRight = !hasRightDestZone && Boolean(lastRootSeg && !lastRootSeg.endAbolished && rootRightX >= plotRight - 4);
+  const rootContainerHost = rootContinuesRight
+    ? containerLayer.append("g").attr("mask", "url(#layered-right-fade-mask)")
+    : containerLayer;
+  rootContainerHost.append("rect")
     .attr("class", "layered-root-frame")
     .attr("x", plotLeft)
     .attr("y", rootStripTop)
-    .attr("width", Math.max(60, rootRightX - plotLeft))
-    .attr("height", Math.max(rootStripH + 20, rootContainerBottom - rootStripTop))
-    .attr("rx", 3)
-    .attr("fill", "rgba(227, 217, 198, 0.28)")
-    .attr("stroke", "#6e4e2e")
-    .attr("stroke-width", 1.3);
+    .attr("width", rootFrameW)
+    .attr("height", rootFrameH)
+    .attr("fill", NORM.rootFill);
 
-  // ── 3. 根机构多阶段顶带（温润浅褐底 + 深墨字，改名用朱红折角与浅朱底，罢废用朱红竖杠）
+  if (rootDashEndX > plotLeft + 2) {
+    rootContainerHost.append("path")
+      .attr("d", `M${rootDashEndX},${rootStripTop} L${plotLeft},${rootStripTop} L${plotLeft},${rootStripTop + rootFrameH} L${rootDashEndX},${rootStripTop + rootFrameH}`)
+      .attr("fill", "none")
+      .attr("stroke", NORM.rootStroke)
+      .attr("stroke-width", 1.25)
+      .attr("stroke-dasharray", "4.2 2.8");
+    rootContainerHost.append("path")
+      .attr("d", rootContinuesRight
+        ? `M${rootDashEndX},${rootStripTop} H${rootRightX} M${rootRightX},${rootStripTop + rootFrameH} H${rootDashEndX}`
+        : `M${rootDashEndX},${rootStripTop} H${rootRightX} V${rootStripTop + rootFrameH} H${rootDashEndX}`)
+      .attr("fill", "none")
+      .attr("stroke", NORM.rootStroke)
+      .attr("stroke-width", 1.25);
+  } else {
+    rootContainerHost.append("path")
+      .attr("d", rootContinuesRight
+        ? `M${rootRightX},${rootStripTop} H${plotLeft} V${rootStripTop + rootFrameH} H${rootRightX}`
+        : `M${plotLeft},${rootStripTop} H${rootRightX} V${rootStripTop + rootFrameH} H${plotLeft} Z`)
+      .attr("fill", "none")
+      .attr("stroke", NORM.rootStroke)
+      .attr("stroke-width", 1.25);
+  }
+
+  // ── 3. 根机构多阶段顶带（严格对齐规范：赭褐递进深浅 `#ddceb6`→`#e7dbc6`→`#f1e8d8`，改名用尖角 `>` 折缝，罢废用齐高朱红竖杠）
   const stripCy = rootStripTop + rootStripH / 2;
+  const chevronHalfY = Math.min(4.8, rootStripH * 0.22);
+  const chevronDepth = 4.6;
+  let renameStepIdx = 0;
+
   rootPhases.segments.forEach((seg, index) => {
     const sx0 = Math.max(plotLeft, x(seg.from));
     const sx1 = Math.max(sx0 + 4, Math.min(rootRightX, x(seg.to)));
     const sw = sx1 - sx0;
+    const nextSeg = rootPhases.segments[index + 1] || null;
     const isSelected = selectedIds.has(seg.orgId);
+    const hasLeftChevron = index > 0 && seg.boundaryKind === "rename" && sw > 10;
+    const hasRightChevron = Boolean(nextSeg && nextSeg.boundaryKind === "rename" && sw > 10);
+    if (index > 0 && seg.boundaryKind === "rename") renameStepIdx += 1;
     const isRenamedAlt = seg.orgTitle !== clusterModel.rootTitle;
+    const segFill = isRenamedAlt
+      ? NORM.rootShades[2]
+      : NORM.rootShades[renameStepIdx % NORM.rootShades.length];
+
     const sg = stripLayer.append("g")
       .attr("class", `band layered-root-segment${isSelected ? " is-selected" : ""}`)
       .attr("data-entity-id", seg.orgId)
+      .attr("mask", rootContinuesRight && index === rootPhases.segments.length - 1 ? "url(#layered-right-fade-mask)" : null)
       .style("cursor", "pointer");
 
-    sg.append("rect")
-      .attr("x", sx0)
-      .attr("y", rootStripTop)
-      .attr("width", sw)
-      .attr("height", rootStripH)
-      .attr("fill", isRenamedAlt ? "#e7d2c6" : index % 2 === 0 ? "#dfd4be" : "#e6dcc8")
-      .attr("stroke", isSelected ? "#a0432e" : "#6e4e2e")
-      .attr("stroke-width", isSelected ? 1.8 : 0.8);
+    // 构造与改名 `>` 折角严密咬合的填充多边形
+    const y0 = rootStripTop;
+    const y1 = rootStripTop + rootStripH;
+    const rightEdgePath = hasRightChevron
+      ? `L${sx1},${stripCy - chevronHalfY} L${sx1 + chevronDepth},${stripCy} L${sx1},${stripCy + chevronHalfY} L${sx1},${y1}`
+      : `L${sx1},${y1}`;
+    const leftEdgePath = hasLeftChevron
+      ? `L${sx0},${stripCy + chevronHalfY} L${sx0 + chevronDepth},${stripCy} L${sx0},${stripCy - chevronHalfY} Z`
+      : `Z`;
+    sg.append("path")
+      .attr("d", `M${sx0},${y0} L${sx1},${y0} ${rightEdgePath} L${sx0},${y1} ${leftEdgePath}`)
+      .attr("fill", segFill);
 
-    if (index > 0 && seg.boundaryKind === "rename") {
+    // 顶带上下边线（尊重宋初起年未载左虚段）
+    const solidFrom = index === 0 && rootDashEndX > sx0 ? Math.min(sx1, rootDashEndX) : sx0;
+    if (solidFrom > sx0) {
       sg.append("path")
-        .attr("d", `M${sx0},${rootStripTop + 2} L${sx0 + 6},${stripCy} L${sx0},${rootStripTop + rootStripH - 2}`)
+        .attr("d", `M${solidFrom},${y0} L${sx0},${y0} L${sx0},${y1} L${solidFrom},${y1}`)
         .attr("fill", "none")
-        .attr("stroke", "#a0432e")
-        .attr("stroke-width", 1.8);
+        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke)
+        .attr("stroke-width", isSelected ? 1.6 : 1.25)
+        .attr("stroke-dasharray", "4.2 2.8");
+    }
+    if (sx1 > solidFrom) {
+      sg.append("line").attr("x1", solidFrom).attr("x2", sx1).attr("y1", y0).attr("y2", y0)
+        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke).attr("stroke-width", isSelected ? 1.6 : 1.25);
+      sg.append("line").attr("x1", solidFrom).attr("x2", sx1).attr("y1", y1).attr("y2", y1)
+        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke).attr("stroke-width", isSelected ? 1.6 : 1.25);
+    }
+
+    if (hasLeftChevron) {
+      sg.append("path")
+        .attr("class", "rename-chevron-seam")
+        .attr("d", `M${sx0},${y0} L${sx0},${stripCy - chevronHalfY} L${sx0 + chevronDepth},${stripCy} L${sx0},${stripCy + chevronHalfY} L${sx0},${y1}`)
+        .attr("fill", "none")
+        .attr("stroke", NORM.accent)
+        .attr("stroke-width", 1.25);
     } else if (index > 0 && seg.boundaryKind === "reorganize") {
       sg.append("line")
         .attr("x1", sx0).attr("x2", sx0)
-        .attr("y1", rootStripTop + 3).attr("y2", rootStripTop + rootStripH - 3)
-        .attr("stroke", "#6e4e2e")
+        .attr("y1", y0 + 2).attr("y2", y1 - 2)
+        .attr("stroke", NORM.rootStroke)
         .attr("stroke-opacity", 0.65)
-        .attr("stroke-width", 1)
+        .attr("stroke-width", 0.95)
         .attr("stroke-dasharray", "3 2");
     }
 
     if (seg.endAbolished) {
-      sg.append("rect")
+      sg.append("line")
         .attr("class", "root-abolish-cap")
-        .attr("x", sx1 - 1.5)
-        .attr("y", rootStripTop - 1.5)
-        .attr("width", 3.5)
-        .attr("height", rootStripH + 3)
-        .attr("fill", "#a0432e");
+        .attr("x1", sx1).attr("x2", sx1)
+        .attr("y1", y0 - 0.6).attr("y2", y1 + 0.6)
+        .attr("stroke", NORM.abolishBar)
+        .attr("stroke-width", 2.35);
     }
 
-    const fontSize = sw >= 104 ? 13 : sw >= 72 ? 11 : 10;
-    const padL = seg.boundaryKind === "rename" ? 8 : 6;
-    const shown = clipLabel(seg.label, fontSize, sw - padL - 5);
+    const fontSize = sw >= 104 ? 12.6 : sw >= 68 ? 10.6 : 9.6;
+    const padX = hasLeftChevron ? 7 : 4;
+    const shown = clipLabel(seg.label, fontSize, sw - padX * 2);
     if (shown) {
       sg.append("text")
         .attr("class", "root-strip-name")
-        .attr("x", sx0 + padL)
+        .attr("x", sx0 + sw / 2 + (hasLeftChevron ? 2 : 0))
         .attr("y", stripCy + fontSize * 0.36)
+        .attr("text-anchor", "middle")
         .attr("font-size", fontSize)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", isRenamedAlt ? "#7b2d1b" : "#351704")
+        .attr("fill", NORM.rootText)
         .style("pointer-events", "none")
         .text(shown);
     }
@@ -861,9 +904,10 @@ export function renderLayeredView({
       });
   });
 
-  // ── 3b. 根机构终结承接机构贯通横带（如三司罢后职事归尚书省户部）：
-  // 左侧按数据库 externalParents 真实存续起点画「沿置」预存段，右侧于终结年份无缝转为实色「承接职权」段，
-  // 并以平滑弧线承接根机构罢废端及下辖分支，完全由数据驱动、零特定机构硬编码。
+  // ── 3b. 根机构终结承接机构一体展肩贯通横带（如三司罢后职事归尚书省户部）：
+  // 严格对齐规范：统一青绿 `#cdd9cb` + `#566a52` 1.25px 边，在终结走廊下缘平滑 S 形向下展开肩部
+  // 直接包住右侧承接区（零上下割裂硬盒），右端经 layered-right-fade-mask 自然羽化；
+  // 根机构终结端以规范「改置」渐进弯带滑入右侧承接区。
   if (geo.hasSuccessorBand && rootPhases.terminalExit?.to?.length && destX0 != null) {
     const destList = rootPhases.terminalExit.to;
     const primaryDest = destList[0];
@@ -874,97 +918,98 @@ export function renderLayeredView({
     const sbTop = geo.successorBandTop;
     const sbH = geo.successorBandH;
     const sbCy = sbTop + sbH / 2;
+    const rTop = rootStripTop;
+    const rBot = rootStripTop + rootStripH;
     const joinX = Math.max(plotLeft + 80, rootRightX);
+    const hasPreSpan = epStart != null && epStart < (rootEnd ?? rootPhases.terminalExit.moment) - 2;
     const tg = stripLayer.append("g")
       .attr("class", "root-terminal-sleeve")
       .attr("data-external-id", primaryDest.id)
       .style("cursor", "pointer");
 
-    // 左侧沿置段（若承接机构在根机构终结前已存续）
-    if (epStart != null && epStart < (rootEnd ?? rootPhases.terminalExit.moment) - 2) {
-      const preX0 = Math.max(plotLeft, x(epStart));
-      const preW = Math.max(40, joinX - preX0);
-      tg.append("rect")
-        .attr("class", "terminal-successor-pre")
-        .attr("x", preX0).attr("y", sbTop)
-        .attr("width", preW).attr("height", sbH)
-        .attr("rx", 2)
-        .attr("fill", "rgba(195, 214, 198, 0.56)")
-        .attr("stroke", "#5c735c")
-        .attr("stroke-width", 0.9)
-        .attr("stroke-dasharray", "4 2.5");
-      const preTxt = clipLabel(`${destTitle}（${Math.floor(epStart)} 沿置）`, 11.5, preW - 16);
+    const bandStartX = hasPreSpan ? Math.max(plotLeft, x(epStart)) : destX0;
+    const isSongStart = hasPreSpan && epStart <= 960.5;
+    const succDashEnd = isSongStart
+      ? Math.min(bandStartX + Math.min((joinX - bandStartX) * 0.22, 82), joinX)
+      : bandStartX;
+    const shoulderSplitX = hasPreSpan ? (rootRightX + destX0) / 2 : destX0;
+
+    // 若无前段沿置横带（新建承接机构），则用规范「改置」流转弯带连接根顶带至右侧承接区；
+    // 若已有前段沿置横带（如宋初沿置尚书省户部），直接由下方一体展肩带完成平滑承接，避免叠出多余虚线框。
+    if (!hasPreSpan) {
+      drawFlowRibbon(wireLayer, {
+        sx: rootRightX,
+        sy0: rTop,
+        sy1: rBot,
+        tx: destX0,
+        ty0: rTop,
+        ty1: rBot,
+        kind: "reorganize",
+        idPrefix: "layered",
+        strokeWidth: 1.15,
+      });
+    }
+
+    // 一体展肩贯通横带（与下方全部 S 形弯带严格对齐同一走廊 `[rootRightX, destX0]` 起止横坐标）
+    const shoulderG = drawExpandingShoulderBand(tg, {
+      x0: bandStartX,
+      x1: plotRight,
+      splitX: shoulderSplitX,
+      bendX0: hasPreSpan ? rootRightX : destX0,
+      bendX1: destX0,
+      topY: sbTop,
+      preBotY: hasPreSpan ? sbTop + sbH : rBot,
+      postBotY: rBot,
+      fill: NORM.extFill,
+      stroke: NORM.extStroke,
+      dashLeftEnd: succDashEnd,
+      maskId: "layered-right-fade-mask",
+    });
+
+    if (hasPreSpan) {
+      const preW = Math.max(40, joinX - bandStartX);
+      const startPhrase = isSongStart ? "宋初沿置" : `${Math.floor(epStart)} 沿置`;
+      const preTxt = clipLabel(`${destTitle}（${startPhrase}）`, 11.4, preW - 16);
       if (preTxt) {
-        tg.append("text")
-          .attr("x", preX0 + preW / 2).attr("y", sbCy + 4)
+        shoulderG.append("text")
+          .attr("x", bandStartX + preW / 2).attr("y", sbCy + 3.9)
           .attr("text-anchor", "middle")
-          .attr("font-size", 11.5)
+          .attr("font-size", 11.4)
           .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", "#2f4430")
+          .attr("fill", NORM.extText)
           .text(preTxt);
       }
     }
 
-    // 右侧承接实色段（与左侧沿置段在终结时刻无缝相接，向下轻托承接副条）
-    const postX0 = epStart != null && epStart < (rootEnd ?? rootPhases.terminalExit.moment) - 2 ? joinX : destX0;
-    const postW = Math.max(80, plotRight - postX0);
-    tg.append("rect")
-      .attr("class", "terminal-successor-post")
-      .attr("x", postX0).attr("y", sbTop)
-      .attr("width", postW).attr("height", sbH)
-      .attr("rx", 2)
-      .attr("fill", "rgba(176, 203, 181, 0.86)")
-      .attr("stroke", "#4c6b50")
-      .attr("stroke-width", 1);
-    const postTxt = clipLabel(`${destTitle}（${takeYear} 承接${clusterModel.rootTitle}职权）`, 11.5, postW - 16);
+    const postW = Math.max(80, plotRight - destX0);
+    const postTxt = clipLabel(`${destTitle}（${takeYear} 承接${clusterModel.rootTitle}职权）`, 11.4, postW - 18);
     if (postTxt) {
-      tg.append("text")
-        .attr("x", postX0 + postW / 2).attr("y", sbCy + 4)
+      shoulderG.append("text")
+        .attr("class", "terminal-successor-post-label")
+        .attr("x", destX0 + postW / 2).attr("y", sbTop + sbH * 0.68)
         .attr("text-anchor", "middle")
-        .attr("font-size", 11.5)
+        .attr("font-size", 11.4)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", "#243b27")
+        .attr("fill", NORM.extText)
         .text(postTxt);
     }
 
-    // 右侧承接接应区（与根顶带同行，视觉上把根机构罢废流向稳稳接进承接机构体系下）
-    const subW = Math.max(80, plotRight - destX0);
-    tg.append("rect")
-      .attr("x", destX0).attr("y", rootStripTop)
-      .attr("width", subW).attr("height", rootStripH)
-      .attr("rx", 2)
-      .attr("fill", "rgba(218, 229, 217, 0.62)")
-      .attr("stroke", "#5c735c")
-      .attr("stroke-width", 0.9);
     const subTxt = clipLabel(
       rootPhases.terminalExit.event?.event
         ? `${takeYear} ${rootPhases.terminalExit.event.event}`
-        : `${destTitle}（${takeYear} 承接职权）`,
-      11,
-      subW - 16,
+        : `${takeYear} 承接职权`,
+      10.4,
+      postW - 18,
     );
     if (subTxt) {
-      tg.append("text")
-        .attr("x", destX0 + 8).attr("y", stripCy + 3.8)
-        .attr("font-size", 11)
+      shoulderG.append("text")
+        .attr("x", destX0 + postW / 2).attr("y", stripCy + 3.6)
+        .attr("text-anchor", "middle")
+        .attr("font-size", 10.4)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", "#2f4430")
+        .attr("fill", NORM.extStartStroke)
         .text(subTxt);
     }
-
-    // 从根机构罢废端连入承接机构，并把上方承接总带与下方承接副条用细竖边连成一体
-    wireLayer.append("path")
-      .attr("d", `M${rootRightX + 2},${stripCy} C${(rootRightX + destX0) / 2},${stripCy} ${(rootRightX + destX0) / 2},${stripCy} ${destX0 - 2},${stripCy}`)
-      .attr("fill", "none")
-      .attr("stroke", "#a0432e")
-      .attr("stroke-width", 1.4)
-      .attr("marker-end", "url(#layered-arrow-ext)");
-    wireLayer.append("path")
-      .attr("d", `M${destX0},${rootStripTop} L${destX0},${sbTop + sbH}`)
-      .attr("fill", "none")
-      .attr("stroke", "#5c735c")
-      .attr("stroke-width", 0.9)
-      .attr("stroke-dasharray", "2 2");
 
     const succTip = `<h3>${escapeHtml(destTitle)}</h3>`
       + (epStart != null ? `<div class="muted">${Math.floor(epStart)} 年前已设，${takeYear} 年承接${escapeHtml(clusterModel.rootTitle)}职权</div>` : `<div class="muted">${takeYear} 年承接${escapeHtml(clusterModel.rootTitle)}职权</div>`)
@@ -980,52 +1025,56 @@ export function renderLayeredView({
       });
   }
 
-  // ── 4. 独立外部上级套框（右侧专列，每个外部机构独立配色、独立标题带、零重叠）
+  // ── 4. 独立外部上级外袖框（严格对齐规范：统一青绿 `#cdd9cb` + `#566a52` 1.25px 上左实底实框，
+  //    上下包夹内嵌 `#faf6ed` 条带，右端经 layered-right-fade-mask 统一羽化，零五色彩虹盒）
   const sleeveBoxById = new Map();
-  for (const entry of geo.sleeveLayouts) {
-    const { sleeve, palette, x0, x1, y0, y1, headH = SLEEVE_HEAD_H, compact = false } = entry;
+  geo.sleeveLayouts.forEach((entry) => {
+    const { sleeve, x0, x1, y0, y1, headH = SLEEVE_HEAD_H, compact = false } = entry;
     sleeveBoxById.set(sleeve.id, entry);
     const sw = Math.max(60, x1 - x0);
     const sh = Math.max(24, y1 - y0);
     const sg = sleeveLayer.append("g")
       .attr("class", `external-sleeve${compact ? " is-context" : ""}`)
       .attr("data-external-id", sleeve.id)
+      .attr("mask", "url(#layered-right-fade-mask)")
       .style("opacity", compact ? 0.62 : null);
+
+    // 统一青绿实底外袖框（strict rx="0"），包住顶标题区与底部 4–5px 包边底唇
     sg.append("rect")
       .attr("x", x0).attr("y", y0)
       .attr("width", sw).attr("height", sh)
-      .attr("rx", 3)
-      .attr("fill", palette.bg);
-    // 顶部标题条
-    sg.append("rect")
-      .attr("x", x0).attr("y", y0)
-      .attr("width", sw).attr("height", headH)
-      .attr("rx", 2)
-      .attr("fill", palette.head);
-    // 右侧敞口边框
+      .attr("fill", NORM.extFill);
+    // 上实、左实、下实三边外框（右端敞口并随 mask 柔和羽化）
     sg.append("path")
       .attr("d", `M${x0 + sw},${y0} H${x0} V${y0 + sh} H${x0 + sw}`)
       .attr("fill", "none")
-      .attr("stroke", palette.border)
-      .attr("stroke-width", compact ? 0.9 : 1.15);
-    const yr = Number.isFinite(sleeve.firstMoment) ? `（${Math.floor(sleeve.firstMoment)} 承接）` : "";
-    const headFont = compact ? 9.5 : 11.5;
-    const headText = clipLabel(`${sleeve.title}${yr}`, headFont, sw - 14);
+      .attr("stroke", NORM.extStroke)
+      .attr("stroke-width", compact ? 1.0 : 1.25);
+
+    const epStart = sleeve.spans?.length ? Math.min(...sleeve.spans.map((s) => s.start)) : null;
+    const takeYr = Number.isFinite(sleeve.firstMoment) ? Math.floor(sleeve.firstMoment) : null;
+    const startNote = epStart != null && takeYr != null && epStart < takeYr - 2
+      ? (epStart <= 960.5 ? "宋初沿置，" : `${Math.floor(epStart)} 置，`)
+      : "";
+    const yr = takeYr != null ? `（${startNote}${takeYr} 承接）` : "";
+    const headFont = compact ? 9.5 : 11.2;
+    const headText = clipLabel(`${sleeve.title}${yr}`, headFont, sw - 24);
     if (headText) {
       sg.append("text")
         .attr("class", "external-sleeve-title")
-        .attr("x", x0 + 8)
-        .attr("y", y0 + headH - (compact ? 3 : 5))
+        .attr("x", x0 + sw / 2)
+        .attr("y", y0 + headH / 2 + headFont * 0.34)
+        .attr("text-anchor", "middle")
         .attr("font-size", headFont)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", palette.ink)
+        .attr("fill", NORM.extText)
         .text(headText)
         .append("title")
         .text(`${sleeve.title}${yr}`);
     }
-  }
+  });
 
-  // 早退中段套框（如 1005 改隶提举库务司，只画在早退条带右侧的真实空档内，绝不盖住任何活动条带）
+  // 早退中段外部套框（如 1005 改隶提举库务司）：统一青绿直边外袖框，严守早退空档
   const midSleeveByTrack = new Map();
   for (const ms of geo.midSleeveLayouts) {
     const sw = ms.x1 - ms.x0;
@@ -1037,21 +1086,24 @@ export function renderLayeredView({
     mg.append("rect")
       .attr("x", ms.x0).attr("y", ms.y0)
       .attr("width", sw).attr("height", sh)
-      .attr("rx", 3)
-      .attr("fill", "rgba(235, 225, 209, 0.68)")
-      .attr("stroke", "#846845")
-      .attr("stroke-width", 0.95);
-    const textY = sh <= 32 ? ms.y0 + sh / 2 + 3.6 : ms.y0 + 14;
+      .attr("fill", NORM.extFill)
+      .attr("stroke", NORM.extStroke)
+      .attr("stroke-width", 1.2);
+    const textY = sh <= 32 ? ms.y0 + sh / 2 + 3.6 : ms.y0 + 13.5;
     const yrTxt = Number.isFinite(ms.sleeve.startMoment) ? `（${Math.floor(ms.sleeve.startMoment)} 改隶）` : "";
-    mg.append("text")
-      .attr("x", ms.x0 + 8).attr("y", textY)
-      .attr("font-size", 10.5)
-      .style("font-family", LEVEL_FONT_FAMILY)
-      .attr("fill", "#4d381e")
-      .text(clipLabel(`${ms.sleeve.title}${yrTxt}`, 10.5, sw - 14));
+    const midLabel = clipLabel(`${ms.sleeve.title}${yrTxt}`, 10.5, sw - 14);
+    if (midLabel) {
+      mg.append("text")
+        .attr("x", ms.x0 + sw / 2).attr("y", textY)
+        .attr("text-anchor", "middle")
+        .attr("font-size", 10.5)
+        .style("font-family", LEVEL_FONT_FAMILY)
+        .attr("fill", NORM.extText)
+        .text(midLabel);
+    }
   }
 
-  // 无右侧去向区时的行内独立外部套框（左侧旧隶属 / 右侧中途迁出，严守空档零重叠）
+  // 无右侧去向区或根期早退终结的行内独立外部套框（统一青绿直边外袖框 + 平滑宣纸流转弯带，零箭头细线）
   const inlineSleeveByTrack = new Map();
   for (const ins of geo.inlineSleeveLayouts || []) {
     inlineSleeveByTrack.set(ins.track.key, ins);
@@ -1063,71 +1115,166 @@ export function renderLayeredView({
     ig.append("rect")
       .attr("x", ins.x0).attr("y", ins.y0)
       .attr("width", sw).attr("height", sh)
-      .attr("rx", 3)
-      .attr("fill", ins.palette.bg)
-      .attr("stroke", ins.palette.border)
-      .attr("stroke-width", 0.9)
-      .attr("stroke-dasharray", ins.side === "left" ? "4 2.5" : null);
+      .attr("fill", NORM.extFill)
+      .attr("stroke", NORM.extStroke)
+      .attr("stroke-width", 1.2)
+      .attr("stroke-dasharray", ins.side === "left" ? "4.2 2.8" : null);
     const yrStr = Number.isFinite(ins.moment) ? `${Math.floor(ins.moment)} ` : "";
     const rawTxt = ins.side === "left"
       ? `原隶${ins.title}（${yrStr}转入）`
       : `${yrStr}改隶${ins.title}`;
     const reserveRight = ins.side === "right" && ins.track.kind === "single_ribbon" && ins.track.members?.[0]?.drillable
-      ? textWidth(t("evolution.layered.enterDetail"), 10) + 22
+      ? textWidth(t("evolution.layered.enterDetail"), 9.5) + 22
       : 14;
     const shownTxt = clipLabel(rawTxt, 10.5, sw - reserveRight);
     if (shownTxt) {
       ig.append("text")
-        .attr("x", ins.x0 + 8).attr("y", cy + 3.6)
+        .attr("x", ins.x0 + (sw - reserveRight + 10) / 2).attr("y", cy + 3.6)
+        .attr("text-anchor", "middle")
         .attr("font-size", 10.5)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", ins.palette.ink)
+        .attr("fill", NORM.extText)
         .text(shownTxt)
         .append("title")
         .text(rawTxt);
     }
+    const ribTop = ins.y0 + 1;
+    const ribBot = ins.y1 - 1;
     if (ins.side === "left") {
-      const targetX = Math.max(ins.x1 + 4, x(ins.track.minStart) - 2);
-      wireLayer.append("path")
-        .attr("class", "layered-external-wire")
-        .attr("d", `M${ins.x1},${cy} L${targetX},${cy}`)
-        .attr("fill", "none")
-        .attr("stroke", ins.palette.border)
-        .attr("stroke-width", 1.2)
-        .attr("marker-end", "url(#layered-arrow-ext)");
+      const targetX = Math.max(ins.x1 + 4, x(ins.track.minStart));
+      drawFlowRibbon(wireLayer, {
+        sx: ins.x1, sy0: ribTop, sy1: ribBot,
+        tx: targetX, ty0: ribTop, ty1: ribBot,
+        kind: "affiliation", idPrefix: "layered", strokeWidth: 1.15,
+      });
     } else {
       const fromX = Math.max(plotLeft + 6, ins.x0 - 20);
-      wireLayer.append("path")
-        .attr("class", "layered-external-wire")
-        .attr("d", `M${fromX},${cy} L${ins.x0 - 2},${cy}`)
-        .attr("fill", "none")
-        .attr("stroke", ins.palette.border)
-        .attr("stroke-width", 1.2)
-        .attr("marker-end", "url(#layered-arrow-ext)");
+      drawFlowRibbon(wireLayer, {
+        sx: fromX, sy0: ribTop, sy1: ribBot,
+        tx: ins.x0, ty0: ribTop, ty1: ribBot,
+        kind: "affiliation", idPrefix: "layered", strokeWidth: 1.15,
+      });
     }
   }
 
-  // ── 5. 辅助函数：绘制跨根右壁进入独立外部套框的平滑连线（年份标注严格落于根内空白处，绝不撞框线）
-  const drawExternalWire = (fromX, fromY, toX, toY, faint = false, yearLabel = "") => {
-    const midX = (fromX + toX) / 2;
+  // ── 5. 规范「改隶」严格等宽同心双圆弧无缝流动带：
+  //    所有弯带严格对齐同一走廊 `[corridorX0 = rootRightX, corridorX1 = destX0]` 起弯与收弯：
+  //    - 根框内沿本行平直行进至 `rootRightX`（不斜穿邻行）；
+  //    - 走廊内使用严格欧氏同心双圆弧（`buildBiArcEdgeSegment`），同一外袖内各条带的全部边线共享
+  //      相同的圆心与切角，彻底消除贝塞尔不对称折弯、斜段发瘪与相邻弧度错位；
+  //    - 进入青绿外袖框 `destX0` 时已完全水平相切，正交汇入续带并随遮罩自然羽化。
+  const drawSeamlessAffiliationFlow = (host, {
+    fromX,
+    fromTop,
+    fromBot,
+    contX0,
+    contX1,
+    contTop,
+    contBot,
+    midBox = null,
+    faint = false,
+    isDualParent = false,
+    groupSrcCy = null,
+    groupDy = null,
+    groupBiArc = null,
+  }) => {
+    const strokeOpacity = faint ? 0.42 : 1;
+    const strokeW = faint ? 0.85 : 1.18;
+    const fillOpacity = faint ? 0.65 : 1;
+    const fadeHost = host.append("g").attr("mask", "url(#layered-right-fade-mask)");
+    const bendX0 = rootRightX;
+    const bendX1 = contX0;
+    const selfCy = (fromTop + fromBot) / 2;
+    const selfDy = (contTop + contBot) / 2 - selfCy;
+    const useGroupArc = groupBiArc && !groupBiArc.independent && groupSrcCy != null && groupDy != null && Math.abs(selfDy - groupDy) < 0.8;
+    const refCy = useGroupArc ? groupSrcCy : selfCy;
+    const refDy = useGroupArc ? groupDy : selfDy;
+    const arcParams = useGroupArc
+      ? groupBiArc
+      : computeBiArcParams(bendX1 - bendX0, selfDy, (fromBot - fromTop) / 2);
+
+    const topFwd = buildBiArcEdgeSegment(bendX0, bendX1, fromTop, contTop, { groupCenterY0: refCy, groupDy: refDy, params: arcParams, includeMove: false });
+    const botFwd = buildBiArcEdgeSegment(bendX0, bendX1, fromBot, contBot, { groupCenterY0: refCy, groupDy: refDy, params: arcParams, includeMove: false });
+    const botRev = buildBiArcEdgeSegment(bendX0, bendX1, fromBot, contBot, { groupCenterY0: refCy, groupDy: refDy, params: arcParams, reverse: true, includeMove: false });
+
+    // 多头统属（同刻并列双外部上级）：在续带上下各垫一条双框交集斜纹带（赭褐 × 青绿）
+    if (isDualParent && !faint) {
+      fadeHost.append("rect")
+        .attr("class", "dual-parent-collar")
+        .attr("x", contX0).attr("y", contTop - 2.6)
+        .attr("width", Math.max(20, contX1 - contX0)).attr("height", (contBot - contTop) + 5.2)
+        .attr("fill", "url(#layered-dual-hatch)")
+        .attr("stroke", NORM.extStroke)
+        .attr("stroke-width", 0.65);
+    }
+
+    if (midBox) {
+      drawFlowRibbon(host, {
+        sx: fromX, sy0: fromTop, sy1: fromBot,
+        tx: midBox.x0, ty0: fromTop, ty1: fromBot,
+        kind: "affiliation", idPrefix: "layered", strokeWidth: strokeW, opacity: fillOpacity,
+      });
+      const leadStart = midBox.x1;
+      const flatLeadTop = bendX0 > leadStart + 0.5 ? ` L${bendX0},${fromTop}` : "";
+      fadeHost.append("path")
+        .attr("class", "cluster-dest-continuation norm-flow-fill")
+        .attr("d", `M${leadStart - 0.5},${fromTop} L${bendX0},${fromTop} ${topFwd} L${contX1},${contTop} L${contX1},${contBot} L${bendX1},${contBot} ${botRev} L${leadStart - 0.5},${fromBot} Z`)
+        .attr("fill", NORM.subFill)
+        .attr("fill-opacity", fillOpacity)
+        .attr("stroke", "none");
+      fadeHost.append("path")
+        .attr("class", "cluster-dest-outline")
+        .attr("d", `M${leadStart},${fromTop}${flatLeadTop} ${topFwd} L${contX1},${contTop} M${leadStart},${fromBot}${bendX0 > leadStart + 0.5 ? ` L${bendX0},${fromBot}` : ""} ${botFwd} L${contX1},${contBot}`)
+        .attr("fill", "none")
+        .attr("stroke", NORM.subStroke)
+        .attr("stroke-opacity", strokeOpacity)
+        .attr("stroke-width", strokeW);
+      return;
+    }
+
+    const span = contX0 - fromX;
+    if (span <= 170 && span > 2) {
+      const flatTop = bendX0 > fromX + 0.5 ? ` L${bendX0},${fromTop}` : "";
+      fadeHost.append("path")
+        .attr("class", "cluster-dest-continuation norm-flow-fill")
+        .attr("d", `M${fromX - 0.5},${fromTop} L${bendX0},${fromTop} ${topFwd} L${contX1},${contTop} L${contX1},${contBot} L${bendX1},${contBot} ${botRev} L${fromX - 0.5},${fromBot} Z`)
+        .attr("fill", NORM.subFill)
+        .attr("fill-opacity", fillOpacity)
+        .attr("stroke", "none");
+      fadeHost.append("path")
+        .attr("class", "cluster-dest-outline")
+        .attr("d", `M${fromX},${fromTop}${flatTop} ${topFwd} L${contX1},${contTop} M${fromX},${fromBot}${bendX0 > fromX + 0.5 ? ` L${bendX0},${fromBot}` : ""} ${botFwd} L${contX1},${contBot}`)
+        .attr("fill", "none")
+        .attr("stroke", NORM.subStroke)
+        .attr("stroke-opacity", strokeOpacity)
+        .attr("stroke-width", strokeW);
+      return;
+    }
+
+    // 超长早退跨距（如 1015 改制后至 1082 再隶外司）：根框内沿本行平直双细虚线至 rootRightX，走廊内同心双圆弧弯入外袖续带
+    const flatTop = bendX0 > fromX + 0.5 ? ` L${bendX0},${fromTop}` : "";
+    const flatBot = bendX0 > fromX + 0.5 ? ` L${bendX0},${fromBot}` : "";
     wireLayer.append("path")
       .attr("class", "layered-external-wire")
-      .attr("d", `M${fromX},${fromY} C${midX},${fromY} ${midX},${toY} ${toX},${toY}`)
+      .attr("d", `M${fromX},${fromTop}${flatTop} ${topFwd} M${fromX},${fromBot}${flatBot} ${botFwd}`)
       .attr("fill", "none")
-      .attr("stroke", "#6e5539")
-      .attr("stroke-opacity", faint ? 0.3 : 0.78)
-      .attr("stroke-width", faint ? 1 : 1.35)
-      .attr("marker-end", "url(#layered-arrow-ext)");
-    const openInside = Math.min(toX, rootRightX - 16) - fromX;
-    if (yearLabel && !faint && openInside >= 96) {
-      const labelX = fromX + openInside / 2;
-      wireLayer.append("text")
-        .attr("x", labelX).attr("y", Math.min(fromY, toY) - 4)
-        .attr("text-anchor", "middle")
-        .attr("font-size", 9.5)
-        .attr("fill", "#756156")
-        .text(yearLabel);
-    }
+      .attr("stroke", NORM.gapDash)
+      .attr("stroke-opacity", faint ? 0.35 : 0.68)
+      .attr("stroke-width", 0.9)
+      .attr("stroke-dasharray", "3.2 2.8");
+    fadeHost.append("rect")
+      .attr("class", "cluster-dest-continuation norm-fill-rect")
+      .attr("x", contX0).attr("y", contTop)
+      .attr("width", Math.max(20, contX1 - contX0)).attr("height", contBot - contTop)
+      .attr("fill", NORM.subFill)
+      .attr("stroke", "none");
+    fadeHost.append("path")
+      .attr("class", "cluster-dest-outline")
+      .attr("d", `M${contX1},${contTop} H${contX0} V${contBot} H${contX1}`)
+      .attr("fill", "none")
+      .attr("stroke", NORM.subStroke)
+      .attr("stroke-opacity", strokeOpacity)
+      .attr("stroke-width", strokeW);
   };
 
   // ── 6. 渲染各轨（第 1 层堆叠卡片 / 单机构普通条带 + 第 2 层原地展开湾）
@@ -1137,11 +1284,17 @@ export function renderLayeredView({
     const { track, isExpanded, isCompactContext = false, destSleeveId, y, h, cy, detail } = rect;
     const isDimmedContext = expandedClusterKey != null && !isExpanded;
     const destSleeve = destSleeveId != null ? sleeveBoxById.get(destSleeveId) : null;
+    const isDualParent = (track.finalStageTitles?.length || 0) >= 2;
 
     if (!isExpanded && track.kind === "stacked_cluster") {
-      // ── 堆叠卡片簇（>=2 机构；在展开态自动收紧为紧凑索引条以节省纵向空间）
+      // ── 堆叠卡片簇（>=2 机构，strict rx="0" 宣纸折页叠卡）
       const cardLeft = Math.max(plotLeft + 6, x(track.minStart));
-      const cardRight = Math.max(cardLeft + 96, Math.min(rootRightX - 8, x(track.maxEnd)));
+      const midBox = midSleeveByTrack.get(track.key);
+      const rawCardRight = Math.max(cardLeft + 96, Math.min(rootRightX, x(track.maxEnd)));
+      const seamlessRight = Boolean(destSleeve && !midBox && (destSleeve.x0 - rawCardRight) <= 170);
+      const cardRight = seamlessRight
+        ? Math.max(cardLeft + 96, Math.min(rootRightX, x(track.maxEnd)))
+        : Math.max(cardLeft + 96, Math.min(rootRightX - 8, x(track.maxEnd)));
       const cardW = cardRight - cardLeft;
       const cardH = isCompactContext ? Math.max(13, h - 2) : h - 6;
       const g = trackLayer.append("g")
@@ -1152,32 +1305,70 @@ export function renderLayeredView({
         .attr("aria-label", t("evolution.layered.clusterAria", { label: track.label, count: track.count }))
         .style("cursor", "pointer");
 
-      // 背卡（展开态紧凑上下文仅留一层 1.5px 轻偏置，绝不挤碰下行）
-      const backCards = isCompactContext ? [[1.8, 1.5, 0.7]] : [[5, 4.5, 0.52], [2.5, 2.2, 0.78]];
+      // 紧致直边宣纸叠卡背层（strict rx="0"；向右无缝入弯带时右缘与 cardRight 齐平，严禁背卡伸出割断 S 弯带起点）
+      const backCards = isCompactContext ? [[1.8, 1.6, 0.72]] : [[4.2, 3.6, 0.65], [2.1, 1.8, 0.88]];
       for (const [dx, dy, opacity] of backCards) {
+        const bx = cardLeft + dx;
+        const bw = seamlessRight ? Math.max(10, cardW - dx) : cardW;
         g.append("rect")
           .attr("class", "cluster-back-card")
-          .attr("x", cardLeft + dx).attr("y", y + dy)
-          .attr("width", cardW).attr("height", cardH)
-          .attr("rx", 2.5)
-          .attr("fill", "#ece6d8")
+          .attr("x", bx).attr("y", y + dy)
+          .attr("width", bw).attr("height", cardH)
+          .attr("fill", NORM.subBackFill)
           .attr("fill-opacity", opacity)
-          .attr("stroke", "#b3a58f")
-          .attr("stroke-width", 0.7);
+          .attr("stroke", NORM.subStroke)
+          .attr("stroke-opacity", 0.55)
+          .attr("stroke-width", 0.8);
       }
 
-      // 主卡面
+      // 若有右侧独立外部套框：先画无缝 S 形宣纸弯带与青绿外袖内嵌续带（严格置于卡面同层，绝无接缝断层）
+      const badgeText = `×${track.count} ▸`;
+      const badgeFont = isCompactContext ? 9.5 : 10.6;
+      const badgeW = Math.max(isCompactContext ? 34 : 42, textWidth(badgeText, badgeFont) + (isCompactContext ? 10 : 12));
+      const badgeH = isCompactContext ? Math.min(12.5, cardH - 2) : 17;
+      const drawStamp = (host, px, py) => {
+        const stamp = host.append("g").attr("class", "cluster-expand-pill");
+        stamp.append("rect")
+          .attr("x", px).attr("y", py)
+          .attr("width", badgeW).attr("height", badgeH)
+          .attr("fill", NORM.subFill)
+          .attr("stroke", NORM.accent)
+          .attr("stroke-width", 0.95);
+        stamp.append("text")
+          .attr("x", px + badgeW / 2).attr("y", py + badgeH / 2 + badgeFont * 0.34)
+          .attr("text-anchor", "middle")
+          .attr("font-size", badgeFont)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", NORM.accent)
+          .text(badgeText);
+      };
+
+      // 主卡面（strict rx="0"，`#faf6ed` 宣纸白 + `#8a5832` 1.2px 边；向右无缝接入 S 形弯带时敞开右边线）
       g.append("rect")
-        .attr("class", "cluster-front-card")
+        .attr("class", "cluster-front-card-fill")
         .attr("x", cardLeft).attr("y", y)
         .attr("width", cardW).attr("height", cardH)
-        .attr("rx", 2.5)
-        .attr("fill", track.isSubtreeGroup ? "rgba(247, 243, 234, 0.94)" : "rgba(252, 249, 242, 0.92)")
-        .attr("stroke", track.isTailOverflow ? "#918069" : "#756156")
-        .attr("stroke-width", isCompactContext ? 0.8 : 1)
-        .attr("stroke-dasharray", track.isTailOverflow ? "4 3" : null);
+        .attr("fill", NORM.subFill);
+      if (seamlessRight) {
+        g.append("path")
+          .attr("class", "cluster-front-card")
+          .attr("d", `M${cardRight},${y} H${cardLeft} V${y + cardH} H${cardRight}`)
+          .attr("fill", "none")
+          .attr("stroke", track.isTailOverflow ? NORM.gapDash : NORM.subStroke)
+          .attr("stroke-width", isCompactContext ? 0.85 : 1.18)
+          .attr("stroke-dasharray", track.isTailOverflow ? "4.2 2.8" : null);
+      } else {
+        g.append("rect")
+          .attr("class", "cluster-front-card")
+          .attr("x", cardLeft).attr("y", y)
+          .attr("width", cardW).attr("height", cardH)
+          .attr("fill", "none")
+          .attr("stroke", track.isTailOverflow ? NORM.gapDash : NORM.subStroke)
+          .attr("stroke-width", isCompactContext ? 0.85 : 1.18)
+          .attr("stroke-dasharray", track.isTailOverflow ? "4.2 2.8" : null);
+      }
 
-      // 内部成员存续分布微刻度（紧凑上下文省去微刻度保持干净）
+      // 内部成员存续微刻度
       if (!isCompactContext) {
         for (const m of track.members) {
           const mx0 = Math.max(cardLeft + 3, x(m.start));
@@ -1185,39 +1376,18 @@ export function renderLayeredView({
           if (mx1 - mx0 > 2) {
             g.append("line")
               .attr("x1", mx0).attr("x2", mx1)
-              .attr("y1", y + cardH - 3.5).attr("y2", y + cardH - 3.5)
-              .attr("stroke", "#918069").attr("stroke-opacity", 0.32).attr("stroke-width", 1.2);
+              .attr("y1", y + cardH - 3.2).attr("y2", y + cardH - 3.2)
+              .attr("stroke", NORM.gapDash).attr("stroke-opacity", 0.3).attr("stroke-width", 1.0);
           }
         }
       }
 
-      // 展开胶囊：无右侧外部套框时放卡内右侧；有右侧外部套框时在右侧套框续带末端放主按钮（左侧卡同样整卡可点）
-      const badgeText = `×${track.count} ▸`;
-      const badgeFont = isCompactContext ? 9.5 : 11;
-      const badgeW = Math.max(isCompactContext ? 36 : 44, textWidth(badgeText, badgeFont) + (isCompactContext ? 10 : 14));
-      const badgeH = isCompactContext ? Math.min(13, cardH - 1) : 19;
-      const drawPill = (host, px, py) => {
-        const pill = host.append("g").attr("class", "cluster-expand-pill");
-        pill.append("rect")
-          .attr("x", px).attr("y", py)
-          .attr("width", badgeW).attr("height", badgeH)
-          .attr("rx", badgeH / 2)
-          .attr("fill", "#8c3d28");
-        pill.append("text")
-          .attr("x", px + badgeW / 2).attr("y", py + badgeH / 2 + badgeFont * 0.34)
-          .attr("text-anchor", "middle")
-          .attr("font-size", badgeFont)
-          .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", "#fbf8f1")
-          .text(badgeText);
-      };
-
       const leftBadgeReserved = destSleeve ? 10 : badgeW + 12;
-      if (!destSleeve) drawPill(g, Math.max(cardLeft + 6, cardRight - badgeW - 5), y + (cardH - badgeH) / 2);
+      if (!destSleeve) drawStamp(g, Math.max(cardLeft + 6, cardRight - badgeW - 5), y + (cardH - badgeH) / 2);
 
       // 卡面主标题 + 成员预览
-      const titleFont = isCompactContext ? 10 : 12.5;
-      const previewFont = isCompactContext ? 9 : 10.5;
+      const titleFont = isCompactContext ? 10 : 12.2;
+      const previewFont = isCompactContext ? 9 : 10.4;
       const titleRoom = cardW - leftBadgeReserved - 12;
       const titleShown = clipLabel(track.label, titleFont, titleRoom);
       if (titleShown) {
@@ -1227,9 +1397,9 @@ export function renderLayeredView({
           .attr("y", y + cardH / 2 + titleFont * 0.34)
           .attr("font-size", titleFont)
           .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", "#351704")
+          .attr("fill", NORM.subText)
           .text(titleShown);
-        const usedW = textWidth(titleShown, titleFont) + 12;
+        const usedW = textWidth(titleShown, titleFont) + 10;
         const previewRoom = titleRoom - usedW;
         if (previewRoom > 48 && track.previewNames.length) {
           const previewFull = `· ${track.previewNames.join("、")}${track.count > track.previewNames.length ? " 等" : ""}`;
@@ -1240,53 +1410,50 @@ export function renderLayeredView({
               .attr("x", cardLeft + 8 + usedW)
               .attr("y", y + cardH / 2 + previewFont * 0.34)
               .attr("font-size", previewFont)
-              .attr("fill", "#756156")
+              .attr("fill", NORM.axisText)
               .text(previewShown);
           }
         }
       }
 
-      // 若有右侧独立外部套框：画平滑出根连线 + 套框内续带（含 ×N ▸ 展开胶囊）
       if (destSleeve) {
-        const contX0 = destSleeve.x0 + 8;
-        const contX1 = destSleeve.x1 - 8;
+        const contX0 = destSleeve.x0;
+        const contX1 = destSleeve.x1;
         const contW = Math.max(60, contX1 - contX0);
-        const contH = isCompactContext ? Math.max(12, cardH - 1) : cardH - 3;
-        const contY = y + (cardH - contH) / 2;
-        const wireY = y + cardH / 2;
-        const midBox = midSleeveByTrack.get(track.key);
+        const dc = rect.destCont || { y0: y, y1: y + cardH, h: cardH, cy: y + cardH / 2 };
         const m0 = track.finalStageMoment ?? track.transitionMoments.at(-1);
         const yrHint = Number.isFinite(m0) ? `${Math.floor(m0)}` : "";
-        if (midBox) {
-          drawExternalWire(cardRight, wireY, midBox.x0 - 2, wireY, isDimmedContext);
-          drawExternalWire(midBox.x1, wireY, contX0 - 2, contY + contH / 2, isDimmedContext);
-        } else {
-          drawExternalWire(cardRight, wireY, contX0 - 2, contY + contH / 2, isDimmedContext, yrHint);
-        }
-        g.append("rect")
-          .attr("class", "cluster-dest-continuation")
-          .attr("x", contX0).attr("y", contY)
-          .attr("width", contW).attr("height", contH)
-          .attr("rx", 2.5)
-          .attr("fill", "rgba(255, 253, 248, 0.9)")
-          .attr("stroke", destSleeve.palette.border)
-          .attr("stroke-width", isCompactContext ? 0.75 : 0.9);
+        drawSeamlessAffiliationFlow(g, {
+          fromX: cardRight,
+          fromTop: y,
+          fromBot: y + cardH,
+          contX0,
+          contX1,
+          contTop: dc.y0,
+          contBot: dc.y1,
+          midBox,
+          faint: isDimmedContext,
+          isDualParent,
+          groupSrcCy: destSleeve.groupSrcCy,
+          groupDy: destSleeve.groupDy,
+          groupBiArc: destSleeve.groupBiArc,
+        });
         const destTitleList = (track.finalStageTitles?.length ? track.finalStageTitles : [destSleeve.sleeve.title]).join("、");
         const contFont = isCompactContext ? 9.5 : 11;
         const contTxt = clipLabel(
           `${yrHint ? `${yrHint} ` : ""}改隶${destTitleList}（${track.count} 机构）`,
           contFont,
-          contW - badgeW - 16,
+          contW - badgeW - 24,
         );
         if (contTxt) {
           g.append("text")
-            .attr("x", contX0 + 7).attr("y", contY + contH / 2 + contFont * 0.34)
+            .attr("x", contX0 + 9).attr("y", dc.cy + contFont * 0.34)
             .attr("font-size", contFont)
             .style("font-family", LEVEL_FONT_FAMILY)
-            .attr("fill", destSleeve.palette.ink)
+            .attr("fill", NORM.subText)
             .text(contTxt);
         }
-        drawPill(g, Math.max(contX0 + 4, contX1 - badgeW - 4), contY + (contH - badgeH) / 2);
+        drawStamp(g, Math.max(contX0 + 4, contX1 - badgeW - 10), dc.y0 + (dc.h - badgeH) / 2);
       }
 
       const tipHtml = `<h3>${escapeHtml(track.label)}（${track.count} 个机构）</h3>`
@@ -1308,61 +1475,85 @@ export function renderLayeredView({
     }
 
     if (!isExpanded && track.kind === "single_ribbon") {
-      // ── 单机构普通条带（绝不画堆叠卡片或 ×1 胶囊）
+      // ── 单机构普通条带（strict rx="0"，绝不画堆叠卡片或 ×1 胶囊）
       const member = track.members[0];
       const org = member.org;
       const isSelected = selectedIds.has(org.id);
+      const midBox = midSleeveByTrack.get(track.key);
+      const isPermAbol = permanentlyAbolished(model, org);
+      const barY = y + (isCompactContext ? 1 : 2);
+      const barH = Math.max(12, h - (isCompactContext ? 2 : 4));
       const g = trackLayer.append("g")
         .attr("class", `band layered-single-ribbon${isSelected ? " is-selected" : ""}${isDimmedContext ? " is-context" : ""}`)
         .attr("data-entity-id", org.id)
         .style("cursor", "pointer");
 
-      const { firstX0, lastX1, bestSeg } = drawExistenceIntervals(g, defs, org, x, y + (isCompactContext ? 1 : 2), Math.max(12, h - (isCompactContext ? 2 : 4)), "single", {
+      const estLastX = Math.min(rootRightX, x(member.end));
+      const seamlessRight = Boolean(destSleeve && !midBox && !isPermAbol && (destSleeve.x0 - estLastX) <= 170);
+
+      const { firstX0, lastX1, bestSeg } = drawNormBar(g, defs, org, x, barY, barH, "single", {
         selected: isSelected,
+        fill: isSelected ? "#f3e5d7" : NORM.subFill,
+        stroke: NORM.subStroke,
         clampLeft: plotLeft + 6,
-        clampRight: rootRightX - 8,
+        clampRight: seamlessRight ? rootRightX : rootRightX - 8,
+        isPermanentlyAbolished: isPermAbol,
+        openRight: seamlessRight,
       });
       renderRowsMap.set(org.id, { y, y0: y, y1: y + h });
 
-      if (permanentlyAbolished(model, org) && Number.isFinite(lastX1)) {
-        g.append("rect")
-          .attr("class", "abolish-end")
-          .attr("x", lastX1 - 1.5).attr("y", y)
-          .attr("width", 3.5).attr("height", h)
-          .attr("fill", "#a0432e");
-      }
-
-      const singleFont = isCompactContext ? 9.5 : 12;
+      const singleFont = isCompactContext ? 9.5 : 11.8;
       const labelSeg = bestSeg || { x0: firstX0, x1: lastX1, w: Math.max(0, lastX1 - firstX0) };
-      const labelInside = clipLabel(org.title, singleFont, labelSeg.w - 12);
-      if (labelInside) {
+      const fullTitleW = textWidth(org.title, singleFont);
+      const stopX = midBox?.x0 ?? inlineSleeveByTrack.get(track.key)?.x0 ?? rootRightX;
+      if (fullTitleW <= labelSeg.w - 10) {
         g.append("text")
           .attr("class", "band-label")
-          .attr("x", labelSeg.x0 + 6)
+          .attr("x", labelSeg.x0 + labelSeg.w / 2)
+          .attr("y", cy + singleFont * 0.34)
+          .attr("text-anchor", "middle")
+          .attr("font-size", singleFont)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", NORM.subText)
+          .text(org.title);
+      } else if (Number.isFinite(labelSeg.x1) && stopX - labelSeg.x1 - 10 >= fullTitleW) {
+        g.append("text")
+          .attr("class", "band-label")
+          .attr("x", labelSeg.x1 + 5)
           .attr("y", cy + singleFont * 0.34)
           .attr("font-size", singleFont)
           .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", "#351704")
-          .text(labelInside);
-      } else if (Number.isFinite(labelSeg.x1)) {
-        const stopX = midSleeveByTrack.get(track.key)?.x0 ?? inlineSleeveByTrack.get(track.key)?.x0 ?? rootRightX;
-        const outsideText = clipLabel(org.title, singleFont, stopX - labelSeg.x1 - 8);
-        if (outsideText) {
+          .attr("fill", NORM.subText)
+          .text(org.title);
+      } else if (Number.isFinite(labelSeg.x0) && labelSeg.x0 - (plotLeft + 10) >= fullTitleW) {
+        g.append("text")
+          .attr("class", "band-label")
+          .attr("x", labelSeg.x0 - 5)
+          .attr("y", cy + singleFont * 0.34)
+          .attr("text-anchor", "end")
+          .attr("font-size", singleFont)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", NORM.subText)
+          .text(org.title);
+      } else {
+        const labelInside = clipLabel(org.title, singleFont, labelSeg.w - 10);
+        if (labelInside) {
           g.append("text")
             .attr("class", "band-label")
-            .attr("x", labelSeg.x1 + 5)
+            .attr("x", labelSeg.x0 + labelSeg.w / 2)
             .attr("y", cy + singleFont * 0.34)
+            .attr("text-anchor", "middle")
             .attr("font-size", singleFont)
             .style("font-family", LEVEL_FONT_FAMILY)
-            .attr("fill", "#351704")
-            .text(outsideText);
+            .attr("fill", NORM.subText)
+            .text(labelInside);
         }
       }
 
-      // 绘制「进入详图 ↗」辅助按钮（展开态紧凑上下文隐藏冗余按钮，仍支持点击与双击进详图）
-      const drawDrillPill = (host, px, py) => {
+      // 直边方正「进入详图 ↗」印章钮（strict rx="0"）
+      const drawDrillStamp = (host, px, py) => {
         const drillLabel = t("evolution.layered.enterDetail");
-        const dw = textWidth(drillLabel, 10) + 12;
+        const dw = textWidth(drillLabel, 9.5) + 10;
         const btn = host.append("g")
           .attr("class", "layered-drill-btn")
           .attr("role", "button")
@@ -1381,75 +1572,73 @@ export function renderLayeredView({
             }
           });
         btn.append("rect")
-          .attr("x", px).attr("y", py - 8.5)
-          .attr("width", dw).attr("height", 17)
-          .attr("rx", 8.5)
-          .attr("fill", "#fbf8f1")
-          .attr("stroke", "#918069")
+          .attr("x", px).attr("y", py - 8)
+          .attr("width", dw).attr("height", 16)
+          .attr("fill", NORM.subFill)
+          .attr("stroke", NORM.rootStroke)
           .attr("stroke-width", 0.85);
         btn.append("text")
-          .attr("x", px + dw / 2).attr("y", py + 3.4)
+          .attr("x", px + dw / 2).attr("y", py + 3.2)
           .attr("text-anchor", "middle")
-          .attr("font-size", 10)
-          .attr("fill", "#563905")
+          .attr("font-size", 9.5)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", NORM.rootText)
           .text(drillLabel);
         return dw;
       };
 
       if (destSleeve && Number.isFinite(lastX1)) {
-        const contX0 = destSleeve.x0 + 8;
-        const contX1 = destSleeve.x1 - 8;
+        const contX0 = destSleeve.x0;
+        const contX1 = destSleeve.x1;
         const contW = Math.max(60, contX1 - contX0);
-        const contH = Math.max(12, h - (isCompactContext ? 2 : 4));
-        const contY = y + (h - contH) / 2;
-        const midBox = midSleeveByTrack.get(track.key);
+        const dc = rect.destCont || { y0: barY, y1: barY + barH, h: barH, cy };
         const m0 = track.finalStageMoment ?? track.transitionMoments.at(-1);
         const yrHint = Number.isFinite(m0) ? `${Math.floor(m0)}` : "";
-        if (midBox) {
-          drawExternalWire(lastX1, cy, midBox.x0 - 2, cy, isDimmedContext);
-          drawExternalWire(midBox.x1, cy, contX0 - 2, cy, isDimmedContext);
-        } else {
-          drawExternalWire(lastX1, cy, contX0 - 2, cy, isDimmedContext, yrHint);
-        }
-        g.append("rect")
-          .attr("x", contX0).attr("y", contY)
-          .attr("width", contW).attr("height", contH)
-          .attr("rx", 2)
-          .attr("fill", "rgba(255, 253, 248, 0.9)")
-          .attr("stroke", destSleeve.palette.border)
-          .attr("stroke-width", isCompactContext ? 0.7 : 0.85);
+        drawSeamlessAffiliationFlow(g, {
+          fromX: lastX1,
+          fromTop: barY,
+          fromBot: barY + barH,
+          contX0,
+          contX1,
+          contTop: dc.y0,
+          contBot: dc.y1,
+          midBox,
+          faint: isDimmedContext,
+          isDualParent,
+          groupSrcCy: destSleeve.groupSrcCy,
+          groupDy: destSleeve.groupDy,
+          groupBiArc: destSleeve.groupBiArc,
+        });
         const showSingleDrill = !isCompactContext && member.drillable;
-        const drillW = showSingleDrill ? textWidth(t("evolution.layered.enterDetail"), 10) + 18 : 6;
+        const drillW = showSingleDrill ? textWidth(t("evolution.layered.enterDetail"), 9.5) + 18 : 6;
         const destTitleList = (track.finalStageTitles?.length ? track.finalStageTitles : [destSleeve.sleeve.title]).join("、");
-        const destFont = isCompactContext ? 9.5 : 10.5;
+        const destFont = isCompactContext ? 9.5 : 10.6;
         const destTxt = clipLabel(
           `${org.title}（${yrHint ? `${yrHint} 改隶` : "改隶"}${destTitleList}）`,
           destFont,
-          contW - drillW - 10,
+          contW - drillW - 16,
         );
         if (destTxt) {
           g.append("text")
-            .attr("x", contX0 + 7).attr("y", cy + destFont * 0.34)
+            .attr("x", contX0 + 8).attr("y", dc.cy + destFont * 0.34)
             .attr("font-size", destFont)
             .style("font-family", LEVEL_FONT_FAMILY)
-            .attr("fill", destSleeve.palette.ink)
+            .attr("fill", NORM.subText)
             .text(destTxt);
         }
         if (showSingleDrill) {
-          const dw = textWidth(t("evolution.layered.enterDetail"), 10) + 12;
-          drawDrillPill(g, Math.max(contX0 + 4, contX1 - dw - 4), cy);
+          const dw = textWidth(t("evolution.layered.enterDetail"), 9.5) + 10;
+          drawDrillStamp(g, Math.max(contX0 + 4, contX1 - dw - 8), dc.cy);
         }
       } else if (!isCompactContext && member.drillable && Number.isFinite(lastX1)) {
-        const dw = textWidth(t("evolution.layered.enterDetail"), 10) + 12;
+        const dw = textWidth(t("evolution.layered.enterDetail"), 9.5) + 10;
         const inlineRight = inlineSleeveByTrack.get(track.key);
         if (inlineRight?.side === "right" && inlineRight.x1 - inlineRight.x0 >= dw + 16) {
-          drawDrillPill(g, inlineRight.x1 - dw - 4, cy);
+          drawDrillStamp(g, inlineRight.x1 - dw - 4, cy);
         } else {
-          const rightStop = midSleeveByTrack.get(track.key)?.x0 ?? rootRightX;
-          const insideX = lastX1 - dw - 5;
+          const rightStop = midBox?.x0 ?? rootRightX;
           const afterX = lastX1 + 8;
-          if (afterX + dw <= rightStop - 8) drawDrillPill(g, afterX, cy);
-          else if (insideX > firstX0 + textWidth(org.title, 12) + 14) drawDrillPill(g, insideX, cy);
+          if (afterX + dw <= rightStop - 8) drawDrillStamp(g, afterX, cy);
         }
       }
 
@@ -1473,7 +1662,7 @@ export function renderLayeredView({
       continue;
     }
 
-    // ── 第 2 层：原地一次展开湾（零二次折叠！严格收在根外框内，不越界不裁按钮）
+    // ── 第 2 层：原地一次展开湾（零二次折叠！strict rx="0"，簇内合并/分拆/改名/改置严格按规范弯带与折角绘制，零蓝圆圈！）
     const bayX0 = plotLeft + 3;
     const bayX1 = hasRightDestZone ? rootRightX - 3 : plotRight - 2;
     const bayW = Math.max(160, bayX1 - bayX0);
@@ -1481,50 +1670,57 @@ export function renderLayeredView({
       .attr("class", "layered-expanded-bay")
       .attr("data-cluster-key", track.key);
 
+    const bayHeaderH = rect.headerH ?? 24;
+    const memberFont = rect.fontSize ?? 11;
     bay.append("rect")
       .attr("class", "expanded-bay-bg")
       .attr("x", bayX0).attr("y", y)
       .attr("width", bayW).attr("height", h)
-      .attr("rx", 4)
-      .attr("fill", "rgba(253, 250, 244, 0.96)")
-      .attr("stroke", "#8c3d28")
-      .attr("stroke-opacity", 0.55)
-      .attr("stroke-width", 1.15);
+      .attr("fill", "#f6f3eb")
+      .attr("stroke", NORM.rootStroke)
+      .attr("stroke-width", 1.25);
+    // 展开湾平直赭褐标题栏（strict rx="0"）
     bay.append("rect")
-      .attr("x", bayX0).attr("y", y)
-      .attr("width", 3.5).attr("height", h)
-      .attr("rx", 2)
-      .attr("fill", "#a0432e");
-
-    const bayHeaderH = rect.headerH ?? 24;
-    const memberFont = rect.fontSize ?? 11;
+      .attr("x", bayX0 + 0.6).attr("y", y + 0.6)
+      .attr("width", Math.max(10, bayW - 1.2)).attr("height", bayHeaderH - 0.6)
+      .attr("fill", NORM.rootShades[1]);
     bay.append("line")
-      .attr("x1", bayX0 + 4).attr("x2", bayX1)
+      .attr("x1", bayX0).attr("x2", bayX1)
       .attr("y1", y + bayHeaderH).attr("y2", y + bayHeaderH)
-      .attr("stroke", "#918069").attr("stroke-opacity", 0.35).attr("stroke-width", 0.8);
+      .attr("stroke", NORM.rootStroke).attr("stroke-width", 0.9);
+    // 左侧朱褐细强调线
+    bay.append("line")
+      .attr("x1", bayX0 + 1).attr("x2", bayX0 + 1)
+      .attr("y1", y).attr("y2", y + h)
+      .attr("stroke", NORM.accent).attr("stroke-width", 2.2);
 
-    const bayTitle = `${track.label}（共 ${track.count} 个机构）`;
+    const bayTitle = `▾ 已原位全展：${track.label}（共 ${track.count} 个机构）`;
     bay.append("text")
       .attr("class", "expanded-bay-title")
-      .attr("x", bayX0 + 12).attr("y", y + bayHeaderH / 2 + 4.2)
-      .attr("font-size", 12)
+      .attr("x", bayX0 + 11).attr("y", y + bayHeaderH / 2 + 4.1)
+      .attr("font-size", 11.8)
       .style("font-family", LEVEL_FONT_FAMILY)
-      .attr("fill", "#351704")
+      .attr("fill", NORM.rootText)
       .text(bayTitle);
 
     if (warp?.activeSpan) {
       const [ws, we] = warp.activeSpan;
       const warpTag = t("evolution.layered.activeWarpTag", { from: Math.floor(ws), to: Math.floor(we) });
-      const wx = bayX0 + 18 + textWidth(bayTitle, 12);
-      if (wx + textWidth(warpTag, 9.5) < bayX1 - 96) {
-        bay.append("text").attr("x", wx).attr("y", y + bayHeaderH / 2 + 3.6).attr("font-size", 9.5).attr("fill", "#756156").text(warpTag);
+      const wx = bayX0 + 16 + textWidth(bayTitle, 11.8);
+      if (wx + textWidth(warpTag, 9.5) < bayX1 - 92) {
+        bay.append("text")
+          .attr("x", wx).attr("y", y + bayHeaderH / 2 + 3.5)
+          .attr("font-size", 9.5)
+          .style("font-family", YEAR_FONT_FAMILY)
+          .attr("fill", NORM.axisText)
+          .text(warpTag);
       }
     }
 
     const collapseTxt = t("evolution.layered.collapseCluster", { count: track.count });
     const cw = textWidth(collapseTxt, 10) + 14;
     const cx = bayX1 - cw - 7;
-    const collapseH = Math.min(18, bayHeaderH - 4);
+    const collapseH = Math.min(17, bayHeaderH - 5);
     const collapseBtn = bay.append("g")
       .attr("class", "expanded-bay-collapse")
       .attr("role", "button")
@@ -1542,41 +1738,51 @@ export function renderLayeredView({
           actions.collapseCluster?.();
         }
       });
-    collapseBtn.append("rect").attr("x", cx).attr("y", y + (bayHeaderH - collapseH) / 2).attr("width", cw).attr("height", collapseH).attr("rx", collapseH / 2).attr("fill", "#8c3d28");
-    collapseBtn.append("text").attr("x", cx + cw / 2).attr("y", y + bayHeaderH / 2 + 3.4).attr("text-anchor", "middle").attr("font-size", 10).style("font-family", LEVEL_FONT_FAMILY).attr("fill", "#fbf8f1").text(collapseTxt);
+    collapseBtn.append("rect")
+      .attr("x", cx).attr("y", y + (bayHeaderH - collapseH) / 2)
+      .attr("width", cw).attr("height", collapseH)
+      .attr("fill", NORM.subFill)
+      .attr("stroke", NORM.accent)
+      .attr("stroke-width", 0.95);
+    collapseBtn.append("text")
+      .attr("x", cx + cw / 2).attr("y", y + bayHeaderH / 2 + 3.4)
+      .attr("text-anchor", "middle")
+      .attr("font-size", 10)
+      .style("font-family", LEVEL_FONT_FAMILY)
+      .attr("fill", NORM.accent)
+      .text(collapseTxt);
 
-    // 仅隶属本根的簇展开时，在右侧去向空档给出轻量说明卡（与外部去向区视觉平衡）
+    // 仅隶属本根的簇展开时，在右侧去向空档给出克制直边档案说明框
     if (track.isRootOnly && hasRightDestZone && destX0 != null && h >= 120) {
       const noteW = Math.max(100, plotRight - destX0);
-      const noteH = 74;
+      const noteH = 72;
       const noteY = y + Math.min(80, Math.max(12, (h - noteH) / 3));
       const ng = bay.append("g").attr("class", "expanded-right-note");
       ng.append("rect")
         .attr("x", destX0).attr("y", noteY)
         .attr("width", noteW).attr("height", noteH)
-        .attr("rx", 4)
-        .attr("fill", "rgba(245, 240, 230, 0.72)")
-        .attr("stroke", "#c4b69f")
-        .attr("stroke-dasharray", "4 3")
+        .attr("fill", "#f6f3eb")
+        .attr("stroke", NORM.gapDash)
+        .attr("stroke-dasharray", "4.2 2.8")
         .attr("stroke-width", 0.9);
       ng.append("text")
-        .attr("x", destX0 + noteW / 2).attr("y", noteY + 26)
-        .attr("text-anchor", "middle").attr("font-size", 11.5)
-        .style("font-family", LEVEL_FONT_FAMILY).attr("fill", "#6e4e2e")
-        .text(clipLabel(`${Math.floor(rootEnd ?? 1082)} 改制前均属${clusterModel.rootTitle}`, 11.5, noteW - 18));
+        .attr("x", destX0 + noteW / 2).attr("y", noteY + 25)
+        .attr("text-anchor", "middle").attr("font-size", 11.4)
+        .style("font-family", LEVEL_FONT_FAMILY).attr("fill", NORM.rootText)
+        .text(clipLabel(`${Math.floor(rootEnd ?? 1082)} 改制前均属${clusterModel.rootTitle}`, 11.4, noteW - 18));
       ng.append("text")
-        .attr("x", destX0 + noteW / 2).attr("y", noteY + 46)
+        .attr("x", destX0 + noteW / 2).attr("y", noteY + 44)
         .attr("text-anchor", "middle").attr("font-size", 10)
-        .attr("fill", "#756156")
+        .attr("fill", NORM.axisText)
         .text(clipLabel(`左侧 ${track.count} 个机构无后续独立外部去向`, 10, noteW - 18));
       ng.append("text")
-        .attr("x", destX0 + noteW / 2).attr("y", noteY + 62)
+        .attr("x", destX0 + noteW / 2).attr("y", noteY + 60)
         .attr("text-anchor", "middle").attr("font-size", 9.5)
-        .attr("fill", "#918069")
+        .attr("fill", NORM.guideLine)
         .text(clipLabel("单击看侧栏详情 · 双击任意条带进第 3 层详图", 9.5, noteW - 18));
     }
 
-    // 演变链组底带与蓝灰括弧
+    // 演变链组柔和直边底带与左侧细墨括弧
     for (const group of detail.chainGroups) {
       const gy0 = y + group.top - 2;
       const gy1 = y + group.bottom + 2;
@@ -1584,80 +1790,172 @@ export function renderLayeredView({
         .attr("class", "expanded-chain-band")
         .attr("x", bayX0 + 8).attr("y", gy0)
         .attr("width", bayW - 16).attr("height", gy1 - gy0)
-        .attr("rx", 2)
-        .attr("fill", "rgba(59, 91, 120, 0.045)")
-        .attr("stroke", "rgba(59, 91, 120, 0.2)")
-        .attr("stroke-width", 0.7);
+        .attr("fill", "#ebe2d2")
+        .attr("fill-opacity", 0.36)
+        .attr("stroke", NORM.rootStroke)
+        .attr("stroke-opacity", 0.25)
+        .attr("stroke-width", 0.75);
       bay.append("path")
-        .attr("d", `M${bayX0 + 11},${gy0 + 2} H${bayX0 + 8} V${gy1 - 2} H${bayX0 + 11}`)
+        .attr("d", `M${bayX0 + 11},${gy0 + 1} H${bayX0 + 8} V${gy1 - 1} H${bayX0 + 11}`)
         .attr("fill", "none")
-        .attr("stroke", LINK_INK)
+        .attr("stroke", NORM.rootStroke)
         .attr("stroke-width", 1.2);
     }
 
-    // 记录每个成员实际绘制边界，供演变连线精准落点
+    // 预索引簇内改名后继（递进浅赭底色）与多源合成新机构（规范淡缥灰青 `#dde5ea`，如三司勾院/三司都理欠凭由司）
+    const incomingMergeCount = new Map();
+    const renameTargetIds = new Set();
+    const sameRowRenameTargets = new Set();
+    const outgoingOpenIds = new Set();
+    for (const l of detail.internalLinks) {
+      if (l.kind === "merge" || l.kind === "incorporate") {
+        incomingMergeCount.set(l.target, (incomingMergeCount.get(l.target) || 0) + 1);
+      }
+      if (l.kind === "rename") renameTargetIds.add(l.target);
+    }
+    const synthesizedIds = new Set(
+      [...incomingMergeCount.entries()].filter(([, cnt]) => cnt >= 2).map(([id]) => id),
+    );
+    // 识别同行无缝改名对（左条右敞、右条左敞，交界画规范 `>` 折角）
+    for (const row of detail.rows) {
+      for (let i = 1; i < row.items.length; i += 1) {
+        const prev = row.items[i - 1];
+        const curr = row.items[i];
+        const link = detail.internalLinks.find((l) => l.source === prev.id && l.target === curr.id && l.kind === "rename");
+        if (link && Math.abs(curr.x0 - prev.x1) <= 8) {
+          sameRowRenameTargets.add(curr.id);
+          outgoingOpenIds.add(prev.id);
+        }
+      }
+    }
+
+    // 分层绘制：先画跨行 S 形流转弯带（底层）→ 再画机构条带与文字（中层）→ 最后画同行 `>` 改名折角（顶层），杜绝遮字
+    const bayRibbonLayer = bay.append("g").attr("class", "layered-internal-ribbons");
+    const bayBarLayer = bay.append("g").attr("class", "layered-internal-bars");
+    const baySeamLayer = bay.append("g").attr("class", "layered-internal-seams");
+
     const drawnItemBounds = new Map();
     const innerLeft = bayX0 + 12;
     const innerRight = bayX1 - 8;
 
-    // 全部展开成员（零二次折叠！）
-    for (const row of detail.rows) {
+    for (let rowIdx = 0; rowIdx < detail.rows.length; rowIdx += 1) {
+      const row = detail.rows[rowIdx];
       const ry = y + row.y;
+      const barY = ry + 1;
+      const barH = Math.max(10, row.h - 2);
       for (let itemIdx = 0; itemIdx < row.items.length; itemIdx += 1) {
         const item = row.items[itemIdx];
+        const prevItem = row.items[itemIdx - 1] || null;
         const nextItem = row.items[itemIdx + 1] || null;
         const org = item.org;
         const isSelected = selectedIds.has(org.id);
-        const mg = bay.append("g")
+        const isSynth = synthesizedIds.has(org.id);
+        const isRenamedTarget = renameTargetIds.has(org.id) && !isSynth;
+        const isPermAbol = permanentlyAbolished(model, org);
+        const mg = bayBarLayer.append("g")
           .attr("class", `band layered-member-bar${isSelected ? " is-selected" : ""}`)
           .attr("data-entity-id", org.id)
           .style("cursor", "pointer");
 
-        const { firstX0, lastX1, bestSeg } = drawExistenceIntervals(mg, defs, org, x, ry + 1, row.h - 2, `exp-${track.key}`, {
+        const barFill = isSelected
+          ? "#f3e5d7"
+          : isSynth
+            ? NORM.synthFill
+            : isRenamedTarget
+              ? NORM.subRenamedFill
+              : NORM.subFill;
+        const barStroke = isSynth ? NORM.synthStroke : NORM.subStroke;
+        const barTextFill = isSynth ? NORM.synthText : NORM.subText;
+        const barStartStroke = isSynth ? NORM.synthStroke : NORM.startBar;
+        const seamlessMemberRight = Boolean(
+          (destSleeve && row.items.length === 1 && !isPermAbol)
+          || outgoingOpenIds.has(org.id),
+        );
+
+        const { firstX0, lastX1, bestSeg } = drawNormBar(mg, defs, org, x, barY, barH, `exp-${track.key}`, {
           selected: isSelected,
-          fill: isSelected ? "rgba(160, 67, 46, 0.16)" : "rgba(145, 128, 105, 0.18)",
-          stroke: isSelected ? "#a0432e" : "rgba(117, 97, 86, 0.72)",
+          fill: barFill,
+          stroke: barStroke,
+          startStroke: barStartStroke,
           clampLeft: innerLeft,
           clampRight: innerRight,
+          isPermanentlyAbolished: isPermAbol,
+          openRight: seamlessMemberRight,
+          omitLeftBorder: sameRowRenameTargets.has(org.id),
         });
         renderRowsMap.set(org.id, { y: ry, y0: ry, y1: ry + row.h });
-        drawnItemBounds.set(org.id, { x0: firstX0, x1: lastX1, cy: ry + row.h / 2 });
-
-        if (permanentlyAbolished(model, org) && Number.isFinite(lastX1)) {
-          mg.append("rect")
-            .attr("class", "abolish-end")
-            .attr("x", lastX1 - 1.5).attr("y", ry - 0.5)
-            .attr("width", 3.5).attr("height", row.h + 1)
-            .attr("fill", "#a0432e");
-        }
+        drawnItemBounds.set(org.id, {
+          x0: firstX0,
+          x1: lastX1,
+          y0: barY,
+          y1: barY + barH,
+          cy: ry + row.h / 2,
+          h: barH,
+          title: org.title,
+          isSynth,
+        });
 
         const memberCy = ry + row.h / 2;
         const labelSeg = bestSeg || { x0: firstX0, x1: lastX1, w: Math.max(0, lastX1 - firstX0) };
+        const leftBound = prevItem ? Math.min(innerRight, Math.max(innerLeft, x(prevItem.end)) + 6) : innerLeft;
         const rightBound = nextItem ? Math.max(innerLeft, Math.min(innerRight, x(nextItem.start)) - 6) : innerRight;
-        const insideTitle = clipLabel(org.title, memberFont, labelSeg.w - 8);
+        const fullMemberW = textWidth(org.title, memberFont);
         let labelRightX = lastX1;
-        if (insideTitle) {
+        let insideTitle = "";
+        if (fullMemberW <= labelSeg.w - 8) {
+          insideTitle = org.title;
           mg.append("text")
             .attr("class", "band-label")
-            .attr("x", labelSeg.x0 + 5).attr("y", memberCy + memberFont * 0.34)
+            .attr("x", labelSeg.x0 + labelSeg.w / 2).attr("y", memberCy + memberFont * 0.34)
+            .attr("text-anchor", "middle")
             .attr("font-size", memberFont)
             .style("font-family", LEVEL_FONT_FAMILY)
-            .attr("fill", "#351704")
+            .attr("fill", barTextFill)
             .text(insideTitle);
-          labelRightX = Math.max(lastX1, labelSeg.x0 + 5 + textWidth(insideTitle, memberFont));
-        } else if (Number.isFinite(labelSeg.x1)) {
-          const outFont = Math.max(9.5, memberFont - 0.5);
-          const outRoom = rightBound - labelSeg.x1 - 6;
-          const outTitle = clipLabel(org.title, outFont, outRoom);
-          if (outTitle) {
+          labelRightX = Math.max(lastX1, labelSeg.x0 + labelSeg.w / 2 + fullMemberW / 2);
+        } else if (Number.isFinite(labelSeg.x1) && rightBound - labelSeg.x1 - 6 >= fullMemberW) {
+          mg.append("text")
+            .attr("class", "band-label")
+            .attr("x", labelSeg.x1 + 5).attr("y", memberCy + memberFont * 0.34)
+            .attr("font-size", memberFont)
+            .style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", barTextFill)
+            .text(org.title);
+          labelRightX = Math.max(lastX1, labelSeg.x1 + 5 + fullMemberW);
+        } else if (Number.isFinite(labelSeg.x0) && labelSeg.x0 - leftBound - 6 >= fullMemberW) {
+          mg.append("text")
+            .attr("class", "band-label")
+            .attr("x", labelSeg.x0 - 5).attr("y", memberCy + memberFont * 0.34)
+            .attr("text-anchor", "end")
+            .attr("font-size", memberFont)
+            .style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", barTextFill)
+            .text(org.title);
+        } else {
+          insideTitle = clipLabel(org.title, memberFont, labelSeg.w - 8);
+          if (insideTitle) {
             mg.append("text")
               .attr("class", "band-label")
-              .attr("x", labelSeg.x1 + 4).attr("y", memberCy + outFont * 0.34)
-              .attr("font-size", outFont)
+              .attr("x", labelSeg.x0 + labelSeg.w / 2).attr("y", memberCy + memberFont * 0.34)
+              .attr("text-anchor", "middle")
+              .attr("font-size", memberFont)
               .style("font-family", LEVEL_FONT_FAMILY)
-              .attr("fill", "#351704")
-              .text(outTitle);
-            labelRightX = Math.max(lastX1, labelSeg.x1 + 4 + textWidth(outTitle, outFont));
+              .attr("fill", barTextFill)
+              .text(insideTitle);
+            labelRightX = Math.max(lastX1, labelSeg.x0 + labelSeg.w / 2 + textWidth(insideTitle, memberFont) / 2);
+          } else if (Number.isFinite(labelSeg.x1)) {
+            const outFont = Math.max(9.5, memberFont - 0.5);
+            const outTitle = clipLabel(org.title, outFont, rightBound - labelSeg.x1 - 6);
+            if (outTitle) {
+              mg.append("text")
+                .attr("class", "band-label")
+                .attr("x", labelSeg.x1 + 4).attr("y", memberCy + outFont * 0.34)
+                .attr("font-size", outFont)
+                .style("font-family", LEVEL_FONT_FAMILY)
+                .attr("fill", barTextFill)
+                .text(outTitle);
+              labelRightX = Math.max(lastX1, labelSeg.x1 + 4 + textWidth(outTitle, outFont));
+            }
           }
         }
 
@@ -1673,10 +1971,10 @@ export function renderLayeredView({
           }
         }
 
-        // 「进入详图 ↗」徽标：仅对复杂机构（highlightDrill）或当前选中机构常驻显示，且绝不盖住文字
+        // 「进入详图 ↗」方正印章（strict rx="0"），仅对复杂机构或当前选中项常驻显示，绝不压字
         const showDrillBtn = Boolean(item.highlightDrill || isSelected);
         const drillTxt = t("evolution.layered.enterDetail");
-        const dw = textWidth(drillTxt, 9.5) + 10;
+        const dw = textWidth(drillTxt, 9.2) + 10;
         const appendMemberDrill = (host, px, py) => {
           const btn = host.append("g")
             .attr("class", "layered-drill-btn")
@@ -1696,52 +1994,60 @@ export function renderLayeredView({
                 actions.drillToDetail?.(org.id, track.key, `${track.label}（×${track.count}）`);
               }
             });
-          const pillH = Math.min(14, Math.max(11, row.h - 2));
+          const stampH = Math.min(14, Math.max(11, row.h - 3));
           btn.append("rect")
-            .attr("x", px).attr("y", py - pillH / 2)
-            .attr("width", dw).attr("height", pillH)
-            .attr("rx", pillH / 2)
-            .attr("fill", isSelected ? "#a0432e" : "#fbf8f1")
-            .attr("stroke", isSelected ? "#a0432e" : "#918069")
+            .attr("x", px).attr("y", py - stampH / 2)
+            .attr("width", dw).attr("height", stampH)
+            .attr("fill", isSelected ? NORM.accent : NORM.subFill)
+            .attr("stroke", isSelected ? NORM.accent : NORM.rootStroke)
             .attr("stroke-width", 0.8);
           btn.append("text")
             .attr("x", px + dw / 2).attr("y", py + 3)
             .attr("text-anchor", "middle")
             .attr("font-size", 9)
-            .attr("fill", isSelected ? "#fbf8f1" : "#563905")
+            .style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", isSelected ? NORM.subFill : NORM.rootText)
             .text(drillTxt);
         };
 
         if (destSleeve && row.items.length === 1 && Number.isFinite(lastX1)) {
-          const contX0 = destSleeve.x0 + 8;
-          const contX1 = destSleeve.x1 - 8;
+          const contX0 = destSleeve.x0;
+          const contX1 = destSleeve.x1;
           const contW = Math.max(60, contX1 - contX0);
-          drawExternalWire(lastX1, memberCy, contX0 - 2, memberCy, false);
-          mg.append("rect")
-            .attr("x", contX0).attr("y", ry + 2)
-            .attr("width", contW).attr("height", row.h - 4)
-            .attr("rx", 2)
-            .attr("fill", "rgba(255, 253, 248, 0.9)")
-            .attr("stroke", destSleeve.palette.border)
-            .attr("stroke-width", 0.8);
+          const dr = rect.destRowPositions?.[rowIdx] || { y0: barY, y1: barY + barH, h: barH, cy: memberCy };
           const mStep = item.trail?.at(-1);
+          const memberDual = (item.trail || []).filter((s) => Number.isFinite(s.start) && Number.isFinite(mStep?.start) && Math.abs(s.start - mStep.start) < 0.05).length >= 2;
+          drawSeamlessAffiliationFlow(mg, {
+            fromX: lastX1,
+            fromTop: barY,
+            fromBot: barY + barH,
+            contX0,
+            contX1,
+            contTop: dr.y0,
+            contBot: dr.y1,
+            faint: false,
+            isDualParent: isDualParent || memberDual,
+            groupSrcCy: destSleeve.groupSrcCy,
+            groupDy: destSleeve.groupDy,
+            groupBiArc: destSleeve.groupBiArc,
+          });
           const contLabel = clipLabel(
             `${org.title}（${Number.isFinite(mStep?.start) ? `${Math.floor(mStep.start)} ` : ""}改隶${destSleeve.sleeve.title}）`,
-            10.5,
-            contW - (showDrillBtn ? dw + 16 : 12),
+            10.4,
+            contW - (showDrillBtn ? dw + 18 : 16),
           );
           if (contLabel) {
             mg.append("text")
-              .attr("x", contX0 + 7).attr("y", memberCy + 3.5)
-              .attr("font-size", 10.5).style("font-family", LEVEL_FONT_FAMILY)
-              .attr("fill", destSleeve.palette.ink).text(contLabel);
+              .attr("x", contX0 + 8).attr("y", dr.cy + 3.4)
+              .attr("font-size", 10.4).style("font-family", LEVEL_FONT_FAMILY)
+              .attr("fill", NORM.subText).text(contLabel);
           }
-          if (showDrillBtn) appendMemberDrill(mg, Math.max(contX0 + 4, contX1 - dw - 4), memberCy);
+          if (showDrillBtn) appendMemberDrill(mg, Math.max(contX0 + 4, contX1 - dw - 8), dr.cy);
         } else if (showDrillBtn && Number.isFinite(lastX1)) {
           const afterLabelX = labelRightX + 8;
           const insideRightX = labelSeg.x1 - dw - 4;
-          const insideTitleEnd = labelSeg.x0 + 6 + textWidth(insideTitle || "", 11.5) + 8;
-          if (insideTitle && insideRightX >= insideTitleEnd) {
+          const centeredTitleEnd = labelSeg.x0 + labelSeg.w / 2 + textWidth(insideTitle || "", memberFont) / 2 + 8;
+          if (insideTitle && insideRightX >= centeredTitleEnd) {
             appendMemberDrill(mg, insideRightX, memberCy);
           } else if (afterLabelX + dw <= rightBound) {
             appendMemberDrill(mg, afterLabelX, memberCy);
@@ -1768,62 +2074,102 @@ export function renderLayeredView({
       }
     }
 
-    // 簇内演变连线（合/分/改）：同行首尾相接直接画在交界处，跨行合/分去重避让徽标不重叠
-    const KIND_BADGE = { merge: "合", incorporate: "合", split: "分", rename: "改", reorganize: "改" };
-    const placedBadges = [];
+    // 簇内演变流转（严格对齐规范示意图：同行改名用尖角 `>` 折缝；跨行合并/并入/分拆/改置用实心 S 形渐进弯带，彻底清除蓝圆圈与箭头！）
+    const KIND_LABEL = { merge: "合并", incorporate: "并入", split: "分拆", rename: "改名", reorganize: "改置" };
     for (const link of detail.internalLinks) {
-      const a = drawnItemBounds.get(link.source) || detail.itemPosById.get(link.source);
-      const b = drawnItemBounds.get(link.target) || detail.itemPosById.get(link.target);
-      if (!a || !b) continue;
-      const ay = drawnItemBounds.has(link.source) ? a.cy : y + a.cy;
-      const by = drawnItemBounds.has(link.target) ? b.cy : y + b.cy;
-      const lx = Math.max(innerLeft, Math.min(innerRight, Number.isFinite(link.moment) ? x(link.moment) : Math.min(a.x1, b.x0)));
-      const lg = linkLayer.append("g").attr("class", "layered-internal-link");
-      let badgeX = lx;
-      let badgeY = (ay + by) / 2;
-      if (Math.abs(ay - by) < 1) {
-        const seamX = Math.abs(b.x0 - a.x1) < 6 ? b.x0 : (a.x1 + b.x0) / 2;
-        badgeX = seamX;
-        badgeY = ay;
-        if (b.x0 - a.x1 > 4) {
-          lg.append("line")
-            .attr("x1", a.x1).attr("x2", b.x0 - 2)
-            .attr("y1", ay).attr("y2", by)
-            .attr("stroke", LINK_INK).attr("stroke-width", 1.3)
-            .attr("marker-end", "url(#layered-arrow-link)");
+      const a = drawnItemBounds.get(link.source);
+      const b = drawnItemBounds.get(link.target);
+      if (!a || !b || !Number.isFinite(a.x0) || !Number.isFinite(b.x0)) continue;
+      const kindCn = KIND_LABEL[link.kind] || "演变";
+      const yrText = Number.isFinite(link.moment) ? `${Math.floor(link.moment)} 年` : "年代未详";
+      const linkTip = `<h3>${escapeHtml(a.title)} → ${escapeHtml(b.title)}</h3>`
+        + `<div class="muted">${escapeHtml(yrText)} · ${escapeHtml(kindCn)}${link.inferredTime ? "（时间据上下文推算）" : ""}</div>`;
+
+      if (Math.abs(a.cy - b.cy) < 1) {
+        // 同行首尾衔接：改名画规范 `>` 尖角折缝；其余画平滑桥接带
+        const seamX = Math.abs(b.x0 - a.x1) <= 8 ? b.x0 : (a.x1 + b.x0) / 2;
+        const y0 = Math.min(a.y0, b.y0);
+        const y1 = Math.max(a.y1, b.y1);
+        const cy = (y0 + y1) / 2;
+        if (b.x0 - a.x1 > 1) {
+          const gapG = bayRibbonLayer.append("g").attr("class", "layered-internal-ribbon");
+          gapG.append("rect")
+            .attr("x", a.x1 - 0.5).attr("y", y0)
+            .attr("width", b.x0 - a.x1 + 1).attr("height", y1 - y0)
+            .attr("fill", link.kind === "reorganize" ? "url(#layered-grad-reorg)" : "#f5efe3");
+          gapG.append("line").attr("x1", a.x1).attr("x2", b.x0).attr("y1", y0).attr("y2", y0)
+            .attr("stroke", NORM.subStroke).attr("stroke-width", 1.15)
+            .attr("stroke-dasharray", link.inferredTime ? "3 2" : null);
+          gapG.append("line").attr("x1", a.x1).attr("x2", b.x0).attr("y1", y1).attr("y2", y1)
+            .attr("stroke", NORM.subStroke).attr("stroke-width", 1.15)
+            .attr("stroke-dasharray", link.inferredTime ? "3 2" : null);
+          gapG.on("mouseenter", (event) => showTooltip(event, linkTip))
+            .on("mousemove", (event) => showTooltip(event, linkTip))
+            .on("mouseleave", hideTooltip);
         }
-      } else {
-        const bend = Math.min(16, Math.max(8, Math.abs(by - ay) * 0.25));
-        lg.append("path")
-          .attr("d", `M${lx},${ay} C${lx + bend},${ay} ${lx - bend},${by} ${lx},${by}`)
-          .attr("fill", "none")
-          .attr("stroke", LINK_INK)
-          .attr("stroke-width", 1.25)
-          .attr("stroke-dasharray", link.inferredTime ? "3 2" : null)
-          .attr("marker-end", "url(#layered-arrow-link)");
-      }
-      const badge = KIND_BADGE[link.kind];
-      if (badge) {
-        const clash = placedBadges.some((p) => Math.hypot(p.x - badgeX, p.y - badgeY) < 13);
-        if (!clash) {
-          placedBadges.push({ x: badgeX, y: badgeY });
-          lg.append("circle").attr("cx", badgeX).attr("cy", badgeY).attr("r", 6.2).attr("fill", LINK_INK);
-          lg.append("text").attr("x", badgeX).attr("y", badgeY + 3.1).attr("text-anchor", "middle")
-            .attr("font-size", 8.8).attr("fill", "#f5f3ec").text(badge);
+        if (link.kind === "rename" || Math.abs(b.x0 - a.x1) <= 8) {
+          const seamG = drawRenameChevron(baySeamLayer, seamX, y0, y1, {
+            leftFill: a.isSynth ? NORM.synthFill : NORM.subFill,
+            inferred: link.inferredTime,
+          });
+          if (seamG) {
+            seamG.append("rect")
+              .attr("x", seamX - 4).attr("y", y0).attr("width", 10).attr("height", y1 - y0)
+              .attr("fill", "transparent");
+            seamG.on("mouseenter", (event) => showTooltip(event, linkTip))
+              .on("mousemove", (event) => showTooltip(event, linkTip))
+              .on("mouseleave", hideTooltip);
+          }
         }
+        continue;
       }
+
+      // 跨行流转：调用统一编码库绘制实心 S 形渐进弯带 + 平行上下贝塞尔边线（合并/并入/分拆/改置）
+      const lx = Number.isFinite(link.moment) ? x(link.moment) : (a.x1 + b.x0) / 2;
+      let sx = Math.abs(a.x1 - lx) <= 18 ? a.x1 : Math.max(a.x0, Math.min(a.x1, lx - 6));
+      let tx = Math.abs(b.x0 - lx) <= 18 ? b.x0 : Math.max(b.x0, Math.min(b.x1, lx + 6));
+      if (tx - sx < 14) {
+        const mid = (sx + tx) / 2;
+        sx = Math.max(innerLeft, Math.min(a.x1, mid - 7));
+        tx = Math.min(innerRight, Math.max(b.x0, sx + 14));
+      }
+      if (tx <= sx + 4) {
+        sx = Math.max(innerLeft, Math.min(a.x1, tx - 12));
+      }
+      const goingDown = b.cy > a.cy;
+      // 若为分拆且来源条带继续向右存续，从面对目标的半幅滑出（对齐左藏库→右藏库分拆规范）
+      const srcContinues = link.kind === "split" && a.x1 > sx + 10;
+      const sy0 = srcContinues && goingDown ? a.cy : a.y0;
+      const sy1 = srcContinues && !goingDown ? a.cy : a.y1;
+
+      const rg = drawFlowRibbon(bayRibbonLayer, {
+        sx,
+        sy0,
+        sy1,
+        tx,
+        ty0: b.y0,
+        ty1: b.y1,
+        kind: link.kind,
+        synthTarget: b.isSynth,
+        inferred: link.inferredTime,
+        idPrefix: "layered",
+        strokeWidth: 1.15,
+      });
+      rg.on("mouseenter", (event) => showTooltip(event, linkTip))
+        .on("mousemove", (event) => showTooltip(event, linkTip))
+        .on("mouseleave", hideTooltip);
     }
 
-    // 簇内未定年机构虚线卡区
+    // 簇内未定年机构虚线卡区（strict rx="0"）
     if (detail.undatedMembers.length) {
       const uy = y + h - 32;
       bay.append("line")
         .attr("x1", bayX0 + 10).attr("x2", bayX1 - 10)
         .attr("y1", uy - 4).attr("y2", uy - 4)
-        .attr("stroke", "#918069").attr("stroke-opacity", 0.35).attr("stroke-dasharray", "3 3");
+        .attr("stroke", NORM.guideLine).attr("stroke-opacity", 0.36).attr("stroke-dasharray", "3.5 3.5");
       let ux = bayX0 + 12;
       const head = t("evolution.layered.undatedPrefix");
-      bay.append("text").attr("x", ux).attr("y", uy + 15).attr("font-size", 10.5).attr("fill", "#756156").text(head);
+      bay.append("text").attr("x", ux).attr("y", uy + 15).attr("font-size", 10.5).attr("fill", NORM.axisText).text(head);
       ux += textWidth(head, 10.5) + 8;
       for (const uOrg of detail.undatedMembers) {
         const uw = textWidth(uOrg.title, 11) + 16;
@@ -1834,22 +2180,22 @@ export function renderLayeredView({
           .style("cursor", "pointer")
           .on("click", (event) => { event.stopPropagation(); actions.selectOrg?.(uOrg.id); });
         ug.append("rect")
-          .attr("x", ux).attr("y", uy + 1).attr("width", uw).attr("height", 20).attr("rx", 2)
-          .attr("fill", "rgba(145, 128, 105, 0.06)").attr("stroke", "#918069").attr("stroke-width", 0.8).attr("stroke-dasharray", "3 2");
+          .attr("x", ux).attr("y", uy + 1).attr("width", uw).attr("height", 20)
+          .attr("fill", NORM.subFill).attr("stroke", NORM.rootStroke).attr("stroke-width", 1).attr("stroke-dasharray", "4.2 2.8");
         ug.append("text")
           .attr("x", ux + uw / 2).attr("y", uy + 14.5).attr("text-anchor", "middle")
-          .attr("font-size", 11).style("font-family", LEVEL_FONT_FAMILY).attr("fill", "#563905").text(uOrg.title);
+          .attr("font-size", 11).style("font-family", LEVEL_FONT_FAMILY).attr("fill", NORM.subText).text(uOrg.title);
         ux += uw + 6;
       }
     }
   }
 
-  // ── 7. 根内未定年机构（展开时以虚线卡片列出）
+  // ── 7. 根内未定年机构（展开时以直边虚线卡片列出）
   if (geo.undatedCells.length) {
     const ug = trackLayer.append("g").attr("class", "undated-institution-list layered-undated-section");
     ug.append("text")
       .attr("x", plotLeft + 8).attr("y", geo.undatedTop + 12)
-      .attr("font-size", 11).attr("fill", "#756156")
+      .attr("font-size", 11).attr("fill", NORM.axisText)
       .text(t("evolution.layered.undatedSectionTitle", { count: geo.undatedCells.length }));
     for (const cell of geo.undatedCells) {
       const isSelected = selectedIds.has(cell.org.id);
@@ -1864,17 +2210,16 @@ export function renderLayeredView({
       card.append("rect")
         .attr("x", cell.x).attr("y", cell.y)
         .attr("width", cell.w).attr("height", cell.h)
-        .attr("rx", 2)
-        .attr("fill", "rgba(145, 128, 105, 0.06)")
-        .attr("stroke", isSelected ? "#a0432e" : "#918069")
-        .attr("stroke-width", isSelected ? 1.4 : 0.85)
-        .attr("stroke-dasharray", "3 2.5");
+        .attr("fill", NORM.subFill)
+        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke)
+        .attr("stroke-width", isSelected ? 1.5 : 1.0)
+        .attr("stroke-dasharray", "4.2 2.8");
       card.append("text")
         .attr("x", cell.x + cell.w / 2).attr("y", cell.y + cell.h / 2 + 4)
         .attr("text-anchor", "middle")
         .attr("font-size", 11.5)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", "#351704")
+        .attr("fill", NORM.subText)
         .text(cell.org.title);
     }
   }

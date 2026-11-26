@@ -11,6 +11,15 @@ import {
   layoutExpandedCluster,
 } from "../../src/institution_evolution/layered_clusters.js";
 import { measureLayeredView, renderBreadcrumbBar } from "../../src/institution_evolution/layered_renderer.js";
+import { packRootStripRuns } from "../../src/institution_evolution/renderer.js";
+import {
+  buildBiArcEdgeSegment,
+  computeBiArcParams,
+  concentricBendControlX,
+  endsWithReorganize,
+  hasExplicitStartMark,
+  splitPossiblePixelRanges,
+} from "../../src/institution_evolution/evolution_encoding.js";
 import { distribute, warpAt } from "../../src/institution_evolution/time_warp.js";
 
 const mkOrg = (id, title, intervals, extra = {}) => ({
@@ -438,4 +447,58 @@ test("buildLayeredTimeMapping 与 measureLayeredView 保证右侧独立套框零
     width: 1360,
   });
   assert.deepEqual(fullGeo.inlineSleeveLayouts.map((s) => s.side), ["left", "right"]);
+});
+
+// ── 9. 统一视觉编码辅助与主带并行分合自动分道（零机构硬编码） ──
+test("packRootStripRuns 自动为并行分设主带分道居中，evolution_encoding 精确判定起止与 possible 段", () => {
+  // 单线改名：保持 1 道
+  const renameA = mkOrg(1, "旧名司", [[960, 1000, []]]);
+  const renameB = mkOrg(2, "新名司", [[1000, 1080, []]]);
+  const singlePacked = packRootStripRuns([renameA, renameB]);
+  assert.equal(singlePacked.laneCount, 1);
+
+  // 并行三分合（如三司勾院 ↔ 三部勾院）：3 个并发分支自动分占 0/1/2 道，独存合体段居中于第 1 道
+  const merged = mkOrg(10, "总勾院", [[980, 986, []], [1003, 1016, []]], {
+    events: [
+      { type: "establish", moment: 980 },
+      { type: "restore", moment: 1003 },
+      { type: "reorganize", moment: 1016 },
+    ],
+    existence: [
+      { start: 980, end: 982, state: "possible" },
+      { start: 982, end: 986, state: "certain" },
+    ],
+  });
+  const branch1 = mkOrg(11, "盐铁勾院", [[986, 1003, []], [1016, 1074, []]]);
+  const branch2 = mkOrg(12, "度支勾院", [[986, 1003, []], [1016, 1074, []]]);
+  const branch3 = mkOrg(13, "户部勾院", [[986, 1003, []], [1016, 1074, []]]);
+  const multiPacked = packRootStripRuns([merged, branch1, branch2, branch3]);
+  assert.equal(multiPacked.laneCount, 3);
+  const soloRuns = multiPacked.runs.filter((r) => r.org.id === 10);
+  assert.equal(soloRuns.length, 2);
+  assert.ok(soloRuns.every((r) => r.lane === 1), "独存合体段应居中于 3 道的中间道（lane=1）");
+  // 同一分支在二次分设时复用原道，不跳道交叉
+  const b1Lanes = new Set(multiPacked.runs.filter((r) => r.org.id === 11).map((r) => r.lane));
+  assert.equal(b1Lanes.size, 1);
+
+  assert.equal(hasExplicitStartMark(merged, merged.intervals[0], 0), true);
+  assert.equal(hasExplicitStartMark(branch1, branch1.intervals[0], 0), false);
+  assert.equal(endsWithReorganize(merged, merged.intervals[1]), true);
+  assert.equal(endsWithReorganize(merged, merged.intervals[0]), false);
+  const split = splitPossiblePixelRanges(merged.existence, merged.intervals[0], (m) => (m - 980) * 10, 0, 60);
+  assert.deepEqual(split, { dashed: [[0, 20]], solid: [[20, 60]] });
+
+  // 严格等宽同心双圆弧：同一组内上下边共享圆心，左弧外半径 = R + h/2，内半径 = R - h/2，无斜段压扁
+  const bi = computeBiArcParams(74, 40, 10);
+  assert.equal(bi.straight, false);
+  assert.ok(bi.R > 36);
+  const topArc = buildBiArcEdgeSegment(100, 174, 100, 140, { groupCenterY0: 110, groupDy: 40, params: bi });
+  const botArc = buildBiArcEdgeSegment(100, 174, 120, 160, { groupCenterY0: 110, groupDy: 40, params: bi });
+  assert.ok(topArc.includes("A") && botArc.includes("A"));
+  assert.ok(topArc.endsWith("174,140") && botArc.endsWith("174,160"));
+  assert.equal(concentricBendControlX(100, 164, 0, -10), 132);
+  assert.ok(concentricBendControlX(100, 164, 40, -10) > 132);
+  assert.ok(concentricBendControlX(100, 164, 40, 10) < 132);
+  assert.ok(concentricBendControlX(100, 164, -40, -10) < 132);
+  assert.ok(concentricBendControlX(100, 164, -40, 10) > 132);
 });

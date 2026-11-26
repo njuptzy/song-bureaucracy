@@ -13,7 +13,7 @@ import {
   traceLineage, updateFocusSelection,
 } from "./model.js";
 import { buildDirectGroups, layout, staffHeightOf, staffRowsOf } from "./layout.js";
-import { renderBandsAndStaff, renderOverlaysAndHover } from "./renderer.js";
+import { packRootStripRuns, renderBandsAndStaff, renderOverlaysAndHover } from "./renderer.js";
 import {
   buildClusterActiveWarp, buildLayeredClusters, buildLayeredTimeMapping, extractRootGovernancePhases,
 } from "./layered_clusters.js";
@@ -551,7 +551,12 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const rootSelected = rootStripOrgs.find((org) => org.id === sideState.selected) || null;
   const rootStaffRows = rootSelected && sideState.staffOpen ? staffRowsOf(model, rootSelected) : [];
   const ROOT_STRIP_BASE = 32;
-  const stripH = rootSelected ? Math.round(ROOT_STRIP_BASE * runtime.FOCUS_ZOOM) : ROOT_STRIP_BASE;
+  const packedRootStrip = typeof packRootStripRuns === "function"
+    ? packRootStripRuns(rootStripOrgs)
+    : { laneCount: 1, totalHeight: ROOT_STRIP_BASE };
+  const stripH = packedRootStrip.laneCount > 1
+    ? packedRootStrip.totalHeight
+    : (rootSelected ? Math.round(ROOT_STRIP_BASE * runtime.FOCUS_ZOOM) : ROOT_STRIP_BASE);
   const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + staffHeightOf(rootStaffRows) : 0;
   // 有主带时 ▲ 变化注记一律排在主带下方（主带顶格），不再浮在主带上方
   const notesBelow = rootStripOrgs.length > 0;
