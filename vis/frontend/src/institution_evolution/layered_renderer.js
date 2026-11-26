@@ -20,13 +20,27 @@ import {
 import {
   EXT_SLEEVE_PALETTE,
   NORM,
+  SCHEME_B,
+  UNIFORM_BEND_ALPHA,
+  UNIFORM_BEND_RADIUS,
   buildBiArcEdgeSegment,
+  buildDynamicEncodingLegendItems,
   computeBiArcParams,
+  deriveNestedSleevePalette,
+  drawActionPill,
+  drawBifurcationFork,
+  drawContractingRootFrame,
+  drawDutyVein,
   drawExpandingShoulderBand,
   drawFlowRibbon,
   drawNormBar,
   drawRenameChevron,
+  ensureDualHatchPattern,
+  formatBoundedAxisTick,
   installNormDefs,
+  pickExternalSleevePalette,
+  resolveLinkChangeType,
+  solveUniformCorridorCurve,
 } from "./evolution_encoding.js";
 import { layoutExpandedCluster } from "./layered_clusters.js";
 
@@ -63,13 +77,17 @@ export function renderBreadcrumbBar({
   directCount = 0,
   expandedCluster = null,
   breadcrumbTrail = [],
+  detailChannel = "duty",
+  hasStaffChannel = false,
   onSelectRootMacro = () => {},
   onCollapseCluster = () => {},
   onReturnCrumb = () => {},
+  onSwitchDetailChannel = () => {},
 }) {
   if (!container) return;
   const trail = Array.isArray(breadcrumbTrail) ? breadcrumbTrail : [];
-  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0;
+  const showChannelSwitch = layer === "detail" && Boolean(hasStaffChannel);
+  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch;
   container.hidden = !shouldShow;
   if (!shouldShow) {
     container.innerHTML = "";
@@ -180,6 +198,25 @@ export function renderBreadcrumbBar({
   hint.textContent = hintText;
   right.appendChild(hint);
 
+  if (showChannelSwitch) {
+    const switcher = doc.createElement("div");
+    switcher.className = "evo-channel-switch";
+    switcher.setAttribute("role", "group");
+    switcher.setAttribute("aria-label", "单体详图视角切换");
+    for (const [key, text] of [["duty", "职事版"], ["staff", "编制版"]]) {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = `evo-channel-btn${detailChannel === key ? " is-active" : ""}`;
+      btn.setAttribute("aria-pressed", detailChannel === key ? "true" : "false");
+      btn.textContent = text;
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onSwitchDetailChannel(key);
+      });
+      switcher.appendChild(btn);
+    }
+    right.appendChild(switcher);
+  }
   if (layer === "expanded" && expandedCluster) {
     const collapseBtn = doc.createElement("button");
     collapseBtn.type = "button";
@@ -254,19 +291,37 @@ export function measureLayeredView({
   const rootRightX = effectiveRootEnd != null
     ? Math.min(hasRightDestZone ? plotRight - 220 : plotRight, Math.max(plotLeft + 180, x(effectiveRootEnd)))
     : plotRight;
-  const destX0 = hasRightDestZone ? Math.max(rootRightX + 56, Math.min(plotRight - 144, rootRightX + 74)) : null;
+  let destX0 = hasRightDestZone ? Math.max(rootRightX + 64, Math.min(plotRight - 144, rootRightX + 86)) : null;
 
-  // 建立轨道键 -> 所属右侧最终外部套框 ID 映射（仅针对真正承接于根期末/后的 destination 套框；
-  // 根期内早退的 mid_era 套框留在根内对应历史时段，绝不错误画到 1082—1279 区域）
+  // 识别第 1 层可脱离根框底缘的早退收口组（仅未展开且存在足够横距时启用，展开态自动回退常规展开湾）
+  const activeEarlyBundles = [];
+  const detachedEarlyTrackKeys = new Set();
+  if (!expandedClusterKey && hasRightDestZone && Array.isArray(clusterModel.earlyExitBundles)) {
+    for (const bundle of clusterModel.earlyExitBundles) {
+      if (!Number.isFinite(bundle.exitMoment)) continue;
+      const rawExitX = x(bundle.exitMoment);
+      if (rootRightX - rawExitX < 110) continue;
+      activeEarlyBundles.push(bundle);
+      for (const k of bundle.midTrackKeys || []) detachedEarlyTrackKeys.add(k);
+      for (const k of bundle.downstreamTrackKeys || []) detachedEarlyTrackKeys.add(k);
+    }
+  }
+
+  // 建立轨道键 -> 所属右侧最终外部套框 ID 映射（仅针对右侧去向列套框；
+  // 早退底缘收口区轨道归 earlyExitLayouts 独立渲染，展开态时 bottom_destination 自动恢复进右侧列）
   const destSleeveByTrack = new Map();
   const midEraSleeveByTrack = new Map();
   const sleeveById = new Map();
   for (const sleeve of clusterModel.externalSleeves || []) {
     sleeveById.set(sleeve.id, sleeve);
-    if (sleeve.role === "destination") {
-      for (const k of sleeve.trackKeys) destSleeveByTrack.set(k, sleeve.id);
+    if (sleeve.role === "destination" || (sleeve.role === "bottom_destination" && expandedClusterKey != null)) {
+      for (const k of sleeve.trackKeys) {
+        if (!detachedEarlyTrackKeys.has(k)) destSleeveByTrack.set(k, sleeve.id);
+      }
     } else if (sleeve.role === "mid_era") {
-      for (const k of sleeve.trackKeys) midEraSleeveByTrack.set(k, sleeve);
+      for (const k of sleeve.trackKeys) {
+        if (!detachedEarlyTrackKeys.has(k)) midEraSleeveByTrack.set(k, sleeve);
+      }
     }
   }
 
@@ -391,21 +446,53 @@ export function measureLayeredView({
       return { sid, sleeve, sm, rects, ranges, srcTop, srcBot, bodySpan, boxH };
     }).filter((sp) => sp.sleeve && sp.rects.length);
 
+    const successorId = rootPhases?.terminalExit?.to?.[0]?.id ?? null;
+    const successorPalette = successorId != null ? pickExternalSleevePalette(successorId) : EXT_SLEEVE_PALETTE;
     let prevBottom = minSleeveTop - (runSpecs[0]?.sm.groupGap ?? SLEEVE_GROUP_GAP);
+    let prevPaletteKey = successorId != null ? successorPalette.key : null;
     for (const sp of runSpecs) {
       const { sleeve, sm, rects, ranges, srcTop, srcBot } = sp;
-      // 每个外袖尽量以首个成员条带平齐起排（若上方已有外袖则顺延向下），确保与顶部展肩同向顺畅向下舒展，杜绝上下反向折锯
-      const idealTop = srcTop - sm.headH - (sm.compact ? 2 : 3);
-      const y0 = Math.max(prevBottom + sm.groupGap, minSleeveTop, idealTop);
-      const firstDestTop = y0 + sm.headH + (sm.compact ? 2 : 3);
+      const hasOuterParent = Boolean(sleeve.parentSleeveId && sleeve.parentSleeveTitle);
+      const outerHeadH = hasOuterParent ? (sm.compact ? 12 : 16) : 0;
+      const outerPadBot = hasOuterParent ? (sm.compact ? 3 : SCHEME_B.bottomPadInner) : 0;
+      const topPad = sm.compact ? 2 : 3;
+      const headerOffset = outerHeadH + sm.headH + topPad;
+      // 严禁改隶外袖与原轨道水平直连：上方空间够用时允许轻抬向上折入顶栏下首位外框（>= minUpShift），
+      // 否则向下顺势落折（>= minDownShift），保持单调零交叉且收紧底部落差。
+      const minUpShift = sm.compact ? 12 : 14;
+      const minDownShift = sm.compact ? 16 : 24;
+      const maxUpShift = sm.compact ? 24 : 34;
+      const earliestY0 = Math.max(prevBottom + sm.groupGap, minSleeveTop);
+      const earliestDy = (earliestY0 + headerOffset) - srcTop;
+      let y0;
+      if (earliestDy <= -minUpShift) {
+        y0 = Math.max(earliestY0, srcTop - maxUpShift - headerOffset);
+      } else if (earliestDy < minDownShift) {
+        y0 = Math.max(earliestY0, srcTop + minDownShift - headerOffset);
+      } else {
+        y0 = earliestY0;
+      }
+      const innerY0 = y0 + outerHeadH;
+      const firstDestTop = innerY0 + sm.headH + topPad;
       const sleeveShiftY = firstDestTop - srcTop;
 
+      // 真实转隶起始横坐标：晚于根终结期的转隶（如 1084.8 改隶入内内侍省）按真实年份顺移，同时保底可读宽度
+      let sleeveX0 = destX0;
+      if (Number.isFinite(sleeve.firstMoment) && Number.isFinite(effectiveRootEnd) && sleeve.firstMoment > effectiveRootEnd + 1.2) {
+        const realX = x(sleeve.firstMoment);
+        if (realX > destX0 + 4 && plotRight - realX >= 110) sleeveX0 = realX;
+      }
+      const innerX0 = hasOuterParent ? sleeveX0 + SCHEME_B.sharedStartIndent : sleeveX0;
+
+      const trackCenters = [];
       rects.forEach((r, idx) => {
         const rg = ranges[idx];
         if (r.isExpanded && r.detail?.rows?.length) {
           const rowPositions = r.detail.rows.map((row) => {
             const rh = Math.max(10, row.h - 2);
-            const ry0 = (r.y + row.y + 1) + sleeveShiftY;
+            const srcRowTop = r.y + row.y + 1;
+            const ry0 = srcRowTop + sleeveShiftY;
+            trackCenters.push(srcRowTop + rh / 2);
             return { y0: ry0, y1: ry0 + rh, h: rh, cy: ry0 + rh / 2 };
           });
           r.destRowPositions = rowPositions;
@@ -418,41 +505,102 @@ export function measureLayeredView({
         } else {
           const ky0 = rg.top + sleeveShiftY;
           const kh = rg.bot - rg.top;
+          trackCenters.push((rg.top + rg.bot) / 2);
           r.destCont = { y0: ky0, y1: ky0 + kh, h: kh, cy: ky0 + kh / 2 };
         }
       });
 
       const lastDestBot = rects.at(-1).destCont.y1;
-      const y1 = Math.max(y0 + sm.headH + 10, lastDestBot + sm.padBottom);
+      const innerY1 = Math.max(innerY0 + sm.headH + 10, lastDestBot + sm.padBottom);
+      const y1 = innerY1 + outerPadBot;
+      const outerPalette = hasOuterParent
+        ? (sleeve.parentSleeveId === successorId
+          ? successorPalette
+          : pickExternalSleevePalette(sleeve.parentSleeveId, { usedAdjacentKey: prevPaletteKey }))
+        : null;
+      const palette = hasOuterParent
+        ? deriveNestedSleevePalette(outerPalette)
+        : pickExternalSleevePalette(sleeve.id, { usedAdjacentKey: prevPaletteKey });
+      prevPaletteKey = (outerPalette || palette).key;
+
+      const firstTrackCy = trackCenters.length ? trackCenters[0] : (srcTop + srcBot) / 2;
+      const lastTrackCy = trackCenters.length ? trackCenters.at(-1) : firstTrackCy;
       const groupSrcCy = (srcTop + srcBot) / 2;
-      const groupMaxOffset = (srcBot - srcTop) / 2;
-      const groupBiArc = computeBiArcParams(destX0 - rootRightX, sleeveShiftY, groupMaxOffset);
       sleeveLayouts.push({
         sleeve,
-        palette: EXT_SLEEVE_PALETTE,
+        palette,
+        outerPalette,
+        hasOuterParent,
+        outerHeadH,
         headH: sm.headH,
         compact: sm.compact,
-        x0: destX0,
+        outerX0: sleeveX0,
+        x0: innerX0,
         x1: plotRight,
         y0,
+        innerY0,
+        innerY1,
         y1,
         groupSrcCy,
+        firstTrackCy,
+        lastTrackCy,
+        spanY: Math.max(0, lastTrackCy - firstTrackCy),
         groupDy: sleeveShiftY,
-        groupBiArc,
+        groupBiArc: null,
+        corridorCurve: null,
         isPreOnly: false,
         rects,
       });
       prevBottom = y1;
     }
+
+    // 依据所有外袖的真实垂直落差自适应确定走廊宽度，再统一求解整图唯一的 `(alpha, radius)`，
+    // 保证每条改隶弯带具有完全一致的转角斜率与圆弧曲率，彻底消除弯曲度参差不齐。
+    if (sleeveLayouts.length) {
+      const targetTan = Math.tan(UNIFORM_BEND_ALPHA);
+      const targetTanHalf = Math.tan(UNIFORM_BEND_ALPHA / 2);
+      let idealCorridorW = 78;
+      for (const sl of sleeveLayouts) {
+        const D = Math.abs(sl.groupDy);
+        const bendW = 2 * UNIFORM_BEND_RADIUS * targetTanHalf + D / targetTan;
+        const stagW = Math.min(28, sl.spanY * targetTanHalf);
+        idealCorridorW = Math.max(idealCorridorW, bendW + stagW + 6);
+      }
+      const maxCorridorW = Math.max(72, Math.min(124, plotRight - rootRightX - 160));
+      const finalCorridorW = Math.max(64, Math.min(maxCorridorW, Math.ceil(idealCorridorW)));
+      destX0 = rootRightX + finalCorridorW;
+      for (const sl of sleeveLayouts) {
+        let sx0 = destX0;
+        if (Number.isFinite(sl.sleeve.firstMoment) && Number.isFinite(effectiveRootEnd) && sl.sleeve.firstMoment > effectiveRootEnd + 1.2) {
+          const realX = x(sl.sleeve.firstMoment);
+          if (realX > destX0 + 4 && plotRight - realX >= 110) sx0 = realX;
+        }
+        sl.outerX0 = sx0;
+        sl.x0 = sl.hasOuterParent ? sx0 + SCHEME_B.sharedStartIndent : sx0;
+      }
+      const corridorCurve = solveUniformCorridorCurve(
+        sleeveLayouts.map((sl) => ({ dy: sl.groupDy, spanY: sl.spanY })),
+        finalCorridorW,
+        { defaultAlpha: UNIFORM_BEND_ALPHA, defaultRadius: UNIFORM_BEND_RADIUS, maxHalfHeight: 11 },
+      );
+      for (const sl of sleeveLayouts) {
+        sl.corridorCurve = corridorCurve;
+        sl.groupBiArc = computeBiArcParams(sl.x0 - rootRightX, sl.groupDy, 10.5, {
+          uniformSlope: true,
+          targetAlpha: corridorCurve.alpha,
+          targetRadius: corridorCurve.radius,
+        });
+      }
+    }
   }
 
   // 计算行内独立外部套框：
   // 1) 无右侧去向区时（贯穿 960–1280 的根机构）：pre_entry 落左侧空档，post_exit 落右侧空档；
-  // 2) 有右侧去向区但属于根期内早退终结的 mid_era 套框（如 1005 改隶提举库务司）：
-  //    留在真实历史时段 [barRight + 20, rootRightX - 8]，绝不推进 1082—1279 右侧列。
+  // 2) 有右侧去向区但属于未纳入底缘收口的 mid_era 套框：留在真实历史时段，绝不推进右侧列。
   const inlineSleeveLayouts = [];
+  let prevInlinePalKey = null;
   for (const rect of tracksLayout) {
-    if (rect.isExpanded || !rect.track.trail?.length) continue;
+    if (rect.isExpanded || !rect.track.trail?.length || detachedEarlyTrackKeys.has(rect.track.key)) continue;
     const { track } = rect;
     const isMidEraTerminal = hasRightDestZone && midEraSleeveByTrack.has(track.key);
     if (!hasRightDestZone && track.isPreEntry) {
@@ -460,11 +608,13 @@ export function measureLayeredView({
       const ix0 = plotLeft + 8;
       const ix1 = barLeft - 20;
       if (ix1 - ix0 < 88) continue;
+      const pal = pickExternalSleevePalette(track.trail[0].parentId, { usedAdjacentKey: prevInlinePalKey });
+      prevInlinePalKey = pal.key;
       inlineSleeveLayouts.push({
         side: "left",
         track,
         rect,
-        palette: EXT_SLEEVE_PALETTE,
+        palette: pal,
         x0: ix0,
         x1: ix1,
         y0: rect.y + 1,
@@ -482,12 +632,14 @@ export function measureLayeredView({
       if (ix1 - ix0 < 96) continue;
       const titles = track.trail.map((s) => s.parentTitle);
       const dedupTitles = [...new Set(titles)];
+      const pal = pickExternalSleevePalette(track.primaryExternalId ?? track.trail[0].parentId, { usedAdjacentKey: prevInlinePalKey });
+      prevInlinePalKey = pal.key;
       inlineSleeveLayouts.push({
         side: "right",
         isMidEra: isMidEraTerminal,
         track,
         rect,
-        palette: EXT_SLEEVE_PALETTE,
+        palette: pal,
         x0: ix0,
         x1: ix1,
         y0: rect.y + 1,
@@ -501,6 +653,7 @@ export function measureLayeredView({
   // 计算早退多跳轨道的中段外部套框（仅占早退条带与右侧去向区之间的真实空白，绝不盖住任何在场条带）
   const midSleeveLayouts = [];
   const inlineTrackKeys = new Set(inlineSleeveLayouts.map((item) => item.track.key));
+  let prevMidPalKey = null;
   for (const ms of clusterModel.midSleeves || []) {
     const rects = ms.trackKeys
       .filter((k) => !inlineTrackKeys.has(k))
@@ -516,8 +669,11 @@ export function measureLayeredView({
     if (mx1 - mx0 < 76) continue;
     const y0 = Math.min(...rects.map((r) => r.y)) - 1;
     const y1 = Math.max(...rects.map((r) => r.y + r.h)) + 1;
+    const pal = pickExternalSleevePalette(ms.id, { usedAdjacentKey: prevMidPalKey });
+    prevMidPalKey = pal.key;
     midSleeveLayouts.push({
       sleeve: ms,
+      palette: pal,
       x0: mx0,
       x1: mx1,
       y0,
@@ -526,17 +682,127 @@ export function measureLayeredView({
     });
   }
 
-  // 根内未定年机构虚线卡区
+  // 计算根框底缘早退收口区几何（如 1005 改隶都大提举在京诸司库务司 → 1071 改隶将作监）：
+  // 根外框在 exitX 处底缘平滑向上收口，早退轨道向下弯出至根框之外的独立中段外框与底部承接外框（含宋初左虚延）
+  const earlyExitLayouts = [];
+  const earlyTrackInfoByKey = new Map();
+  let earlyZoneBottom = Math.max(
+    rootContainerBottom,
+    sleeveLayouts.length ? Math.max(...sleeveLayouts.map((s) => s.y1)) : rootContainerBottom,
+  );
+  if (activeEarlyBundles.length) {
+    let usedPalKey = sleeveLayouts.at(-1)?.palette?.key ?? null;
+    for (const bundle of activeEarlyBundles) {
+      const midRects = (bundle.midTrackKeys || []).map((k) => trackRectByKey.get(k)).filter(Boolean);
+      const downRects = (bundle.downstreamTrackKeys || []).map((k) => trackRectByKey.get(k)).filter(Boolean);
+      const allBundleRects = [...midRects, ...downRects];
+      if (!allBundleRects.length) continue;
+
+      const exitX = Math.max(plotLeft + 116, Math.min(rootRightX - 110, x(bundle.exitMoment)));
+      const contractedBottom = Math.max(rootStripTop + rootStripH + 24, allBundleRects[0].y - 6);
+      const midX0 = Math.min(rootRightX - 72, exitX + 46);
+      const midX1 = rootRightX - 4;
+      const midY0 = contractedBottom + 10;
+      const midPal = pickExternalSleevePalette(bundle.midSleeveId, { usedAdjacentKey: usedPalKey });
+      usedPalKey = midPal.key;
+
+      const midRows = [];
+      let curRowY = midY0 + SLEEVE_HEAD_H + 3;
+      const ROW_BODY_H = 21;
+      for (const r of allBundleRects) {
+        const isDownstream = downRects.includes(r);
+        const srcTop = r.track.kind === "stacked_cluster" ? r.y : r.y + 2;
+        const srcH = r.track.kind === "stacked_cluster" ? (r.h - 6) : Math.max(12, r.h - 4);
+        const rowEntry = {
+          rect: r,
+          track: r.track,
+          isDownstream,
+          srcTop,
+          srcBot: srcTop + srcH,
+          midTop: curRowY,
+          midBot: curRowY + ROW_BODY_H,
+          exitX,
+        };
+        midRows.push(rowEntry);
+        earlyTrackInfoByKey.set(r.track.key, { exitX, bundle, rowEntry });
+        curRowY += ROW_BODY_H + 6;
+      }
+      const midY1 = curRowY + 2;
+      earlyZoneBottom = Math.max(earlyZoneBottom, midY1);
+
+      const bottomSleeves = [];
+      let curBotTop = Math.max(midY1 + 10, earlyZoneBottom + 8);
+      for (const rowEntry of midRows.filter((item) => item.isDownstream)) {
+        const dSleeve = sleeveById.get(rowEntry.track.primaryExternalId);
+        if (!dSleeve) continue;
+        const handoffMoment = Number.isFinite(dSleeve.firstMoment) ? dSleeve.firstMoment : (effectiveRootEnd ?? 1082) - 10;
+        const handoffX = Math.max(midX0 + 82, Math.min(midX1 - 12, x(handoffMoment)));
+        const botRowTop = curBotTop + 4;
+        const botRowBot = botRowTop + ROW_BODY_H;
+        const dropDy = botRowTop - rowEntry.midTop;
+        const dropParams = computeBiArcParams(160, dropDy, ROW_BODY_H / 2, {
+          uniformSlope: true,
+          targetAlpha: UNIFORM_BEND_ALPHA,
+          targetRadius: UNIFORM_BEND_RADIUS,
+        });
+        const botTrackX0 = Math.min(plotRight - 170, handoffX + Math.ceil(dropParams.bendW || 44) + 6);
+        const botStripTop = botRowBot + 4;
+        const botStripH = 22;
+        const botY1 = botStripTop + botStripH;
+        const dPal = pickExternalSleevePalette(dSleeve.id, { usedAdjacentKey: usedPalKey });
+        usedPalKey = dPal.key;
+        const epStart = dSleeve.spans?.length ? Math.min(...dSleeve.spans.map((s) => s.start)) : null;
+        bottomSleeves.push({
+          sleeve: dSleeve,
+          palette: dPal,
+          rowEntry,
+          handoffX,
+          handoffMoment,
+          botTrackX0,
+          y0: curBotTop,
+          botRowTop,
+          botRowBot,
+          botStripTop,
+          botStripH,
+          y1: botY1,
+          epStart,
+          dropParams,
+        });
+        curBotTop = botY1 + 8;
+        earlyZoneBottom = Math.max(earlyZoneBottom, botY1);
+      }
+
+      earlyExitLayouts.push({
+        bundle,
+        exitX,
+        contractedBottom,
+        midX0,
+        midX1,
+        midY0,
+        midY1,
+        palette: midPal,
+        midRows,
+        bottomSleeves,
+      });
+    }
+  }
+
+  // 根内未定年机构虚线卡区 + 第 1 层底部克制沿革概览卡片
   const maxSleeveBottom = sleeveLayouts.length
     ? Math.max(...sleeveLayouts.map((s) => s.y1))
     : rootContainerBottom;
-  const contentBottom = Math.max(rootContainerBottom, maxSleeveBottom);
+  const contentBottom = Math.max(rootContainerBottom, maxSleeveBottom, earlyZoneBottom);
+  const showSummaryCard = !expandedClusterKey && Boolean(rootPhases?.segments?.length) && clusterModel.tracks.length >= 2;
+  const summaryCardTop = showSummaryCard ? contentBottom + 10 : null;
+  const summaryCardH = showSummaryCard ? 46 : 0;
+  const afterSummaryBottom = showSummaryCard ? (summaryCardTop + summaryCardH + 4) : contentBottom;
+
   const undatedCells = [];
   const undatedPool = showUndated ? clusterModel.rootUndated : [];
-  let undatedTop = contentBottom;
-  let finalY = contentBottom;
+  let undatedTop = afterSummaryBottom;
+  let finalY = afterSummaryBottom;
   if (undatedPool.length) {
-    undatedTop = contentBottom + 8;
+    undatedTop = afterSummaryBottom + 8;
     let cx = plotLeft + 8;
     let cy = undatedTop + 20;
     const maxRight = rootRightX - 8;
@@ -552,7 +818,7 @@ export function measureLayeredView({
     finalY = cy + UNDATED_CARD_H + 12;
   }
 
-  const bottom = Math.max(finalY + 10, rootStripTop + rootStripH + 80);
+  const bottom = Math.max(finalY + 14, rootStripTop + rootStripH + 80);
   const axisY = Math.max(
     bottom + footerGap,
     EMBED_AXIS && viewportHeight > 0 ? viewportHeight + TOP_TRIM - HISTORY_H : 0,
@@ -577,6 +843,11 @@ export function measureLayeredView({
     sleeveLayouts,
     inlineSleeveLayouts,
     midSleeveLayouts,
+    earlyExitLayouts,
+    earlyTrackInfoByKey,
+    showSummaryCard,
+    summaryCardTop,
+    summaryCardH,
     undatedTop,
     undatedCells,
   };
@@ -659,14 +930,37 @@ export function renderLayeredView({
   const stripLayer = root.append("g").attr("class", "root-strip layered-root-strip");
   const overlayLayer = root.append("g").attr("class", "overlay-layer").style("pointer-events", "none");
 
-  // ── 1. 顶部防重叠年份标尺 + 背景辅助虚线（严格对齐规范示意图标尺色值与 Times 宋体）
+  // ── 1. 顶部防重叠年份标尺 + 背景辅助虚线（严格禁止对起止未载/延存宋末标裸点 960/1279，统一改为区间刻度）
+  const rootOrgForAxis = (clusterModel.rootIds || []).map((id) => model?.orgById?.get(id)).find(Boolean) || null;
+  const rootStartPossible = (rootOrgForAxis?.existence || []).find(
+    (part) => part.state === "possible" && part.start <= shownRange[0] + 0.5,
+  );
+  const firstExactPhaseBoundary = rootPhases.segments.find((seg) => seg.from > shownRange[0] + 0.5)?.from
+    ?? (rootStartPossible ? rootStartPossible.end : null);
+  const startIsBounded = Boolean(rootStartPossible || (shownRange[0] <= 960.5 && !rootPhases.segments[0]?.startAttested));
+  const lastRootSegForAxis = rootPhases.segments.at(-1) || null;
+  const endIsBounded = Boolean(hasRightDestZone || (!lastRootSegForAxis?.endAbolished && shownRange[1] >= 1278.5));
+  const lastExactAnchor = hasRightDestZone
+    ? (rootEnd ?? lastRootSegForAxis?.to ?? 1082)
+    : (rootPhases.segments.at(-1)?.from ?? shownRange[0]);
+
   const rulerCandidates = [];
   const addTick = (moment, label, priority = 1, rawMoment = moment) => {
     if (!Number.isFinite(moment)) return;
     if (moment < shownRange[0] - 0.1 || moment > shownRange[1] + 0.1) return;
     rulerCandidates.push({ moment, rawMoment, px: x(moment), label, priority, customLabel: label != null });
   };
-  addTick(shownRange[0], `${Math.floor(shownRange[0])}`, 3);
+  addTick(
+    shownRange[0],
+    formatBoundedAxisTick(shownRange[0], {
+      isStart: true,
+      isBounded: startIsBounded,
+      boundStart: shownRange[0],
+      boundEnd: firstExactPhaseBoundary,
+      fallbackEnd: rootStartPossible?.end ?? null,
+    }),
+    3,
+  );
   for (const seg of rootPhases.segments) {
     if (seg.from > shownRange[0] + 0.5) addTick(seg.from, null, seg.boundaryKind === "rename" ? 2 : 1);
     if (seg.endAbolished) addTick(seg.to, `${Math.floor(seg.to)}`, 3);
@@ -679,7 +973,12 @@ export function renderLayeredView({
   }
   addTick(
     shownRange[1],
-    hasRightDestZone ? `${Math.floor(rootEnd ?? 1082)}–${Math.floor(shownRange[1] - 1)}` : `${Math.floor(shownRange[1] - 1)}`,
+    formatBoundedAxisTick(shownRange[1] - 1, {
+      isEnd: true,
+      isBounded: endIsBounded,
+      boundStart: lastExactAnchor,
+      boundEnd: Math.floor(shownRange[1] - 1),
+    }),
     3,
   );
 
@@ -744,54 +1043,94 @@ export function renderLayeredView({
     }
   }
 
-  // ── 2. 根机构赭褐父框（strict rx="0"，`#e0d2bc` 实底 + `#7a583b` 1.25px 边；宋初起年未载左侧三边虚线）
+  // ── 2. 根机构古铜暖金父框（方案 B 留白 + 早退底缘平滑收口 + 终止朱砂 `|` 只封墙体绝不切断外流通道）
   const { rootStripTop, rootStripH, rootRightX, destX0, rootContainerBottom } = geo;
   const rootFrameW = Math.max(60, rootRightX - plotLeft);
-  const rootFrameH = Math.max(rootStripH + 20, rootContainerBottom - rootStripTop);
-  const rootOrg = (clusterModel.rootIds || []).map((id) => model?.orgById?.get(id)).find(Boolean) || null;
-  const rootStartPossible = (rootOrg?.existence || []).find(
-    (part) => part.state === "possible" && part.start <= shownRange[0] + 0.5,
-  );
   const rootDashEndX = rootStartPossible
     ? Math.min(plotLeft + Math.min(rootFrameW * 0.24, 96), Math.max(plotLeft + 24, x(rootStartPossible.end)))
     : plotLeft;
 
   const lastRootSeg = rootPhases.segments.at(-1) || null;
   const rootContinuesRight = !hasRightDestZone && Boolean(lastRootSeg && !lastRootSeg.endAbolished && rootRightX >= plotRight - 4);
-  const rootContainerHost = rootContinuesRight
-    ? containerLayer.append("g").attr("mask", "url(#layered-right-fade-mask)")
-    : containerLayer;
-  rootContainerHost.append("rect")
-    .attr("class", "layered-root-frame")
-    .attr("x", plotLeft)
-    .attr("y", rootStripTop)
-    .attr("width", rootFrameW)
-    .attr("height", rootFrameH)
-    .attr("fill", NORM.rootFill);
+  const usedLegendKeys = new Set();
+  if (rootDashEndX > plotLeft + 2) usedLegendKeys.add("possible");
+  if (lastRootSeg?.endAbolished) usedLegendKeys.add("abolish");
+  if (rootPhases.segments.some((s, i) => i > 0 && s.boundaryKind === "rename")) usedLegendKeys.add("rename");
 
-  if (rootDashEndX > plotLeft + 2) {
-    rootContainerHost.append("path")
-      .attr("d", `M${rootDashEndX},${rootStripTop} L${plotLeft},${rootStripTop} L${plotLeft},${rootStripTop + rootFrameH} L${rootDashEndX},${rootStripTop + rootFrameH}`)
-      .attr("fill", "none")
-      .attr("stroke", NORM.rootStroke)
-      .attr("stroke-width", 1.25)
-      .attr("stroke-dasharray", "4.2 2.8");
-    rootContainerHost.append("path")
-      .attr("d", rootContinuesRight
-        ? `M${rootDashEndX},${rootStripTop} H${rootRightX} M${rootRightX},${rootStripTop + rootFrameH} H${rootDashEndX}`
-        : `M${rootDashEndX},${rootStripTop} H${rootRightX} V${rootStripTop + rootFrameH} H${rootDashEndX}`)
-      .attr("fill", "none")
-      .attr("stroke", NORM.rootStroke)
-      .attr("stroke-width", 1.25);
-  } else {
-    rootContainerHost.append("path")
-      .attr("d", rootContinuesRight
-        ? `M${rootRightX},${rootStripTop} H${plotLeft} V${rootStripTop + rootFrameH} H${rootRightX}`
-        : `M${plotLeft},${rootStripTop} H${rootRightX} V${rootStripTop + rootFrameH} H${plotLeft} Z`)
-      .attr("fill", "none")
-      .attr("stroke", NORM.rootStroke)
-      .attr("stroke-width", 1.25);
+  // 计算底部早退轨迹的顺势收口阶梯：优先接入 earlyExitLayouts 的真实早退分界点，外框底缘于 exitX 处平滑向上收口
+  const rootSteps = [{ x: plotLeft, bottomY: rootContainerBottom }];
+  if (!expandedClusterKey && hasRightDestZone && geo.earlyExitLayouts?.length) {
+    const sortedEarly = [...geo.earlyExitLayouts].sort((a, b) => a.exitX - b.exitX);
+    let curBot = rootContainerBottom;
+    for (const ee of sortedEarly) {
+      if (ee.contractedBottom < curBot - 4 && ee.exitX > (rootSteps.at(-1)?.x ?? plotLeft) + 18) {
+        rootSteps.push({ x: ee.exitX, bottomY: ee.contractedBottom });
+        curBot = ee.contractedBottom;
+      }
+    }
+  } else if (!expandedClusterKey && hasRightDestZone && Number.isFinite(rootEnd)) {
+    const activeCutoff = rootEnd - 8;
+    const earlyBottomExits = [];
+    for (let i = geo.tracksLayout.length - 1; i >= 0; i -= 1) {
+      const tr = geo.tracksLayout[i];
+      const hasMid = geo.midSleeveLayouts.some((ms) => ms.rects.includes(tr))
+        || geo.inlineSleeveLayouts.some((ins) => ins.rect === tr && ins.isMidEra);
+      if (!hasMid && Number.isFinite(tr.track.maxEnd) && tr.track.maxEnd < activeCutoff) {
+        earlyBottomExits.push({ exitX: Math.max(plotLeft + 80, Math.min(rootRightX - 24, x(tr.track.maxEnd) + 6)), topY: tr.y });
+      } else {
+        break;
+      }
+    }
+    earlyBottomExits.sort((a, b) => a.exitX - b.exitX);
+    let curBot = rootContainerBottom;
+    for (const ex of earlyBottomExits) {
+      const nextBot = Math.max(rootStripTop + rootStripH + 24, ex.topY - 3);
+      if (nextBot < curBot - 4 && ex.exitX > (rootSteps.at(-1)?.x ?? plotLeft) + 18) {
+        rootSteps.push({ x: ex.exitX, bottomY: nextBot });
+        curBot = nextBot;
+      }
+    }
   }
+
+  // 收集所有穿过 rootRightX 的外流通道开口 `[y0, y1]`，确保终止朱砂 `|` 只封墙体不切外流带与核心职事脉线
+  const outflowOpenings = [];
+  const coreSubtreeRect = !expandedClusterKey && geo.tracksLayout[0]?.track?.isSubtreeGroup ? geo.tracksLayout[0] : null;
+  if (geo.hasSuccessorBand && rootPhases.terminalExit?.to?.length) {
+    if (coreSubtreeRect) {
+      const coreCy = coreSubtreeRect.y + (coreSubtreeRect.h - 6) / 2;
+      outflowOpenings.push([Math.min(rootStripTop + rootStripH * 0.4, coreCy - 4), coreCy + 5]);
+    } else {
+      outflowOpenings.push([rootStripTop + rootStripH * 0.3, rootStripTop + rootStripH * 0.72]);
+    }
+  }
+  for (const r of geo.tracksLayout) {
+    if (r.destSleeveId == null) continue;
+    if (r.isExpanded && r.detail?.rows?.length) {
+      for (const row of r.detail.rows) {
+        outflowOpenings.push([r.y + row.y + 0.5, r.y + row.y + Math.max(10, row.h - 2) + 1.5]);
+      }
+    } else {
+      const pad = r.track.kind === "stacked_cluster" ? 0 : (r.isCompactContext ? 1 : 2);
+      const bh = r.track.kind === "stacked_cluster"
+        ? (r.isCompactContext ? Math.max(13, r.h - 2) : r.h - 6)
+        : Math.max(12, r.h - pad * 2);
+      outflowOpenings.push([r.y + pad - 0.5, r.y + pad + bh + 0.5]);
+    }
+  }
+
+  drawContractingRootFrame(containerLayer, {
+    x0: plotLeft,
+    x1: rootRightX,
+    topY: rootStripTop,
+    steps: rootSteps,
+    dashLeftEnd: rootDashEndX,
+    fill: NORM.rootFill,
+    stroke: NORM.rootStroke,
+    continuesRight: rootContinuesRight,
+    abolishedAtRight: Boolean(lastRootSeg?.endAbolished),
+    outflowOpenings,
+    maskId: rootContinuesRight ? "layered-right-fade-mask" : null,
+  });
 
   // ── 3. 根机构多阶段顶带（严格对齐规范：赭褐递进深浅 `#ddceb6`→`#e7dbc6`→`#f1e8d8`，改名用尖角 `>` 折缝，罢废用齐高朱红竖杠）
   const stripCy = rootStripTop + rootStripH / 2;
@@ -904,13 +1243,11 @@ export function renderLayeredView({
       });
   });
 
-  // ── 3b. 根机构终结承接机构一体展肩贯通横带（如三司罢后职事归尚书省户部）：
-  // 严格对齐规范：统一青绿 `#cdd9cb` + `#566a52` 1.25px 边，在终结走廊下缘平滑 S 形向下展开肩部
-  // 直接包住右侧承接区（零上下割裂硬盒），右端经 layered-right-fade-mask 自然羽化；
-  // 根机构终结端以规范「改置」渐进弯带滑入右侧承接区。
+  // ── 3b. 根机构终结承接机构一体展肩贯通横带 + 花青蓝核心职事脉线（如三司罢后职事归尚书省户部）：
   if (geo.hasSuccessorBand && rootPhases.terminalExit?.to?.length && destX0 != null) {
     const destList = rootPhases.terminalExit.to;
     const primaryDest = destList[0];
+    const succPal = pickExternalSleevePalette(primaryDest.id);
     const destTitle = destList.map((d) => d.title).join("、");
     const epMeta = (model?.externalParents || []).find((ep) => ep.id === primaryDest.id);
     const epStart = epMeta?.spans?.length ? Math.min(...epMeta.spans.map((s) => s.start)) : null;
@@ -934,23 +1271,7 @@ export function renderLayeredView({
       : bandStartX;
     const shoulderSplitX = hasPreSpan ? (rootRightX + destX0) / 2 : destX0;
 
-    // 若无前段沿置横带（新建承接机构），则用规范「改置」流转弯带连接根顶带至右侧承接区；
-    // 若已有前段沿置横带（如宋初沿置尚书省户部），直接由下方一体展肩带完成平滑承接，避免叠出多余虚线框。
-    if (!hasPreSpan) {
-      drawFlowRibbon(wireLayer, {
-        sx: rootRightX,
-        sy0: rTop,
-        sy1: rBot,
-        tx: destX0,
-        ty0: rTop,
-        ty1: rBot,
-        kind: "reorganize",
-        idPrefix: "layered",
-        strokeWidth: 1.15,
-      });
-    }
-
-    // 一体展肩贯通横带（与下方全部 S 形弯带严格对齐同一走廊 `[rootRightX, destX0]` 起止横坐标）
+    // 一体展肩贯通横带（采用独立宋韵矿物色，非隶属纸底空隙清晰）
     const shoulderG = drawExpandingShoulderBand(tg, {
       x0: bandStartX,
       x1: plotRight,
@@ -960,11 +1281,28 @@ export function renderLayeredView({
       topY: sbTop,
       preBotY: hasPreSpan ? sbTop + sbH : rBot,
       postBotY: rBot,
-      fill: NORM.extFill,
-      stroke: NORM.extStroke,
+      fill: succPal.bg,
+      stroke: succPal.border,
       dashLeftEnd: succDashEnd,
       maskId: "layered-right-fade-mask",
     });
+
+    // 花青蓝核心职事脉线：优先自置顶核心主干（Band 1）平滑跨走廊向上流入承接机构，遵守同源职事守恒
+    const veinStartY = coreSubtreeRect
+      ? (coreSubtreeRect.y + (coreSubtreeRect.h - 6) * 0.52)
+      : (stripCy + 4);
+    const veinEndY = sbTop + sbH + (rBot - (sbTop + sbH)) * 0.42;
+    drawDutyVein(wireLayer, {
+      x0: coreSubtreeRect ? Math.max(plotLeft + 24, rootRightX - 58) : Math.max(plotLeft + 24, rootRightX - 36),
+      y0: veinStartY,
+      x1: destX0 + 18,
+      y1: veinEndY,
+      bendX0: rootRightX + 4,
+      bendX1: destX0 - 4,
+      arrowEnd: true,
+      idPrefix: "layered",
+    });
+    usedLegendKeys.add("dutyVein");
 
     if (hasPreSpan) {
       const preW = Math.max(40, joinX - bandStartX);
@@ -976,7 +1314,7 @@ export function renderLayeredView({
           .attr("text-anchor", "middle")
           .attr("font-size", 11.4)
           .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", NORM.extText)
+          .attr("fill", succPal.ink)
           .text(preTxt);
       }
     }
@@ -990,7 +1328,7 @@ export function renderLayeredView({
         .attr("text-anchor", "middle")
         .attr("font-size", 11.4)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", NORM.extText)
+        .attr("fill", succPal.ink)
         .text(postTxt);
     }
 
@@ -1007,7 +1345,7 @@ export function renderLayeredView({
         .attr("text-anchor", "middle")
         .attr("font-size", 10.4)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", NORM.extStartStroke)
+        .attr("fill", succPal.startStroke)
         .text(subTxt);
     }
 
@@ -1025,30 +1363,72 @@ export function renderLayeredView({
       });
   }
 
-  // ── 4. 独立外部上级外袖框（严格对齐规范：统一青绿 `#cdd9cb` + `#566a52` 1.25px 上左实底实框，
-  //    上下包夹内嵌 `#faf6ed` 条带，右端经 layered-right-fade-mask 统一羽化，零五色彩虹盒）
+  // ── 4. 多色宋韵矿物色独立外部上级外袖框（支持数据驱动的真实父子嵌套，如 尚书省户部 ⊃ 太府寺，方案 B 留白边距）
   const sleeveBoxById = new Map();
   geo.sleeveLayouts.forEach((entry) => {
-    const { sleeve, x0, x1, y0, y1, headH = SLEEVE_HEAD_H, compact = false } = entry;
+    const {
+      sleeve,
+      palette = EXT_SLEEVE_PALETTE,
+      outerPalette = null,
+      hasOuterParent = false,
+      outerHeadH = 0,
+      outerX0 = entry.x0,
+      x0,
+      x1,
+      y0,
+      innerY0 = y0,
+      innerY1 = entry.y1,
+      y1,
+      headH = SLEEVE_HEAD_H,
+      compact = false,
+    } = entry;
     sleeveBoxById.set(sleeve.id, entry);
     const sw = Math.max(60, x1 - x0);
-    const sh = Math.max(24, y1 - y0);
+    const innerH = Math.max(24, innerY1 - innerY0);
     const sg = sleeveLayer.append("g")
-      .attr("class", `external-sleeve${compact ? " is-context" : ""}`)
+      .attr("class", `external-sleeve${compact ? " is-context" : ""}${hasOuterParent ? " is-nested-sleeve" : ""}`)
       .attr("data-external-id", sleeve.id)
       .attr("mask", "url(#layered-right-fade-mask)")
       .style("opacity", compact ? 0.62 : null);
 
-    // 统一青绿实底外袖框（strict rx="0"），包住顶标题区与底部 4–5px 包边底唇
+    // 若该外部上级有明确上层父机构（由 externalAffiliations.supersededBy 纯数据推导），先绘制方案 B 外包父框
+    if (hasOuterParent && outerPalette) {
+      const ow = Math.max(68, x1 - outerX0);
+      const oh = Math.max(32, y1 - y0);
+      sg.append("rect")
+        .attr("class", "external-sleeve-outer-bg")
+        .attr("x", outerX0).attr("y", y0)
+        .attr("width", ow).attr("height", oh)
+        .attr("fill", outerPalette.bg);
+      sg.append("path")
+        .attr("class", "external-sleeve-outer-border")
+        .attr("d", `M${outerX0 + ow},${y0} H${outerX0} V${y0 + oh} H${outerX0 + ow}`)
+        .attr("fill", "none")
+        .attr("stroke", outerPalette.border)
+        .attr("stroke-width", compact ? 1.0 : 1.25);
+      const outerFont = compact ? 9.0 : 10.6;
+      const outerHeadTxt = clipLabel(sleeve.parentSleeveTitle, outerFont, ow - 20);
+      if (outerHeadTxt) {
+        sg.append("text")
+          .attr("class", "external-sleeve-outer-title")
+          .attr("x", outerX0 + 8)
+          .attr("y", y0 + outerHeadH / 2 + outerFont * 0.34)
+          .attr("font-size", outerFont)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", outerPalette.ink)
+          .text(outerHeadTxt);
+      }
+    }
+
+    // 主外袖框（或嵌套内层外袖框，各自取独立宋韵矿物色）
     sg.append("rect")
-      .attr("x", x0).attr("y", y0)
-      .attr("width", sw).attr("height", sh)
-      .attr("fill", NORM.extFill);
-    // 上实、左实、下实三边外框（右端敞口并随 mask 柔和羽化）
+      .attr("x", x0).attr("y", innerY0)
+      .attr("width", sw).attr("height", innerH)
+      .attr("fill", palette.bg);
     sg.append("path")
-      .attr("d", `M${x0 + sw},${y0} H${x0} V${y0 + sh} H${x0 + sw}`)
+      .attr("d", `M${x0 + sw},${innerY0} H${x0} V${innerY0 + innerH} H${x0 + sw}`)
       .attr("fill", "none")
-      .attr("stroke", NORM.extStroke)
+      .attr("stroke", palette.border)
       .attr("stroke-width", compact ? 1.0 : 1.25);
 
     const epStart = sleeve.spans?.length ? Math.min(...sleeve.spans.map((s) => s.start)) : null;
@@ -1063,22 +1443,23 @@ export function renderLayeredView({
       sg.append("text")
         .attr("class", "external-sleeve-title")
         .attr("x", x0 + sw / 2)
-        .attr("y", y0 + headH / 2 + headFont * 0.34)
+        .attr("y", innerY0 + headH / 2 + headFont * 0.34)
         .attr("text-anchor", "middle")
         .attr("font-size", headFont)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", NORM.extText)
+        .attr("fill", palette.ink)
         .text(headText)
         .append("title")
         .text(`${sleeve.title}${yr}`);
     }
   });
 
-  // 早退中段外部套框（如 1005 改隶提举库务司）：统一青绿直边外袖框，严守早退空档
+  // 早退中段外部套框（如 1005 改隶提举库务司）：独立矿物色直边外袖框，严守早退空档
   const midSleeveByTrack = new Map();
   for (const ms of geo.midSleeveLayouts) {
     const sw = ms.x1 - ms.x0;
     const sh = ms.y1 - ms.y0;
+    const pal = ms.palette || EXT_SLEEVE_PALETTE;
     for (const r of ms.rects) midSleeveByTrack.set(r.track.key, ms);
     const mg = sleeveLayer.append("g")
       .attr("class", "external-sleeve mid-sleeve")
@@ -1086,8 +1467,8 @@ export function renderLayeredView({
     mg.append("rect")
       .attr("x", ms.x0).attr("y", ms.y0)
       .attr("width", sw).attr("height", sh)
-      .attr("fill", NORM.extFill)
-      .attr("stroke", NORM.extStroke)
+      .attr("fill", pal.bg)
+      .attr("stroke", pal.border)
       .attr("stroke-width", 1.2);
     const textY = sh <= 32 ? ms.y0 + sh / 2 + 3.6 : ms.y0 + 13.5;
     const yrTxt = Number.isFinite(ms.sleeve.startMoment) ? `（${Math.floor(ms.sleeve.startMoment)} 改隶）` : "";
@@ -1098,25 +1479,26 @@ export function renderLayeredView({
         .attr("text-anchor", "middle")
         .attr("font-size", 10.5)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", NORM.extText)
+        .attr("fill", pal.ink)
         .text(midLabel);
     }
   }
 
-  // 无右侧去向区或根期早退终结的行内独立外部套框（统一青绿直边外袖框 + 平滑宣纸流转弯带，零箭头细线）
+  // 无右侧去向区或根期早退终结的行内独立外部套框（独立矿物色直边外袖框 + 平滑宣纸流转弯带）
   const inlineSleeveByTrack = new Map();
   for (const ins of geo.inlineSleeveLayouts || []) {
     inlineSleeveByTrack.set(ins.track.key, ins);
     const sw = ins.x1 - ins.x0;
     const sh = ins.y1 - ins.y0;
     const cy = ins.y0 + sh / 2;
+    const pal = ins.palette || EXT_SLEEVE_PALETTE;
     const ig = sleeveLayer.append("g")
       .attr("class", `external-sleeve inline-sleeve is-${ins.side}`);
     ig.append("rect")
       .attr("x", ins.x0).attr("y", ins.y0)
       .attr("width", sw).attr("height", sh)
-      .attr("fill", NORM.extFill)
-      .attr("stroke", NORM.extStroke)
+      .attr("fill", pal.bg)
+      .attr("stroke", pal.border)
       .attr("stroke-width", 1.2)
       .attr("stroke-dasharray", ins.side === "left" ? "4.2 2.8" : null);
     const yrStr = Number.isFinite(ins.moment) ? `${Math.floor(ins.moment)} ` : "";
@@ -1133,7 +1515,7 @@ export function renderLayeredView({
         .attr("text-anchor", "middle")
         .attr("font-size", 10.5)
         .style("font-family", LEVEL_FONT_FAMILY)
-        .attr("fill", NORM.extText)
+        .attr("fill", pal.ink)
         .text(shownTxt)
         .append("title")
         .text(rawTxt);
@@ -1157,12 +1539,12 @@ export function renderLayeredView({
     }
   }
 
-  // ── 5. 规范「改隶」严格等宽同心双圆弧无缝流动带：
-  //    所有弯带严格对齐同一走廊 `[corridorX0 = rootRightX, corridorX1 = destX0]` 起弯与收弯：
+  // ── 5. 规范「改隶」恒定曲率/恒定转角等宽同心双圆弧无缝流动带：
+  //    所有弯带共享同一全局转角 `corridorCurve.alpha` 与统一中心线圆角半径 `corridorCurve.radius`：
   //    - 根框内沿本行平直行进至 `rootRightX`（不斜穿邻行）；
-  //    - 走廊内使用严格欧氏同心双圆弧（`buildBiArcEdgeSegment`），同一外袖内各条带的全部边线共享
-  //      相同的圆心与切角，彻底消除贝塞尔不对称折弯、斜段发瘪与相邻弧度错位；
-  //    - 进入青绿外袖框 `destX0` 时已完全水平相切，正交汇入续带并随遮罩自然羽化。
+  //    - 走廊内每条带绕自身中轴以完全相同的转角与圆弧半径弯折，同外袖多条并行带按精确欧氏错位
+  //      `Δy · tan(α/2)` 平移弯段起点，既保持弯曲度 100% 一致，又保证斜段间距与水平间距完全等宽；
+  //    - 进入外部上级外袖框 `destX0` 时完全水平相切，正交汇入续带并随遮罩自然羽化。
   const drawSeamlessAffiliationFlow = (host, {
     fromX,
     fromTop,
@@ -1174,9 +1556,8 @@ export function renderLayeredView({
     midBox = null,
     faint = false,
     isDualParent = false,
-    groupSrcCy = null,
-    groupDy = null,
-    groupBiArc = null,
+    dualParentIds = null,
+    destSleeve = null,
   }) => {
     const strokeOpacity = faint ? 0.42 : 1;
     const strokeW = faint ? 0.85 : 1.18;
@@ -1184,28 +1565,60 @@ export function renderLayeredView({
     const fadeHost = host.append("g").attr("mask", "url(#layered-right-fade-mask)");
     const bendX0 = rootRightX;
     const bendX1 = contX0;
+    const bendDx = Math.max(1, bendX1 - bendX0);
     const selfCy = (fromTop + fromBot) / 2;
+    const selfHalfH = (fromBot - fromTop) / 2;
     const selfDy = (contTop + contBot) / 2 - selfCy;
-    const useGroupArc = groupBiArc && !groupBiArc.independent && groupSrcCy != null && groupDy != null && Math.abs(selfDy - groupDy) < 0.8;
-    const refCy = useGroupArc ? groupSrcCy : selfCy;
-    const refDy = useGroupArc ? groupDy : selfDy;
-    const arcParams = useGroupArc
-      ? groupBiArc
-      : computeBiArcParams(bendX1 - bendX0, selfDy, (fromBot - fromTop) / 2);
+    const curve = destSleeve?.corridorCurve || null;
+    const arcParams = computeBiArcParams(bendDx, selfDy, selfHalfH, {
+      uniformSlope: true,
+      targetAlpha: curve?.alpha ?? UNIFORM_BEND_ALPHA,
+      targetRadius: curve?.radius ?? UNIFORM_BEND_RADIUS,
+    });
 
-    const topFwd = buildBiArcEdgeSegment(bendX0, bendX1, fromTop, contTop, { groupCenterY0: refCy, groupDy: refDy, params: arcParams, includeMove: false });
-    const botFwd = buildBiArcEdgeSegment(bendX0, bendX1, fromBot, contBot, { groupCenterY0: refCy, groupDy: refDy, params: arcParams, includeMove: false });
-    const botRev = buildBiArcEdgeSegment(bendX0, bendX1, fromBot, contBot, { groupCenterY0: refCy, groupDy: refDy, params: arcParams, reverse: true, includeMove: false });
+    // 弯段右齐汇入目标外袖左缘 `contX0`（瀑布平行展开：落差越大的外袖自然稍早起弯，
+    // 同外袖多条带再叠加精确欧氏错位 `Δy · tan(α/2)`，彻底杜绝相邻弯带斜段挤压或相交，且晚近转隶精准折入真实转隶年）
+    const slack = Math.max(0, bendDx - (arcParams.bendW ?? bendDx));
+    let startOffsetX = slack;
+    if (destSleeve && Number.isFinite(destSleeve.firstTrackCy) && Number.isFinite(destSleeve.lastTrackCy) && (destSleeve.lastTrackCy - destSleeve.firstTrackCy) > 0.5 && !arcParams.straight) {
+      const spanY = destSleeve.lastTrackCy - destSleeve.firstTrackCy;
+      const tanHalf = Math.tan(arcParams.alpha / 2);
+      const fullStagger = spanY * tanHalf;
+      const scale = fullStagger > slack && fullStagger > 1e-4 ? (slack / fullStagger) : 1;
+      const groupStagger = fullStagger * scale;
+      const distFromLead = arcParams.s > 0
+        ? Math.max(0, destSleeve.lastTrackCy - selfCy)
+        : Math.max(0, selfCy - destSleeve.firstTrackCy);
+      startOffsetX = (slack - groupStagger) + distFromLead * tanHalf * scale;
+    }
 
-    // 多头统属（同刻并列双外部上级）：在续带上下各垫一条双框交集斜纹带（赭褐 × 青绿）
+    const topFwd = buildBiArcEdgeSegment(bendX0, bendX1, fromTop, contTop, { groupCenterY0: selfCy, groupDy: selfDy, params: arcParams, startOffsetX, includeMove: false });
+    const botFwd = buildBiArcEdgeSegment(bendX0, bendX1, fromBot, contBot, { groupCenterY0: selfCy, groupDy: selfDy, params: arcParams, startOffsetX, includeMove: false });
+    const botRev = buildBiArcEdgeSegment(bendX0, bendX1, fromBot, contBot, { groupCenterY0: selfCy, groupDy: selfDy, params: arcParams, startOffsetX, reverse: true, includeMove: false });
+
+    // 多头统属（同刻并列双外部上级）：对称交集双框 A ∩ B 双色斜纹与双父各自色相边框
     if (isDualParent && !faint) {
+      usedLegendKeys.add("dualParent");
+      const dualIds = Array.isArray(dualParentIds) && dualParentIds.length >= 2 ? dualParentIds : [0, 1];
+      const palA = pickExternalSleevePalette(dualIds[0]);
+      const palB = pickExternalSleevePalette(dualIds[1], { usedAdjacentKey: palA.key });
+      const hatchId = ensureDualHatchPattern(defs, palA.bg, palB.bg, "layered");
+      const pad = 4.2;
+      const boxW = Math.max(20, contX1 - contX0);
       fadeHost.append("rect")
-        .attr("class", "dual-parent-collar")
-        .attr("x", contX0).attr("y", contTop - 2.6)
-        .attr("width", Math.max(20, contX1 - contX0)).attr("height", (contBot - contTop) + 5.2)
-        .attr("fill", "url(#layered-dual-hatch)")
-        .attr("stroke", NORM.extStroke)
-        .attr("stroke-width", 0.65);
+        .attr("class", "dual-parent-collar dual-parent-intersection")
+        .attr("x", contX0).attr("y", contTop - pad)
+        .attr("width", boxW).attr("height", (contBot - contTop) + pad * 2)
+        .attr("fill", `url(#${hatchId})`);
+      // 下父框上沿收己色顶边框，上父框下沿收己色底边框
+      fadeHost.append("line")
+        .attr("x1", contX0).attr("x2", contX0 + boxW)
+        .attr("y1", contTop - pad).attr("y2", contTop - pad)
+        .attr("stroke", palB.border).attr("stroke-width", 1.15);
+      fadeHost.append("line")
+        .attr("x1", contX0).attr("x2", contX0 + boxW)
+        .attr("y1", contBot + pad).attr("y2", contBot + pad)
+        .attr("stroke", palA.border).attr("stroke-width", 1.15);
     }
 
     if (midBox) {
@@ -1277,6 +1690,247 @@ export function renderLayeredView({
       .attr("stroke-width", strokeW);
   };
 
+  // ── 5b. 根框底缘早退收口区（脱离中心外框的独立中段外袖 + 底部贯通承接外袖与宋初左虚延）
+  if (geo.earlyExitLayouts?.length) {
+    for (const ee of geo.earlyExitLayouts) {
+      const { bundle, exitX, midX0, midX1, midY0, midY1, palette: midPal, midRows, bottomSleeves } = ee;
+      const midW = Math.max(40, midX1 - midX0);
+      const midH = Math.max(30, midY1 - midY0);
+
+      // 1) 独立中段外部外框（如 都大提举在京诸司库务司，位于根外框收口底缘下方，零粘连）
+      const midG = sleeveLayer.append("g")
+        .attr("class", "external-sleeve detached-mid-sleeve")
+        .attr("data-external-id", bundle.midSleeveId);
+      midG.append("rect")
+        .attr("x", midX0).attr("y", midY0)
+        .attr("width", midW).attr("height", midH)
+        .attr("fill", midPal.bg)
+        .attr("stroke", midPal.border)
+        .attr("stroke-width", 1.2);
+      const midYr = Number.isFinite(bundle.exitMoment) ? `（${Math.floor(bundle.exitMoment)} 始置）` : "";
+      const midHeadTxt = clipLabel(`${bundle.midTitle}${midYr}`, 11, midW - 16);
+      if (midHeadTxt) {
+        midG.append("text")
+          .attr("class", "external-sleeve-title")
+          .attr("x", midX0 + midW / 2)
+          .attr("y", midY0 + SLEEVE_HEAD_H / 2 + 3.7)
+          .attr("text-anchor", "middle")
+          .attr("font-size", 11)
+          .style("font-family", LEVEL_FONT_FAMILY)
+          .attr("fill", midPal.ink)
+          .text(midHeadTxt);
+      }
+
+      // 2) 从根框收口端 exitX 按恒定 48° 曲率向下弯入中段外框的无缝流动带
+      const bendDx = Math.max(12, midX0 - exitX);
+      const leadRow = midRows.at(-1);
+      const firstRow = midRows[0];
+      const leadCy = leadRow ? (leadRow.srcTop + leadRow.srcBot) / 2 : 0;
+      const firstCy = firstRow ? (firstRow.srcTop + firstRow.srcBot) / 2 : 0;
+      const groupSpanY = Math.max(0, leadCy - firstCy);
+
+      for (const rowEntry of midRows) {
+        const { track, isDownstream, srcTop, srcBot, midTop, midBot } = rowEntry;
+        const selfCy = (srcTop + srcBot) / 2;
+        const selfDy = (midTop + midBot) / 2 - selfCy;
+        const halfH = (srcBot - srcTop) / 2;
+        const arcParams = computeBiArcParams(bendDx, selfDy, halfH, {
+          uniformSlope: true,
+          targetAlpha: UNIFORM_BEND_ALPHA,
+          targetRadius: UNIFORM_BEND_RADIUS,
+        });
+        const slack = Math.max(0, bendDx - (arcParams.bendW ?? bendDx));
+        const tanHalf = Math.tan(arcParams.alpha / 2);
+        const fullStag = groupSpanY * tanHalf;
+        const scale = fullStag > slack && fullStag > 1e-4 ? (slack / fullStag) : 1;
+        const groupStag = fullStag * scale;
+        const startOffsetX = (slack - groupStag) + Math.max(0, leadCy - selfCy) * tanHalf * scale;
+
+        const topFwd = buildBiArcEdgeSegment(exitX, midX0, srcTop, midTop, { groupCenterY0: selfCy, groupDy: selfDy, params: arcParams, startOffsetX, includeMove: false });
+        const botFwd = buildBiArcEdgeSegment(exitX, midX0, srcBot, midBot, { groupCenterY0: selfCy, groupDy: selfDy, params: arcParams, startOffsetX, includeMove: false });
+        const botRev = buildBiArcEdgeSegment(exitX, midX0, srcBot, midBot, { groupCenterY0: selfCy, groupDy: selfDy, params: arcParams, startOffsetX, reverse: true, includeMove: false });
+
+        const matchingBot = isDownstream ? bottomSleeves.find((bs) => bs.rowEntry === rowEntry) : null;
+        const segRightX = matchingBot ? matchingBot.handoffX : (midX1 - 6);
+        const rg = trackLayer.append("g")
+          .attr("class", "early-exit-mid-flow")
+          .attr("data-cluster-key", track.key)
+          .style("cursor", "pointer");
+        rg.append("path")
+          .attr("d", `M${exitX - 0.5},${srcTop} ${topFwd} L${segRightX},${midTop} L${segRightX},${midBot} L${midX0},${midBot} ${botRev} L${exitX - 0.5},${srcBot} Z`)
+          .attr("fill", NORM.subFill)
+          .attr("stroke", "none");
+        const closeRight = matchingBot ? "" : ` V${midBot}`;
+        rg.append("path")
+          .attr("d", `M${exitX},${srcTop} ${topFwd} L${segRightX},${midTop}${closeRight} M${exitX},${srcBot} ${botFwd} L${segRightX},${midBot}`)
+          .attr("fill", "none")
+          .attr("stroke", NORM.subStroke)
+          .attr("stroke-width", 1.15);
+
+        const segW = Math.max(20, segRightX - midX0);
+        const pillText = track.kind === "stacked_cluster" ? `×${track.count} ▸` : "";
+        const pillW = pillText ? Math.max(40, textWidth(pillText, 10.2) + 12) : 0;
+        const midRowLabel = matchingBot
+          ? `${Math.floor(bundle.exitMoment)} 改隶${bundle.midTitle}`
+          : `${Math.floor(bundle.exitMoment)} 改隶${bundle.midTitle}（${track.previewNames.join("、")}）`;
+        const shownMidTxt = clipLabel(midRowLabel, 10.4, segW - (matchingBot ? 12 : pillW + 18));
+        if (shownMidTxt) {
+          rg.append("text")
+            .attr("x", midX0 + 8)
+            .attr("y", (midTop + midBot) / 2 + 3.5)
+            .attr("font-size", 10.4)
+            .style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", NORM.subText)
+            .text(shownMidTxt);
+        }
+        if (!matchingBot && pillText) {
+          drawActionPill(rg, {
+            x: Math.max(midX0 + 6, segRightX - pillW - 5),
+            y: midTop + (midBot - midTop - 16.5) / 2,
+            width: pillW,
+            height: 16.5,
+            text: pillText,
+            fontSize: 10.2,
+            fontFamily: LEVEL_FONT_FAMILY,
+            className: "cluster-expand-pill",
+          });
+        }
+        rg.on("click", (event) => {
+          event.stopPropagation();
+          hideTooltip();
+          if (track.kind === "stacked_cluster") actions.expandCluster?.(track.key);
+          else if (track.members?.[0]) actions.selectOrg?.(track.members[0].id);
+        });
+      }
+
+      // 3) 底部独立承接外框（如 将作监：支持宋初沿置左侧虚线贯通条 + 右端羽化 + 恒定 48° 弯入续带）
+      for (const bs of bottomSleeves) {
+        const {
+          sleeve: dSleeve, palette: dPal, rowEntry, handoffX, handoffMoment,
+          botTrackX0, y0, botRowTop, botRowBot, botStripTop, botStripH, y1, epStart, dropParams,
+        } = bs;
+        const track = rowEntry.track;
+        const isSongPre = epStart != null && epStart <= 960.5;
+        const botG = sleeveLayer.append("g")
+          .attr("class", "external-sleeve detached-bottom-sleeve")
+          .attr("data-external-id", dSleeve.id);
+
+        // 底部承接外框右侧主容器（从 botTrackX0 延伸至 plotRight 并带右端羽化）
+        const fadeG = botG.append("g").attr("mask", "url(#layered-right-fade-mask)");
+        const mainW = Math.max(80, plotRight - botTrackX0);
+        fadeG.append("rect")
+          .attr("x", botTrackX0).attr("y", y0)
+          .attr("width", mainW).attr("height", y1 - y0)
+          .attr("fill", dPal.bg);
+        fadeG.append("path")
+          .attr("d", `M${plotRight},${y0} H${botTrackX0} V${y1} H${plotRight}`)
+          .attr("fill", "none")
+          .attr("stroke", dPal.border)
+          .attr("stroke-width", 1.2);
+
+        // 宋初沿置左延虚线底带（plotLeft → botTrackX0，体现该承接机构宋初即已存在）
+        if (isSongPre && botTrackX0 > plotLeft + 48) {
+          const preW = botTrackX0 - plotLeft;
+          botG.append("rect")
+            .attr("x", plotLeft).attr("y", botStripTop)
+            .attr("width", preW).attr("height", botStripH)
+            .attr("fill", dPal.bg);
+          botG.append("path")
+            .attr("d", `M${botTrackX0},${botStripTop} H${plotLeft} V${botStripTop + botStripH} H${botTrackX0}`)
+            .attr("fill", "none")
+            .attr("stroke", dPal.border)
+            .attr("stroke-width", 1.15)
+            .attr("stroke-dasharray", "4.2 2.8");
+          const preTitle = clipLabel(`${dSleeve.title}（宋初沿置）`, 10.8, preW - 16);
+          if (preTitle) {
+            botG.append("text")
+              .attr("x", plotLeft + preW / 2)
+              .attr("y", botStripTop + botStripH / 2 + 3.6)
+              .attr("text-anchor", "middle")
+              .attr("font-size", 10.8)
+              .style("font-family", LEVEL_FONT_FAMILY)
+              .attr("fill", dPal.ink)
+              .text(preTitle);
+          }
+          usedLegendKeys.add("possible");
+        }
+
+        // 承接机构底栏主标题
+        const takeYr = Number.isFinite(handoffMoment) ? Math.floor(handoffMoment) : "";
+        const postTitle = clipLabel(`${dSleeve.title}（${takeYr ? `${takeYr} 承接` : "承接"}${track.count} 机构）`, 11, mainW - 20);
+        if (postTitle) {
+          fadeG.append("text")
+            .attr("class", "external-sleeve-title")
+            .attr("x", botTrackX0 + mainW / 2)
+            .attr("y", botStripTop + botStripH / 2 + 3.6)
+            .attr("text-anchor", "middle")
+            .attr("font-size", 11)
+            .style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", dPal.ink)
+            .text(postTitle);
+        }
+
+        // 从中段外框 handoffX 以恒定 48° 弯入底部承接外框续带
+        const fromCy = (rowEntry.midTop + rowEntry.midBot) / 2;
+        const dropDy = (botRowTop + botRowBot) / 2 - fromCy;
+        const dropDx = Math.max(12, botTrackX0 - handoffX);
+        const topSeg = buildBiArcEdgeSegment(handoffX, botTrackX0, rowEntry.midTop, botRowTop, { groupCenterY0: fromCy, groupDy: dropDy, params: dropParams, startOffsetX: Math.max(0, dropDx - (dropParams.bendW ?? dropDx)), includeMove: false });
+        const botSeg = buildBiArcEdgeSegment(handoffX, botTrackX0, rowEntry.midBot, botRowBot, { groupCenterY0: fromCy, groupDy: dropDy, params: dropParams, startOffsetX: Math.max(0, dropDx - (dropParams.bendW ?? dropDx)), includeMove: false });
+        const botRevSeg = buildBiArcEdgeSegment(handoffX, botTrackX0, rowEntry.midBot, botRowBot, { groupCenterY0: fromCy, groupDy: dropDy, params: dropParams, startOffsetX: Math.max(0, dropDx - (dropParams.bendW ?? dropDx)), reverse: true, includeMove: false });
+
+        const flowG = trackLayer.append("g")
+          .attr("class", "early-exit-bottom-flow")
+          .attr("data-cluster-key", track.key)
+          .style("cursor", "pointer");
+        const flowFade = flowG.append("g").attr("mask", "url(#layered-right-fade-mask)");
+        flowFade.append("path")
+          .attr("d", `M${handoffX - 0.5},${rowEntry.midTop} ${topSeg} L${plotRight},${botRowTop} L${plotRight},${botRowBot} L${botTrackX0},${botRowBot} ${botRevSeg} L${handoffX - 0.5},${rowEntry.midBot} Z`)
+          .attr("fill", NORM.subFill)
+          .attr("stroke", "none");
+        flowFade.append("path")
+          .attr("d", `M${handoffX},${rowEntry.midTop} ${topSeg} L${plotRight},${botRowTop} M${handoffX},${rowEntry.midBot} ${botSeg} L${plotRight},${botRowBot}`)
+          .attr("fill", "none")
+          .attr("stroke", NORM.subStroke)
+          .attr("stroke-width", 1.18);
+
+        const pillTxt = track.kind === "stacked_cluster" ? `×${track.count} ▸` : "";
+        const pillW = pillTxt ? Math.max(44, textWidth(pillTxt, 10.6) + 14) : 0;
+        const contTxt = clipLabel(
+          `${takeYr ? `${takeYr} ` : ""}改隶${dSleeve.title}（${track.previewNames.join("、")}${track.count > track.previewNames.length ? " 等" : ""} ${track.count} 司）`,
+          10.8,
+          mainW - pillW - 26,
+        );
+        if (contTxt) {
+          flowG.append("text")
+            .attr("x", botTrackX0 + 10)
+            .attr("y", (botRowTop + botRowBot) / 2 + 3.6)
+            .attr("font-size", 10.8)
+            .style("font-family", LEVEL_FONT_FAMILY)
+            .attr("fill", NORM.subText)
+            .text(contTxt);
+        }
+        if (pillTxt) {
+          drawActionPill(flowG, {
+            x: Math.max(botTrackX0 + 8, plotRight - pillW - 10),
+            y: botRowTop + (botRowBot - botRowTop - 17.5) / 2,
+            width: pillW,
+            height: 17.5,
+            text: pillTxt,
+            fontSize: 10.6,
+            fontFamily: LEVEL_FONT_FAMILY,
+            className: "cluster-expand-pill",
+          });
+        }
+        flowG.on("click", (event) => {
+          event.stopPropagation();
+          hideTooltip();
+          if (track.kind === "stacked_cluster") actions.expandCluster?.(track.key);
+          else if (track.members?.[0]) actions.selectOrg?.(track.members[0].id);
+        });
+      }
+    }
+  }
+
   // ── 6. 渲染各轨（第 1 层堆叠卡片 / 单机构普通条带 + 第 2 层原地展开湾）
   const renderRowsMap = new Map();
 
@@ -1290,12 +1944,17 @@ export function renderLayeredView({
       // ── 堆叠卡片簇（>=2 机构，strict rx="0" 宣纸折页叠卡）
       const cardLeft = Math.max(plotLeft + 6, x(track.minStart));
       const midBox = midSleeveByTrack.get(track.key);
-      const rawCardRight = Math.max(cardLeft + 96, Math.min(rootRightX, x(track.maxEnd)));
-      const seamlessRight = Boolean(destSleeve && !midBox && (destSleeve.x0 - rawCardRight) <= 170);
-      const cardRight = seamlessRight
-        ? Math.max(cardLeft + 96, Math.min(rootRightX, x(track.maxEnd)))
-        : Math.max(cardLeft + 96, Math.min(rootRightX - 8, x(track.maxEnd)));
-      const cardW = cardRight - cardLeft;
+      const earlyInfo = geo.earlyTrackInfoByKey?.get(track.key) || null;
+      const rawCardRight = earlyInfo
+        ? Math.max(cardLeft + 88, earlyInfo.exitX)
+        : Math.max(cardLeft + 96, Math.min(rootRightX, x(track.maxEnd)));
+      const seamlessRight = Boolean(earlyInfo || (destSleeve && !midBox && (destSleeve.x0 - rawCardRight) <= 170));
+      const cardRight = earlyInfo
+        ? earlyInfo.exitX
+        : seamlessRight
+          ? Math.max(cardLeft + 96, Math.min(rootRightX, x(track.maxEnd)))
+          : Math.max(cardLeft + 96, Math.min(rootRightX - 8, x(track.maxEnd)));
+      const cardW = Math.max(32, cardRight - cardLeft);
       const cardH = isCompactContext ? Math.max(13, h - 2) : h - 6;
       const g = trackLayer.append("g")
         .attr("class", `layered-cluster-card${isDimmedContext ? " is-context" : ""}`)
@@ -1321,27 +1980,21 @@ export function renderLayeredView({
           .attr("stroke-width", 0.8);
       }
 
-      // 若有右侧独立外部套框：先画无缝 S 形宣纸弯带与青绿外袖内嵌续带（严格置于卡面同层，绝无接缝断层）
+      usedLegendKeys.add("clusterCard");
       const badgeText = `×${track.count} ▸`;
       const badgeFont = isCompactContext ? 9.5 : 10.6;
-      const badgeW = Math.max(isCompactContext ? 34 : 42, textWidth(badgeText, badgeFont) + (isCompactContext ? 10 : 12));
-      const badgeH = isCompactContext ? Math.min(12.5, cardH - 2) : 17;
-      const drawStamp = (host, px, py) => {
-        const stamp = host.append("g").attr("class", "cluster-expand-pill");
-        stamp.append("rect")
-          .attr("x", px).attr("y", py)
-          .attr("width", badgeW).attr("height", badgeH)
-          .attr("fill", NORM.subFill)
-          .attr("stroke", NORM.accent)
-          .attr("stroke-width", 0.95);
-        stamp.append("text")
-          .attr("x", px + badgeW / 2).attr("y", py + badgeH / 2 + badgeFont * 0.34)
-          .attr("text-anchor", "middle")
-          .attr("font-size", badgeFont)
-          .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", NORM.accent)
-          .text(badgeText);
-      };
+      const badgeW = Math.max(isCompactContext ? 34 : 44, textWidth(badgeText, badgeFont) + (isCompactContext ? 10 : 14));
+      const badgeH = isCompactContext ? Math.min(13, cardH - 2) : 17.5;
+      const drawStamp = (host, px, py) => drawActionPill(host, {
+        x: px,
+        y: py,
+        width: badgeW,
+        height: badgeH,
+        text: badgeText,
+        fontSize: badgeFont,
+        fontFamily: LEVEL_FONT_FAMILY,
+        className: "cluster-expand-pill",
+      });
 
       // 主卡面（strict rx="0"，`#faf6ed` 宣纸白 + `#8a5832` 1.2px 边；向右无缝接入 S 形弯带时敞开右边线）
       g.append("rect")
@@ -1382,8 +2035,9 @@ export function renderLayeredView({
         }
       }
 
-      const leftBadgeReserved = destSleeve ? 10 : badgeW + 12;
-      if (!destSleeve) drawStamp(g, Math.max(cardLeft + 6, cardRight - badgeW - 5), y + (cardH - badgeH) / 2);
+      const hasExternalPill = Boolean(destSleeve || earlyInfo);
+      const leftBadgeReserved = hasExternalPill ? 10 : badgeW + 12;
+      if (!hasExternalPill) drawStamp(g, Math.max(cardLeft + 6, cardRight - badgeW - 5), y + (cardH - badgeH) / 2);
 
       // 卡面主标题 + 成员预览
       const titleFont = isCompactContext ? 10 : 12.2;
@@ -1434,9 +2088,8 @@ export function renderLayeredView({
           midBox,
           faint: isDimmedContext,
           isDualParent,
-          groupSrcCy: destSleeve.groupSrcCy,
-          groupDy: destSleeve.groupDy,
-          groupBiArc: destSleeve.groupBiArc,
+          dualParentIds: track.finalStageIds,
+          destSleeve,
         });
         const destTitleList = (track.finalStageTitles?.length ? track.finalStageTitles : [destSleeve.sleeve.title]).join("、");
         const contFont = isCompactContext ? 9.5 : 11;
@@ -1488,15 +2141,16 @@ export function renderLayeredView({
         .attr("data-entity-id", org.id)
         .style("cursor", "pointer");
 
-      const estLastX = Math.min(rootRightX, x(member.end));
-      const seamlessRight = Boolean(destSleeve && !midBox && !isPermAbol && (destSleeve.x0 - estLastX) <= 170);
+      const earlyInfo = geo.earlyTrackInfoByKey?.get(track.key) || null;
+      const estLastX = earlyInfo ? earlyInfo.exitX : Math.min(rootRightX, x(member.end));
+      const seamlessRight = Boolean(earlyInfo || (destSleeve && !midBox && !isPermAbol && (destSleeve.x0 - estLastX) <= 170));
 
       const { firstX0, lastX1, bestSeg } = drawNormBar(g, defs, org, x, barY, barH, "single", {
         selected: isSelected,
         fill: isSelected ? "#f3e5d7" : NORM.subFill,
         stroke: NORM.subStroke,
         clampLeft: plotLeft + 6,
-        clampRight: seamlessRight ? rootRightX : rootRightX - 8,
+        clampRight: earlyInfo ? earlyInfo.exitX : (seamlessRight ? rootRightX : rootRightX - 8),
         isPermanentlyAbolished: isPermAbol,
         openRight: seamlessRight,
       });
@@ -1550,13 +2204,21 @@ export function renderLayeredView({
         }
       }
 
-      // 直边方正「进入详图 ↗」印章钮（strict rx="0"）
+      // 实心朱砂/赭红白字「进入详图 ↗」胶囊钮
       const drawDrillStamp = (host, px, py) => {
         const drillLabel = t("evolution.layered.enterDetail");
-        const dw = textWidth(drillLabel, 9.5) + 10;
-        const btn = host.append("g")
-          .attr("class", "layered-drill-btn")
-          .attr("role", "button")
+        const dw = textWidth(drillLabel, 9.5) + 14;
+        const btn = drawActionPill(host, {
+          x: px,
+          y: py - 8,
+          width: dw,
+          height: 16,
+          text: drillLabel,
+          fontSize: 9.5,
+          fontFamily: LEVEL_FONT_FAMILY,
+          className: "layered-drill-btn",
+        });
+        btn.attr("role", "button")
           .attr("tabindex", 0)
           .style("cursor", "pointer")
           .on("click", (event) => {
@@ -1571,19 +2233,6 @@ export function renderLayeredView({
               actions.drillToDetail?.(org.id, null, null);
             }
           });
-        btn.append("rect")
-          .attr("x", px).attr("y", py - 8)
-          .attr("width", dw).attr("height", 16)
-          .attr("fill", NORM.subFill)
-          .attr("stroke", NORM.rootStroke)
-          .attr("stroke-width", 0.85);
-        btn.append("text")
-          .attr("x", px + dw / 2).attr("y", py + 3.2)
-          .attr("text-anchor", "middle")
-          .attr("font-size", 9.5)
-          .style("font-family", LEVEL_FONT_FAMILY)
-          .attr("fill", NORM.rootText)
-          .text(drillLabel);
         return dw;
       };
 
@@ -1605,9 +2254,8 @@ export function renderLayeredView({
           midBox,
           faint: isDimmedContext,
           isDualParent,
-          groupSrcCy: destSleeve.groupSrcCy,
-          groupDy: destSleeve.groupDy,
-          groupBiArc: destSleeve.groupBiArc,
+          dualParentIds: track.finalStageIds,
+          destSleeve,
         });
         const showSingleDrill = !isCompactContext && member.drillable;
         const drillW = showSingleDrill ? textWidth(t("evolution.layered.enterDetail"), 9.5) + 18 : 6;
@@ -1718,12 +2366,20 @@ export function renderLayeredView({
     }
 
     const collapseTxt = t("evolution.layered.collapseCluster", { count: track.count });
-    const cw = textWidth(collapseTxt, 10) + 14;
+    const cw = textWidth(collapseTxt, 10) + 16;
     const cx = bayX1 - cw - 7;
-    const collapseH = Math.min(17, bayHeaderH - 5);
-    const collapseBtn = bay.append("g")
-      .attr("class", "expanded-bay-collapse")
-      .attr("role", "button")
+    const collapseH = Math.min(17.5, bayHeaderH - 5);
+    const collapseBtn = drawActionPill(bay, {
+      x: cx,
+      y: y + (bayHeaderH - collapseH) / 2,
+      width: cw,
+      height: collapseH,
+      text: collapseTxt,
+      fontSize: 10,
+      fontFamily: LEVEL_FONT_FAMILY,
+      className: "expanded-bay-collapse",
+    });
+    collapseBtn.attr("role", "button")
       .attr("tabindex", 0)
       .style("cursor", "pointer")
       .on("click", (event) => {
@@ -1738,19 +2394,6 @@ export function renderLayeredView({
           actions.collapseCluster?.();
         }
       });
-    collapseBtn.append("rect")
-      .attr("x", cx).attr("y", y + (bayHeaderH - collapseH) / 2)
-      .attr("width", cw).attr("height", collapseH)
-      .attr("fill", NORM.subFill)
-      .attr("stroke", NORM.accent)
-      .attr("stroke-width", 0.95);
-    collapseBtn.append("text")
-      .attr("x", cx + cw / 2).attr("y", y + bayHeaderH / 2 + 3.4)
-      .attr("text-anchor", "middle")
-      .attr("font-size", 10)
-      .style("font-family", LEVEL_FONT_FAMILY)
-      .attr("fill", NORM.accent)
-      .text(collapseTxt);
 
     // 仅隶属本根的簇展开时，在右侧去向空档给出克制直边档案说明框
     if (track.isRootOnly && hasRightDestZone && destX0 != null && h >= 120) {
@@ -1872,7 +2515,7 @@ export function renderLayeredView({
           || outgoingOpenIds.has(org.id),
         );
 
-        const { firstX0, lastX1, bestSeg } = drawNormBar(mg, defs, org, x, barY, barH, `exp-${track.key}`, {
+        const { firstX0, lastX1, bestSeg, segments: drawnSegs, hasNominal } = drawNormBar(mg, defs, org, x, barY, barH, `exp-${track.key}`, {
           selected: isSelected,
           fill: barFill,
           stroke: barStroke,
@@ -1882,7 +2525,12 @@ export function renderLayeredView({
           isPermanentlyAbolished: isPermAbol,
           openRight: seamlessMemberRight,
           omitLeftBorder: sameRowRenameTargets.has(org.id),
+          incomingLinks: detail.internalLinks,
         });
+        if (drawnSegs.length > 1) usedLegendKeys.add("disjoint");
+        if (hasNominal) usedLegendKeys.add("nominal");
+        if (isPermAbol) usedLegendKeys.add("abolish");
+        if ((org.existence || []).some((p) => p.state === "possible")) usedLegendKeys.add("possible");
         renderRowsMap.set(org.id, { y: ry, y0: ry, y1: ry + row.h });
         drawnItemBounds.set(org.id, {
           x0: firstX0,
@@ -1971,14 +2619,24 @@ export function renderLayeredView({
           }
         }
 
-        // 「进入详图 ↗」方正印章（strict rx="0"），仅对复杂机构或当前选中项常驻显示，绝不压字
+        // 实心朱砂/赭红白字「进入详图 ↗」胶囊钮，仅对复杂机构或当前选中项常驻显示，绝不压字
         const showDrillBtn = Boolean(item.highlightDrill || isSelected);
         const drillTxt = t("evolution.layered.enterDetail");
-        const dw = textWidth(drillTxt, 9.2) + 10;
+        const dw = textWidth(drillTxt, 9.2) + 14;
         const appendMemberDrill = (host, px, py) => {
-          const btn = host.append("g")
-            .attr("class", "layered-drill-btn")
-            .attr("data-drill-id", org.id)
+          const stampH = Math.min(14.5, Math.max(11.5, row.h - 3));
+          const btn = drawActionPill(host, {
+            x: px,
+            y: py - stampH / 2,
+            width: dw,
+            height: stampH,
+            text: drillTxt,
+            fontSize: 9,
+            fontFamily: LEVEL_FONT_FAMILY,
+            className: "layered-drill-btn",
+            fill: isSelected ? NORM.pillHoverFill : NORM.pillFill,
+          });
+          btn.attr("data-drill-id", org.id)
             .attr("role", "button")
             .attr("tabindex", 0)
             .style("cursor", "pointer")
@@ -1994,20 +2652,6 @@ export function renderLayeredView({
                 actions.drillToDetail?.(org.id, track.key, `${track.label}（×${track.count}）`);
               }
             });
-          const stampH = Math.min(14, Math.max(11, row.h - 3));
-          btn.append("rect")
-            .attr("x", px).attr("y", py - stampH / 2)
-            .attr("width", dw).attr("height", stampH)
-            .attr("fill", isSelected ? NORM.accent : NORM.subFill)
-            .attr("stroke", isSelected ? NORM.accent : NORM.rootStroke)
-            .attr("stroke-width", 0.8);
-          btn.append("text")
-            .attr("x", px + dw / 2).attr("y", py + 3)
-            .attr("text-anchor", "middle")
-            .attr("font-size", 9)
-            .style("font-family", LEVEL_FONT_FAMILY)
-            .attr("fill", isSelected ? NORM.subFill : NORM.rootText)
-            .text(drillTxt);
         };
 
         if (destSleeve && row.items.length === 1 && Number.isFinite(lastX1)) {
@@ -2016,7 +2660,8 @@ export function renderLayeredView({
           const contW = Math.max(60, contX1 - contX0);
           const dr = rect.destRowPositions?.[rowIdx] || { y0: barY, y1: barY + barH, h: barH, cy: memberCy };
           const mStep = item.trail?.at(-1);
-          const memberDual = (item.trail || []).filter((s) => Number.isFinite(s.start) && Number.isFinite(mStep?.start) && Math.abs(s.start - mStep.start) < 0.05).length >= 2;
+          const sameMomentSteps = (item.trail || []).filter((s) => Number.isFinite(s.start) && Number.isFinite(mStep?.start) && Math.abs(s.start - mStep.start) < 0.05);
+          const memberDual = sameMomentSteps.length >= 2;
           drawSeamlessAffiliationFlow(mg, {
             fromX: lastX1,
             fromTop: barY,
@@ -2027,9 +2672,8 @@ export function renderLayeredView({
             contBot: dr.y1,
             faint: false,
             isDualParent: isDualParent || memberDual,
-            groupSrcCy: destSleeve.groupSrcCy,
-            groupDy: destSleeve.groupDy,
-            groupBiArc: destSleeve.groupBiArc,
+            dualParentIds: memberDual ? sameMomentSteps.map((s) => s.parentId) : track.finalStageIds,
+            destSleeve,
           });
           const contLabel = clipLabel(
             `${org.title}（${Number.isFinite(mStep?.start) ? `${Math.floor(mStep.start)} ` : ""}改隶${destSleeve.sleeve.title}）`,
@@ -2074,43 +2718,112 @@ export function renderLayeredView({
       }
     }
 
-    // 簇内演变流转（严格对齐规范示意图：同行改名用尖角 `>` 折缝；跨行合并/并入/分拆/改置用实心 S 形渐进弯带，彻底清除蓝圆圈与箭头！）
-    const KIND_LABEL = { merge: "合并", incorporate: "并入", split: "分拆", rename: "改名", reorganize: "改置" };
+    // 簇内演变流转（优先读取权威细类 visualKind：同行改名用朱砂 `>` 折缝；分拆 C 用光滑分岔；
+    // 合并 A 接收方同步微扩、合并 B 源带侧析；职事移交用花青脉线箭头）
+    const KIND_LABEL = {
+      rename: "改名",
+      reorganize: "改置",
+      split_independent: "分出独立机构",
+      split_subordinate: "分设下属机构",
+      split_whole: "整体拆分",
+      split: "分拆",
+      merge_into: "并入既有机构",
+      merge_partial: "部分并入",
+      merge_synth: "合成新机构",
+      merge: "合并",
+      incorporate: "并入",
+      duty_in: "职事转入",
+      duty_out: "职事转出",
+    };
+
+    // 聚合同源同时刻的「分拆 C（整体拆分为新机构）」以便画出光滑分岔口
+    const wholeSplitGroups = new Map();
+    const handledWholeSplit = new Set();
     for (const link of detail.internalLinks) {
+      const vk = link.visualKind || resolveLinkChangeType(link, model?.relationEvidence?.[link.evidenceKey]);
+      if (vk !== "split_whole") continue;
+      const gKey = `${link.source}:${Number.isFinite(link.moment) ? link.moment.toFixed(2) : "u"}`;
+      if (!wholeSplitGroups.has(gKey)) wholeSplitGroups.set(gKey, []);
+      wholeSplitGroups.get(gKey).push(link);
+    }
+    for (const [gKey, grp] of wholeSplitGroups) {
+      if (grp.length < 2) continue;
+      const src = drawnItemBounds.get(grp[0].source);
+      if (!src || !Number.isFinite(src.x1)) continue;
+      const targets = grp.map((l) => {
+        const b = drawnItemBounds.get(l.target);
+        return b && Number.isFinite(b.x0) ? { tx: Math.max(src.x1 + 10, b.x0), ty0: b.y0, ty1: b.y1 } : null;
+      }).filter(Boolean);
+      if (targets.length >= 2) {
+        drawBifurcationFork(bayRibbonLayer, {
+          sx: src.x1,
+          sy0: src.y0,
+          sy1: src.y1,
+          targets,
+          inferred: grp.some((l) => l.inferredTime),
+        });
+        for (const l of grp) handledWholeSplit.add(l);
+      }
+      void gKey;
+    }
+
+    for (const link of detail.internalLinks) {
+      if (handledWholeSplit.has(link)) continue;
       const a = drawnItemBounds.get(link.source);
       const b = drawnItemBounds.get(link.target);
       if (!a || !b || !Number.isFinite(a.x0) || !Number.isFinite(b.x0)) continue;
-      const kindCn = KIND_LABEL[link.kind] || "演变";
+      const vk = link.visualKind || resolveLinkChangeType(link, model?.relationEvidence?.[link.evidenceKey]);
+      const kindCn = KIND_LABEL[vk] || KIND_LABEL[link.kind] || "演变";
       const yrText = Number.isFinite(link.moment) ? `${Math.floor(link.moment)} 年` : "年代未详";
       const linkTip = `<h3>${escapeHtml(a.title)} → ${escapeHtml(b.title)}</h3>`
         + `<div class="muted">${escapeHtml(yrText)} · ${escapeHtml(kindCn)}${link.inferredTime ? "（时间据上下文推算）" : ""}</div>`;
 
+      // 职事转入/转出：绘制花青蓝同源职事脉线与方向箭头
+      if (vk === "duty_in" || vk === "duty_out" || link.kind === "duty_transfer") {
+        const lx = Number.isFinite(link.moment) ? x(link.moment) : (a.x1 + b.x0) / 2;
+        const dx0 = Math.max(a.x0 + 4, Math.min(a.x1, lx - 10));
+        const dx1 = Math.max(b.x0, Math.min(b.x1 - 4, lx + 14));
+        const vg = drawDutyVein(baySeamLayer, {
+          x0: dx0,
+          y0: a.cy,
+          x1: Math.max(dx0 + 12, dx1),
+          y1: b.cy,
+          arrowEnd: true,
+          idPrefix: "layered",
+        });
+        usedLegendKeys.add("dutyVein");
+        vg.on("mouseenter", (event) => showTooltip(event, linkTip))
+          .on("mousemove", (event) => showTooltip(event, linkTip))
+          .on("mouseleave", hideTooltip);
+        continue;
+      }
+
       if (Math.abs(a.cy - b.cy) < 1) {
-        // 同行首尾衔接：改名画规范 `>` 尖角折缝；其余画平滑桥接带
+        // 同行首尾衔接：改名画规范朱砂 `>` 尖角折缝；其余画平滑桥接带
         const seamX = Math.abs(b.x0 - a.x1) <= 8 ? b.x0 : (a.x1 + b.x0) / 2;
         const y0 = Math.min(a.y0, b.y0);
         const y1 = Math.max(a.y1, b.y1);
-        const cy = (y0 + y1) / 2;
         if (b.x0 - a.x1 > 1) {
           const gapG = bayRibbonLayer.append("g").attr("class", "layered-internal-ribbon");
           gapG.append("rect")
             .attr("x", a.x1 - 0.5).attr("y", y0)
             .attr("width", b.x0 - a.x1 + 1).attr("height", y1 - y0)
-            .attr("fill", link.kind === "reorganize" ? "url(#layered-grad-reorg)" : "#f5efe3");
+            .attr("fill", vk === "reorganize" ? "url(#layered-grad-reorg)" : "#f5efe3");
           gapG.append("line").attr("x1", a.x1).attr("x2", b.x0).attr("y1", y0).attr("y2", y0)
             .attr("stroke", NORM.subStroke).attr("stroke-width", 1.15)
-            .attr("stroke-dasharray", link.inferredTime ? "3 2" : null);
+            .attr("stroke-dasharray", link.inferredTime || vk === "reorganize" ? "3 2" : null);
           gapG.append("line").attr("x1", a.x1).attr("x2", b.x0).attr("y1", y1).attr("y2", y1)
             .attr("stroke", NORM.subStroke).attr("stroke-width", 1.15)
-            .attr("stroke-dasharray", link.inferredTime ? "3 2" : null);
+            .attr("stroke-dasharray", link.inferredTime || vk === "reorganize" ? "3 2" : null);
           gapG.on("mouseenter", (event) => showTooltip(event, linkTip))
             .on("mousemove", (event) => showTooltip(event, linkTip))
             .on("mouseleave", hideTooltip);
         }
-        if (link.kind === "rename" || Math.abs(b.x0 - a.x1) <= 8) {
+        if (vk === "rename" || (vk !== "reorganize" && Math.abs(b.x0 - a.x1) <= 8)) {
+          usedLegendKeys.add("rename");
           const seamG = drawRenameChevron(baySeamLayer, seamX, y0, y1, {
             leftFill: a.isSynth ? NORM.synthFill : NORM.subFill,
-            inferred: link.inferredTime,
+            inferred: Boolean(link.inferredTime),
           });
           if (seamG) {
             seamG.append("rect")
@@ -2124,7 +2837,7 @@ export function renderLayeredView({
         continue;
       }
 
-      // 跨行流转：调用统一编码库绘制实心 S 形渐进弯带 + 平行上下贝塞尔边线（合并/并入/分拆/改置）
+      // 跨行流转：严格按细类（合并 A/B/C、分拆 A/C、改置 B）绘制规范流转弯带
       const lx = Number.isFinite(link.moment) ? x(link.moment) : (a.x1 + b.x0) / 2;
       let sx = Math.abs(a.x1 - lx) <= 18 ? a.x1 : Math.max(a.x0, Math.min(a.x1, lx - 6));
       let tx = Math.abs(b.x0 - lx) <= 18 ? b.x0 : Math.max(b.x0, Math.min(b.x1, lx + 6));
@@ -2137,10 +2850,20 @@ export function renderLayeredView({
         sx = Math.max(innerLeft, Math.min(a.x1, tx - 12));
       }
       const goingDown = b.cy > a.cy;
-      // 若为分拆且来源条带继续向右存续，从面对目标的半幅滑出（对齐左藏库→右藏库分拆规范）
-      const srcContinues = link.kind === "split" && a.x1 > sx + 10;
-      const sy0 = srcContinues && goingDown ? a.cy : a.y0;
-      const sy1 = srcContinues && !goingDown ? a.cy : a.y1;
+      const srcContinues = (vk === "split_independent" || vk === "merge_partial" || link.kind === "split") && a.x1 > sx + 10;
+      const effKind = vk === "merge_partial"
+        ? "merge_partial"
+        : vk === "split_independent"
+          ? "split_independent"
+          : vk === "merge_into"
+            ? "merge_into"
+            : vk === "merge_synth"
+              ? "merge_synth"
+              : vk === "reorganize"
+                ? "reorganize"
+                : link.kind;
+      const sy0 = srcContinues && goingDown && effKind !== "merge_partial" && effKind !== "split_independent" ? a.cy : a.y0;
+      const sy1 = srcContinues && !goingDown && effKind !== "merge_partial" && effKind !== "split_independent" ? a.cy : a.y1;
 
       const rg = drawFlowRibbon(bayRibbonLayer, {
         sx,
@@ -2149,12 +2872,23 @@ export function renderLayeredView({
         tx,
         ty0: b.y0,
         ty1: b.y1,
-        kind: link.kind,
-        synthTarget: b.isSynth,
-        inferred: link.inferredTime,
+        kind: effKind,
+        synthTarget: b.isSynth || vk === "merge_synth",
+        inferred: Boolean(link.inferredTime),
         idPrefix: "layered",
         strokeWidth: 1.15,
       });
+      // 合并 A（并入既有机构）：在接收方并入点之后施加可见加厚边唇以体现吸纳扩张
+      if (vk === "merge_into" && b.x1 > tx + 4) {
+        const expandSideY = goingDown ? b.y0 - 2.2 : b.y1;
+        bayRibbonLayer.append("rect")
+          .attr("class", "norm-merge-expansion")
+          .attr("x", tx).attr("y", expandSideY)
+          .attr("width", Math.max(4, b.x1 - tx)).attr("height", 2.2)
+          .attr("fill", b.isSynth ? NORM.synthFill : NORM.subRenamedFill)
+          .attr("stroke", b.isSynth ? NORM.synthStroke : NORM.subStroke)
+          .attr("stroke-width", 0.8);
+      }
       rg.on("mouseenter", (event) => showTooltip(event, linkTip))
         .on("mousemove", (event) => showTooltip(event, linkTip))
         .on("mouseleave", hideTooltip);
@@ -2221,6 +2955,69 @@ export function renderLayeredView({
         .style("font-family", LEVEL_FONT_FAMILY)
         .attr("fill", NORM.subText)
         .text(cell.org.title);
+    }
+  }
+
+  // ── 7a. 第 1 层底部克制沿革概览卡片（纯数据自动汇总根机构阶段与直属去向，零硬编码）
+  if (geo.showSummaryCard && geo.summaryCardTop != null) {
+    const sy = geo.summaryCardTop;
+    const sw = plotRight - plotLeft;
+    const sg = root.append("g").attr("class", "layered-summary-card");
+    sg.append("rect")
+      .attr("x", plotLeft).attr("y", sy)
+      .attr("width", sw).attr("height", geo.summaryCardH)
+      .attr("rx", 4).attr("ry", 4)
+      .attr("fill", "#faf7f0")
+      .attr("stroke", "#d2c7b5")
+      .attr("stroke-width", 0.9);
+    const phaseChain = (rootPhases.segments || [])
+      .map((s) => `${Math.floor(s.from)} ${s.label}`)
+      .join(" → ");
+    const termSuffix = rootPhases.terminalExit?.to?.length
+      ? ` → ${Math.floor(rootPhases.terminalExit.moment)} 罢，职事归${rootPhases.terminalExit.to.map((d) => d.title).join("、")}`
+      : "";
+    const line1Head = `${clusterModel.rootTitle}自身沿革：`;
+    const line1Body = clipLabel(`${phaseChain}${termSuffix}`, 10.2, sw - textWidth(line1Head, 10.2) - 24);
+    const t1 = sg.append("text").attr("x", plotLeft + 12).attr("y", sy + 18).attr("font-size", 10.2).style("font-family", LEVEL_FONT_FAMILY);
+    t1.append("tspan").attr("font-weight", 600).attr("fill", NORM.rootText).text(line1Head);
+    t1.append("tspan").attr("fill", NORM.axisText).text(line1Body);
+
+    const trackSummary = clusterModel.tracks
+      .map((tr) => `${tr.label}(×${tr.count})`)
+      .join(" + ");
+    const line2Head = `${clusterModel.datedDirectCount} 直属对外去向：`;
+    const line2Body = clipLabel(`${trackSummary} = ${clusterModel.datedDirectCount} 司`, 10.2, sw - textWidth(line2Head, 10.2) - 24);
+    const t2 = sg.append("text").attr("x", plotLeft + 12).attr("y", sy + 36).attr("font-size", 10.2).style("font-family", LEVEL_FONT_FAMILY);
+    t2.append("tspan").attr("font-weight", 600).attr("fill", NORM.rootText).text(line2Head);
+    t2.append("tspan").attr("fill", NORM.axisText).text(line2Body);
+  }
+
+  // ── 7b. 单行动态编码图例（仅列本图实际出现过的原语，不含已停用的事件微标行，零草稿代号）
+  const dynamicLegend = buildDynamicEncodingLegendItems([...usedLegendKeys], { mode: "duty" });
+  if (dynamicLegend.items.length) {
+    const legY = Math.max(geo.bottom - 6, geo.axisY - 18);
+    const lg = root.append("g").attr("class", "norm-inline-legend");
+    let lx = plotLeft + 2;
+    lg.append("text")
+      .attr("x", lx).attr("y", legY + 10)
+      .attr("font-size", 10)
+      .attr("font-weight", 600)
+      .style("font-family", LEVEL_FONT_FAMILY)
+      .attr("fill", NORM.axisText)
+      .text(`${dynamicLegend.title}：`);
+    lx += textWidth(`${dynamicLegend.title}：`, 10) + 6;
+    for (const item of dynamicLegend.items) {
+      const itemW = 30 + textWidth(item.label, 9.6) + 14;
+      if (lx + itemW > plotRight - 4) break;
+      const iconWrap = lg.append("g").attr("transform", `translate(${lx},${legY})`);
+      iconWrap.html(item.svg);
+      lg.append("text")
+        .attr("x", lx + 33).attr("y", legY + 10)
+        .attr("font-size", 9.6)
+        .style("font-family", LEVEL_FONT_FAMILY)
+        .attr("fill", NORM.axisText)
+        .text(item.label);
+      lx += itemW;
     }
   }
 

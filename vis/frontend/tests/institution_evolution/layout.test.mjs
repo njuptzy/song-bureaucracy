@@ -28,32 +28,37 @@ await (async () => {
     org: { id, intervals: [{ start, end, parents }] }, y, h: 10, stripe: 10,
   });
 
-  test('actual family contour releases a reused row after its child ends', () => {
+  test('actual family contour releases a reused row after its child ends (Scheme B inner pad = 9px)', () => {
     const parent = item(2, [1], 0, 100, 0);
     const child = item(3, [2], 20, 30, 30);
     const unrelated = item(4, [1], 50, 90, 30);
     const { band, path } = geometry([parent, child, unrelated]);
-    // At 50–90 the bottom stays at 10, not at the child's former bottom (43).
+    // At 50–90 the bottom stays at 10, not at the child's former bottom (30 + 10 + 9 = 49).
     assert.equal(path(band, parent.org, parent.org.intervals[0], 0, 10, { frame: true }),
-      'M0,0 H100 V10 H90 V10 H50 V10 H30 V43 H20 V10 H0 Z');
+      'M0,0 H100 V10 H90 V10 H50 V10 H30 V49 H20 V10 H0 Z');
   });
 
-  test('actual family contour releases a child at its transfer boundary', () => {
+  test('actual family contour releases a child at its transfer boundary (Scheme B inner pad = 9px)', () => {
     const parent = item(2, [1], 0, 100, 0);
     const child = item(3, [2], 0, 40, 30);
     child.org.intervals.push({ start: 40, end: 100, parents: [1] });
     const grandchild = item(4, [3], 40, 100, 60);
     const { band, path } = geometry([parent, child, grandchild]);
     assert.equal(path(band, parent.org, parent.org.intervals[0], 0, 10, { frame: true }),
-      'M0,0 H100 V10 H40 V43 H0 Z');
+      'M0,0 H100 V10 H40 V49 H0 Z');
   });
 
-  test('inset and open root edge preserve the temporal bottom boundary', () => {
+  test('inset and open root edge preserve the temporal bottom boundary and graduated Scheme B margins', () => {
     const parent = item(2, [1], 0, 100, 0), child = item(3, [2], 20, 30, 30);
     const { band, path } = geometry([parent, child]);
     assert.equal(path(band, parent.org, parent.org.intervals[0], 0, 10,
       { frame: true, leftInset: 2, rightInset: 3, openLeft: true }),
-      'M2,0 H97 V10 H30 V43 H20 V10 H2');
+      'M2,0 H97 V10 H30 V49 H20 V10 H2');
+    // 2-level nesting (parent -> child -> grandchild) uses Scheme B mid bottom pad = 12px (60 + 10 + 12 = 82)
+    const grand = item(4, [3], 20, 30, 60);
+    const nested = geometry([parent, child, grand]);
+    assert.equal(nested.path(nested.band, parent.org, parent.org.intervals[0], 0, 10, { frame: true }),
+      'M0,0 H100 V10 H30 V82 H20 V10 H0 Z');
   });
 })();
 

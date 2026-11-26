@@ -11,6 +11,8 @@
  *   或从第 2 层经顶部面包屑钻取进入任意下级机构完整沿革详图。
  */
 
+import { resolveLinkChangeType } from "./evolution_encoding.js";
+
 const EPS = 1e-6;
 
 export const LAYER_THRESHOLDS = Object.freeze({
@@ -452,16 +454,44 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
   }
 
   const memberMetaById = new Map();
-  const groups = new Map();
   const resolvedRootTitle = rootTitle
     || allOrgs.find((org) => rootIdSet.has(org.id))?.title
     || "";
 
+  // 提取根机构终结承接机构 ID（纯数据驱动，用于识别顶栏承接关联外流 Band 2，零机构硬编码）
+  const terminalSuccessorIds = new Set();
+  for (const org of allOrgs) {
+    if (!rootIdSet.has(org.id)) continue;
+    const realSpans = (org.intervals || []).filter((s) => !s.displayOnly);
+    const lastSpan = realSpans.at(-1);
+    for (const target of lastSpan?.exit?.to || []) {
+      if (target?.id != null && !familyIds.has(target.id)) terminalSuccessorIds.add(target.id);
+    }
+  }
+
+  // 把外部归属轨迹按时间戳切分为真实先后阶段（同刻并列外部上级归入同一阶段）
+  const splitTrailStages = (trail) => {
+    const stages = [];
+    for (const step of trail || []) {
+      const m = Number.isFinite(step.start) ? step.start : null;
+      const last = stages.at(-1);
+      const sameMoment = last != null && (
+        (last.moment == null && m == null)
+        || (Number.isFinite(last.moment) && Number.isFinite(m) && Math.abs(last.moment - m) < 0.05)
+      );
+      if (sameMoment) last.steps.push({ ...step, moment: m });
+      else stages.push({ moment: m, steps: [{ ...step, moment: m }] });
+    }
+    return stages;
+  };
+
+  // 第一遍：收集全部直属机构的完整外部轨迹，统计各最终外部上级的全局权重
+  const rawMembers = [];
+  const globalFinalFreq = new Map();
   for (const org of drawableDirect) {
     const descendants = descendantCountOf(org.id);
     const links = linkCountByOrg.get(org.id) || 0;
     const staffCount = (model?.staffByOrg?.get(org.id) || []).length;
-    // 仅将统辖 >=3 个后裔机构的大型直属部门单列为「下辖分支」，避免把只有 1-2 个附设机构的普通专署拆离「仅隶属」主簇
     const sig = externalAffiliationSignature(org, model, familyIds, {
       hasSubtree: descendants >= 3,
       rootTitle: resolvedRootTitle,
@@ -470,10 +500,14 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
     const start = Math.max(r0, Math.min(...realSpans.map((span) => span.start)));
     const end = Math.min(r1, Math.max(...realSpans.map((span) => span.end)));
     const drillable = org.entityType !== "官职";
-    // 仅对含下属层级或拥有多条演变连线的复杂机构常驻显示「进入详图 ↗」徽标；
-    // 其余机构保持画布清爽，选中时自动显出徽标，双击任意条带均可进入第 3 层详图。
     const highlightDrill = drillable && (descendants > 0 || links >= 2);
-    const meta = {
+    const stages = splitTrailStages(sig.trail);
+    if (!sig.isRootOnly && !sig.isPreEntry && stages.length) {
+      for (const step of stages.at(-1).steps) {
+        globalFinalFreq.set(step.parentId, (globalFinalFreq.get(step.parentId) || 0) + 1);
+      }
+    }
+    rawMembers.push({
       org,
       id: org.id,
       title: org.title,
@@ -486,22 +520,63 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
       highlightDrill,
       signature: sig,
       trail: sig.trail,
+      stages,
+    });
+  }
+
+  // 选择成员在最终阶段的主外部上级：共享度优先；同刻并列含顶栏承接机构与具体部门时优先归入具体部门外袖
+  const pickPrimaryFinalStep = (stages) => {
+    const lastStage = stages?.at(-1);
+    if (!lastStage?.steps?.length) return null;
+    return lastStage.steps.slice().sort((a, b) => {
+      const fa = globalFinalFreq.get(a.parentId) || 0;
+      const fb = globalFinalFreq.get(b.parentId) || 0;
+      if (fb !== fa) return fb - fa;
+      const aTerm = terminalSuccessorIds.has(a.parentId) ? 1 : 0;
+      const bTerm = terminalSuccessorIds.has(b.parentId) ? 1 : 0;
+      if (aTerm !== bTerm) return aTerm - bTerm;
+      return a.parentId - b.parentId;
+    })[0];
+  };
+
+  // 第二遍：第 1 层按「最终主要外部去向」凝练合簇（保留每个成员的完整 trail 供第 2 层原地展开）
+  const groups = new Map();
+  const resolveMacroClusterKey = (sig, stages) => {
+    if (sig.isRootOnly) return { key: sig.key, label: sig.label, primaryFinal: null, isPreEntry: false };
+    if (sig.isPreEntry) {
+      const first = stages[0]?.steps?.[0];
+      if (!first) return { key: sig.key, label: sig.label, primaryFinal: null, isPreEntry: true };
+      return { key: `ext:pre:${first.parentId}`, label: `源自${first.parentTitle}`, primaryFinal: first, isPreEntry: true };
+    }
+    const primaryFinal = pickPrimaryFinalStep(stages);
+    if (!primaryFinal) return { key: sig.key, label: sig.label, primaryFinal: null, isPreEntry: false };
+    return {
+      key: `ext:${primaryFinal.parentId}`,
+      label: `${primaryFinal.parentTitle}系`,
+      primaryFinal,
+      isPreEntry: false,
     };
-    memberMetaById.set(org.id, meta);
-    if (!groups.has(sig.key)) {
-      groups.set(sig.key, {
-        key: sig.key,
-        label: sig.label,
-        trail: sig.trail,
-        isRootOnly: sig.isRootOnly,
-        isSubtreeGroup: sig.isSubtreeGroup,
-        isPreEntry: Boolean(sig.isPreEntry),
+  };
+
+  for (const meta of rawMembers) {
+    memberMetaById.set(meta.id, meta);
+    const { key, label, primaryFinal, isPreEntry } = resolveMacroClusterKey(meta.signature, meta.stages);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        label,
+        trail: primaryFinal ? [primaryFinal] : [],
+        primaryFinalId: primaryFinal?.parentId ?? null,
+        primaryFinalTitle: primaryFinal?.parentTitle ?? null,
+        isRootOnly: meta.signature.isRootOnly,
+        isSubtreeGroup: meta.signature.isSubtreeGroup,
+        isPreEntry,
         isTailOverflow: false,
         members: [],
         undatedMembers: [],
       });
     }
-    groups.get(sig.key).members.push(meta);
+    groups.get(key).members.push(meta);
   }
 
   // 把带明确外部归属的未定年直属机构挂到对应簇，其余归入根内未定年池
@@ -511,8 +586,10 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
       hasSubtree: descendantCountOf(org.id) > 0,
       rootTitle: resolvedRootTitle,
     });
-    if (groups.has(sig.key)) {
-      groups.get(sig.key).undatedMembers.push(org);
+    const stages = splitTrailStages(sig.trail);
+    const { key } = resolveMacroClusterKey(sig, stages);
+    if (groups.has(key)) {
+      groups.get(key).undatedMembers.push(org);
     } else {
       rootUndated.push(org);
     }
@@ -532,15 +609,92 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
   const finalizeGroup = (group) => {
     const starts = group.members.map((m) => m.start);
     const ends = group.members.map((m) => m.end);
-    const transitionMoments = group.trail.map((step, idx) => {
-      const vals = group.members
-        .map((m) => m.trail[idx]?.start)
-        .filter((v) => Number.isFinite(v));
-      return vals.length ? Math.min(...vals) : step.start;
-    });
+    // 统计簇内成员共享的中段转隶上级与最终阶段并列上级（纯数据推导）
+    let finalStageMoment = null;
+    const finalStageMap = new Map();
+    const midHopCounts = new Map();
+    let coLinksTerminalSuccessor = false;
+    for (const m of group.members) {
+      const stages = m.stages || [];
+      const lastStage = stages.at(-1);
+      if (lastStage) {
+        if (Number.isFinite(lastStage.moment) && (finalStageMoment == null || lastStage.moment < finalStageMoment)) {
+          finalStageMoment = lastStage.moment;
+        }
+        for (const step of lastStage.steps) {
+          if (!finalStageMap.has(step.parentId)) finalStageMap.set(step.parentId, { id: step.parentId, title: step.parentTitle, count: 0 });
+          finalStageMap.get(step.parentId).count += 1;
+          if (terminalSuccessorIds.has(step.parentId)) coLinksTerminalSuccessor = true;
+        }
+      }
+      if (!group.isPreEntry && stages.length >= 2) {
+        const hop0 = stages[0].steps[0];
+        if (hop0 && hop0.parentId !== group.primaryFinalId) {
+          const prev = midHopCounts.get(hop0.parentId) || { id: hop0.parentId, title: hop0.parentTitle, count: 0, earliest: Infinity };
+          prev.count += 1;
+          const hm = stages[0].moment ?? hop0.start;
+          if (Number.isFinite(hm) && hm < prev.earliest) prev.earliest = hm;
+          midHopCounts.set(hop0.parentId, prev);
+        }
+      }
+    }
+
+    // 若簇内严格过半数成员（2 机构时须全部共享，>=3 机构时须过半）共享同一中段转隶上级，保留清晰多跳轨迹与标题
+    const sharedMid = [...midHopCounts.values()]
+      .filter((entry) => (group.members.length === 1 ? entry.count === 1 : entry.count > group.members.length / 2))
+      .sort((a, b) => b.count - a.count || a.earliest - b.earliest)[0] || null;
+    const trail = [];
+    if (sharedMid && group.primaryFinalId != null) {
+      trail.push({
+        parentId: sharedMid.id,
+        parentTitle: sharedMid.title,
+        start: Number.isFinite(sharedMid.earliest) ? sharedMid.earliest : null,
+        phase: "post_exit",
+      });
+    }
+    if (group.primaryFinalId != null) {
+      trail.push({
+        parentId: group.primaryFinalId,
+        parentTitle: group.primaryFinalTitle,
+        start: finalStageMoment,
+        phase: group.isPreEntry ? "pre_entry" : "post_exit",
+      });
+    }
+
+    // 若簇内全部成员在最终阶段共同隶属同一组并列上级（如单机构左藏库或全体四园苑），完整保留并列标题
+    const unanimousFinal = [...finalStageMap.values()]
+      .filter((entry) => entry.count === group.members.length)
+      .sort((a, b) => (a.id === group.primaryFinalId ? -1 : b.id === group.primaryFinalId ? 1 : a.id - b.id));
+    const finalStageTitles = unanimousFinal.length
+      ? unanimousFinal.map((e) => e.title)
+      : (group.primaryFinalTitle ? [group.primaryFinalTitle] : []);
+    const finalStageIds = unanimousFinal.length
+      ? unanimousFinal.map((e) => e.id)
+      : (group.primaryFinalId != null ? [group.primaryFinalId] : []);
+
+    let label = group.label;
+    if (!group.isRootOnly && !group.isPreEntry && !group.isTailOverflow && group.primaryFinalTitle) {
+      if (sharedMid) {
+        label = `${sharedMid.title} → ${finalStageTitles.join("、")}`;
+      } else if (finalStageTitles.length >= 2) {
+        label = finalStageTitles.join("、");
+      } else {
+        label = `${group.primaryFinalTitle}系`;
+      }
+    }
+
+    const transitionMoments = trail.map((step) => step.start);
     const firstTransition = transitionMoments.find((v) => Number.isFinite(v)) ?? Math.max(...ends);
     return {
       ...group,
+      label,
+      trail,
+      sharedMidHop: sharedMid,
+      coLinksTerminalSuccessor,
+      primaryExternalId: group.primaryFinalId ?? null,
+      finalStageTitles,
+      finalStageIds,
+      finalStageMoment,
       count: group.members.length,
       kind: group.members.length === 1 ? "single_ribbon" : "stacked_cluster",
       minStart: starts.length ? Math.min(...starts) : r0,
@@ -568,159 +722,186 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
       key: "ext:other",
       label: "其他去向",
       trail: [],
+      primaryFinalId: null,
+      primaryFinalTitle: null,
       isRootOnly: false,
       isSubtreeGroup: false,
+      isPreEntry: false,
       isTailOverflow: true,
       members: overflowMembers,
       undatedMembers: overflowUndated,
       sourceTrackCount: overflowTracks.length,
     });
-    // 尾簇无论含多少零星机构，只要由多条零星去向折入就按簇卡展现
     if (tailOverflowCluster.count >= 2) tailOverflowCluster.kind = "stacked_cluster";
   }
 
-  // 按时间戳把轨迹切分为真实先后阶段（同一时刻并列外部上级归入同一阶段，绝不伪造先后跳点）
-  const stagesOfTrack = (track) => {
-    const stages = [];
-    for (let i = 0; i < (track.trail || []).length; i += 1) {
-      const step = track.trail[i];
-      const moment = track.transitionMoments?.[i] ?? step.start;
-      const lastStage = stages.at(-1);
-      const sameMoment = lastStage != null && (
-        (lastStage.moment == null && moment == null)
-        || (Number.isFinite(lastStage.moment) && Number.isFinite(moment) && Math.abs(lastStage.moment - moment) < 0.05)
-      );
-      if (sameMoment) {
-        lastStage.steps.push({ ...step, moment });
-      } else {
-        stages.push({ moment: Number.isFinite(moment) ? moment : null, steps: [{ ...step, moment }] });
+  // 构建外部上级真实父子嵌套索引：同时读取后端 externalParents.parentId 与 externalAffiliations.supersededBy
+  const externalParentLookup = new Map((model?.externalParents || []).map((ep) => [ep.id, ep]));
+  const externalAncestorMap = new Map();
+  for (const ep of model?.externalParents || []) {
+    if (ep?.parentId != null && ep.parentId !== ep.id && !familyIds.has(ep.parentId)) {
+      externalAncestorMap.set(ep.id, {
+        id: ep.parentId,
+        title: ep.parentTitle || externalParentLookup.get(ep.parentId)?.title || String(ep.parentId),
+      });
+    }
+  }
+  for (const org of allOrgs) {
+    for (const item of org?.externalAffiliations || []) {
+      if (item?.supersededBy != null && item.parentId != null && !familyIds.has(item.parentId)) {
+        if (!externalAncestorMap.has(item.supersededBy)) {
+          externalAncestorMap.set(item.supersededBy, {
+            id: item.parentId,
+            title: item.parentTitle || externalParentLookup.get(item.parentId)?.title || String(item.parentId),
+          });
+        }
       }
     }
-    return stages;
-  };
-
-  // 统计各外部上级在最终阶段被多少机构共同指向，使同刻并列上级优先锚定到共享度更高的独立套框
-  const finalParentWeight = new Map();
-  const trackStagesByKey = new Map();
-  for (const track of keptExternal) {
-    const stages = stagesOfTrack(track);
-    trackStagesByKey.set(track.key, stages);
-    const lastStage = stages.at(-1);
-    if (!lastStage) continue;
-    for (const step of lastStage.steps) {
-      finalParentWeight.set(step.parentId, (finalParentWeight.get(step.parentId) || 0) + track.count);
-    }
   }
 
-  const primaryFinalStepOf = (track) => {
-    const stages = trackStagesByKey.get(track.key) || [];
-    const lastStage = stages.at(-1);
-    if (!lastStage?.steps?.length) return null;
-    return lastStage.steps.slice().sort(
-      (a, b) => (finalParentWeight.get(b.parentId) || 0) - (finalParentWeight.get(a.parentId) || 0)
-        || a.parentId - b.parentId,
-    )[0];
-  };
-  const hasRealMidHop = (track) => !track.isPreEntry && (trackStagesByKey.get(track.key)?.length || 0) >= 2;
-
-  // 统计每个主外部套框的总机构数与最早转入时刻，确保同一外部套框下的所有轨道严格连续相邻、绝不横跨无关轨道
-  const sleeveGroupStats = new Map();
-  for (const track of keptExternal) {
-    const primary = primaryFinalStepOf(track);
-    const pid = primary?.parentId ?? 0;
-    const prev = sleeveGroupStats.get(pid) || { count: 0, firstMoment: Infinity };
-    prev.count += track.count;
-    if (Number.isFinite(primary?.moment) && primary.moment < prev.firstMoment) prev.firstMoment = primary.moment;
-    sleeveGroupStats.set(pid, prev);
-  }
-
-  const orderedExternal = keptExternal.slice().sort((a, b) => {
-    const aPre = a.isPreEntry ? 0 : 1;
-    const bPre = b.isPreEntry ? 0 : 1;
-    if (aPre !== bPre) return aPre - bPre;
-    const fa = primaryFinalStepOf(a)?.parentId ?? 0;
-    const fb = primaryFinalStepOf(b)?.parentId ?? 0;
-    if (fa !== fb) {
-      const sa = sleeveGroupStats.get(fa) || { count: 0, firstMoment: Infinity };
-      const sb = sleeveGroupStats.get(fb) || { count: 0, firstMoment: Infinity };
-      return sb.count - sa.count || sa.firstMoment - sb.firstMoment || fa - fb;
-    }
-    const am = hasRealMidHop(a) ? 1 : 0;
-    const bm = hasRealMidHop(b) ? 1 : 0;
-    if (am !== bm) return am - bm;
-    return b.count - a.count || a.firstTransition - b.firstTransition || a.key.localeCompare(b.key);
-  });
-
-  const tracks = [];
-  if (subtreeGroup) tracks.push(finalizeGroup(subtreeGroup));
-  if (rootOnlyGroup) tracks.push(finalizeGroup(rootOnlyGroup));
-  tracks.push(...orderedExternal);
-  if (tailOverflowCluster) tracks.push(tailOverflowCluster);
-
-  // 为每个保留的外部机构构建独立外部套框元信息（按主最终去向严格邻接分组，绝不把不同外部机构拼进假框）
-  const externalParentLookup = new Map((model?.externalParents || []).map((ep) => [ep.id, ep]));
+  // 构建独立外部套框元信息并识别根期内早退中段外袖（role = "mid_era"）与底部早退承接外袖（role = "bottom_destination"）
   const externalSleeveMap = new Map();
-  for (const track of orderedExternal) {
-    const primary = primaryFinalStepOf(track);
-    if (!primary) continue;
-    const stages = trackStagesByKey.get(track.key) || [];
-    const lastStage = stages.at(-1);
-    track.primaryExternalId = primary.parentId;
-    track.finalStageTitles = lastStage ? lastStage.steps.map((s) => s.parentTitle) : [primary.parentTitle];
-    track.finalStageMoment = lastStage?.moment ?? primary.moment ?? null;
-    if (!externalSleeveMap.has(primary.parentId)) {
-      const meta = externalParentLookup.get(primary.parentId);
-      externalSleeveMap.set(primary.parentId, {
-        id: primary.parentId,
-        title: primary.parentTitle,
+  for (const track of keptExternal) {
+    const pid = track.primaryExternalId;
+    if (pid == null) continue;
+    if (!externalSleeveMap.has(pid)) {
+      const meta = externalParentLookup.get(pid);
+      const ancestor = externalAncestorMap.get(pid) || null;
+      externalSleeveMap.set(pid, {
+        id: pid,
+        title: track.primaryFinalTitle || meta?.title || String(pid),
+        parentSleeveId: ancestor?.id ?? null,
+        parentSleeveTitle: ancestor?.title ?? null,
         spans: meta?.spans?.length ? meta.spans : [],
         trackKeys: [],
         firstMoment: Infinity,
         maxFinalMoment: -Infinity,
         maxTrackEnd: -Infinity,
         role: track.isPreEntry ? "pre_entry" : "destination",
+        viaMidSleeveId: null,
+        viaMidStartMoment: null,
       });
     }
-    const sleeve = externalSleeveMap.get(primary.parentId);
+    const sleeve = externalSleeveMap.get(pid);
     if (!sleeve.trackKeys.includes(track.key)) sleeve.trackKeys.push(track.key);
-    if (Number.isFinite(primary.moment)) {
-      if (primary.moment < sleeve.firstMoment) sleeve.firstMoment = primary.moment;
-      if (primary.moment > sleeve.maxFinalMoment) sleeve.maxFinalMoment = primary.moment;
+    const fm = track.finalStageMoment;
+    if (Number.isFinite(fm)) {
+      if (fm < sleeve.firstMoment) sleeve.firstMoment = fm;
+      if (fm > sleeve.maxFinalMoment) sleeve.maxFinalMoment = fm;
     }
     if (Number.isFinite(track.maxEnd) && track.maxEnd > sleeve.maxTrackEnd) sleeve.maxTrackEnd = track.maxEnd;
   }
-  // 判定某外部套框是否完全属于根机构活跃期内的早退中段归属（例如 1005 迁出且无任何 1070+ 迁出成员）：
-  // 这类套框应留在真实历史时段 [maxEnd, rootEnd]，而不应推入根机构终结后的右侧去向区（如 1082—1279）。
+
+  // 判定纯根期内早退中段外袖（如 1005 迁出至提举库务司，远早于根终结）
+  const midEraSleeveIds = new Set();
   for (const sleeve of externalSleeveMap.values()) {
     if (sleeve.role === "destination"
       && Number.isFinite(sleeve.maxFinalMoment) && sleeve.maxFinalMoment < r1 - 15
       && Number.isFinite(sleeve.maxTrackEnd) && sleeve.maxTrackEnd < r1 - 15) {
       sleeve.role = "mid_era";
+      midEraSleeveIds.add(sleeve.id);
     }
   }
+
+  // 识别与早退中段外袖共享同一早退起点（如均于 1005 转入提举库务司，后于 1071/1082 转隶将作监）的下游外袖，
+  // 将两者归入底部早退收口区（Band 5），由根外框底缘顺势收口后向下弯出进入独立中段外框与底部承接外框
+  const earlyExitBundles = [];
+  const earlyExitTrackMap = new Map();
+  for (const midId of midEraSleeveIds) {
+    const midSleeve = externalSleeveMap.get(midId);
+    const midTracks = keptExternal.filter((t) => t.primaryExternalId === midId);
+    const downstreamTracks = keptExternal.filter((t) => t.primaryExternalId !== midId
+      && t.sharedMidHop?.id === midId
+      && Number.isFinite(t.sharedMidHop.earliest)
+      && t.sharedMidHop.earliest < r1 - 15);
+    const bundleTracks = [...midTracks, ...downstreamTracks];
+    if (!bundleTracks.length) continue;
+    const midMeta = externalParentLookup.get(midId);
+    const exitMoment = Math.min(
+      ...midTracks.map((t) => (Number.isFinite(t.finalStageMoment) ? t.finalStageMoment : t.maxEnd)),
+      ...downstreamTracks.map((t) => t.sharedMidHop.earliest),
+    );
+    const downstreamSleeves = [];
+    for (const dt of downstreamTracks) {
+      const ds = externalSleeveMap.get(dt.primaryExternalId);
+      if (ds && ds.role === "destination") {
+        ds.role = "bottom_destination";
+        ds.viaMidSleeveId = midId;
+        ds.viaMidStartMoment = exitMoment;
+        downstreamSleeves.push(ds);
+      }
+      dt.earlyExitGroupId = midId;
+      dt.earlyExitMoment = dt.sharedMidHop.earliest;
+      earlyExitTrackMap.set(dt.key, midId);
+    }
+    for (const mt of midTracks) {
+      mt.earlyExitGroupId = midId;
+      mt.earlyExitMoment = Number.isFinite(mt.finalStageMoment) ? mt.finalStageMoment : mt.maxEnd;
+      earlyExitTrackMap.set(mt.key, midId);
+    }
+    earlyExitBundles.push({
+      midSleeveId: midId,
+      midTitle: midSleeve?.title || midMeta?.title || String(midId),
+      midSpans: midSleeve?.spans || midMeta?.spans || [],
+      exitMoment,
+      midTrackKeys: midTracks.map((t) => t.key),
+      downstreamTrackKeys: downstreamTracks.map((t) => t.key),
+      downstreamSleeveIds: downstreamSleeves.map((s) => s.id),
+    });
+  }
+
+  // 通用四段式轨道排序（完全数据驱动，零机构硬编码）：
+  // 1) Band 1：根机构核心下辖分支（root:subtrees，置顶紧贴多阶段顶带并导出核心花青职事脉线）；
+  // 2) Band 2：与顶栏承接机构嵌套或共隶的外部去向（向上轻折入顶栏下首位外框）；
+  // 3) Band 3：仅隶属根机构专署（root:only，自然隔开上折带与下折带）；
+  // 4) Band 4：常规期末外流（按规模降序，同角向下平行折出）；
+  // 5) Band 5：根期内早退底缘收口区（早退中段外框 + 其下游承接外框，位于根框最底端供外框底缘顺势向上收口）。
+  const isSuccessorLinkedTrack = (track) => {
+    if (track.isPreEntry || earlyExitTrackMap.has(track.key)) return false;
+    const sl = externalSleeveMap.get(track.primaryExternalId);
+    if (sl?.parentSleeveId != null && terminalSuccessorIds.has(sl.parentSleeveId)) return true;
+    if (track.coLinksTerminalSuccessor) return true;
+    return false;
+  };
+  const preEntryTracks = keptExternal.filter((t) => t.isPreEntry)
+    .sort((a, b) => b.count - a.count || a.firstTransition - b.firstTransition);
+  const topLinkedTracks = keptExternal.filter(isSuccessorLinkedTrack)
+    .sort((a, b) => b.count - a.count || a.firstTransition - b.firstTransition);
+  const regularDestTracks = keptExternal.filter((t) => !t.isPreEntry && !earlyExitTrackMap.has(t.key) && !isSuccessorLinkedTrack(t))
+    .sort((a, b) => b.count - a.count || a.firstTransition - b.firstTransition || a.key.localeCompare(b.key));
+  const earlyExitTracks = earlyExitBundles.flatMap((bundle) => [
+    ...bundle.midTrackKeys.map((k) => keptExternal.find((t) => t.key === k)).filter(Boolean),
+    ...bundle.downstreamTrackKeys.map((k) => keptExternal.find((t) => t.key === k)).filter(Boolean),
+  ]);
+
+  const tracks = [];
+  if (subtreeGroup) tracks.push(finalizeGroup(subtreeGroup));
+  tracks.push(...preEntryTracks);
+  tracks.push(...topLinkedTracks);
+  if (rootOnlyGroup) tracks.push(finalizeGroup(rootOnlyGroup));
+  tracks.push(...regularDestTracks);
+  tracks.push(...earlyExitTracks);
+  if (tailOverflowCluster) tracks.push(tailOverflowCluster);
+
   const externalSleeves = [...externalSleeveMap.values()];
 
-  // 统计真实中段转隶上级（严格要求存在先后两个不同时刻的外部阶段，且轨道在根期结束前早退留出真实横向空位）
+  // 统计未进入早退底缘收口区的其余中段转隶上级（兼容无独立 mid_era 轨的单条多跳情况）
   const midSleeveMap = new Map();
-  for (const track of orderedExternal) {
-    if (!hasRealMidHop(track)) continue;
+  for (const track of regularDestTracks) {
+    if (!track.sharedMidHop) continue;
     if (track.maxEnd >= r1 - 5) continue;
-    const stages = trackStagesByKey.get(track.key) || [];
-    const firstStage = stages[0];
-    const hop0 = firstStage?.steps?.[0];
-    if (!hop0) continue;
-    const hop0Moment = firstStage.moment ?? hop0.start;
-    if (!midSleeveMap.has(hop0.parentId)) {
-      midSleeveMap.set(hop0.parentId, {
-        id: hop0.parentId,
-        title: hop0.parentTitle,
+    const hop0 = track.sharedMidHop;
+    if (!midSleeveMap.has(hop0.id)) {
+      midSleeveMap.set(hop0.id, {
+        id: hop0.id,
+        title: hop0.title,
         trackKeys: [],
         startMoment: Infinity,
       });
     }
-    const ms = midSleeveMap.get(hop0.parentId);
+    const ms = midSleeveMap.get(hop0.id);
     if (!ms.trackKeys.includes(track.key)) ms.trackKeys.push(track.key);
-    if (Number.isFinite(hop0Moment) && hop0Moment < ms.startMoment) ms.startMoment = hop0Moment;
+    if (Number.isFinite(hop0.earliest) && hop0.earliest < ms.startMoment) ms.startMoment = hop0.earliest;
   }
   const midSleeves = [...midSleeveMap.values()];
 
@@ -757,6 +938,7 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
     trackByKey,
     externalSleeves,
     midSleeves,
+    earlyExitBundles,
     memberMetaById,
     clusterKeyOfOrg,
   };
@@ -894,7 +1076,9 @@ export function layoutExpandedCluster(cluster, model, x, options = {}) {
     const key = `${link.source}>${link.target}:${Number.isFinite(link.moment) ? link.moment.toFixed(3) : "u"}`;
     if (linkSeen.has(key)) continue;
     linkSeen.add(key);
-    internalLinks.push(link);
+    const evidence = model?.relationEvidence?.[link.evidenceKey] || null;
+    const visualKind = resolveLinkChangeType(link, evidence);
+    internalLinks.push({ ...link, visualKind });
     adj.get(link.source).add(link.target);
     adj.get(link.target).add(link.source);
   }
@@ -938,7 +1122,7 @@ export function layoutExpandedCluster(cluster, model, x, options = {}) {
   const itemPosById = new Map();
   let yCursor = headerH + padY;
 
-  // 1. 排布演变链组（邻接行；链内 1 对 1 首尾紧接或先后衔接的成员直接共用同一水平行）
+  // 1. 排布演变链组（邻接行；同源改名链强制共轨首尾衔接，其余 1 对 1 首尾紧接成员共用同行）
   for (let cIndex = 0; cIndex < chainComponents.length; cIndex += 1) {
     const comp = chainComponents[cIndex];
     const startRowIndex = rows.length;
@@ -946,16 +1130,30 @@ export function layoutExpandedCluster(cluster, model, x, options = {}) {
     for (const member of comp) {
       const bounds = visualBounds(member);
       let chosenRow = null;
+      // 优先检查是否存在同源改名直连（强制保证改名链落在同一连续水平轨）
       for (const row of compRows) {
         const last = row.items.at(-1);
-        const directlyLinked = internalLinks.some(
-          (l) => (l.source === last.id && l.target === member.id) || (l.source === member.id && l.target === last.id),
+        const renameLink = internalLinks.find(
+          (l) => (l.source === last.id && l.target === member.id)
+            && (l.visualKind === "rename" || l.kind === "rename"),
         );
-        // 首尾相接（如改名/合署同年无缝交接）时 bounds.x0 === last.x1，允许紧贴同行排列
-        const clear = last.end <= member.start + 0.15 && bounds.x0 >= last.x1 - 2;
-        if (directlyLinked && clear) {
+        if (renameLink && last.end <= member.start + 1.0 && bounds.x0 >= last.x1 - 4) {
           chosenRow = row;
           break;
+        }
+      }
+      if (!chosenRow) {
+        for (const row of compRows) {
+          const last = row.items.at(-1);
+          const directlyLinked = internalLinks.some(
+            (l) => (l.source === last.id && l.target === member.id) || (l.source === member.id && l.target === last.id),
+          );
+          // 首尾相接（如改名/合署同年无缝交接）时 bounds.x0 === last.x1，允许紧贴同行排列
+          const clear = last.end <= member.start + 0.15 && bounds.x0 >= last.x1 - 2;
+          if (directlyLinked && clear) {
+            chosenRow = row;
+            break;
+          }
         }
       }
       if (!chosenRow) {

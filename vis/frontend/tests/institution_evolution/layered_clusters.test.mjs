@@ -13,11 +13,34 @@ import {
 import { measureLayeredView, renderBreadcrumbBar } from "../../src/institution_evolution/layered_renderer.js";
 import { packRootStripRuns } from "../../src/institution_evolution/renderer.js";
 import {
+  EVENT_GLYPHS_ENABLED,
+  MINERAL_SLEEVE_PALETTES,
+  NORM,
+  SCHEME_B,
+  UNIFORM_BEND_ALPHA,
+  UNIFORM_BEND_RADIUS,
   buildBiArcEdgeSegment,
+  buildDynamicEncodingLegendItems,
   computeBiArcParams,
   concentricBendControlX,
+  deriveNestedSleevePalette,
+  drawActionPill,
+  drawContractingRootFrame,
+  drawDisjointBridge,
+  drawDutyVein,
+  drawEndCapBar,
+  drawNormEventGlyph,
+  drawSteppedStaffBar,
+  drawSymmetricDualParentFrame,
   endsWithReorganize,
+  extractNominalRanges,
+  formatBoundedAxisTick,
   hasExplicitStartMark,
+  pickExternalSleevePalette,
+  resolveEventChangeTypes,
+  resolveLinkChangeType,
+  schemeBBottomPad,
+  solveUniformCorridorCurve,
   splitPossiblePixelRanges,
 } from "../../src/institution_evolution/evolution_encoding.js";
 import { distribute, warpAt } from "../../src/institution_evolution/time_warp.js";
@@ -173,17 +196,18 @@ test("buildLayeredClusters 严格按外部去向序列聚类，单机构保持�
 
   assert.equal(res.datedDirectCount, 9);
   assert.equal(res.undatedDirect.length, 1);
-  assert.equal(res.defaultLayer, "macro", "9 个直属但有 4 条外部去向轨（>3）应进入第 1 层宏观");
+  // 第 1 层按最终主要去向合簇：左藏库（太府寺、尚书省户部）自动并入「太府寺系 ×3」（第 2 层展开保留其完整双上级 trail），
+  // 军器监仅 1 个机构保持 single_ribbon，提举库务司 → 将作监聚为 2 机构叠卡
   assert.equal(res.trackByKey.get("ext:532").kind, "single_ribbon");
   assert.equal(res.trackByKey.get("ext:608").kind, "stacked_cluster");
-  assert.equal(res.trackByKey.get("ext:608").count, 2);
-  assert.equal(res.trackByKey.get("ext:227>1999").label, "提举库务司 → 将作监");
-  assert.equal(res.trackByKey.get("ext:608>1368").label, "太府寺、尚书省户部");
-  assert.equal(res.trackByKey.get("ext:608>1368").kind, "single_ribbon");
-  // 同刻并列「太府寺、尚书省户部」锚定到共享度更高的「太府寺」套框，绝不裂出多余假框或错判中段套框
+  assert.equal(res.trackByKey.get("ext:608").count, 3);
+  assert.equal(res.trackByKey.get("ext:608").label, "太府寺系");
+  assert.equal(res.trackByKey.get("ext:1999").label, "提举库务司 → 将作监");
+  assert.equal(res.trackByKey.get("ext:1999").count, 2);
+  assert.deepEqual(res.memberMetaById.get(50).trail.map((s) => s.parentTitle), ["太府寺", "尚书省户部"]);
+  // 独立外部套框仅按真实最终上级建立，绝不裂出多余假框
   assert.deepEqual(res.externalSleeves.map((s) => s.title).sort(), ["军器监", "太府寺", "将作监"].sort());
   assert.deepEqual(res.midSleeves.map((s) => s.title), ["提举库务司"]);
-  assert.deepEqual(res.trackByKey.get("ext:608>1368").finalStageTitles, ["太府寺", "尚书省户部"]);
 });
 
 // ── 4. 转入前旧上级（pre_entry）区分语义 ──
@@ -501,4 +525,283 @@ test("packRootStripRuns 自动为并行分设主带分道居中，evolution_enco
   assert.ok(concentricBendControlX(100, 164, 40, 10) < 132);
   assert.ok(concentricBendControlX(100, 164, -40, -10) < 132);
   assert.ok(concentricBendControlX(100, 164, -40, 10) > 132);
+});
+
+// ── 10. 2026-11-26 定稿视觉编码规范全面校验（矿物色轮、方案 B、细类解析、名存实废、区间刻度、双框交集、平底阶梯、停用微标） ──
+test("2026-11-26 定稿编码原语：矿物色轮不撞色、方案 B 留白、事件微标关闭、区间刻度禁裸点、跨轨虚桥与平底阶梯", () => {
+  // 1. 6 色宋韵低饱和矿物色轮 + 相邻防撞色 + 嵌套派生色
+  assert.equal(MINERAL_SLEEVE_PALETTES.length, 6);
+  const p1 = pickExternalSleevePalette(608);
+  const p2 = pickExternalSleevePalette(608, { usedAdjacentKey: p1.key });
+  assert.notEqual(p1.key, p2.key, "adjacent sleeves must never share identical mineral hue");
+  const nested = deriveNestedSleevePalette(p1);
+  assert.notEqual(nested.bg, p1.bg);
+  assert.equal(nested.border, p1.border);
+
+  // 2. 方案 B 留白参数（内 9 / 中 12 / 外 14，共起点左缩进 8，交集 12）
+  assert.equal(schemeBBottomPad(0), SCHEME_B.bottomPadInner);
+  assert.equal(schemeBBottomPad(1), SCHEME_B.bottomPadMid);
+  assert.equal(schemeBBottomPad(2), SCHEME_B.bottomPadOuter);
+  assert.equal(SCHEME_B.sharedStartIndent, 8);
+  assert.equal(SCHEME_B.dualIntersectPad, 12);
+
+  // 3. 细类 change_type 优先解析（区分分拆 A/B/C、合并 A/B/C、编制 E1/E2、名存实废）
+  assert.deepEqual(resolveEventChangeTypes({ type: "staffing_change", changeType: "职位合并、职位分拆" }), ["staff_merge", "staff_split"]);
+  assert.deepEqual(resolveEventChangeTypes({ type: "record", changeType: "名存实废" }), ["nominal"]);
+  assert.equal(resolveLinkChangeType({ kind: "split" }, { changeType: "整体拆分为新机构" }), "split_whole");
+  assert.equal(resolveLinkChangeType({ kind: "incorporate" }, { changeType: "部分并入" }), "merge_partial");
+  assert.equal(resolveLinkChangeType({ kind: "incorporate" }, { changeType: "并入既有机构" }), "merge_into");
+  assert.equal(resolveLinkChangeType({ kind: "merge" }, { changeType: "合成新机构" }), "merge_synth");
+  assert.equal(resolveLinkChangeType({ kind: "duty_transfer" }, { changeType: "职事转入" }), "duty_in");
+
+  // 4. 名存实废区间提取（不伪造罢废/复置）
+  const nominalOrg = mkOrg(99, "殿中省", [[960, 1126, []]], {
+    events: [
+      { id: 1, moment: 960, type: "record", changeType: "名存实废", dutyState: "none", event: "宋前期名存实废" },
+      { id: 2, moment: 1103, type: "restore", dutyState: "full", event: "崇宁二年重建殿中省，始振举其职事" },
+    ],
+  });
+  assert.deepEqual(extractNominalRanges(nominalOrg), [[960, 1103]]);
+
+  // 5. 区间刻度严禁裸点 960/1279
+  assert.equal(formatBoundedAxisTick(960, { isStart: true, isBounded: true, boundStart: 960, boundEnd: 976 }), "960–976");
+  assert.equal(formatBoundedAxisTick(1279, { isEnd: true, isBounded: true, boundStart: 1082, boundEnd: 1279 }), "1082–1279");
+  assert.equal(formatBoundedAxisTick(1082.4, { isBounded: false }), "1082");
+
+  // 6. 改置新体获得 || 始置双竖线；事件微标默认关闭
+  const reorgNew = mkOrg(88, "军器监", [[1073, 1280, []]]);
+  assert.equal(hasExplicitStartMark(reorgNew, reorgNew.intervals[0], 0, {
+    incomingLinks: [{ source: 77, target: 88, moment: 1073, kind: "reorganize" }],
+  }), true);
+  assert.equal(EVENT_GLYPHS_ENABLED, false);
+
+  // 轻量 SVG 选择集模拟器校验各原语输出几何
+  class MockSel {
+    constructor(tag = "g") { this.tag = tag; this.attrs = {}; this.styles = {}; this.children = []; this.txt = ""; }
+    append(tag) { const c = new MockSel(tag); this.children.push(c); return c; }
+    attr(k, v) { if (v !== undefined) this.attrs[k] = String(v); return this; }
+    style(k, v) { if (v !== undefined) this.styles[k] = String(v); return this; }
+    text(v) { this.txt = String(v); return this; }
+    findAll(pred) {
+      const out = [];
+      const walk = (n) => { if (pred(n)) out.push(n); for (const c of n.children) walk(c); };
+      walk(this);
+      return out;
+    }
+  }
+
+  const host = new MockSel("svg");
+  const defs = new MockSel("defs");
+  // 事件微标默认不绘
+  assert.equal(drawNormEventGlyph(host, "establish", 10, 10), null);
+  assert.equal(host.children.length, 0);
+
+  // 改置与罢废端帽统一朱砂 `#9e3b28`
+  drawEndCapBar(host, 100, 10, 30, "reorganize");
+  assert.equal(host.children.at(-1).attrs.stroke, NORM.abolishBar);
+
+  // 跨轨暂罢复置绘制平滑 S 形双细虚线（两条 path）
+  const crossBridge = drawDisjointBridge(host, 100, 180, 20, 40, { targetY0: 80, targetY1: 100 });
+  const bridgePaths = crossBridge.findAll((n) => n.tag === "path");
+  assert.equal(bridgePaths.length, 2);
+  assert.ok(bridgePaths.every((p) => p.attrs["stroke-dasharray"] === "2.4 3.2" && p.attrs.d.includes("A")));
+
+  // 根外框收口且朱砂 `|` 自动避让外流通道开口（不切断外流带）
+  const rootFrame = drawContractingRootFrame(host, {
+    x0: 20, x1: 300, topY: 10,
+    steps: [{ x: 20, bottomY: 200 }, { x: 220, bottomY: 140 }],
+    abolishedAtRight: true,
+    outflowOpenings: [[50, 75], [100, 120]],
+  });
+  const walls = rootFrame.findAll((n) => n.attrs.class === "root-abolish-wall");
+  assert.equal(walls.length, 3, "right abolish wall must split into 3 wall pieces around 2 outflow channels");
+  assert.deepEqual(walls.map((w) => [+w.attrs.y1, +w.attrs.y2]), [[10, 50], [75, 100], [120, 140]]);
+
+  // 对称交集双框 A ∩ B、花青职事脉线、平底阶梯编制与实心朱砂胶囊
+  const dual = drawSymmetricDualParentFrame(host, defs, {
+    x0: 100, x1: 240, childTop: 50, childBot: 74,
+    topParent: { title: "三省", palette: MINERAL_SLEEVE_PALETTES[0] },
+    bottomParent: { title: "枢密院", palette: MINERAL_SLEEVE_PALETTES[1] },
+  });
+  assert.ok(dual.findAll((n) => n.attrs.class === "dual-parent-intersection").length === 1);
+  assert.ok(dual.findAll((n) => n.attrs.class === "dual-parent-border-top").length === 1);
+  assert.ok(dual.findAll((n) => n.attrs.class === "dual-parent-border-bottom").length === 1);
+
+  const vein = drawDutyVein(host, { x0: 10, y0: 40, x1: 120, y1: 60, arrowEnd: true, expandPoints: [{ x: 50, y: 40 }], narrowAtX: 120 });
+  assert.ok(vein.findAll((n) => n.attrs.class === "duty-expand-dot").length === 1);
+  assert.ok(vein.findAll((n) => n.attrs.class === "duty-narrow-cap").length === 1);
+
+  const stepped = drawSteppedStaffBar(host, [
+    { x0: 20, x1: 80, numericQuota: 2, label: "主簿 2员" },
+    { x0: 80, x1: 160, numericQuota: 1, label: "1员" },
+  ], { baseY: 120, isClerk: false, hasExplicitStart: true, hasExplicitEnd: true });
+  const poly = stepped.findAll((n) => n.attrs.class === "staff-stepped-fill")[0];
+  assert.ok(poly.attrs.d.includes("V120 H20 Z"), "flat-bottom stepped bar must align strictly to baseY");
+
+  const pill = drawActionPill(host, { x: 10, y: 10, width: 46, height: 17, text: "×9 ▸" });
+  assert.equal(pill.findAll((n) => n.attrs.class === "action-pill-bg")[0].attrs.fill, NORM.pillFill);
+
+  const legDuty = buildDynamicEncodingLegendItems(["start", "abolish", "dutyVein"], { mode: "duty" });
+  assert.equal(legDuty.title, "编码图例");
+  assert.equal(legDuty.items.length, 3);
+  const legStaff = buildDynamicEncodingLegendItems(["staffOfficial", "staffQuota"], { mode: "staff" });
+  assert.equal(legStaff.title, "编制编码");
+
+  // 嵌套外部外框（由 supersededBy 纯数据驱动，如 尚书省户部 ⊃ 太府寺）+ 顶部双视角切换钮
+  const root = mkOrg(1, "甲司", [[960, 1082, []]], { scopeRole: "root", hierarchyDepth: 0 });
+  const nestedOrgs = [
+    root,
+    mkOrg(20, "左藏库", [[960, 1082]], {
+      externalAffiliations: [
+        { parentId: 1368, parentTitle: "尚书省户部", start: 1082, phase: "post_exit", time: "1082年", relationIds: [1], supersededBy: 608 },
+        { parentId: 608, parentTitle: "太府寺", start: 1082, phase: "post_exit", time: "1082年", relationIds: [2] },
+      ],
+    }),
+    mkOrg(21, "祗候库", [[960, 1082]], {
+      externalAffiliations: [
+        { parentId: 1368, parentTitle: "尚书省户部", start: 1082, phase: "post_exit", time: "1082年", relationIds: [3], supersededBy: 608 },
+        { parentId: 608, parentTitle: "太府寺", start: 1082, phase: "post_exit", time: "1082年", relationIds: [4] },
+      ],
+    }),
+    mkOrg(30, "弓弩院", [[976, 1082]], {
+      externalAffiliations: [
+        { parentId: 532, parentTitle: "军器监", start: 1082, phase: "post_exit", time: "1082年", relationIds: [5] },
+      ],
+    }),
+  ];
+  const nestedModel = mkModel(nestedOrgs, [], { range: [960, 1083] });
+  const nestedCm = buildLayeredClusters(nestedModel, { rootIds: [1], parentOf: (o) => (o.id === 1 ? null : root), range: [960, 1083], rootTitle: "甲司" });
+  const taifuSleeve = nestedCm.externalSleeves.find((s) => s.id === 608);
+  assert.equal(taifuSleeve.parentSleeveId, 1368);
+  assert.equal(taifuSleeve.parentSleeveTitle, "尚书省户部");
+  const nestedGeo = measureLayeredView({
+    model: nestedModel,
+    clusterModel: nestedCm,
+    rootPhases: extractRootGovernancePhases(nestedModel, [root], [960, 1083]),
+    rootEnd: 1082,
+    hasRightDestZone: true,
+    x: (m) => 36 + ((m - 960) / 320) * 1300,
+    plotLeft: 36,
+    plotRight: 1336,
+    width: 1380,
+  });
+  const taifuLayout = nestedGeo.sleeveLayouts.find((s) => s.sleeve.id === 608);
+  const junqiLayout = nestedGeo.sleeveLayouts.find((s) => s.sleeve.id === 532);
+  assert.equal(taifuLayout.hasOuterParent, true);
+  assert.ok(taifuLayout.x0 > taifuLayout.outerX0, "nested inner sleeve indents right by Scheme B sharedStartIndent");
+  assert.notEqual(taifuLayout.outerPalette.key, junqiLayout.palette.key, "adjacent external sleeves use distinct Song mineral palettes");
+
+  // 第 3 层顶部面包屑栏支持「职事版 / 编制版」像素锁定骨架切换
+  class FakeNav {
+    constructor(tag = "nav") { this.tagName = tag; this.className = ""; this.textContent = ""; this.hidden = true; this.attrs = {}; this.children = []; this.listeners = {}; this.ownerDocument = { createElement: (t) => new FakeNav(t) }; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    appendChild(c) { this.children.push(c); return c; }
+    replaceChildren(...items) { this.children = [...items]; }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    click() { this.listeners.click?.({ stopPropagation() {} }); }
+    findAll(cls) { const out = []; const walk = (n) => { if ((n.className || "").split(/\s+/).includes(cls)) out.push(n); for (const c of n.children) walk(c); }; walk(this); return out; }
+  }
+  const nav = new FakeNav("nav");
+  const switched = [];
+  renderBreadcrumbBar({
+    container: nav, layer: "detail", rootTitle: "左藏库", breadcrumbTrail: [],
+    detailChannel: "duty", hasStaffChannel: true,
+    onSwitchDetailChannel: (ch) => switched.push(ch),
+  });
+  assert.equal(nav.hidden, false);
+  const chBtns = nav.findAll("evo-channel-btn");
+  assert.equal(chBtns.length, 2);
+  chBtns[1].click();
+  assert.deepEqual(switched, ["staff"]);
+
+  // 14. 改隶走廊恒定曲率/恒定转角与杜绝水平直连校验
+  const sharedCurve = solveUniformCorridorCurve(
+    [{ dy: 24, spanY: 0 }, { dy: 45, spanY: 32 }, { dy: 70, spanY: 32 }, { dy: 83, spanY: 28 }],
+    112,
+  );
+  assert.ok(Math.abs(sharedCurve.alpha - UNIFORM_BEND_ALPHA) < 1e-6);
+  assert.equal(sharedCurve.radius, UNIFORM_BEND_RADIUS);
+  const pSmall = computeBiArcParams(112, 24, 10, { uniformSlope: true, targetAlpha: sharedCurve.alpha, targetRadius: sharedCurve.radius });
+  const pLarge = computeBiArcParams(112, 83, 10, { uniformSlope: true, targetAlpha: sharedCurve.alpha, targetRadius: sharedCurve.radius });
+  assert.equal(pSmall.straight, false);
+  assert.equal(pLarge.straight, false);
+  assert.ok(Math.abs(pSmall.R - pLarge.R) < 1e-6, "different dy ribbons must share identical corner radius");
+  assert.ok(Math.abs(pSmall.alpha - pLarge.alpha) < 1e-6, "different dy ribbons must share identical bend slope angle");
+  const uEdge = buildBiArcEdgeSegment(540, 652, 100, 124, { groupCenterY0: 110, groupDy: 24, params: pSmall, startOffsetX: 112 - pSmall.bendW });
+  assert.ok(uEdge.startsWith("M540,100 L") && uEdge.includes("A") && uEdge.endsWith("652,124"));
+
+  // 15. endsWithReorganize 尊重细类 changeType（合成新机构不应误判为改置终结）
+  const synthOrg = {
+    events: [{ moment: 1016, type: "reorganize", changeType: "合成新机构" }],
+  };
+  assert.equal(endsWithReorganize(synthOrg, { start: 960, end: 1016 }), false);
+
+  // 16. 窄跨距大落差（dx=14, dy=36）安全标明 fits=false，防止双圆弧自交回折成袜子形
+  const narrowSteep = computeBiArcParams(14, 36, 6, { uniformSlope: true });
+  assert.equal(narrowSteep.fits, false);
+
+  // 17. 早退底缘收口区 + 外部上级真实嵌套（externalParents.parentId）+ 四段式轨道排序
+  const hubRoot = mkOrg(1, "中心司", [[960, 1082, [], { kind: "终止", to: [{ id: 1368, title: "户部" }] }]], { scopeRole: "root", hierarchyDepth: 0 });
+  const hubOrgs = [
+    hubRoot,
+    mkOrg(10, "专署甲", [[960, 1082]]),
+    mkOrg(11, "专署乙", [[960, 1082]]),
+    mkOrg(20, "联顶司", [[960, 1082]], {
+      externalAffiliations: [
+        { parentId: 608, parentTitle: "太府寺", start: 1082, phase: "post_exit", time: "1082年", relationIds: [1] },
+        { parentId: 1368, parentTitle: "户部", start: 1082, phase: "post_exit", time: "1082年", relationIds: [2] },
+      ],
+    }),
+    mkOrg(30, "常规司甲", [[960, 1082]], {
+      externalAffiliations: [{ parentId: 532, parentTitle: "军器监", start: 1082, phase: "post_exit", time: "1082年", relationIds: [3] }],
+    }),
+    mkOrg(31, "常规司乙", [[960, 1082]], {
+      externalAffiliations: [{ parentId: 532, parentTitle: "军器监", start: 1082, phase: "post_exit", time: "1082年", relationIds: [4] }],
+    }),
+    mkOrg(40, "早退司", [[976, 1005]], {
+      externalAffiliations: [{ parentId: 227, parentTitle: "提举库务司", start: 1005, phase: "post_exit", time: "1005年", relationIds: [5] }],
+    }),
+    mkOrg(41, "营造甲", [[960, 1005]], {
+      externalAffiliations: [
+        { parentId: 227, parentTitle: "提举库务司", start: 1005, phase: "post_exit", time: "1005年", relationIds: [6] },
+        { parentId: 1999, parentTitle: "将作监", start: 1071, phase: "post_exit", time: "1071年", relationIds: [7] },
+      ],
+    }),
+    mkOrg(42, "营造乙", [[960, 1005]], {
+      externalAffiliations: [
+        { parentId: 227, parentTitle: "提举库务司", start: 1005, phase: "post_exit", time: "1005年", relationIds: [8] },
+        { parentId: 1999, parentTitle: "将作监", start: 1071, phase: "post_exit", time: "1071年", relationIds: [9] },
+      ],
+    }),
+  ];
+  const hubModel = mkModel(hubOrgs, [], {
+    range: [960, 1083],
+    externalParents: [
+      { id: 1368, title: "户部", spans: [{ start: 960, end: 1083 }] },
+      { id: 608, title: "太府寺", spans: [{ start: 960, end: 1083 }] },
+      { id: 1185, title: "工部", spans: [{ start: 960, end: 1083 }] },
+      { id: 532, title: "军器监", parentId: 1185, parentTitle: "工部", spans: [{ start: 960, end: 1083 }] },
+      { id: 227, title: "提举库务司", spans: [{ start: 1005, end: 1083 }] },
+      { id: 1999, title: "将作监", spans: [{ start: 960, end: 1083 }] },
+    ],
+  });
+  const hubCm = buildLayeredClusters(hubModel, { rootIds: [1], parentOf: (o) => (o.id === 1 ? null : hubRoot), range: [960, 1083], rootTitle: "中心司" });
+  // 四段式顺序：顶栏关联(太府寺) → 仅隶本司 → 常规外流(军器监) → 早退底缘(提举司、将作监)
+  assert.deepEqual(hubCm.tracks.map((t) => t.key), ["ext:608", "root:only", "ext:532", "ext:227", "ext:1999"]);
+  // 真实外部父子嵌套自动传递到 externalSleeves
+  const jqjSleeve = hubCm.externalSleeves.find((s) => s.id === 532);
+  assert.equal(jqjSleeve.parentSleeveId, 1185);
+  assert.equal(jqjSleeve.parentSleeveTitle, "工部");
+  // 早退收口束与底部承接外袖正确识别
+  assert.equal(hubCm.earlyExitBundles.length, 1);
+  assert.equal(hubCm.earlyExitBundles[0].midSleeveId, 227);
+  assert.equal(hubCm.externalSleeves.find((s) => s.id === 1999).role, "bottom_destination");
+  const hubX = (m) => 20 + ((m - 960) / 320) * 1300;
+  const hubGeo = measureLayeredView({
+    model: hubModel, clusterModel: hubCm, rootPhases: { segments: [{ from: 960, to: 1082, label: "中心司" }], terminalExit: { moment: 1082, to: [{ id: 1368, title: "户部" }] } },
+    rootEnd: 1082, hasRightDestZone: true, x: hubX, plotLeft: 20, plotRight: 1380, width: 1410,
+  });
+  assert.equal(hubGeo.earlyExitLayouts.length, 1);
+  assert.equal(hubGeo.earlyExitLayouts[0].bottomSleeves.length, 1);
+  assert.equal(hubGeo.showSummaryCard, true);
 });

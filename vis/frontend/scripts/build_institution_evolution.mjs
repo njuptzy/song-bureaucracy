@@ -446,9 +446,12 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   }
   const orgIntervals = new Map(scope.orgIds.map((id) => [id, []]));
   // 为家族内机构收集指向家族外上级的历史归属轨迹（不改变主窗口与存续区段），供三层聚合按真实外部去向分簇。
+  // 从全库 hierarchyEdges 提取外部上级彼此之间的真实上下级机构隶属（如 尚书省工部 ⊃ 军器监、少府监 ⊃ 文思院），
+  // 供前端绘制方案 B 双层嵌套外部外框与同刻上下级消歧。
   const externalAncestorsByParent = new Map();
-  for (const edge of scope.hierarchy) {
+  for (const edge of (data.hierarchyEdges || scope.hierarchy)) {
     if (scope.family.has(edge.child) || scope.family.has(edge.parent)) continue;
+    if (entityById.get(edge.parent)?.type !== '机构' || entityById.get(edge.child)?.type !== '机构') continue;
     if (!externalAncestorsByParent.has(edge.child)) externalAncestorsByParent.set(edge.child, new Set());
     externalAncestorsByParent.get(edge.child).add(edge.parent);
   }
@@ -768,7 +771,15 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       if (last && Math.abs(last.end - a) < EPS) last.end = b;
       else spans.push({ start: a, end: b });
     }
-    return { id: pid, title: titleOf(pid), spans };
+    // 提取同视图外部上级集合内的真实直接上级（如 尚书省工部 ⊃ 军器监、少府监 ⊃ 文思院），零虚构
+    const directParents = sorted([...(externalAncestorsByParent.get(pid) || [])].filter((anc) => anc !== pid && externalParentIds.has(anc)));
+    const primaryParent = directParents[0] ?? null;
+    return {
+      id: pid,
+      title: titleOf(pid),
+      spans,
+      ...(directParents.length ? { parentIds: directParents, parentId: primaryParent, parentTitle: titleOf(primaryParent) } : {}),
+    };
   });
   // 改名同一体：新名从改名时点（年代区间取计算锚点）起算。旧名在此之前一直存在的，新名在年代区间内的
   // “可能存在”段只是区间纪年的副产品，机构本身确定存在，只是改名年份未定；不另画，免得主带把确定误画成空心。

@@ -19,20 +19,30 @@ import {
   toggleDirectExpansion, traceLineage,
 } from "./model.js";
 import {
-  STAFF_LINE, drawStaffLabels, familyDescendants, familyTemporalSections,
+  STAFF_CHANNEL_LINE, STAFF_LINE, drawStaffLabels, familyDescendants, familyTemporalSections,
   jointInSizes, jointUnits, staffHeightOf, staffRowsOf, staffSegmentGeometry,
 } from "./layout.js";
 import {
   NORM,
+  SCHEME_B,
+  drawConcurrentConnector,
   drawDisjointBridge,
+  drawDutyVein,
   drawEndCapBar,
   drawFlowRibbon,
   drawNormEventGlyph,
   drawRenameChevron,
   drawStartDoubleBar,
+  drawSteppedStaffBar,
   endsWithReorganize,
+  ensureDualHatchPattern,
+  extractNominalRanges,
   hasExplicitStartMark,
   installNormDefs,
+  pickExternalSleevePalette,
+  resolveEventChangeTypes,
+  resolveLinkChangeType,
+  schemeBBottomPad,
 } from "./evolution_encoding.js";
 
 export { rootNamePhases };
@@ -102,12 +112,13 @@ const SVG = 'http://www.w3.org/2000/svg';
 // 1. 根机构主带历次改名阶段与顶部关键事件标记（原 root_history_header）
 // ---------------------------------------------------------------------------
 
-// 主带“可能”段保持赭褐实底、仅轮廓虚线（对齐统一规范编码）
-const ROOT_POSSIBLE_FILL_OPACITY = 0.88;
+// 主带“可能”段保持 100% 古铜暖金实底、仅外轮廓虚线（对齐统一规范，绝不洗白底色）
+const ROOT_POSSIBLE_FILL_OPACITY = 1;
 // 主带内墨色：与统一规范根机构字色一致
 const ROOT_HOLLOW_INK = NORM.rootText;
 // 主带推定、弱推定段的浓度：与下级色带存在遮罩（EXIST_ALPHA）同值
-const ROOT_FADE_ALPHA = { presumed: 0.55, weak: 0.2 };
+// 遵循定稿规范：根机构顶带在宋末前保持清晰实底（不中途洗白淡化），仅在宋初虚边或宋末羽化表达未载
+const ROOT_FADE_ALPHA = { presumed: 1, weak: 1 };
 const EVENT_NAMES = { establish: '设置', restore: '复置', abolish: '废止', rename: '改名',
   reorganize: '改置', merge: '合并', split: '分设', incorporate: '并入',
   affiliation_change: '改隶', staffing_change: '编制变化', duty_transfer: '职责移交' };
@@ -194,7 +205,8 @@ function stylePossibleContour(shape, source = shape) {
   shape.setAttribute('class', `${shape.getAttribute('class') || ''} possible-outline`.trim());
   shape.style.setProperty('stroke-dasharray', cornerDashArray(contourEdgeLengths(source)));
   shape.style.setProperty('stroke-dashoffset', '0');
-  shape.style.setProperty('fill-opacity', String(opacity * 89 / 255));
+  // 严格遵守正交不确定性编码规范：possible 保持原有实底色（绝不洗白底色），仅虚化外轮廓
+  shape.style.setProperty('fill-opacity', String(opacity));
 }
 
 export function possibleOutlineRanges(existence, interval, box, x) {
@@ -288,14 +300,20 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
 
   // Parent contours come from the active descendant set at each event boundary.
   // Unknown-date spans keep the source data's extent; no dates are inferred here.
+  // 方案 B：框套框留白边距（按当前父框下挂后裔最大深度由内而外逐级加宽：内 9px / 中 12px / 外 14px）
   function familyBottom(band, root, moment, base) {
-    const active = new Set([root.id]);
+    const active = new Map([[root.id, 0]]);
     for (let changed = true; changed;) {
       changed = false;
       for (const item of band.items) {
-        if (!isUndatedMember(item.org) && !active.has(item.org.id) && item.org.intervals.some((span) =>
-          span.start <= moment && moment < span.end && span.parents.some((id) => active.has(id)))) {
-          active.add(item.org.id); changed = true;
+        if (!isUndatedMember(item.org) && !active.has(item.org.id)) {
+          const hitParentDepths = item.org.intervals
+            .filter((span) => span.start <= moment && moment < span.end)
+            .flatMap((span) => span.parents.filter((id) => active.has(id)).map((id) => active.get(id)));
+          if (hitParentDepths.length) {
+            active.set(item.org.id, Math.min(...hitParentDepths) + 1);
+            changed = true;
+          }
         }
       }
     }
@@ -309,7 +327,12 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
       const sourceAlive = source?.org.intervals.some((span) => span.start <= moment && moment < span.end);
       if (source?.band === band && target?.band === band && Math.abs(source.row0 - target.row0) === 1 && !sourceAlive) occupied.push(source);
     }
-    return Math.max(base, ...occupied.map((item) => item.y + item.h + 3));
+    if (!occupied.length) return base;
+    const maxRelDepth = Math.max(0, ...[...active.values()]) - 1;
+    const pad = typeof schemeBBottomPad === "function"
+      ? schemeBBottomPad(Math.max(0, maxRelDepth))
+      : (maxRelDepth >= 2 ? 14 : maxRelDepth === 1 ? 12 : 9);
+    return Math.max(base, ...occupied.map((item) => item.y + item.h + pad));
   }
 
   function familyPath(band, root, interval, top, base, ease = {}) {
@@ -371,8 +394,18 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
           .attr("d", familyPath(band, org, interval, band.y, band.staffRows ? band.y + band.h : band.y + band.titleH + band.stripH, { in: joinedBefore, out: joinedAfter }))
           .attr("fill", paint);
         if (interval.parents.length > 1) {
-          g.append("rect").attr("x", x0).attr("y", band.y).attr("width", x1 - x0).attr("height", band.titleH)
-            .attr("fill", "url(#dual-parent-r)").attr("opacity", 0.5);
+          // 隶属 C（多头统属／兼管）：双父矿物色对称交集斜纹 + 上下父框各自色相边界
+          const palA = pickExternalSleevePalette(interval.parents[0]);
+          const palB = pickExternalSleevePalette(interval.parents[1], { usedAdjacentKey: palA.key });
+          const dualId = ensureDualHatchPattern(defs, palA.bg, palB.bg, "detail");
+          const dualH = band.staffRows ? band.h : band.titleH + band.stripH;
+          g.append("rect").attr("class", "dual-parent-intersection")
+            .attr("x", x0).attr("y", band.y - 4).attr("width", x1 - x0).attr("height", dualH + 8)
+            .attr("fill", `url(#${dualId})`);
+          g.append("line").attr("x1", x0).attr("x2", x1).attr("y1", band.y - 4).attr("y2", band.y - 4)
+            .attr("stroke", palB.border).attr("stroke-width", 1.2);
+          g.append("line").attr("x1", x0).attr("x2", x1).attr("y1", band.y + dualH + 4).attr("y2", band.y + dualH + 4)
+            .attr("stroke", palA.border).attr("stroke-width", 1.2);
         }
         const continues = previous && Math.abs(previous.end - interval.start) < EPS;
         const before = band.lanes.flatMap((lane) => lane.intervals.map((span) => ({ lane, span })))
@@ -687,8 +720,8 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
         const abutsOther = band.existenceOnly && cutIndex === 0 && band.items.some((other) =>
           other.org.id !== org.id && other.row0 === item.row0
           && other.org.intervals.some((span) => Math.abs(span.end - interval.start) < EPS));
-        // 相邻实体仍共用一行，但留出窄缝，避免被读成同一实体连续存续。
-        const boundaryGap = abutsOther ? Math.min(3, (bodyEnd - x0) / 4) : 0;
+        // 非隶属零粘连原则：同轨相邻的无关实体之间保留纯净宣纸底空隙（SCHEME_B.nonAffiliationGap）
+        const boundaryGap = abutsOther ? Math.min(SCHEME_B.nonAffiliationGap, (bodyEnd - x0) / 3) : 0;
         const sx0 = cutIndex === 0 ? x0 + boundaryGap : x(a);
         const sx1 = cutIndex + 2 === cuts.length ? bodyEnd : x(b);
         if (contained && laneMergeResults.has(`${org.id}:${interval.start.toFixed(3)}`)) continue;   // 由下面跨两行的方框画
@@ -699,19 +732,67 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
         if (outer && Math.abs(x(outer.start) - nx0) < 1) nx0 += NEST_PAD;
         if (outer && Math.abs(x(outer.end) - ex1) < 1) ex1 -= NEST_PAD;
         if (ex1 - nx0 < 0.5) continue;
-        // 统一规范：机构条带一律平正直边（strict rx="0"），分合由跨行 S 形弯带表达，彻底取消锯齿榫卯
+        // 多头统属（同刻 >=2 上级共辖）：绘对称交集双色斜纹与双父各自边框（A ∩ B）
+        if ((interval.parents || []).length > 1) {
+          const palA = pickExternalSleevePalette(interval.parents[0]);
+          const palB = pickExternalSleevePalette(interval.parents[1], { usedAdjacentKey: palA.key });
+          const dualId = ensureDualHatchPattern(defs, palA.bg, palB.bg, "detail");
+          const pad = 4;
+          g.append("rect").attr("class", "dual-parent-intersection")
+            .attr("x", nx0 - 2).attr("y", rows.y0 - pad)
+            .attr("width", Math.max(4, ex1 - nx0 + 4)).attr("height", Math.max(4, rows.y1 - rows.y0 + pad * 2))
+            .attr("fill", `url(#${dualId})`);
+          g.append("line").attr("x1", nx0 - 2).attr("x2", ex1 + 2).attr("y1", rows.y0 - pad).attr("y2", rows.y0 - pad)
+            .attr("stroke", palB.border).attr("stroke-width", 1.15);
+          g.append("line").attr("x1", nx0 - 2).attr("x2", ex1 + 2).attr("y1", rows.y1 + pad).attr("y2", rows.y1 + pad)
+            .attr("stroke", palA.border).attr("stroke-width", 1.15);
+        }
+        // 统一规范：机构条带一律平正直边（strict rx="0"），分合由跨行 S 形弯带表达，彻底取消锯齿榫卯；
+        // 延存至宋末未载罢废者右端敞口并套用羽化遮罩，绝不以右竖线封死
         if (cutIndex === 0) headNotch.set(`${org.id}:${interval.start.toFixed(3)}`, 0);
-        g.append("rect").attr("x", nx0).attr("y", rows.y0).attr("width", Math.max(1, ex1 - nx0)).attr("height", Math.max(0, rows.y1 - rows.y0))
-          .attr("fill", contained ? "transparent" : fill).call(openAtRoot, contained || cutIndex > 0 ? null : a);
+        const continuesRightEdge = index === org.intervals.length - 1
+          && cutIndex + 2 === cuts.length
+          && interval.end >= CONFIG.endNear
+          && !permanentlyAbolished(model, org)
+          && !endsWithReorganize(org, interval);
+        const segW = Math.max(1, ex1 - nx0);
+        const segH = Math.max(0, rows.y1 - rows.y0);
+        if (continuesRightEdge && !contained) {
+          // 单条右敞口 path 直接挂在 .band 下：同时被 applyPossibleOutline 识别为直属几何图形，并自带右端羽化遮罩且不封右竖边
+          g.append("path")
+            .attr("d", `M${ex1},${rows.y0} H${nx0} V${rows.y1} H${ex1}`)
+            .attr("fill", fill)
+            .attr("stroke", NORM.subStroke)
+            .attr("stroke-width", 1.1)
+            .attr("mask", "url(#detail-right-fade-mask)");
+        } else {
+          g.append("rect").attr("x", nx0).attr("y", rows.y0).attr("width", segW).attr("height", segH)
+            .attr("fill", contained ? "transparent" : fill).call(openAtRoot, contained || cutIndex > 0 ? null : a);
+        }
+        // 名存实废（空存其名）阶段：覆盖低饱和空壳底色，举职处以细竖虚线过渡（不伪造罢废/复置）
+        for (const [na, nb] of extractNominalRanges(org, [{ start: a, end: b }])) {
+          const nLeft = Math.max(nx0, x(na));
+          const nRight = Math.min(ex1, x(nb));
+          if (nRight - nLeft < 1) continue;
+          g.append("rect").attr("class", "norm-nominal-segment")
+            .attr("x", nLeft).attr("y", rows.y0 + 0.5)
+            .attr("width", nRight - nLeft).attr("height", Math.max(1, rows.y1 - rows.y0 - 1))
+            .attr("fill", NORM.nominalFill).attr("fill-opacity", 0.84).attr("stroke", "none");
+          if (nRight < ex1 - 1.5) {
+            g.append("line").attr("class", "norm-nominal-transition")
+              .attr("x1", nRight).attr("x2", nRight).attr("y1", rows.y0 + 1).attr("y2", rows.y1 - 1)
+              .attr("stroke", NORM.nominalStroke).attr("stroke-width", 0.9).attr("stroke-dasharray", "2.5 2");
+          }
+        }
         // 中途并入后变粗的一段（如修造案并竹木案），在粗带起点重写名称
         const reFit = cutIndex > 0 ? fitItemLabel(item, org.title, sx1 - sx0 - (contained ? 28 + NEST_PAD : 8), rows.y1 - rows.y0 - 1 - (item.staffH || 0)) : null;
         if (reFit) appendLabel(textLayer, { x: sx0 + (contained ? 24 : 3), cy: contained && !item.staffH ? memberCenter(item, a) : (rows.y0 + rows.y1 - (item.staffH || 0)) / 2, fit: reFit });
       }
-      // 统一规范端面标记：始置/复置双竖线、暂罢复置双细虚线桥、废止朱红竖杠 / 改置赭红竖杠
+      // 统一规范端面标记：始置/复置/改置新体双竖线、暂罢复置双细虚线桥、罢废/改置旧体朱砂齐高竖杠
       const spanY0 = firstRows?.y0 ?? y0;
       const spanY1 = firstRows?.y1 ?? y1;
       const startPossible = (org.existence || []).some((part) => part.state === "possible" && part.start <= interval.start + EPS && part.end > interval.start + EPS);
-      const hasDoubleStart = !continues && !startPossible && hasExplicitStartMark(org, interval, index);
+      const hasDoubleStart = !continues && !startPossible && hasExplicitStartMark(org, interval, index, { incomingLinks: model.links });
       if (hasDoubleStart) {
         drawStartDoubleBar(g, x0, spanY0, spanY1, x1 - x0, {
           outerStroke: synthOrgIds.has(org.id) ? NORM.synthStroke : NORM.startBar,
@@ -756,7 +837,7 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
       }
       const labelText = org.title;
       const family = LEVEL_FONT_FAMILY;
-      const staffCut = item.staffH || 0;   // 框内底部是编制行，名称写在上部
+      const staffCut = (item.staffH || 0) + (item.dutyH || 0);   // 框内底部是编制行或职事脉线槽，名称写在上部名栏
       const labelCy = contained && !staffCut ? memberCenter(item, interval.start) : ((firstRows?.y0 ?? y0) + (firstRows?.y1 ?? y1) - staffCut) / 2;
       const labelH = (firstRows ? firstRows.y1 - firstRows.y0 : y1 - y0) - 1 - staffCut;
       if (band.trunk && !continues) {
@@ -780,17 +861,17 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
             labelMidOf.set(org.id, labelCy);
           }
         } else {
-          // 窄条带内写不下时，按真实空档落在右外侧或左外侧，杜绝无名空条
+          // 窄条带内写不下时，按真实空档落在右外侧或左外侧（必须将紧邻起止的同轨机构计入阻挡，杜绝压字）
           const outSize = Math.max(9.5, Math.min(11.5, fontOfItem(item)));
           const outW = textWidth(labelText, outSize);
           const sameRowRight = Math.min(rightEdge - 4, ...band.items
             .filter((other) => other !== item && other.row0 <= item.row1 && other.row1 >= item.row0)
             .flatMap((other) => other.org.intervals.map((span) => x(span.start)))
-            .filter((sx) => sx > x1 + 2));
+            .filter((sx) => sx >= x1 - 2));
           const sameRowLeft = Math.max(plotLeft + 4, ...band.items
             .filter((other) => other !== item && other.row0 <= item.row1 && other.row1 >= item.row0)
             .flatMap((other) => other.org.intervals.map((span) => x(span.end)))
-            .filter((ex) => ex < x0 - 2));
+            .filter((ex) => ex <= x0 + 2));
           if (sameRowRight - (x1 + 5) >= outW) {
             appendLabel(textLayer, { x: x1 + 5, cy: labelCy, fit: { size: outSize, lines: [labelText] }, family, fill: NORM.subText });
             runLabeled = true;
@@ -803,21 +884,106 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
     });
   }
 
-  // ── 编制：选中机构框内底部的编制行；全图在各机构员额变化处标 ◆（悬停看变化）
+  // ── 跨轨改隶暂罢复置（S 形双细虚线桥）：检测同一真实实体（displayOf）跨行分段且存在空窗的暂罢复置
+  {
+    const piecesByRealId = new Map();
+    for (const item of itemByOrg.values()) {
+      const realId = item.org.displayOf ?? item.org.id;
+      if (!piecesByRealId.has(realId)) piecesByRealId.set(realId, []);
+      for (const span of (item.org.intervals || []).filter((s) => !s.displayOnly)) {
+        piecesByRealId.get(realId).push({ item, span });
+      }
+    }
+    for (const pieces of piecesByRealId.values()) {
+      if (pieces.length < 2) continue;
+      pieces.sort((a, b) => a.span.start - b.span.start);
+      for (let i = 1; i < pieces.length; i += 1) {
+        const prev = pieces[i - 1], cur = pieces[i];
+        if (prev.item === cur.item) continue;
+        if (cur.span.start <= prev.span.end + 0.05) continue;
+        const px1 = x(prev.span.end), nx0 = x(cur.span.start);
+        if (nx0 - px1 <= 3.5) continue;
+        drawEndCapBar(linkLayer, px1, prev.item.y, prev.item.y + prev.item.stripe, "abolish");
+        drawDisjointBridge(linkLayer, px1, nx0, prev.item.y, prev.item.y + prev.item.stripe, {
+          targetY0: cur.item.y,
+          targetY1: cur.item.y + cur.item.stripe,
+        });
+        drawStartDoubleBar(linkLayer, nx0, cur.item.y, cur.item.y + cur.item.stripe, x(cur.span.end) - nx0);
+      }
+    }
+  }
+
+  // ── 双视角像素锁定骨架通道（职事版：在机构名栏下方独立脉线槽绘花青蓝脉线 ⇄ 编制版：在机构名栏下方独立编制行绘古金/浅古金平底阶梯）
+  const detailChannel = sideState.detailChannel === "staff" ? "staff" : "duty";
+  const dutyLayer = textLayer.append("g").attr("class", "duty-vein-layer");
+  if (detailChannel === "duty") {
+    for (const item of itemByOrg.values()) {
+      const org = item.org;
+      if (isUndatedMember(org)) continue;
+      const dutyEvents = (org.events || []).filter((ev) => {
+        const tags = resolveEventChangeTypes(ev);
+        return tags.some((tag) => tag === "duty_expand" || tag === "duty_narrow" || tag === "duty_in" || tag === "duty_out");
+      });
+      if (!dutyEvents.length) continue;
+      // 脉线严格落在名栏下方的独立 `dutyH` 槽中，绝不横穿机构名称与 `+N` 按钮
+      const veinY = item.dutyH
+        ? item.y + item.h - item.dutyH * 0.48
+        : item.y + item.h - 3.5;
+      const expandPts = [];
+      let narrowX = null;
+      for (const ev of dutyEvents) {
+        if (!Number.isFinite(ev.moment)) continue;
+        const tags = resolveEventChangeTypes(ev);
+        if (tags.includes("duty_expand")) expandPts.push({ x: x(ev.moment), y: veinY });
+        if (tags.includes("duty_narrow")) narrowX = x(ev.moment);
+      }
+      const firstSpan = org.intervals.find((s) => !s.displayOnly);
+      const lastSpan = [...org.intervals].reverse().find((s) => !s.displayOnly);
+      if (!firstSpan || !lastSpan) continue;
+      const minSafeX = item.dutyH ? x(firstSpan.start) + 4 : Math.max(x(firstSpan.start) + 4, (labelRightOf.get(org.id) ?? 0) + 28);
+      const vx0 = minSafeX;
+      const vx1 = narrowX != null ? Math.min(x(lastSpan.end) - 4, narrowX) : x(lastSpan.end) - 4;
+      if (vx1 > vx0 + 8) {
+        const possibleLeft = (org.existence || []).find((p) => p.state === "possible" && p.start <= firstSpan.start + EPS);
+        const continuesRight = lastSpan.end >= CONFIG.endNear && !permanentlyAbolished(model, org);
+        const vg = drawDutyVein(dutyLayer, {
+          x0: vx0,
+          y0: veinY,
+          x1: vx1,
+          startDashedUntil: possibleLeft ? Math.min(vx1, x(possibleLeft.end)) : null,
+          expandPoints: expandPts.filter((pt) => pt.x >= vx0 - 1 && pt.x <= vx1 + 1),
+          narrowAtX: narrowX,
+          strokeWidth: 1.4,
+          idPrefix: "detail",
+        });
+        if (continuesRight) vg.attr("mask", "url(#detail-right-fade-mask)");
+      }
+    }
+  }
+
+  // ── 编制：编制版为所有含编制机构在名栏下方独立分配 18px 编制行（古金官职 + 浅古金吏额平底阶梯与兼领纵线）
   const staffLayer = textLayer.append("g").attr("class", "staff-layer");
+  const rootStaffTarget = detailChannel === "staff" ? (rootSelected || rootStripOrgs[0] || null) : rootSelected;
   const boxesOf = (org) => {
     const item = itemByOrg.get(org.id);
     if (item) {
       const full = rowsY(item.band, item.row0, item.row1);
       const rows = { ...full, y1: Math.min(full.y1, full.y0 + item.h) };
-      return { spans: org.intervals, bottom: rows.y1, staffTop: item.staffRows ? rows.y1 - item.staffH + 4 : null, rows: item.staffRows };
+      return {
+        spans: org.intervals,
+        bottom: rows.y1,
+        staffTop: item.staffRows ? (item.staffChannelMode ? rows.y0 + item.stripe + 3 : rows.y1 - item.staffH + 4) : null,
+        rows: item.staffRows,
+        staffChannelMode: Boolean(item.staffChannelMode),
+      };
     }
     const band = laneBand.get(org.id);
-    if (band && !band.trunk) return { spans: org.intervals, bottom: band.y + band.h, staffTop: band.staffRows ? band.y + band.staffOff : null, rows: band.staffRows };
-    // 选中的根机构：编制行展开在顶部主带之下
-    if (rootSelected === org && rootStaffRows.length) {
+    if (band && !band.trunk) return { spans: org.intervals, bottom: band.y + band.h, staffTop: band.staffRows ? band.y + band.staffOff : null, rows: band.staffRows, staffChannelMode: false };
+    // 根机构（编制版默认或选中展开）：编制行展开在顶部主带之下
+    if (rootStaffTarget === org && rootStaffRows.length) {
       const top = ROOT_STRIP_GEOMETRY.STRIP_TOP + ROOT_STRIP_GEOMETRY.STRIP_H + 4;
-      return { spans: org.intervals.filter((span) => !span.displayOnly), bottom: top + staffHeightOf(rootStaffRows), staffTop: top, rows: rootStaffRows };
+      const h = detailChannel === "staff" ? rootStaffRows.length * STAFF_CHANNEL_LINE + 4 : staffHeightOf(rootStaffRows);
+      return { spans: org.intervals.filter((span) => !span.displayOnly), bottom: top + h, staffTop: top, rows: rootStaffRows, staffChannelMode: detailChannel === "staff" };
     }
     return null;
   };
@@ -826,12 +992,66 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
     const box = boxesOf(org);
     if (!box) continue;
     const inBox = (moment) => box.spans.some((span) => span.start - EPS <= moment && moment < span.end - EPS);
+    // 编制版专用通道：在机构名栏下方独立 `STAFF_CHANNEL_LINE`（18px）槽位逐行绘古金/浅古金平底阶梯，绝不压盖机构名称或 `+N` 按钮
+    if (box.rows && box.staffChannelMode && detailChannel === "staff") {
+      const sRows = box.rows.filter((r) => !r.header && r.segments?.length);
+      sRows.forEach((sRow, sIdx) => {
+        const isClerk = sRow.type === "吏" || /吏|匠|兵|役/.test(sRow.name || "");
+        const laneTop = box.staffTop + sIdx * STAFF_CHANNEL_LINE;
+        const barBaseY = laneTop + STAFF_CHANNEL_LINE - 2.5;
+        const mappedSegs = sRow.segments.flatMap((seg) => box.spans
+          .filter((sp) => !sp.displayOnly && seg.end > sp.start + EPS && seg.start < sp.end - EPS)
+          .map((sp) => {
+            const sx0 = x(Math.max(seg.start, sp.start)) + 3;
+            const sx1 = x(Math.min(seg.end, sp.end)) - 3;
+            const numQ = typeof seg.quota === "number" ? seg.quota : Number(String(seg.quota ?? "").match(/\d+/)?.[0]);
+            const isRenameSeg = (sRow.events || []).some((ev) => Math.abs((ev.moment ?? -999) - seg.start) < 0.65 && resolveEventChangeTypes(ev).includes("staff_rename"));
+            return sx1 > sx0 + 2 ? {
+              x0: sx0,
+              x1: sx1,
+              numericQuota: Number.isFinite(numQ) ? numQ : null,
+              isRename: isRenameSeg,
+              label: `${sRow.name}${seg.displayQuota || ""}`,
+            } : null;
+          }).filter(Boolean));
+        if (mappedSegs.length) {
+          const lastSegEnd = Math.max(...sRow.segments.map((s) => s.end));
+          const continuesRight = lastSegEnd >= CONFIG.endNear && !(sRow.segments.at(-1)?.endChange && !/^随机构/.test(sRow.segments.at(-1).endChange));
+          const sg = drawSteppedStaffBar(staffLayer, mappedSegs, {
+            baseY: barBaseY,
+            minH: 10,
+            maxH: 14.5,
+            isClerk,
+            hasExplicitStart: Boolean(sRow.segments[0]?.startChange && !/^随机构/.test(sRow.segments[0].startChange)),
+            hasExplicitEnd: Boolean(sRow.segments.at(-1)?.endChange && !/^随机构/.test(sRow.segments.at(-1).endChange)),
+          });
+          if (sg && continuesRight) sg.attr("mask", "url(#detail-right-fade-mask)");
+        }
+      });
+      // 编制变化 C（改为兼领）：兼领连线严格约束在编制槽内，绝不穿刺上方无关机构
+      for (const ev of org.events || []) {
+        if (!Number.isFinite(ev.moment)) continue;
+        const tags = resolveEventChangeTypes(ev);
+        if (!tags.includes("staff_concurrent") && !/兼领|兼判|兼管/.test(ev.event || "")) continue;
+        const cx = x(ev.moment);
+        const span = box.spans.find((s) => !s.displayOnly && s.start <= ev.moment + 0.5 && s.end > ev.moment);
+        if (!span) continue;
+        drawConcurrentConnector(staffLayer, {
+          x: cx,
+          fromY: box.staffTop + 2,
+          toY: Math.min(box.bottom - 5, box.staffTop + Math.max(10, sRows.length * STAFF_CHANNEL_LINE * 0.55)),
+          endX: x(span.end) - 4,
+          label: "兼领",
+        });
+      }
+      continue;
+    }
     if (box.rows) {
       // 展开的编制行：职位名与员额写在段内，员额变化处段首标 ◆；吏用虚线框。
       // ◆、■ 统一画在本机构各条带之上（相接的后一段条带从接缝起画，否则会盖住接缝上的标记）
       const markLayer = staffLayer.append("g").attr("class", "staff-row staff-marks").attr("data-entity-id", org.id);
-      // 编制格的确定程度与色带同一编码：可能淡化并加虚线上下边，推定、弱推定淡化；格内文字不受影响。
-      const STAFF_ALPHA = { possible: 0.35, presumed: 0.55, weak: 0.2 };
+      // 遵循定稿规范：编制条保持实底色，不洗白透明度（仅 possible 叠虚线上下边）
+      const STAFF_ALPHA = { possible: 1, presumed: 1, weak: 1 };
       let staffMaskCount = 0;
       const styleStaffExistence = (host, cell, row, cx0, cx1, cy, ch) => {
         const parts = (row.existence || []).filter((part) => part.state !== "certain" && x(part.end) > cx0 && x(part.start) < cx1);
@@ -915,8 +1135,18 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
           const name = segment.name ?? row.name;
           g.style("pointer-events", "all")
             .on("click.staff", (event) => event.stopPropagation());
+          const isClerkRow = row.type === "吏" || /吏|匠|兵|役/.test(row.name || "");
           const cell = g.append("rect").attr("x", x0).attr("y", top).attr("width", x1 - x0).attr("height", STAFF_LINE - 3)
-            .attr("class", "staff-cell");
+            .attr("class", `staff-cell${isClerkRow ? " is-clerk" : " is-official"}`);
+          if (ownStart && !quotaChange && Math.abs(a - segment.start) < EPS) {
+            drawStartDoubleBar(g, x0, top, top + STAFF_LINE - 3, x1 - x0, {
+              outerStroke: NORM.startBar,
+              innerStroke: isClerkRow ? NORM.staffClerkStroke : NORM.staffOfficialStroke,
+            });
+          }
+          if (ownEnd && Math.abs(b - segment.end) < EPS) {
+            drawEndCapBar(g, x1, top, top + STAFF_LINE - 3, "abolish");
+          }
           styleStaffExistence(g, cell, row, x0, x1, top, STAFF_LINE - 3);
           const quota = segment.displayQuota ?? (segment.quota == null ? "" : " " + t("evolution.chart.quotaCount", { count: segment.quota }));
           const showEnd = ownEnd && Math.abs(b - segment.end) < EPS;
@@ -1013,70 +1243,8 @@ export function renderBandsAndStaff({ measureOnly, model, focusKeep, shownStart,
       markLayer.raise();
       continue;
     }
-    // 全图：凡有编制变化（含随机构设置、罢、复置的新增编制）都在框下缘内侧标一条短竖线，同一刻几处变化并成一个；
-    // 落在段首、段尾的（随机构设、罢）标在框内侧 2px，不压框线
-    const atEdge = (moment) => box.spans.some((span) => Math.abs(span.end - moment) < 0.05);
-    const changes = d3.group(staffRowsOf(model, org).flatMap((row) => row.changes)
-      .filter((change) => inBox(change.moment) || atEdge(change.moment)), (change) => change.moment.toFixed(2));
-    // 聚焦的机构：框底画一条编制细轨，变化处放菱形——实心◆编制自身增减，空心◇随机构设罢复置；
-    // 同一刻几项合成一个；轨线两端让开尖头、凹口；悬停看说明，点菱形在框内展开编制行
-    if (FOCUS_IDS?.has(org.id)) {
-      const item = itemByOrg.get(org.id);
-      const spanBottom = (span) => (item ? Math.min(box.bottom, item.y + drawnHeight(item, span)) : box.bottom);
-      const railY = (span) => spanBottom(span) - 6;
-      const INSET = JOINT_TOOTH.d + 3;
-      const rail = staffLayer.append("g").attr("class", "staff-rail").attr("data-entity-id", org.id);
-      for (const span of box.spans.filter((item) => !item.displayOnly)) {
-        const a = x(span.start) + INSET, b = x(span.end) - INSET;
-        if (b - a > 2) rail.append("line").attr("x1", a).attr("x2", b).attr("y1", railY(span)).attr("y2", railY(span))
-          .attr("stroke", "#b4b2a9").attr("stroke-width", 0.8).attr("stroke-dasharray", "2 2").style("pointer-events", "none");
-      }
-      for (const list of changes.values()) {
-        const m = list[0].moment;
-        const span = box.spans.find((item) => item.start - EPS <= m && m <= item.end + 0.05) || box.spans[0];
-        const mx = Math.max(x(span.start) + INSET, Math.min(x(span.end) - INSET, x(m)));
-        const my = railY(span);
-        const own = list.some((change) => !/^随机构/.test(change.text));
-        const g = staffLayer.append("g").attr("class", "staff-change staff-diamond").attr("data-entity-id", org.id)
-          .attr("role", "button").attr("tabindex", 0).style("cursor", "pointer").style("pointer-events", "all");
-        g.append("rect").attr("x", mx - 6).attr("y", my - 6).attr("width", 12).attr("height", 12).attr("fill", "transparent");
-        const shape = g.append("path").attr("d", `M${mx},${my - 4} L${mx + 4},${my} L${mx},${my + 4} L${mx - 4},${my} Z`)
-          .attr("fill", own ? NOTE_INK.staffDate : "#fffdf8").attr("stroke", NOTE_INK.staffDate).attr("stroke-width", own ? 0 : 1.1);
-        const html = `<h3>${escapeHtml(t("evolution.chart.staffAt", { year: Math.floor(m + EPS), org: org.title }))}</h3>`
-          + list.map((change) => `<div class="tip-note">${/^随机构/.test(change.text) ? "◇" : "◆"} ${escapeHtml(localizeLabel(change.text))}</div>`).join("")
-          + `<div class="hint">${t("evolution.chart.staffDiamond")}</div>`;
-        g.on("mouseenter", (event) => { shape.attr("transform", `translate(${mx},${my}) scale(1.25) translate(${-mx},${-my})`).attr("stroke", "#351704").attr("stroke-width", 1.2); showTooltip(event, html); })
-          .on("mousemove", (event) => showTooltip(event, html))
-          .on("mouseleave", () => { shape.attr("transform", null).attr("stroke", NOTE_INK.staffDate).attr("stroke-width", own ? 0 : 1.1); hideTooltip(); })
-          // 按下即生效：按下后图会重绘、菱形被替换，松开时的点击会落到空白处，故屏蔽随后这一次空白点击
-          .on("mousedown", (event) => event.stopPropagation())
-          .on("click", (event) => event.stopPropagation())
-          .on("pointerdown", (event) => {
-            if (event.button !== 0) return;
-            event.stopPropagation();
-            event.preventDefault();
-            hideTooltip();
-            runtime.ignoreBlankClickUntil = performance.now() + 800;
-            if (sideState.selected !== org.id) { sideState.staffOpen = true; document.getElementById("side-staff")?.classList.add("is-on"); selectOrg(org.id); }
-            else toggleStaff();
-          });
-      }
-      continue;
-    }
-    for (const list of changes.values()) {
-      const g = staffLayer.append("g").attr("class", "staff-change").attr("data-entity-id", org.id);
-      g.append("title").text(`${Math.floor(list[0].moment + EPS)}年 ${org.title}：${list.map((change) => change.text).join("；")}`);
-      // 折叠时只示意“这一年编制有变化”，不分置、罢、员额：下边线内侧一条朱红短竖线，具体变化见悬停或展开
-      const m = list[0].moment;
-      const span = box.spans.find((item) => item.start - EPS <= m && m <= item.end + 0.05);
-      const mx = span ? Math.max(x(span.start) + 2, Math.min(x(span.end) - 2, x(m))) : x(m);
-      const mark = g.append("g").attr("class", "staff-mark");
-      mark.append("rect").attr("x", mx - 3).attr("y", box.bottom - 9).attr("width", 6).attr("height", 9).attr("fill", "transparent");
-      mark.append("line").attr("x1", mx).attr("x2", mx).attr("y1", box.bottom - 7).attr("y2", box.bottom - 1.5)
-        .attr("stroke", ON_BAND.date).attr("stroke-width", 1.4);
-      bindEventLink(g, org.id, { timepointIds: [...new Set(list.flatMap((change) => change.timepointIds || []))],
-        relationIds: [...new Set(list.flatMap((change) => change.relationIds || []))] }, list[0].moment);
-    }
+    // 未分配独立编制行时不再强塞压盖机构名栏（编制版已由 layout.js 为全部含编制机构分配独立编制行）
+    continue;
   }
 
   // 彻底废置的机构，末端画规范齐高朱红竖杠（#9e3b28 2.25px）
@@ -1706,7 +1874,21 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
 
       // 规范端面与改名折缝统一绘入顶层 stripSeamLayer，杜绝被后续矩形覆盖
       const runStartPossible = (run.org.existence || []).some((part) => part.state === "possible" && part.start <= run.start + EPS && part.end > run.start + EPS);
-      const hasDoubleStart = !renamedPrev && !runStartPossible && hasExplicitStartMark(run.org, run.startSpan, prev && prev.org.id === run.org.id ? 1 : 0);
+      const hasDoubleStart = !renamedPrev && !runStartPossible && hasExplicitStartMark(run.org, run.startSpan, prev && prev.org.id === run.org.id ? 1 : 0, { incomingLinks: model.links });
+      // 名存实废（空存其名）阶段：根带低饱和空壳样式，举职处竖虚线过渡
+      for (const [na, nb] of extractNominalRanges(run.org, [{ start: run.start, end: run.end }])) {
+        const nl = Math.max(sx0, x(na)), nr = Math.min(sx1, x(nb));
+        if (nr - nl < 1) continue;
+        stripBarLayer.append("rect").attr("class", "norm-nominal-segment")
+          .attr("x", nl).attr("y", ry0 + 0.5).attr("width", nr - nl).attr("height", Math.max(1, laneH - 1))
+          .attr("fill", NORM.nominalFill).attr("fill-opacity", 0.84).attr("stroke", "none")
+          .style("pointer-events", "none");
+        if (nr < sx1 - 1.5) {
+          stripSeamLayer.append("line").attr("class", "norm-nominal-transition")
+            .attr("x1", nr).attr("x2", nr).attr("y1", ry0 + 1).attr("y2", ry1 - 1)
+            .attr("stroke", NORM.nominalStroke).attr("stroke-width", 0.9).attr("stroke-dasharray", "2.5 2");
+        }
+      }
       if (hasDoubleStart) {
         drawStartDoubleBar(stripSeamLayer, sx0, ry0, ry1, sx1 - sx0, {
           outerStroke: isSynthRoot ? NORM.synthStroke : NORM.startBar,
@@ -2025,17 +2207,111 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       const rKey = `${link.source}->${link.target}:${Math.round(px)}`;
       if (drawnRibbons.has(rKey)) continue;
       drawnRibbons.add(rKey);
-      const srcH = Math.max(8, Math.min(20, (link.h0 || 16) * 0.72));
-      const tgtH = Math.max(8, Math.min(20, (link.h1 || 16) * 0.72));
-      const halfSpan = Math.min(14, Math.max(9, Math.abs(link.y1 - link.y0) * 0.28));
-      const sx = Math.max(plotLeft + 2, px - halfSpan);
-      const tx = Math.min(rightEdge - 2, px + halfSpan);
+      const srcItem = itemByOrg.get(link.source);
+      const tgtItem = itemByOrg.get(link.target);
+      const srcStart = srcItem?.org?.intervals?.length ? Math.min(...srcItem.org.intervals.map((s) => s.start)) : -Infinity;
+      const srcEnd = srcItem?.org?.intervals?.length ? Math.max(...srcItem.org.intervals.map((s) => s.end)) : Infinity;
+      const tgtStart = tgtItem?.org?.intervals?.length ? Math.min(...tgtItem.org.intervals.map((s) => s.start)) : -Infinity;
+      const tgtEnd = tgtItem?.org?.intervals?.length ? Math.max(...tgtItem.org.intervals.map((s) => s.end)) : Infinity;
+      const srcStartX = Number.isFinite(srcStart) ? x(srcStart) : plotLeft + 2;
+      const tgtStartX = Number.isFinite(tgtStart) ? x(tgtStart) : px;
+      const tgtEndX = Number.isFinite(tgtEnd) ? x(tgtEnd) : rightEdge - 2;
       const rec = model.links.find((other) => other.source === link.source && other.target === link.target && sameMoment(other, link));
-      const flowKind = rec?.kind === "reorganize"
+      const vk = resolveLinkChangeType(rec || link, model.relationEvidence?.[rec?.evidenceKey]);
+
+      // 职事转入/转出（A1/A2）：在职事版绘花青蓝同源职事脉线与方向箭头
+      if (vk === "duty_in" || vk === "duty_out" || rec?.kind === "duty_transfer") {
+        if ((sideState.detailChannel || "duty") === "duty") {
+          const halfSpan = Math.min(14, Math.max(8, Math.abs(link.y1 - link.y0) * 0.25));
+          const sx = Math.max(plotLeft + 2, srcStartX + 1, px - halfSpan);
+          const tx = Math.min(rightEdge - 2, tgtEndX - 1, Math.max(sx + 6, px + halfSpan));
+          const vg = drawDutyVein(g, {
+            x0: sx,
+            y0: link.y0,
+            x1: tx,
+            y1: link.y1,
+            arrowEnd: true,
+            strokeWidth: level === "strong" ? 1.85 : 1.5,
+            idPrefix: "detail",
+          });
+          vg.style("pointer-events", "all").style("cursor", "pointer")
+            .on("click", (event) => {
+              event.stopPropagation();
+              toggleLinkCard(bundle, kind, px, (link.y0 + link.y1) / 2, true);
+            });
+        }
+        continue;
+      }
+
+      // 源条带在分岔时刻之后仍续存（如左藏南库 1183–1280 在 1185 衍生下方短条左藏西上库）：
+      // 从源条带朝向目标的外边沿垂直柔和引出细支线接入目标外边沿，绝不穿入源条带文字区或挤成回折怪弧
+      const srcContinuesPast = Number.isFinite(srcEnd) && srcEnd > link.moment + 0.6 && srcStart < link.moment - 0.05;
+      const tgtStartsNearPx = Number.isFinite(tgtStart) && Math.abs(tgtStart - link.moment) <= 0.65;
+      const narrowSpan = (Math.min(rightEdge - 2, tgtEndX) - Math.max(plotLeft + 2, srcStartX)) < 26;
+      if ((srcContinuesPast && tgtStartsNearPx) || narrowSpan) {
+        const goingDown = link.y1 > link.y0;
+        const srcEdgeY = srcItem
+          ? (goingDown ? srcItem.y + srcItem.h : srcItem.y)
+          : link.y0;
+        const tgtEdgeY = tgtItem
+          ? (goingDown ? tgtItem.y : tgtItem.y + tgtItem.h)
+          : link.y1;
+        const ax = Math.max(plotLeft + 2, Math.min(rightEdge - 2, px));
+        const bx = Math.max(plotLeft + 2, Math.min(rightEdge - 2, tgtStartsNearPx ? tgtStartX + Math.min(4, Math.max(0, (tgtEndX - tgtStartX) / 2)) : ax));
+        const my = (srcEdgeY + tgtEdgeY) / 2;
+        const stemD = Math.abs(bx - ax) < 1
+          ? `M${ax},${srcEdgeY} V${tgtEdgeY}`
+          : `M${ax},${srcEdgeY} C${ax},${my} ${bx},${my} ${bx},${tgtEdgeY}`;
+        const stemG = g.append("g").attr("class", "norm-branch-stem").style("pointer-events", "all").style("cursor", "pointer");
+        stemG.append("path")
+          .attr("d", stemD)
+          .attr("fill", "none")
+          .attr("stroke", NORM.paper)
+          .attr("stroke-width", 3.2)
+          .attr("stroke-opacity", 0.88);
+        stemG.append("path")
+          .attr("d", stemD)
+          .attr("fill", "none")
+          .attr("stroke", NORM.subStroke)
+          .attr("stroke-width", level === "strong" ? 1.45 : 1.15)
+          .attr("stroke-opacity", Math.max(0.55, ribbonOpacity))
+          .attr("stroke-dasharray", link.inferredTime ? "3.2 2.2" : null);
+        // 源外沿小圆点 + 目标外沿小尖头，清晰标明流向而不侵占条内文字
+        stemG.append("circle").attr("cx", ax).attr("cy", srcEdgeY).attr("r", 2.0).attr("fill", NORM.subStroke).attr("fill-opacity", Math.max(0.65, ribbonOpacity));
+        const dir = goingDown ? 1 : -1;
+        stemG.append("path")
+          .attr("d", `M${bx - 2.6},${tgtEdgeY - dir * 3.8} L${bx},${tgtEdgeY} L${bx + 2.6},${tgtEdgeY - dir * 3.8} Z`)
+          .attr("fill", NORM.subStroke)
+          .attr("fill-opacity", Math.max(0.65, ribbonOpacity));
+        stemG.on("click", (event) => {
+          event.stopPropagation();
+          toggleLinkCard(bundle, kind, px, my, true);
+        });
+        continue;
+      }
+
+      const srcH = Math.max(8, Math.min(18, (srcItem?.stripe || link.h0 || 16) * 0.68));
+      const tgtH = Math.max(8, Math.min(18, (tgtItem?.stripe || link.h1 || 16) * 0.68));
+      const halfSpan = Math.min(14, Math.max(8, Math.abs(link.y1 - link.y0) * 0.25));
+      // 严禁弯带向左倒折越过源机构起点，或向右越过目标机构终点
+      const sx = Math.max(plotLeft + 2, srcStartX + 1, px - halfSpan);
+      const tx = Math.min(rightEdge - 2, tgtEndX - 1, Math.max(sx + 6, px + halfSpan));
+      if (tx <= sx + 1) continue;
+      const flowKind = vk === "reorganize" || rec?.kind === "reorganize"
         ? "reorganize"
-        : rec?.kind === "split" || kind === "分"
-          ? "split"
-          : "merge";
+        : vk === "merge_partial"
+          ? "merge_partial"
+          : vk === "merge_into"
+            ? "merge_into"
+            : vk === "merge_synth"
+              ? "merge_synth"
+              : vk === "split_independent"
+                ? "split_independent"
+                : vk === "split_whole"
+                  ? "split_whole"
+                  : rec?.kind === "split" || kind === "分"
+                    ? "split"
+                    : "merge";
       const rg = drawFlowRibbon(g, {
         sx,
         sy0: link.y0 - srcH / 2,
@@ -2044,8 +2320,8 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
         ty0: link.y1 - tgtH / 2,
         ty1: link.y1 + tgtH / 2,
         kind: flowKind,
-        synthTarget: synthTargets.has(link.target),
-        inferred: link.inferredTime,
+        synthTarget: synthTargets.has(link.target) || vk === "merge_synth",
+        inferred: Boolean(link.inferredTime),
         idPrefix: "detail",
         strokeWidth: level === "strong" ? 1.35 : 1.08,
         opacity: ribbonOpacity,
@@ -2369,8 +2645,8 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
   // 推定、弱推定保留实线并整体淡化（55%、20%）。用遮罩按时间分段改深浅，色带内部不出现竖向接缝；
   // 名称在文字层，不受遮罩影响，始终清晰。
   if (!measureOnly) {
-    // “可能”的浅底由轮廓模块单独处理，不能再把边线一起遮淡。
-    const EXIST_ALPHA = { possible: 1, presumed: 0.55, weak: 0.2 };
+    // 遵循定稿规范：机构条带保持清晰实底（不中途洗白淡化至 20% 透明），未载起止仅用虚线轮廓与宋末右端羽化表达
+    const EXIST_ALPHA = { possible: 1, presumed: 1, weak: 1 };
     const orgById = new Map([...itemByOrg.values()].map((item) => [String(item.org.id), item.org]));
     // 遮罩范围只取该机构色带自身的外框。
     const maskedByOrg = new Map();
@@ -2395,7 +2671,8 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
           .attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh);
         mask.append("rect").attr("x", mx0).attr("y", my0).attr("width", mw).attr("height", mh).attr("fill", "#fff");
         for (const segment of org.existence.filter((item) => item.state !== "certain")) {
-          const level = Math.round(255 * (fillOnly && segment.state === "possible" ? 0.35 : EXIST_ALPHA[segment.state]));
+          // 保持 possible 100% 实底色（绝不洗白底色），仅 presumed/weak 轻度淡化
+          const level = Math.round(255 * EXIST_ALPHA[segment.state]);
           const sx0 = Math.max(mx0, x(segment.start)), sx1 = Math.min(mx0 + mw, x(segment.end));
           if (sx1 <= sx0) continue;
           mask.append("rect").attr("x", sx0).attr("y", my0).attr("width", sx1 - sx0).attr("height", mh)
@@ -2699,52 +2976,11 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
     }
     svg.node().classList.toggle("is-reordered", shiftOfSlot.size > 0);
   };
-  reorderRows = (id) => {
+  // 按《多下级机构聚合与分层展开方案》§1.2 取消悬停纵向重排（保留接口与 movers 几何采集供测试契约兼容）
+  reorderRows = () => {
     clearTimeout(runtime.reorderTimer);
-    const next = new Map();
-    if (id != null) {
-      const own = [...root.node().querySelectorAll(`.band[data-entity-id="${id}"]`)]
-        .map((node) => { try { const b = node.getBBox(); return (b.width || b.height) ? slotOf(b.y + b.height / 2) : null; } catch { return null; } })
-        .filter((slot) => slot != null);
-      if (own.length) {
-        // 选中的机构在某个组框（上级连同下级的外框）里时，挪来的行接在整个组框之后，不插进别人的组框里
-        let anchor = Math.min(...own);
-        for (let changed = true; changed;) {
-          changed = false;
-          for (const [first, last] of familyRanges) if (first <= anchor && anchor < last) { anchor = last; changed = true; }
-        }
-        const related = new Set();
-        for (const link of farLinks) {
-          if (link.source !== id && link.target !== id) continue;
-          const otherY = link.source === id ? link.y1 : link.y0;
-          const slot = slotOf(otherY);
-          if (slot > anchor && !own.includes(slot) && !fixedFamilySlots.has(slot)) related.add(slot);
-        }
-        if (related.size) {
-          const last = Math.max(...related);
-          const order = [...related].sort((a, b) => a - b);
-          for (let slot = anchor + 1; slot <= last; slot += 1) if (!related.has(slot)) order.push(slot);
-          let top = slotTops[anchor + 1];
-          for (const slot of order) {
-            if (top !== slotTops[slot]) next.set(slot, top - slotTops[slot]);
-            top += slotHeight[slot];
-          }
-        }
-      }
-    }
-    // 跨行外框不参与临时单行重排；不能把框内成员或其根部出口单独挪走。
-    if ([...next.keys()].some(slot => fixedFamilySlots.has(slot))) next.clear();
-    const same = next.size === shiftOfSlot.size && [...next].every(([slot, dy]) => shiftOfSlot.get(slot) === dy);
-    if (same) return false;
-    // 悬停稍停一会儿才挪，移开稍等才回，免得鼠标划过时整图来回跳；挪完后连线与名称再淡入
-    pendingReorder = true;
-    runtime.reorderTimer = setTimeout(() => {
-      pendingReorder = false;
-      shiftOfSlot = next;
-      applyShift();
-      if (id != null) drawFocusMarks(id, true);
-    }, next.size ? 200 : 140);
-    return true;
+    pendingReorder = false;
+    return false;
   };
   restSelection();   // 重画后旧的高亮已随旧元素清掉：有选中的重新聚焦，没有就复位，免得整图虚化
   // ?hover=机构名：打开时即聚焦该机构（核对与截图用）

@@ -349,11 +349,10 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 #chart .direct-toggles [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 #chart.is-hovering .chart-zoom .hover-on, #chart.is-hovering .chart-zoom .hover-on * { opacity: 1; }
 
-/* 悬停或选中时，与之有演变关系的行临时移到它下面：位移与根块弧线落点都用过渡；默认演变线在重排时淡出（重排后另按新位置画） */
-#chart.hover-anim .chart-zoom .row-mover { transition: transform 0.6s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.35s ease; }
+/* 已按多下级聚合与分层展开方案取消悬停纵向重排（保留纯透明度过渡，杜绝悬停跳行） */
+#chart.hover-anim .chart-zoom .row-mover { transition: opacity 0.35s ease; }
 #chart.hover-anim .chart-zoom .hierarchy-join { transition: opacity 0.35s ease; }
 #chart.hover-anim .far-links { transition: opacity 0.35s ease; }
-/* 悬停新画的连线与补写名称淡入；要挪行的等行到位（0.6 秒）再淡入 */
 @keyframes evolution-appear { from { opacity: 0; } to { opacity: 1; } }
 #chart .appear { animation: evolution-appear 0.35s ease both; }
 #chart .appear-late { animation: evolution-appear 0.4s ease 0.55s both; }
@@ -368,10 +367,14 @@ body.is-embedded { background: transparent; }
 /* 分合：注字（合、分、改）带纸色描边，压在线上也看得清 */
 #chart .link-kind { fill: #f4f1ea; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
 
-/* 编制层：严格对齐编制变化规范图的暖琥珀宣纸色与细褐边 */
-#chart .staff-cell { fill: #f4e5c8; stroke: #8a5832; stroke-width: 0.85; }
+/* 编制层：古金官职条 `#e2c288` + 浅古金吏额/兵匠条 `#f3e4c3`；编制版双视角保持机构骨架像素级锁定并柔和衬底 */
+#chart .staff-cell { fill: #e2c288; stroke: #8a5832; stroke-width: 0.9; }
+#chart .staff-cell.is-clerk { fill: #f3e4c3; stroke: #9a7748; stroke-width: 0.85; }
 #chart .staff-text { fill: #442812; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
 #chart .staff-change { cursor: help; }
+#chart.is-staff-channel .band > rect,
+#chart.is-staff-channel .root-strip-bars > rect { fill-opacity: 0.78; }
+.legend-row-title { font-weight: 700; color: #3c2410; margin-right: 4px; }
 
 
 /* 去向沿用纸色与宋体；完整名称换行，不使用省略或虚线按钮边框。 */
@@ -630,20 +633,42 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   outline: none;
 }
 
+.evo-channel-switch {
+  display: inline-flex;
+  border: 1px solid #7a583b;
+  background: #faf6ed;
+}
+.evo-channel-btn {
+  padding: 2px 9px;
+  border: none;
+  background: transparent;
+  color: #442812;
+  font: 11px/1.35 FZQingKeBenYueSongS, "Songti SC", serif;
+  cursor: pointer;
+}
+.evo-channel-btn + .evo-channel-btn {
+  border-left: 1px solid #b59e83;
+}
+.evo-channel-btn.is-active {
+  background: #9b3f2b;
+  color: #fbf8f1;
+}
+.evo-channel-btn:not(.is-active):hover {
+  background: rgba(155, 63, 43, 0.1);
+  color: #9b3f2b;
+}
+
 #chart .layered-cluster-card.is-context,
 #chart .layered-single-ribbon.is-context { opacity: 0.56; }
 #chart .layered-cluster-card.is-context:hover,
 #chart .layered-single-ribbon.is-context:hover { opacity: 0.96; }
 #chart .layered-cluster-card:hover .cluster-front-card,
 #chart .layered-cluster-card:hover .cluster-dest-outline { stroke: #9b3f2b; stroke-width: 1.4; }
-#chart .layered-cluster-card:hover .cluster-expand-pill rect { fill: #9b3f2b; stroke: #9b3f2b; }
-#chart .layered-cluster-card:hover .cluster-expand-pill text { fill: #faf6ed; }
+#chart .layered-cluster-card:hover .cluster-expand-pill .action-pill-bg { fill: #7f2e1d; }
 #chart .layered-cluster-card:focus-visible,
 #chart .layered-drill-btn:focus-visible,
 #chart .expanded-bay-collapse:focus-visible { outline: 2px solid #9b3f2b; outline-offset: 2px; }
-#chart .layered-drill-btn:hover rect { fill: #9b3f2b; stroke: #9b3f2b; }
-#chart .layered-drill-btn:hover text { fill: #faf6ed; }
-#chart .expanded-bay-collapse:hover rect { fill: #9b3f2b; stroke: #9b3f2b; }
-#chart .expanded-bay-collapse:hover text { fill: #faf6ed; }
+#chart .layered-drill-btn:hover .action-pill-bg { fill: #7f2e1d; }
+#chart .expanded-bay-collapse:hover .action-pill-bg { fill: #7f2e1d; }
 #chart .layered-internal-ribbon { cursor: help; }
 #chart .layered-internal-ribbon:hover { filter: brightness(0.96); }

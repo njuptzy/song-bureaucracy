@@ -8,6 +8,18 @@ import {
   foundingNote, isDirectExpanded, isUndatedMember, levelOf, lifespanTier,
   placementRank, runtime, staffNotes, textWidth, unionIntervals,
 } from "./model.js";
+import { resolveEventChangeTypes } from "./evolution_encoding.js";
+
+export const STAFF_CHANNEL_LINE = 18;
+export const DUTY_LANE_H = 12;
+
+function hasDutyVeinEvents(org) {
+  if (!org || isUndatedMember(org)) return false;
+  return (org.events || []).some((ev) => {
+    const tags = resolveEventChangeTypes(ev);
+    return tags.some((tag) => tag === "duty_expand" || tag === "duty_narrow" || tag === "duty_in" || tag === "duty_out");
+  });
+}
 
 // ---------------------------------------------------------------------------
 // 1. 直属与下级机构深度优先有序分组（原 evolution_groups）
@@ -464,31 +476,52 @@ export function layout(model, x, contentTop = 104) {
     const lowerH = (row) => (inRow(row).length && inRow(row).every((item) => isUndatedMember(item.org)) ? ROW + 3 : hasInternalMerge ? 18 : ROW);
     const naturalH = (row) => (focusIds && !ctxRow(row) ? ROW2
       : inRow(row).some((item) => levelOf(model, item.org, levels) <= 2) ? ROW2 : lowerH(row));
-    const staffOrg = focusIds && runtime.sideState.staffOpen && runtime.sideState.selected != null
+    const isStaffChannel = runtime.sideState.detailChannel === "staff";
+    const staffOrg = !isStaffChannel && focusIds && runtime.sideState.staffOpen && runtime.sideState.selected != null
       ? model.orgById.get(runtime.sideState.selected) : null;
     const staffItem = staffOrg && band.items.find((item) => item.org.id === staffOrg.id && item.row0 === item.row1);
     const staffInBand = staffItem || (lanes.includes(staffOrg) && !spec.trunk);
     const staffRows = staffOrg && staffInBand ? staffRowsOf(model, staffOrg) : [];
     const staffH = staffHeightOf(staffRows);
+
+    // 编制版为所有含编制的可见机构在名栏下方分配独立非重叠编制行；职事版为含职事变化机构预留独立花青脉线槽，绝不遮盖机构名称
+    if (isStaffChannel) {
+      for (const item of band.items) {
+        if (item.row0 !== item.row1 || ctxRow(item.row0)) continue;
+        const sRows = staffRowsOf(model, item.org).filter((r) => !r.header && r.segments?.length);
+        if (sRows.length) {
+          item.staffRows = sRows;
+          item.staffH = sRows.length * STAFF_CHANNEL_LINE + 6;
+          item.staffChannelMode = true;
+        }
+      }
+    } else {
+      if (staffItem) { staffItem.staffRows = staffRows; staffItem.staffH = staffH; }
+      for (const item of band.items) {
+        if (item.row0 !== item.row1 || ctxRow(item.row0) || item.staffH) continue;
+        if (hasDutyVeinEvents(item.org)) item.dutyH = DUTY_LANE_H;
+      }
+    }
+
+    const rowExtraOf = (row) => Math.max(0, ...inRow(row).map((item) => (item.staffH || 0) + (item.dutyH || 0)));
     const heightOf = (row, natural) => (focusIds ? runtime.ALL_ROW_EXTRA : 0) + (ctxRow(row) ? Math.min(runtime.CTX_ROW, natural)
-      : natural * (focusIds ? runtime.FOCUS_ZOOM : 1)) + (staffItem && staffItem.row0 === row ? staffH : 0);
+      : natural * (focusIds ? runtime.FOCUS_ZOOM : 1)) + rowExtraOf(row);
     const jointMult = (row) => {
       if (!focusIds || ctxRow(row)) return 1;
       return Math.max(1, ...inRow(row).filter((item) => focusIds.has(item.org.id))
         .flatMap((item) => item.org.intervals.map((span) => jointUnits(model, item.org.id, span))));
     };
     const BOX_GAP = ROW - STRIPE;
-    band.jointUnit = d3.range(rowCount).map((row) => heightOf(row, naturalH(row)) - (staffItem && staffItem.row0 === row ? staffH : 0) - BOX_GAP);
+    band.jointUnit = d3.range(rowCount).map((row) => heightOf(row, naturalH(row)) - rowExtraOf(row) - BOX_GAP);
     const rowH = d3.range(rowCount).map((row) => {
       const k = jointMult(row);
-      const staffPart = staffItem && staffItem.row0 === row ? staffH : 0;
-      const base = heightOf(row, naturalH(row)) - staffPart;
-      return k > 1 ? k * (base - BOX_GAP) + BOX_GAP + staffPart : base + staffPart;
+      const extraPart = rowExtraOf(row);
+      const base = heightOf(row, naturalH(row)) - extraPart;
+      return k > 1 ? k * (base - BOX_GAP) + BOX_GAP + extraPart : base + extraPart;
     });
     const ownRowH = (item, row) => (focusIds && !ctxRow(row) ? rowH[row]
       : levelOf(model, item.org, levels) <= 2 || naturalH(row) !== ROW2 ? rowH[row]
       : Math.min(rowH[row], heightOf(row, lowerH(row))));
-    if (staffItem) { staffItem.staffRows = staffRows; staffItem.staffH = staffH; }
     if (focusIds) for (let row = 0; row < rowCount; row += 1) if (!ctxRow(row)) { runtime.FOCUS_ROW_COUNT += 1; runtime.FOCUS_NAT += naturalH(row) * jointMult(row); }
     if (!lanes.length) {
       const groupMemberIds = new Set(band.items.map((item) => item.org.id));
@@ -538,8 +571,8 @@ export function layout(model, x, contentTop = 104) {
         item.noteRow = Math.max(...band.items.filter((other) => family.has(other.org.id)).map((other) => other.row1));
       }
     }
-    const normalGap = (row) => (spec.virtualNodeId ? NOTE_ROW
-      : band.items.some((item) => (item.noteRow ?? item.row0) === row && item.notes?.length) ? NOTE_ROW : 0);
+    const normalGap = (row) => (spec.virtualNodeId ? NOTE_ROW + 4
+      : band.items.some((item) => (item.noteRow ?? item.row0) === row && item.notes?.length) ? NOTE_ROW + 4 : 0);
     const noteGap = rowH.map((_, row) => ctxRow(row) ? CTX_GAP : normalGap(row));
     band.ctxSummaries = [];
     if (ctxHost && !lanes.length && rowCount && !runtime.CTX_SUMMARY_AT) {
@@ -603,7 +636,8 @@ export function layout(model, x, contentTop = 104) {
       item.band = band;
       item.y = band.rowsTop + band.rowOff[item.row0] + 0.8;
       item.h = band.rowOff[item.row1] + ownRowH(item, item.row1) - band.rowOff[item.row0] - (ROW - STRIPE);
-      item.stripe = ownRowH(item, item.row0) - (ROW - STRIPE);
+      const extraH = (item.staffH || 0) + (item.dutyH || 0);
+      item.stripe = Math.max(STRIPE, ownRowH(item, item.row0) - extraH - (ROW - STRIPE));
       itemByOrg.set(item.org.id, item);
     }
     const memberOrgs = band.items.map((item) => item.org);
