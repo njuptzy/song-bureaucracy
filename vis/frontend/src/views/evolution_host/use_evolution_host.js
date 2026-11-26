@@ -2,6 +2,7 @@ import { computed, reactive, ref, shallowRef, toRef, watch, nextTick } from "vue
 import { readCanvasRoute, replaceCanvasRoute, sanitizeEvolutionViewState } from "../../state/canvas_state.js";
 import { searchNavigationYear } from "../../domain/entity_detail.js";
 import { svgElement } from "../../design/tokens.js";
+import { t } from "../../text/dict.js";
 
 /** The iframe remains the owner of institution evolution geometry.
  * Messages carry evidence IDs and UI state, never database mutation commands.
@@ -294,6 +295,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
       id=>prewarmScheduler.schedule(id),{immediate:true}));
     stops.push(watch(frameKey,()=>{
       if(active.value)onRelationIds([]);
+      state.changesByRoot={};
       state.pendingCase=null;selectionScheduler.cancel();state.ready=false;state.lastSent=undefined;state.lastReceived=undefined;state.warp=null;
       state.range=[currentCase.value.start,currentCase.value.end];
       if(active.value){syncRoute(true);render();}
@@ -364,9 +366,15 @@ export function relationIdsAtTimepoint(dataset, timepointId) {
  * @returns {number[]} 相关实体 ID 列表
  */
 export function evolutionEventEntityIds(dataset, focus) {
+  const hasExplicitRels = Array.isArray(focus.evidenceRelationIds) || focus.fromCaseChange;
   const pointIds = [...(focus.ids || []), ...(focus.others || []).map((item) => item.id)].map(String);
+  const relIds = hasExplicitRels
+    ? new Set((focus.evidenceRelationIds ?? focus.relationIds ?? []).map(String))
+    : null;
   const relationEnds = (dataset.timelineRelations || [])
-    .filter((row) => pointIds.includes(String(row.subject_id)) || pointIds.includes(String(row.object_id)))
+    .filter((row) => (relIds
+      ? relIds.has(String(row.id))
+      : (pointIds.includes(String(row.subject_id)) || pointIds.includes(String(row.object_id)))))
     .flatMap((row) => [row.subject_id, row.object_id]).map(id => timepointOwner(dataset, id));
   return [...new Set([focus.entityId, ...(focus.others || []).map((item) => item.owner), ...relationEnds]
     .map(Number).filter(Number.isFinite))];
@@ -410,9 +418,11 @@ export function resolveEvolutionEventFocus(dataset, data) {
   ].filter((item) => item.owner).map((item) => [String(item.id), item])).values()];
   if (!ids.length && !others.length) return null;
   // 详情只列图标本身所记的那条（左栏时间线仍可定位到本机构同日的记载）；
-  // 编制图标只带关系时，所记的是职官一方的那条
+  // 编制图标只带关系时，所记的是职官一方的那条；evidence* 字段严格保留图标自身证据，供辞典对读精准核验
   const primary = (data.timepointIds?.length ? data.timepointIds : others.map((item) => item.id)).map(String);
-  return { entityId, ids, others, primary, relationIds: (data.relationIds || []).map(Number) };
+  const evidenceTimepointIds = (data.timepointIds || []).map(Number).filter(Number.isSafeInteger);
+  const evidenceRelationIds = (data.relationIds || []).map(Number).filter(Number.isSafeInteger);
+  return { entityId, ids, others, primary, relationIds: evidenceRelationIds, evidenceTimepointIds, evidenceRelationIds };
 }
 
 /**
@@ -436,7 +446,7 @@ function enterInstitutionEvolutionView(entityId = null, sourceView = selection.m
   host.state.restoredSelection = null;
   if (selection.locked.value) return;
   const focus = evolutionEntryEntity(entityId);
-  if (!focus) { selection.notice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
+  if (!focus) { selection.notice.value = t('app.selectInstitutionForEvolution'); return; }
   selection.notice.value = "";
   // 官职独立演变页已取消，不伪装成沿革图根机构。
   if (focus?.type === "官职") {
@@ -491,6 +501,7 @@ function onEvolutionEventMessage(message) {
   actions.requestDetails(host.state.eventFocus);
   selection.relation.value = null;
   selection.link.value = null;
+  actions.select?.(null);
   actions.resetScroll();
   host.state.lastReceived = entityId;
   host.state.lastSent = entityId;

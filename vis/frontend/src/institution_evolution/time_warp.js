@@ -2,6 +2,7 @@
  * 机构沿革焦点谱系追踪、交互状态机与横向鱼眼时间轴扭曲调度模块（time_warp.js）
  * 合并原 focus_state.js 与 ribbon_warp.js，使用显式 ES 模块导入与 runtime 上下文
  */
+import { t, label as localizeLabel } from "../text/dict.js";
 import { createDisplayParentResolver } from "./relation_graph.js";
 import {
   EPS, FONT, GOLD, LEVEL_FONT_FAMILY, NEST_PAD, ROOT_FRAME_PAD,
@@ -95,7 +96,7 @@ function restoreDirectViewState(event) {
   const button = document.getElementById("side-expand");
   if (button) {
     button.classList.toggle("is-on", sideState.expandAll);
-    button.textContent = sideState.expandAll ? "收起" : "展开";
+    button.textContent = sideState.expandAll ? t("evolution.control.collapse") : t("evolution.control.expand");
   }
   runtime.animateNext = true;
   if (runtime.lastData) runtime.actions.draw(runtime.lastData);
@@ -405,10 +406,12 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const ROOT_STRIP_BASE = 32;
   const stripH = rootSelected ? Math.round(ROOT_STRIP_BASE * runtime.FOCUS_ZOOM) : ROOT_STRIP_BASE;
   const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + staffHeightOf(rootStaffRows) : 0;
-  const NOTES_BELOW = phasesInStrip ? 14 : 0;
-  const ROOT_STRIP_GEOMETRY = { STRIP_TOP: phasesInStrip ? phaseTop + 2 : phaseTop + phaseH + 18, STRIP_H: stripH };
+  // 有主带时 ▲ 变化注记一律排在主带下方（主带顶格），不再浮在主带上方
+  const notesBelow = rootStripOrgs.length > 0;
+  const NOTES_BELOW = notesBelow ? 14 : 0;
+  const ROOT_STRIP_GEOMETRY = { STRIP_TOP: notesBelow ? phaseTop + 2 : phaseTop + phaseH + 18, STRIP_H: stripH };
   runtime.ROOT_BAND_IDS = new Set(rootStripOrgs.map((org) => org.id));
-  const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, phasesInStrip
+  const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, notesBelow
     ? ROOT_STRIP_GEOMETRY.STRIP_TOP + stripH + staffHeightOf(rootStaffRows) + NOTES_BELOW + 2
     : ROOT_STRIP_GEOMETRY.STRIP_TOP + 8 + ROOT_STRIP_H);
   if (rootSelected) { runtime.FOCUS_NAT += ROOT_STRIP_BASE; runtime.FOCUS_ROW_COUNT += 1; }
@@ -486,8 +489,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
 
   const phaseSummaryState = runtime.phaseSummaryState;
   const phaseTooltipOf = (phase) => (phase.modelSuggested ? [
-    `模型建议：${phase.name}`, phase.summary, `依据：${phase.evidenceIds.join("、")}`,
-    phase.uncertainties?.length ? `不确定性：${phase.uncertainties.join("；")}` : "",
+    t("evolution.phase.suggestedName", { name: phase.name }), phase.summary, t("evolution.phase.evidence", { evidence: phase.evidenceIds.join("、") }),
+    phase.uncertainties?.length ? t("evolution.phase.uncertainty", { uncertainty: phase.uncertainties.join("；") }) : "",
     phaseSummaryState.disclosure || "",
   ].filter(Boolean).join("\n") : phase.name);
   (phasesInStrip ? [] : headerPhases).forEach((phase, index) => {
@@ -503,20 +506,20 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       gridLayer.append("text").attr("class", "phase-name").attr("x", (x0 + x1) / 2).attr("y", phaseTop + 30)
         .attr("text-anchor", "middle").attr("font-size", 20).attr("letter-spacing", 4).text(phase.name).append("title").text(phaseTooltip);
       if (phase.sub && !(index === 0 && !CONFIG.hasConfiguredPhases && phaseSummaryState.status !== "idle")
-        && width > textWidth(phase.sub, 11) + 16) {
+        && width > textWidth(localizeLabel(phase.sub), 11) + 16) {
         gridLayer.append("text").attr("class", "phase-sub").attr("x", (x0 + x1) / 2).attr("y", phaseTop + 48)
-          .attr("text-anchor", "middle").attr("font-size", 11).text(phase.sub);
+          .attr("text-anchor", "middle").attr("font-size", 11).text(localizeLabel(phase.sub));
       }
     } else {
       gridLayer.append("text").attr("class", "phase-name").attr("x", (x0 + x1) / 2).attr("y", phaseTop + 8)
         .attr("font-size", 10).attr("writing-mode", "vertical-rl").text(verticalName).append("title").text(phaseTooltip);
     }
     if (index === 0 && !CONFIG.hasConfiguredPhases && phaseSummaryState.status !== "idle") {
-      const label = phaseSummaryState.status === "loading" ? (phaseSummaryState.progressLabel || "等待模型…") : phaseSummaryState.status === "error" ? "阶段重试" : phaseSummaryState.status === "insufficient" ? "阶段证据不足" : "模型建议";
+      const label = phaseSummaryState.status === "loading" ? (phaseSummaryState.progressLabel || t("evolution.phase.waiting")) : phaseSummaryState.status === "error" ? t("evolution.phase.retry") : phaseSummaryState.status === "insufficient" ? t("evolution.phase.insufficient") : t("evolution.phase.suggested");
       if (width > textWidth(label, 11) + 16 && width > headingWidth + 20) {
         const status = gridLayer.append("text").attr("class", "phase-sub").attr("x", (x0 + x1) / 2)
           .attr("y", phaseTop + 48).attr("text-anchor", "middle").attr("font-size", 11).text(label);
-        status.append("title").text([phaseSummaryState.error || "阶段由模型依据史料提出，仅供核对；悬停阶段名称查看说明与证据 ID。", phaseSummaryState.disclosure || ""].filter(Boolean).join("\n"));
+        status.append("title").text([phaseSummaryState.error || t("evolution.phase.disclosure"), phaseSummaryState.disclosure || ""].filter(Boolean).join("\n"));
         if (phaseSummaryState.status === "error") status.attr("role", "button").attr("tabindex", 0).style("cursor", "pointer")
           .on("click", event => { event.stopPropagation(); runtime.retryPhaseSummary?.(); })
           .on("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); runtime.retryPhaseSummary?.(); } });

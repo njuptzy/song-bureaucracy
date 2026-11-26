@@ -40,10 +40,14 @@ export function rootRenameIdentity(core, rootId) {
     point.month ?? null, Boolean(point.is_leap_month), point.day ?? null]);
   // Year-only and day-specific records may refer to the same event. Such a
   // competing successor is ambiguous, not permission to prefer the precise one.
+  // A bounded era window (e.g. 庆历初 1041–1043) counts only when every record is
+  // bounded with the identical window: both ends then describe the same event.
+  // Mixed exact/bounded precision stays ambiguous.
   const datesOverlap = (...records) => {
-    if (records.some(point => point?.time_type !== 'exact' || !Number.isFinite(point.year_start)
-      || (point.year_end ?? point.year_start) !== point.year_start)) return false;
-    if (new Set(records.map(point => point.year_start)).size > 1) return false;
+    if (records.some(point => !['exact', 'bounded'].includes(point?.time_type) || !Number.isFinite(point.year_start)
+      || (point.time_type === 'exact' && (point.year_end ?? point.year_start) !== point.year_start))) return false;
+    if (new Set(records.map(point => point.time_type)).size > 1) return false;
+    if (new Set(records.map(point => `${point.year_start}-${point.year_end ?? point.year_start}`)).size > 1) return false;
     if (new Set(records.map(point => point.month).filter(value => value != null)).size > 1) return false;
     if (new Set(records.filter(point => point.month != null).map(point => Boolean(point.is_leap_month))).size > 1) return false;
     return new Set(records.map(point => point.day).filter(value => value != null)).size <= 1;
@@ -75,7 +79,7 @@ export function rootRenameIdentity(core, rootId) {
     && datesOverlap(edge.sourcePoint, edge.targetPoint, other.sourcePoint, other.targetPoint));
   const conflictingOperation = /改置|合并|合併|并入|並入|併入|并归|並歸|归并|歸併|分置|分为|分為|分出|析出|拆分|分拆|移交/;
   const accepted = dated.filter(edge => edge.sourcePoint.event_type === 'rename' && edge.targetPoint.event_type === 'rename'
-    && edge.sourcePoint.lifecycle_effect === 'deactivate' && ['activate', 'preserve'].includes(edge.targetPoint.lifecycle_effect)
+    && edge.sourcePoint.lifecycle_effect === 'deactivate' && ['activate', 'preserve', 'attest'].includes(edge.targetPoint.lifecycle_effect)
     && !conflictingOperation.test(`${edge.sourcePoint.event || ''} ${edge.targetPoint.event || ''}`)
     && !conflicts(edge, outgoing.get(edge.source), 'target') && !conflicts(edge, incoming.get(edge.target), 'source'));
   const adjacent = new Map();
@@ -305,6 +309,47 @@ function refineInstitutionRange(core, scope, orgIntervals, broadRange, options, 
   return start < end ? [start, end] : broadRange;
 }
 
+/**
+ * 根机构在截面引擎中的存在末端：从证据范围终点起，沿存在状态边界逐段检查，仍存在（含推定、弱推定）就延到下一边界，
+ * 直到不存在或宋末。缺少记载不等于罢废，层级图照此显示，沿革图须一致。
+ * @param {object} data 宋代核心数据
+ * @param {object} scope 沿革图机构范围
+ * @param {(moment: number) => object} snapshotAt 截面读取函数
+ * @param {number} end 证据决定的显示终点（右开）
+ * @returns {number} 延长后的显示终点（右开）
+ */
+export function rootExistenceEnd(data, scope, snapshotAt, end) {
+  const rootIds = [...scope.rootIdentityIds];
+  const marks = [end, ...existenceBoundaryMoments(data, rootIds).filter((moment) => moment > end + EPS && moment < 1280)];
+  let extended = end;
+  for (const [index, moment] of marks.entries()) {
+    const snapshot = snapshotAt(moment);
+    if (!rootIds.some((id) => existenceStateOf(snapshot, id))) break;
+    extended = marks[index + 1] ?? 1280;
+  }
+  return extended;
+}
+
+/**
+ * 根机构在截面引擎中的存在起端：从证据范围起点往前，沿存在状态边界逐段检查，仍存在（含“宋初”这类年代区间
+ * 带来的可能存在段）就前移到该边界，直到不存在或宋初。层级图照此显示，沿革图须一致。
+ * @param {object} data 宋代核心数据
+ * @param {object} scope 沿革图机构范围
+ * @param {(moment: number) => object} snapshotAt 截面读取函数
+ * @param {number} start 证据决定的显示起点
+ * @returns {number} 前移后的显示起点
+ */
+export function rootExistenceStart(data, scope, snapshotAt, start) {
+  const rootIds = [...scope.rootIdentityIds];
+  const marks = existenceBoundaryMoments(data, rootIds).filter((moment) => moment < start - EPS && moment >= 960).reverse();
+  let extended = start;
+  for (const moment of marks) {
+    if (!rootIds.some((id) => existenceStateOf(snapshotAt(moment), id))) break;
+    extended = moment;
+  }
+  return extended;
+}
+
 /** 各机构自身有定年的证据时刻：本机构的时间点，及以其为下级的隶属记载两端。 */
 function ownEvidenceMoments(orgIds, timepoints, edges, pointById) {
   const moments = new Map(orgIds.map(id => [id, []]));
@@ -375,6 +420,12 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   const scope = collectInstitutionScope(data, Number(rootId), options);
   const officialRecords = scopedOfficialRecords(data, scope, snapshotAt);
   let [start, end] = resolveInstitutionRange(data, scope, options, officialRecords);
+  // 与层级图对齐：最后一条记载之后，截面引擎仍判定根机构存在（推定、弱推定）的，显示范围延到其存在末端
+  // 证据窗口（由记载决定）与显示范围分开：显示范围在证据窗口后接上根机构仍存在的尾段。
+  // 先按证据宽范围延长取样区间；证据收窄后再从收窄的终点重算一次
+  let evidenceEnd = end, evidenceBegin = start;
+  if (options.end == null) end = rootExistenceEnd(data, scope, snapshotAt, end);
+  if (options.start == null) start = rootExistenceStart(data, scope, snapshotAt, start);
   const entityById = new Map(data.entities.map((entity) => [entity.id, entity]));
   const titleOf = (id) => entityById.get(id)?.title || String(id);
   const pointById = new Map(Object.entries(data.timepoints).flatMap(([id, points]) => points.map((point) => [point.id, { ...point, entity_id: Number(id) }])));
@@ -406,6 +457,15 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     }
   }
   const label = (moment) => momentLabels.get(moment?.toFixed(6)) || `${Math.floor(moment)}年`;
+  // 模糊纪年的隶属在区间起点可能、终点确定，两端都要取样。
+  const affiliationBoundaries = [...candidatePoints].map((id) => pointById.get(id))
+    .filter((point) => point?.time_type === 'bounded').flatMap((point) => [point.year_start, point.year_end])
+    .filter(Number.isFinite);
+  // 层级图逐年取截面：模糊纪年记载在起年已可能存在（如“熙宁间”自 1068 起）。色带区间同样在这些起止年
+  // 与存在状态变化年取样，否则会被吸到下一条（可能属于别的机构的）记载年份，与层级图对不上。
+  for (const moment of [...existenceBoundaryMoments(data, scope.orgIds), ...affiliationBoundaries]) {
+    if (moment >= start && moment < end) moments.add(moment);
+  }
   const allMoments = [...moments].sort((a, b) => a - b);
   // 存在状态（确定、可能、推定、弱推定）按截面逐时刻记录；状态变化的年份不一定有记载，另行补取。
   // 色带画在上级框里，同时表示“存在”和“隶属此上级”，取两者中较弱者；隶属确定与否与层级图连线同一规则。
@@ -489,6 +549,11 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   }
   if (options.start == null || options.end == null) {
     const refined = refineInstitutionRange(data, scope, orgIntervals, [start, end], options, officialRecords);
+    // 证据收窄只裁到最后记载；根机构仍存在的尾段不随之截掉
+    evidenceEnd = refined[1];
+    evidenceBegin = refined[0];
+    if (options.end == null) refined[1] = Math.min(end, rootExistenceEnd(data, scope, snapshotAt, refined[1]));
+    if (options.start == null) refined[0] = Math.max(start, rootExistenceStart(data, scope, snapshotAt, refined[0]));
     if (refined[0] !== start || refined[1] !== end) {
       [start, end] = refined;
       // The first sweep already resolves every state inside the narrower window.
@@ -500,10 +565,8 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       }
     }
   }
-  // 模糊纪年的隶属在区间起点可能、终点确定，两端都要取样。
-  const affiliationBoundaries = [...candidatePoints].map((id) => pointById.get(id))
-    .filter((point) => point?.time_type === 'bounded').flatMap((point) => [point.year_start, point.year_end])
-    .filter(Number.isFinite);
+  // 记载归属（区间内事件、范围外记载、无截面原因）按证据窗口判断；延长的尾段只显示存在状态，不吸纳离开后的旧记载
+  const evidenceStop = Math.min(end, evidenceEnd);
   // 编制行：官职本身的存在边界，以及本机构此官记载之后转为推定、弱推定的年份。
   const staffEvidence = data.staffEdges.filter((edge) => scope.family.has(edge.org) && scope.officials.has(edge.official))
     .flatMap((edge) => edge.states || []).flatMap((state) => [state.subject_timepoint_id, state.object_timepoint_id])
@@ -544,10 +607,10 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       if (Number.isFinite(period.end)) dated.push(period.end);
     }
     if (!dated.length) return null;
-    const outside = dated.every((moment) => moment < start || moment >= end);
+    const outside = dated.every((moment) => moment < start || moment >= evidenceStop);
     return { status: outside ? 'outside_range' : 'no_visible_snapshot',
       reason: outside ? '定年记载均在所选范围外，且范围内没有有效截面' : '存在定年记载，但所选机构范围内没有有效截面',
-      range: [start, end], evidenceTimepointIds: sorted(points.filter((point) => temporalMoment(point) != null).map((point) => point.id)) };
+      range: [start, evidenceStop], evidenceTimepointIds: sorted(points.filter((point) => temporalMoment(point) != null).map((point) => point.id)) };
   };
   const orgs = scope.orgIds.map((id) => {
     let intervals = orgIntervals.get(id).filter((interval) => interval.end > interval.start + EPS);
@@ -562,18 +625,42 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
         startLabel: '年月未定', endLabel: '年月未定' }];
     }
     const events = eventsOf(id);
-    const ownLabel = (moment) => events.find((event) => event.moment != null && Math.abs(event.moment - moment) < EPS)?.time || label(moment);
+    // 色带起止文字只取本机构自己的记载，或与本机构相连关系的端点记载；都没有时写公历年，不借别的机构的纪年
+    const ownPoints = raw.timepoints[String(id)] || [];
+    const linkedEdges = [...relevantEdges, ...scope.hierarchy].filter((edge) => [edge.child, edge.parent, edge.source, edge.target, edge.org].includes(id));
+    const linkedPoints = linkedEdges.flatMap((edge) => (edge.states || []).flatMap((state) => [pointById.get(state.subject_timepoint_id), pointById.get(state.object_timepoint_id)])).filter(Boolean);
+    // 隶属随上级（或演变前后机构）的存废而变：再取这些相连机构自己的记载，如上级罢废、改名的那一条
+    const linkedEntityPoints = [...new Set(linkedEdges.flatMap((edge) => [edge.child, edge.parent, edge.source, edge.target, edge.org]))]
+      .filter((other) => other != null && other !== id).flatMap((other) => raw.timepoints[String(other)] || []);
+    const timeAt = (points, moment) => points.find((point) => point?.time && ((timepointMoment(point) != null && Math.abs(timepointMoment(point) - moment) < EPS)
+      || (point.time_type === 'bounded' && Math.abs(Number(point.year_start) - moment) < EPS)))?.time;
+    const ownLabel = (moment) => events.find((event) => event.moment != null && Math.abs(event.moment - moment) < EPS)?.time
+      || timeAt(ownPoints, moment) || timeAt(linkedPoints, moment) || timeAt(linkedEntityPoints, moment) || `${Math.floor(moment)}年`;
     return { id, title: titleOf(id), entityType: '机构', hierarchyDepth: scope.depth.get(id) ?? null,
       scopeRole: scope.rootIdentityIds.has(id) ? 'root' : scope.family.has(id) ? 'descendant' : 'related',
       collectiveProvenance: incoming.filter((edge) => edge.viaCollective != null).map((edge) => ({ parent: edge.parent, collective: edge.viaCollective, relationIds: sorted((edge.states || []).flatMap((state) => state.sourceRelationIds || [])) })),
       undated: intervals.length > 0 && intervals.every((interval) => interval.displayOnly), displayOmission,
       existence: existenceOf(id),
       intervals: intervals.map((interval) => ({ ...interval, startLabel: interval.startLabel || ownLabel(interval.start), endLabel: interval.end === end ? '显示范围结束' : interval.endLabel || ownLabel(interval.end) })),
-      events: events.filter((event) => event.moment != null && event.moment >= start && event.moment < end).sort((a, b) => a.moment - b.moment || a.id - b.id),
+      events: events.filter((event) => event.moment != null && event.moment >= start && event.moment < evidenceStop).sort((a, b) => a.moment - b.moment || a.id - b.id),
       undatedEvents: events.filter((event) => event.moment == null),
-      outsideRangeEvents: events.filter((event) => event.moment != null && (event.moment < start || event.moment >= end)),
+      outsideRangeEvents: events.filter((event) => event.moment != null && (event.moment < start || event.moment >= evidenceStop)),
     };
   });
+  // 改名同一体：新名从改名时点（年代区间取计算锚点）起算。旧名在此之前一直存在的，新名在年代区间内的
+  // “可能存在”段只是区间纪年的副产品，机构本身确定存在，只是改名年份未定；不另画，免得主带把确定误画成空心。
+  const orgById = new Map(orgs.map((org) => [org.id, org]));
+  for (const edge of scope.rootIdentityEvidence) {
+    const source = orgById.get(edge.source), target = orgById.get(edge.target);
+    if (!source || !target || !Number.isFinite(edge.moment)) continue;
+    const covered = (from) => source.intervals.some((span) => span.start <= from + EPS && span.end >= edge.moment - EPS);
+    const clip = (parts) => parts.filter((part) => part.end > edge.moment + EPS || !covered(part.start))
+      .map((part) => (part.start < edge.moment - EPS && covered(part.start)
+        ? { ...part, start: edge.moment, ...(part.displaySpan ? { displaySpan: { ...part.displaySpan, start: edge.moment } } : {}) }
+        : part));
+    target.existence = clip(target.existence);
+    target.intervals = clip(target.intervals);
+  }
   const staff = [...staffIntervals].map(([key, intervals]) => {
     const [org, official] = key.split(':').map(Number);
     return { id: key, org, official, title: titleOf(official), existence: existenceOf(key, staffExistenceAt), intervals: intervals.map((span) => ({ ...span, startLabel: label(span.start), endLabel: span.end === end ? '显示范围结束' : label(span.end) })) };
@@ -599,7 +686,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   }
   const staffByKey = new Map(staff.map((item) => [item.id, item]));
   for (const record of officialRecords) {
-    if (record.moment < start || record.moment >= end) continue;
+    if (record.moment < start || record.moment >= evidenceStop) continue;
     const placement = staffByKey.get(`${record.org}:${record.official}`);
     if (!placement || !placement.intervals.some(span => !span.displayOnly && record.moment >= span.start - EPS && record.moment <= span.end + EPS)) continue;
     const point = record.point;
@@ -620,7 +707,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
         displayMoment: moment, sourceMoment, targetMoment, dated: moment != null });
     }
   }
-  return { meta: { generated: new Date().toISOString(), range: [start, end],
+  return { meta: { generated: new Date().toISOString(), range: [start, end], evidenceRange: [Math.max(start, evidenceBegin), evidenceStop],
     case: { rootIds: [scope.root.id], rootIdentityIds: [...scope.rootIdentityIds], rootTitle: scope.root.title, category: scope.root.category || '', start, end, maxDepth: options.maxDepth ?? null },
     generator: 'build_institution_evolution.mjs', sourceCoreSha256: digest(raw),
     scope: { rootIdentityEvidence: scope.rootIdentityEvidence, hierarchyDepth: options.maxDepth ?? null, depthMode: options.maxDepth == null ? 'all' : 'bounded', excludedByDepth: scope.excludedByDepth, relatedEndpointHops: 1, relatedEndpointsExpandChildren: false, evaluatedMoments: allMoments.length },
@@ -659,7 +746,7 @@ export function enrichInstitutionData(skeleton, core, evidence) {
     const entity = entityById.get(id) || { id, title: out.officials[id], type: '官职' };
     const normalized = new Map((core.timepoints[String(id)] || []).map((point) => [point.id, point]));
     const timepoints = (evidencePointsByEntity.get(id) || []).map((point) => ({
-      ...point, ...normalized.get(point.id), moment: temporalMoment({ ...point, ...normalized.get(point.id) }), quotation: point.quotation || '',
+      ...point, ...normalized.get(point.id), moment: temporalMoment({ ...point, ...normalized.get(point.id) }),
       citations: evidence.citations[`T${point.id}`] || [],
     })).sort((a, b) => (temporalMoment(a) ?? Infinity) - (temporalMoment(b) ?? Infinity) || a.id - b.id);
     return [id, { ...entity, timepoints, staffingIds: staffingIdsByOfficial.get(id) || [],
@@ -673,7 +760,7 @@ export function enrichInstitutionData(skeleton, core, evidence) {
       span.affiliationRecords = records;
       span.evidenceRelationIds = records.map((record) => record.relationId);
     }
-    org.outsideRangeEvents = (org.outsideRangeEvents || []).map((event) => ({ ...event, quotation: points.get(event.id)?.quotation || '', quotes: evidence.citations[`T${event.id}`] || [] }));
+    org.outsideRangeEvents = (org.outsideRangeEvents || []).map((event) => ({ ...event, quotes: evidence.citations[`T${event.id}`] || [] }));
   }
   const staffRecordsByPair = new Map();
   for (const relation of Object.values(out.relationEvidence)) {

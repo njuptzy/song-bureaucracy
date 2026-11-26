@@ -225,7 +225,7 @@ await (async () => {
 await (async () => {
   const source = [fs.readFileSync(new URL('../../src/institution_evolution/time_warp.js', import.meta.url), 'utf8'), fs.readFileSync(new URL('../../src/institution_evolution/main.js', import.meta.url), 'utf8')].join('\n');
 
-  const drawSource = source.slice(source.indexOf('function drawNow(data) {'), source.indexOf('renderLegend();\nloadTimelineBootstrap'));
+  const drawSource = source.slice(source.indexOf('function drawNow(data) {'), source.indexOf('let standaloneChangeRecords;'));
 
   function harness({ focused = true, embedded = true, height = () => 400, availHeight = 600, width = 1000, natural = 100, contextRows = [18, 18] } = {}) {
     const calls = [], posted = [], prepared = [];

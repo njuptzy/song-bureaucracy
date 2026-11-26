@@ -63,7 +63,7 @@ function mostPrecise(ends) {
 export function resolveRelationMoment(link, evidence, orgs = []) {
   const kind = link.semanticKind ?? link.classification?.kind ?? link.kind;
   if (!supportedKinds.has(kind)) return { status: 'unsupported_kind', reason: '关系尚无已支持的具体变化类型' };
-  if (link.classification && !['evidence_supported', 'structured'].includes(link.classification.status)) {
+  if (link.classification && !['evidence_supported', 'structured', 'model_suggestion'].includes(link.classification.status)) {
     return { status: 'unsupported_evidence', reason: '关系变化类型尚未得到证据支持' };
   }
   const ends = ['source', 'target'].map(side => endpoint(link, evidence, side));

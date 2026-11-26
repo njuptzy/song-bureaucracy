@@ -3,13 +3,14 @@
  */
 // 沿革图配置：页面参数 ?entity=<机构 ID>，按主库实时数据出图，各机构一律用同一套通用规则。
 // 各项缺省时的通用做法：不分主带，全部按直属机构排；分期由根机构改名链生成（无改名则整段算一期）；分组按库中层级自动生成。
+import { t } from "../text/dict.js";
 import { loadInstitutionEvolution, rootNamePhases } from "./data_loader.js";
 
 const params = new URLSearchParams(globalThis.location?.search || "");
 const entityParam = params.get("entity");
 const entityId = entityParam == null ? null : Number(entityParam);
-if (entityParam == null) throw new Error("缺少机构 ID（?entity=）");
-if (!/^\d+$/.test(entityParam) || !Number.isSafeInteger(entityId) || entityId <= 0) throw new Error("机构 ID 不合法");
+if (entityParam == null) throw new Error(t("evolution.error.noID"));
+if (!/^\d+$/.test(entityParam) || !Number.isSafeInteger(entityId) || entityId <= 0) throw new Error(t("evolution.error.badID"));
 const id = `entity-${entityId}`;
 
 /**
@@ -19,11 +20,11 @@ const id = `entity-${entityId}`;
  */
 function configFromData(data) {
   const meta = data.meta?.case;
-  if (!meta) throw new Error("数据缺少机构与时间范围信息");
+  if (!meta) throw new Error(t("evolution.error.missingMeta"));
   // 用户选择的根保持首位；严格改名链中的其他名称共用现有根带规则。
   const rootIds = [...new Set([...(meta.rootIds || []), ...(meta.rootIdentityIds || [])])];
   const roots = rootIds.map(rootId => data.orgs.find(org => org.id === rootId)?.title).filter(Boolean);
-  if (!roots.length || !Number.isFinite(meta.start) || !Number.isFinite(meta.end) || meta.end <= meta.start) throw new Error("机构数据范围无效");
+  if (!roots.length || !Number.isFinite(meta.start) || !Number.isFinite(meta.end) || meta.end <= meta.start) throw new Error(t("evolution.error.invalidRange"));
   const rootOrg = data.orgs.find(org => org.id === rootIds[0]);
   const category = meta.category || rootOrg?.category || "";
   const initialTimes = [...new Set(data.orgs.flatMap(org => org.events || [])
@@ -37,7 +38,7 @@ let payload = null;
 const raw = await (async () => {
   const notice = globalThis.document?.createElement("p");
   if (notice) {
-    notice.textContent = "正在读取机构沿革与原文…";
+    notice.textContent = t("evolution.state.loading");
     notice.style.padding = "24px";
     globalThis.document?.getElementById("chart-scroll")?.prepend(notice);
   }
@@ -46,12 +47,12 @@ const raw = await (async () => {
   globalThis.addEventListener?.("pagehide", onPageHide, { once: true });
   try {
     payload = await loadInstitutionEvolution(entityId, { signal: controller.signal });
-    if (!payload.data?.meta?.case?.rootIds?.includes(entityId)) throw new Error("返回的机构与选择的机构不一致");
+    if (!payload.data?.meta?.case?.rootIds?.includes(entityId)) throw new Error(t("evolution.error.rootMismatch"));
     const generated = configFromData(payload.data);
     notice?.remove();
     return generated;
   } catch (error) {
-    if (notice) notice.textContent = `沿革数据加载失败：${error.message}`;
+    if (notice) notice.textContent = t("evolution.error.loadEvolution", { message: error.message });
     throw error;
   } finally {
     globalThis.removeEventListener?.("pagehide", onPageHide);

@@ -3,8 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // 直接打开旧链接时，进入主应用里的同一机构沿革视图。
+      if (window.parent === window) {
+        const destination = new URL("../", location.href);
+        const params = new URLSearchParams(location.search);
+        params.delete("embed");
+        params.delete("ui");
+        params.set("view", "institution-evolution");
+        destination.search = params.toString();
+        destination.hash = location.hash;
+        location.replace(destination.href);
+      }
+    </script>
     <link rel="stylesheet" href="../src/institution_evolution/institution_evolution.css" />
-    <title>宋代机构设置沿革</title>
+    <title data-i18n="evolution.page.heading">宋代机构设置沿革</title>
   </head>
   <body data-staff="off">
     <script>
@@ -14,13 +27,13 @@
       }
     </script>
     <details class="chart-help">
-      <summary aria-label="查看图例与说明" title="图例与说明">ⓘ</summary>
+      <summary aria-label="查看图例与说明" data-i18n-aria-label="evolution.page.legendDescription" title="图例与说明" data-i18n-title="evolution.page.legend">ⓘ</summary>
       <div class="help-content">
       <div class="title-block">
-        <h1>宋代机构设置沿革</h1>
-        <span class="range">直属机构版</span>
+        <h1 data-i18n="evolution.page.heading">宋代机构设置沿革</h1>
+        <span class="range" data-i18n="evolution.page.direct">直属机构版</span>
       </div>
-      <p class="intro">
+      <p class="intro" data-i18n="evolution.page.intro">
         本图展示所选机构及其直属机构的存续与演变，下级可逐个展开。数据依《宋代官制辞典》，各机构起止均据有年份的记载。
       </p>
       <div class="toolbar">
@@ -29,49 +42,53 @@
       </div>
       </div>
     </details>
+    <details class="chart-help relation-judgments" id="relation-judgments" hidden>
+      <summary data-i18n="evolution.change.heading">变化识别</summary>
+      <div class="help-content"></div>
+    </details>
     <div class="side-layout">
     <!-- 左栏：照主项目层级视图的左栏（机构分类 / 数据筛选 / 时间线 / 详情） -->
-    <aside class="side-panel" id="side-panel" aria-label="侧栏">
+    <aside class="side-panel" id="side-panel" aria-label="侧栏" data-i18n-aria-label="evolution.page.sidebar">
       <section class="side-section">
-        <h2 class="side-title"><button type="button" data-fold>机构分类 <span>▾</span></button></h2>
-        <div class="side-body spines" aria-label="机构分类">
-          <span class="spine">内廷机构</span>
-          <span class="spine">中央机构</span>
-          <span class="spine">路级机构</span>
-          <span class="spine">州县机构</span>
-          <span class="spine">军队机构</span>
+        <h2 class="side-title"><button type="button" data-fold><span data-i18n="evolution.page.categories">机构分类</span> <span>▾</span></button></h2>
+        <div class="side-body spines" aria-label="机构分类" data-i18n-aria-label="evolution.page.categories">
+          <span class="spine" data-category="内廷机构" data-i18n="evolution.category.inner">内廷机构</span>
+          <span class="spine" data-category="中央机构" data-i18n="evolution.category.central">中央机构</span>
+          <span class="spine" data-category="路级机构" data-i18n="evolution.category.circuit">路级机构</span>
+          <span class="spine" data-category="州县机构" data-i18n="evolution.category.local">州县机构</span>
+          <span class="spine" data-category="军队机构" data-i18n="evolution.category.military">军队机构</span>
         </div>
       </section>
       <section class="side-section">
-        <h2 class="side-title"><button type="button" data-fold>数据筛选 <span>▾</span></button></h2>
+        <h2 class="side-title"><button type="button" data-fold><span data-i18n="evolution.page.filters">数据筛选</span> <span>▾</span></button></h2>
         <div class="side-body">
-          <input id="side-search" class="side-search" type="search" placeholder="搜索机构或官职" autocomplete="off" />
+          <input id="side-search" class="side-search" type="search" placeholder="搜索机构或官职" data-i18n-placeholder="evolution.page.search" autocomplete="off" />
           <div class="side-buttons">
-            <button type="button" id="side-expand">展开</button>
-            <button type="button" id="side-undated" title="展开或收起始设、时间未载的机构">未载</button>
-            <button type="button" id="side-staff" title="选中机构时，在框内展开或收起它的编制">编制</button>
-            <button type="button" id="side-reset">还原</button>
-            <button type="button" id="side-legend">图例</button>
+            <button type="button" id="side-expand" data-i18n="evolution.control.expand">展开</button>
+            <button type="button" id="side-undated" title="展开或收起始设、时间未载的机构" data-i18n-title="evolution.control.undatedTip" data-i18n="evolution.control.undated">未载</button>
+            <button type="button" id="side-staff" title="选中机构时，在框内展开或收起它的编制" data-i18n-title="evolution.control.staffTip" data-i18n="evolution.control.staff">编制</button>
+            <button type="button" id="side-reset" data-i18n="evolution.control.reset">还原</button>
+            <button type="button" id="side-legend" data-i18n="evolution.control.legend">图例</button>
           </div>
           <div id="side-results" class="side-results"></div>
         </div>
       </section>
       <section class="side-section side-grow">
-        <h2 class="side-title"><button type="button" data-fold>时间线 <span>▾</span></button></h2>
-        <div class="side-body side-scroll" id="side-timeline"><p class="muted">点选一个机构，这里列出它的逐条记载</p></div>
+        <h2 class="side-title"><button type="button" data-fold><span data-i18n="evolution.page.timeline">时间线</span> <span>▾</span></button></h2>
+        <div class="side-body side-scroll" id="side-timeline"><p class="muted" data-i18n="evolution.page.timelineHint">点选一个机构，这里列出它的逐条记载</p></div>
       </section>
       <section class="side-section side-grow">
-        <h2 class="side-title"><button type="button" data-fold>详情 <span>▾</span></button></h2>
-        <div class="side-body side-scroll" id="side-detail"><h3>机构详情</h3><p class="muted">点选图中机构查看辞典原文、存续与隶属、编制。</p></div>
+        <h2 class="side-title"><button type="button" data-fold><span data-i18n="evolution.page.details">详情</span> <span>▾</span></button></h2>
+        <div class="side-body side-scroll" id="side-detail"><h3 data-i18n="evolution.page.institutionDetails">机构详情</h3><p class="muted" data-i18n="evolution.page.detailHint">点选图中机构查看辞典原文、存续与隶属、编制。</p></div>
       </section>
     </aside>
     <main class="chart-scroll" id="chart-scroll">
-      <svg id="chart" role="img" aria-label="宋代机构设置沿革图"></svg>
+      <svg id="chart" role="img" aria-label="宋代机构设置沿革图" data-i18n-aria-label="evolution.page.chart"></svg>
     </main>
     </div>
     <div class="tooltip" id="tooltip" hidden></div>
     <aside class="drawer" id="drawer" hidden>
-      <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">×</button>
+      <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭" data-i18n-aria-label="evolution.control.close">×</button>
       <div id="drawer-body"></div>
     </aside>
     <script type="module" src="../src/institution_evolution/main.js"></script>

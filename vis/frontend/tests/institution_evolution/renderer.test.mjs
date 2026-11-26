@@ -75,7 +75,10 @@ await (async () => {
     const payload = evolutionEventDetailPayload({
       data: {
         timepoints: {
-          10: [{ id: 1, raw_time: '北宋至道二年', event: '合置勾院', event_type: 'merge', lifecycle_effect: 'activate', quotation: '①太宗太平兴国五年置。②至道二年并三部勾院为一；寻复分。' }],
+          10: [{ id: 1, raw_time: '北宋至道二年', event: '合置勾院', event_type: 'merge', lifecycle_effect: 'activate' }],
+        },
+        citations: {
+          T1: [{ id: 1, quotation: '①太宗太平兴国五年置。②至道二年并三部勾院为一；寻复分。' }],
         },
         evidence: {},
       },
@@ -85,6 +88,27 @@ await (async () => {
     });
     const quoteSection = payload.sections.find(section => section.label === '原文：');
     assert.equal(quoteSection.value, '至道二年并三部勾院为一。');
+
+    const isolated = evolutionEventDetailPayload({
+      data: {
+        timepoints: {
+          174: [{ id: 4258, raw_time: '北宋康定元年十一月', event: '收回部分职事', event_type: 'duty_transfer', lifecycle_effect: 'preserve' }],
+          2075: [{ id: 4310, raw_time: '北宋康定元年十一月十四日', event: '兼礼仪事', event_type: 'duty_transfer', lifecycle_effect: 'preserve' }],
+        },
+        timelineRelations: [
+          { id: 3649, subject_id: 4258, object_id: 4310, relation_type: '编制隶属' },
+        ],
+        citations: { T4258: [{ id: 1, quotation: '康定元年十一月，太常寺从礼院收回部分职事。' }] },
+        evidence: {},
+      },
+      focus: { entityId: 174, ids: [4258], relationIds: [] },
+      selectedId: 174,
+      entityMap: new Map([
+        [174, { id: 174, title: '太常寺' }],
+        [2075, { id: 2075, title: '判太常寺' }],
+      ]),
+    });
+    assert.equal(isolated.sections.some(section => section.label === '牵涉关系：'), false);
   });
 
   test('backend http_server.py serves strict standard MIME types for ESM, WebAssembly, and fonts', () => {

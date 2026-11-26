@@ -75,6 +75,23 @@ await (async () => {
     assert.equal(fixture.renders - rendersBefore, 1);
     fixture.host.dispose();
   });
+
+  test('changing the draft or formal version drops case changes until the new frame responds', async () => {
+    const fixture = hostFixture();
+    fixture.host.connect();
+    const sendChanges = id => fixture.send({ type: 'evolution:changes', rootId: 60, items: [{ id }] });
+    sendChanges('formal');
+    assert.equal(fixture.host.state.changesByRoot[60].items[0].id, 'formal');
+    fixture.version.draft = 'edited';
+    await nextTick();
+    assert.equal(fixture.host.state.changesByRoot[60], undefined);
+    sendChanges('draft');
+    assert.equal(fixture.host.state.changesByRoot[60].items[0].id, 'draft');
+    fixture.version.data = 'v2';
+    await nextTick();
+    assert.equal(fixture.host.state.changesByRoot[60], undefined);
+    fixture.host.dispose();
+  });
 })();
 
 // ── evolution_selection_timer ──
@@ -183,6 +200,18 @@ await (async () => {
     assert.equal(resolveEvolutionEventFocus(dataset, { entityId: 99, year: 1082 }), null);
     assert.equal(timepointOwner(dataset, 'tmp:new'), '3');
     assert.deepEqual(relationIdsAtTimepoint(dataset, 20), [100]);
+  });
+
+  test('canvas staffing icon isolates evidenceRelationIds from anchor timepoint and case-change avoids unrelated relation endpoints', () => {
+    const staffIcon = resolveEvolutionEventFocus(dataset, { entityId: 1, year: 1082, timepointIds: [], relationIds: [100] });
+    assert.deepEqual(staffIcon.ids, [10]);
+    assert.deepEqual(staffIcon.evidenceTimepointIds, []);
+    assert.deepEqual(staffIcon.evidenceRelationIds, [100]);
+
+    const orgEvent = resolveEvolutionEventFocus(dataset, { entityId: 1, year: 1082, timepointIds: [10], relationIds: [] });
+    assert.deepEqual(orgEvent.evidenceTimepointIds, [10]);
+    assert.deepEqual(orgEvent.evidenceRelationIds, []);
+    assert.deepEqual(evolutionEventEntityIds(dataset, orgEvent), [1]);
   });
 })();
 

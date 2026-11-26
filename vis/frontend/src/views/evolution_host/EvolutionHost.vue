@@ -1,17 +1,18 @@
 <template>
     <iframe v-if="frameCase" :key="frameKey" :ref="bindFrame" class="evolution-frame" :style="frameStyle"
-      :src="frameSrc" :title="`宋代${frameCase.title}机构设置沿革`" @load="$emit('ready')"></iframe>
+      :src="frameSrc" :title="t('app.evolutionTitle', { title: frameCase.title })" @load="$emit('ready')"></iframe>
     <div v-if="jump" class="evolution-footer-actions" :style="jump.style">
       <button v-if="undated.available && undated.rootId === currentCase.rootId" type="button" class="evolution-footer-button"
-        :aria-expanded="undated.shown" @click="$emit('toggle-undated')">{{ undated.shown ? '− 收起时间未载的机构' : '+ 展开时间未载的机构' }}</button>
+        :aria-expanded="undated.shown" @click="$emit('toggle-undated')">{{ t(undated.shown ? 'app.undatedHide' : 'app.undatedShow') }}</button>
       <button type="button" class="evolution-footer-button evolution-hierarchy-jump"
-        :title="jump.tip" @click="$emit('leave')">↳ 在 {{ jump.year }} 年层级图中定位「{{ jump.title }}」</button>
+        :title="t('app.jumpHierarchyTip', jump)" @click="$emit('leave')">{{ t('app.jumpHierarchy', jump) }}</button>
     </div>
 </template>
 <script setup>
 /**
  * 机构沿革图（`institution-evolution`）嵌入式 `<iframe>` 宿主组件：承载沿革图子页面并提供返回原视图、无纪年记载抽屉开关与跨机构跳转悬浮控件。
  */
+import { t } from '../../text/dict.js';
 defineProps({frameCase:Object,frameKey:String,frameSrc:String,frameStyle:Object,jump:Object,undated:Object,currentCase:Object,bindFrame:Function});
 defineEmits(['ready','toggle-undated','leave']);
 </script>

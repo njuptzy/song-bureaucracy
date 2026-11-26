@@ -2,6 +2,7 @@
  * 机构沿革视图主入口、缩放平移交互、FLIP 过渡动画与外层宿主桥接模块（main.js）
  * 使用显式 ES 模块具名导入导出与 runtime 共享上下文，彻底移除裸副作用导入与 globalThis 注入
  */
+import { t, onLocaleChange } from "../text/dict.js";
 import { CONFIG } from "./config.js";
 import { recognizeInstitutionChanges, showInstitutionChanges } from "./relation_judgments.js";
 import batchChangeJudgments from "./batch_change_judgments.json";
@@ -18,7 +19,7 @@ import {
   COLOR, EVENT_ICONS, LINK_INK, NOTE_INK, NOTE_ROW, ROW2,
   applyLinkedMarks, applyRuntimeConfig, bindPageControls, d3, drawEventIcon,
   escapeHtml, highlightSideTimeline, isUndatedMember, openDrawer, prepareBase,
-  revealDirectExpansion, runtime, svg, tellParent, textWidth,
+  revealDirectExpansion, runtime, svg, tellParent, textWidth, refreshPageLanguage,
   trimUnattestedStarts, updateFocusSelection,
 } from "./model.js";
 import { staffRowsOf } from "./layout.js";
@@ -141,19 +142,19 @@ function focusOrg(id, related = []) {
  */
 function renderLegend() {
   const directItems = [
-    [`<rect x='0.8' y='0.8' width='28.4' height='12.4' fill='none' stroke='${COLOR.trunk}' stroke-width='1.6'/><rect x='0.8' y='0.8' width='28.4' height='4' fill='${COLOR.trunk}'/>`, `${CONFIG.rootLabel}外框：全部下级都在框内；框顶深色标题条即${CONFIG.rootLabel}本身的存续，改名处换写新名，撤后复置另起一框（${Object.keys(runtime.PERIOD_COLORS).join("、")}等时期见顶部表头）`],
-    [`<rect y='3' width='30' height='8' rx='1.5' fill='${COLOR.institution}'/>`, `一条色带即一个机构的存续，长短即有记载的起止；${CONFIG.startLabel}在场的自左缘起，后设的平头起笔`],
-    [`<rect x='0.5' y='2.5' width='29' height='9' fill='${COLOR.institution}' fill-opacity='0.12' stroke='${COLOR.institution}' stroke-opacity='0.7' stroke-dasharray='4 3'/>`, "虚线浅框：时间未定或始设未载（长度取上级存续期，不是确切起止）"],
-    [`<rect x='0.5' y='2.5' width='29' height='9' fill='rgba(145, 128, 105, 0.05)' stroke='#918069' stroke-width='0.6' stroke-dasharray='2 3'/>`, "极淡细虚线框：起止都未载，长度只是有记载的范围，不是确切存续"],
-    [`<path d='M4,11 L10,11 L7,5 Z' fill='${NOTE_INK.selfDate}'/>`, "▲ 年份＋变化：始置、始见（首条记载）、分置、合置、复置、改名、废罢"],
-    ...EVENT_ICONS.filter(([kind]) => kind === "staff" || kind === "staffEnd").map(([kind, label]) => [drawEventIcon(d3.create("svg:g"), kind, 7, 7).node().outerHTML,
-      `${label}${kind === "staff" ? "：段首置、复置、员额增减、随机构置、随机构复置（全部编制见点击后的详情）" : kind === "staffEnd" ? "：段尾罢（机构仍在）、随机构罢" : ""}`]),
-    [`<rect x='0' y='4' width='22' height='7' fill='none' stroke='#918069' stroke-width='0.8'/><rect x='21' y='2' width='4' height='11' fill='#563905'/>`, "粗竖杠：彻底废置（无并入、改名或取代的后继）"],
-    [`<text x='0' y='11' font-size='11' fill='#866d6d'>→ 某</text>`, "改隶去向（色带在此止于本图）"],
-    [`<rect x='2' y='1' width='26' height='12' rx='6' fill='#918069'/><text x='5' y='10' font-size='9' fill='#fbf8f1'>＋N</text>`, "收起的下级数量；点＋展开，点－收起"],
-    [`<circle cx='5' cy='7' r='2.6' fill='${LINK_INK}'/><path d='M7,7 H22' stroke='${LINK_INK}' stroke-width='1.4'/><path d='M21,3 L28,7 L21,11 Z' fill='${LINK_INK}'/>`, "演变关系：圆点为来源，箭头为后继；实线为合、虚线为分，悬停或选中时线旁小牌注“合、分、改”"],
-    [`<rect x='1' y='2' width='28' height='10' fill='none' stroke='#a0432e'/>`, "点击机构突出其上下级与三步内演变对象，其他机构淡显并可点击；Shift＋点击增减多选，点击空白或 Esc 清除"],
-    [`<rect x='1' y='2' width='28' height='10' fill='${COLOR.institution}' stroke='#918069'/><path d='M1,7 H12' stroke='#918069'/>`, "内部合并以跨行框表示；带高和行距只用于布局，不表示机构规模或员额"],
+    [`<rect x='0.8' y='0.8' width='28.4' height='12.4' fill='none' stroke='${COLOR.trunk}' stroke-width='1.6'/><rect x='0.8' y='0.8' width='28.4' height='4' fill='${COLOR.trunk}'/>`, t("evolution.legend.root", { root: CONFIG.rootLabel, periods: Object.keys(runtime.PERIOD_COLORS).join("、") })],
+    [`<rect y='3' width='30' height='8' rx='1.5' fill='${COLOR.institution}'/>`, t("evolution.legend.band", { start: CONFIG.startLabel })],
+    [`<rect x='0.5' y='2.5' width='29' height='9' fill='${COLOR.institution}' fill-opacity='0.12' stroke='${COLOR.institution}' stroke-opacity='0.7' stroke-dasharray='4 3'/>`, t("evolution.legend.uncertainStart")],
+    [`<rect x='0.5' y='2.5' width='29' height='9' fill='rgba(145, 128, 105, 0.05)' stroke='#918069' stroke-width='0.6' stroke-dasharray='2 3'/>`, t("evolution.legend.undated")],
+    [`<path d='M4,11 L10,11 L7,5 Z' fill='${NOTE_INK.selfDate}'/>`, t("evolution.legend.datedEvent")],
+    ...EVENT_ICONS.filter(([kind]) => kind === "staff" || kind === "staffEnd").map(([kind]) => [drawEventIcon(d3.create("svg:g"), kind, 7, 7).node().outerHTML,
+      kind === "staff" ? t("evolution.legend.staff") : t("evolution.legend.staffEnd")]),
+    [`<rect x='0' y='4' width='22' height='7' fill='none' stroke='#918069' stroke-width='0.8'/><rect x='21' y='2' width='4' height='11' fill='#563905'/>`, t("evolution.legend.abolition")],
+    [`<text x='0' y='11' font-size='11' fill='#866d6d'>→ 某</text>`, t("evolution.legend.destination")],
+    [`<rect x='2' y='1' width='26' height='12' rx='6' fill='#918069'/><text x='5' y='10' font-size='9' fill='#fbf8f1'>＋N</text>`, t("evolution.legend.collapsed")],
+    [`<circle cx='5' cy='7' r='2.6' fill='${LINK_INK}'/><path d='M7,7 H22' stroke='${LINK_INK}' stroke-width='1.4'/><path d='M21,3 L28,7 L21,11 Z' fill='${LINK_INK}'/>`, t("evolution.legend.relation")],
+    [`<rect x='1' y='2' width='28' height='10' fill='none' stroke='#a0432e'/>`, t("evolution.legend.focus")],
+    [`<rect x='1' y='2' width='28' height='10' fill='${COLOR.institution}' stroke='#918069'/><path d='M1,7 H12' stroke='#918069'/>`, t("evolution.legend.internalMerge")],
   ];
   document.getElementById("legend").innerHTML = directItems.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");
 }
@@ -186,7 +187,7 @@ function applyZoom(immediate = false) {
   c.root.attr("transform", zoom.k === 1 && !zoom.tx && !zoom.ty ? null : `translate(${zoom.tx},${zoom.ty}) scale(${zoom.k})`);
   const y0 = c.invert((c.plotLeft - zoom.tx) / zoom.k);
   const y1 = c.invert((c.plotRight - zoom.tx) / zoom.k);
-  c.hint.text(`${Math.floor(y0)}—${Math.max(Math.floor(y0), Math.ceil(y1) - 1)} 年${zoom.k > 1.01 ? ` · 放大 ${zoom.k.toFixed(1)} 倍` : ""} · ${runtime.TIME_ZOOM ? "上下滑缩放时段，捏合局部放大（放大后可拖动）；底部时间轴拖选一段，双击还原" : "捏合局部放大（放大后可拖动），Home 还原"}`);
+  c.hint.text([t("evolution.chart.range", { from: Math.floor(y0), to: Math.max(Math.floor(y0), Math.ceil(y1) - 1) }), zoom.k > 1.01 ? t("evolution.chart.zoomFactor", { factor: zoom.k.toFixed(1) }) : "", runtime.TIME_ZOOM ? t("evolution.legend.zoomTime") : t("evolution.legend.zoom")].filter(Boolean).join(" · "));
   const paint = () => { runtime.historyTimer = 0; c.paintHistory((year) => zoom.tx + zoom.k * c.x(year), y0, y1); };
   clearTimeout(runtime.historyTimer);
   if (immediate) paint(); else runtime.historyTimer = setTimeout(paint, 60);
@@ -334,7 +335,7 @@ function drawStaffToggle(root) {
     .filter((item) => item && item.box.width > 40 && item.box.height > 10);
   if (!segments.length) return;
   const size = 11, h = size + 6;
-  const label = runtime.sideState.staffOpen ? "编制 ▴" : "编制 ▾";
+  const label = t("evolution.control.staffFlag", { arrow: runtime.sideState.staffOpen ? "▴" : "▾" });
   const w = textWidth(label, size) + 10;
   const nameRight = (box) => Math.max(box.x, ...[...root.node().querySelectorAll("text.band-label")]
     .map((t) => { try { return t.getBBox(); } catch { return null; } })
@@ -352,7 +353,7 @@ function drawStaffToggle(root) {
     .attr("fill", runtime.sideState.staffOpen ? "#563905" : "#fbf8f1").attr("stroke", "#563905").attr("stroke-width", 0.8);
   g.append("text").attr("x", x0 + w / 2).attr("y", y0 + h / 2 + size * 0.36).attr("text-anchor", "middle")
     .attr("font-size", size).attr("fill", runtime.sideState.staffOpen ? "#fbf8f1" : "#563905").style("pointer-events", "none").text(label);
-  g.append("title").text(runtime.sideState.staffOpen ? "收起编制" : "展开编制");
+  g.append("title").text(runtime.sideState.staffOpen ? t("evolution.control.staffCollapse") : t("evolution.control.staffExpand"));
   const stop = (event) => event.stopPropagation();
   g.on("pointerdown", stop).on("mousedown", stop).on("pointerup", stop).on("mouseup", stop)
     .on("click", (event) => { event.stopPropagation(); event.preventDefault(); toggleStaff(); })
@@ -492,12 +493,12 @@ if (document.getElementById("side-panel")) {
     const titleOf = new Map(runtime.lastData.orgs.map((org) => [org.id, org.title]));
     const hits = new Map();
     for (const org of runtime.lastData.orgs) if (org.title.includes(query)) hits.set(org.id, "");
-    for (const post of runtime.lastData.staff) if (post.title.includes(query) && titleOf.has(post.org) && !hits.has(post.org)) hits.set(post.org, `设${post.title}`);
+    for (const post of runtime.lastData.staff) if (post.title.includes(query) && titleOf.has(post.org) && !hits.has(post.org)) hits.set(post.org, t("evolution.search.staff", { post: post.title }));
     sideState.matches = new Set(hits.keys());
     const drawn = new Set([...svg.node().querySelectorAll(".band[data-entity-id]")].map((node) => Number(node.getAttribute("data-entity-id"))));
     for (const org of runtime.lastData.orgs) if (runtime.TRUNK_ROOT_TITLES.includes(org.title)) drawn.add(org.id);
-    results.innerHTML = [...hits].slice(0, 60).map(([id, why]) => `<button type="button" data-id="${id}">${escapeHtml(titleOf.get(id))}<small>${escapeHtml([why, drawn.has(id) ? "" : "已收起"].filter(Boolean).join(" · "))}</small></button>`).join("")
-      || '<p class="muted">没有匹配的机构或官职</p>';
+    results.innerHTML = [...hits].slice(0, 60).map(([id, why]) => `<button type="button" data-id="${id}">${escapeHtml(titleOf.get(id))}<small>${escapeHtml([why, drawn.has(id) ? "" : t("evolution.search.collapsed")].filter(Boolean).join(" · "))}</small></button>`).join("")
+      || `<p class="muted">${t("evolution.search.empty")}</p>`;
     applySideFocus();
   });
   results.addEventListener("click", (event) => {
@@ -510,7 +511,7 @@ if (document.getElementById("side-panel")) {
   expandButton.addEventListener("click", () => {
     sideState.expandAll = !sideState.expandAll;
     expandButton.classList.toggle("is-on", sideState.expandAll);
-    expandButton.textContent = sideState.expandAll ? "收起" : "展开";
+    expandButton.textContent = sideState.expandAll ? t("evolution.control.collapse") : t("evolution.control.expand");
     if (sideState.expandAll) for (const org of runtime.lastData?.orgs || []) revealDirectExpansion(directState, org.id);
     else {
       directState.expanded.clear();
@@ -766,13 +767,35 @@ function drawNow(data) {
   }, window.location.origin);
 }
 
+let standaloneChangeRecords;
+let standaloneChangeData;
+
+onLocaleChange(() => {
+  refreshPageLanguage(CONFIG);
+  renderLegend();
+  if (standaloneChangeRecords) showInstitutionChanges(standaloneChangeRecords, standaloneChangeData);
+  const expand = document.getElementById("side-expand");
+  if (expand) expand.textContent = runtime.sideState.expandAll ? t("evolution.control.collapse") : t("evolution.control.expand");
+  const search = document.getElementById("side-search");
+  if (search?.value) search.dispatchEvent(new Event("input"));
+  if (runtime.lastData) draw(runtime.lastData);
+  const selected = runtime.lastModel?.orgById.get(runtime.sideState.selected);
+  if (selected && !runtime.EMBED) openDrawer(runtime.lastModel, selected, { notify: false });
+});
+
 renderLegend();
 loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
   .then(({ data, history }) => { runtime.HISTORY.svg = history.svg; runtime.HISTORY.meta = history.meta; return data; })
   .then((data) => {
     data = projectInstitutionScope(data);
-    showInstitutionChanges(recognizeInstitutionChanges(data, batchChangeJudgments), data);
-    if (!data.orgs.some(org => CONFIG.root.includes(org.title))) throw new Error("当前时间范围没有研究机构的有效截面，请调整导出的时间范围");
+    const changeRecords = recognizeInstitutionChanges(data, batchChangeJudgments);
+    if (!runtime.EMBED) { standaloneChangeRecords = changeRecords; standaloneChangeData = data; }
+    const recognizedChanges = showInstitutionChanges(
+      changeRecords,
+      data,
+      { embedded: runtime.EMBED },
+    );
+    if (!data.orgs.some(org => CONFIG.root.includes(org.title))) throw new Error(t("evolution.error.missingRoot"));
     trimUnattestedStarts(data);
     const adapted = adaptRelationData(inferLifecycleKinds(expandCollectiveLinks(data, CONFIG.aliases)));
     data = { ...adapted, externalEndpointGroups: buildExternalEndpointGroups(data), allLinks: data.allLinks || data.links, links: adapted.renderLinks };
@@ -783,7 +806,17 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
     const rootOrg = data.orgs.find((org) => org.title === CONFIG.root[0]);
     runtime.lastCaseMessage = { type: "evolution:case", rootId: rootOrg?.id ?? null, rootTitle: CONFIG.rootLabel,
       relationEntityIds: institutionRelationCandidates(data), hasConfiguredPhases: CONFIG.hasConfiguredPhases, start: CONFIG.range[0], end: CONFIG.range[1] };
-    if (runtime.EMBED) window.parent.postMessage(runtime.lastCaseMessage, window.location.origin);
+    if (runtime.EMBED) {
+      window.parent.postMessage(runtime.lastCaseMessage, window.location.origin);
+      if (rootOrg && recognizedChanges) {
+        window.parent.postMessage({
+          type: "evolution:changes",
+          rootId: rootOrg.id,
+          rootTitle: CONFIG.rootLabel,
+          ...recognizedChanges,
+        }, window.location.origin);
+      }
+    }
     if (runtime.sideState.selected != null) runtime.sideState.focusIds.add(runtime.sideState.selected);
     draw(data);
     notifyDirectViewState(true);
@@ -794,7 +827,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
         const applied = applyPhaseResponse(CONFIG, result, rootOrg.id);
         const disclosure = [result.inputDisclosure, Array.isArray(result.limitations) ? result.limitations.join("；") : result.limitations].filter(Boolean).join("\n");
         runtime.phaseSummaryState = applied ? { status: "ready", error: "", disclosure } : {
-          status: "insufficient", error: Array.isArray(result.limitations) ? result.limitations.join("；") : String(result.limitations || "证据不足，暂不划分阶段"), disclosure,
+          status: "insufficient", error: Array.isArray(result.limitations) ? result.limitations.join("；") : String(result.limitations || t("evolution.phase.insufficientEvidence")), disclosure,
         };
       };
       const onModelResult = event => {
@@ -860,7 +893,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
   })
   .catch((error) => {
     console.error(error);
-    document.getElementById("chart-scroll").innerHTML = `<p style="padding:24px">数据加载失败：${escapeHtml(error.message)}</p>`;
+    document.getElementById("chart-scroll").innerHTML = `<p style="padding:24px">${escapeHtml(t("evolution.error.load", { message: error.message }))}</p>`;
   });
 
 export {

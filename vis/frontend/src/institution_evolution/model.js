@@ -3,6 +3,7 @@
  * 合并原 common.js、ribbon_data.js 及纯焦点/悬停状态机函数，彻底移除 globalThis 隐式状态注入
  */
 import * as d3Module from "d3";
+import { t, label } from "../text/dict.js";
 import { installHoverTips } from "../utils/hover_tip.js";
 import { hasLocatedRecord } from "./relation_graph.js";
 
@@ -66,6 +67,19 @@ export const SEAM = 4;
 export const NOTE_H = 14;
 export const NOTE_ROW = 12;
 export const KEY_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "reorganize"]);
+
+/**
+ * 注记前的年份文字：原文只给出年代区间（如“宋初”960–997、“庆历初”1041–1043）时写出整个区间，
+ * 不把区间终点这个计算锚点当成确切年份；确切纪年仍写单一年份。
+ * @param {{ moment: number, event?: { sourceTime?: object } }} note 注记
+ * @returns {string} 年份文字
+ */
+export function noteYearText(note) {
+  const time = note?.event?.sourceTime;
+  const start = Number(time?.year_start), end = Number(time?.year_end);
+  if (time?.time_type === "bounded" && Number.isFinite(start) && Number.isFinite(end) && end > start) return `${start}–${end}`;
+  return String(Math.floor(note.moment + EPS));
+}
 export const NOTE_INK = { self: "#563905", selfDate: "#a0432e", staff: "#756156", staffDate: GOLD };
 export const STAFF_ROW = 9;     // 各机构带内编制细带的一行
 export const STAFF_STRIPE = 7.6;
@@ -282,20 +296,32 @@ export function applyRuntimeConfig(config) {
   runtime.CHIEF_TITLES = new Set((config.staffStrips?.[0]?.groups || []).flatMap((group) => group.members.map(([, title]) => title)));
   runtime.STAFF_PREFIX = config.staffPrefix ? new RegExp(config.staffPrefix, "g") : /$^/g;
 
+  refreshPageLanguage(config);
+}
+
+export function refreshPageLanguage(config) {
   if (typeof document !== "undefined" && config.page) {
     const page = config.page;
     const set = (selector, apply) => { const node = document.querySelector(selector); if (node) apply(node); };
-    document.title = page.title;
-    svg?.attr("aria-label", page.chartLabel);
-    set(".help-content h1", (node) => { node.textContent = page.heading; });
-    set(".help-content .range", (node) => { node.textContent = `${page.range} · 直属机构版`; });
-    set(".help-content .intro", (node) => { node.textContent = page.intro; });
-    set("#side-detail", (node) => { node.innerHTML = `<h3>${escapeHtml(config.rootLabel)}</h3><p class="muted">${escapeHtml(page.summary)}</p>`; });
+    for (const node of document.querySelectorAll("[data-i18n]")) node.textContent = t(node.dataset.i18n);
+    for (const [attribute, dataKey] of [["title", "i18nTitle"], ["aria-label", "i18nAriaLabel"], ["placeholder", "i18nPlaceholder"]]) {
+      for (const node of document.querySelectorAll("[data-i18n-" + attribute + "]")) node.setAttribute(attribute, t(node.dataset[dataKey]));
+    }
+    const heading = t("evolution.page.rootHeading", { root: config.rootLabel });
+    document.title = heading;
+    svg?.attr("aria-label", t("evolution.page.rootChart", { root: config.rootLabel }));
+    set(".help-content h1", (node) => { node.textContent = heading; });
+    set(".help-content .range", (node) => { node.textContent = `${page.range} · ${t("evolution.page.direct")}`; });
+    set(".help-content .intro", (node) => { node.textContent = t("evolution.page.rootIntro", { root: config.rootLabel }); });
+    set("#side-detail", (node) => { node.innerHTML = `<h3>${escapeHtml(config.rootLabel)}</h3><p class="muted">${escapeHtml(t("evolution.page.detailHint"))}</p>`; });
     for (const spine of document.querySelectorAll(".spines .spine")) {
+      const category = spine.dataset.category;
       const label = spine.textContent.trim();
-      const on = Boolean(page.category) && label === page.category;
+      const on = Boolean(page.category) && category === page.category;
       spine.classList.toggle("is-active", on);
-      if (page.category) spine.title = `${config.rootLabel}${on ? "属" : "不属"}${label}`;
+      if (page.category) spine.title = on
+        ? t("evolution.category.member", { root: config.rootLabel, category: label })
+        : t("evolution.category.nonMember", { root: config.rootLabel, category: label });
       else spine.removeAttribute("title");
     }
   }
@@ -565,8 +591,8 @@ export const shortDate = (moment, month = null, leap = false) => {
  * @returns {string} 格式化后的员额说明
  */
 export const quotaText = (quota, type) => {
-  const count = quota === "" || quota == null ? "员额未载" : `${quota}员`;
-  return type ? `${count}（${type}）` : count;
+  const count = quota === "" || quota == null ? t("evolution.detail.noQuota") : t("evolution.detail.quotaCount", { count: quota });
+  return type ? t("evolution.detail.quotaCategory", { count, type: label(type) }) : count;
 };
 
 /**
@@ -732,7 +758,7 @@ const tooltip = () => document.getElementById("tooltip");
 const drawer = () => document.getElementById("drawer");
 
 export function parentsText(model, ids) {
-  return ids.length ? ids.map((id) => model.orgById.get(id)?.title || "系统外机构").join("、") : "无（最高机构）";
+  return ids.length ? ids.map((id) => model.orgById.get(id)?.title || t("evolution.detail.externalInstitution")).join("、") : t("evolution.detail.noParent");
 }
 
 export function bandHtml(model, { org, interval }, moment) {
@@ -747,13 +773,13 @@ export function bandHtml(model, { org, interval }, moment) {
   const events = org.events.filter((event) => event.moment >= interval.start - EPS && event.moment <= interval.end + EPS).slice(0, 5);
   return `<h3>${escapeHtml(org.title)}</h3>
     <div class="muted">${escapeHtml(interval.startLabel)}（${Math.floor(interval.start)}）— ${escapeHtml(interval.endLabel || "")}${interval.end < runtime.END ? `（${Math.floor(interval.end)}）` : ""}</div>
-    <div>隶属：${escapeHtml(parentsText(model, interval.parents))}${interval.parents.length > 1 ? "（分隶）" : ""}${interval.note ? `<span class="muted">（${escapeHtml(interval.note)}）</span>` : ""}</div>
-    ${children.length ? `<div>${Math.floor(inside)}年下辖：${escapeHtml(children.map((child) => child.title).join("、"))}</div>` : ""}
-    ${exit ? `<div>结束：${escapeHtml(exit)}</div>` : ""}
-    <div>${Math.floor(inside)}年编制：${staff.length ? "" : "未载"}</div>
-    ${staff.length ? `<ul>${staff.slice(0, 8).map(({ item, span }) => `<li>${escapeHtml(item.title)} · ${escapeHtml(quotaText(span.quota, span.type))}</li>`).join("")}${staff.length > 8 ? `<li>…共 ${staff.length} 项</li>` : ""}</ul>` : ""}
-    ${events.length ? `<div style="margin-top:4px">记载：</div><ul>${events.map((event) => `<li>${escapeHtml(event.time)}：${escapeHtml(event.event)}</li>`).join("")}</ul>` : ""}
-    <div class="hint">点击查看全部记载与原文</div>`;
+    <div>${t("evolution.detail.parent")}${escapeHtml(parentsText(model, interval.parents))}${interval.parents.length > 1 ? t("evolution.detail.multipleParents") : ""}${interval.note ? `<span class="muted">（${escapeHtml(interval.note)}）</span>` : ""}</div>
+    ${children.length ? `<div>${t("evolution.detail.childrenAt", { year: Math.floor(inside) })}${escapeHtml(children.map((child) => child.title).join("、"))}</div>` : ""}
+    ${exit ? `<div>${t("evolution.detail.end")}${escapeHtml(exit)}</div>` : ""}
+    <div>${t("evolution.detail.staffAt", { year: Math.floor(inside) })}${staff.length ? "" : t("evolution.detail.unrecorded")}</div>
+    ${staff.length ? `<ul>${staff.slice(0, 8).map(({ item, span }) => `<li>${escapeHtml(item.title)} · ${escapeHtml(quotaText(span.quota, span.type))}</li>`).join("")}${staff.length > 8 ? `<li>${t("evolution.detail.total", { count: staff.length })}</li>` : ""}</ul>` : ""}
+    ${events.length ? `<div style="margin-top:4px">${t("evolution.detail.evidence")}</div><ul>${events.map((event) => `<li>${escapeHtml(event.time)}：${escapeHtml(event.event)}</li>`).join("")}</ul>` : ""}
+    <div class="hint">${t("evolution.detail.open")}</div>`;
 }
 
 export function stripHtml(segment) {
@@ -777,12 +803,12 @@ export function showTooltip(event, html, variant = "") {
 
 export function hideTooltip() { tooltip().hidden = true; }
 
-export function openDrawer(model, org) {
+export function openDrawer(model, org, { notify = true } = {}) {
   hideTooltip();
   // Embedded charts use the host detail panels. Keep the selection event, but
   // do not construct and parse a second, invisible copy during the animation.
   if (document.body.classList.contains("is-embedded")) {
-    document.dispatchEvent(new CustomEvent("evolution:select", { detail: { id: org.id } }));
+    if (notify) document.dispatchEvent(new CustomEvent("evolution:select", { detail: { id: org.id } }));
     return;
   }
   const intervals = (org.affiliationSegments || org.intervals).map((interval) => `<li>${escapeHtml(interval.startLabel)}—${escapeHtml(interval.endLabel || "")}：隶${escapeHtml(parentsText(model, interval.parents))}${interval.note ? `（${escapeHtml(interval.note)}）` : ""}${interval.exit ? `；${interval.exit.kind === "撤" ? "撤" : interval.exit.kind === "改名" ? `改名为${escapeHtml(interval.exit.to.map((to) => to.title).join("、"))}` : escapeHtml(exitText(interval.exit))}` : ""}</li>`).join("");
@@ -798,39 +824,39 @@ export function openDrawer(model, org) {
     const quotes = evidence.citations || link.quotes || [];
     const text = evidence.quotation || link.quotation || "";
     return `<details class="entry" data-relation-id="${link.id ?? ""}"><summary>${escapeHtml(link.sourceTitle || "")} → ${escapeHtml(link.targetTitle || "")}</summary>
-      <p>${escapeHtml(diagnostic?.time || link.time || "年月未明")}</p>
-      ${diagnostic && diagnostic.status !== "renderable" ? `<p class="muted">图中未绘线：${escapeHtml(diagnostic.reason)}</p>` : ""}
+      <p>${escapeHtml(diagnostic?.time || link.time || t("evolution.detail.unclearDate"))}</p>
+      ${diagnostic && diagnostic.status !== "renderable" ? `<p class="muted">${t("evolution.detail.unplotted")}${escapeHtml(diagnostic.reason)}</p>` : ""}
       ${text ? `<blockquote>${escapeHtml(text)}</blockquote>` : ""}
       ${quotes.map(quote => `<blockquote>${escapeHtml(quote.quotation || "")}${quote.citation ? `<br>——${escapeHtml(quote.citation)}` : ""}</blockquote>`).join("")}</details>`;
   }).join("");
   const FIELD_ORDER = ["职源", "职源与沿革", "职掌", "职能", "编制", "品位", "官品", "品阶", "序位", "位遇", "简称", "简称与别名", "别名", "别称", "省称", "省称与别名"];
   const entryHtml = (entry) => {
     const keys = [...FIELD_ORDER.filter((key) => entry.fields[key]), ...Object.keys(entry.fields).filter((key) => !FIELD_ORDER.includes(key))];
-    const fields = keys.map((key) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(entry.fields[key])}</dd>`).join("");
+    const fields = keys.map((key) => `<dt>${escapeHtml(label(key))}</dt><dd>${escapeHtml(entry.fields[key])}</dd>`).join("");
     return `${entry.text ? `<p>${escapeHtml(entry.text)}</p>` : ""}${fields ? `<dl>${fields}</dl>` : ""}`;
   };
   const cite = (entry) => `《宋代官制辞典》第${escapeHtml(entry.page)}页“${escapeHtml(entry.title)}”条`;
   const entries = model.entries?.[org.title] || [];
   const dictionary = [
     ...entries.filter((entry) => entry.own).map((entry) => `<div class="entry"><div class="entry-head">${cite(entry)}</div>${entryHtml(entry)}</div>`),
-    ...entries.filter((entry) => !entry.own).map((entry) => `<details class="entry"><summary>相关词条：${cite(entry)}</summary>${entryHtml(entry)}</details>`),
+    ...entries.filter((entry) => !entry.own).map((entry) => `<details class="entry"><summary>${t("evolution.detail.relatedEntry")}${cite(entry)}</summary>${entryHtml(entry)}</details>`),
   ].join("");
   const side = document.getElementById("side-detail");
   if (side) {
     side.innerHTML = `<h3>${escapeHtml(org.title)}</h3>
-      <h4>辞典原文</h4>${dictionary || '<div class="muted">辞典未单列词条</div>'}
-      <h4>存续与隶属</h4>${org.undated ? '<div class="muted">隶属只有单点记载或未载年月，区间暂取上级存续期，图上画虚线</div>' : ""}<ul>${intervals}</ul>
-      <h4>编制</h4>${staff ? `<table class="staff-table"><thead><tr><th>职位</th><th>时段</th><th>员额</th></tr></thead><tbody>${staff}</tbody></table>` : '<div class="muted">未载</div>'}`;
-    document.getElementById("side-timeline").innerHTML = `${events || '<div class="muted">无可定年的记载</div>'}${relationHtml ? `<h4>关系原文</h4>${relationHtml}` : ""}${undatedEvents ? `<h4>年月未载的记载</h4>${undatedEvents}` : ""}`;
+      <h4>${t("evolution.detail.dict")}</h4>${dictionary || `<div class="muted">${t("evolution.detail.noDictionary")}</div>`}
+      <h4>${t("evolution.detail.lifespan")}</h4>${org.undated ? `<div class="muted">${t("evolution.detail.affiliationUncertain")}</div>` : ""}<ul>${intervals}</ul>
+      <h4>${t("evolution.detail.staff")}</h4>${staff ? `<table class="staff-table"><thead><tr><th>${t("evolution.detail.position")}</th><th>${t("evolution.detail.interval")}</th><th>${t("evolution.detail.quota")}</th></tr></thead><tbody>${staff}</tbody></table>` : `<div class="muted">${t("evolution.detail.unrecorded")}</div>`}`;
+    document.getElementById("side-timeline").innerHTML = `${events || `<div class="muted">${t("evolution.detail.noDate")}</div>`}${relationHtml ? `<h4>${t("evolution.detail.relationEvidence")}</h4>${relationHtml}` : ""}${undatedEvents ? `<h4>${t("evolution.detail.undatedRecord")}</h4>${undatedEvents}` : ""}`;
     for (const id of ["side-detail", "side-timeline"]) document.getElementById(id).scrollTop = 0;
-    document.dispatchEvent(new CustomEvent("evolution:select", { detail: { id: org.id } }));
+    if (notify) document.dispatchEvent(new CustomEvent("evolution:select", { detail: { id: org.id } }));
     return;
   }
   document.getElementById("drawer-body").innerHTML = `<h3>${escapeHtml(org.title)}</h3>
-    <h4>辞典原文</h4>${dictionary || '<div class="muted">辞典未单列词条</div>'}
-    <h4>存续与隶属</h4>${org.undated ? '<div class="muted">隶属只有单点记载或未载年月，区间暂取上级存续期，图上画虚线</div>' : ""}<ul>${intervals}</ul>
-    <h4>编制</h4>${staff ? `<table class="staff-table"><thead><tr><th>职位</th><th>时段</th><th>员额</th></tr></thead><tbody>${staff}</tbody></table>` : '<div class="muted">未载</div>'}
-    ${relationHtml ? `<h4>关系原文</h4>${relationHtml}` : ""}<h4>记载与原文</h4>${events || '<div class="muted">无</div>'}${undatedEvents ? `<h4>年月未载的记载</h4>${undatedEvents}` : ""}`;
+    <h4>${t("evolution.detail.dict")}</h4>${dictionary || `<div class="muted">${t("evolution.detail.noDictionary")}</div>`}
+    <h4>${t("evolution.detail.lifespan")}</h4>${org.undated ? `<div class="muted">${t("evolution.detail.affiliationUncertain")}</div>` : ""}<ul>${intervals}</ul>
+    <h4>${t("evolution.detail.staff")}</h4>${staff ? `<table class="staff-table"><thead><tr><th>${t("evolution.detail.position")}</th><th>${t("evolution.detail.interval")}</th><th>${t("evolution.detail.quota")}</th></tr></thead><tbody>${staff}</tbody></table>` : `<div class="muted">${t("evolution.detail.unrecorded")}</div>`}
+    ${relationHtml ? `<h4>${t("evolution.detail.relationEvidence")}</h4>${relationHtml}` : ""}<h4>${t("evolution.detail.recordsEvidence")}</h4>${events || `<div class="muted">${t("evolution.detail.empty")}</div>`}${undatedEvents ? `<h4>${t("evolution.detail.undatedRecord")}</h4>${undatedEvents}` : ""}`;
   drawer().hidden = false;
 }
 
