@@ -290,46 +290,46 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 #chart:not(.is-layered-view) .band.is-selected path,
 #chart:not(.is-layered-view) .band.is-selected rect { stroke: #9e3b28; stroke-width: 1.35; }
 
-/* 第 3 层单体详图（非 layered-view）统一采用规范纸墨三色体系（赭褐父框 / 宣纸白内嵌 / 青绿外框），严禁覆盖 layered-view 的精细描边 */
+/* 第 3 层单体详图（非 layered-view）统一采用主站宋刻纸墨细线体系，严禁覆盖 layered-view 的精细描边 */
 [data-palette="spine"] #chart:not(.is-layered-view) .band rect:not(.norm-fill-rect),
-[data-palette="spine"] #chart:not(.is-layered-view) .band path:not(.norm-flow-fill):not(.norm-chevron) { stroke: #8a5832; stroke-width: 1.1; }
-[data-palette="spine"] #chart:not(.is-layered-view) .hierarchy-join { stroke: #7a583b; stroke-width: 1.0; }
+[data-palette="spine"] #chart:not(.is-layered-view) .band path:not(.norm-flow-fill):not(.norm-chevron) { stroke: #918069; stroke-width: 0.95; }
+[data-palette="spine"] #chart:not(.is-layered-view) .hierarchy-join { stroke: #756156; stroke-width: 0.9; }
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="1"]:not(.is-selected) > rect:not(.norm-fill-rect),
-[data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="1"]:not(.is-selected) > path:not(.norm-flow-fill) { fill: #faf6ed; stroke: #8a5832; stroke-width: 1.15; }
+[data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="1"]:not(.is-selected) > path:not(.norm-flow-fill) { fill: #fbfaf7; stroke: #918069; stroke-width: 0.95; }
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="2"]:not(.is-selected) > rect:not(.norm-fill-rect),
-[data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="2"]:not(.is-selected) > path.band-shape { fill: #fcfaf4; stroke: #8a5832; stroke-width: 1.0; }
+[data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="2"]:not(.is-selected) > path.band-shape { fill: #fdfcf9; stroke: #918069; stroke-width: 0.9; }
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="3"]:not(.is-selected) > rect:not(.norm-fill-rect),
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="4"]:not(.is-selected) > rect:not(.norm-fill-rect),
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="3"]:not(.is-selected) > path.band-shape,
-[data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="4"]:not(.is-selected) > path.band-shape { fill: #ffffff; stroke: #9d7b5c; stroke-width: 0.85; }
+[data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth="4"]:not(.is-selected) > path.band-shape { fill: #ffffff; stroke: #a69984; stroke-width: 0.8; }
 [data-palette="spine"] #chart:not(.is-layered-view) .band.is-synth:not(.is-selected) > rect:not(.norm-fill-rect),
-[data-palette="spine"] #chart:not(.is-layered-view) .band.is-synth:not(.is-selected) > path.band-shape { fill: #dde5ea; stroke: #5c707e; stroke-width: 1.15; }
+[data-palette="spine"] #chart:not(.is-layered-view) .band.is-synth:not(.is-selected) > path.band-shape { fill: rgba(92, 111, 123, 0.14); stroke: #5c6f7b; stroke-width: 0.95; }
 [data-palette="spine"] #chart:not(.is-layered-view) .family-frame[data-depth="1"],
-[data-palette="spine"] #chart:not(.is-layered-view) .family-frame-head[data-depth="1"] { fill: #e0d2bc; }
+[data-palette="spine"] #chart:not(.is-layered-view) .family-frame-head[data-depth="1"] { fill: rgba(145, 128, 105, 0.13); }
 [data-palette="spine"] #chart:not(.is-layered-view) .family-frame[data-depth="2"],
-[data-palette="spine"] #chart:not(.is-layered-view) .family-frame-head[data-depth="2"] { fill: #f1e8d8; }
+[data-palette="spine"] #chart:not(.is-layered-view) .family-frame-head[data-depth="2"] { fill: rgba(145, 128, 105, 0.08); }
 [data-palette="spine"] #chart:not(.is-layered-view) .family-frame[data-depth="3"],
-[data-palette="spine"] #chart:not(.is-layered-view) .family-frame-head[data-depth="3"] { fill: #faf6ed; }
-[data-palette="spine"] #chart:not(.is-layered-view) .family-frame { stroke: #7a583b; stroke-width: 1.25; stroke-dasharray: none; }
-/* 起年未载虚线轮廓（保留规范赭褐虚边） */
+[data-palette="spine"] #chart:not(.is-layered-view) .family-frame-head[data-depth="3"] { fill: #fbfaf7; }
+[data-palette="spine"] #chart:not(.is-layered-view) .family-frame { stroke: #756156; stroke-width: 1.0; stroke-dasharray: none; }
+/* 起年未载虚线轮廓（保留主站灰褐虚边） */
 [data-palette="spine"] #chart:not(.is-layered-view) .band:not(.is-selected) > .possible-outline,
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth]:not(.is-selected) > rect.possible-outline,
 [data-palette="spine"] #chart:not(.is-layered-view) .band[data-depth]:not(.is-selected) > path.possible-outline,
 [data-palette="spine"] #chart:not(.is-layered-view) .band.possible-outline:not(.is-selected) {
-  stroke: #7a583b;
-  stroke-opacity: 0.92;
-  stroke-width: 1.15;
+  stroke: #756156;
+  stroke-opacity: 0.9;
+  stroke-width: 0.95;
 }
 #chart:not(.is-layered-view) .root-strip > rect.possible-outline {
-  stroke: #7a583b;
-  stroke-opacity: 0.92;
-  stroke-width: 1.25;
+  stroke: #756156;
+  stroke-opacity: 0.9;
+  stroke-width: 1.0;
 }
-[data-palette] #chart .trunk-label { fill: #3c2410; }
+[data-palette] #chart .trunk-label { fill: #351704; }
 #chart:not(.is-layered-view).is-selected-view .band.is-selected,
 #chart:not(.is-layered-view).is-selected-view .band.is-selected path,
 #chart:not(.is-layered-view).is-selected-view .band.is-selected rect,
-#chart:not(.is-layered-view).is-selected-view .band.is-selected path.band-shape { stroke: #9e3b28; stroke-width: 1.6; }
+#chart:not(.is-layered-view).is-selected-view .band.is-selected path.band-shape { stroke: #a0432e; stroke-width: 1.4; }
 
 /* 悬停聚焦：悬停的机构（各段色带、出根连线、名称、注记）照常，其余虚化 */
 /* 虚化与恢复都渐变（所有图层的直接子元素，不只是认出归属的）。只在悬停、选中及其复原期间（.hover-anim）生效，
@@ -367,14 +367,14 @@ body.is-embedded { background: transparent; }
 /* 分合：注字（合、分、改）带纸色描边，压在线上也看得清 */
 #chart .link-kind { fill: #f4f1ea; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
 
-/* 编制层：古金官职条 `#e2c288` + 浅古金吏额/兵匠条 `#f3e4c3`；编制版双视角保持机构骨架像素级锁定并柔和衬底 */
-#chart .staff-cell { fill: #e2c288; stroke: #8a5832; stroke-width: 0.9; }
-#chart .staff-cell.is-clerk { fill: #f3e4c3; stroke: #9a7748; stroke-width: 0.85; }
-#chart .staff-text { fill: #442812; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
+/* 编制层：对齐主站书脊金褐 `#dfd0b4` + 浅枯米 `#efe7d6`；编制版双视角保持机构骨架像素级锁定 */
+#chart .staff-cell { fill: #dfd0b4; stroke: #756156; stroke-width: 0.85; }
+#chart .staff-cell.is-clerk { fill: #efe7d6; stroke: #918069; stroke-width: 0.8; }
+#chart .staff-text { fill: #351704; font-family: FZQingKeBenYueSongS, "Songti SC", serif; pointer-events: none; }
 #chart .staff-change { cursor: help; }
 #chart.is-staff-channel .band > rect,
-#chart.is-staff-channel .root-strip-bars > rect { fill-opacity: 0.78; }
-.legend-row-title { font-weight: 700; color: #3c2410; margin-right: 4px; }
+#chart.is-staff-channel .root-strip-bars > rect { fill-opacity: 0.82; }
+.legend-row-title { font-weight: normal; color: #351704; margin-right: 4px; }
 
 
 /* 去向沿用纸色与宋体；完整名称换行，不使用省略或虚线按钮边框。 */
@@ -527,7 +527,7 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 .relation-judgments .help-content p { margin: 5px 0; }
 .relation-judgments .help-content blockquote { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--gold-soft); }
 
-/* ── 三层聚合与分层展开：顶部吸顶面包屑栏与簇/展开湾交互样式（严格对齐统一规范版纸墨直边语汇） ── */
+/* ── 三层聚合与分层展开：顶部吸顶面包屑栏与簇/展开湾交互样式（完全融入主站宋刻纸墨细线语汇） ── */
 .evolution-breadcrumb {
   position: sticky;
   top: 0;
@@ -536,38 +536,39 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 5px 14px;
-  background: #f6f3eb;
-  border-bottom: 1px solid #c2b29b;
-  color: #3c2410;
+  min-height: 30px;
+  padding: 4px 16px;
+  background: rgba(245, 243, 236, 0.78);
+  backdrop-filter: blur(2px);
+  border-bottom: 1px solid rgba(86, 57, 5, 0.22);
+  color: #351704;
   font-size: 12px;
   line-height: 1.4;
 }
 .evolution-breadcrumb[hidden] { display: none; }
 .evo-layer-badge {
   flex: none;
-  padding: 2px 9px;
+  padding: 1px 8px;
   border-radius: 0;
-  border: 1px solid #7a583b;
+  border: 1px solid #563905;
   font-family: FZQingKeBenYueSongS, "Songti SC", serif;
   font-size: 11px;
   letter-spacing: 0.5px;
-  color: #3c2410;
-  background: #e0d2bc;
+  color: #fbfaf7;
+  background: #563905;
 }
 .evo-layer-badge.is-expanded {
-  background: #f1e8d8;
-  border-color: #9b3f2b;
-  color: #9b3f2b;
+  background: #fbfaf7;
+  border-color: #a0432e;
+  color: #a0432e;
 }
 .evo-layer-badge.is-detail {
-  background: #cdd9cb;
-  border-color: #566a52;
-  color: #263622;
+  background: rgba(165, 166, 141, 0.28);
+  border-color: #6d705c;
+  color: #351704;
 }
 .evo-crumb-prefix {
-  color: #5f4c3c;
+  color: #756156;
   font-size: 11.5px;
   margin-right: -2px;
 }
@@ -578,30 +579,30 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   gap: 4px;
   min-width: 0;
   padding: 1px 8px;
-  background: #faf6ed;
-  border: 1px solid #b59e83;
+  background: rgba(251, 250, 247, 0.72);
+  border: 1px solid rgba(145, 128, 105, 0.55);
   border-radius: 0;
 }
-.evo-crumb-sep { color: #8b7965; user-select: none; }
+.evo-crumb-sep { color: #918069; user-select: none; }
 .evo-crumb-btn {
   padding: 1px 5px;
   border: 1px solid transparent;
   border-radius: 0;
   background: none;
-  color: #4e3214;
+  color: #563905;
   font: inherit;
   font-family: FZQingKeBenYueSongS, "Songti SC", serif;
   cursor: pointer;
 }
 .evo-crumb-btn:hover, .evo-crumb-btn:focus-visible {
-  background: rgba(155, 63, 43, 0.08);
-  border-color: rgba(155, 63, 43, 0.4);
-  color: #9b3f2b;
+  background: rgba(86, 57, 5, 0.08);
+  border-color: rgba(86, 57, 5, 0.35);
+  color: #351704;
   outline: none;
 }
 .evo-crumb-current {
   font-family: FZQingKeBenYueSongS, "Songti SC", serif;
-  color: #3c2410;
+  color: #351704;
 }
 .evo-crumb-actions {
   margin-left: auto;
@@ -610,52 +611,51 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   gap: 8px;
 }
 .evo-crumb-hint {
-  padding: 1px 8px;
-  border: 1px solid #d4c6b2;
-  border-radius: 0;
-  background: #faf6ed;
-  color: #5f4c3c;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: #756156;
   font-size: 11px;
 }
 .evo-crumb-action-btn {
   padding: 2px 10px;
-  border: 1px solid #9b3f2b;
+  border: 1px solid #918069;
   border-radius: 0;
-  background: #faf6ed;
-  color: #9b3f2b;
+  background: #fbfaf7;
+  color: #563905;
   font: 11px/1.3 FZQingKeBenYueSongS, "Songti SC", serif;
   cursor: pointer;
 }
 .evo-crumb-action-btn:hover, .evo-crumb-action-btn:focus-visible {
-  background: #9b3f2b;
-  border-color: #9b3f2b;
-  color: #faf6ed;
+  background: #563905;
+  border-color: #563905;
+  color: #fbfaf7;
   outline: none;
 }
 
 .evo-channel-switch {
   display: inline-flex;
-  border: 1px solid #7a583b;
-  background: #faf6ed;
+  border: 1px solid #918069;
+  background: #fbfaf7;
 }
 .evo-channel-btn {
-  padding: 2px 9px;
+  padding: 2px 10px;
   border: none;
   background: transparent;
-  color: #442812;
+  color: #563905;
   font: 11px/1.35 FZQingKeBenYueSongS, "Songti SC", serif;
   cursor: pointer;
 }
 .evo-channel-btn + .evo-channel-btn {
-  border-left: 1px solid #b59e83;
+  border-left: 1px solid #918069;
 }
 .evo-channel-btn.is-active {
-  background: #9b3f2b;
-  color: #fbf8f1;
+  background: #563905;
+  color: #fbfaf7;
 }
 .evo-channel-btn:not(.is-active):hover {
-  background: rgba(155, 63, 43, 0.1);
-  color: #9b3f2b;
+  background: rgba(86, 57, 5, 0.08);
+  color: #351704;
 }
 
 #chart .layered-cluster-card.is-context,
@@ -663,12 +663,31 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 #chart .layered-cluster-card.is-context:hover,
 #chart .layered-single-ribbon.is-context:hover { opacity: 0.96; }
 #chart .layered-cluster-card:hover .cluster-front-card,
-#chart .layered-cluster-card:hover .cluster-dest-outline { stroke: #9b3f2b; stroke-width: 1.4; }
-#chart .layered-cluster-card:hover .cluster-expand-pill .action-pill-bg { fill: #7f2e1d; }
+#chart .layered-cluster-card:hover .cluster-dest-outline { stroke: #563905; stroke-width: 1.25; }
+#chart .layered-cluster-card:hover .cluster-expand-pill .action-pill-bg,
+#chart .layered-drill-btn:hover .action-pill-bg,
+#chart .expanded-bay-collapse:hover .action-pill-bg { fill: #563905; stroke: #563905; }
+#chart .layered-cluster-card:hover .cluster-expand-pill .action-pill-label,
+#chart .layered-drill-btn:hover .action-pill-label,
+#chart .expanded-bay-collapse:hover .action-pill-label { fill: #fbfaf7; }
 #chart .layered-cluster-card:focus-visible,
 #chart .layered-drill-btn:focus-visible,
-#chart .expanded-bay-collapse:focus-visible { outline: 2px solid #9b3f2b; outline-offset: 2px; }
-#chart .layered-drill-btn:hover .action-pill-bg { fill: #7f2e1d; }
-#chart .expanded-bay-collapse:hover .action-pill-bg { fill: #7f2e1d; }
+#chart .expanded-bay-collapse:focus-visible,
+#chart .external-sleeve:focus-visible,
+#chart .root-terminal-sleeve:focus-visible,
+#chart .external-sleeve-drill:focus-visible { outline: 1.5px solid #563905; outline-offset: 2px; }
+#chart .external-sleeve.is-interactive-external:hover > g > .external-sleeve-border,
+#chart .external-sleeve.is-interactive-external:hover > g > .external-sleeve-outer-border,
+#chart .external-sleeve.is-interactive-external:hover > .external-sleeve-bg,
+#chart .root-terminal-sleeve:hover path { stroke: #563905; stroke-width: 1.25; }
+#chart .external-sleeve.is-interactive-external:hover .external-sleeve-title,
+#chart .external-sleeve.is-interactive-external:hover .external-sleeve-outer-title,
+#chart .root-terminal-sleeve:hover .terminal-successor-post-label { text-decoration: underline; }
+#chart .external-sleeve.is-selected > g > .external-sleeve-border,
+#chart .external-sleeve.is-selected > g > .external-sleeve-outer-border,
+#chart .external-sleeve.is-selected > .external-sleeve-bg,
+#chart .root-terminal-sleeve.is-selected path { stroke: #a0432e; stroke-width: 1.35; }
+#chart .external-sleeve-drill:hover .external-sleeve-drill-bg { fill: #563905; stroke: #563905; }
+#chart .external-sleeve-drill:hover .external-sleeve-drill-label { fill: #fbfaf7; }
 #chart .layered-internal-ribbon { cursor: help; }
-#chart .layered-internal-ribbon:hover { filter: brightness(0.96); }
+#chart .layered-internal-ribbon:hover { filter: brightness(0.97); }

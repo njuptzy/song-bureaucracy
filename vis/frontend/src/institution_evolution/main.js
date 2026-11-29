@@ -22,6 +22,7 @@ import {
   revealDirectExpansion, runtime, svg, tellParent, textWidth, refreshPageLanguage,
   trimUnattestedStarts, updateFocusSelection,
 } from "./model.js";
+import { buildDynamicEncodingLegendItems } from "./evolution_encoding.js";
 import { staffRowsOf } from "./layout.js";
 import {
   MIN_VIEW_SPAN, notifyDirectViewState, render, restoreDirectViewState,
@@ -36,6 +37,7 @@ Object.assign(runtime.actions, {
   resetZoom,
   setViewRange,
   toggleStaff,
+  setDetailChannel,
   drawStaffToggle,
   applySideFocus,
   focusOrg,
@@ -142,25 +144,18 @@ function focusOrg(id, related = []) {
 }
 
 /**
- * 在页面图例容器内绘制根主带、下属色带、不确定虚线框、演变丝带与各类事件微图标编码说明。
+ * 在页面图例容器内绘制单行统一动态编码图例（不含已停用的事件微标行与草稿代号，随职事版/编制版切换）。
  */
 function renderLegend() {
-  const directItems = [
-    [`<rect x='0.8' y='0.8' width='28.4' height='12.4' fill='none' stroke='${COLOR.trunk}' stroke-width='1.6'/><rect x='0.8' y='0.8' width='28.4' height='4' fill='${COLOR.trunk}'/>`, t("evolution.legend.root", { root: CONFIG.rootLabel, periods: Object.keys(runtime.PERIOD_COLORS).join("、") })],
-    [`<rect y='3' width='30' height='8' rx='1.5' fill='${COLOR.institution}'/>`, t("evolution.legend.band", { start: CONFIG.startLabel })],
-    [`<rect x='0.5' y='2.5' width='29' height='9' fill='${COLOR.institution}' fill-opacity='0.12' stroke='${COLOR.institution}' stroke-opacity='0.7' stroke-dasharray='4 3'/>`, t("evolution.legend.uncertainStart")],
-    [`<rect x='0.5' y='2.5' width='29' height='9' fill='rgba(145, 128, 105, 0.05)' stroke='#918069' stroke-width='0.6' stroke-dasharray='2 3'/>`, t("evolution.legend.undated")],
-    [`<path d='M4,11 L10,11 L7,5 Z' fill='${NOTE_INK.selfDate}'/>`, t("evolution.legend.datedEvent")],
-    ...EVENT_ICONS.filter(([kind]) => kind === "staff" || kind === "staffEnd").map(([kind]) => [drawEventIcon(d3.create("svg:g"), kind, 7, 7).node().outerHTML,
-      kind === "staff" ? t("evolution.legend.staff") : t("evolution.legend.staffEnd")]),
-    [`<rect x='0' y='4' width='22' height='7' fill='none' stroke='#918069' stroke-width='0.8'/><rect x='21' y='2' width='4' height='11' fill='#563905'/>`, t("evolution.legend.abolition")],
-    [`<text x='0' y='11' font-size='11' fill='#866d6d'>→ 某</text>`, t("evolution.legend.destination")],
-    [`<rect x='2' y='1' width='26' height='12' rx='6' fill='#918069'/><text x='5' y='10' font-size='9' fill='#fbf8f1'>＋N</text>`, t("evolution.legend.collapsed")],
-    [`<circle cx='5' cy='7' r='2.6' fill='${LINK_INK}'/><path d='M7,7 H22' stroke='${LINK_INK}' stroke-width='1.4'/><path d='M21,3 L28,7 L21,11 Z' fill='${LINK_INK}'/>`, t("evolution.legend.relation")],
-    [`<rect x='1' y='2' width='28' height='10' fill='none' stroke='#a0432e'/>`, t("evolution.legend.focus")],
-    [`<rect x='1' y='2' width='28' height='10' fill='${COLOR.institution}' stroke='#918069'/><path d='M1,7 H12' stroke='#918069'/>`, t("evolution.legend.internalMerge")],
-  ];
-  document.getElementById("legend").innerHTML = directItems.map(([icon, text]) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${icon}</svg>${text}</span>`).join("");
+  const mode = runtime.sideState.detailChannel === "staff" ? "staff" : "duty";
+  const keys = mode === "staff"
+    ? ["start", "abolish", "rename", "possible", "staffOfficial", "staffClerk", "staffQuota", "staffConcurrent"]
+    : ["start", "abolish", "rename", "disjoint", "possible", "nominal", "dualParent", "dutyVein", "clusterCard"];
+  const { title, items } = buildDynamicEncodingLegendItems(keys, { mode });
+  const legendHost = document.getElementById("legend");
+  if (!legendHost) return;
+  legendHost.innerHTML = `<span class="legend-row-title">${escapeHtml(title)}：</span>`
+    + items.map((item) => `<span><svg width="30" height="14" viewBox="0 0 30 14">${item.svg}</svg>${escapeHtml(item.label)}</span>`).join("");
 }
 
 bindPageControls();
@@ -315,11 +310,27 @@ function zoomViewAt(factor, year) {
 }
 
 /**
- * 切换编制细带全局展开/收起状态并触发带过渡动画的重绘。
+ * 切换单体详图双视角（`duty` 职事版 ⇄ `staff` 编制版）。
+ */
+function setDetailChannel(channel) {
+  const next = channel === "staff" ? "staff" : "duty";
+  if (runtime.sideState.detailChannel === next) return;
+  runtime.sideState.detailChannel = next;
+  document.getElementById("side-staff")?.classList.toggle("is-on", next === "staff" || runtime.sideState.staffOpen);
+  renderLegend();
+  if (runtime.lastData) draw(runtime.lastData);
+}
+
+/**
+ * 切换编制细带全局展开/收起状态（无选中机构时同步切入编制版视角）并触发重绘。
  */
 function toggleStaff() {
+  if (runtime.sideState.selected == null) {
+    setDetailChannel(runtime.sideState.detailChannel === "staff" ? "duty" : "staff");
+    return;
+  }
   runtime.sideState.staffOpen = !runtime.sideState.staffOpen;
-  document.getElementById("side-staff")?.classList.toggle("is-on", runtime.sideState.staffOpen);
+  document.getElementById("side-staff")?.classList.toggle("is-on", runtime.sideState.staffOpen || runtime.sideState.detailChannel === "staff");
   runtime.animateNext = true;
   if (runtime.lastData) draw(runtime.lastData);
 }
@@ -378,6 +389,35 @@ function applySideFocus() {
     node.classList.toggle("is-match", focus.has(id));
     node.classList.toggle("is-selected", sideState.focusIds.has(id));
   }
+  for (const node of chart.querySelectorAll(".external-sleeve[data-external-id], .root-terminal-sleeve[data-external-id]")) {
+    const extId = Number(node.getAttribute("data-external-id"));
+    node.classList.toggle("is-selected", sideState.selectedExternalId != null && extId === sideState.selectedExternalId);
+  }
+}
+
+/**
+ * 选中画布中任意外部上级机构（如尚书省户部、太府寺、司农寺、尚书省工部、军器监、少府监、提举库务司、将作监）：
+ * 同步高亮对应外框并立即通知宿主刷新左侧详情与时间线；双击或点「沿革 ↗」则钻取进入该外部上级的沿革视图。
+ * @param {number} entityId 外部上级实体 ID
+ */
+function selectExternalEntity(entityId) {
+  const id = Number(entityId);
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  const { sideState } = runtime;
+  if (runtime.lastModel?.orgById.has(id)) {
+    sideState.selectedExternalId = null;
+    selectOrg(id);
+    return;
+  }
+  sideState.focusIds.clear();
+  sideState.selected = null;
+  sideState.selectedExternalId = id;
+  applySideFocus();
+  if (runtime.EMBED) {
+    tellParent(id);
+  } else {
+    drillToDetail(id, null, null);
+  }
 }
 
 /**
@@ -402,6 +442,7 @@ function clearSelection() {
   directState.ctxExpanded = false;
   sideState.focusIds.clear();
   sideState.selected = null;
+  sideState.selectedExternalId = null;
   resetZoom(false);
   tellParent(null);
   if (runtime.lastData) { runtime.animateNext = true; draw(runtime.lastData); } else runtime.restSelection();
@@ -415,6 +456,7 @@ function clearSelection() {
  */
 function selectOrg(id, { restoring = false, toggle = false, preserve = false } = {}) {
   const { directState, sideState } = runtime;
+  sideState.selectedExternalId = null;
   if (!preserve) directState.ctxExpanded = false;
   id = runtime.lastModel?.orgById.get(id)?.displayOf ?? id;
   const org = runtime.lastModel?.orgById.get(id);
@@ -532,7 +574,24 @@ if (document.getElementById("side-panel")) {
     if (!runtime.EMBED || event.source !== window.parent || event.origin !== window.location.origin || event.data?.type !== "evolution:select") return;
     const id = event.data.id ?? null;
     if (id === sideState.selected && (event.data.preserveFocus || event.data.restoring || sideState.focusIds.size === 1)) return;
-    if (id == null || !runtime.lastModel?.orgById.has(id)) { if (sideState.selected != null) clearSelection(); return; }
+    if (id != null && id === sideState.selectedExternalId) return;
+    if (id == null || !runtime.lastModel?.orgById.has(id)) {
+      const isKnownExternal = id != null && (
+        (runtime.lastModel?.externalParents || []).some((ep) => ep.id === id)
+        || (runtime.lastData?.externalOrgs || []).some((o) => o.id === id)
+        || (runtime.lastData?.allOrgs || []).some((o) => o.id === id)
+        || Boolean(svg.node()?.querySelector(`.external-sleeve[data-external-id="${id}"], .root-terminal-sleeve[data-external-id="${id}"]`))
+      );
+      if (isKnownExternal) {
+        sideState.focusIds.clear();
+        sideState.selected = null;
+        sideState.selectedExternalId = id;
+        applySideFocus();
+        return;
+      }
+      if (sideState.selected != null || sideState.selectedExternalId != null) clearSelection();
+      return;
+    }
     selectOrg(id, { restoring: event.data.restoring === true, preserve: event.data.preserveFocus === true });
   });
   window.addEventListener("message", event => {
@@ -574,12 +633,12 @@ if (document.getElementById("side-panel")) {
     applyLinkedMarks();
   });
   svg.node().addEventListener("click", (event) => {
-    const controls = ".band, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, .layered-cluster-card, .layered-drill-btn, .expanded-bay-collapse, [role=button]";
+    const controls = ".band, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, .layered-cluster-card, .layered-drill-btn, .expanded-bay-collapse, .external-sleeve, .root-terminal-sleeve, .external-sleeve-drill, [role=button]";
     if (event.defaultPrevented || performance.now() < runtime.ignoreBlankClickUntil || event.composedPath().some((node) => node.matches?.(controls))) return;
-    if (sideState.selected != null) clearSelection();
+    if (sideState.selected != null || sideState.selectedExternalId != null) clearSelection();
   });
   window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && sideState.selected != null && !event.target.closest?.("input, textarea, select")) clearSelection();
+    if (event.key === "Escape" && (sideState.selected != null || sideState.selectedExternalId != null) && !event.target.closest?.("input, textarea, select")) clearSelection();
   });
   const results = document.getElementById("side-results");
   document.getElementById("side-search").addEventListener("input", (event) => {
@@ -1012,7 +1071,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
 
 export {
   tagByOrg, hoverAnim, focusOrg, renderLegend, MAX_ZOOM, clampZoom,
-  applyZoom, zoomAt, resetZoom, setViewRange, zoomViewAt, toggleStaff,
-  drawStaffToggle, applySideFocus, revealOrg, clearSelection, selectOrg,
+  applyZoom, zoomAt, resetZoom, setViewRange, zoomViewAt, toggleStaff, setDetailChannel,
+  drawStaffToggle, applySideFocus, revealOrg, clearSelection, selectOrg, selectExternalEntity,
   draw, currentScale, flipFrom, FOCUS_ZOOM_MAX, CTX_MAX, drawNow,
 };

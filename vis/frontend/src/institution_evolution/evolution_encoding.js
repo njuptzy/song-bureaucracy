@@ -48,82 +48,90 @@ export const SCHEME_B = {
   dualIntersectPad: 12,
 };
 
-/** 宋韵低饱和矿物色标准色表 */
+/** 宋刻纸墨主站同源标准色表（严格对齐主站 styles.css / tokens.js / chrome.json 设计终稿） */
 export const NORM = {
-  rootFill: "#e2d4bc",
-  rootShades: ["#ddceb6", "#e7dbc6", "#f0e6d4"],
-  rootStroke: "#7a583b",
-  rootText: "#3c2410",
+  // 主机构根父框：与主站橄榄灰褐书脊同源，轻透明底透出底面宣纸纹，绝不发黄发腻
+  rootFill: "rgba(145, 128, 105, 0.13)",
+  rootFillSolid: "#ebe7dd",
+  rootShades: ["#e3ded2", "#ece8de", "#f3f0e8"],
+  rootStroke: "#756156",
+  rootText: "#351704",
 
-  subFill: "#faf6ed",
-  subDeepFill: "#fcfaf4",
-  subRenamedFill: "#f1e8d8",
-  subBackFill: "#efe6d6",
-  subStroke: "#8a5832",
-  subText: "#442812",
+  // 内嵌机构条带：素宣纸白 + 橄榄灰细框 + 深墨文字
+  subFill: "#fbfaf7",
+  subDeepFill: "#fdfcf9",
+  subRenamedFill: "#f2eee5",
+  subBackFill: "#f1ede4",
+  subStroke: "#918069",
+  subText: "#351704",
 
-  extFill: "#cdd9cb",
-  extStroke: "#566a52",
-  extStartStroke: "#3e5239",
-  extText: "#263622",
+  // 外部上级默认色（源自原稿豆灰绿 `#a5a68d` 轻染透纸）
+  extFill: "rgba(165, 166, 141, 0.22)",
+  extStroke: "#6d705c",
+  extStartStroke: "#4d5240",
+  extText: "#351704",
 
-  synthFill: "#dde5ea",
-  synthStroke: "#5c707e",
-  synthText: "#253642",
+  // 多源合成新机构（源自原稿石青灰 `#5c6f7b` 轻染）
+  synthFill: "rgba(92, 111, 123, 0.14)",
+  synthStroke: "#5c6f7b",
+  synthText: "#2c3942",
 
-  // 职事版：花青蓝同源职事脉线
-  dutyMain: "#2d5270",
-  dutySub: "#456b88",
-  dutyDot: "#2d5270",
-  dutyEnd: "#9e3b28",
+  // 职事版：收敛为与原稿 `#5c6f7b` 同源的黛青石青脉线
+  dutyMain: "#49606e",
+  dutySub: "#607785",
+  dutyDot: "#49606e",
+  dutyEnd: "#a0432e",
 
-  // 编制版：古金官职 + 浅古金吏额/兵匠 + 兼领连线
-  staffFill: "#e2c288",
-  staffOfficialFill: "#e2c288",
-  staffOfficialStroke: "#8a5832",
-  staffSubFill: "#f3e4c3",
-  staffClerkFill: "#f3e4c3",
-  staffClerkStroke: "#9a7748",
-  staffStroke: "#8a5832",
-  staffConcurrentStroke: "#7a583b",
+  // 编制版：对齐主站书脊金褐 `#d8c5a0` 与浅枯米 `#efe7d6`，配灰褐细线
+  staffFill: "#dfd0b4",
+  staffOfficialFill: "#dfd0b4",
+  staffOfficialStroke: "#756156",
+  staffSubFill: "#efe7d6",
+  staffClerkFill: "#efe7d6",
+  staffClerkStroke: "#918069",
+  staffStroke: "#756156",
+  staffConcurrentStroke: "#756156",
 
   // 名存实废（空存其名）低饱和空壳样式
-  nominalFill: "#f4f1ea",
-  nominalStroke: "#a49a8c",
+  nominalFill: "#f4f2ec",
+  nominalStroke: "#a49b8f",
   nominalText: "#7d7468",
 
-  // 实心朱砂/赭红交互胶囊
-  pillFill: "#9b3f2b",
-  pillHoverFill: "#7f2e1d",
-  pillText: "#fbf8f1",
+  // 对齐主站按钮语汇（素纸底 + 橄榄灰细直角框 + 暗褐字，悬停暗褐反白，彻底去除红药丸）
+  pillFill: "#fbfaf7",
+  pillStroke: "#918069",
+  pillHoverFill: "#563905",
+  pillHoverText: "#fbfaf7",
+  pillText: "#563905",
 
-  // 端帽与强调色（改置旧体与罢废统一采用朱砂 `|`）
-  startBar: "#563418",
-  abolishBar: "#9e3b28",
-  reorgBar: "#9e3b28",
-  reorgEdge: "#696044",
-  accent: "#9b3f2b",
-  gapDash: "#8c735b",
+  // 端帽与克制点缀色（始置暗褐 `||`、罢废/改置旧体与改名折缝保留克制赭红 `#a0432e`）
+  startBar: "#563905",
+  abolishBar: "#a0432e",
+  reorgBar: "#a0432e",
+  reorgEdge: "#756156",
+  accent: "#a0432e",
+  gapDash: "#918069",
 
   axisRule: "#563905",
-  axisText: "#5f4c3c",
-  guideLine: "#8b7965",
-  paper: "#f6f3eb",
+  axisText: "#756156",
+  guideLine: "#918069",
+  paper: "#f5f3ec",
 
   yearFont: '"Times New Roman", "Songti SC", "STSong", serif',
 };
 
 /**
- * 6 色低饱和宋韵矿物色轮：用于第 1/2 层独立外部上级外袖框与第 3 层多系统上级区分。
- * 零机构名硬编码，按外部实体 ID 稳定分配并避免相邻外框撞色。
+ * 主站设计稿同源 6 槽低饱和宋灰轻染轮（源自原稿豆灰绿 `#a5a68d`、石青灰 `#5c6f7b`、
+ * 灰藕褐 `#866d6d`、烟紫灰 `#878089`、枯橄榄 `#b2b39a`、青竹灰 `#8c978d`）。
+ * 采用 16%–22% 透纸轻染与同系细边框，透出底面宣纸纹，零机构名硬编码，按实体 ID 稳定分配并避免相邻撞色。
  */
 export const MINERAL_SLEEVE_PALETTES = [
-  { key: "bamboo", bg: "#cdd9cb", nestedBg: "#dfe8dd", head: "#cdd9cb", border: "#566a52", ink: "#263622", startStroke: "#3e5239" },
-  { key: "mistBlue", bg: "#d4dfe5", nestedBg: "#e3ecef", head: "#d4dfe5", border: "#556c78", ink: "#233640", startStroke: "#3d535f" },
-  { key: "stoneTaupe", bg: "#ddd7cd", nestedBg: "#ebe6de", head: "#ddd7cd", border: "#6e6459", ink: "#362f27", startStroke: "#52493f" },
-  { key: "dustyMauve", bg: "#dfd4dc", nestedBg: "#ede4ea", head: "#dfd4dc", border: "#755f6f", ink: "#3b2836", startStroke: "#594453" },
-  { key: "sageGreen", bg: "#d8e0cf", nestedBg: "#e6ecdf", head: "#d8e0cf", border: "#617056", ink: "#2b3823", startStroke: "#48563f" },
-  { key: "warmOchre", bg: "#e6d8ce", nestedBg: "#f1e7df", head: "#e6d8ce", border: "#846452", ink: "#422c20", startStroke: "#664a3a" },
+  { key: "oliveGreen", bg: "rgba(165, 166, 141, 0.22)", nestedBg: "rgba(251, 250, 247, 0.56)", solidBg: "#e3e2d6", head: "rgba(165, 166, 141, 0.22)", border: "#767863", ink: "#351704", startStroke: "#563905" },
+  { key: "slateInk", bg: "rgba(92, 111, 123, 0.16)", nestedBg: "rgba(251, 250, 247, 0.58)", solidBg: "#dde2e2", head: "rgba(92, 111, 123, 0.16)", border: "#5c6f7b", ink: "#2b3840", startStroke: "#455661" },
+  { key: "dustyMauve", bg: "rgba(134, 109, 109, 0.16)", nestedBg: "rgba(251, 250, 247, 0.56)", solidBg: "#e4ddd8", head: "rgba(134, 109, 109, 0.16)", border: "#866d6d", ink: "#351704", startStroke: "#5e4a4a" },
+  { key: "mistPlum", bg: "rgba(135, 128, 137, 0.16)", nestedBg: "rgba(251, 250, 247, 0.58)", solidBg: "#e4e0e0", head: "rgba(135, 128, 137, 0.16)", border: "#7d7680", ink: "#332d35", startStroke: "#5a545c" },
+  { key: "warmOlive", bg: "rgba(178, 179, 154, 0.22)", nestedBg: "rgba(251, 250, 247, 0.55)", solidBg: "#e6e4d8", head: "rgba(178, 179, 154, 0.22)", border: "#82826c", ink: "#351704", startStroke: "#563905" },
+  { key: "sageGrey", bg: "rgba(140, 151, 141, 0.18)", nestedBg: "rgba(251, 250, 247, 0.56)", solidBg: "#e0e3dc", head: "rgba(140, 151, 141, 0.18)", border: "#6d786e", ink: "#2b342c", startStroke: "#4c564d" },
 ];
 
 export const EXT_SLEEVE_PALETTE = MINERAL_SLEEVE_PALETTES[0];
@@ -377,19 +385,19 @@ export function installNormDefs(defs, {
     g.append("stop").attr("offset", "0%").attr("stop-color", c0);
     g.append("stop").attr("offset", "100%").attr("stop-color", c1);
   };
-  addGrad("grad-reorg", "#e2d4bd", "#cfdac9");
-  addGrad("grad-merge", "#faf6ed", "#e7dbc6");
-  addGrad("grad-split", "#e2d4bc", "#faf6ed");
-  addGrad("grad-synth", "#faf6ed", "#dde5ea");
-  addGrad("grad-staff", "#e2c288", "#e2c288");
+  addGrad("grad-reorg", "#ebe7dd", "#e3e2d6");
+  addGrad("grad-merge", "#fbfaf7", "#ebe7dd");
+  addGrad("grad-split", "#ebe7dd", "#fbfaf7");
+  addGrad("grad-synth", "#fbfaf7", "#dde2e2");
+  addGrad("grad-staff", "#dfd0b4", "#dfd0b4");
 
   const dualHatch = defs.append("pattern")
     .attr("id", `${idPrefix}-dual-hatch`)
     .attr("width", 8).attr("height", 8)
     .attr("patternUnits", "userSpaceOnUse")
     .attr("patternTransform", "rotate(45)");
-  dualHatch.append("rect").attr("x", 0).attr("y", 0).attr("width", 4).attr("height", 8).attr("fill", NORM.rootFill);
-  dualHatch.append("rect").attr("x", 4).attr("y", 0).attr("width", 4).attr("height", 8).attr("fill", NORM.extFill);
+  dualHatch.append("rect").attr("x", 0).attr("y", 0).attr("width", 4).attr("height", 8).attr("fill", NORM.rootFillSolid);
+  dualHatch.append("rect").attr("x", 4).attr("y", 0).attr("width", 4).attr("height", 8).attr("fill", MINERAL_SLEEVE_PALETTES[0].solidBg);
 
   // 花青蓝职事脉线箭头标记
   const dutyArrow = defs.append("marker")
@@ -578,7 +586,7 @@ export function drawEndCapBar(host, x1, y0, y1, kind = "abolish") {
 }
 
 /**
- * 绘制实心朱砂/赭红微圆角交互胶囊（用于第 1/2 层 `×N ▸`、`收起 ×N ▾`、`进入详图 ↗`）。
+ * 绘制对齐主站语汇的素纸细框直角交互钮（用于第 1/2 层 `×N ▸`、`收起 ×N ▾`、`进入详图 ↗`；悬停由 CSS 反白为暗褐 `#563905`）。
  */
 export function drawActionPill(host, {
   x,
@@ -590,8 +598,10 @@ export function drawActionPill(host, {
   fontFamily = "FZQingKeBenYueSongS, Songti SC, serif",
   className = "cluster-expand-pill",
   fill = NORM.pillFill,
+  stroke = NORM.pillStroke,
+  strokeWidth = 0.85,
   textFill = NORM.pillText,
-  rx = 3,
+  rx = 0,
 } = {}) {
   const g = host.append("g").attr("class", className);
   g.append("rect")
@@ -600,7 +610,8 @@ export function drawActionPill(host, {
     .attr("width", width).attr("height", height)
     .attr("rx", rx).attr("ry", rx)
     .attr("fill", fill)
-    .attr("stroke", "none");
+    .attr("stroke", stroke)
+    .attr("stroke-width", stroke === "none" ? 0 : strokeWidth);
   g.append("text")
     .attr("class", "action-pill-label")
     .attr("x", x + width / 2)
@@ -635,7 +646,7 @@ export function drawNormBar(host, defs, org, x, y, h, prefix, {
   let lastX1 = -Infinity;
   const segments = [];
   const strokeColor = selected ? NORM.abolishBar : stroke;
-  const strokeW = selected ? 1.55 : 1.15;
+  const strokeW = selected ? 1.35 : 0.95;
 
   realSpans.forEach((span, idx) => {
     const rawX0 = x(span.start);
@@ -1335,16 +1346,16 @@ export function drawExpandingShoulderBand(host, {
       .attr("d", `M${solidStart},${topY} H${x0} V${preBotY} H${solidStart}`)
       .attr("fill", "none")
       .attr("stroke", stroke)
-      .attr("stroke-width", 1.25)
+      .attr("stroke-width", 0.95)
       .attr("stroke-dasharray", "4.2 2.8");
   } else {
     g.append("line")
       .attr("x1", x0).attr("x2", x0).attr("y1", topY).attr("y2", preBotY)
-      .attr("stroke", stroke).attr("stroke-width", 1.25);
+      .attr("stroke", stroke).attr("stroke-width", 0.95);
   }
   g.append("line")
     .attr("x1", solidStart).attr("x2", x1).attr("y1", topY).attr("y2", topY)
-    .attr("stroke", stroke).attr("stroke-width", 1.25);
+    .attr("stroke", stroke).attr("stroke-width", 0.95);
 
   const botEdge = flatShoulder
     ? `M${solidStart},${postBotY} H${x1}`
@@ -1353,7 +1364,7 @@ export function drawExpandingShoulderBand(host, {
     .attr("d", botEdge)
     .attr("fill", "none")
     .attr("stroke", stroke)
-    .attr("stroke-width", 1.25);
+    .attr("stroke-width", 0.95);
 
   return g;
 }
@@ -1438,23 +1449,23 @@ export function drawContractingRootFrame(host, {
       .attr("d", `M${solidStart},${topY} H${x0} V${firstBot} H${solidStart}`)
       .attr("fill", "none")
       .attr("stroke", stroke)
-      .attr("stroke-width", 1.25)
+      .attr("stroke-width", 1.0)
       .attr("stroke-dasharray", "4.2 2.8");
   } else {
     g.append("line")
       .attr("x1", x0).attr("x2", x0)
       .attr("y1", topY).attr("y2", firstBot)
-      .attr("stroke", stroke).attr("stroke-width", 1.25);
+      .attr("stroke", stroke).attr("stroke-width", 1.0);
   }
   g.append("line")
     .attr("x1", solidStart).attr("x2", x1)
     .attr("y1", topY).attr("y2", topY)
-    .attr("stroke", stroke).attr("stroke-width", 1.25);
+    .attr("stroke", stroke).attr("stroke-width", 1.0);
   g.append("path")
     .attr("d", bottomFwd)
     .attr("fill", "none")
     .attr("stroke", stroke)
-    .attr("stroke-width", 1.25);
+    .attr("stroke-width", 1.0);
 
   // 右侧终止墙体：自动避让所有穿出根框的改隶通道（绝不让竖线或朱砂 `|` 切断外流带）
   if (!continuesRight) {
@@ -1859,6 +1870,14 @@ export const ENCODING_LEGEND_ITEMS = {
   dualParent: {
     label: "多头统属",
     svg: `<rect x="2" y="1.5" width="26" height="8" fill="${MINERAL_SLEEVE_PALETTES[0].bg}" fill-opacity="0.7" stroke="${MINERAL_SLEEVE_PALETTES[0].border}" stroke-width="1"/><rect x="2" y="4.5" width="26" height="8" fill="${MINERAL_SLEEVE_PALETTES[1].bg}" fill-opacity="0.55" stroke="${MINERAL_SLEEVE_PALETTES[1].border}" stroke-width="1"/>`,
+  },
+  nestedSuperior: {
+    label: "多层上级套框",
+    svg: `<rect x="2" y="1" width="26" height="12" fill="${MINERAL_SLEEVE_PALETTES[1].bg}" stroke="${MINERAL_SLEEVE_PALETTES[1].border}" stroke-width="0.9"/><rect x="6" y="4" width="20" height="7" fill="${MINERAL_SLEEVE_PALETTES[0].bg}" stroke="${MINERAL_SLEEVE_PALETTES[0].border}" stroke-width="0.9"/>`,
+  },
+  mergeGlide: {
+    label: "并入 / 分出滑转",
+    svg: `<path d="M2,11 H9 C14,11 16,3 21,3 H28 V7 H21 C16,7 14,13 9,13 H2 Z" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="0.95"/>`,
   },
   dutyVein: {
     label: "职事脉线",

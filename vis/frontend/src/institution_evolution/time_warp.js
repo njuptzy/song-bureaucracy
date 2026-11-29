@@ -20,6 +20,13 @@ import {
 import {
   measureLayeredView, renderBreadcrumbBar, renderLayeredView,
 } from "./layered_renderer.js";
+import {
+  buildSingleEntityModel,
+  buildSingleEntityTimeMapping,
+  measureSingleEntityView,
+  renderSingleEntityView,
+  shouldUseSingleEntityView,
+} from "./single_entity_renderer.js";
 
 export {
   NEST_PAD, bindHoverIntent, buildDirectFocus, createHoverIntent,
@@ -480,6 +487,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
           expandedClusterKey: expandedKey,
           rootPhases,
           rootEnd: mapping.rootEnd,
+          transitionEnd: mapping.transitionEnd,
+          earlyTransitionWindows: mapping.earlyTransitionWindows,
           hasRightDestZone: mapping.hasRightDestZone,
           x: layeredX,
           plotLeft,
@@ -513,6 +522,8 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         expandedClusterKey: expandedKey,
         rootPhases,
         rootEnd: mapping.rootEnd,
+        transitionEnd: mapping.transitionEnd,
+        earlyTransitionWindows: mapping.earlyTransitionWindows,
         hasRightDestZone: mapping.hasRightDestZone,
         x: layeredX,
         invert: layeredInvert,
@@ -529,12 +540,124 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
         warp: layeredWarp,
         selectedIds: sideState.focusIds,
         activeSelectedId: sideState.selected,
+        selectedExternalId: sideState.selectedExternalId ?? null,
         actions: runtime.actions,
       });
     }
     runtime.SHOWN_END = END;
     runtime.layeredState.activeLayer = "detail";
     runtime.layeredScrollOverflow = false;
+
+    // ── 统一详图渲染引擎（全部非宏观聚合机构统一由此渲染，不再按 0/N 下级割裂）
+    const singleRootOrgs = rootHistoryOrgs.length ? rootHistoryOrgs
+      : CONFIG.root.map((title) => model.orgByTitle.get(title)).filter(Boolean);
+    const singleRootIdSet = new Set(singleRootOrgs.map((org) => org.id));
+    const singleDatedSubs = model.orgs.filter((org) => !singleRootIdSet.has(org.id) && !isUndatedMember(org));
+    const singleUndated = model.orgs.filter((org) => !singleRootIdSet.has(org.id) && isUndatedMember(org));
+    const useSingleEntity = !sideState.expandAll
+      && !runtime.layeredState.forceDetail
+      && shouldUseSingleEntityView({
+        datedDirectCount: clusterModel.datedDirectCount,
+        raw,
+        model,
+        rootStripOrgs: singleRootOrgs,
+        undatedCount: singleUndated.length,
+        staffCount: (model.staff || []).length,
+      });
+    if (useSingleEntity) {
+      // 保留 case 元数据中的起始年（如在京市易务 case.start=1070 以便完整展现 1070–1072.5 并在京榷货务等先期关联机构）
+      const caseStart = Number.isFinite(model.meta?.case?.start) ? Math.max(START, model.meta.case.start) : shownRange[0];
+      const seRange = viewRange[0] <= START + 1e-6 && viewRange[1] >= END - 1e-6
+        ? [Math.min(shownRange[0], caseStart), shownRange[1]]
+        : shownRange;
+      const seModel = buildSingleEntityModel({
+        raw,
+        model,
+        rootStripOrgs: singleRootOrgs,
+        datedSubordinates: singleDatedSubs,
+        undatedList: singleUndated,
+        parentOf: parentResolver,
+        range: seRange,
+      });
+      const seWarp = viewRange[0] <= START + 1e-6 && viewRange[1] >= END - 1e-6
+        ? buildSingleEntityTimeMapping(seModel, available, distribute)
+        : null;
+      runtime.CURRENT_WARP = seWarp;
+      const [sr0, sr1] = seRange;
+      const seX = seWarp
+        ? (moment) => plotLeft + warpAt(seWarp, moment) * available
+        : (moment) => plotLeft + ((moment - sr0) / Math.max(1e-6, sr1 - sr0)) * available;
+      const seInvert = seWarp
+        ? (px) => Math.max(sr0, Math.min(sr1, warpInvert(seWarp, (px - plotLeft) / available)))
+        : (px) => Math.max(sr0, Math.min(sr1, sr0 + ((px - plotLeft) / Math.max(1e-6, available)) * (sr1 - sr0)));
+      const sePlotRight = seX(sr1);
+      const detailChannel = sideState.detailChannel === "staff" ? "staff" : "duty";
+      const hasStaffChannel = seModel.staffRows.length > 0;
+      const topTrim = runtime.EMBED ? 4 : 0;
+
+      // 单体详图已直接展开未定年下属虚线卡，不重复触发宿主页脚未定年按钮
+      directState.undatedHidden = [];
+      directState.undatedShown = false;
+      runtime.ROOT_BAND_IDS = singleRootIdSet;
+      runtime.FOCUS_IDS = null;
+      runtime.FOCUS_ROW_COUNT = 0;
+      runtime.FOCUS_NAT = 0;
+      runtime.CTX_ROWS = [];
+
+      const measuredGeo = measureSingleEntityView({
+        seModel,
+        detailChannel,
+        x: seX,
+        plotLeft,
+        plotRight: sePlotRight,
+        width,
+        footerGap,
+        HISTORY_H,
+        TOP_TRIM: topTrim,
+        EMBED_AXIS: runtime.EMBED_AXIS,
+        viewportHeight: measureOnly ? 0 : viewportHeight,
+      });
+      // 下级较多的详图允许纵向滚动保持 1:1 清晰字号，不强压缩小
+      runtime.layeredScrollOverflow = !measureOnly && viewportHeight > 0 && (measuredGeo.height - topTrim) > viewportHeight + 24;
+
+      if (measureOnly) {
+        const usesBreadcrumb = (runtime.layeredState.breadcrumbTrail || []).length > 0 || hasStaffChannel;
+        return { width, height: measuredGeo.height - topTrim, selected: false, usesBreadcrumb };
+      }
+
+      renderBreadcrumbBar({
+        layer: "detail",
+        rootId: singleRootOrgs[0]?.id ?? null,
+        rootTitle: CONFIG.rootLabel,
+        directCount: 0,
+        expandedCluster: null,
+        breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
+        detailChannel,
+        hasStaffChannel,
+        onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
+        onSwitchDetailChannel: (ch) => runtime.actions.setDetailChannel?.(ch),
+      });
+      return renderSingleEntityView({
+        svg,
+        model,
+        seModel,
+        detailChannel,
+        x: seX,
+        invert: seInvert,
+        shownRange: seRange,
+        plotLeft,
+        plotRight: sePlotRight,
+        width,
+        footerGap,
+        HISTORY_H,
+        TOP_TRIM: topTrim,
+        EMBED_AXIS: runtime.EMBED_AXIS,
+        viewportHeight,
+        selectedIds: sideState.focusIds,
+        selectedExternalId: sideState.selectedExternalId ?? null,
+        actions: runtime.actions,
+      });
+    }
   }
   runtime.FOCUS_IDS = focusKeep;
   runtime.FOCUS_ROW_COUNT = 0;
@@ -548,8 +671,16 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     : CONFIG.root.map((title) => model.orgByTitle.get(title)).filter(Boolean);
   const phasesInStrip = rootStripOrgs.length > 0 && headerPhases.length > 0;
   const phaseH = headerPhases.length && !phasesInStrip ? 58 : 0;
+  const isStaffChannel = sideState.detailChannel === "staff";
   const rootSelected = rootStripOrgs.find((org) => org.id === sideState.selected) || null;
-  const rootStaffRows = rootSelected && sideState.staffOpen ? staffRowsOf(model, rootSelected) : [];
+  const rootStaffTarget = isStaffChannel ? (rootSelected || rootStripOrgs[0] || null) : (rootSelected && sideState.staffOpen ? rootSelected : null);
+  const rawRootStaffRows = rootStaffTarget ? staffRowsOf(model, rootStaffTarget) : [];
+  const rootStaffRows = isStaffChannel
+    ? rawRootStaffRows.filter((r) => !r.header && r.segments?.length)
+    : rawRootStaffRows;
+  const rootStaffH = isStaffChannel
+    ? (rootStaffRows.length ? rootStaffRows.length * 18 + 8 : 0)
+    : staffHeightOf(rootStaffRows);
   const ROOT_STRIP_BASE = 32;
   const packedRootStrip = typeof packRootStripRuns === "function"
     ? packRootStripRuns(rootStripOrgs)
@@ -557,14 +688,14 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const stripH = packedRootStrip.laneCount > 1
     ? packedRootStrip.totalHeight
     : (rootSelected ? Math.round(ROOT_STRIP_BASE * runtime.FOCUS_ZOOM) : ROOT_STRIP_BASE);
-  const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + staffHeightOf(rootStaffRows) : 0;
+  const ROOT_STRIP_H = rootStripOrgs.length ? stripH + 10 + rootStaffH : 0;
   // 有主带时 ▲ 变化注记一律排在主带下方（主带顶格），不再浮在主带上方
   const notesBelow = rootStripOrgs.length > 0;
   const NOTES_BELOW = notesBelow ? 14 : 0;
   const ROOT_STRIP_GEOMETRY = { STRIP_TOP: notesBelow ? phaseTop + 2 : phaseTop + phaseH + 18, STRIP_H: stripH };
   runtime.ROOT_BAND_IDS = new Set(rootStripOrgs.map((org) => org.id));
   const { bands, itemByOrg, laneBand, bottom: layoutBottom } = layout(model, x, notesBelow
-    ? ROOT_STRIP_GEOMETRY.STRIP_TOP + stripH + staffHeightOf(rootStaffRows) + NOTES_BELOW + 2
+    ? ROOT_STRIP_GEOMETRY.STRIP_TOP + stripH + rootStaffH + NOTES_BELOW + 2
     : ROOT_STRIP_GEOMETRY.STRIP_TOP + 8 + ROOT_STRIP_H);
   if (rootSelected) { runtime.FOCUS_NAT += ROOT_STRIP_BASE; runtime.FOCUS_ROW_COUNT += 1; }
   const listCells = [];
@@ -688,7 +819,10 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
 
   const renderCtx = { measureOnly, model, focusKeep, shownStart, undatedList, rootHistoryOrgs, shownRange, viewWidth, zoomedStart, plotLeft, right, ROOT_X, linearScale, width, x, invert, available, warp, zoomed, viewLeft, summaryRows, footerGap, HISTORY_H, phaseTop, headerPhases, rootStripOrgs, phasesInStrip, phaseH, rootSelected, rootStaffRows, ROOT_STRIP_BASE, stripH, ROOT_STRIP_H, NOTES_BELOW, ROOT_STRIP_GEOMETRY, bands, itemByOrg, laneBand, layoutBottom, listCells, font, rowH, left, rightEdge, listHeight, bottom, TOP_TRIM, axisY, height, defs, phaseGradient, hatch, chartFrame, root, hoverDetails, gridLayer, branchLayer, bandLayer, itemLayer, linkLayer, textLayer, overlay, phaseTooltipOf };
   Object.assign(renderCtx, renderBandsAndStaff(renderCtx));
-  svg.classed("is-layered-view", false);
+  const detailChannel = sideState.detailChannel === "staff" ? "staff" : "duty";
+  const hasStaffChannel = (model.staff || []).length > 0;
+  svg.classed("is-layered-view", false)
+    .classed("is-staff-channel", detailChannel === "staff");
   if (typeof renderBreadcrumbBar === "function" && runtime.layeredState) {
     renderBreadcrumbBar({
       layer: "detail",
@@ -697,7 +831,10 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       directCount: runtime.layeredState.clusterModel?.directCount || 0,
       expandedCluster: null,
       breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
+      detailChannel,
+      hasStaffChannel,
       onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
+      onSwitchDetailChannel: (ch) => runtime.actions.setDetailChannel?.(ch),
     });
   }
   return renderOverlaysAndHover(renderCtx);
