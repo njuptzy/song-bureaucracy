@@ -37,7 +37,7 @@ export const CHANGE_GROUPS = [
   {
     id: 'staffing',
     label: '编制变化',
-    subtypes: ['增置职位', '省罢职位', '员额增减', '改为兼领', '官职改称'],
+    subtypes: ['增置职位', '省罢职位', '员额增减', '改为兼领', '官职改称', '职位合并', '职位分拆'],
   },
 ];
 
@@ -177,6 +177,12 @@ const CANONICAL_MAP = new Map([
   ['官职改称', { group: '编制变化', type: '官职改称', coarse: false }],
   ['编制·官职改称', { group: '编制变化', type: '官职改称', coarse: false }],
   ['官职改名', { group: '编制变化', type: '官职改称', coarse: false }],
+  ['职位合并', { group: '编制变化', type: '职位合并', coarse: false }],
+  ['编制·职位合并', { group: '编制变化', type: '职位合并', coarse: false }],
+  ['官职合并', { group: '编制变化', type: '职位合并', coarse: false }],
+  ['职位分拆', { group: '编制变化', type: '职位分拆', coarse: false }],
+  ['编制·职位分拆', { group: '编制变化', type: '职位分拆', coarse: false }],
+  ['官职分拆', { group: '编制变化', type: '职位分拆', coarse: false }],
   ['编制变化', { group: '编制变化', type: '未细分', coarse: true }],
   ['staffing_change', { group: '编制变化', type: '未细分', coarse: true }],
 
@@ -264,6 +270,8 @@ export const SUBTYPE_TO_EVENT_TYPE = {
   员额增减: 'staffing_change',
   改为兼领: 'staffing_change',
   官职改称: 'staffing_change',
+  职位合并: 'staffing_change',
+  职位分拆: 'staffing_change',
   非变化: 'record',
   类外: 'record',
 };
@@ -292,7 +300,7 @@ export const CONTINUING_CHANGE_TYPES = new Set([
   '分出独立机构', '分设下属机构', '部分并入',
   '改隶', '转为独立', '划为下属', '多头统属／兼管',
   '职事转入', '职事转出', '职掌扩大', '职掌收窄',
-  '增置职位', '省罢职位', '员额增减', '改为兼领', '官职改称',
+  '增置职位', '省罢职位', '员额增减', '改为兼领', '官职改称', '职位合并', '职位分拆',
 ]);
 
 /** 按顿号/逗号/分号拆分多值变化细类或大类并去重保序。 */

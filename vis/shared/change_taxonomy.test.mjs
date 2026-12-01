@@ -16,11 +16,11 @@ import {
   parseEditableChangeTypes,
 } from './change_taxonomy.js';
 
-test('7 大类与全部 25 个文档细类均可自映射且不标记为 coarse', () => {
+test('7 大类与全部 27 个文档细类均可自映射且不标记为 coarse', () => {
   assert.equal(CHANGE_GROUPS.length, 7);
   const allSubtypes = CHANGE_GROUPS.flatMap(group => group.subtypes.map(type => [group.label, type]));
-  assert.equal(allSubtypes.length, 25);
-  assert.equal(CHANGE_SUBTYPES.length, 25);
+  assert.equal(allSubtypes.length, 27);
+  assert.equal(CHANGE_SUBTYPES.length, 27);
   for (const [group, type] of allSubtypes) {
     assert.deepEqual(normalizeChangeType(type), { group, type, coarse: false });
   }
@@ -52,6 +52,10 @@ test('旧关系判定、change_facts.py 输出及历史别名均归一化到标�
     ['改为兼领', { group: '编制变化', type: '改为兼领', coarse: false }],
     ['编制·官职改称', { group: '编制变化', type: '官职改称', coarse: false }],
     ['官职改称', { group: '编制变化', type: '官职改称', coarse: false }],
+    ['编制·职位合并', { group: '编制变化', type: '职位合并', coarse: false }],
+    ['职位合并', { group: '编制变化', type: '职位合并', coarse: false }],
+    ['编制·职位分拆', { group: '编制变化', type: '职位分拆', coarse: false }],
+    ['职位分拆', { group: '编制变化', type: '职位分拆', coarse: false }],
     ['不是变化·见存', { group: '非变化', type: '非变化', coarse: false }],
     ['待核·合并或改隶', { group: '待核', type: '待核', coarse: true }],
     ['请求或校验失败', { group: '待核', type: '待核', coarse: true }],
