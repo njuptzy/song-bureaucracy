@@ -52,6 +52,7 @@ def _build_fixture_db(path: Path) -> None:
             target_id INTEGER NOT NULL,
             citation TEXT,
             quotation TEXT,
+            source_tier TEXT,
             source_doc_id INTEGER
         );
         CREATE TABLE NormalizedTimes (

@@ -211,7 +211,7 @@ def fix_ungrounded_and_special_evolutions(conn: sqlite3.Connection, now: str) ->
         ).fetchone()[0]
         if cnt == 0:
             conn.execute(
-                "INSERT INTO Citations (target_table, target_id, citation, quotation, source_doc_id) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO Citations (target_table, target_id, citation, quotation, source_tier, source_doc_id) VALUES (?, ?, ?, ?, 'dictionary', ?)",
                 (target_table, target_id, citation, quotation, source_doc_id),
             )
             stats["citations_filled"] += 1
@@ -518,7 +518,7 @@ def fix_lifecycle_and_zombie_institutions(conn: sqlite3.Connection, now: str) ->
             )
             for cite, quote, sdoc in rel_cites:
                 conn.execute(
-                    "INSERT INTO Citations (target_table, target_id, citation, quotation, source_doc_id) VALUES ('Timepoints', ?, ?, ?, ?)",
+                    "INSERT INTO Citations (target_table, target_id, citation, quotation, source_tier, source_doc_id) VALUES ('Timepoints', ?, ?, ?, 'dictionary', ?)",
                     (new_tp_id, cite, quote, sdoc),
                 )
             sub_code = 11 if ev_type == "incorporate" else 13
