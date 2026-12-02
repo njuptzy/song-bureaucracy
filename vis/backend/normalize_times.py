@@ -788,20 +788,21 @@ def normalize_time(raw: str) -> Normalized:
 
     era_matches = list(ERA_PATTERN.finditer(raw))
     if era_matches:
-        era = era_matches[-1].group(0)
+        era_match = era_matches[-1]
+        era = era_match.group(0)
+        suffix = raw[era_match.end():]
         start, end = ERA_YEARS[era]
-        if "以前" in raw or re.search(rf"{re.escape(era)}前", raw):
+        if "以前" in raw or "之前" in suffix or re.search(rf"{re.escape(era)}前", raw):
             anchor = 960 if any(marker in raw for marker in SONG_MARKERS) else start
             return make_time_anchor(anchor, f"{era}以前，按可用时间范围起点锚定", pre_song=anchor < 960)
-        if "以后" in raw or re.search(rf"{re.escape(era)}后", raw):
-            if end >= 960:
-                return make_exact_year(end, f"{era}以后，自年号末年确定")
-            return make_time_anchor(end, f"{era}以后，按年号末年锚定", pre_song=True)
-        if "初" in raw:
+        if "以后" in raw or "之后" in suffix or re.search(rf"{re.escape(era)}后", raw):
+            return make_time_anchor(end, f"{era}以后，按年号末年锚定", pre_song=end < 960)
+        # 初/末/中 必须出现在年号之后，避免“大中祥符间”“建中之前”“唐初武德年间”误判为年号初/中/末
+        if "初" in suffix:
             return make_bounded_range(start, min(start + 2, end), f"{era}初，约取年号前三年")
-        if "末" in raw:
+        if "末" in suffix:
             return make_bounded_range(max(start, end - 2), end, f"{era}末，约取年号后三年")
-        if "中" in raw:
+        if "中" in suffix:
             width = end - start + 1
             return make_bounded_range(start + width // 3, end - width // 3, f"{era}中期，约取年号中段")
         return make_bounded_range(start, end, f"仅识别到年号或年号时期：{era}")

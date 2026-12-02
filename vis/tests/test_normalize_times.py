@@ -166,10 +166,12 @@ class NormalizeTimesTest(unittest.TestCase):
                 self.assertEqual((item.year_start, item.year_end), (year, year))
                 self.assertEqual(item.time_type, "exact")
 
-    def test_after_boundaries_are_exact_before_boundaries_stay_bounded(self):
-        # “X以后/自X起”到边界年记载必已成立，按确切年；“X以前”起点未知，仍为模糊锚点。
-        after = {"元丰以后": 1085, "北宋元丰后": 1085, "北宋英宗即位后": 1063,
-                 "北宋神宗朝起": 1067, "北宋元祐以后至南宋": 1094}
+    def test_relative_era_dates_keep_the_boundary_without_claiming_an_exact_year(self):
+        for raw, year in {"元丰以后": 1085, "北宋元祐以后至南宋": 1094, "南宋绍兴之后": 1162}.items():
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.year_start, item.year_end, item.time_type), (year, year, "bounded"))
+        after = {"北宋元丰后": 1085, "北宋英宗即位后": 1063, "北宋神宗朝起": 1067}
         for raw, year in after.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
@@ -204,6 +206,19 @@ class NormalizeTimesTest(unittest.TestCase):
         item = normalize_time("北宋（司天监时期）")
         self.assertEqual((item.year_start, item.year_end, item.time_type), (960, 1127, "bounded"))
         self.assertEqual(normalize_time("南朝梁天监七年").year_start, 508)
+
+    def test_era_modifiers_only_inspect_suffix_after_era(self):
+        # 年号自身含“中”（大中祥符、建中）或前缀含“初”（唐初武德年间），不应误判为年号中期/初期
+        for raw in ("北宋大中祥符间", "北宋真宗大中祥符间", "大中祥符间", "北宋大中祥符年间（1008—1016）", "北宋（大中祥符年间）"):
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.year_start, item.year_end, item.time_type), (1008, 1016, "bounded"))
+        mid = normalize_time("北宋大中祥符中")
+        self.assertEqual((mid.year_start, mid.year_end, mid.time_type), (1011, 1013, "bounded"))
+        before = normalize_time("唐德宗建中之前")
+        self.assertEqual((before.year_start, before.year_end, before.time_type), (780, 780, "pre_song"))
+        wude = normalize_time("唐初武德年间")
+        self.assertEqual((wude.year_start, wude.year_end, wude.time_type), (618, 626, "pre_song"))
 
     def test_only_genuinely_unparseable_values_lack_year(self):
         for raw in ("未知", "修理工程完毕", "北宋淳化九年", "北宋景德五年"):
