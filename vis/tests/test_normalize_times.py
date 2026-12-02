@@ -220,6 +220,52 @@ class NormalizeTimesTest(unittest.TestCase):
         wude = normalize_time("唐初武德年间")
         self.assertEqual((wude.year_start, wude.year_end, wude.time_type), (618, 626, "pre_song"))
 
+    def test_v17_disambiguated_song_and_pre_song_expressions(self):
+        # 祥符简称、帝号时期、南渡/熙丰/政宣、宋代泛称与宋前朝代均应准确解析
+        exact_cases = {
+            "祥符七年十一月": (1014, 11),
+            "孝宗即位": (1162, None),
+            "宋真宗即位时": (997, None),
+            "官制行": (1082, None),
+            "官制既行": (1082, None),
+        }
+        for raw, (yr, mo) in exact_cases.items():
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.time_type, item.year_start, item.month), ("exact", yr, mo))
+
+        bounded_cases = {
+            "宋太宗时期（具体年月未载）": (976, 997),
+            "宋仁宗以后": (1063, 1279),
+            "国朝神宗时": (1067, 1085),
+            "熙丰变法期间": (1068, 1085),
+            "政宣间": (1111, 1125),
+            "南渡初": (1127, 1162),
+            "渡江后": (1127, 1279),
+            "中兴后": (1127, 1279),
+            "高宗内禅后": (1162, 1279),
+            "国朝": (960, 1279),
+            "本朝旧制": (960, 1279),
+            "自宁宗朝开禧北伐失败之后": (1207, 1207),
+        }
+        for raw, (ys, ye) in bounded_cases.items():
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.time_type, item.year_start, item.year_end), ("bounded", ys, ye))
+
+        pre_song_cases = {
+            "唐高宗时": 649,
+            "梁": 502,
+            "战国": -475,
+            "《周礼》所载制度": -1046,
+            "王莽新朝": 9,
+            "南齐时期": 479,
+        }
+        for raw, yr in pre_song_cases.items():
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertEqual((item.time_type, item.year_start), ("pre_song", yr))
+
     def test_only_genuinely_unparseable_values_lack_year(self):
         for raw in ("未知", "修理工程完毕", "北宋淳化九年", "北宋景德五年"):
             with self.subTest(raw=raw):

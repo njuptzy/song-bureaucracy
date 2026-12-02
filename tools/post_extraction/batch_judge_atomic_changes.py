@@ -323,6 +323,14 @@ def strict_matches_focal(candidate: str, focal_title: str) -> bool:
     fs = strip_prefix(f)
     if cs == fs:
         return True
+    # 兼容异体/略去“国朝”及成对统称（如 匦院↔瓯院、编修国朝会要所↔编修会要所、左右天厩坊↔左天厩坊、骑御马左右直↔骑御马直）
+    c_var = cs.replace("匦", "瓯").replace("国朝", "").replace("皇朝", "")
+    f_var = fs.replace("匦", "瓯").replace("国朝", "").replace("皇朝", "")
+    if c_var and c_var == f_var:
+        return True
+    for pair, halves in (("左右", ("左", "右")), ("东西", ("东", "西")), ("南北", ("南", "北"))):
+        if pair in f_var and c_var in {f_var.replace(pair, ""), *(f_var.replace(pair, h) for h in halves)}:
+            return True
 
     def suffix_group(s: str) -> str:
         for ch in ("部", "省", "司", "房", "案", "局", "库", "院", "寺", "监", "营", "都", "府", "州", "路", "务", "场", "所"):
@@ -969,6 +977,13 @@ def derive_subtypes_for_timepoint(
                         add_st("增置职位", "统称类官职增设子目")
                 elif kinds == {"Remove"}:
                     add_st("罢废" if life_raw == "deactivate" else "省罢职位", "统称/别名官职裁省")
+        if not subtypes and axis_b:
+            focal_b = [b for b in axis_b if strict_matches_focal(str(b.get("child") or ""), focal_title)]
+            if focal_b:
+                if any(b.get("edge_scope") == "office_to_office" for b in focal_b):
+                    add_st("官职内部上下级改隶")
+                else:
+                    add_st("官职归属变更")
         if not subtypes and axis_d:
             off_d = [op for op in axis_d if op.get("entity_type") in ("office", "edge_E_S")]
             for op0 in off_d:
@@ -986,6 +1001,8 @@ def derive_subtypes_for_timepoint(
         if parent_b:
             if any(b.get("op") == "Detach" for b in inst_b) and any(b.get("op") == "Attach" for b in parent_b):
                 add_st("改隶", "作为上级接收改隶下属")
+            elif any(b.get("op") == "Detach" for b in parent_b) and any(b.get("op") == "Attach" for b in inst_b):
+                add_st("改隶", "作为原上级移出改隶下属")
             elif any(b.get("op") == "Attach" for b in parent_b):
                 add_st("改隶" if any(b.get("op") == "Detach" for b in inst_b) else "划为下属", "作为上级接收下属")
         if not subtypes:
@@ -1102,6 +1119,11 @@ def derive_subtypes_for_relation(
                 else:
                     add_st("整体拆分为新机构")
             elif kind == "Merge":
+                srcs = [str(x) for x in (op.get("sources") or [])]
+                tgts = [str(x) for x in (op.get("targets") or [])]
+                # 纯合并无连锁更名时，若 source 命中但 targets 完全未达 target（如 R4442 仅并入中间机构），不强行判已归类
+                if not axis_d and srcs and tgts and any(strict_matches_focal(x, source_title) for x in srcs) and not any(strict_matches_focal(x, target_title) for x in tgts):
+                    continue
                 if op.get("merge_target_existed") is True:
                     add_st("部分并入" if op.get("source_continues") is True else "并入既有机构")
                 else:
@@ -1109,6 +1131,14 @@ def derive_subtypes_for_relation(
 
     for op in axis_d:
         if op.get("op") == "Rename" or op.get("attr") == "name":
+            fv = str(op.get("from_val") or op.get("old_name") or "").strip()
+            tv = str(op.get("to_val") or op.get("new_name") or "").strip()
+            # 纯改名无连锁合并/分拆时，要求改名两端不与本关系的 source→target 错配（如 R8959、R12440）
+            if not axis_a and fv and tv:
+                if strict_matches_focal(fv, source_title) and not strict_matches_focal(tv, target_title):
+                    continue
+                if strict_matches_focal(tv, target_title) and not strict_matches_focal(fv, source_title):
+                    continue
             add_st("官职改称" if et_want == "office" else "机构改名")
         elif et_want == "office" and op.get("attr") in ("grade", "officer_class", "type", "nature", "appointee_qualification", "other"):
             add_st("官职品级与性质类别变更")
@@ -1361,6 +1391,66 @@ def _window_timeline(tl: list[dict[str, Any]], target_id: int, max_items: int = 
     return tl[start:start + max_items]
 
 
+_CROSS_REF_PATTERNS = (
+    re.compile(r"(?:职掌[、，]?|建制[、，]?)?沿革同[“\"「]?([^，。；（）\s”\"」]{1,24})"),
+    re.compile(r"制同[“\"「]?([^，。；（）\s”\"」]{1,24})"),
+    re.compile(r"[参见详见][“\"「]([^”\"」]{1,40})[”\"」]"),
+    re.compile(r"[参见详见]\s*([^，。；（）\s“\"「]{2,18})条"),
+    re.compile(r"同[“\"「]([^”\"」]{1,40})[”\"」]"),
+)
+
+
+def extract_cross_ref_titles(
+    texts: list[str],
+    dict_index: dict[str, list[tuple[str, str, str]]],
+    *,
+    focal_titles: tuple[str, ...] = (),
+    existing_titles: set[str] | None = None,
+    max_extra: int = 3,
+) -> list[str]:
+    """从词条正文与引文中识别“沿革同X / 参‘X’条 / 见‘X’条”互参词条名。"""
+    seen = set(existing_titles or ())
+    found: list[str] = []
+    prefixes = []
+    for ft in focal_titles:
+        for sep in ("左", "右", "东", "西", "南", "北", "上", "下", "前", "后", "中"):
+            idx = ft.find(sep)
+            if idx > 0:
+                prefixes.append(ft[:idx])
+
+    def _try_add(cand: str) -> None:
+        nonlocal found
+        c = cand.strip("《》「」\"'“”()（）· ")
+        if c.endswith("条") and len(c) > 2 and c not in dict_index:
+            c = c[:-1]
+        if not c or c in seen:
+            return
+        candidates = [c]
+        if "·" in c:
+            candidates.append(c.split("·")[-1].strip())
+        for pref in prefixes:
+            if not c.startswith(pref):
+                candidates.append(pref + c)
+        for item in candidates:
+            if item and item not in seen and item in dict_index:
+                seen.add(item)
+                found.append(item)
+                return
+
+    for txt in texts:
+        if not txt or len(found) >= max_extra:
+            break
+        for pat in _CROSS_REF_PATTERNS:
+            for m in pat.finditer(txt):
+                raw = m.group(1).strip()
+                # 处理“见‘甲’‘乙’条”中的顿号拆项
+                for part in re.split(r"[、，/]", raw):
+                    _try_add(part)
+                    if len(found) >= max_extra:
+                        return found
+    return found
+
+
 def build_tp_messages(tp: dict[str, Any], dict_index: dict) -> tuple[list[dict[str, str]], list[str]]:
     titles_pages: list[tuple[str, str | None]] = [(tp["title"], None)]
     for c in tp["citations"]:
@@ -1368,6 +1458,15 @@ def build_tp_messages(tp: dict[str, Any], dict_index: dict) -> tuple[list[dict[s
         if entry_title:
             titles_pages.append((entry_title, B.extract_page(c.get("citation"))))
     dict_text = B.format_dict_entries(dict_index, titles_pages)
+    extra_refs = extract_cross_ref_titles(
+        [dict_text, tp.get("event") or "", *(c.get("quotation") or "" for c in tp["citations"])],
+        dict_index,
+        focal_titles=(tp["title"],),
+        existing_titles={t for t, _ in titles_pages},
+    )
+    if extra_refs:
+        titles_pages.extend((t, None) for t in extra_refs)
+        dict_text = B.format_dict_entries(dict_index, titles_pages, max_chars=9500)
 
     cites_lines = [f"- [{c['citation']}] {c['quotation']}" for c in tp["citations"] if c.get("quotation")]
     if not cites_lines:
@@ -1406,6 +1505,20 @@ def build_rel_messages(rel: dict[str, Any], dict_index: dict) -> tuple[list[dict
         if entry_title:
             titles_pages.append((entry_title, B.extract_page(c.get("citation"))))
     dict_text = B.format_dict_entries(dict_index, titles_pages)
+    extra_refs = extract_cross_ref_titles(
+        [
+            dict_text,
+            rel.get("source_event") or "",
+            rel.get("target_event") or "",
+            *(c.get("quotation") or "" for c in rel["citations"]),
+        ],
+        dict_index,
+        focal_titles=(rel["source_title"], rel["target_title"]),
+        existing_titles={t for t, _ in titles_pages},
+    )
+    if extra_refs:
+        titles_pages.extend((t, None) for t in extra_refs)
+        dict_text = B.format_dict_entries(dict_index, titles_pages, max_chars=9500)
 
     cites_lines = [f"- [{c['citation']}] {c['quotation']}" for c in rel["citations"] if c.get("quotation")]
     if not cites_lines:
@@ -1748,7 +1861,9 @@ def main(argv: list[str] | None = None) -> int:
         default="targeted_inst",
     )
     ap.add_argument("--tp-ids", help="逗号分隔，仅跑指定时间点 ID")
+    ap.add_argument("--tp-ids-file", type=Path, help="文件（按行或逗号分隔），仅跑指定时间点 ID")
     ap.add_argument("--rel-ids", help="逗号分隔，仅跑指定关系 ID")
+    ap.add_argument("--rel-ids-file", type=Path, help="文件（按行或逗号分隔），仅跑指定关系 ID")
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--route-file", type=Path, help="可选路由 JSON（含 url、connect_ip），用于 bigdata 服务器直连")
     ap.add_argument("--workers", type=int, default=12)
@@ -1764,8 +1879,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[重算完成] tp_updated={res['tp_updated']} rel_updated={res['rel_updated']} -> {args.output_db}", flush=True)
         return 0
 
-    tp_id_set = {int(x) for x in args.tp_ids.split(",") if x.strip()} if args.tp_ids else None
-    rel_id_set = {int(x) for x in args.rel_ids.split(",") if x.strip()} if args.rel_ids else None
+    def _collect_ids(csv_str: str | None, file_path: Path | None) -> set[int] | None:
+        if not csv_str and not file_path:
+            return None
+        ids: set[int] = set()
+        if csv_str:
+            ids.update(int(x) for x in re.split(r"[\s,]+", csv_str.strip()) if x)
+        if file_path:
+            txt = file_path.read_text(encoding="utf-8")
+            ids.update(int(x) for x in re.split(r"[\s,]+", txt.strip()) if x and not x.startswith("#"))
+        return ids
+
+    tp_id_set = _collect_ids(args.tp_ids, args.tp_ids_file)
+    rel_id_set = _collect_ids(args.rel_ids, args.rel_ids_file)
 
     print(f"[加载] scope={args.scope} model={args.model} prompt={PROMPT_VERSION} workers={args.workers}", flush=True)
     tps, rels = load_candidates(args.entries_db, scope=args.scope, tp_ids=tp_id_set, rel_ids=rel_id_set)

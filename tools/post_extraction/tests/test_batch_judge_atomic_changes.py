@@ -265,6 +265,37 @@ class TestAtomicDerivation(unittest.TestCase):
         self.assertIn("增置职位", r_linan["focal_subtypes"])
         self.assertIn("省罢职位", r_linan["focal_subtypes"])
 
+    def test_cross_ref_titles_expansion(self) -> None:
+        dict_index = {
+            "尚书省右丞": [("15", "沿革同左丞，见“尚书省左丞”条。", "")],
+            "尚书省左丞": [("14", "元丰改制，升为执政官。", "")],
+            "左拾遗": [("88", "参“中书省·右拾遗”条。", "")],
+            "右拾遗": [("89", "端拱元年改称右正言。", "")],
+        }
+        refs = A.extract_cross_ref_titles(
+            ["《尚书省右丞》（第15页）沿革同左丞。"],
+            dict_index,
+            focal_titles=("尚书省右丞",),
+            existing_titles={"尚书省右丞"},
+        )
+        self.assertEqual(refs, ["尚书省左丞"])
+
+        refs2 = A.extract_cross_ref_titles(
+            ["《左拾遗》（第88页）参“中书省·右拾遗”条。"],
+            dict_index,
+            focal_titles=("左拾遗",),
+            existing_titles={"左拾遗"},
+        )
+        self.assertEqual(refs2, ["右拾遗"])
+
+        tp = {
+            "id": 91, "entity_id": 1, "title": "尚书省右丞", "entity_type": "官职",
+            "time": "元丰五年", "event": "沿革同左丞", "citations": [], "timeline_context": [], "relations": [],
+        }
+        msgs, hays = A.build_tp_messages(tp, dict_index)
+        self.assertIn("元丰改制，升为执政官", msgs[1]["content"])
+        self.assertIn("元丰改制，升为执政官", hays[0])
+
     def test_open_output_db_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             conn = A.open_output_db(Path(tmp) / "sidecar.db")
