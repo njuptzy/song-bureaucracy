@@ -605,11 +605,25 @@ def annotate_homonyms_and_resolve_conflicts(conn: sqlite3.Connection, *, now: st
     )
     conflicts_coexist += res_dict.rowcount
 
-    # 4) R13801 骑御马直指挥使 -> 小底(E4169)：明确标注同名错连并保持 open 供人工删除或改挂
-    conn.execute(
-        "UPDATE DataConflicts SET summary=?, updated_at=? WHERE relation_id=13801 AND conflict_type='cross_type_relation'",
-        ("待人工修正（同名错连 R13801）：骑御马直指挥使下属兵卒「小底」被误连至五代捧日军前身番号「小底」(E4169 机构)，建议在修订工作区改挂或删除该边。", now),
-    )
+    # 4) R13801 骑御马直指挥使(T5716) -> 小底(E4169, T8924 机构) 实为同名错连，改挂至同隶骑御马直的官职「骑御马直小底」(E2830, T5715)
+    r13801 = conn.execute("SELECT id, subject_id, object_id FROM Relationships WHERE id=13801").fetchone()
+    t5715 = conn.execute("SELECT id, entity_id FROM Timepoints WHERE id=5715 AND entity_id=2830").fetchone()
+    if r13801 and t5715:
+        if int(r13801[2]) != 5715:
+            dup_5715 = conn.execute(
+                "SELECT id FROM Relationships WHERE subject_id=5716 AND object_id=5715 AND id!=13801"
+            ).fetchone()
+            if not dup_5715:
+                conn.execute("UPDATE Relationships SET object_id=5715, edge_action='attest' WHERE id=13801")
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='TimelineEvents'").fetchone():
+                    conn.execute(
+                        "UPDATE TimelineEvents SET target_entity_id=2830 WHERE source_key='R13801' AND target_entity_id=4169"
+                    )
+        res_13801 = conn.execute(
+            "UPDATE DataConflicts SET resolution_status='resolved', summary=?, updated_at=? WHERE relation_id=13801 AND conflict_type='cross_type_relation'",
+            ("已修正端点（R13801）：原误连至五代捧日军前身番号「小底」(E4169 机构)，已改挂至同隶骑御马直的官职「骑御马直小底」(E2830, T5715)，并同步更新 TimelineEvents。", now),
+        )
+        conflicts_resolved += res_13801.rowcount
 
     return {
         "homonym_identity_notes_written": notes_written,
