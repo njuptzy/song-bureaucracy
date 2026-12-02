@@ -19,6 +19,7 @@ from dictionary_entries import (
     entry_pages,
     is_non_evidence_build_decision,
 )
+from formal_model_api import entity_atomic_operations_from_conn
 
 # 引文出处字符串解析，如：《宋代官制辞典》第135页"勾院"条（职源与沿革字段）
 _CITATION_ENTRY_RE = re.compile(
@@ -870,6 +871,11 @@ def build_entity_change_judgments(
             """,
             (entity_id, entity_id),
         ))
+        tp_atomic_ops, rel_atomic_ops = entity_atomic_operations_from_conn(
+            entries,
+            [int(r["id"]) for r in tp_rows],
+            [int(r["id"]) for r in rel_rows],
+        )
     finally:
         entries.close()
 
@@ -915,16 +921,44 @@ def build_entity_change_judgments(
             "quotes": raw.get("quotes") or [],
         }
 
-    tp_out = {
-        str(row["id"]): _pack(matched)
-        for row in tp_rows
-        if (matched := _matched_timepoint(batch_tp.get(row["id"]), row)) is not None
-    }
-    rel_out = {
-        str(row["id"]): _pack(matched)
-        for row in rel_rows
-        if (matched := _matched_relation(batch_rel.get(row["id"]), row)) is not None
-    }
+    tp_out = {}
+    for row in tp_rows:
+        key = str(row["id"])
+        matched = _matched_timepoint(batch_tp.get(row["id"]), row)
+        ops = tp_atomic_ops.get(key) or []
+        if matched is None and not ops:
+            continue
+        packed = _pack(matched) if matched is not None else {
+            "actions": [],
+            "modelCategoryConflict": False,
+            "modelDetailConflict": False,
+            "modelResponses": [],
+            "flags": [],
+            "quotes": [],
+        }
+        if ops:
+            packed["atomicOps"] = ops
+        tp_out[key] = packed
+
+    rel_out = {}
+    for row in rel_rows:
+        key = str(row["id"])
+        matched = _matched_relation(batch_rel.get(row["id"]), row)
+        ops = rel_atomic_ops.get(key) or []
+        if matched is None and not ops:
+            continue
+        packed = _pack(matched) if matched is not None else {
+            "actions": [],
+            "modelCategoryConflict": False,
+            "modelDetailConflict": False,
+            "modelResponses": [],
+            "flags": [],
+            "quotes": [],
+        }
+        if ops:
+            packed["atomicOps"] = ops
+        rel_out[key] = packed
+
     return {
         "entityId": int(entity_id),
         "timepoints": tp_out,

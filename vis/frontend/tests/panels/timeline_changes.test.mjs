@@ -4,6 +4,7 @@ import {
   caseChangeFilterOptions,
   displayEventClassification,
   filterCaseChanges,
+  formatAtomicOpLine,
   formatJudgmentDetails,
   isTimelineEventPending,
   renderCaseChangesList,
@@ -185,4 +186,37 @@ test('renderCaseChangesList returns { list, focusRow } matching both timepointId
   assert.equal(singleRes.list.children[0].attrs.style.includes('box-shadow:inset 1px 0'), false);
   assert.equal(singleRes.list.children[1].attrs.style.includes('box-shadow:inset 1px 0'), true);
   assert.equal(singleRes.list.children[2].attrs.style.includes('box-shadow:inset 1px 0'), false);
+});
+
+test('formatJudgmentDetails formats 4-axis atomicOps cleanly even without legacy batch actions', () => {
+  const details = formatJudgmentDetails({
+    actions: [],
+    atomicOps: [
+      {
+        axis: 'D',
+        op: 'Rename',
+        edgeKind: '',
+        subtypeCode: 29,
+        subtypeLabel: '机构改名',
+        sources: ['御药院'],
+        targets: ['内药局'],
+      },
+      {
+        axis: 'C',
+        op: 'Assign',
+        edgeKind: 'E_D',
+        subtypeCode: 22,
+        subtypeLabel: '机构职事移交与共掌',
+        sources: ['尚药局'],
+        targets: ['供御汤药事'],
+      },
+    ],
+  });
+  assert.equal(details.hasContent, true);
+  assert.equal(details.atomicLines.length, 2);
+  assert.equal(
+    formatAtomicOpLine({ axis: 'D', op: 'Rename', subtypeCode: 29, subtypeLabel: '机构改名', sources: ['御药院'], targets: ['内药局'] }),
+    'D轴·名称/属性 机构改名 #29 Rename：御药院 → 内药局',
+  );
+  assert.match(details.atomicLines[1], /\[E_D\].*尚药局 → 供御汤药事/);
 });

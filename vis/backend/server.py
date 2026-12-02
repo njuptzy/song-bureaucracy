@@ -61,6 +61,12 @@ from evidence_review import (  # noqa: E402
     EvidenceReviewService,
     TimelineEvidenceReviewService,
 )
+from formal_model_api import (  # noqa: E402
+    build_duty_detail,
+    build_entity_duty_flows,
+    list_data_conflicts,
+    search_duties,
+)
 from http_server import (  # noqa: E402
     CONTENT_TYPES,
     BoundedThreadingHTTPServer,
@@ -297,6 +303,45 @@ def build_change_judgments_for_entity(entity_id: int) -> dict:
         connect_fn=lambda _path: _connect_current_entries(),
         entries_db=ENTRIES_DB,
         batch_judgments_path=batch_json if batch_json.is_file() else None,
+    )
+
+
+def build_formal_entity_duties(entity_id: int) -> dict:
+    """按实体 ID 只读查询规范职事脉线、同体异名与数据冲突提示。"""
+    return build_entity_duty_flows(
+        ENTRIES_DB,
+        entity_id,
+        connect_fn=lambda _path: _connect_current_entries(),
+    )
+
+
+def build_formal_duty_detail(duty_id: int) -> dict:
+    """按职事 ID 只读查询单条规范职事的跨体流转与分合谱系。"""
+    return build_duty_detail(
+        ENTRIES_DB,
+        duty_id,
+        connect_fn=lambda _path: _connect_current_entries(),
+    )
+
+
+def search_formal_duties(query: str = "", *, category: str = "", limit: int = 40) -> dict:
+    """按关键词或职能类别只读检索全库规范职事清单。"""
+    return search_duties(
+        ENTRIES_DB,
+        query=query,
+        category=category,
+        limit=limit,
+        connect_fn=lambda _path: _connect_current_entries(),
+    )
+
+
+def list_formal_conflicts(*, entity_id: int | None = None, status: str = "") -> dict:
+    """只读查询跨类型关系异常与辞典自相矛盾冲突清单。"""
+    return list_data_conflicts(
+        ENTRIES_DB,
+        entity_id=entity_id,
+        status=status,
+        connect_fn=lambda _path: _connect_current_entries(),
     )
 
 

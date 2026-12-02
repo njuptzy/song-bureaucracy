@@ -255,11 +255,32 @@ function byTime(a, b) {
  */
 const timeText = point => point?.raw_time || point?.time || '时间未载';
 
+const DUTY_ACTION_LABELS = {
+  assign: '承接',
+  revoke: '转出/罢止',
+  attest: '见掌',
+};
+
 /**
- * 汇总指定实体名下的别称、品秩、职掌与任官规定分栏条目列表。
+ * 将单条规范职事的跨体归属步骤整理为简洁流转链文案（如 `御药院(转出/罢止) → 尚药局(承接·共掌)`）。
+ * @param {object} dutyFlow 规范职事流对象
+ * @returns {string} 职事流转链摘要
+ */
+export function formatDutyFlowTrail(dutyFlow = {}) {
+  const steps = Array.isArray(dutyFlow?.flow) ? dutyFlow.flow : [];
+  if (!steps.length) return '';
+  return steps.map((step) => {
+    const act = DUTY_ACTION_LABELS[step.edgeAction] || step.edgeAction || '见掌';
+    const meta = [step.time, act, step.isShared ? '共掌' : ''].filter(Boolean).join('·');
+    return meta ? `${step.holderTitle || '未载'}（${meta}）` : (step.holderTitle || '未载');
+  }).join(' → ');
+}
+
+/**
+ * 汇总指定实体名下的别称、品秩、职掌、职事脉线、同体异名与冲突提示分栏条目列表。
  * @param {object} data 核心数据集
  * @param {number|string} entityId 目标实体 ID
- * @returns {{ aliases: Array<object>, classes: Array<object>, duties: Array<object>, appointments: Array<object> }} 四类制度信息行
+ * @returns {{ aliases: Array<object>, classes: Array<object>, duties: Array<object>, dutyFlows: Array<object>, dutyHolders: Array<object>, appointments: Array<object>, canonicalSiblings: Array<object>, conflicts: Array<object> }}
  */
 export function entityProfileRows(data, entityId) {
   const key = String(entityId);
@@ -298,12 +319,29 @@ export function entityProfileRows(data, entityId) {
       citations: cite('T', point.id),
     }));
 
+  const dutyFlows = (profile.dutyFlows || []).map((df) => {
+    const flowCitations = [];
+    for (const step of df.flow || []) {
+      if (step.quotation || step.citation) {
+        flowCitations.push({ quotation: step.quotation || '', citation: step.citation || '' });
+      }
+    }
+    return {
+      ...df,
+      trailText: formatDutyFlowTrail(df),
+      citations: flowCitations,
+    };
+  });
+
   return {
     aliases: (profile.aliases || []).map(alias => ({ ...alias, citations: cite('A', alias.id) })),
+    canonicalSiblings: profile.canonicalSiblings || [],
     classes,
     duties: [...emptyDuties, ...facts.filter(fact => fact.fact_type === 'duty')].sort((a, b) => order(a) - order(b)),
+    dutyFlows,
     dutyHolders: facts.filter(fact => fact.fact_type === 'duty_holder'),
     appointments: facts.filter(fact => fact.fact_type === 'appointment'),
+    conflicts: profile.conflicts || [],
   };
 }
 
@@ -313,7 +351,16 @@ export function entityProfileRows(data, entityId) {
  * @returns {boolean} 是否有非空制度信息
  */
 export function hasProfileContent(rows) {
-  return Boolean(rows && (rows.aliases.length || rows.classes.length || rows.duties.length || rows.dutyHolders?.length || rows.appointments.length));
+  return Boolean(rows && (
+    rows.aliases.length
+    || rows.canonicalSiblings?.length
+    || rows.classes.length
+    || rows.duties.length
+    || rows.dutyFlows?.length
+    || rows.dutyHolders?.length
+    || rows.appointments.length
+    || rows.conflicts?.length
+  ));
 }
 
 /**

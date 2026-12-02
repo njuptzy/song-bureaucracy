@@ -16,6 +16,12 @@
             <span v-for="alias in group.rows.aliases" :key="alias.id" class="profile-alias" :title="evidenceTitle(alias)">{{ alias.alias }}<small>{{ label(alias.kind) }}{{ alias.period ? ` · ${alias.period}` : '' }}</small></span>
           </p>
         </section>
+        <section v-if="group.rows.canonicalSiblings?.length" class="profile-block">
+          <h4>{{ t('vue.entityProfilePanel.canonicalSiblings') }}</h4>
+          <p class="profile-aliases">
+            <span v-for="sib in group.rows.canonicalSiblings" :key="sib.id" class="profile-alias">{{ sib.title }}</span>
+          </p>
+        </section>
         <section v-if="group.rows.classes.length" class="profile-block">
           <h4>{{ t('vue.entityProfilePanel.officeCategoryAndRank') }}</h4>
           <p v-for="row in group.rows.classes" :key="row.id" class="profile-line" :title="evidenceTitle(row)">
@@ -30,6 +36,20 @@
             <span><small v-if="fact.dutyState === 'residual'" class="duty-badge">{{ t('vue.entityProfilePanel.nominalOfficeRetained') }}</small><small v-else-if="fact.dutyState === 'added'" class="duty-badge">{{ t('vue.entityProfilePanel.add') }}</small>{{ fact.content }}<template v-if="fact.ref_title">{{ t('vue.entityProfilePanel.alsoOversees', { value1: fact.ref_title }) }}</template></span>
           </p>
         </section>
+        <section v-if="group.rows.dutyFlows?.length" class="profile-block">
+          <h4>{{ t('vue.entityProfilePanel.dutyFlows') }}</h4>
+          <div v-for="df in group.rows.dutyFlows" :key="df.id" class="duty-flow-item" :title="evidenceTitle(df)">
+            <p class="duty-flow-head">
+              <small v-if="df.category" class="duty-badge">{{ df.category }}</small>
+              <strong>{{ df.canonicalName }}</strong>
+              <small v-if="df.description" class="duty-flow-desc"> — {{ df.description }}</small>
+            </p>
+            <p v-if="df.trailText" class="duty-flow-trail">{{ df.trailText }}</p>
+            <p v-for="ev in (df.evolutions || [])" :key="ev.id" class="duty-flow-evol">
+              {{ ev.time ? `${ev.time} · ` : '' }}{{ ev.opType === 'split' ? t('vue.entityProfilePanel.dutySplit') : t('vue.entityProfilePanel.dutyMerge') }}「{{ ev.otherDutyName }}」
+            </p>
+          </div>
+        </section>
         <section v-if="group.rows.dutyHolders?.length" class="profile-block">
           <h4>{{ t('vue.entityProfilePanel.officeResponsible') }}</h4>
           <p v-for="fact in group.rows.dutyHolders" :key="fact.id" class="profile-line" :title="evidenceTitle(fact)">
@@ -43,6 +63,10 @@
             <span class="profile-time">{{ fact.time }}</span>
             <span>{{ fact.content || fact.holder }}</span>
           </p>
+        </section>
+        <section v-if="group.rows.conflicts?.length" class="profile-block">
+          <h4>{{ t('vue.entityProfilePanel.dataConflicts') }}</h4>
+          <p v-for="conf in group.rows.conflicts" :key="conf.id" class="profile-conflict">{{ conf.summary }}</p>
         </section>
       </article>
     </div>
@@ -100,4 +124,11 @@ p { margin: 0; }
 .profile-alias { cursor: help; }
 .profile-alias small { margin-left: 3px; color: #918069; font-size: 11px; }
 .duty-badge { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 2px; background: #e6dcd4; color: #563905; font-size: 10.5px; line-height: 16px; vertical-align: baseline; }
+.duty-flow-item { margin: 3px 0 5px; cursor: help; }
+.duty-flow-head { font-size: 12.5px; line-height: 1.55; }
+.duty-flow-head strong { font-weight: 600; color: #351704; }
+.duty-flow-desc { color: var(--taupe, #786657); font-size: 11.5px; }
+.duty-flow-trail { margin-top: 1px; padding-left: 8px; border-left: 1.5px solid rgba(145, 128, 105, .4); color: #563905; font-size: 11.5px; line-height: 1.5; }
+.duty-flow-evol { margin-top: 1px; padding-left: 8px; color: var(--taupe, #786657); font-size: 11px; line-height: 1.45; }
+.profile-conflict { font-size: 12px; line-height: 1.55; color: #9a3f35; }
 </style>

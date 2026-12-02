@@ -21,6 +21,11 @@ from dictionary_entries import (  # noqa: E402
     _ordered_dictionary_sections,
     _relationship_source_records,
 )
+from formal_model_api import (  # noqa: E402
+    entity_canonical_siblings_from_conn,
+    entity_conflicts_from_conn,
+    entity_duty_flows_from_conn,
+)
 from institution_categories import (  # noqa: E402
     INSTITUTION_GROUP_NAMES,
     classify_institution,
@@ -182,6 +187,9 @@ def _entity_profile(entries: sqlite3.Connection, entity_id: int) -> tuple[dict, 
         ):
             profile["facts"].append({key: (r[key] if r[key] is not None else "") for key in r.keys()})
             cite("TimepointFacts", "F", r["id"])
+    profile["dutyFlows"] = entity_duty_flows_from_conn(entries, entity_id)
+    profile["canonicalSiblings"] = entity_canonical_siblings_from_conn(entries, entity_id)
+    profile["conflicts"] = entity_conflicts_from_conn(entries, entity_id)
     return profile, citations
 
 

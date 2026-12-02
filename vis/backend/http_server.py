@@ -379,6 +379,42 @@ def make_handler_class(runtime):
                 except Exception as exc:  # noqa: BLE001
                     self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
                 return
+            formal_ent_duties = re.fullmatch(r"/api/formal/entity/(\d+)/duties", path)
+            if formal_ent_duties:
+                try:
+                    self._send_json(200, runtime.build_formal_entity_duties(int(formal_ent_duties.group(1))))
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
+            if path == "/api/formal/duties":
+                try:
+                    q_text = query.get("q", [""])[0]
+                    cat_text = query.get("category", [""])[0]
+                    lim_text = query.get("limit", ["40"])[0]
+                    limit = int(lim_text) if re.fullmatch(r"\d+", lim_text) else 40
+                    self._send_json(
+                        200,
+                        runtime.search_formal_duties(q_text, category=cat_text, limit=limit),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(400 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
+            formal_duty_detail = re.fullmatch(r"/api/formal/duties/(\d+)", path)
+            if formal_duty_detail:
+                try:
+                    self._send_json(200, runtime.build_formal_duty_detail(int(formal_duty_detail.group(1))))
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(404 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
+            if path == "/api/formal/conflicts":
+                try:
+                    eid_text = query.get("entity_id", [""])[0]
+                    eid = int(eid_text) if re.fullmatch(r"\d+", eid_text) else None
+                    st_text = query.get("status", [""])[0]
+                    self._send_json(200, runtime.list_formal_conflicts(entity_id=eid, status=st_text))
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(400 if isinstance(exc, ValueError) else 500, {"error": str(exc)})
+                return
             if path == "/data/song-bureaucracy-core.json":
                 try:
                     requested_version = query.get("v", [""])[0]

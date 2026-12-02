@@ -196,8 +196,12 @@ def _extract_atomic_op_rows(
                     if edge_kind is None:
                         edge_kind = meta[2]
 
-            src_val = item.get("sources") or item.get("source") or item.get("from") or item.get("parent") or item.get("institution")
-            tgt_val = item.get("targets") or item.get("target") or item.get("to") or item.get("child") or item.get("office") or item.get("duty")
+            if op == "Rename":
+                src_val = item.get("old_name") or item.get("from") or item.get("target")
+                tgt_val = item.get("new_name") or item.get("to")
+            else:
+                src_val = item.get("sources") or item.get("source") or item.get("from") or item.get("parent") or item.get("institution")
+                tgt_val = item.get("targets") or item.get("target") or item.get("to") or item.get("child") or item.get("office") or item.get("duty")
             src_list = src_val if isinstance(src_val, list) else ([src_val] if src_val else [])
             tgt_list = tgt_val if isinstance(tgt_val, list) else ([tgt_val] if tgt_val else [])
 
@@ -756,19 +760,30 @@ def recompute_canonical_entities(conn: sqlite3.Connection) -> int:
         else:
             parent_uf[ra] = rb
 
-    for id1, id2 in conn.execute("""
-        SELECT e1.id, e2.id
+    # 先统计全库所有前后演变时间点的出度/入度，严格拦截 N→1 换官并阶与 1→N 分拆/职事移交，只归并纯 1:1 改名/改称边
+    tp_out: dict[int, set[int]] = defaultdict(set)
+    tp_in: dict[int, set[int]] = defaultdict(set)
+    for stp, otp, se, oe in conn.execute("""
+        SELECT r.subject_id, r.object_id, t1.entity_id, t2.entity_id
+        FROM Relationships r
+        JOIN Timepoints t1 ON r.subject_id = t1.id
+        JOIN Timepoints t2 ON r.object_id = t2.id
+        WHERE r.relation_type = '前后演变' AND t1.entity_id != t2.entity_id
+    """):
+        tp_out[stp].add(oe)
+        tp_in[otp].add(se)
+
+    for stp, otp, id1, id2 in conn.execute("""
+        SELECT r.subject_id, r.object_id, e1.id, e2.id
         FROM Relationships r
         JOIN Timepoints t1 ON r.subject_id = t1.id JOIN Entities e1 ON t1.entity_id = e1.id
         JOIN Timepoints t2 ON r.object_id = t2.id JOIN Entities e2 ON t2.entity_id = e2.id
         WHERE r.relation_type = '前后演变'
           AND e1.type = e2.type AND e1.id != e2.id
-          AND (
-              r.change_type IN ('改名', '机构改名', '官职改称')
-              OR r.relation_subtype = '演变·改称'
-          )
+          AND r.change_type IN ('改名', '机构改名', '官职改称')
     """):
-        uf_union(id1, id2)
+        if len(tp_out[stp]) == 1 and len(tp_in[otp]) == 1:
+            uf_union(id1, id2)
 
     links = 0
     for (eid,) in conn.execute("SELECT id FROM Entities"):

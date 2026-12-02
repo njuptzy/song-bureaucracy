@@ -42,15 +42,39 @@ export function isTimelineEventPending(event, relationsByTimepoint = null) {
   return rels.some((entry) => entry?.relation?.change_review_status === '待核');
 }
 
+const AXIS_LABELS = {
+  A: 'A轴·存在/拓扑',
+  B: 'B轴·隶属',
+  C: 'C轴·编制/职事',
+  D: 'D轴·名称/属性',
+};
+
 /**
- * 清洗单条来自 `/api/change-judgments/entity/<id>` 的离线模型判定对象，供行内 `▸ 判定依据` 展开展示。
+ * 将单条 4 轴原子算子格式化为可读单行摘要（用于时间线 `▸ 判定依据` 折叠区）。
+ * @param {object} op
+ * @returns {string}
+ */
+export function formatAtomicOpLine(op = {}) {
+  const axisLabel = AXIS_LABELS[op.axis] || (op.axis ? `${op.axis}轴` : '');
+  const codeTag = op.subtypeCode != null ? `#${op.subtypeCode}` : '';
+  const edgeTag = op.edgeKind ? `[${op.edgeKind}]` : '';
+  const head = [axisLabel, op.subtypeLabel, codeTag, op.op, edgeTag].filter(Boolean).join(' ');
+  const srcs = (op.sources || []).filter(Boolean).join('、');
+  const tgts = (op.targets || []).filter(Boolean).join('、');
+  const detail = srcs && tgts ? `${srcs} → ${tgts}` : (srcs || tgts);
+  return detail ? `${head}：${detail}` : head;
+}
+
+/**
+ * 清洗单条来自 `/api/change-judgments/entity/<id>` 的离线模型判定对象（含 4 轴原子算子），供行内 `▸ 判定依据` 展开展示。
  * @param {object|null} judgment
- * @returns {{ hasContent: boolean, reasons: string[], issues: string[], responses: string[], quotes: Array<{ text: string, source: string }> }}
+ * @returns {{ hasContent: boolean, atomicLines: string[], reasons: string[], issues: string[], responses: string[], quotes: Array<{ text: string, source: string }> }}
  */
 export function formatJudgmentDetails(judgment = null) {
   if (!judgment || typeof judgment !== 'object') {
-    return { hasContent: false, reasons: [], issues: [], responses: [], quotes: [] };
+    return { hasContent: false, atomicLines: [], reasons: [], issues: [], responses: [], quotes: [] };
   }
+  const atomicLines = [];
   const reasons = [];
   const issues = [];
   const quotes = [];
@@ -58,6 +82,9 @@ export function formatJudgmentDetails(judgment = null) {
     const clean = String(text || '').trim();
     if (clean && !list.includes(clean)) list.push(clean);
   };
+  for (const op of judgment.atomicOps || []) {
+    if (op && typeof op === 'object') pushUnique(atomicLines, formatAtomicOpLine(op));
+  }
   for (const act of judgment.actions || []) {
     if (act.reason) pushUnique(reasons, act.reason);
     const unc = act.uncertain;
@@ -108,7 +135,8 @@ export function formatJudgmentDetails(judgment = null) {
     return true;
   });
   return {
-    hasContent: Boolean(reasons.length || issues.length || responses.length),
+    hasContent: Boolean(atomicLines.length || reasons.length || issues.length || responses.length),
+    atomicLines,
     reasons,
     issues,
     responses,
@@ -181,6 +209,12 @@ export function renderJudgmentDisclosure(document, details, summaryText = t('hos
 
   const box = document.createElement('div');
   box.setAttribute('style', 'margin-top:3px;padding:3px 0 2px 7px;border-left:1.5px solid #91806966;display:flex;flex-direction:column;gap:3px;');
+  for (const line of details.atomicLines || []) {
+    const p = document.createElement('p');
+    p.setAttribute('style', `margin:0;color:${INK};font-size:11px;background:#e6dcd455;padding:1px 5px;border-radius:2px;`);
+    p.textContent = line;
+    box.appendChild(p);
+  }
   for (const issue of details.issues) {
     const p = document.createElement('p');
     p.setAttribute('style', `margin:0;color:${WARN};`);

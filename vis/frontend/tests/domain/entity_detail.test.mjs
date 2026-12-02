@@ -1,7 +1,7 @@
 import { buildDataIndexes } from "../../src/domain/transition_model.js";
 import assert from "node:assert/strict";
 import test, { describe, it, test as test_4 } from "node:test";
-import { detailHeaderLayout, buildInlineDetailValues, entityProfileRows, hasProfileContent, entityRoleLetter, createEntityRelationIndex, entityRelationDetails, relationTimeLabel, personnelKind, searchNavigationYear , evolutionSelectionComparison,
+import { detailHeaderLayout, buildInlineDetailValues, entityProfileRows, formatDutyFlowTrail, hasProfileContent, entityRoleLetter, createEntityRelationIndex, entityRelationDetails, relationTimeLabel, personnelKind, searchNavigationYear , evolutionSelectionComparison,
   formatYearOffset,
   resolveHierarchyReturnContext,
   resolveHierarchyReturnContexts,
@@ -477,4 +477,41 @@ test("官职时间点没有直接编制关系时回退到该年全部有效编�
     ],
   });
   assert.deepEqual(selected.map((edge) => edge.org), [1, 2]);
+});
+
+test("entityProfileRows 正确整理职事跨体脉线、同体异名与数据冲突提示", () => {
+  const data = {
+    timepoints: { "1": [] },
+    entityProfiles: {
+      "1": {
+        aliases: [],
+        facts: [],
+        canonicalSiblings: [{ id: 2, title: "内药局", type: "机构" }],
+        conflicts: [{ id: 9, conflictType: "dictionary_conflict", summary: "辞典记载冲突" }],
+        dutyFlows: [
+          {
+            id: 10,
+            canonicalName: "供御汤药",
+            category: "宫禁供奉",
+            description: "合和供御汤药",
+            flow: [
+              { holderEntityId: 1, holderTitle: "御药院", time: "崇宁二年五月九日", edgeAction: "revoke", isShared: false, quotation: "供御汤药事划归尚药局", citation: "《宋代官制辞典》第293页" },
+              { holderEntityId: 3, holderTitle: "尚药局", time: "崇宁二年五月九日", edgeAction: "assign", isShared: true, quotation: "", citation: "" },
+            ],
+            evolutions: [{ id: 1, opType: "split", otherDutyName: "生药配制", time: "崇宁二年" }],
+          },
+        ],
+      },
+    },
+  };
+  const rows = entityProfileRows(data, 1);
+  assert.equal(hasProfileContent(rows), true);
+  assert.equal(rows.canonicalSiblings.length, 1);
+  assert.equal(rows.conflicts.length, 1);
+  assert.equal(rows.dutyFlows.length, 1);
+  assert.equal(
+    formatDutyFlowTrail(rows.dutyFlows[0]),
+    "御药院（崇宁二年五月九日·转出/罢止） → 尚药局（崇宁二年五月九日·承接·共掌）",
+  );
+  assert.equal(rows.dutyFlows[0].citations.length, 1);
 });
