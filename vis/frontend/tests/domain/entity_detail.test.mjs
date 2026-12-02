@@ -171,21 +171,19 @@ await (async () => {
     assert.equal(rows[2].staffType, '官');
   });
 
-  test('uses merged relation quotation, and preserves citation provenance', () => {
+  test('reads relation quotation from citations and preserves citation provenance', () => {
     const data = fixture();
-    data.timelineRelations[0].quotation = '关系本身的引文';
     data.citations = { R100: [{ id: 4, citation: '辞典第1页', quotation: '引用原句', conflict_flag: 1 }] };
     const row = entityRelationDetails(data, 2)[0];
-    assert.equal(row.quotation, '关系本身的引文');
+    assert.equal(row.quotation, '引用原句');
     assert.deepEqual(row.citations, data.citations.R100);
   });
 
-  test('also reads unmerged detail quotations and falls back to citation quotations', () => {
+  test('deduplicates repeated citation quotations for a relation', () => {
     const data = fixture();
-    data.relationQuotations = { 100: '接口原句' };
     data.citations = { R101: [{ quotation: '证据甲' }, { quotation: '证据甲' }, { quotation: '证据乙' }] };
     const rows = entityRelationDetails(data, 2);
-    assert.equal(rows[0].quotation, '接口原句');
+    assert.equal(rows[0].quotation, '');
     assert.equal(rows[1].quotation, '证据甲\n证据乙');
   });
 
@@ -232,31 +230,31 @@ await (async () => {
   test('a hydrated data snapshot rebuilds evidence without mutating the earlier index', () => {
     const data = fixture();
     const before = createEntityRelationIndex(data);
-    const hydrated = { ...data, relationQuotations: { 100: '后载原文' },
+    const hydrated = { ...data,
       citations: { R100: [{ id: 8, quotation: '后载引文', citation: '宋史' }] } };
     const after = createEntityRelationIndex(hydrated);
     assert.equal(before.rowsByEntity.get('1')[0].quotation, '');
-    assert.equal(after.rowsByEntity.get('1')[0].quotation, '后载原文');
+    assert.equal(after.rowsByEntity.get('1')[0].quotation, '后载引文');
     assert.equal(after.rowsByEntity.get('2')[0].citations[0].citation, '宋史');
   });
 
   test('self relations and duplicate IDs appear once per entity and raw rows retain the first record', () => {
     const data = fixture();
     const self = { id: 103, subject_id: 20, object_id: 21, relation_type: '前后演变' };
-    const duplicate = { ...self, quotation: 'duplicate' };
+    const duplicate = { ...self, staff_type: 'duplicate' };
     data.timelineRelations.push(self, duplicate);
     const index = createEntityRelationIndex(data);
     assert.equal(index.rowsByEntity.get('2').filter(row => row.id === 103).length, 1);
-    assert.equal(index.rowsByEntity.get('2').at(-1).quotation, '');
+    assert.equal(index.rowsByEntity.get('2').at(-1).staffType, '');
     assert.equal(index.rawRelations.get('103'), self);
   });
 
   test('duplicate relation IDs with distinct endpoints preserve each entity first matching row', () => {
     const data = fixture();
-    data.timelineRelations.push({ id: 100, subject_id: 30, object_id: 21, quotation: '第三实体首条' });
+    data.timelineRelations.push({ id: 100, subject_id: 30, object_id: 21, relation_type: '编制隶属', staff_type: '第三实体首条' });
     const index = createEntityRelationIndex(data);
-    assert.equal(index.rowsByEntity.get('2').find(row => row.id === 100).quotation, '');
-    assert.equal(index.rowsByEntity.get('3').find(row => row.id === 100).quotation, '第三实体首条');
+    assert.equal(index.rowsByEntity.get('2').find(row => row.id === 100).staffType, '');
+    assert.equal(index.rowsByEntity.get('3').find(row => row.id === 100).staffType, '第三实体首条');
   });
 })();
 

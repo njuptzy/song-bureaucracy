@@ -388,14 +388,31 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
     "change_event_id",
     "relation_group_id",
     "relation_scope",
+    "change_group",
+    "change_type",
+    "change_review_status",
 )
 # 数据库文件没有变化时，前端仍可能命中旧的 immutable 首屏缓存。
 # 每次改变首屏数据契约时递增此版本，确保新字段立即进入浏览器。
-PAYLOAD_SCHEMA_VERSION = "20261120-duty-state-v1"
+PAYLOAD_SCHEMA_VERSION = "20261122-change-taxonomy-v1"
 
-# 补抽与职事状态新增的列；旧库没有时按空值处理。
-SUPPLEMENT_TIMEPOINT_COLUMNS = ("attr_nature", "attr_system", "duty_state")
-SUPPLEMENT_RELATION_COLUMNS = ("staff_role", "quota_text", "quantity_kind")
+# 补抽、职事状态与新变化分类新增的列；旧库没有时按空值处理。
+SUPPLEMENT_TIMEPOINT_COLUMNS = (
+    "attr_nature",
+    "attr_system",
+    "duty_state",
+    "change_group",
+    "change_type",
+    "change_review_status",
+)
+SUPPLEMENT_RELATION_COLUMNS = (
+    "staff_role",
+    "quota_text",
+    "quantity_kind",
+    "change_group",
+    "change_type",
+    "change_review_status",
+)
 # 官职之间的正副、僚属关系；层级树沿用“上下级机构”的画法一并读取。
 HIERARCHY_RELATION_TYPES = ("上下级机构", "官职上下级")
 
@@ -519,6 +536,9 @@ def _build_change_relations(
             "change_event_id": row["change_event_id"],
             "relation_group_id": row["relation_group_id"],
             "relation_scope": row["relation_scope"] or None,
+            "change_group": row["change_group"] or "",
+            "change_type": row["change_type"] or "",
+            "change_review_status": row["change_review_status"] or "",
         }
         relations.append(relation)
     return relations

@@ -145,6 +145,8 @@
   "evolution.layered.layer1Badge": "第 1 层 · 宏观",
   "evolution.layered.layer2Badge": "第 2 层 · 簇展开",
   "evolution.layered.layer3Badge": "第 3 层 · 详图",
+  "evolution.layered.singleBadge": "单体沿革",
+  "evolution.layered.singleHint": "单击上级或关联机构看详情 · 双击进入其沿革图",
   "evolution.layered.macroHint": "点击 ×N ▸ 原位展开同去向机构簇",
   "evolution.layered.returnToClusterTip": "返回并重新展开「{cluster}」",
   "evolution.layered.returnToMacroTip": "返回「{title}」第 1 层宏观图",

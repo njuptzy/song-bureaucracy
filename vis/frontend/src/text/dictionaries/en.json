@@ -145,6 +145,8 @@
   "evolution.layered.layer1Badge": "Layer 1 · Macro",
   "evolution.layered.layer2Badge": "Layer 2 · Cluster",
   "evolution.layered.layer3Badge": "Layer 3 · Detail",
+  "evolution.layered.singleBadge": "Single Institution",
+  "evolution.layered.singleHint": "Click a superior or related institution for details · Double-click to open its history",
   "evolution.layered.macroHint": "Click ×N ▸ to expand a destination cluster in place",
   "evolution.layered.returnToClusterTip": "Return to expanded cluster {cluster}",
   "evolution.layered.returnToMacroTip": "Return to Layer 1 macro view of {title}",

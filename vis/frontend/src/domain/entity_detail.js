@@ -356,7 +356,7 @@ export function createEntityRelationIndex(data) {
     }
   }
   const changes = new Map((data?.changeRelations || []).map(relation => [String(relation.id), relation]));
-  const rowsByEntity = new Map(), rawRelations = new Map(), seenByEntity = new Map();
+  const rowsByEntity = new Map(), rowsById = new Map(), rawRelations = new Map(), seenByEntity = new Map();
   const rawTime = point => point?.raw_time || point?.time || '时间未载';
   for (const relation of data?.timelineRelations || []) {
     const key = String(relation.id);
@@ -371,9 +371,13 @@ export function createEntityRelationIndex(data) {
     if (!entityKeys.length) continue;
     const citations = data?.citations?.[`R${key}`] || [];
     const quotation = [...new Set(citations.map(citation => citation.quotation).filter(Boolean))].join('\n');
+    const change = changes.get(key);
     const row = {
       id: relation.id,
-      type: changes.get(key)?.display_relation_type || relation.relation_type || '关系类型未载',
+      type: change?.display_relation_type || relation.relation_type || '关系类型未载',
+      changeGroup: String(relation.change_group ?? change?.change_group ?? '').trim(),
+      changeType: String(relation.change_type ?? change?.change_type ?? '').trim(),
+      changeReviewStatus: String(relation.change_review_status ?? change?.change_review_status ?? '').trim(),
       sourceId: sourceId ?? null,
       targetId: targetId ?? null,
       sourceTitle: entities.get(String(sourceId))?.title || '来源实体未载',
@@ -386,13 +390,14 @@ export function createEntityRelationIndex(data) {
       staffRole: relation.staff_role || '',
       quotaText: relation.quota_text || '',
     };
+    if (!rowsById.has(key)) rowsById.set(key, row);
     for (const id of entityKeys) {
       if (!rowsByEntity.has(id)) { rowsByEntity.set(id, []); seenByEntity.set(id, new Set()); }
       rowsByEntity.get(id).push(row);
       seenByEntity.get(id).add(key);
     }
   }
-  return { entities, rowsByEntity, rawRelations };
+  return { entities, rowsByEntity, rowsById, rawRelations };
 }
 
 /**
@@ -666,12 +671,20 @@ export function evolutionEventDetailPayload({ data, focus, selectedId, entityMap
       const ends = (change ? [change.source, change.target] : [timepointOwner(data, row.subject_id), timepointOwner(data, row.object_id)])
         .map((id) => entityMap.get(Number(id))?.title || "未载");
       const quota = row.staff_quota != null && row.staff_quota !== "" ? `（${row.staff_quota}员）` : "";
-      const kind = row.relation_subtype || change?.relation_subtype || String(change?.display_relation_type || row.relation_type).replace(/（[^）]*）/g, "");
+      const fineRelType = String(row.change_type ?? change?.change_type ?? "").trim();
+      const kind = (fineRelType && fineRelType !== "待核" && fineRelType !== "非变化" ? fineRelType : "")
+        || row.relation_subtype || change?.relation_subtype || String(change?.display_relation_type || row.relation_type).replace(/（[^）]*）/g, "");
       return `${kind}：${ends.join(" → ")}${quota}`;
     }).join("；");
+    const finePointType = String(point.change_type || "").trim();
+    const pointStatus = String(point.change_review_status || "").trim();
+    const pointTypeLabel = (finePointType && finePointType !== "待核" && finePointType !== "非变化")
+      ? finePointType
+      : (EVENT_TYPE_LABELS[point.event_type] || "一般记载");
+    const statusSuffix = pointStatus === "待核" || pointStatus === "非变化" ? `（${pointStatus}）` : "";
     return [
       { label: point.owner ? `${entityMap.get(point.owner)?.title || ""}记载：` : "记载：", value: `${point.raw_time || point.time || "年月未载"}　${String(point.event || "未载事件").trim()}` },
-      { label: "类型：", value: `${EVENT_TYPE_LABELS[point.event_type] || "一般记载"}；${effects[point.lifecycle_effect] || "普通记载（延续）"}` },
+      { label: "类型：", value: `${pointTypeLabel}${statusSuffix}；${effects[point.lifecycle_effect] || "普通记载（延续）"}` },
       ...(relationText ? [{ label: "牵涉关系：", value: relationText }] : []),
       ...(evidenceFresh ? [{ label: "原文：", value: quotation }, { label: "出处：", value: evidence.source }]
         : [{ label: "原文：", value: "同上（见前条原文）" }]),

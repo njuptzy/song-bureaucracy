@@ -24,6 +24,7 @@ from dictionary_page_ocr import locate_page_highlights  # noqa: E402
 from evidence_review import EvidenceReviewError  # noqa: E402
 from institution_evolution import InstitutionEvolutionError  # noqa: E402
 from phase_summary import PhaseSummaryError  # noqa: E402
+from query_planner import QueryPlannerError  # noqa: E402
 from revision_store import RevisionError  # noqa: E402
 from source_linking.service import lookup as lookup_source_links  # noqa: E402
 
@@ -567,6 +568,65 @@ def make_handler_class(runtime):
                     self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
                 except Exception:
                     self._send_json(500, {"error": "阶段生成失败，请重试", "code": "phase_failed", "retryable": True})
+                return
+            if path == "/api/query-plan":
+                fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+                origin = self.headers.get("Origin", "")
+                host = self.headers.get("Host", "")
+                if fetch_site == "cross-site" or (origin and urlparse(origin).netloc != host):
+                    self._send_json(403, {
+                        "error": "不允许跨站调用动态查询编译",
+                        "code": "forbidden",
+                        "retryable": False,
+                    })
+                    return
+                if not runtime.allow_evidence_request(self.client_address[0], self.headers.get("Cookie", "")):
+                    self._send_json(429, {
+                        "error": "查询解析请求过于频繁，请稍后重试",
+                        "code": "busy",
+                        "retryable": True,
+                    })
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {
+                        "error": "请求必须使用 application/json",
+                        "code": "invalid_content_type",
+                        "retryable": False,
+                    })
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 8192:
+                    self._send_json(413 if length > 8192 else 400, {
+                        "error": "查询编译请求体不合法",
+                        "code": "invalid_request",
+                        "retryable": False,
+                    })
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {
+                        "error": "查询编译请求体不是有效 JSON",
+                        "code": "invalid_request",
+                        "retryable": False,
+                    })
+                    return
+                try:
+                    self._send_json(200, runtime.plan_dynamic_query(payload))
+                except QueryPlannerError as exc:
+                    self._send_json(exc.status, exc.payload())
+                except Exception:  # noqa: BLE001
+                    import traceback
+                    traceback.print_exc()
+                    self._send_json(500, {
+                        "error": "动态查询编译暂时不可用",
+                        "code": "service_unavailable",
+                        "retryable": True,
+                    })
                 return
             if path in {"/api/evidence-review", "/api/timeline-evidence-review"}:
                 timeline_review = path == "/api/timeline-evidence-review"

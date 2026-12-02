@@ -15,15 +15,20 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import http.client
 import json
+import os
 import random
 import re
 import signal
+import socket
 import sqlite3
+import ssl
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import closing
 from datetime import datetime
@@ -46,40 +51,46 @@ DEFAULT_DICT_DB = Path(
 )
 DEFAULT_OUTPUT_DB = REPO_ROOT / "output/atomic_change_judgments_6sol.db"
 DEFAULT_MODEL = "gpt-6-sol"
-PROMPT_VERSION = "atomic-4axis-v2.4"
+PROMPT_VERSION = "atomic-4axis-v2.5"
 
-# 7 大类 × 33 标准细类（对应 formal_evolution_framework.md v2.1）
-CHANGE_GROUPS_33: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("机构存废", ("始置", "复置", "罢废", "改置")),
-    ("机构合并", ("并入既有机构", "合成新机构", "部分并入")),
-    ("机构分拆", ("分设下属机构", "分出独立机构", "整体拆分为新机构")),
-    ("机构隶属", ("划为下属", "改隶", "转为独立", "多头统属／兼管")),
-    ("机构改名", ("改名",)),
+# 7 大类 × 32 标准演变细类（严格对齐 09_形式化框架与演变分类.md 6.2 节）＋ 正交存续态「名存实废」
+CHANGE_GROUPS_32: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("存废变化", ("始置", "罢废", "复置")),
+    ("改名与改置", ("机构改名", "机构改置")),
+    ("分拆", ("分出独立机构", "分设下属机构", "整体拆分为新机构")),
+    ("合并", ("并入既有机构", "部分并入", "合成新机构")),
+    ("隶属变化", ("划为下属", "转为独立", "改隶", "多头统属／兼管", "官职内部上下级改隶")),
     (
-        "编制与职官变化",
+        "职责与职掌变化",
+        ("机构职事增减", "机构职事移交与共掌", "官职职事增减", "官职职事移交与共掌", "职事分掌", "职事合掌"),
+    ),
+    (
+        "编制变化",
         (
-            "增置职位", "省罢职位", "员额增减", "改为兼领",
-            "官职改称", "职位合并", "职位分拆",
-            "职位改置", "官职跨机构兼领／兼管与归属变更", "官职内部上下级改隶", "官职品级升降／兼领复专",
+            "增置职位", "省罢职位", "职位改置", "职位分拆", "职位合并",
+            "官职兼领与复专", "官职归属变更", "官职改称", "员额增减", "官职品级与性质类别变更",
         ),
     ),
-    (
-        "职事与职权变化",
-        ("职掌扩大", "职掌收窄", "职事转出", "职事转入", "名存实废", "职事分掌／合掌与共掌", "官职职责变更"),
-    ),
 )
+ORTHOGONAL_STATES: tuple[str, ...] = ("名存实废",)
 
-SUBTYPE_TO_GROUP_33: dict[str, str] = {
-    st: grp for grp, sts in CHANGE_GROUPS_33 for st in sts
+SUBTYPE_TO_GROUP_32: dict[str, str] = {
+    st: grp for grp, sts in CHANGE_GROUPS_32 for st in sts
 }
-CANONICAL_33: set[str] = set(SUBTYPE_TO_GROUP_33)
+SUBTYPE_TO_GROUP_32["名存实废"] = "存续态"
+CANONICAL_32: set[str] = set(SUBTYPE_TO_GROUP_32)
 
-# 33 标准细类 → 兼容底层 Timepoints.event_type（按优先级择主值）
-SUBTYPE_TO_EVENT_TYPE_33: dict[str, tuple[str, int]] = {
+# 向后兼容别名（供测试与外部引用）
+CHANGE_GROUPS_33 = CHANGE_GROUPS_32
+SUBTYPE_TO_GROUP_33 = SUBTYPE_TO_GROUP_32
+CANONICAL_33 = CANONICAL_32
+
+# 32 标准细类 → 兼容底层 Timepoints.event_type（按优先级择主值）
+SUBTYPE_TO_EVENT_TYPE_32: dict[str, tuple[str, int]] = {
     "始置": ("establish", 10),
     "复置": ("restore", 10),
     "罢废": ("abolish", 10),
-    "改置": ("reorganize", 15),
+    "机构改置": ("reorganize", 15),
     "职位改置": ("reorganize", 15),
     "并入既有机构": ("incorporate", 20),
     "部分并入": ("incorporate", 22),
@@ -89,33 +100,34 @@ SUBTYPE_TO_EVENT_TYPE_33: dict[str, tuple[str, int]] = {
     "分出独立机构": ("split", 22),
     "分设下属机构": ("split", 24),
     "职位分拆": ("split", 20),
-    "改名": ("rename", 30),
+    "机构改名": ("rename", 30),
     "官职改称": ("rename", 30),
     "改隶": ("affiliation_change", 40),
     "划为下属": ("affiliation_change", 40),
     "转为独立": ("affiliation_change", 40),
     "多头统属／兼管": ("affiliation_change", 42),
-    "官职跨机构兼领／兼管与归属变更": ("affiliation_change", 42),
     "官职内部上下级改隶": ("affiliation_change", 42),
-    "职事转出": ("duty_transfer", 50),
-    "职事转入": ("duty_transfer", 50),
-    "职掌扩大": ("duty_transfer", 52),
-    "职掌收窄": ("duty_transfer", 52),
-    "职事分掌／合掌与共掌": ("duty_transfer", 52),
-    "官职职责变更": ("duty_transfer", 52),
+    "官职归属变更": ("affiliation_change", 42),
+    "机构职事移交与共掌": ("duty_transfer", 50),
+    "官职职事移交与共掌": ("duty_transfer", 50),
+    "机构职事增减": ("duty_transfer", 52),
+    "官职职事增减": ("duty_transfer", 52),
+    "职事分掌": ("duty_transfer", 52),
+    "职事合掌": ("duty_transfer", 52),
     "增置职位": ("staffing_change", 60),
     "省罢职位": ("staffing_change", 60),
     "员额增减": ("staffing_change", 60),
-    "改为兼领": ("staffing_change", 58),
-    "官职品级升降／兼领复专": ("staffing_change", 62),
+    "官职兼领与复专": ("staffing_change", 58),
+    "官职品级与性质类别变更": ("staffing_change", 62),
     "名存实废": ("record", 90),
 }
+SUBTYPE_TO_EVENT_TYPE_33 = SUBTYPE_TO_EVENT_TYPE_32
 
 # 标准细类 → Relationships.relation_subtype（前后演变用）
-SUBTYPE_TO_RELATION_SUBTYPE_33: dict[str, str] = {
-    "改名": "演变·改称",
+SUBTYPE_TO_RELATION_SUBTYPE_32: dict[str, str] = {
+    "机构改名": "演变·改称",
     "官职改称": "演变·改称",
-    "改置": "演变·改置",
+    "机构改置": "演变·改置",
     "职位改置": "演变·改置",
     "分出独立机构": "演变·分拆",
     "分设下属机构": "演变·分拆",
@@ -125,11 +137,12 @@ SUBTYPE_TO_RELATION_SUBTYPE_33: dict[str, str] = {
     "职位合并": "演变·合并",
     "并入既有机构": "演变·并入",
     "部分并入": "演变·并入",
-    "职事转入": "职掌·移交",
-    "职事转出": "职掌·移交",
-    "职掌扩大": "职掌·移交",
-    "职掌收窄": "职掌·移交",
+    "机构职事移交与共掌": "职掌·移交",
+    "官职职事移交与共掌": "职掌·移交",
+    "机构职事增减": "职掌·移交",
+    "官职职事增减": "职掌·移交",
 }
+SUBTYPE_TO_RELATION_SUBTYPE_33 = SUBTYPE_TO_RELATION_SUBTYPE_32
 
 ALLOWED_LIFECYCLE = {"activate", "attest", "preserve", "deactivate", "ignore"}
 ALLOWED_DUTY_STATE = {"full", "residual", "none", "added"}
@@ -142,7 +155,7 @@ _KEEP_CHARS = re.compile(r"[\u3400-\u9fff\uf900-\ufaff0-9A-Za-z]")
 _STOP_EVENT = threading.Event()
 
 ATOMIC_SYSTEM_PROMPT = r"""你是宋代官制史料的结构化建模与演化分析专家。
-你的任务是严格依据【辞典原文】与【库内引文】，把待判时间点（或前后演变关系）在宋代（北宋／南宋）发生的真实变化拆解为**四条正交演变轴（7 类原子操作）**，并同步给出聚焦实体的存续影响与职掌状态（最终 33 细类与底层 `event_type / relation_subtype` 由下游程序按确定性规则推导，你不要自行拼写中文分类名）。
+你的任务是严格依据【辞典原文】与【库内引文】，把待判时间点（或前后演变关系）在宋代（北宋／南宋）发生的真实变化拆解为**四条正交演变轴（7 类原子操作）**，并同步给出聚焦实体的存续影响与职掌状态（最终 32 细类与底层 `event_type / relation_subtype` 由下游程序按确定性规则推导，你不要自行拼写中文分类名）。
 
 【核心铁律】
 1. **严格核证与非变化过滤**：只能依据给定的【辞典原文】与【库内引文】作答，绝不凭记忆脑补。
@@ -167,8 +180,11 @@ ATOMIC_SYSTEM_PROMPT = r"""你是宋代官制史料的结构化建模与演化�
    - **宋代专词防脑补**：遇到“上界/下界、东/西、南/北、左/右”等并列分界/分司名称时，除非原文明确写有“隶/属/统辖/其下”字样，**不得擅自推断轴 B 上下级 `Attach`**。
    - **下属子机构变化**（如左藏库下分四库、膳部司七案省并为二案、仪鸾司南营下分第三、第四都）：正常写入轴 A，并设 `sub_entity_scope=true`，同时在 `scope_parent` 填入所属母机构名。
    - **复合事件不遗漏编制/员额**：同一时间点若在分拆/合并之外，原文紧接着明载“罢置某官”、“增置某官”、“每营各置指挥使、副指挥使一人（此前已有该官名则属定员调整 `Reweight(quota)`，新设则 `Add(office)`）”，必须把每一条原子操作完整填入对应轴，不要遗漏。
-   - **新建机构的初始状态不重复叠标签**：若某机构在该时间点刚刚创设（`Add/始置`）或刚合并新建（`Merge` 生成新机构），同句顺带交代其初始官额或常规分工（如“由主判官一人总领”、“与左计分管十道财谷”），属于新建机构的初始属性，**不要额外再记 `增置职位` 或 `职事分掌`**；只有对已存续机构的编制/职掌变更才另记轴 C/D。
-   - **专官改兼领 / 南宋诸司合置一员通领**：若原文写“省甲司郎官由乙司兼领”、“四司合一，止置一员郎官兼领/统领”（南宋六部属司常见，如工部四司、兵部四司、礼部诸司，各司名目并未真正合成新机构而是合置一员郎官兼领！）、“罢四方馆官、归知阁官兼”，请在 `axis_c` 记 `Revoke(E_S, dedicated)` + `Assign(E_S, concurrent 或 joint_shared)`，并在 `axis_d` 记 `Retype(attr="staffing_mode", from_val="专置", to_val="兼领/合置通领")`，**不要把“四司合一止置一员郎官”误判为机构 `Merge(合成新机构)`**！
+   - **新建机构的初始状态不重复叠标签（仅限聚焦实体为机构）**：若聚焦实体为机构且在该时间点刚刚创设（`Add/始置`）或刚合并新建（`Merge` 生成新机构），同句顺带交代其初始官额或常规分工（如“由主判官一人总领”、“与左计分管十道财谷”），属于新建机构的初始属性，**不要额外再记 `增置职位` 或 `职事分掌`**；但**若聚焦实体本身是官职**且该官职随新机构一同始置/复置，必须正常在 `axis_a` 写入 `Add(entity_type="office", targets=[聚焦官职])`！
+   - **官职兼领机构 / 官职兼任他官 / 专官改兼领或复专**：
+     - 若原文写“省甲司郎官由乙司兼领”、“四司合一，止置一员郎官兼领/统领”（南宋六部属司常见，如工部四司、兵部四司、礼部诸司，各司名目并未真正合成新机构而是合置一员郎官兼领！）、“罢四方馆官、归知阁官兼”，请在 `axis_c` 记 `Revoke(E_S, dedicated)` + `Assign(E_S, concurrent 或 joint_shared)`，并在 `axis_d` 记 `Retype(attr="staffing_mode", from_val="专置", to_val="兼领/合置通领")`，**不要把“四司合一止置一员郎官”误判为机构 `Merge(合成新机构)`**！
+     - 若聚焦官职兼任或停兼另一官职（如“右仆射兼中书侍郎改为兼同中书门下平章事”、“右仆射不再兼中书侍郎”），在 `axis_c` 记 `edge_type="E_S", holder=主官名, holder_type="office", office=被兼官名, binding_mode="concurrent"`。
+     - 若官职由寄禄阶官转为职事官（或实职长官脱钩演变为阶官，如东、西八作使），在 `axis_d` 记 `Retype(entity_type="office", target=官职名, attr="officer_class", from_val="...", to_val="...")`。
    - **总括性职事重分掌不误判待核**：若原文明确记载在多个既有机构/房/案之间重新分掌或共掌公事（如“诏重分擘五房所掌公事：孔目房、吏房、户房、兵礼房、刑房”），即便原文未逐条列举每个具体细项，也属明确的 `status="song_change"`，在 `axis_c` 为相关各房记 `Assign(E_D, duty="重分擘公事", duty_scope_change="split_divide")`，不要退回 `uncertain`。
    - **职事移交显式写双方**：用 `Revoke(E_D, holder=失职方)` + `Assign(E_D, holder=受职方)` 写清真实主体。
 4. **同步填写聚焦实体的存续影响与职掌状态（仅针对聚焦实体自身！）**：
@@ -237,7 +253,7 @@ ATOMIC_SYSTEM_PROMPT = r"""你是宋代官制史料的结构化建模与演化�
       "op": "Rename | Reweight | Retype",
       "entity_type": "institution | office | edge_E_S",
       "target": "",
-      "attr": "name | quota | staffing_mode | grade | appointee_qualification | other",
+      "attr": "name | quota | staffing_mode | grade | officer_class | appointee_qualification | other",
       "from_val": "",
       "to_val": ""
     }
@@ -257,13 +273,37 @@ def norm_name(name: str | None) -> str:
 
 
 def strict_matches_focal(candidate: str, focal_title: str) -> bool:
-    """严格实体名匹配：允许常见朝代/上位冠称省略，但严禁上级机构名与下属司名（如尚书省兵部 vs 兵部司）误匹配。"""
+    """严格实体名匹配：允许常见朝代/上位冠称省略与并举词条展开（如 左、右丞相 ↔ 左丞相），但严禁单向方位前缀混淆及上下级误匹配。"""
     c = norm_name(candidate)
     f = norm_name(focal_title)
     if not c or not f:
         return False
     if c == f:
         return True
+
+    # 并举词条展开：若聚焦词条本身写作「左、右X / 东、西X / 南、北X / 上、下X / 前、后X」，允许匹配其任一单项（如 左、右丞相 ↔ 左丞相）
+    m_pair = re.search(r"([左右东西南北上下前后])、([左右东西南北上下前后])", focal_title or "")
+    if m_pair:
+        for side in (m_pair.group(1), m_pair.group(2)):
+            expanded = (focal_title or "")[:m_pair.start()] + side + (focal_title or "")[m_pair.end():]
+            if strict_matches_focal(candidate, expanded):
+                return True
+    # 复合兼官名展开：若聚焦官职含「兼」（如 少宰兼中书侍郎）或「、」（如 三司大将 / 大将、军将），且候选名精确匹配其主兼项之一
+    if "兼" in (focal_title or ""):
+        for part in (focal_title or "").split("兼"):
+            if len(norm_name(part)) >= 2 and strict_matches_focal(candidate, part):
+                return True
+
+    # 允许官称常见虚字尾缀（事 / 公事 / 阶 / 寄禄官阶）对齐（如 同知三省枢密院 ↔ 同知三省枢密院事、虞部司郎中 ↔ 虞部司郎中寄禄官阶）
+    def strip_office_tail(s: str) -> str:
+        for tail in ("寄禄官阶", "公事", "官阶", "事", "阶"):
+            if s.endswith(tail) and len(s) - len(tail) >= 3:
+                return s[:-len(tail)]
+        return s
+
+    if strip_office_tail(c) == strip_office_tail(f) and len(strip_office_tail(c)) >= 3:
+        return True
+
     prefixes = (
         "北宋", "南宋", "宋代", "尚书省", "枢密院", "三司",
         "户部左曹", "户部右曹", "殿中省尚食局太官局", "殿中省", "在京", "行在",
@@ -295,8 +335,17 @@ def strict_matches_focal(candidate: str, focal_title: str) -> bool:
         return False
 
     if len(cs) >= 2 and len(fs) >= 2:
-        if cs.endswith(fs) or fs.endswith(cs):
-            return True
+        # 严禁将带单一区分性方位/副贰前缀的官名或分司与未带前缀的本体混淆（如 右中大夫≠中大夫、左朝散大夫≠朝散大夫、东八作司≠八作司、副使≠使），
+        # 但允许“东西/南北/左右/上下”并举统称与无方位本体匹配（如 东、西八作司 ↔ 八作司）。
+        single_distinguish = {"左", "右", "东", "西", "南", "北", "上", "下", "前", "后", "正", "副", "同", "权", "大", "小", "试", "守", "行"}
+        if cs.endswith(fs):
+            diff = cs[:-len(fs)]
+            if diff not in single_distinguish:
+                return True
+        if fs.endswith(cs):
+            diff = fs[:-len(cs)]
+            if diff not in single_distinguish:
+                return True
 
     # 超长复合机构名（如“都大提举成都府、利州、陕西等路茶事司兼提举陕西买马、监牧司”与其倒序略称）：按字符交集比匹配
     if len(cs) >= 8 and len(fs) >= 8:
@@ -319,7 +368,8 @@ def verify_quotes(quotes: list[Any], haystacks: list[str]) -> tuple[list[dict[st
     for q in quotes or []:
         text = q.get("text", "") if isinstance(q, dict) else str(q)
         qn = normalize_quote_text(text)
-        ok = bool(qn) and len(qn) >= 4 and any(qn in h for h in norm_hays if h)
+        min_len = 3 if qn.endswith(("置", "罢", "废", "省", "改", "复")) else 4
+        ok = bool(qn) and len(qn) >= min_len and any(qn in h for h in norm_hays if h)
         if ok:
             any_ok = True
         details.append({"quote": text, "verbatim": ok})
@@ -403,16 +453,16 @@ def derive_lifecycle_effect(
             elif in_tgt and not in_src:
                 focal_activated = True
         elif kind == "Merge":
-            if in_src and not in_tgt and op.get("source_continues") is False:
+            if in_src and not in_tgt and (op.get("source_continues") is False or (op.get("source_continues") is None and life == "deactivate")):
                 focal_deactivated = True
             elif in_tgt and not in_src and op.get("merge_target_existed") is False:
                 focal_activated = True
         elif kind == "Split":
-            if in_src and not in_tgt and op.get("mother_continues") is False:
+            if in_src and not in_tgt and (op.get("mother_continues") is False or (op.get("mother_continues") is None and life == "deactivate")):
                 focal_deactivated = True
             elif in_tgt and not in_src:
                 focal_activated = True
-        elif kind == "Add" and in_tgt and not op.get("sub_entity_scope"):
+        elif kind == "Add" and in_tgt and (focal_type == "官职" or not op.get("sub_entity_scope")):
             focal_activated = True
 
     if focal_deactivated and not focal_activated:
@@ -558,17 +608,19 @@ def derive_subtypes_for_timepoint(
             focal_type == "官职"
             and (
                 strict_matches_focal(str(x.get("office") or ""), focal_title)
+                or strict_matches_focal(str(x.get("holder") or ""), focal_title)
                 or strict_matches_focal(str(x.get("institution") or ""), focal_title)
             )
         )
     ]
     has_focal_concurrent = any(
-        x.get("op") == "Assign" and x.get("binding_mode") in ("concurrent", "joint_shared")
+        x.get("binding_mode") in ("concurrent", "joint_shared")
+        or (x.get("holder_type") == "office" and x.get("holder") and x.get("office"))
         for x in focal_es
     ) or any(
         op.get("op") == "Retype" and op.get("attr") == "staffing_mode"
         and strict_matches_focal(str(op.get("target") or ""), focal_title)
-        and any(k in str(op.get("to_val") or "") for k in ("兼", "通领", "合置", "权"))
+        and any(k in str(op.get("to_val") or "") for k in ("兼", "通领", "合置", "权", "专", "独置", "复专"))
         for op in axis_d
     )
 
@@ -606,7 +658,7 @@ def derive_subtypes_for_timepoint(
                 elif sub_ok:
                     add_st("罢废", "下属子机构罢废")
             elif kind == "Convert":
-                add_st("改置", "下属子机构改置" if (sub_ok and not in_src and not in_tgt) else None)
+                add_st("机构改置", "下属子机构改置" if (sub_ok and not in_src and not in_tgt) else None)
             elif kind == "Split":
                 mc = op.get("mother_continues")
                 attached_as_sub = any(
@@ -647,14 +699,13 @@ def derive_subtypes_for_timepoint(
                 if kind == "Add":
                     add_st("增置职位")
                 elif kind == "Remove":
-                    # 仅当存在明确的 staffing_mode→兼领 转型且本次裁省的是单一专官（或与 Revoke(E_S,dedicated) 同名）时归改为兼领，避免吞掉其他同时裁省的官职！
                     has_mode_retype = any(
                         d.get("op") == "Retype" and d.get("attr") == "staffing_mode"
                         and any(k in str(d.get("to_val") or "") for k in ("兼", "通领", "合置", "权"))
                         for d in axis_d
                     )
                     if has_focal_concurrent and (has_mode_retype or len(srcs) <= 1):
-                        add_st("改为兼领")
+                        add_st("官职兼领与复专")
                     else:
                         add_st("省罢职位")
                 elif kind == "Convert":
@@ -673,7 +724,7 @@ def derive_subtypes_for_timepoint(
                         add_st("复置" if op.get("is_restore") else "始置", "官职建置")
                 elif kind == "Remove":
                     if not es_reassigned:
-                        add_st("省罢职位", "官职裁省")
+                        add_st("罢废", "官职裁省")
                 elif kind == "Convert":
                     add_st("职位改置")
                 elif kind == "Split":
@@ -682,8 +733,10 @@ def derive_subtypes_for_timepoint(
                     add_st("职位合并")
 
         elif et == "duty":
-            if kind in ("Split", "Merge"):
-                add_st("职事分掌／合掌与共掌")
+            if kind == "Split":
+                add_st("职事分掌")
+            elif kind == "Merge":
+                add_st("职事合掌")
 
     # ── Axis B ───────────────────────────────────────────────────────────────
     if axis_b:
@@ -730,20 +783,28 @@ def derive_subtypes_for_timepoint(
         es_revokes = [x for x in focal_es if x.get("op") == "Revoke"]
         if focal_type == "机构":
             if has_focal_concurrent:
-                add_st("改为兼领")
+                add_st("官职兼领与复专")
             else:
                 if es_assigns and not any(op.get("entity_type") == "office" and op.get("op") == "Add" for op in axis_a):
                     if any(x.get("cross_institution") for x in es_assigns):
-                        add_st("多头统属／兼管")
+                        add_st("官职兼领与复专")
                     else:
                         add_st("增置职位")
                 if es_revokes and not any(op.get("entity_type") == "office" and op.get("op") == "Remove" for op in axis_a):
                     add_st("省罢职位")
         else:
-            if es_assigns:
-                add_st("官职跨机构兼领／兼管与归属变更")
+            if has_focal_concurrent:
+                add_st("官职兼领与复专")
+            elif es_assigns and es_revokes:
+                add_st("官职归属变更")
+            elif es_assigns:
+                if any(x.get("cross_institution") for x in es_assigns):
+                    add_st("官职归属变更")
+                elif not any(op.get("entity_type") == "office" and op.get("op") == "Add" for op in axis_a):
+                    add_st("官职归属变更")
             elif es_revokes:
-                add_st("省罢职位")
+                if not any(op.get("entity_type") == "office" and op.get("op") == "Remove" for op in axis_a):
+                    add_st("省罢职位")
 
     if not focal_es and c_es and focal_type == "官职":
         if any(
@@ -751,7 +812,10 @@ def derive_subtypes_for_timepoint(
             and norm_name(str(x.get("institution") or "")) in norm_name(focal_title)
             for x in c_es
         ):
-            add_st("官职跨机构兼领／兼管与归属变更")
+            if any(x.get("binding_mode") in ("concurrent", "joint_shared") for x in c_es):
+                add_st("官职兼领与复专")
+            else:
+                add_st("官职归属变更")
 
     if c_ed:
         ed_assigns = [x for x in c_ed if x.get("op") == "Assign"]
@@ -769,37 +833,59 @@ def derive_subtypes_for_timepoint(
             and all(x.get("duty_scope_change") in ("split_divide", "merge_combine", "co_manage") for x in other_ed_assigns)
         )
 
+        focal_scopes = {
+            x.get("duty_scope_change")
+            for x in (focal_ed_assigns + focal_ed_revokes)
+            if x.get("duty_scope_change")
+        }
+
         if focal_type == "官职":
             if focal_ed_assigns or focal_ed_revokes:
-                add_st("官职职责变更")
+                if "split_divide" in focal_scopes:
+                    add_st("职事分掌")
+                if "merge_combine" in focal_scopes:
+                    add_st("职事合掌")
+                is_transfer_or_co = (
+                    bool(other_ed_assigns or other_ed_revokes)
+                    or bool(focal_scopes & {"transfer", "co_manage"})
+                )
+                if is_transfer_or_co:
+                    add_st("官职职事移交与共掌")
+                elif not (focal_scopes & {"split_divide", "merge_combine"}):
+                    add_st("官职职事增减")
             else:
                 for x in other_ed_assigns + other_ed_revokes:
                     companion_ops.append(f"他方职事:{x.get('op')}({x.get('holder')}:{x.get('duty')})")
         else:
             if collective_internal_split:
-                add_st("职事分掌／合掌与共掌")
+                other_scopes = {x.get("duty_scope_change") for x in other_ed_assigns}
+                if "merge_combine" in other_scopes:
+                    add_st("职事合掌")
+                elif "co_manage" in other_scopes and "split_divide" not in other_scopes:
+                    add_st("机构职事移交与共掌")
+                else:
+                    add_st("职事分掌")
             else:
-                focal_scopes = {
-                    x.get("duty_scope_change")
-                    for x in (focal_ed_assigns + focal_ed_revokes)
-                    if x.get("duty_scope_change")
-                }
-                if focal_scopes & {"split_divide", "merge_combine", "co_manage"}:
-                    add_st("职事分掌／合掌与共掌")
+                if "split_divide" in focal_scopes:
+                    add_st("职事分掌")
+                if "merge_combine" in focal_scopes:
+                    add_st("职事合掌")
+                if "co_manage" in focal_scopes:
+                    add_st("机构职事移交与共掌")
                 if "expand" in focal_scopes and not other_ed_revokes:
-                    add_st("职掌扩大")
+                    add_st("机构职事增减")
                 if "narrow" in focal_scopes and not other_ed_assigns:
-                    add_st("职掌收窄")
+                    add_st("机构职事增减")
                 if focal_ed_revokes:
                     if other_ed_assigns or "transfer" in focal_scopes:
-                        add_st("职事转出")
-                    elif "narrow" not in focal_scopes and "split_divide" not in focal_scopes:
-                        add_st("职掌收窄")
+                        add_st("机构职事移交与共掌", "职事转出")
+                    elif not (focal_scopes & {"narrow", "split_divide", "merge_combine", "co_manage"}):
+                        add_st("机构职事增减", "职掌收窄")
                 if focal_ed_assigns:
                     if other_ed_revokes or "transfer" in focal_scopes:
-                        add_st("职事转入")
-                    elif "expand" not in focal_scopes and "split_divide" not in focal_scopes and "co_manage" not in focal_scopes:
-                        add_st("职掌扩大")
+                        add_st("机构职事移交与共掌", "职事转入")
+                    elif not (focal_scopes & {"expand", "split_divide", "merge_combine", "co_manage"}):
+                        add_st("机构职事增减", "职掌扩大")
                 if not focal_ed_assigns and not focal_ed_revokes:
                     for x in other_ed_assigns + other_ed_revokes:
                         companion_ops.append(f"他司职事:{x.get('op')}({x.get('holder')}:{x.get('duty')})")
@@ -828,24 +914,72 @@ def derive_subtypes_for_timepoint(
             if et == "office" or (et != "institution" and focal_type == "官职"):
                 add_st("官职改称")
             else:
-                add_st("改名")
+                add_st("机构改名")
         elif attr == "quota":
             add_st("员额增减")
-        elif attr == "grade":
-            add_st("官职品级升降／兼领复专")
+        elif attr in ("grade", "officer_class", "type", "nature"):
+            add_st("官职品级与性质类别变更")
         elif attr == "staffing_mode":
             to_v = str(op.get("to_val") or "")
-            if any(k in to_v for k in ("兼", "通领", "合置", "权")):
-                add_st("改为兼领")
-            elif any(k in to_v for k in ("专", "独置", "复专")):
-                add_st("官职品级升降／兼领复专")
+            if any(k in to_v for k in ("兼", "通领", "合置", "权", "专", "独置", "复专")):
+                add_st("官职兼领与复专")
+            else:
+                add_st("官职品级与性质类别变更")
         elif attr == "appointee_qualification":
-            extra_notes.append(f"任职资格变更({op.get('from_val', '')}→{op.get('to_val', '')})")
+            if focal_type == "官职":
+                add_st("官职品级与性质类别变更", f"任职资格变更({op.get('from_val', '')}→{op.get('to_val', '')})")
+            else:
+                extra_notes.append(f"任职资格变更({op.get('from_val', '')}→{op.get('to_val', '')})")
+        elif attr == "other" and kind == "Retype" and focal_type == "官职":
+            add_st("官职品级与性质类别变更", f"制度属性变更({op.get('from_val', '')}→{op.get('to_val', '')})")
 
     if nominal or status == "nominal_state":
         add_st("名存实废")
 
-    # 兜底：若模型明确判定 status='song_change'，但因聚焦在上级机构（如三司领布库、驾部司接管提点左厢诸监司）或词条别名（三馆秘阁=崇文院）导致主匹配为空，避免误丢进待核
+    # 兜底 1：聚焦实体为官职，覆盖随机构启废、统称类官职增省/改置、复合名定员/类别变更
+    if not subtypes and status == "song_change" and focal_type == "官职":
+        life_raw = parsed.get("focal_lifecycle_effect")
+        f_norm = norm_name(focal_title)
+        if life_raw == "activate":
+            inst_adds = [op for op in axis_a if op.get("entity_type") == "institution" and op.get("op") == "Add"]
+            for op0 in inst_adds:
+                if any(norm_name(str(t)) and norm_name(str(t)) in f_norm for t in (op0.get("targets") or [])):
+                    add_st("复置" if op0.get("is_restore") else "始置", "官职随本司建置启用")
+                    break
+        elif life_raw == "deactivate":
+            inst_rems = [op for op in axis_a if op.get("entity_type") == "institution" and op.get("op") == "Remove"]
+            for op0 in inst_rems:
+                if any(norm_name(str(s)) and norm_name(str(s)) in f_norm for s in (op0.get("sources") or [])):
+                    add_st("罢废", "官职随本司罢废")
+                    break
+        if not subtypes:
+            off_a = [op for op in axis_a if op.get("entity_type") == "office"]
+            if off_a:
+                kinds = {op.get("op") for op in off_a}
+                if "Convert" in kinds:
+                    add_st("职位改置", "统称/别名官职改置")
+                elif "Split" in kinds:
+                    add_st("职位分拆", "统称/别名官职分拆")
+                elif "Merge" in kinds:
+                    add_st("职位合并", "统称/别名官职合并")
+                elif kinds == {"Add"}:
+                    if life_raw == "activate":
+                        add_st("复置" if any(op.get("is_restore") for op in off_a) else "始置", "统称/别名官职建置")
+                    else:
+                        add_st("增置职位", "统称类官职增设子目")
+                elif kinds == {"Remove"}:
+                    add_st("罢废" if life_raw == "deactivate" else "省罢职位", "统称/别名官职裁省")
+        if not subtypes and axis_d:
+            off_d = [op for op in axis_d if op.get("entity_type") in ("office", "edge_E_S")]
+            for op0 in off_d:
+                if op0.get("attr") == "quota":
+                    add_st("员额增减", "关联/统称官职定员调整")
+                elif op0.get("attr") in ("grade", "officer_class", "type", "nature", "appointee_qualification", "other"):
+                    add_st("官职品级与性质类别变更", "关联/统称官职类别调整")
+                elif op0.get("op") == "Rename" or op0.get("attr") == "name":
+                    add_st("官职改称", "复合/关联官名改称")
+
+    # 兜底 2：若模型明确判定 status='song_change'，但因聚焦在上级机构或词条别名导致主匹配为空，避免误丢进待核
     if not subtypes and status == "song_change" and focal_type == "机构":
         inst_b = [b for b in axis_b if b.get("edge_scope") == "inst_to_inst"]
         parent_b = [b for b in inst_b if strict_matches_focal(str(b.get("parent") or ""), focal_title)]
@@ -860,7 +994,7 @@ def derive_subtypes_for_timepoint(
                 op0 = inst_a[0]
                 k0 = op0.get("op")
                 if k0 == "Convert":
-                    add_st("改置", "别名/关联主机构改置")
+                    add_st("机构改置", "别名/关联主机构改置")
                 elif k0 == "Merge":
                     if op0.get("merge_target_existed") is True:
                         add_st("部分并入" if op0.get("source_continues") is True else "并入既有机构", "别名/关联主机构合并")
@@ -908,8 +1042,9 @@ def derive_subtypes_for_relation(
     source_title: str,
     target_title: str,
     haystacks: list[str],
+    entity_type: str = "机构",
 ) -> dict[str, Any]:
-    """将四轴原子 JSON 确定性推导为机构间前后演变关系（source → target）的规范细类与 relation_subtype。"""
+    """将四轴原子 JSON 确定性推导为机构间或官职间前后演变关系（source → target）的 32 规范细类与 relation_subtype。"""
     status = str(parsed.get("status") or "uncertain").strip()
     axis_a = [x for x in (parsed.get("axis_a") or []) if isinstance(x, dict)]
     axis_b = [x for x in (parsed.get("axis_b") or []) if isinstance(x, dict)]
@@ -939,53 +1074,98 @@ def derive_subtypes_for_relation(
     extra_notes: list[str] = []
 
     def add_st(label: str) -> None:
-        if label in CANONICAL_33 and label not in subtypes:
+        if label in CANONICAL_32 and label not in subtypes:
             subtypes.append(label)
 
     b_attach = [b for b in axis_b if b.get("op") == "Attach"]
+    et_want = "office" if entity_type == "官职" else "institution"
     for op in axis_a:
-        if op.get("entity_type") != "institution":
+        if op.get("entity_type") != et_want:
             continue
         kind = op.get("op")
-        if kind == "Convert":
-            add_st("改置")
-        elif kind == "Split":
-            mc = op.get("mother_continues")
-            if any(b.get("is_sub_creation") for b in b_attach):
-                add_st("分设下属机构")
-            elif mc is True:
-                add_st("分出独立机构")
-            else:
-                add_st("整体拆分为新机构")
-        elif kind == "Merge":
-            if op.get("merge_target_existed") is True:
-                add_st("部分并入" if op.get("source_continues") is True else "并入既有机构")
-            else:
-                add_st("合成新机构")
+        if et_want == "office":
+            if kind == "Convert":
+                add_st("职位改置")
+            elif kind == "Split":
+                add_st("职位分拆")
+            elif kind == "Merge":
+                add_st("职位合并")
+        else:
+            if kind == "Convert":
+                add_st("机构改置")
+            elif kind == "Split":
+                mc = op.get("mother_continues")
+                if any(b.get("is_sub_creation") for b in b_attach):
+                    add_st("分设下属机构")
+                elif mc is True:
+                    add_st("分出独立机构")
+                else:
+                    add_st("整体拆分为新机构")
+            elif kind == "Merge":
+                if op.get("merge_target_existed") is True:
+                    add_st("部分并入" if op.get("source_continues") is True else "并入既有机构")
+                else:
+                    add_st("合成新机构")
 
     for op in axis_d:
         if op.get("op") == "Rename" or op.get("attr") == "name":
-            add_st("改名")
+            add_st("官职改称" if et_want == "office" else "机构改名")
+        elif et_want == "office" and op.get("attr") in ("grade", "officer_class", "type", "nature", "appointee_qualification", "other"):
+            add_st("官职品级与性质类别变更")
+        elif op.get("attr") == "staffing_mode":
+            add_st("官职兼领与复专")
 
-    if any(b.get("is_multi_parent") for b in axis_b):
-        add_st("多头统属／兼管")
+    if et_want == "institution":
+        if any(b.get("is_multi_parent") for b in axis_b):
+            add_st("多头统属／兼管")
+        elif axis_b and not subtypes:
+            att = [b for b in axis_b if b.get("op") == "Attach"]
+            det = [b for b in axis_b if b.get("op") == "Detach"]
+            if any(b.get("becomes_independent") for b in det):
+                add_st("转为独立")
+            elif att and det:
+                add_st("改隶")
+            elif att:
+                add_st("划为下属")
     elif axis_b and not subtypes:
-        att = [b for b in axis_b if b.get("op") == "Attach"]
-        det = [b for b in axis_b if b.get("op") == "Detach"]
-        if any(b.get("becomes_independent") for b in det):
-            add_st("转为独立")
-        elif att and det:
-            add_st("改隶")
-        elif att:
-            add_st("划为下属")
+        if any(b.get("edge_scope") == "office_to_office" for b in axis_b):
+            add_st("官职内部上下级改隶")
+
+    c_es = [x for x in axis_c if x.get("edge_type") == "E_S"]
+    if c_es and not subtypes:
+        if any(x.get("binding_mode") in ("concurrent", "joint_shared") or x.get("holder_type") == "office" for x in c_es):
+            add_st("官职兼领与复专")
+        elif et_want == "office":
+            add_st("官职归属变更")
 
     c_ed = [x for x in axis_c if x.get("edge_type") == "E_D"]
-    if c_ed and not (set(subtypes) & {"并入既有机构", "合成新机构", "部分并入", "整体拆分为新机构", "分出独立机构", "分设下属机构", "改置"}):
+    if c_ed and not (set(subtypes) & {"并入既有机构", "合成新机构", "部分并入", "整体拆分为新机构", "分出独立机构", "分设下属机构", "机构改置", "职位改置", "职位分拆", "职位合并"}):
         rev_src = any(x.get("op") == "Revoke" and strict_matches_focal(str(x.get("holder") or ""), source_title) for x in c_ed)
         ass_tgt = any(x.get("op") == "Assign" and strict_matches_focal(str(x.get("holder") or ""), target_title) for x in c_ed)
         if rev_src or ass_tgt:
-            add_st("职事转出")
-            add_st("职事转入")
+            add_st("官职职事移交与共掌" if et_want == "office" else "机构职事移交与共掌")
+
+    # 关系侧兜底：处理 Add/Remove 组合替代（改置）、单纯启废或随机构合并导致的官职并替
+    if not subtypes:
+        want_ops = [op for op in axis_a if op.get("entity_type") == et_want]
+        kinds = {op.get("op") for op in want_ops}
+        if "Remove" in kinds and "Add" in kinds:
+            add_st("职位改置" if et_want == "office" else "机构改置")
+        elif kinds == {"Remove"}:
+            add_st("罢废")
+        elif kinds == {"Add"}:
+            if et_want == "institution" and any(op.get("sub_entity_scope") for op in want_ops):
+                add_st("分设下属机构")
+            else:
+                add_st("复置" if any(op.get("is_restore") for op in want_ops) else "始置")
+        elif et_want == "office":
+            inst_ops = [op for op in axis_a if op.get("entity_type") == "institution"]
+            if any(op.get("op") == "Merge" for op in inst_ops):
+                add_st("职位合并")
+            elif any(op.get("op") == "Split" for op in inst_ops):
+                add_st("职位分拆")
+            elif any(op.get("op") == "Convert" for op in inst_ops):
+                add_st("职位改置")
 
     if not subtypes:
         subtypes.append("待核")
@@ -993,11 +1173,11 @@ def derive_subtypes_for_relation(
 
     groups: list[str] = []
     for st in subtypes:
-        g = SUBTYPE_TO_GROUP_33.get(st, "待核")
+        g = SUBTYPE_TO_GROUP_32.get(st, "待核")
         if g not in groups:
             groups.append(g)
 
-    sug_rel_sub = next((SUBTYPE_TO_RELATION_SUBTYPE_33[s] for s in subtypes if s in SUBTYPE_TO_RELATION_SUBTYPE_33), None)
+    sug_rel_sub = next((SUBTYPE_TO_RELATION_SUBTYPE_32[s] for s in subtypes if s in SUBTYPE_TO_RELATION_SUBTYPE_32), None)
     review_status = "待核" if ("待核" in subtypes or not any_quote_ok) else "已归类"
     return {
         "focal_groups": groups, "focal_subtypes": subtypes, "review_status": review_status,
@@ -1076,9 +1256,10 @@ def load_candidates(
                 "dir": "in", "rt": r["relation_type"] or "", "sub": r["relation_subtype"] or "",
                 "other": s_tp["title"], "other_type": s_tp["entity_type"], "other_time": s_tp["time"],
             })
-            if r["relation_type"] == "前后演变" and s_tp["entity_type"] == "机构" and t_tp["entity_type"] == "机构":
+            if r["relation_type"] == "前后演变" and s_tp["entity_type"] == t_tp["entity_type"] and s_tp["entity_type"] in ("机构", "官职"):
                 inst_evol_rels.append({
                     "id": r["id"],
+                    "entity_type": s_tp["entity_type"],
                     "source_entity_id": s_tp["entity_id"],
                     "target_entity_id": t_tp["entity_id"],
                     "source_tp_id": s_tp["id"],
@@ -1106,6 +1287,13 @@ def load_candidates(
         ev = tp["event"]
         return any(k in ev for k in ("品", "兼领", "兼管", "改", "升", "降", "罢", "分", "并"))
 
+    def is_off_complex(tp: dict[str, Any]) -> bool:
+        if tp["event_type"] in ("staffing_change", "reorganize", "split", "merge", "incorporate", "duty_transfer", "affiliation_change"):
+            return True
+        if tp["event_type"] == "record" and is_off_suspect_record(tp):
+            return True
+        return False
+
     def is_targeted_inst(tp: dict[str, Any]) -> bool:
         ct = tp["old_change_type"]
         rs = tp["old_review_status"]
@@ -1131,7 +1319,8 @@ def load_candidates(
     else:
         want_inst = scope in ("inst_phase1", "inst_timepoints", "all")
         want_targeted_inst = scope in ("targeted_inst", "targeted_all")
-        want_off = scope in ("off_phase2", "targeted_all", "all")
+        want_off = scope in ("off_phase2", "off_and_rels", "targeted_all", "all")
+        want_off_complex = scope in ("off_complex",)
         for tid, tp in tp_all.items():
             et = tp["entity_type"]
             keep = False
@@ -1141,6 +1330,8 @@ def load_candidates(
                 keep = is_targeted_inst(tp)
             elif et == "官职" and want_off:
                 keep = (tp["event_type"] != "record") or is_off_suspect_record(tp)
+            elif et == "官职" and want_off_complex:
+                keep = is_off_complex(tp)
             if keep:
                 item = dict(tp)
                 item["timeline_context"] = _window_timeline(timeline_by_entity[tp["entity_id"]], tid)
@@ -1150,8 +1341,13 @@ def load_candidates(
     selected_rels: list[dict[str, Any]] = []
     if rel_ids is not None:
         selected_rels = [r for r in inst_evol_rels if r["id"] in rel_ids]
-    elif tp_ids is None and scope in ("inst_phase1", "inst_relations", "all"):
-        selected_rels = inst_evol_rels
+    elif tp_ids is None:
+        if scope in ("inst_phase1", "inst_relations"):
+            selected_rels = [r for r in inst_evol_rels if r["entity_type"] == "机构"]
+        elif scope in ("off_relations",):
+            selected_rels = [r for r in inst_evol_rels if r["entity_type"] == "官职"]
+        elif scope in ("evol_relations", "off_and_rels", "all"):
+            selected_rels = inst_evol_rels
 
     return selected_tps, selected_rels
 
@@ -1215,13 +1411,14 @@ def build_rel_messages(rel: dict[str, Any], dict_index: dict) -> tuple[list[dict
     if not cites_lines:
         cites_lines = ["（该关系无独立引文，请结合两端时间点引文与辞典原文判断）"]
 
+    et_label = rel.get("entity_type") or "机构"
     user_msg = (
-        f"【待判机构前后演变关系】R{rel['id']}\n"
-        f"来源机构：{rel['source_title']}｜时间：{rel['source_time']}｜摘要：{rel['source_event']}\n"
-        f"目标机构：{rel['target_title']}｜时间：{rel['target_time']}｜摘要：{rel['target_event']}\n"
+        f"【待判{et_label}前后演变关系】R{rel['id']}\n"
+        f"来源{et_label}：{rel['source_title']}｜时间：{rel['source_time']}｜摘要：{rel['source_event']}\n"
+        f"目标{et_label}：{rel['target_title']}｜时间：{rel['target_time']}｜摘要：{rel['target_event']}\n"
         f"库内关系引文：\n" + "\n".join(cites_lines) + "\n\n"
         f"【相关《宋代官制辞典》原文】\n{dict_text}\n\n"
-        f"请严格依据辞典原文与引文，判断来源机构到目标机构之间真实发生的演变，输出四轴原子演变 JSON。"
+        f"请严格依据辞典原文与引文，判断来源{et_label}到目标{et_label}之间真实发生的演变，输出四轴原子演变 JSON。"
     )
     haystacks = (
         [dict_text]
@@ -1239,6 +1436,41 @@ def make_fingerprint(kind: str, item_id: int, messages: list[dict[str, str]], mo
 
 # ── 模型调用与旁路 SQLite ────────────────────────────────────────────────────
 
+def _open_with_route(
+    req: urllib.request.Request,
+    *,
+    url: str,
+    ssl_ctx: Any,
+    connect_ip: str | None = None,
+    timeout: int = 180,
+):
+    """支持可选直连 IP（如 bigdata IPv6 路由），保持完整 TLS 主机名校验。"""
+    if not connect_ip:
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx)
+    expected_host = urllib.parse.urlsplit(url).hostname
+    if urllib.parse.urlsplit(req.full_url).hostname != expected_host:
+        raise ValueError("direct route hostname mismatch")
+
+    class DirectHTTPSConnection(http.client.HTTPSConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if self.host != expected_host:
+                raise ValueError("direct route connection hostname mismatch")
+            orig_connect = self._create_connection
+            self._create_connection = (
+                lambda address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None: orig_connect(
+                    (connect_ip, address[1]), timeout, source_address
+                )
+            )
+
+    class DirectHTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            return self.do_open(DirectHTTPSConnection, request, context=ssl_ctx)
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DirectHTTPSHandler())
+    return opener.open(req, timeout=timeout)
+
+
 def call_llm(
     messages: list[dict[str, str]],
     *,
@@ -1246,6 +1478,7 @@ def call_llm(
     key: str,
     model: str,
     ssl_ctx: Any,
+    connect_ip: str | None = None,
     attempts: int = 4,
 ) -> tuple[str, dict[str, Any]]:
     payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 2048}
@@ -1262,7 +1495,7 @@ def call_llm(
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=180, context=ssl_ctx) as resp:
+            with _open_with_route(req, url=url, ssl_ctx=ssl_ctx, connect_ip=connect_ip, timeout=180) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"], (data.get("usage") or {})
         except urllib.error.HTTPError as err:
@@ -1382,6 +1615,124 @@ def open_output_db(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def recompute_existing_judgments(entries_db: Path, dictionary_db: Path, output_db: Path) -> dict[str, int]:
+    """零 API 成本：用最新确定性 32 细类推导引擎重算旁路库中已落盘的 TimepointJudgments / RelationJudgments。"""
+    tps, rels = load_candidates(entries_db, scope="all")
+    tp_map = {t["id"]: t for t in tps}
+    # 兼容非候选集（如测试样本/静态 record）也全量加载
+    with closing(sqlite3.connect(f"file:{entries_db.resolve()}?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        cites_map: dict[tuple[str, int], list[dict[str, str]]] = {}
+        for r in db.execute(
+            "SELECT target_table, target_id, citation, quotation FROM Citations "
+            "WHERE target_table IN ('Timepoints', 'Relationships') ORDER BY id"
+        ):
+            cites_map.setdefault((r["target_table"], r["target_id"]), []).append({
+                "citation": r["citation"] or "",
+                "quotation": r["quotation"] or "",
+            })
+        for r in db.execute("""
+            SELECT t.id, t.entity_id, e.title, e.type AS entity_type, t.time, t.event,
+                   t.event_type, t.lifecycle_effect, t.duty_state, t.change_type, t.change_review_status
+            FROM Timepoints t JOIN Entities e ON e.id = t.entity_id
+        """):
+            if r["id"] not in tp_map:
+                tp_map[r["id"]] = {
+                    "id": r["id"], "entity_id": r["entity_id"], "title": r["title"] or "",
+                    "entity_type": r["entity_type"] or "", "time": r["time"] or "", "event": r["event"] or "",
+                    "event_type": r["event_type"] or "", "lifecycle_effect": r["lifecycle_effect"] or "",
+                    "duty_state": r["duty_state"] or "", "old_change_type": r["change_type"] or "",
+                    "old_review_status": r["change_review_status"] or "",
+                    "citations": cites_map.get(("Timepoints", r["id"]), []),
+                    "timeline_context": [], "relations": [],
+                }
+    rel_map = {r["id"]: r for r in rels}
+    dict_index = B.load_dictionary_index(dictionary_db)
+    out_conn = open_output_db(output_db)
+    out_conn.row_factory = sqlite3.Row
+
+    tp_rows = list(out_conn.execute("SELECT * FROM TimepointJudgments WHERE error = '' AND atomic_json IS NOT NULL"))
+    tp_updated = 0
+    for row in tp_rows:
+        tid = row["timepoint_id"]
+        tp = tp_map.get(tid)
+        if not tp:
+            continue
+        parsed = json.loads(row["atomic_json"])
+        _, hays = build_tp_messages(tp, dict_index)
+        derived = derive_subtypes_for_timepoint(
+            parsed,
+            focal_title=tp["title"],
+            focal_type=tp["entity_type"],
+            haystacks=hays,
+            old_event_type=tp["event_type"],
+            old_lifecycle_effect=tp["lifecycle_effect"],
+        )
+        out_conn.execute(
+            """UPDATE TimepointJudgments
+               SET focal_groups=?, focal_subtypes=?, review_status=?,
+                   suggested_event_type=?, suggested_lifecycle_effect=?, suggested_duty_state=?,
+                   companion_ops_json=?, extra_notes_json=?, consistency_warnings_json=?,
+                   quotes_json=?, quote_verbatim=?
+               WHERE timepoint_id=?""",
+            (
+                "、".join(derived.get("focal_groups") or []),
+                "、".join(derived.get("focal_subtypes") or []),
+                derived.get("review_status") or "",
+                derived.get("suggested_event_type"),
+                derived.get("suggested_lifecycle_effect"),
+                derived.get("suggested_duty_state"),
+                json.dumps(derived.get("companion_ops") or [], ensure_ascii=False),
+                json.dumps(derived.get("extra_notes") or [], ensure_ascii=False),
+                json.dumps(derived.get("consistency_warnings") or [], ensure_ascii=False),
+                json.dumps(derived.get("quote_checks") or [], ensure_ascii=False),
+                int(bool(derived.get("any_quote_verbatim"))),
+                tid,
+            ),
+        )
+        tp_updated += 1
+
+    rel_rows = list(out_conn.execute("SELECT * FROM RelationJudgments WHERE error = '' AND atomic_json IS NOT NULL"))
+    rel_updated = 0
+    for row in rel_rows:
+        rid = row["relation_id"]
+        rel = rel_map.get(rid)
+        if not rel:
+            continue
+        parsed = json.loads(row["atomic_json"])
+        _, hays = build_rel_messages(rel, dict_index)
+        derived = derive_subtypes_for_relation(
+            parsed,
+            source_title=rel["source_title"],
+            target_title=rel["target_title"],
+            haystacks=hays,
+            entity_type=rel.get("entity_type") or "机构",
+        )
+        out_conn.execute(
+            """UPDATE RelationJudgments
+               SET focal_groups=?, focal_subtypes=?, review_status=?,
+                   suggested_relation_subtype=?, extra_notes_json=?, consistency_warnings_json=?,
+                   quotes_json=?, quote_verbatim=?
+               WHERE relation_id=?""",
+            (
+                "、".join(derived.get("focal_groups") or []),
+                "、".join(derived.get("focal_subtypes") or []),
+                derived.get("review_status") or "",
+                derived.get("suggested_relation_subtype"),
+                json.dumps(derived.get("extra_notes") or [], ensure_ascii=False),
+                json.dumps(derived.get("consistency_warnings") or [], ensure_ascii=False),
+                json.dumps(derived.get("quote_checks") or [], ensure_ascii=False),
+                int(bool(derived.get("any_quote_verbatim"))),
+                rid,
+            ),
+        )
+        rel_updated += 1
+
+    out_conn.commit()
+    out_conn.close()
+    return {"tp_updated": tp_updated, "rel_updated": rel_updated}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--entries-db", type=Path, default=DEFAULT_ENTRIES_DB)
@@ -1389,17 +1740,29 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--output-db", type=Path, default=DEFAULT_OUTPUT_DB)
     ap.add_argument(
         "--scope",
-        choices=("targeted_inst", "targeted_all", "inst_phase1", "inst_timepoints", "inst_relations", "off_phase2", "all"),
+        choices=(
+            "targeted_inst", "targeted_all", "inst_phase1", "inst_timepoints",
+            "inst_relations", "off_relations", "evol_relations",
+            "off_complex", "off_phase2", "off_and_rels", "all",
+        ),
         default="targeted_inst",
     )
     ap.add_argument("--tp-ids", help="逗号分隔，仅跑指定时间点 ID")
     ap.add_argument("--rel-ids", help="逗号分隔，仅跑指定关系 ID")
     ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--route-file", type=Path, help="可选路由 JSON（含 url、connect_ip），用于 bigdata 服务器直连")
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--limit", type=int, default=0, help="最多执行多少项（0 为不限）")
     ap.add_argument("--redo", action="store_true", help="忽略已有缓存指纹强制重跑")
+    ap.add_argument("--skip-existing-ok", action="store_true", help="跳过旁路库中已成功（error=''）的记录，不论提示词版本")
+    ap.add_argument("--recompute-existing", action="store_true", help="零 API 成本：用最新推导引擎重算旁路库已有记录后退出")
     ap.add_argument("--dry-run", action="store_true", help="仅统计待执行任务数，不调用模型")
     args = ap.parse_args(argv)
+
+    if args.recompute_existing:
+        res = recompute_existing_judgments(args.entries_db, args.dictionary_db, args.output_db)
+        print(f"[重算完成] tp_updated={res['tp_updated']} rel_updated={res['rel_updated']} -> {args.output_db}", flush=True)
+        return 0
 
     tp_id_set = {int(x) for x in args.tp_ids.split(",") if x.strip()} if args.tp_ids else None
     rel_id_set = {int(x) for x in args.rel_ids.split(",") if x.strip()} if args.rel_ids else None
@@ -1427,14 +1790,18 @@ def main(argv: list[str] | None = None) -> int:
     for tp in tps:
         msgs, hays = build_tp_messages(tp, dict_index)
         fp = make_fingerprint("tp", tp["id"], msgs, args.model)
-        if not args.redo and done_tp_fp.get(tp["id"]) == fp:
+        if not args.redo and (
+            done_tp_fp.get(tp["id"]) == fp or (args.skip_existing_ok and tp["id"] in done_tp_fp)
+        ):
             skipped += 1
             continue
         tasks.append(("tp", tp, msgs, hays, fp))
     for rel in rels:
         msgs, hays = build_rel_messages(rel, dict_index)
         fp = make_fingerprint("rel", rel["id"], msgs, args.model)
-        if not args.redo and done_rel_fp.get(rel["id"]) == fp:
+        if not args.redo and (
+            done_rel_fp.get(rel["id"]) == fp or (args.skip_existing_ok and rel["id"] in done_rel_fp)
+        ):
             skipped += 1
             continue
         tasks.append(("rel", rel, msgs, hays, fp))
@@ -1450,11 +1817,28 @@ def main(argv: list[str] | None = None) -> int:
         out_conn.close()
         return 0
 
-    import rejudge_event_types as R  # 延迟导入
+    route_cfg: dict[str, Any] = {}
+    if args.route_file and args.route_file.exists():
+        route_cfg = json.loads(args.route_file.read_text(encoding="utf-8"))
 
-    api_key = R.read_env_key("SUB2API_API_KEY")
+    api_key = os.environ.get("SUB2API_API_KEY", "").strip()
+    api_url = os.environ.get("SUB2API_API_URL", "").strip() or str(route_cfg.get("url") or "").strip()
+    connect_ip = os.environ.get("SUB2API_CONNECT_IP", "").strip() or str(route_cfg.get("connect_ip") or "").strip() or None
+    ssl_ctx: Any = None
+    if not api_key or not api_url:
+        import rejudge_event_types as R  # 延迟导入
+        api_key = api_key or R.read_env_key("SUB2API_API_KEY")
+        api_url = api_url or R.DEFAULT_URL
+        ssl_ctx = R.SSL_CONTEXT
+    if ssl_ctx is None:
+        try:
+            import certifi
+            ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            ssl_ctx = ssl.create_default_context()
     if not api_key:
         raise RuntimeError("未找到 SUB2API_API_KEY，无法调用模型")
+    print(f"[路由] url={api_url} direct_ip={bool(connect_ip)}", flush=True)
 
     def _on_signal(signum, _frame):
         print(f"\n[中断信号 {signum}] 等待当前在途请求落盘后退出…", flush=True)
@@ -1476,7 +1860,9 @@ def main(argv: list[str] | None = None) -> int:
         derived: dict[str, Any] = {}
         usage: dict[str, Any] = {}
         try:
-            raw, usage = call_llm(msgs, url=R.DEFAULT_URL, key=api_key, model=args.model, ssl_ctx=R.SSL_CONTEXT)
+            raw, usage = call_llm(
+                msgs, url=api_url, key=api_key, model=args.model, ssl_ctx=ssl_ctx, connect_ip=connect_ip
+            )
             parsed = parse_json_obj(raw)
             if kind == "tp":
                 derived = derive_subtypes_for_timepoint(
@@ -1489,7 +1875,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 derived = derive_subtypes_for_relation(
-                    parsed, source_title=item["source_title"], target_title=item["target_title"], haystacks=hays
+                    parsed,
+                    source_title=item["source_title"],
+                    target_title=item["target_title"],
+                    haystacks=hays,
+                    entity_type=item.get("entity_type") or "机构",
                 )
         except Exception as exc:
             err = str(exc)[:400]

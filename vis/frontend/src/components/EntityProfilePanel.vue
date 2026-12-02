@@ -1,9 +1,9 @@
 <template>
-  <section v-if="groups.length" class="profile-panel" aria-label="制度信息">
+  <section v-if="groups.length" class="profile-panel" :aria-label="t('vue.entityProfilePanel.institutionalInformation')">
     <header class="profile-heading">
-      <h2>制度信息</h2>
+      <h2>{{ t('vue.entityProfilePanel.institutionalInformation') }}</h2>
       <svg class="profile-title-rule" width="190" height="57" viewBox="0 0 190 57" aria-hidden="true"><line x1="1.65" x2="174.4" y1="48.81" y2="48.81" /></svg>
-      <button class="profile-fold" type="button" :aria-expanded="!folded" :title="folded ? '展开制度信息' : '收起制度信息'" @click="folded = !folded">
+      <button class="profile-fold" type="button" :aria-expanded="!folded" :title="folded ? t('vue.entityProfilePanel.expandInstitutionalInformation') : t('vue.entityProfilePanel.collapseInstitutionalInformation')" @click="folded = !folded">
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path :d="folded ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
       </button>
     </header>
@@ -11,27 +11,34 @@
       <article v-for="group in groups" :key="group.id" class="profile-entity">
         <h3 v-if="groups.length > 1">{{ group.title }}</h3>
         <section v-if="group.rows.aliases.length" class="profile-block">
-          <h4>别称</h4>
+          <h4>{{ t('vue.entityProfilePanel.alternativeNames') }}</h4>
           <p class="profile-aliases">
-            <span v-for="alias in group.rows.aliases" :key="alias.id" class="profile-alias" :title="evidenceTitle(alias)">{{ alias.alias }}<small>{{ alias.kind }}{{ alias.period ? ` · ${alias.period}` : '' }}</small></span>
+            <span v-for="alias in group.rows.aliases" :key="alias.id" class="profile-alias" :title="evidenceTitle(alias)">{{ alias.alias }}<small>{{ label(alias.kind) }}{{ alias.period ? ` · ${alias.period}` : '' }}</small></span>
           </p>
         </section>
         <section v-if="group.rows.classes.length" class="profile-block">
-          <h4>官职类别与品级</h4>
+          <h4>{{ t('vue.entityProfilePanel.officeCategoryAndRank') }}</h4>
           <p v-for="row in group.rows.classes" :key="row.id" class="profile-line" :title="evidenceTitle(row)">
             <span class="profile-time">{{ row.time }}</span>
-            <span>{{ [row.nature, row.system, row.grade].filter(Boolean).join(' · ') }}</span>
+            <span>{{ [row.nature, row.system, row.grade].filter(Boolean).map(label).join(' · ') }}</span>
           </p>
         </section>
         <section v-if="group.rows.duties.length" class="profile-block">
-          <h4>职掌</h4>
+          <h4>{{ t('vue.entityProfilePanel.duties') }}</h4>
           <p v-for="fact in group.rows.duties" :key="fact.id" class="profile-line" :title="evidenceTitle(fact)">
             <span class="profile-time">{{ fact.time }}</span>
-            <span>{{ fact.content }}<template v-if="fact.ref_title">（兼管 {{ fact.ref_title }}）</template></span>
+            <span><small v-if="fact.dutyState === 'residual'" class="duty-badge">{{ t('vue.entityProfilePanel.nominalOfficeRetained') }}</small><small v-else-if="fact.dutyState === 'added'" class="duty-badge">{{ t('vue.entityProfilePanel.add') }}</small>{{ fact.content }}<template v-if="fact.ref_title">{{ t('vue.entityProfilePanel.alsoOversees', { value1: fact.ref_title }) }}</template></span>
+          </p>
+        </section>
+        <section v-if="group.rows.dutyHolders?.length" class="profile-block">
+          <h4>{{ t('vue.entityProfilePanel.officeResponsible') }}</h4>
+          <p v-for="fact in group.rows.dutyHolders" :key="fact.id" class="profile-line" :title="evidenceTitle(fact)">
+            <span class="profile-time">{{ fact.time }}</span>
+            <span><template v-if="fact.ref_title">{{ fact.ref_title }}：</template>{{ fact.content }}</span>
           </p>
         </section>
         <section v-if="group.rows.appointments.length" class="profile-block">
-          <h4>任职形态</h4>
+          <h4>{{ t('vue.entityProfilePanel.appointmentArrangements') }}</h4>
           <p v-for="fact in group.rows.appointments" :key="fact.id" class="profile-line" :title="evidenceTitle(fact)">
             <span class="profile-time">{{ fact.time }}</span>
             <span>{{ fact.content || fact.holder }}</span>
@@ -43,6 +50,7 @@
 </template>
 
 <script setup>
+import { t, label } from '../text/dict.js';
 /**
  * 右栏实体制度信息面板：按实体聚合展示品秩、员额、职掌、治所等制度属性时间线及其引文悬停提示。
  */
@@ -55,7 +63,7 @@ const groups = computed(() => {
   const data = toRaw(props.data);
   const titles = new Map((data?.entities || []).map(entity => [String(entity.id), entity.title]));
   return [...new Set(props.entityIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))]
-    .map(id => ({ id, title: titles.get(String(id)) || '实体名称未载', rows: entityProfileRows(data, id) }))
+    .map(id => ({ id, title: titles.get(String(id)) || t('vue.entityProfilePanel.unnamedEntity'), rows: entityProfileRows(data, id) }))
     .filter(group => hasProfileContent(group.rows));
 });
 // 悬停显示原文与出处，不另占版面
@@ -67,7 +75,7 @@ const groups = computed(() => {
 function evidenceTitle(item) {
   const quotes = [item.quotation, ...(item.citations || []).map(c => c.quotation)].filter(Boolean);
   const sources = (item.citations || []).map(c => c.citation).filter(Boolean);
-  return [...new Set(quotes)].join('\n') + (sources.length ? `\n出处：${[...new Set(sources)].join('；')}` : '');
+  return [...new Set(quotes)].join('\n') + (sources.length ? '\n' + t('vue.entityRelationsPanel.source', { value1: [...new Set(sources)].join('；') }) : '');
 }
 </script>
 
@@ -91,4 +99,5 @@ p { margin: 0; }
 .profile-aliases { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; line-height: 1.6; }
 .profile-alias { cursor: help; }
 .profile-alias small { margin-left: 3px; color: #918069; font-size: 11px; }
+.duty-badge { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 2px; background: #e6dcd4; color: #563905; font-size: 10.5px; line-height: 16px; vertical-align: baseline; }
 </style>

@@ -22,6 +22,12 @@ class TestAtomicDerivation(unittest.TestCase):
         self.assertFalse(A.strict_matches_focal("银台司封驳房", "给事中"))
         self.assertFalse(A.strict_matches_focal("殿中省六尚局", "太官令"))
         self.assertTrue(A.strict_matches_focal("八作司", "东、西八作司"))
+        # 单向方位/副贰前缀不能与无前缀本体混淆，但并举词条可匹配任一分项
+        self.assertFalse(A.strict_matches_focal("中大夫", "右中大夫"))
+        self.assertFalse(A.strict_matches_focal("左朝散大夫", "朝散大夫"))
+        self.assertFalse(A.strict_matches_focal("东八作司", "八作司"))
+        self.assertTrue(A.strict_matches_focal("左丞相", "左、右丞相"))
+        self.assertTrue(A.strict_matches_focal("右千牛卫中郎将", "左、右千牛卫中郎将"))
 
     def test_companion_isolation_and_lifecycle_protection(self) -> None:
         parsed = {
@@ -43,7 +49,7 @@ class TestAtomicDerivation(unittest.TestCase):
             focal_type="官职",
             haystacks=["②元丰五年六月二十五日罢银台司封驳房归给事中"],
         )
-        self.assertEqual(res["focal_subtypes"], ["官职职责变更"])
+        self.assertEqual(res["focal_subtypes"], ["官职职事移交与共掌"])
         self.assertEqual(res["suggested_event_type"], "duty_transfer")
         self.assertEqual(res["suggested_lifecycle_effect"], "attest")
         self.assertEqual(res["suggested_duty_state"], "full")
@@ -67,7 +73,7 @@ class TestAtomicDerivation(unittest.TestCase):
             focal_type="机构",
             haystacks=["崇宁二年，太仆寺所掌之京师外马政、车舆事，拨归枢密院与尚书驾部"],
         )
-        self.assertEqual(res["focal_subtypes"], ["职事转出"])
+        self.assertEqual(res["focal_subtypes"], ["机构职事移交与共掌"])
         self.assertEqual(res["suggested_lifecycle_effect"], "attest")
         self.assertIn("LIFECYCLE_BLOCKED_FALSE_DEACTIVATE", res["consistency_warnings"])
 
@@ -135,8 +141,82 @@ class TestAtomicDerivation(unittest.TestCase):
             target_title="提举常平茶盐司",
             haystacks=["南宋绍兴五年闰二月十二日，诸路提举常平并入茶盐司，通置提举常平茶盐司。"],
         )
-        self.assertEqual(res["focal_subtypes"], ["并入既有机构", "改名"])
+        self.assertEqual(res["focal_subtypes"], ["并入既有机构", "机构改名"])
         self.assertEqual(res["suggested_relation_subtype"], "演变·并入")
+
+    def test_v25_official_fixes_split_merge_deactivate_and_concurrent(self) -> None:
+        # 1. Right/Left split/merge must allow deactivate on the dissolved office (T14009 / T14072)
+        p_merge = {
+            "status": "song_change",
+            "focal_lifecycle_effect": "deactivate",
+            "axis_a": [
+                {"op": "Merge", "entity_type": "office", "sources": ["左中大夫", "右中大夫"], "targets": ["中大夫"], "merge_target_existed": False, "source_continues": False},
+            ],
+            "axis_b": [], "axis_c": [], "axis_d": [],
+            "quotes": ["淳熙元年三月复罢分左、右"],
+        }
+        r_merge = A.derive_subtypes_for_timepoint(
+            p_merge, focal_title="右中大夫", focal_type="官职", haystacks=["淳熙元年三月复罢分左、右"],
+        )
+        self.assertEqual(r_merge["focal_subtypes"], ["职位合并"])
+        self.assertEqual(r_merge["suggested_lifecycle_effect"], "deactivate")
+
+        # 2. Official established alongside institution creation (T3297)
+        p_off_add = {
+            "status": "song_change",
+            "focal_lifecycle_effect": "activate",
+            "axis_a": [{"op": "Add", "entity_type": "institution", "sources": [], "targets": ["制造御前军器局"], "is_restore": False}],
+            "axis_b": [], "axis_c": [], "axis_d": [],
+            "quotes": ["绍兴七年（1137）正月一日始置"],
+        }
+        r_off_add = A.derive_subtypes_for_timepoint(
+            p_off_add, focal_title="制造御前军器局提辖官", focal_type="官职", haystacks=["绍兴七年（1137）正月一日始置"],
+        )
+        self.assertEqual(r_off_add["focal_subtypes"], ["始置"])
+        self.assertEqual(r_off_add["suggested_lifecycle_effect"], "activate")
+
+        # 3. Official-to-official concurrent E_S via holder (T2243)
+        p_conc = {
+            "status": "song_change",
+            "focal_lifecycle_effect": "attest",
+            "axis_a": [], "axis_b": [],
+            "axis_c": [
+                {"op": "Revoke", "edge_type": "E_S", "institution": "", "office": "中书侍郎", "holder": "尚书省右仆射", "holder_type": "office", "binding_mode": "concurrent"},
+                {"op": "Assign", "edge_type": "E_S", "institution": "", "office": "同中书门下平章事", "holder": "尚书省右仆射", "holder_type": "office", "binding_mode": "concurrent"},
+            ],
+            "axis_d": [],
+            "quotes": ["南宋建炎三年，以尚书右仆射、同中书门下平章事为右相"],
+        }
+        r_conc = A.derive_subtypes_for_timepoint(
+            p_conc, focal_title="尚书省右仆射", focal_type="官职", haystacks=["南宋建炎三年，以尚书右仆射、同中书门下平章事为右相"],
+        )
+        self.assertEqual(r_conc["focal_subtypes"], ["官职兼领与复专"])
+
+        # 4. Exact 32 canonical subtypes + 1 orthogonal state
+        self.assertEqual(sum(len(sts) for _, sts in A.CHANGE_GROUPS_32), 32)
+        self.assertEqual(len(A.CANONICAL_32), 33)
+
+        # 5. Compound concurrent title Rename (少宰兼中书侍郎 ↔ 少宰) + 3-char classic verbatim quote (宋初置。)
+        self.assertTrue(A.strict_matches_focal("少宰", "少宰兼中书侍郎"))
+        self.assertTrue(A.strict_matches_focal("同知三省枢密院事", "同知三省、枢密院"))
+        _, ok3 = A.verify_quotes(["宋初置。"], ["北宋初置。"])
+        self.assertTrue(ok3)
+
+        # 6. Relation Remove+Add fallback → 职位改置; E_S concurrent → 官职兼领与复专
+        r_conv = A.derive_subtypes_for_relation(
+            {
+                "status": "song_change",
+                "axis_a": [
+                    {"op": "Remove", "entity_type": "office", "sources": ["尚书左丞"], "targets": []},
+                    {"op": "Add", "entity_type": "office", "sources": [], "targets": ["参知政事"]},
+                ],
+                "axis_b": [], "axis_c": [], "axis_d": [],
+                "quotes": ["罢尚书左丞，复置参知政事"],
+            },
+            source_title="尚书左丞", target_title="参知政事",
+            haystacks=["罢尚书左丞，复置参知政事"], entity_type="官职",
+        )
+        self.assertEqual(r_conv["focal_subtypes"], ["职位改置"])
 
     def test_v23_long_name_parent_axis_b_and_multi_office_remove(self) -> None:
         # 1. Long compound name overlap (T13037)

@@ -91,6 +91,7 @@ from payload_builder import (  # noqa: E402
     soft_deleted_relationship_ids,
 )
 from phase_summary import PhaseSummaryError, PhaseSummaryService, build_phase_evidence_package  # noqa: E402
+from query_planner import QueryPlannerError, QueryPlannerService  # noqa: E402
 from revision_store import RevisionError, RevisionStore  # noqa: E402
 
 DEFAULT_HOST = os.environ.get("SONG_HOST", "127.0.0.1")
@@ -148,6 +149,22 @@ def get_timeline_evidence_review_service():
         _timeline_evidence_review_service = TimelineEvidenceReviewService(ENTRIES_DB,
             dictionary_db_path=DICT_DB, dictionary_table=DICT_TABLE, cache_db_path=EVIDENCE_REVIEWS_DB)
     return _timeline_evidence_review_service
+
+
+_query_planner_service = None
+
+
+def get_query_planner_service() -> QueryPlannerService:
+    """获取或惰性初始化全局只读 AI 动态查询编译服务单例。"""
+    global _query_planner_service
+    if _query_planner_service is None:
+        _query_planner_service = QueryPlannerService(_connect_current_entries)
+    return _query_planner_service
+
+
+def plan_dynamic_query(payload: dict) -> dict:
+    """只读编译自然语言提问为受严格 Schema 约束的动态查询规格 `QuerySpec`。"""
+    return get_query_planner_service().plan(payload)
 
 
 def allow_evidence_request(client_ip: str, cookie: str) -> bool:

@@ -6,6 +6,8 @@ import {
   CHANGE_GROUP_ORDER,
   CHANGE_RELATION_TYPES,
   CHANGE_SUBTYPES,
+  FORMAL_TAXONOMY_32,
+  ORTHOGONAL_LIFECYCLE_STATES,
   detectChangeTypeConflict,
   deriveChangeGroup,
   inferEventTypeFromChangeTypes,
@@ -107,4 +109,17 @@ test('主库 event_type 与 relationType 映射符合白名单与粗细粒度规
   assert.deepEqual(normalizeRelationType('兼管', ''), { group: '隶属变化', type: '多头统属／兼管', coarse: false });
   assert.deepEqual(normalizeRelationType('前后演变', '演变·改称'), { group: '改名与改置', type: '改名', coarse: false });
   assert.deepEqual(normalizeRelationType('前后演变', ''), { group: '待核', type: '前后演变', coarse: true });
+  assert.equal(CHANGE_RELATION_TYPES.has('官职兼任官职'), true);
+});
+
+test('新版 4 轴 32 项细类与正交存续态均可被 normalizeChangeType 无损识别', () => {
+  assert.equal(FORMAL_TAXONOMY_32.length, 32);
+  assert.deepEqual(ORTHOGONAL_LIFECYCLE_STATES, ['名存实废']);
+  for (const item of FORMAL_TAXONOMY_32) {
+    const res = normalizeChangeType(item.type);
+    assert.equal(res.group, item.group, `group mismatch for ${item.type}`);
+    assert.equal(res.coarse, false, `must not be coarse for ${item.type}`);
+  }
+  assert.deepEqual(normalizeChangeType('机构改名'), { group: '改名与改置', type: '改名', coarse: false });
+  assert.deepEqual(normalizeChangeType('官职兼领与复专'), { group: '编制变化', type: '改为兼领', coarse: false });
 });
