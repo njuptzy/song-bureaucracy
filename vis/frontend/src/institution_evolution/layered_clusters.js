@@ -611,6 +611,7 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
     const ends = group.members.map((m) => m.end);
     // 统计簇内成员共享的中段转隶上级与最终阶段并列上级（纯数据推导）
     let finalStageMoment = null;
+    let maxFinalStageMoment = null;
     const finalStageMap = new Map();
     const midHopCounts = new Map();
     let coLinksTerminalSuccessor = false;
@@ -618,8 +619,9 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
       const stages = m.stages || [];
       const lastStage = stages.at(-1);
       if (lastStage) {
-        if (Number.isFinite(lastStage.moment) && (finalStageMoment == null || lastStage.moment < finalStageMoment)) {
-          finalStageMoment = lastStage.moment;
+        if (Number.isFinite(lastStage.moment)) {
+          if (finalStageMoment == null || lastStage.moment < finalStageMoment) finalStageMoment = lastStage.moment;
+          if (maxFinalStageMoment == null || lastStage.moment > maxFinalStageMoment) maxFinalStageMoment = lastStage.moment;
         }
         for (const step of lastStage.steps) {
           if (!finalStageMap.has(step.parentId)) finalStageMap.set(step.parentId, { id: step.parentId, title: step.parentTitle, count: 0 });
@@ -695,6 +697,7 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
       finalStageTitles,
       finalStageIds,
       finalStageMoment,
+      maxFinalStageMoment,
       count: group.members.length,
       kind: group.members.length === 1 ? "single_ribbon" : "stacked_cluster",
       minStart: starts.length ? Math.min(...starts) : r0,
@@ -785,10 +788,9 @@ export function buildLayeredClusters(model, { rootIds, parentOf, range, rootTitl
     const sleeve = externalSleeveMap.get(pid);
     if (!sleeve.trackKeys.includes(track.key)) sleeve.trackKeys.push(track.key);
     const fm = track.finalStageMoment;
-    if (Number.isFinite(fm)) {
-      if (fm < sleeve.firstMoment) sleeve.firstMoment = fm;
-      if (fm > sleeve.maxFinalMoment) sleeve.maxFinalMoment = fm;
-    }
+    const fmMax = track.maxFinalStageMoment ?? fm;
+    if (Number.isFinite(fm) && fm < sleeve.firstMoment) sleeve.firstMoment = fm;
+    if (Number.isFinite(fmMax) && fmMax > sleeve.maxFinalMoment) sleeve.maxFinalMoment = fmMax;
     if (Number.isFinite(track.maxEnd) && track.maxEnd > sleeve.maxTrackEnd) sleeve.maxTrackEnd = track.maxEnd;
   }
 
@@ -972,29 +974,95 @@ export function buildLayeredTimeMapping({
   const displayRange = [r0, displayEnd];
 
   if (!(available > 120) || typeof distributeFn !== "function") {
-    return { displayRange, rootEnd, hasRightDestZone, warp: null };
+    return { displayRange, rootEnd, hasRightDestZone, transitionEnd: null, earlyTransitionWindows: [], warp: null };
   }
 
   const totalSpan = displayEnd - r0;
   const d0 = available / Math.max(1, totalSpan);
   const needs = [];
+  let transitionEnd = null;
+  const earlyTransitionWindows = [];
 
-  // 1. 存在右侧外部去向区时，为根活跃期 [r0, rootEnd] 分配约 64% 宽度（展开本根簇时略增至 70%）
+  // 1 & 2. 存在右侧外部去向区时：
+  // - 将根活跃期 [r0, rootEnd] 严控在约 61%（本根簇展开时约 67%）；
+  // - 在 rootEnd 紧后辟出极短改制转折窗 [rootEnd, rootEnd + 0.65]（约 7%，供 48° S 弯走廊使用），
+  //   使右侧外袖左缘精准落回真实转隶年（如 1082–1083 神宗元丰），不再向右漂移三四十年到徽宗朝；
+  // - 对根内早退收口点（如 1005 提举库务司、1071 将作监）同样从根预算内辟出 0.55 年微转折窗，
+  //   保证早退与底部承接外框严格对齐真实年份（1005–1006 / 1071–1072），底部承接点清晰落在 1082 左侧。
+  const PHASE_MIN_PX = 50;
   if (hasRightDestZone && rootEnd > r0 + 1) {
-    const rootShare = expandedCluster?.isRootOnly ? 0.70 : 0.64;
-    const rootDensity = (available * rootShare) / (rootEnd - r0);
-    if (rootDensity > d0 * 1.05) {
-      needs.push({ a: r0, b: rootEnd, density: rootDensity });
-    }
-  }
+    const targetRootShare = expandedCluster?.isRootOnly ? 0.67 : 0.61;
+    const targetCorridorShare = expandedCluster?.isRootOnly ? 0.062 : 0.072;
+    const targetRightShare = Math.max(0.24, 1 - targetRootShare - targetCorridorShare);
+    const targetRootPx = available * targetRootShare;
+    const corridorPx = Math.max(72, Math.min(108, available * targetCorridorShare));
+    transitionEnd = Math.min(displayEnd - 1, rootEnd + 0.65);
 
-  // 2. 根机构短阶段（如一年左右的改名/改置期）至少留出 64px，确保顶带文字和年份标签清晰不叠字
-  const PHASE_MIN_PX = 64;
-  for (const seg of rootPhases?.segments || []) {
-    const a = Math.max(r0, seg.from);
-    const b = Math.min(displayEnd, seg.to);
-    if (b - a > 0.05 && (b - a) * d0 < PHASE_MIN_PX) {
-      needs.push({ a, b, density: Math.min(d0 * 48, PHASE_MIN_PX / (b - a)) });
+    const baseRootDensity = targetRootPx / (rootEnd - r0);
+    const fixedRootWindows = [];
+    let fixedPxSum = 0;
+    let fixedSpanSum = 0;
+
+    const pushRootWindow = (a, b, px) => {
+      const ca = Math.max(r0, a);
+      const cb = Math.min(rootEnd, b);
+      if (cb - ca <= 0.05) return;
+      if (fixedRootWindows.some((w) => ca < w.b + 0.05 && cb > w.a - 0.05)) return;
+      fixedRootWindows.push({ a: ca, b: cb, px });
+      fixedPxSum += px;
+      fixedSpanSum += (cb - ca);
+    };
+
+    for (const seg of rootPhases?.segments || []) {
+      const a = Math.max(r0, seg.from);
+      const b = Math.min(rootEnd, seg.to);
+      if (b - a > 0.05 && (b - a) * baseRootDensity < PHASE_MIN_PX) {
+        pushRootWindow(a, b, PHASE_MIN_PX);
+      }
+    }
+
+    // 为第 1 层早退收口与底部承接交接年分配紧凑真实微转折窗（0.55 年），杜绝外框右移错年
+    if (!expandedCluster && Array.isArray(clusterModel?.earlyExitBundles)) {
+      const sleeveMap = new Map((clusterModel.externalSleeves || []).map((s) => [s.id, s]));
+      for (const bundle of clusterModel.earlyExitBundles) {
+        if (Number.isFinite(bundle.exitMoment) && bundle.exitMoment > r0 + 2 && bundle.exitMoment < rootEnd - 4) {
+          const endM = Math.min(rootEnd - 0.5, bundle.exitMoment + 0.55);
+          pushRootWindow(bundle.exitMoment, endM, 62);
+          earlyTransitionWindows.push({ kind: "exit", midSleeveId: bundle.midSleeveId, start: bundle.exitMoment, end: endM });
+        }
+        for (const dsId of bundle.downstreamSleeveIds || []) {
+          const ds = sleeveMap.get(dsId);
+          const hm = ds?.firstMoment;
+          if (Number.isFinite(hm) && hm > (bundle.exitMoment ?? r0) + 2 && hm < rootEnd - 2) {
+            const endM = Math.min(rootEnd - 0.5, hm + 0.55);
+            pushRootWindow(hm, endM, 68);
+            earlyTransitionWindows.push({ kind: "handoff", sleeveId: dsId, start: hm, end: endM });
+          }
+        }
+      }
+    }
+
+    const maxFixedBudget = targetRootPx * 0.56;
+    const fixedScale = fixedPxSum > maxFixedBudget && fixedPxSum > 0 ? (maxFixedBudget / fixedPxSum) : 1;
+    const remSpan = Math.max(1, (rootEnd - r0) - fixedSpanSum);
+    const remPx = Math.max(available * 0.22, targetRootPx - fixedPxSum * fixedScale);
+    needs.push({ a: r0, b: rootEnd, density: remPx / remSpan });
+    for (const fw of fixedRootWindows) {
+      needs.push({ a: fw.a, b: fw.b, density: Math.min(d0 * 60, (fw.px * fixedScale) / (fw.b - fw.a)) });
+    }
+    if (transitionEnd > rootEnd + 0.05) {
+      needs.push({ a: rootEnd, b: transitionEnd, density: Math.min(d0 * 60, corridorPx / (transitionEnd - rootEnd)) });
+    }
+    if (displayEnd > transitionEnd + 1) {
+      needs.push({ a: transitionEnd, b: displayEnd, density: (available * targetRightShare) / (displayEnd - transitionEnd) });
+    }
+  } else {
+    for (const seg of rootPhases?.segments || []) {
+      const a = Math.max(r0, seg.from);
+      const b = Math.min(displayEnd, seg.to);
+      if (b - a > 0.05 && (b - a) * d0 < PHASE_MIN_PX) {
+        needs.push({ a, b, density: Math.min(d0 * 48, PHASE_MIN_PX / (b - a)) });
+      }
     }
   }
 
@@ -1005,7 +1073,7 @@ export function buildLayeredTimeMapping({
     const actB = Math.min(displayEnd, expandedCluster.maxEnd);
     activeSpan = [actA, actB];
     if (actB - actA > 1 && (actB - actA) < totalSpan * LAYER_THRESHOLDS.ACTIVE_WARP_SPAN_RATIO) {
-      const targetShare = hasRightDestZone ? (expandedCluster.isRootOnly ? 0.72 : 0.65) : LAYER_THRESHOLDS.ACTIVE_WARP_SHARE;
+      const targetShare = hasRightDestZone ? (expandedCluster.isRootOnly ? 0.67 : 0.61) : LAYER_THRESHOLDS.ACTIVE_WARP_SHARE;
       const density = (available * targetShare) / (actB - actA);
       if (density > d0 * 1.05) needs.push({ a: actA, b: actB, density });
     }
@@ -1022,20 +1090,15 @@ export function buildLayeredTimeMapping({
     }
   }
 
-  // 4. 存在右侧外部去向区时，为 [rootEnd, displayEnd] 明确保留最小宽度，防止短阶段与展开簇把右侧套框挤瘪或反超
-  if (hasRightDestZone && displayEnd > rootEnd + 1) {
-    const rightMinShare = expandedCluster?.isRootOnly ? 0.22 : 0.28;
-    const rightDensity = (available * rightMinShare) / (displayEnd - rootEnd);
-    needs.push({ a: rootEnd, b: displayEnd, density: rightDensity });
-  }
-
-  if (!needs.length) return { displayRange, rootEnd, hasRightDestZone, warp: null };
+  if (!needs.length) return { displayRange, rootEnd, hasRightDestZone, transitionEnd, earlyTransitionWindows, warp: null };
   const result = distributeFn(needs, displayRange, available, d0);
-  if (!result?.warp) return { displayRange, rootEnd, hasRightDestZone, warp: null };
+  if (!result?.warp) return { displayRange, rootEnd, hasRightDestZone, transitionEnd, earlyTransitionWindows, warp: null };
   return {
     displayRange,
     rootEnd,
     hasRightDestZone,
+    transitionEnd,
+    earlyTransitionWindows,
     warp: activeSpan ? { ...result.warp, activeSpan } : result.warp,
   };
 }
@@ -1073,9 +1136,10 @@ export function layoutExpandedCluster(cluster, model, x, options = {}) {
   for (const id of memberIdSet) adj.set(id, new Set());
   for (const link of model?.links || []) {
     if (!memberIdSet.has(link.source) || !memberIdSet.has(link.target) || link.source === link.target) continue;
-    const key = `${link.source}>${link.target}:${Number.isFinite(link.moment) ? link.moment.toFixed(3) : "u"}`;
-    if (linkSeen.has(key)) continue;
-    linkSeen.add(key);
+    // 同一对机构可在同日交接多项职事，也可同时改隶。仅折叠同一证据边。
+    const key = link.id ?? link.evidenceKey;
+    if (key != null && linkSeen.has(key)) continue;
+    if (key != null) linkSeen.add(key);
     const evidence = model?.relationEvidence?.[link.evidenceKey] || null;
     const visualKind = resolveLinkChangeType(link, evidence);
     internalLinks.push({ ...link, visualKind });

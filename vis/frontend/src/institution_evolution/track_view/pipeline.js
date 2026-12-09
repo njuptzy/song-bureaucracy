@@ -4,6 +4,8 @@
  */
 import { buildTrackModel } from "./track_model.js";
 import { GEO, layoutTrackModel } from "./layout.js";
+import { layoutTrackModelV2 } from "./shape_builder.js";
+import { sCurveYAt } from "./port_flow.js";
 import { buildTrackWarpWithExtent, distributeNeeds, warpAt, warpInvert } from "./time_axis.js";
 import { buildLegend, buildScene } from "./scene.js";
 
@@ -12,6 +14,7 @@ export function prepareTrackView(raw, {
   textWidth = (s, size = 12) => String(s ?? "").length * size,
   range = null, footerGap = 24, HISTORY_H = 0, TOP_TRIM = 0, EMBED_AXIS = null, viewportHeight = 0,
   selectedIds = new Set(), useWarp = true, distributeFn = distributeNeeds, xray = false,
+  layoutMode = "v2",
 }) {
   const baseRange = range || raw?.meta?.range || [960, 1280];
   let tm = buildTrackModel(raw, { range: baseRange, undatedList });
@@ -33,15 +36,16 @@ export function prepareTrackView(raw, {
   const invert = warp
     ? (px) => Math.max(r0, Math.min(r1, warpInvert(warp, (px - plotLeft) / available)))
     : (px) => Math.max(r0, Math.min(r1, r0 + ((px - plotLeft) / Math.max(1e-6, available)) * (r1 - r0)));
-  const geo = layoutTrackModel(tm, { x, plotLeft, plotRight, channel, textWidth, xray });
+  const layoutFn = layoutMode === "v1" ? layoutTrackModel : layoutTrackModelV2;
+  const geo = layoutFn(tm, { x, plotLeft, plotRight, channel, textWidth, xray });
   const scene = buildScene(tm, geo, { plotLeft, plotRight, width: effectiveWidth, x, textWidth, selectedIds });
   const legendY = geo.bottom + 6;
   scene.layers.legend.push(...buildLegend(scene.used, { plotLeft, plotRight, y: legendY, textWidth }));
   const bottom = Math.max(legendY + GEO.LEGEND_H, GEO.RULER_TOP + 160);
   const axisY = Math.max(bottom + footerGap, EMBED_AXIS && viewportHeight > 0 ? viewportHeight + TOP_TRIM - HISTORY_H : 0);
   const height = axisY + HISTORY_H + (EMBED_AXIS ? 0 : 6);
-  const issues = auditTrackGeometry(tm, geo, { plotLeft, plotRight });
-  return { tm, geo, scene, warp, x, invert, range: tm.range, plotLeft, plotRight, available, width: effectiveWidth, axisY, height, issues };
+  const issues = auditTrackGeometry(tm, geo, { plotLeft, plotRight, x });
+  return { tm, geo, scene, warp, x, invert, range: tm.range, plotLeft, plotRight, available, width: effectiveWidth, axisY, height, issues, layoutMode };
 }
 
 /**
@@ -52,7 +56,7 @@ export function prepareTrackView(raw, {
  * 4. 流带两端精确落在色带边上；
  * 5. 名称至少能写下两个字。
  */
-export function auditTrackGeometry(tm, geo, { plotLeft, plotRight }) {
+export function auditTrackGeometry(tm, geo, { plotLeft, plotRight, x = null }) {
   const issues = [];
   const lineages = tm.lineages;
   const times = [];
@@ -96,7 +100,65 @@ export function auditTrackGeometry(tm, geo, { plotLeft, plotRight }) {
   }
   for (const rb of geo.ribbons) {
     if (!(Number.isFinite(rb.xs) && Number.isFinite(rb.xe))) issues.push({ type: "ribbon_nan", tr: rb.tr.key });
-    if ((rb.kind === "merge_into" || rb.kind === "split_out") && rb.tBot - rb.tTop < -0.5) issues.push({ type: "ribbon_inverted", tr: rb.tr.key });
+    if ((rb.kind === "merge_into" || rb.kind === "split_out" || rb.kind === "port_flow") && rb.tBot != null && rb.tBot - rb.tTop < -0.5) {
+      issues.push({ type: "ribbon_inverted", tr: rb.tr.key });
+    }
+  }
+
+  // ── Port-Flow 五大新增不变量（端口总高守恒、端口齐平 <=0.5px、非负厚度、同缝保序不打叉、拐点严格对齐 x(t_k)）
+  if (geo.portAudit?.seams) {
+    for (const seam of geo.portAudit.seams) {
+      const { tk, xm, wa, wb, leftAudit, rightAudit, flows } = seam;
+      // (5) 拐点对齐：交界缝中点必须严格对齐事件轴坐标 x(t_k)
+      const refXm = x ? x(tk) : xm;
+      if (Math.abs((wa + wb) / 2 - refXm) > 0.5) {
+        issues.push({ type: "port_inflection_misaligned", t: +tk.toFixed(3), mid: (wa + wb) / 2, expected: refXm });
+      }
+      // (1) 端口总高守恒 & (2) 端口齐平无间隙/无越界
+      for (const side of [...leftAudit, ...rightAudit]) {
+        const sumH = side.ports.reduce((acc, p) => acc + Math.max(0, p.bot - p.top), 0);
+        if (Math.abs(sumH - side.totalH) > 0.5) {
+          issues.push({ type: "port_conservation_violated", lineage: side.lineageId, t: +tk.toFixed(3), sumH, totalH: side.totalH });
+        }
+        if (side.ports.length) {
+          if (Math.abs(side.ports[0].top - side.y0) > 0.5 || Math.abs(side.ports.at(-1).bot - side.y1) > 0.5) {
+            issues.push({ type: "port_not_flush", lineage: side.lineageId, t: +tk.toFixed(3) });
+          }
+          for (let i = 0; i < side.ports.length - 1; i += 1) {
+            if (Math.abs(side.ports[i].bot - side.ports[i + 1].top) > 0.5) {
+              issues.push({ type: "port_internal_gap", lineage: side.lineageId, t: +tk.toFixed(3) });
+            }
+          }
+        }
+      }
+      // (3) 流带在 Δ_k 全程厚度非负 & 端点对齐 [wa, wb]
+      for (const f of flows) {
+        if (Math.abs(f.xs - wa) > 0.5 || Math.abs(f.xe - wb) > 0.5) {
+          issues.push({ type: "port_flow_domain_mismatch", tr: f.tr?.key, t: +tk.toFixed(3) });
+        }
+        for (const u of [0, 0.25, 0.5, 0.75, 1]) {
+          const xq = f.xs + (f.xe - f.xs) * u;
+          const yt = sCurveYAt(f.xs, f.sTop, f.xe, f.tTop, xq);
+          const yb = sCurveYAt(f.xs, f.sBot, f.xe, f.tBot, xq);
+          if (yb - yt < -0.25) {
+            issues.push({ type: "port_negative_thickness", tr: f.tr?.key, t: +tk.toFixed(3) });
+            break;
+          }
+        }
+      }
+      // (4) 同源或同目标的多条流带在 Δ_k 内严格保序不打叉
+      for (let i = 0; i < flows.length; i += 1) {
+        for (let j = i + 1; j < flows.length; j += 1) {
+          const a = flows[i], b = flows[j];
+          if (a.tr?.source !== b.tr?.source && a.tr?.target !== b.tr?.target) continue;
+          const ds = ((a.sTop + a.sBot) / 2) - ((b.sTop + b.sBot) / 2);
+          const dt = ((a.tTop + a.tBot) / 2) - ((b.tTop + b.tBot) / 2);
+          if (ds * dt < -1.0) {
+            issues.push({ type: "port_order_crossed", a: a.tr?.key, b: b.tr?.key, t: +tk.toFixed(3) });
+          }
+        }
+      }
+    }
   }
   return issues;
 }

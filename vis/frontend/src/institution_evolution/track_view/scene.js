@@ -389,7 +389,25 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
 
   // ── 6. 跨谱系 Flow 流带（严格对齐 fig05 视觉编码：#10 上下双向实色同体并入、#05 实色敞口析出、#07/#12 实色端对端拆合、#11 部分并入）
   for (const rb of geo.ribbons) {
-    if (rb.kind === "merge_fusion") {
+    if (rb.kind === "port_flow") {
+      const { xs, xe, sTop, sBot, tTop, tBot, flowSubtype } = rb;
+      const fillLin = lineages.get(rb.fillLineage);
+      const bodyFill = fillLin?.role === "frame" ? PAL.frame : PAL.band;
+      const topD = sCurveD(xs, sTop, xe, tTop);
+      const botD = sCurveD(xs, sBot, xe, tBot);
+      const fillPath = `M${xs - 0.6},${sTop} L${xs},${sTop} ${topD} L${xe + 0.6},${tTop} L${xe + 0.6},${tBot} L${xe},${tBot} ${sCurveD(xe, tBot, xs, sBot)} L${xs - 0.6},${sBot} Z`;
+      const srcName = rb.tr.sourceEntity != null ? tm.titleOf(rb.tr.sourceEntity) : "";
+      const tgtName = rb.tr.targetEntity != null ? tm.titleOf(rb.tr.targetEntity) : "";
+      const tipText = rb.tr.text
+        ? `${rb.tr.label} ${srcName && tgtName ? `${srcName} → ${tgtName}：` : ""}${rb.tr.text}`
+        : `${rb.tr.label} ${srcName} → ${tgtName}`;
+      layers.ribbons.push(g({ class: `tv-ribbon tv-port-flow tv-${flowSubtype || "flow"}` }, [
+        el("path", { d: fillPath, fill: bodyFill, stroke: "none" }),
+        el("path", { d: `M${xs},${sTop} ${topD}`, fill: "none", stroke: PAL.bandStroke, "stroke-width": 1.0 }),
+        el("path", { d: `M${xs},${sBot} ${botD}`, fill: "none", stroke: PAL.bandStroke, "stroke-width": 1.0 }),
+      ], { tip: tipText }));
+      used.add("merge");
+    } else if (rb.kind === "merge_fusion") {
       const { xs, xe, cuspX, sTop, sBot, yOld, yNew, fromBelow = true } = rb;
       const targetLin = lineages.get(rb.fillLineage);
       const bodyFill = targetLin?.role === "frame" ? PAL.frame : PAL.band;

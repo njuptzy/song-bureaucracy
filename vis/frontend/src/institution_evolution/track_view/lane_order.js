@@ -1,0 +1,390 @@
+/**
+ * 单机构沿革详图 · 第 ② 层：纯拓扑泳道定序与上下侧方向解析（lane_order.js）。
+ *
+ * 核心职责：
+ * - 仅依据隶属树、实存时间区间与跨轨流拓扑（完全不依赖像素高度）完成：
+ *   1. 各父容器内兄弟子槽无重叠聚类与交叉最小化定序（slotRankByHost）；
+ *   2. 顶层泳道无重叠聚类与交叉最小化定序（orderedTopGroups）；
+ *   3. 全局谱系纵向拓扑序比较器 compareLineageOrder(aId, bId, t)，在求高之前一次性确定
+ *      所有 #10 并入的 fromBelow 与 #05 析出的 toBelow，彻底切断「高度 ↔ 方向」循环依赖。
+ */
+import { EPS_T } from "./track_model.js";
+
+export const realSegsOf = (lin) => (lin?.segments || []).filter((s) => !s.stub);
+
+export const segAtTime = (lin, t) => realSegsOf(lin).find((s) => s.start <= t + 1e-7 && t <= s.end - 1e-7) || null;
+
+export function runIntervalsOf(lin) {
+  const out = [];
+  for (const s of realSegsOf(lin)) {
+    const last = out.at(-1);
+    if (last && Math.abs(last.end - s.start) < EPS_T) last.end = Math.max(last.end, s.end);
+    else out.push({ start: s.start, end: s.end });
+  }
+  return out;
+}
+
+/**
+ * 统一泳道交叉最小化：
+ * 最小化「12 × 穿越在位泳道数 + 4 × 同刻流带交叉数 + 0.15 × 纵向跨距」。
+ * 支持同泳道内子秩 subA / subB（如宿主内嵌子机构位于宿主底边析出流上方），消除同父内嵌合并与底边分出的打叉。
+ */
+export function optimizeLaneOrder({
+  lanes,
+  memberIdsList,
+  subRankOf = () => 0.5,
+  transitions = [],
+  releaseEdges = [],
+  reparentEdges = [],
+  pinFirst = true,
+}) {
+  const n = lanes.length;
+  if (n <= 1) return lanes.map((_, i) => i);
+  const laneOfLin = new Map();
+  memberIdsList.forEach((set, idx) => { for (const id of set) laneOfLin.set(id, idx); });
+
+  const edges = [];
+  for (const tr of transitions) {
+    const a = laneOfLin.get(tr.source), b = laneOfLin.get(tr.target);
+    if (a != null && b != null && a !== b) {
+      edges.push({
+        a,
+        b,
+        t: tr.moment,
+        subA: subRankOf(tr.source, a, "out", tr),
+        subB: subRankOf(tr.target, b, "in", tr),
+      });
+    }
+  }
+  for (const rel of releaseEdges) {
+    const a = laneOfLin.get(rel.source), b = laneOfLin.get(rel.target);
+    if (a != null && b != null && a !== b) {
+      edges.push({ a, b, t: rel.t, subA: 0.5, subB: 0.5 });
+    }
+  }
+  for (const rep of reparentEdges) {
+    const a = laneOfLin.get(rep.from), b = laneOfLin.get(rep.to);
+    if (a != null && b != null && a !== b) {
+      edges.push({ a, b, t: rep.t, subA: 0.5, subB: 0.5 });
+    }
+  }
+  if (!edges.length) return lanes.map((_, i) => i);
+
+  const aliveCache = new Map();
+  const isAlive = (laneIdx, t) => {
+    const key = `${laneIdx}@${t.toFixed(3)}`;
+    if (aliveCache.has(key)) return aliveCache.get(key);
+    const alive = lanes[laneIdx].spans.some((s) => s.start < t - EPS_T && s.end > t + EPS_T);
+    aliveCache.set(key, alive);
+    return alive;
+  };
+
+  const pos = new Array(n);
+  const scoreOf = (perm) => {
+    for (let r = 0; r < n; r += 1) pos[perm[r]] = r;
+    let score = 0;
+    for (let i = 0; i < edges.length; i += 1) {
+      const e = edges[i];
+      const pa = pos[e.a], pb = pos[e.b];
+      const lo = pa < pb ? pa : pb, hi = pa < pb ? pb : pa;
+      for (let r = lo + 1; r < hi; r += 1) {
+        if (isAlive(perm[r], e.t)) score += 12;
+      }
+      score += 0.15 * (hi - lo);
+      const ya1 = pa + (e.subA ?? 0.5) * 0.4;
+      const yb1 = pb + (e.subB ?? 0.5) * 0.4;
+      for (let j = i + 1; j < edges.length; j += 1) {
+        const e2 = edges[j];
+        if (Math.abs(e.t - e2.t) >= EPS_T) continue;
+        const ya2 = pos[e2.a] + (e2.subA ?? 0.5) * 0.4;
+        const yb2 = pos[e2.b] + (e2.subB ?? 0.5) * 0.4;
+        if ((ya1 - ya2) * (yb1 - yb2) < -1e-6) score += 4;
+      }
+    }
+    for (let r = 0; r < n; r += 1) score += 0.001 * Math.abs(r - perm[r]);
+    return score;
+  };
+
+  const startIdx = pinFirst ? 1 : 0;
+  let bestPerm = lanes.map((_, i) => i);
+  let bestScore = scoreOf(bestPerm);
+  if (n - startIdx <= 7) {
+    const work = [...bestPerm];
+    const permute = (k) => {
+      if (k === n) {
+        const sc = scoreOf(work);
+        if (sc < bestScore - 1e-9) { bestScore = sc; bestPerm = [...work]; }
+        return;
+      }
+      for (let i = k; i < n; i += 1) {
+        [work[k], work[i]] = [work[i], work[k]];
+        permute(k + 1);
+        [work[k], work[i]] = [work[i], work[k]];
+      }
+    };
+    permute(startIdx);
+  } else {
+    let improved = true;
+    while (improved) {
+      improved = false;
+      for (let i = startIdx; i < n; i += 1) {
+        for (let j = i + 1; j < n; j += 1) {
+          [bestPerm[i], bestPerm[j]] = [bestPerm[j], bestPerm[i]];
+          const sc = scoreOf(bestPerm);
+          if (sc < bestScore - 1e-9) { bestScore = sc; improved = true; }
+          else [bestPerm[i], bestPerm[j]] = [bestPerm[j], bestPerm[i]];
+        }
+      }
+    }
+  }
+  return bestPerm;
+}
+
+export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
+  const lineages = tm.lineages;
+  const root = tm.rootLineageId != null ? lineages.get(tm.rootLineageId) : null;
+
+  const childrenOf = new Map();
+  for (const lin of lineages.values()) {
+    for (const seg of lin.segments) {
+      if (seg.stub || seg.container == null || seg.container === lin.id) continue;
+      if (!lineages.has(seg.container)) continue;
+      if (!childrenOf.has(seg.container)) childrenOf.set(seg.container, new Set());
+      childrenOf.get(seg.container).add(lin.id);
+    }
+  }
+
+  const focusMemo = new Map();
+  const containsFocus = (linId, visiting = new Set()) => {
+    if (focusMemo.has(linId)) return focusMemo.get(linId);
+    if (linId === root?.id) { focusMemo.set(linId, true); return true; }
+    if (visiting.has(linId)) return false;
+    visiting.add(linId);
+    let found = false;
+    for (const k of childrenOf.get(linId) || []) {
+      if (containsFocus(k, visiting)) { found = true; break; }
+    }
+    visiting.delete(linId);
+    focusMemo.set(linId, found);
+    return found;
+  };
+
+  const subtreeMemo = new Map();
+  const subtreeLineages = (linId, visiting = new Set()) => {
+    if (subtreeMemo.has(linId)) return subtreeMemo.get(linId);
+    const out = new Set([linId]);
+    if (visiting.has(linId)) return out;
+    visiting.add(linId);
+    for (const k of childrenOf.get(linId) || []) {
+      for (const id of subtreeLineages(k, visiting)) out.add(id);
+    }
+    visiting.delete(linId);
+    subtreeMemo.set(linId, out);
+    return out;
+  };
+
+  // 收集暂并复置释放边与跨容器改隶边（纯时间拓扑信息）
+  const releaseEdges = [];
+  for (const tr of tm.transitions) {
+    if ((tr.shape !== "merge_into" && tr.shape !== "merge_synth") || tr.source === tr.target) continue;
+    const u = lineages.get(tr.source), v = lineages.get(tr.target);
+    if (!u || !v || v.role === "frame") continue;
+    if (!segAtTime(u, tr.moment - 1e-4) || segAtTime(u, tr.moment + 1e-4)) continue;
+    if (!segAtTime(v, tr.moment - 1e-4) || !segAtTime(v, tr.moment + 1e-4)) continue;
+    const nextSeg = realSegsOf(u).find((s) => s.start > tr.moment + 1e-4);
+    if (nextSeg) releaseEdges.push({ source: v.id, target: u.id, t: nextSeg.start });
+  }
+
+  const reparentEdges = [];
+  for (const lin of lineages.values()) {
+    const segs = realSegsOf(lin);
+    for (let i = 0; i < segs.length - 1; i += 1) {
+      const s1 = segs[i], s2 = segs[i + 1];
+      if (Math.abs(s2.start - s1.end) > EPS_T || s1.container === s2.container) continue;
+      reparentEdges.push({ from: s1.container ?? lin.id, to: s2.container ?? lin.id, t: s2.start });
+    }
+  }
+
+  // 1) 每个父容器内部的兄弟子槽拓扑聚类与定序（仅凭时间区间，零像素高度依赖）
+  const siblingPlanByHost = new Map();
+  for (const [hostId, kidSet] of childrenOf) {
+    const kids = [...kidSet];
+    const spansByKid = new Map(kids.map((k) => [k, realSegsOf(lineages.get(k)).filter((s) => s.container === hostId)]));
+    const ordered = [...kids].sort((a, b) => {
+      const fa = Number(containsFocus(a)), fb = Number(containsFocus(b));
+      if (fa !== fb) return fb - fa;
+      const sa = spansByKid.get(a)[0]?.start ?? Infinity;
+      const sb = spansByKid.get(b)[0]?.start ?? Infinity;
+      return sa - sb || a - b;
+    });
+    const lanes = [];
+    const origSlotOf = new Map();
+    for (const k of ordered) {
+      const mySpans = spansByKid.get(k);
+      let placed = -1;
+      for (let i = 0; i < lanes.length; i += 1) {
+        const clash = lanes[i].spans.some((os) => mySpans.some((ms) => ms.start < os.end - EPS_T && os.start < ms.end - EPS_T));
+        if (!clash) { placed = i; break; }
+      }
+      if (placed < 0) { placed = lanes.length; lanes.push({ spans: [], kids: [] }); }
+      lanes[placed].spans.push(...mySpans);
+      lanes[placed].kids.push(k);
+      origSlotOf.set(k, placed);
+    }
+    const memberLists = lanes.map((ln) => {
+      const set = new Set();
+      for (const k of ln.kids) for (const id of subtreeLineages(k)) set.add(id);
+      return set;
+    });
+    const perm = optimizeLaneOrder({
+      lanes,
+      memberIdsList: memberLists,
+      transitions: tm.transitions,
+      releaseEdges,
+      reparentEdges,
+      pinFirst: lanes.length > 0 && lanes[0].kids.some((k) => containsFocus(k)),
+    });
+    const orderedLanes = perm.map((idx) => lanes[idx]);
+    const rankByOrig = new Map(perm.map((origIdx, r) => [origIdx, r]));
+    const rankByKid = new Map();
+    for (const [k, origIdx] of origSlotOf) rankByKid.set(k, rankByOrig.get(origIdx));
+    siblingPlanByHost.set(hostId, { orderedLanes, rankByKid, spansByKid });
+  }
+
+  // 辅助：计算某谱系在其顶层泳道内的归一化相对纵秩 [0, 1]（使内嵌子机构出向流优先排在宿主底边分出流上方）
+  const innerRelativeRank = (linId, dir, tr) => {
+    const lin = lineages.get(linId);
+    if (!lin) return 0.5;
+    const tProbe = dir === "out" ? (tr.moment - 1e-4) : (tr.moment + 1e-4);
+    const seg = segAtTime(lin, tProbe) || segAtTime(lin, tr.moment);
+    if (seg?.container != null && siblingPlanByHost.has(seg.container)) {
+      const plan = siblingPlanByHost.get(seg.container);
+      const r = plan.rankByKid.get(linId) ?? 0;
+      const total = Math.max(1, plan.orderedLanes.length);
+      return 0.25 + 0.45 * ((r + 0.5) / total);
+    }
+    if (dir === "out" && tr.shape === "split_out") return 0.92;
+    return 0.5;
+  };
+
+  // 2) 顶层纯顶层容器泳道聚类与拓扑定序
+  const topLineages = [...lineages.values()].filter((lin) => realSegsOf(lin).some((seg) => seg.container == null));
+  const topExtent = (lin) => {
+    const segs = realSegsOf(lin).filter((seg) => seg.container == null);
+    return [x(Math.min(...segs.map((s) => s.start))) - bendW, x(Math.max(...segs.map((s) => s.end))) + bendW];
+  };
+  topLineages.sort((a, b) => Number(containsFocus(b.id)) - Number(containsFocus(a.id))
+    || Number(b.role === "frame") - Number(a.role === "frame")
+    || topExtent(a)[0] - topExtent(b)[0]);
+
+  const topPureContainers = topLineages.filter((lin) => realSegsOf(lin).every((s) => s.container == null));
+  const topMixed = topLineages
+    .filter((lin) => realSegsOf(lin).some((s) => s.container != null))
+    .sort((a, b) => Number(b.role === "frame") - Number(a.role === "frame") || Number(containsFocus(b.id)) - Number(containsFocus(a.id)));
+
+  const rawTopLanes = [];
+  for (const lin of topPureContainers) {
+    const [a, b] = topExtent(lin);
+    const isFoc = containsFocus(lin.id);
+    let lane = rawTopLanes.findIndex((ln) => ln.isFocus === isFoc && ln.items.every(([p, q]) => b < p - 10 || a > q + 10));
+    if (lane < 0) { lane = rawTopLanes.length; rawTopLanes.push({ items: [], spans: [], lins: [], isFocus: isFoc }); }
+    rawTopLanes[lane].items.push([a, b]);
+    rawTopLanes[lane].spans.push(...realSegsOf(lin));
+    rawTopLanes[lane].lins.push(lin);
+  }
+  const topPerm = optimizeLaneOrder({
+    lanes: rawTopLanes,
+    memberIdsList: rawTopLanes.map((ln) => {
+      const set = new Set();
+      for (const l of ln.lins) for (const id of subtreeLineages(l.id)) set.add(id);
+      return set;
+    }),
+    subRankOf: (linId, _laneIdx, dir, tr) => innerRelativeRank(linId, dir, tr),
+    transitions: tm.transitions,
+    releaseEdges,
+    reparentEdges,
+    pinFirst: rawTopLanes.length > 0 && rawTopLanes[0].isFocus,
+  });
+  const orderedPureTopLanes = topPerm.map((idx) => rawTopLanes[idx]);
+
+  // 为任意谱系建立顶层代表泳道秩查询（含 topMixed 通过其隶属宿主或排在后置槽确定的拓扑秩）
+  const prelimTopRank = new Map();
+  orderedPureTopLanes.forEach((ln, r) => {
+    for (const l of ln.lins) prelimTopRank.set(l.id, r);
+  });
+  topMixed.forEach((lin, idx) => {
+    const nestedSeg = realSegsOf(lin).find((s) => s.container != null && lineages.has(s.container));
+    if (nestedSeg) {
+      let cur = nestedSeg.container;
+      const seen = new Set();
+      while (cur != null && !prelimTopRank.has(cur) && !seen.has(cur)) {
+        seen.add(cur);
+        const hLin = lineages.get(cur);
+        const hs = hLin ? realSegsOf(hLin).find((s) => s.container != null) : null;
+        cur = hs?.container ?? null;
+      }
+      if (cur != null && prelimTopRank.has(cur)) {
+        prelimTopRank.set(lin.id, prelimTopRank.get(cur) + 0.01 * (idx + 1));
+        return;
+      }
+    }
+    prelimTopRank.set(lin.id, orderedPureTopLanes.length + idx);
+  });
+
+  const ancestorChainAt = (linId, t) => {
+    const chain = [];
+    let cur = linId;
+    const seen = new Set();
+    while (cur != null && !seen.has(cur)) {
+      seen.add(cur);
+      chain.unshift(cur);
+      const lin = lineages.get(cur);
+      const seg = lin ? (segAtTime(lin, t) || realSegsOf(lin)[0]) : null;
+      cur = (seg?.container != null && seg.container !== cur && lineages.has(seg.container)) ? seg.container : null;
+    }
+    return chain;
+  };
+
+  /**
+   * 纯拓扑纵向次序比较：返回负数表示 aId 在 bId 上方，正数表示 aId 在 bId 下方。
+   */
+  function compareLineageOrder(aId, bId, t) {
+    if (aId === bId) return 0;
+    const ca = ancestorChainAt(aId, t);
+    const cb = ancestorChainAt(bId, t);
+    if (ca[0] !== cb[0]) {
+      const ra = prelimTopRank.get(ca[0]) ?? 999;
+      const rb = prelimTopRank.get(cb[0]) ?? 999;
+      if (ra !== rb) return ra - rb;
+      return ca[0] - cb[0];
+    }
+    const len = Math.min(ca.length, cb.length);
+    for (let i = 1; i < len; i += 1) {
+      if (ca[i] !== cb[i]) {
+        const hostId = ca[i - 1];
+        const plan = siblingPlanByHost.get(hostId);
+        const ra = plan?.rankByKid.get(ca[i]) ?? 0;
+        const rb = plan?.rankByKid.get(cb[i]) ?? 0;
+        return ra !== rb ? ra - rb : ca[i] - cb[i];
+      }
+    }
+    // 一个是另一个的祖先容器：父容器头部在上方，内嵌子带在父容器内部下方
+    return ca.length - cb.length;
+  }
+
+  return {
+    childrenOf,
+    containsFocus,
+    subtreeLineages,
+    siblingPlanByHost,
+    topLineages,
+    topExtent,
+    topPureContainers,
+    topMixed,
+    orderedPureTopLanes,
+    releaseEdges,
+    reparentEdges,
+    innerRelativeRank,
+    compareLineageOrder,
+  };
+}

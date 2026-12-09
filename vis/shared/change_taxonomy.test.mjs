@@ -6,7 +6,7 @@ import {
   CHANGE_GROUP_ORDER,
   CHANGE_RELATION_TYPES,
   CHANGE_SUBTYPES,
-  FORMAL_TAXONOMY_32,
+  FORMAL_TAXONOMY_30,
   ORTHOGONAL_LIFECYCLE_STATES,
   detectChangeTypeConflict,
   deriveChangeGroup,
@@ -112,10 +112,10 @@ test('主库 event_type 与 relationType 映射符合白名单与粗细粒度规
   assert.equal(CHANGE_RELATION_TYPES.has('官职兼任官职'), true);
 });
 
-test('新版 4 轴 32 项细类与正交存续态均可被 normalizeChangeType 无损识别', () => {
-  assert.equal(FORMAL_TAXONOMY_32.length, 32);
+test('新版 4 轴 30 项细类与正交存续态均可被 normalizeChangeType 无损识别', () => {
+  assert.equal(FORMAL_TAXONOMY_30.length, 30);
   assert.deepEqual(ORTHOGONAL_LIFECYCLE_STATES, ['名存实废']);
-  for (const item of FORMAL_TAXONOMY_32) {
+  for (const item of FORMAL_TAXONOMY_30) {
     const res = normalizeChangeType(item.type);
     assert.equal(res.group, item.group, `group mismatch for ${item.type}`);
     assert.equal(res.coarse, false, `must not be coarse for ${item.type}`);

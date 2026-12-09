@@ -27,6 +27,7 @@
  *
  * 正交层 D · 事件微标（按当前定稿口径暂不绘制）与单行动态编码图例。
  */
+import { resolveEvolutionRule } from "./evolution_rules.js";
 import { EPS } from "./model.js";
 import {
   normalizeChangeType,
@@ -82,15 +83,20 @@ export const NORM = {
   dutyDot: "#49606e",
   dutyEnd: "#a0432e",
 
-  // 编制版：对齐主站书脊金褐 `#d8c5a0` 与浅枯米 `#efe7d6`，配灰褐细线
-  staffFill: "#dfd0b4",
-  staffOfficialFill: "#dfd0b4",
-  staffOfficialStroke: "#756156",
-  staffSubFill: "#efe7d6",
-  staffClerkFill: "#efe7d6",
-  staffClerkStroke: "#918069",
-  staffStroke: "#756156",
-  staffConcurrentStroke: "#756156",
+  // 编制版（方案二）：正官用全圆角绛紫胶囊 + 左端品色圆徽头，吏额/兵匠用冷灰蓝虚边细胶囊，与直角素面机构框前注意区分
+  staffFill: "#efe0ec",
+  staffOfficialFill: "#efe0ec",
+  staffOfficialStroke: "#6d4c6b",
+  staffOfficialBadge: "#6d4c6b",
+  staffOfficialText: "#3a2338",
+  staffSubFill: "#e9eef2",
+  staffClerkFill: "#e9eef2",
+  staffClerkStroke: "#607382",
+  staffClerkBadge: "#607382",
+  staffClerkText: "#33434f",
+  staffStroke: "#6d4c6b",
+  staffStartBar: "#4e2f4c",
+  staffConcurrentStroke: "#6d4c6b",
 
   // 名存实废（空存其名）低饱和空壳样式
   nominalFill: "#f4f2ec",
@@ -104,10 +110,11 @@ export const NORM = {
   pillHoverText: "#fbfaf7",
   pillText: "#563905",
 
-  // 端帽与克制点缀色（始置暗褐 `||`、罢废/改置旧体与改名折缝保留克制赭红 `#a0432e`）
+  // 端帽与克制点缀色（始置暗褐 `||`、罢废/改置旧体与改名折缝保留克制赭红 `#a0432e`、选中高亮用石青靛蓝 `#2f5d7c`）
   startBar: "#563905",
   abolishBar: "#a0432e",
   reorgBar: "#a0432e",
+  selectedStroke: "#2f5d7c",
   reorgEdge: "#756156",
   accent: "#a0432e",
   gapDash: "#918069",
@@ -217,11 +224,26 @@ const SUBTYPE_TO_VISUAL_TAG = {
   职位分拆: "staff_split",
 };
 
+// Existing scene primitives use these historical tag names; numeric meanings live in evolution_rules.
+function visualTag(record) {
+  const rule = resolveEvolutionRule(record);
+  if (!rule) return null;
+  return ({
+    split: "split_independent", split_sub: "split_subordinate", merge: "merge_into",
+    attach: "become_subordinate", detach: "become_independent",
+    duty_change: rule.variant === "revoke" ? "duty_narrow" : rule.variant === "assign" ? "duty_expand" : "duty_change",
+  })[rule.kind] || rule.kind;
+}
+
 /**
  * 从时间点事件解析全部标准细类标签（优先消费权威 `changeType` / `change_type`）。
  */
 export function resolveEventChangeTypes(event) {
   if (!event) return [];
+  const actions = (event.atomicOperations || []).map(visualTag).filter(Boolean);
+  if (actions.length) return [...new Set(actions)];
+  const explicit = visualTag(event);
+  if (explicit) return [explicit];
   const raw = event.changeType ?? event.change_type ?? "";
   const tokens = splitChangeTypes(raw).filter((tk) => tk !== "未细分" && tk !== "未判定");
   const resolved = [];
@@ -243,6 +265,8 @@ export function resolveEventChangeTypes(event) {
  * 从关系边与关联证据解析精确的细类视觉标签（区分分拆 A/B/C、合并 A/B/C、改名/改置、职事移交）。
  */
 export function resolveLinkChangeType(link, evidence = null) {
+  const explicit = visualTag(link) || visualTag(evidence);
+  if (explicit) return explicit;
   const raw = evidence?.changeType ?? evidence?.change_type ?? link?.changeType ?? link?.change_type ?? "";
   for (const tk of splitChangeTypes(raw)) {
     const norm = normalizeChangeType(tk);
@@ -389,7 +413,7 @@ export function installNormDefs(defs, {
   addGrad("grad-merge", "#fbfaf7", "#ebe7dd");
   addGrad("grad-split", "#ebe7dd", "#fbfaf7");
   addGrad("grad-synth", "#fbfaf7", "#dde2e2");
-  addGrad("grad-staff", "#dfd0b4", "#dfd0b4");
+  addGrad("grad-staff", "#efe0ec", "#efe0ec");
 
   const dualHatch = defs.append("pattern")
     .attr("id", `${idPrefix}-dual-hatch`)
@@ -645,8 +669,8 @@ export function drawNormBar(host, defs, org, x, y, h, prefix, {
   let firstX0 = Infinity;
   let lastX1 = -Infinity;
   const segments = [];
-  const strokeColor = selected ? NORM.abolishBar : stroke;
-  const strokeW = selected ? 1.35 : 0.95;
+  const strokeColor = selected ? NORM.selectedStroke : stroke;
+  const strokeW = selected ? 1.45 : 0.95;
 
   realSpans.forEach((span, idx) => {
     const rawX0 = x(span.start);
@@ -735,7 +759,7 @@ export function drawNormBar(host, defs, org, x, y, h, prefix, {
           .attr("stroke", strokeColor).attr("stroke-width", strokeW).attr("stroke-dasharray", "4.2 2.8");
       } else if (hasExplicitStartMark(org, span, idx, { incomingLinks })) {
         drawStartDoubleBar(host, x0, y, y + h, w, {
-          outerStroke: selected ? NORM.abolishBar : startStroke,
+          outerStroke: selected ? NORM.selectedStroke : startStroke,
           innerStroke: strokeColor,
         });
       } else {
@@ -769,30 +793,113 @@ export function drawNormBar(host, defs, org, x, y, h, prefix, {
 }
 
 /**
- * 绘制规范改名尖角 `>` 折缝（自动覆盖直竖接缝；精确年实线，区间/未定年虚线）。
+ * 构造带按角独立弧度（`rTL / rTR / rBR / rBL`）的柔和机构外框 SVG 路径。
+ * - 自动将各角半径限幅至 `min(r, w/2, h/2)`，防止窄条带拐角自交；
+ * - 支持 `openRight`（右端延续羽化敞口）与 `openLeft`（左端无缝衔接敞口），
+ *   保留机构容器与全圆角官职胶囊（`rx = h/2`）之间的清晰形态层级。
+ */
+export function buildSoftRectPath(x0, y0, x1, y1, {
+  rTL = 0,
+  rTR = 0,
+  rBR = 0,
+  rBL = 0,
+  openRight = false,
+  openLeft = false,
+} = {}) {
+  const w = Math.max(0, x1 - x0);
+  const h = Math.max(0, y1 - y0);
+  const maxR = Math.min(w / 2, h / 2);
+  const tl = Math.max(0, Math.min(rTL, maxR));
+  const tr = openRight ? 0 : Math.max(0, Math.min(rTR, maxR));
+  const br = openRight ? 0 : Math.max(0, Math.min(rBR, maxR));
+  const bl = Math.max(0, Math.min(rBL, maxR));
+
+  if (openLeft && openRight) {
+    return `M${x0},${y0} H${x1} M${x0},${y1} H${x1}`;
+  }
+  if (openRight) {
+    const parts = [`M${x1},${y0}`, `H${x0 + tl}`];
+    if (tl > 0) parts.push(`Q${x0},${y0} ${x0},${y0 + tl}`);
+    parts.push(`V${y1 - bl}`);
+    if (bl > 0) parts.push(`Q${x0},${y1} ${x0 + bl},${y1}`);
+    parts.push(`H${x1}`);
+    return parts.join(" ");
+  }
+  if (openLeft) {
+    const parts = [`M${x0},${y0}`, `H${x1 - tr}`];
+    if (tr > 0) parts.push(`Q${x1},${y0} ${x1},${y0 + tr}`);
+    parts.push(`V${y1 - br}`);
+    if (br > 0) parts.push(`Q${x1},${y1} ${x1 - br},${y1}`);
+    parts.push(`H${x0}`);
+    return parts.join(" ");
+  }
+  const parts = [`M${x0 + tl},${y0}`, `H${x1 - tr}`];
+  if (tr > 0) parts.push(`Q${x1},${y0} ${x1},${y0 + tr}`);
+  parts.push(`V${y1 - br}`);
+  if (br > 0) parts.push(`Q${x1},${y1} ${x1 - br},${y1}`);
+  parts.push(`H${x0 + bl}`);
+  if (bl > 0) parts.push(`Q${x0},${y1} ${x0},${y1 - bl}`);
+  parts.push(`V${y0 + tl}`);
+  if (tl > 0) parts.push(`Q${x0},${y0} ${x0 + tl},${y0}`);
+  parts.push("Z");
+  return parts.join(" ");
+}
+
+/**
+ * 绘制直观语义化的「改名」标记（顶边骑缝「改名」微徽 + 轻柔暖灰细虚线界缝）：
+ * - 不挖洞、不遮底色，彻底杜绝在彩色上级框或 S 弯拐角露白破角；
+ * - 轻柔暖灰细虚线界缝不与朱砂罢废红撞色，亦不压断内部花青职事脉；
+ * - 机构条带（`h >= 20`）在顶边居中骑缝展示精致「改名」圆角微徽，无需查图例即可一眼读懂；
+ *   紧凑官职胶囊（`h < 20`）自动切换为「→」小圆徽，保持清爽不拥挤。
  */
 export function drawRenameChevron(host, seamX, y0, y1, {
-  leftFill = NORM.subFill,
   inferred = false,
-  stroke = NORM.accent,
-  strokeWidth = 1.2,
+  outerBg = NORM.paper,
+  stroke = NORM.subStroke,
+  strokeWidth = 0.95,
+  topOnly = false,
 } = {}) {
   const h = y1 - y0;
   if (!(h > 3)) return null;
-  const cy = (y0 + y1) / 2;
-  const halfY = Math.min(4.6, h * 0.28);
-  const dx = Math.min(4.6, h * 0.28);
+  // 严格对照 fig05 (j) / fig06 编号 29、30：书口双侧微凹契口（主体连续不断，上下边对称向内微凹 V 口）
   const g = host.append("g").attr("class", "rename-chevron-seam norm-chevron");
+  const nw = Math.min(4.6, Math.max(2.6, h * 0.16));
+  const nd = Math.min(5.2, Math.max(2.8, h * 0.18));
+  const notchStroke = stroke || NORM.subStroke;
+  const dash = inferred ? "2.4 1.8" : null;
+
+  // 顶边微凹契口（先用外底色遮除平直顶边，再描 V 形折口）
   g.append("path")
-    .attr("d", `M${seamX - 0.6},${cy - halfY} L${seamX + dx},${cy} L${seamX - 0.6},${cy + halfY} Z`)
-    .attr("fill", leftFill)
+    .attr("class", "rename-notch-mask-top")
+    .attr("d", `M${seamX - nw - 0.5},${y0 - 0.8} H${seamX + nw + 0.5} L${seamX},${y0 + nd} Z`)
+    .attr("fill", outerBg)
     .attr("stroke", "none");
   g.append("path")
-    .attr("d", `M${seamX},${y0} L${seamX},${cy - halfY} L${seamX + dx},${cy} L${seamX},${cy + halfY} L${seamX},${y1}`)
+    .attr("class", "rename-notch-top")
+    .attr("d", `M${seamX - nw},${y0} L${seamX},${y0 + nd} L${seamX + nw},${y0}`)
     .attr("fill", "none")
-    .attr("stroke", stroke)
+    .attr("stroke", notchStroke)
     .attr("stroke-width", strokeWidth)
-    .attr("stroke-dasharray", inferred ? "3 2" : null);
+    .attr("stroke-linejoin", "miter")
+    .attr("stroke-dasharray", dash);
+
+  // 底边对称微凹契口（除非处于扩肩斜坡交界处 topOnly=true）
+  if (!topOnly) {
+    g.append("path")
+      .attr("class", "rename-notch-mask-bottom")
+      .attr("d", `M${seamX - nw - 0.5},${y1 + 0.8} H${seamX + nw + 0.5} L${seamX},${y1 - nd} Z`)
+      .attr("fill", outerBg)
+      .attr("stroke", "none");
+    g.append("path")
+      .attr("class", "rename-notch-bottom")
+      .attr("d", `M${seamX - nw},${y1} L${seamX},${y1 - nd} L${seamX + nw},${y1}`)
+      .attr("fill", "none")
+      .attr("stroke", notchStroke)
+      .attr("stroke-width", strokeWidth)
+      .attr("stroke-linejoin", "miter")
+      .attr("stroke-dasharray", dash);
+  }
+
   return g;
 }
 
@@ -827,18 +934,19 @@ export function drawSymmetricDualParentFrame(host, defs, {
   const g = host.append("g").attr("class", "norm-dual-parent-frame");
   if (maskId) g.attr("mask", `url(#${maskId})`);
 
+  const rDual = 6;
+  const rR = openRight ? 0 : rDual;
+
   // 1. 上父框专属上肩区
   if (interTop > topY0) {
-    g.append("rect")
-      .attr("x", x0).attr("y", topY0)
-      .attr("width", w).attr("height", interTop - topY0)
+    g.append("path")
+      .attr("d", buildSoftRectPath(x0, topY0, x1, interTop, { rTL: rDual, rTR: rR }))
       .attr("fill", palA.bg);
   }
   // 2. 下父框专属下肩区
   if (botY1 > interBot) {
-    g.append("rect")
-      .attr("x", x0).attr("y", interBot)
-      .attr("width", w).attr("height", botY1 - interBot)
+    g.append("path")
+      .attr("d", buildSoftRectPath(x0, interBot, x1, botY1, { rBL: rDual, rBR: rR }))
       .attr("fill", palB.bg);
   }
   // 3. 重叠交集区 A ∩ B（双父矿物色 45° 细斜纹）
@@ -848,10 +956,10 @@ export function drawSymmetricDualParentFrame(host, defs, {
     .attr("width", w).attr("height", Math.max(4, interBot - interTop))
     .attr("fill", `url(#${hatchId})`);
 
-  // 4. 上父框外边框（一直下包至 interBot，并收己色底边框）
-  const borderPathA = openRight
-    ? `M${x1},${topY0} H${x0} V${interBot} H${x1}`
-    : `M${x0},${topY0} H${x1} V${interBot} H${x0} Z`;
+  // 4. 上父框外边框（一直下包至 interBot，并收己色底边框；顶角微弧）
+  const borderPathA = buildSoftRectPath(x0, topY0, x1, interBot, {
+    rTL: rDual, rTR: rR, rBR: Math.min(4, rR), rBL: 4, openRight,
+  });
   g.append("path")
     .attr("class", "dual-parent-border-top")
     .attr("d", borderPathA)
@@ -859,10 +967,10 @@ export function drawSymmetricDualParentFrame(host, defs, {
     .attr("stroke", palA.border)
     .attr("stroke-width", 1.25);
 
-  // 5. 下父框外边框（一直上包至 interTop，并收己色顶边框）
-  const borderPathB = openRight
-    ? `M${x1},${interTop} H${x0} V${botY1} H${x1}`
-    : `M${x0},${interTop} H${x1} V${botY1} H${x0} Z`;
+  // 5. 下父框外边框（一直上包至 interTop，并收己色顶边框；底角微弧）
+  const borderPathB = buildSoftRectPath(x0, interTop, x1, botY1, {
+    rTL: 4, rTR: Math.min(4, rR), rBR: rR, rBL: rDual, openRight,
+  });
   g.append("path")
     .attr("class", "dual-parent-border-bottom")
     .attr("d", borderPathB)
@@ -1612,18 +1720,20 @@ export function drawDutyVein(host, {
 }
 
 /**
- * 编制变化 B（员额增减）规范「平底阶梯（Flat-bottom Stepped Ribbon）」绘制器：
- * 同一官职/吏匠条带底边严格对齐于 `baseY`，顶边随员额大小沿短斜坡光滑升降；
- * 自动区分古金官职（`isClerk = false`）与浅古金吏额/兵匠（`isClerk = true`），
- * 支持段首 `||` 增置、段尾朱砂 `|` 省罢与段内 `>` 官职改称。
+ * 编制变化 B（员额增减）与方案二「全圆角官职胶囊＋品色圆徽头」绘制器：
+ * - 正官（`isClerk = false`）：全圆角绛紫胶囊（`#efe0ec` / `#6d4c6b`）＋左端圆形徽头「官」；
+ * - 吏额/兵匠（`isClerk = true`）：冷灰蓝虚边细胶囊（`#e9eef2` / `#607382`）＋左端圆形徽头「吏」；
+ * - 员额变动段采用圆端平底平滑三次贝塞尔鼓起轮廓，支持段首齐高 `||` 增置、段尾齐高朱砂 `|` 省罢与段内 `>` 改称折缝。
  */
 export function drawSteppedStaffBar(host, segments, {
   baseY,
-  minH = 8,
+  minH = 11,
   maxH = 18,
   isClerk = false,
   hasExplicitStart = false,
   hasExplicitEnd = false,
+  openLeft = false,
+  openRight = false,
   possibleRanges = [],
   fontFamily = "FZQingKeBenYueSongS, Songti SC, serif",
 } = {}) {
@@ -1643,9 +1753,12 @@ export function drawSteppedStaffBar(host, segments, {
 
   const fill = isClerk ? NORM.staffClerkFill : NORM.staffOfficialFill;
   const stroke = isClerk ? NORM.staffClerkStroke : NORM.staffOfficialStroke;
+  const badgeFill = isClerk ? NORM.staffClerkBadge : NORM.staffOfficialBadge;
+  const textFill = isClerk ? NORM.staffClerkText : NORM.staffOfficialText;
+  const badgeChar = isClerk ? "吏" : "官";
   const g = host.append("g").attr("class", `norm-stepped-staff ${isClerk ? "is-clerk" : "is-official"}`);
 
-  // 合并相邻连续段以绘制光滑平底阶梯多边形
+  // 合并相邻连续段以绘制光滑圆端平底胶囊
   const runs = [];
   for (const seg of valid) {
     const h = heightOf(seg);
@@ -1660,24 +1773,95 @@ export function drawSteppedStaffBar(host, segments, {
     const run = runs[rIdx];
     const rx0 = run[0].x0;
     const rx1 = run.at(-1).x1;
-    let topD = `M${rx0},${run[0].topY}`;
-    for (let i = 0; i < run.length; i += 1) {
-      const seg = run[i];
-      const next = run[i + 1];
-      if (next && Math.abs(next.topY - seg.topY) >= 0.8) {
-        const ramp = Math.min(7, (seg.x1 - seg.x0) * 0.35, (next.x1 - next.x0) * 0.35);
-        topD += ` H${seg.x1 - ramp} L${next.x0 + ramp},${next.topY}`;
+    const runW = rx1 - rx0;
+    const firstH = run[0].h;
+    const lastH = run.at(-1).h;
+    const isRunOpenLeft = openLeft && rIdx === 0;
+    const isRunOpenRight = openRight && rIdx === runs.length - 1;
+    const hasHeightStep = run.some((s) => Math.abs(s.h - firstH) >= 0.8);
+    const strokeW = isClerk ? 0.95 : 1.05;
+    const dashAttr = isClerk ? "3 1.8" : null;
+
+    if (!hasHeightStep && !isRunOpenLeft && !isRunOpenRight) {
+      const r = Math.min(firstH / 2, runW / 2);
+      g.append("rect")
+        .attr("class", "staff-stepped-fill staff-capsule")
+        .attr("x", rx0)
+        .attr("y", run[0].topY)
+        .attr("width", runW)
+        .attr("height", firstH)
+        .attr("rx", r)
+        .attr("ry", r)
+        .attr("fill", fill)
+        .attr("stroke", stroke)
+        .attr("stroke-width", strokeW)
+        .attr("stroke-dasharray", dashAttr);
+    } else {
+      const rL = isRunOpenLeft ? 0 : Math.min(firstH / 2, Math.max(2, runW * 0.25));
+      const rR = isRunOpenRight ? 0 : Math.min(lastH / 2, Math.max(2, runW * 0.25));
+
+      // 构造顶边路径（含员额平滑三次贝塞尔过渡）
+      const buildTopChain = () => {
+        let chain = "";
+        for (let i = 0; i < run.length; i += 1) {
+          const seg = run[i];
+          const next = run[i + 1];
+          if (next && Math.abs(next.topY - seg.topY) >= 0.8) {
+            const ramp = Math.min(10, (seg.x1 - seg.x0) * 0.35, (next.x1 - next.x0) * 0.35);
+            const xA = Math.max(rx0 + rL, seg.x1 - ramp);
+            const xB = Math.min(rx1 - rR, next.x0 + ramp);
+            const midX = (xA + xB) / 2;
+            chain += ` H${xA} C${midX},${seg.topY} ${midX},${next.topY} ${xB},${next.topY}`;
+          } else {
+            const xEnd = next ? seg.x1 : (rx1 - rR);
+            chain += ` H${Math.max(rx0 + rL, xEnd)}`;
+          }
+        }
+        return chain;
+      };
+      const topChain = buildTopChain();
+
+      // 闭合填充轮廓
+      let fillD = isRunOpenLeft
+        ? `M${rx0},${baseY} V${run[0].topY}`
+        : `M${rx0 + rL},${baseY} A${rL},${rL} 0 0 1 ${rx0 + rL},${run[0].topY}`;
+      fillD += topChain;
+      fillD += isRunOpenRight
+        ? ` V${baseY} Z`
+        : ` A${rR},${rR} 0 0 1 ${rx1 - rR},${baseY} Z`;
+
+      if (!isRunOpenLeft && !isRunOpenRight) {
+        g.append("path")
+          .attr("class", "staff-stepped-fill staff-capsule")
+          .attr("d", fillD)
+          .attr("fill", fill)
+          .attr("stroke", stroke)
+          .attr("stroke-width", strokeW)
+          .attr("stroke-dasharray", dashAttr);
       } else {
-        topD += ` H${seg.x1}`;
+        // 敞口接跨槽 S 弯：填充与描边分离，省略敞口竖边，与 S 弯上下边线像素级零缝衔接
+        g.append("path")
+          .attr("class", "staff-stepped-fill staff-capsule")
+          .attr("d", fillD)
+          .attr("fill", fill)
+          .attr("stroke", "none");
+        let borderD;
+        if (isRunOpenLeft && isRunOpenRight) {
+          borderD = `M${rx0},${run[0].topY}${topChain} M${rx0},${baseY} H${rx1}`;
+        } else if (isRunOpenRight) {
+          borderD = `M${rx1},${baseY} H${rx0 + rL} A${rL},${rL} 0 0 1 ${rx0 + rL},${run[0].topY}${topChain}`;
+        } else {
+          borderD = `M${rx0},${run[0].topY}${topChain} A${rR},${rR} 0 0 1 ${rx1 - rR},${baseY} H${rx0}`;
+        }
+        g.append("path")
+          .attr("class", "staff-capsule-border")
+          .attr("d", borderD)
+          .attr("fill", "none")
+          .attr("stroke", stroke)
+          .attr("stroke-width", strokeW)
+          .attr("stroke-dasharray", dashAttr);
       }
     }
-    const polyD = `${topD} V${baseY} H${rx0} Z`;
-    g.append("path")
-      .attr("class", "staff-stepped-fill")
-      .attr("d", polyD)
-      .attr("fill", fill)
-      .attr("stroke", stroke)
-      .attr("stroke-width", 0.95);
 
     // 可能的起止未载虚线轮廓叠加
     for (const [pa, pb] of possibleRanges) {
@@ -1691,41 +1875,72 @@ export function drawSteppedStaffBar(host, segments, {
       }
     }
 
-    // 官职改称内部 `>` 尖口接缝
+    // 左端品色/官阶圆徽头（官 / 吏）
+    let badgePad = 5;
+    if (runW >= 26 && firstH >= 10) {
+      const badgeR = Math.min(5.2, firstH * 0.37);
+      const badgeCx = rx0 + Math.max(firstH * 0.5, badgeR + 2.2);
+      const badgeCy = baseY - firstH / 2;
+      g.append("circle")
+        .attr("class", "staff-emblem-badge")
+        .attr("cx", badgeCx)
+        .attr("cy", badgeCy)
+        .attr("r", badgeR)
+        .attr("fill", badgeFill);
+      if (badgeR >= 4.0) {
+        g.append("text")
+          .attr("class", "staff-emblem-char")
+          .attr("x", badgeCx)
+          .attr("y", badgeCy + badgeR * 0.42)
+          .attr("text-anchor", "middle")
+          .attr("font-size", Math.max(5.6, badgeR * 1.12))
+          .attr("font-weight", 700)
+          .style("font-family", fontFamily)
+          .attr("fill", "#ffffff")
+          .style("pointer-events", "none")
+          .text(badgeChar);
+      }
+      badgePad = (badgeCx - rx0) + badgeR + 3.5;
+    }
+
+    // 官职改称上下书口双侧微凹契口（方案 A）
     for (let i = 1; i < run.length; i += 1) {
       if (run[i].isRename) {
         const seamHTop = Math.min(run[i - 1].topY, run[i].topY);
         drawRenameChevron(g, run[i].x0, seamHTop, baseY, {
           leftFill: fill,
+          outerBg: NORM.subFill,
           inferred: Boolean(run[i].inferred),
-          stroke: NORM.accent,
+          stroke,
           strokeWidth: 1.05,
         });
       }
     }
 
-    // A1 增置 `||` 与 A2 省罢朱砂 `|`
+    // A1 增置齐高 `||` 与 A2 省罢齐高朱砂 `|`（紧贴胶囊外侧，不裁切圆角端头）
     if (hasExplicitStart && rIdx === 0) {
-      drawStartDoubleBar(g, rx0, run[0].topY, baseY, rx1 - rx0, {
-        outerStroke: NORM.startBar,
+      drawStartDoubleBar(g, Math.max(0, rx0 - 3.2), run[0].topY, baseY, runW, {
+        outerStroke: isClerk ? stroke : NORM.staffStartBar,
         innerStroke: stroke,
       });
     } else if (rIdx > 0) {
-      drawStartDoubleBar(g, rx0, run[0].topY, baseY, rx1 - rx0, {
-        outerStroke: NORM.startBar,
+      drawStartDoubleBar(g, Math.max(0, rx0 - 3.2), run[0].topY, baseY, runW, {
+        outerStroke: isClerk ? stroke : NORM.staffStartBar,
         innerStroke: stroke,
       });
     }
     if (rIdx < runs.length - 1 || hasExplicitEnd) {
-      drawEndCapBar(g, rx1, run.at(-1).topY, baseY, "abolish");
+      drawEndCapBar(g, rx1 + 2.0, run.at(-1).topY, baseY, "abolish");
     }
 
-    // 段内标注（官名 + 员额，严格垂直居中并按段宽裁切，绝不溢出顶边或相邻段）
-    for (const seg of run) {
-      const segW = seg.x1 - seg.x0;
-      if (segW < 22 || seg.h < 9.5 || !seg.label) continue;
-      const fontSize = seg.h >= 13.5 ? 10 : 9.2;
-      const maxChars = Math.max(1, Math.floor((segW - 10) / (fontSize * 0.92)));
+    // 段内标注（官名 + 员额，避让左端圆徽并按段宽裁切）
+    for (let sIdx = 0; sIdx < run.length; sIdx += 1) {
+      const seg = run[sIdx];
+      const leftPad = sIdx === 0 ? badgePad : 5;
+      const segW = seg.x1 - seg.x0 - leftPad - 4;
+      if (segW < 18 || seg.h < 9.5 || !seg.label) continue;
+      const fontSize = seg.h >= 14 ? 9.8 : 9.0;
+      const maxChars = Math.max(1, Math.floor(segW / (fontSize * 0.92)));
       const rawLabel = String(seg.label);
       const shown = rawLabel.length <= maxChars
         ? rawLabel
@@ -1733,20 +1948,22 @@ export function drawSteppedStaffBar(host, segments, {
       if (!shown) continue;
       const textEl = g.append("text")
         .attr("class", "staff-stepped-label")
-        .attr("x", seg.x0 + 5)
+        .attr("x", seg.x0 + leftPad)
         .attr("y", baseY - seg.h / 2 + fontSize * 0.34)
         .attr("font-size", fontSize)
         .style("font-family", fontFamily)
-        .attr("fill", NORM.subText)
+        .attr("fill", textFill)
         .text(shown);
       if (shown !== rawLabel) textEl.append("title").text(rawLabel);
     }
   }
+  g._staffFirstH = runs[0][0].h;
+  g._staffLastH = runs.at(-1).at(-1).h;
   return g;
 }
 
 /**
- * 编制变化 C（改为兼领）：绘垂直连线（端带圆点）自兼领官连入被领机构，并接细连续横线标注兼领。
+ * 编制变化 C（改为兼领）：绘垂直连线（两端实心圆点 `●—●`）自兼领官胶囊连入被领机构，并接虚横线标注兼领期。
  */
 export function drawConcurrentConnector(host, {
   x,
@@ -1762,15 +1979,16 @@ export function drawConcurrentConnector(host, {
     .attr("x1", x).attr("x2", x)
     .attr("y1", fromY).attr("y2", toY)
     .attr("stroke", stroke)
-    .attr("stroke-width", 1.15);
-  g.append("circle").attr("cx", x).attr("cy", fromY).attr("r", 2.4).attr("fill", stroke);
-  g.append("circle").attr("cx", x).attr("cy", toY).attr("r", 2.4).attr("fill", NORM.paper).attr("stroke", stroke).attr("stroke-width", 1.1);
+    .attr("stroke-width", 1.2);
+  g.append("circle").attr("cx", x).attr("cy", fromY).attr("r", 2.3).attr("fill", stroke);
+  g.append("circle").attr("cx", x).attr("cy", toY).attr("r", 2.3).attr("fill", stroke);
   if (Number.isFinite(endX) && endX > x + 4) {
     g.append("line")
-      .attr("x1", x + 2.4).attr("x2", endX)
+      .attr("x1", x + 2.3).attr("x2", endX)
       .attr("y1", toY).attr("y2", toY)
       .attr("stroke", stroke)
-      .attr("stroke-width", 1.1);
+      .attr("stroke-width", 1.15)
+      .attr("stroke-dasharray", "3 2");
     if (label) {
       g.append("text")
         .attr("x", x + 8).attr("y", toY - 3)
@@ -1845,15 +2063,15 @@ export function drawNormEventGlyph(host, kind, cx, cy, { color = NORM.accent, fo
 export const ENCODING_LEGEND_ITEMS = {
   start: {
     label: "始置 / 复置",
-    svg: `<rect x="4" y="2" width="22" height="10" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="1"/><line x1="4" y1="1.5" x2="4" y2="12.5" stroke="${NORM.startBar}" stroke-width="2"/><line x1="7.2" y1="2.2" x2="7.2" y2="11.8" stroke="${NORM.subStroke}" stroke-width="0.85"/>`,
+    svg: `<rect x="4" y="2" width="22" height="10" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="1"/><line x1="4" y1="2" x2="4" y2="12" stroke="${NORM.startBar}" stroke-width="2"/><line x1="7.1" y1="2.4" x2="7.1" y2="11.6" stroke="${NORM.subStroke}" stroke-width="0.85"/>`,
   },
   abolish: {
     label: "罢废 / 终结",
-    svg: `<rect x="3" y="2" width="22" height="10" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="1"/><line x1="25" y1="1.5" x2="25" y2="12.5" stroke="${NORM.abolishBar}" stroke-width="2.2"/>`,
+    svg: `<rect x="3" y="2" width="22" height="10" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="1"/><line x1="25" y1="2" x2="25" y2="12" stroke="${NORM.abolishBar}" stroke-width="2.15"/>`,
   },
   rename: {
     label: "改名",
-    svg: `<rect x="2" y="2" width="26" height="10" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="1"/><path d="M14,2 L14,4.5 L17.5,7 L14,9.5 L14,12" fill="none" stroke="${NORM.accent}" stroke-width="1.2"/>`,
+    svg: `<rect x="2" y="3" width="26" height="9" rx="2.5" fill="${NORM.subFill}" stroke="${NORM.subStroke}" stroke-width="0.95"/><line x1="15" y1="3.5" x2="15" y2="11.5" stroke="${NORM.subStroke}" stroke-width="0.9" stroke-opacity="0.55" stroke-dasharray="2 1.8"/><rect x="8.5" y="0.6" width="13" height="6.2" rx="3.1" fill="#fcfaf5" stroke="${NORM.subStroke}" stroke-width="0.8"/><text x="15" y="5.1" text-anchor="middle" font-size="4.6" fill="${NORM.rootText}">改名</text>`,
   },
   disjoint: {
     label: "暂罢复置",
@@ -1888,20 +2106,20 @@ export const ENCODING_LEGEND_ITEMS = {
     svg: `<line x1="2" y1="7" x2="28" y2="7" stroke="${NORM.dutyMain}" stroke-width="1.65"/><circle cx="15" cy="7" r="3" fill="${NORM.dutyDot}"/>`,
   },
   staffOfficial: {
-    label: "官职条带",
-    svg: `<rect x="2" y="2.5" width="26" height="9" fill="${NORM.staffOfficialFill}" stroke="${NORM.staffOfficialStroke}" stroke-width="1"/>`,
+    label: "官职胶囊",
+    svg: `<rect x="2" y="2" width="26" height="10" rx="5" fill="${NORM.staffOfficialFill}" stroke="${NORM.staffOfficialStroke}" stroke-width="1.05"/><circle cx="7.2" cy="7" r="3.2" fill="${NORM.staffOfficialBadge}"/>`,
   },
   staffClerk: {
     label: "吏额 / 兵匠",
-    svg: `<rect x="2" y="2.5" width="26" height="9" fill="${NORM.staffClerkFill}" stroke="${NORM.staffClerkStroke}" stroke-width="1"/>`,
+    svg: `<rect x="2" y="2.5" width="26" height="9" rx="4.5" fill="${NORM.staffClerkFill}" stroke="${NORM.staffClerkStroke}" stroke-width="0.95" stroke-dasharray="3 1.8"/><circle cx="6.8" cy="7" r="2.6" fill="${NORM.staffClerkBadge}"/>`,
   },
   staffQuota: {
     label: "员额增减",
-    svg: `<path d="M2,8 H12 L16,3 H28 V12 H2 Z" fill="${NORM.staffOfficialFill}" stroke="${NORM.staffOfficialStroke}" stroke-width="1"/>`,
+    svg: `<path d="M5.5,12 A3.5,3.5 0 0 1 5.5,5 H10 C12.5,5 12.5,2 15,2 H24 A3.5,3.5 0 0 1 24,12 Z" fill="${NORM.staffOfficialFill}" stroke="${NORM.staffOfficialStroke}" stroke-width="1"/>`,
   },
   staffConcurrent: {
     label: "改为兼领",
-    svg: `<line x1="7" y1="2" x2="7" y2="10" stroke="${NORM.staffConcurrentStroke}" stroke-width="1.15"/><circle cx="7" cy="2.5" r="2" fill="${NORM.staffConcurrentStroke}"/><circle cx="7" cy="10" r="2" fill="${NORM.paper}" stroke="${NORM.staffConcurrentStroke}" stroke-width="1"/><line x1="9" y1="10" x2="27" y2="10" stroke="${NORM.staffConcurrentStroke}" stroke-width="1.1"/>`,
+    svg: `<line x1="7" y1="2.5" x2="7" y2="10.5" stroke="${NORM.staffConcurrentStroke}" stroke-width="1.2"/><circle cx="7" cy="2.5" r="2" fill="${NORM.staffConcurrentStroke}"/><circle cx="7" cy="10.5" r="2" fill="${NORM.staffConcurrentStroke}"/><line x1="9" y1="10.5" x2="27" y2="10.5" stroke="${NORM.staffConcurrentStroke}" stroke-width="1.15" stroke-dasharray="3 2"/>`,
   },
   clusterCard: {
     label: "去向叠卡（点开）",
@@ -1921,7 +2139,7 @@ export function buildDynamicEncodingLegendItems(usedKeys = [], { mode = "duty" }
     items.push({ key, ...ENCODING_LEGEND_ITEMS[key] });
   }
   return {
-    title: mode === "staff" ? "编制编码" : "编码图例",
+    title: mode === "staff" ? "编制编码" : mode === "both" ? "职事＋编制编码" : "编码图例",
     items,
   };
 }

@@ -20,7 +20,7 @@ export const RIGHT = 230;
 export const EPS = 1e-6;
 export const GAP = 1.4;          // 子带之间的细缝
 export const EASE = 10;          // 转折过渡的半宽（像素）
-export const NEST_PAD = 7;       // 下级与上级起止重合一端的内缩宽度
+export const NEST_PAD = 8;       // 方案 B 共起点左侧缩进宽度（8px）
 
 // 由外到内逐层变浅
 export const DEPTH_FILL = ["#351704", "#563905", "#756156", "#918069", "#a89a85"];
@@ -108,7 +108,7 @@ export const EVENT_ICONS = [
 ];
 export const EVENT_TYPE_ICON = {
   establish: "establish", restore: "restore", abolish: "abolish", rename: "rename", reorganize: "reorganize",
-  duty_transfer: "reorganize", merge: "merge", incorporate: "merge", split: "split", affiliation_change: "reparent", staffing_change: "staff",
+  duty_transfer: "duty_transfer", duty_change: "duty_transfer", merge: "merge", incorporate: "merge", split: "split", affiliation_change: "reparent", staffing_change: "staff",
 };
 export const ENDING_TYPES = new Set(["abolish", "incorporate", "merge"]);
 
@@ -217,6 +217,7 @@ export const runtime = {
     selected: null,
     expandAll: false,
     staffOpen: false,
+    detailChannel: "duty",
     focusIds: new Set(),
   },
   viewRange: [DEFAULT_CONFIG.range[0], DEFAULT_CONFIG.range[1]],
@@ -256,6 +257,7 @@ export const runtime = {
     resetZoom: () => {},
     setViewRange: () => {},
     toggleStaff: () => {},
+    setDetailChannel: () => {},
     drawStaffToggle: () => {},
     applySideFocus: () => {},
     focusOrg: () => {},

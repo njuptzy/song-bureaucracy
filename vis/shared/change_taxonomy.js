@@ -55,42 +55,42 @@ export const CHANGE_GROUP_ORDER = [
 export const REVIEW_STATES = ['已归类', '待核', '未判定', '非变化'];
 
 /**
- * 对齐《09_形式化框架与演变分类.md》的 4 轴 × 32 项标准演变细类＋正交存续态（供新版原子算子与统计表共用）。
+ * 对齐《09_官制演变建模与视觉编码规范.md》的 4 轴 × 30 项标准演变细类＋正交存续态（供新版原子算子与统计表共用）。
+ * 复置不再单列为独立细类：原地暂罢复设归入 #1 设置（Remove + Add），暂并他司复分归入 #10 并入 + #5 分出。
  */
-export const FORMAL_TAXONOMY_32 = [
-  { code: 1, axis: 'A', group: '存废变化', type: '始置' },
+export const FORMAL_TAXONOMY_30 = [
+  { code: 1, axis: 'A', group: '存废变化', type: '设置' },
   { code: 2, axis: 'A', group: '存废变化', type: '罢废' },
-  { code: 3, axis: 'A', group: '存废变化', type: '复置' },
-  { code: 4, axis: 'A', group: '改名与改置', type: '机构改置' },
-  { code: 5, axis: 'A', group: '编制变化', type: '职位改置' },
-  { code: 6, axis: 'A', group: '分拆', type: '分出独立机构' },
-  { code: 7, axis: 'A', group: '分拆', type: '分设下属机构' },
-  { code: 8, axis: 'A', group: '分拆', type: '整体拆分为新机构' },
-  { code: 9, axis: 'A', group: '编制变化', type: '职位分拆' },
-  { code: 10, axis: 'A', group: '职责与职掌变化', type: '职事分掌' },
-  { code: 11, axis: 'A', group: '合并', type: '并入既有机构' },
-  { code: 12, axis: 'A', group: '合并', type: '部分并入' },
-  { code: 13, axis: 'A', group: '合并', type: '合成新机构' },
-  { code: 14, axis: 'A', group: '编制变化', type: '职位合并' },
-  { code: 15, axis: 'A', group: '职责与职掌变化', type: '职事合掌' },
-  { code: 16, axis: 'B', group: '隶属变化', type: '划为下属' },
-  { code: 17, axis: 'B', group: '隶属变化', type: '转为独立' },
-  { code: 18, axis: 'B', group: '隶属变化', type: '改隶' },
-  { code: 19, axis: 'B', group: '隶属变化', type: '多头统属／兼管' },
-  { code: 20, axis: 'B', group: '隶属变化', type: '官职内部上下级改隶' },
-  { code: 21, axis: 'C', group: '职责与职掌变化', type: '机构职事增减' },
-  { code: 22, axis: 'C', group: '职责与职掌变化', type: '机构职事移交与共掌' },
-  { code: 23, axis: 'C', group: '职责与职掌变化', type: '官职职事增减' },
-  { code: 24, axis: 'C', group: '职责与职掌变化', type: '官职职事移交与共掌' },
-  { code: 25, axis: 'C', group: '编制变化', type: '增置职位' },
-  { code: 26, axis: 'C', group: '编制变化', type: '省罢职位' },
-  { code: 27, axis: 'C', group: '编制变化', type: '官职兼领与复专' },
-  { code: 28, axis: 'C', group: '编制变化', type: '官职归属变更' },
-  { code: 29, axis: 'D', group: '改名与改置', type: '机构改名' },
-  { code: 30, axis: 'D', group: '编制变化', type: '官职改称' },
-  { code: 31, axis: 'D', group: '编制变化', type: '员额增减' },
-  { code: 32, axis: 'D', group: '编制变化', type: '官职品级与性质类别变更' },
+  { code: 3, axis: 'A', group: '改名与改置', type: '机构改置' },
+  { code: 4, axis: 'A', group: '编制变化', type: '职位改置' },
+  { code: 5, axis: 'A', group: '分拆', type: '分出独立机构' },
+  { code: 6, axis: 'A', group: '分拆', type: '分设下属机构' },
+  { code: 7, axis: 'A', group: '分拆', type: '整体拆分为新机构' },
+  { code: 8, axis: 'A', group: '编制变化', type: '职位分拆' },
+  { code: 9, axis: 'A', group: '职责与职掌变化', type: '职事分掌' },
+  { code: 10, axis: 'A', group: '合并', type: '并入既有机构' },
+  { code: 11, axis: 'A', group: '合并', type: '部分并入' },
+  { code: 12, axis: 'A', group: '合并', type: '合成新机构' },
+  { code: 13, axis: 'A', group: '编制变化', type: '职位合并' },
+  { code: 14, axis: 'A', group: '职责与职掌变化', type: '职事合掌' },
+  { code: 15, axis: 'B', group: '隶属变化', type: '划为下属' },
+  { code: 16, axis: 'B', group: '隶属变化', type: '转为独立' },
+  { code: 17, axis: 'B', group: '隶属变化', type: '改隶' },
+  { code: 18, axis: 'B', group: '隶属变化', type: '多头统属／兼管' },
+  { code: 19, axis: 'C', group: '职责与职掌变化', type: '机构职事增减' },
+  { code: 20, axis: 'C', group: '职责与职掌变化', type: '机构职事移交与共掌' },
+  { code: 21, axis: 'C', group: '职责与职掌变化', type: '官职职事增减' },
+  { code: 22, axis: 'C', group: '职责与职掌变化', type: '官职职事移交与共掌' },
+  { code: 23, axis: 'C', group: '编制变化', type: '增置职位' },
+  { code: 24, axis: 'C', group: '编制变化', type: '省罢职位' },
+  { code: 25, axis: 'C', group: '编制变化', type: '官职兼领与复专' },
+  { code: 26, axis: 'C', group: '编制变化', type: '官职归属变更' },
+  { code: 27, axis: 'D', group: '改名与改置', type: '机构改名' },
+  { code: 28, axis: 'D', group: '编制变化', type: '官职改称' },
+  { code: 29, axis: 'D', group: '编制变化', type: '员额增减' },
+  { code: 30, axis: 'D', group: '编制变化', type: '官职品级与性质类别变更' },
 ];
+export const FORMAL_TAXONOMY_31 = FORMAL_TAXONOMY_30;
 
 export const ORTHOGONAL_LIFECYCLE_STATES = ['名存实废'];
 
@@ -115,6 +115,7 @@ export const CHANGE_EVENT_LABELS = {
 
 const CANONICAL_MAP = new Map([
   // 1. 存废变化
+  ['设置', { group: '存废变化', type: '始置', coarse: false }],
   ['始置', { group: '存废变化', type: '始置', coarse: false }],
   ['establish', { group: '存废变化', type: '始置', coarse: false }],
   ['罢废', { group: '存废变化', type: '罢废', coarse: false }],
@@ -226,7 +227,7 @@ const CANONICAL_MAP = new Map([
   ['编制变化', { group: '编制变化', type: '未细分', coarse: true }],
   ['staffing_change', { group: '编制变化', type: '未细分', coarse: true }],
 
-  // 8. 新版 32 细类标准命名向现有 7 大类兼容映射（确保新版批跑结果可被旧视图无损识别）
+  // 8. 新版 30 细类标准命名向现有 7 大类兼容映射（确保新版批跑结果可被旧视图无损识别）
   ['机构改名', { group: '改名与改置', type: '改名', coarse: false }],
   ['机构改置', { group: '改名与改置', type: '改置', coarse: false }],
   ['职位改置', { group: '编制变化', type: '职位改置', coarse: false }],

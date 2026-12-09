@@ -79,15 +79,21 @@ export function renderBreadcrumbBar({
   breadcrumbTrail = [],
   detailChannel = "duty",
   hasStaffChannel = false,
+  modelXray = false,
+  layoutMode = "v2",
   onSelectRootMacro = () => {},
   onCollapseCluster = () => {},
   onReturnCrumb = () => {},
   onSwitchDetailChannel = () => {},
+  onToggleModelXray = null,
+  onToggleLayoutMode = null,
 }) {
   if (!container) return;
   const trail = Array.isArray(breadcrumbTrail) ? breadcrumbTrail : [];
   const showChannelSwitch = layer === "detail" && Boolean(hasStaffChannel);
-  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch;
+  const showXraySwitch = layer === "detail" && typeof onToggleModelXray === "function";
+  const showLayoutSwitch = layer === "detail" && typeof onToggleLayoutMode === "function";
+  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch || showXraySwitch || showLayoutSwitch;
   container.hidden = !shouldShow;
   if (!shouldShow) {
     container.innerHTML = "";
@@ -210,7 +216,7 @@ export function renderBreadcrumbBar({
     switcher.className = "evo-channel-switch";
     switcher.setAttribute("role", "group");
     switcher.setAttribute("aria-label", "单体详图视角切换");
-    for (const [key, text] of [["duty", "职事版"], ["staff", "编制版"]]) {
+    for (const [key, text] of [["duty", "职事版"], ["staff", "编制版"], ["both", "职事+编制"]]) {
       const btn = doc.createElement("button");
       btn.type = "button";
       btn.className = `evo-channel-btn${detailChannel === key ? " is-active" : ""}`;
@@ -223,6 +229,33 @@ export function renderBreadcrumbBar({
       switcher.appendChild(btn);
     }
     right.appendChild(switcher);
+  }
+  if (showLayoutSwitch) {
+    const isV2 = layoutMode !== "v1";
+    const layoutBtn = doc.createElement("button");
+    layoutBtn.type = "button";
+    layoutBtn.className = `evo-channel-btn evo-layout-btn${isV2 ? " is-active" : ""}`;
+    layoutBtn.setAttribute("aria-pressed", isV2 ? "true" : "false");
+    layoutBtn.title = "一键对比切换：五层端口流新布局（v2） ↔ 旧版补丁布局（v1）";
+    layoutBtn.textContent = isV2 ? "端口流 v2" : "旧版 v1";
+    layoutBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onToggleLayoutMode(isV2 ? "v1" : "v2");
+    });
+    right.appendChild(layoutBtn);
+  }
+  if (showXraySwitch) {
+    const xrayBtn = doc.createElement("button");
+    xrayBtn.type = "button";
+    xrayBtn.className = `evo-channel-btn evo-xray-btn${modelXray ? " is-active" : ""}`;
+    xrayBtn.setAttribute("aria-pressed", modelXray ? "true" : "false");
+    xrayBtn.title = "显隐「稳态时间片 S_k + 膨胀交界缝 Δ_k」数学模型骨架图层";
+    xrayBtn.textContent = modelXray ? "关闭模型透视" : "模型透视";
+    xrayBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onToggleModelXray(!modelXray);
+    });
+    right.appendChild(xrayBtn);
   }
   if (layer === "expanded" && expandedCluster) {
     const collapseBtn = doc.createElement("button");
@@ -1265,15 +1298,15 @@ export function renderLayeredView({
       sg.append("path")
         .attr("d", `M${solidFrom},${y0} L${sx0},${y0} L${sx0},${y1} L${solidFrom},${y1}`)
         .attr("fill", "none")
-        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke)
-        .attr("stroke-width", isSelected ? 1.35 : 0.95)
+        .attr("stroke", isSelected ? NORM.selectedStroke : NORM.rootStroke)
+        .attr("stroke-width", isSelected ? 1.45 : 0.95)
         .attr("stroke-dasharray", "4.2 2.8");
     }
     if (sx1 > solidFrom) {
       sg.append("line").attr("x1", solidFrom).attr("x2", sx1).attr("y1", y0).attr("y2", y0)
-        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke).attr("stroke-width", isSelected ? 1.35 : 0.95);
+        .attr("stroke", isSelected ? NORM.selectedStroke : NORM.rootStroke).attr("stroke-width", isSelected ? 1.45 : 0.95);
       sg.append("line").attr("x1", solidFrom).attr("x2", sx1).attr("y1", y1).attr("y2", y1)
-        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke).attr("stroke-width", isSelected ? 1.35 : 0.95);
+        .attr("stroke", isSelected ? NORM.selectedStroke : NORM.rootStroke).attr("stroke-width", isSelected ? 1.45 : 0.95);
     }
 
     if (hasLeftChevron) {
@@ -3015,7 +3048,7 @@ export function renderLayeredView({
     for (const link of detail.internalLinks) {
       const vk = link.visualKind || resolveLinkChangeType(link, model?.relationEvidence?.[link.evidenceKey]);
       if (vk !== "split_whole") continue;
-      const gKey = `${link.source}:${Number.isFinite(link.moment) ? link.moment.toFixed(2) : "u"}`;
+      const gKey = link.eventId == null ? `edge:${link.id ?? link.evidenceKey}` : `event:${link.eventId}:source:${link.source}`;
       if (!wholeSplitGroups.has(gKey)) wholeSplitGroups.set(gKey, []);
       wholeSplitGroups.get(gKey).push(link);
     }
@@ -3092,7 +3125,7 @@ export function renderLayeredView({
             .on("mousemove", (event) => showTooltip(event, linkTip))
             .on("mouseleave", hideTooltip);
         }
-        if (vk === "rename" || (vk !== "reorganize" && Math.abs(b.x0 - a.x1) <= 8)) {
+        if (vk === "rename") {
           usedLegendKeys.add("rename");
           const seamG = drawRenameChevron(baySeamLayer, seamX, y0, y1, {
             leftFill: a.isSynth ? NORM.synthFill : NORM.subFill,
@@ -3218,7 +3251,7 @@ export function renderLayeredView({
         .attr("x", cell.x).attr("y", cell.y)
         .attr("width", cell.w).attr("height", cell.h)
         .attr("fill", NORM.subFill)
-        .attr("stroke", isSelected ? NORM.abolishBar : NORM.rootStroke)
+        .attr("stroke", isSelected ? NORM.selectedStroke : NORM.rootStroke)
         .attr("stroke-width", isSelected ? 1.5 : 1.0)
         .attr("stroke-dasharray", "4.2 2.8");
       card.append("text")

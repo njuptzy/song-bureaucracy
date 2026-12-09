@@ -1,3 +1,5 @@
+import { resolveEvolutionRule } from "./evolution_rules.js";
+
 /**
  * 机构沿革关系图谱清洗、作用域投影与显示父级消歧算法模块
  * 收拢：relation_adapter + institution_scope + relation_inference + reassignment_split
@@ -16,6 +18,21 @@ const finite = value => typeof value === 'number' && Number.isFinite(value);
 const near = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= EPS;
 const supportedKinds = new Set(['rename', 'merge', 'split', 'incorporate', 'reorganize', 'duty_transfer', 'affiliation_change']);
 const uncertain = new Set(['bounded', 'range', 'undated', 'unresolved', 'anchored', 'unknown']);
+
+// Used for timeline eligibility and identity traversal. A numbered office/duty action
+// must never inherit a legacy institution-rename label just because its endpoints coincide.
+function relationFamily(link) {
+  const rule = resolveEvolutionRule(link);
+  if (!rule) return link.semanticKind ?? link.classification?.kind ?? link.kind;
+  switch (rule.kind) {
+    case "rename": case "reorganize": case "duty_transfer": return rule.kind;
+    case "merge": case "merge_partial": return "incorporate";
+    case "merge_synth": return "merge";
+    case "split": case "split_sub": case "split_whole": return "split";
+    case "attach": case "detach": case "reparent": case "dual_parent": case "concurrent_control": return "affiliation_change";
+    default: return rule.kind;
+  }
+}
 
 function pointMoment(point, fallback) {
   if (finite(point?.moment)) return point.moment;
@@ -61,7 +78,7 @@ function mostPrecise(ends) {
 }
 
 export function resolveRelationMoment(link, evidence, orgs = []) {
-  const kind = link.semanticKind ?? link.classification?.kind ?? link.kind;
+  const kind = relationFamily(link);
   if (!supportedKinds.has(kind)) return { status: 'unsupported_kind', reason: '关系尚无已支持的具体变化类型' };
   if (link.classification && !['evidence_supported', 'structured', 'model_suggestion'].includes(link.classification.status)) {
     return { status: 'unsupported_evidence', reason: '关系变化类型尚未得到证据支持' };
@@ -169,7 +186,7 @@ function rootHistoryMembership(data, allOrgs, links) {
     ...allOrgs.filter(org => org.scopeRole === 'root').map(org => org.id)];
   const reached = new Map(declared.filter(id => byId.has(String(id))).map(id => [String(id), -Infinity]));
   const edges = links.flatMap(link => {
-    if (!SUCCESSION_KINDS.has(link.semanticKind ?? link.classification?.kind ?? link.kind)) return [];
+    if (!SUCCESSION_KINDS.has(relationFamily(link))) return [];
     const source = byId.get(String(link.source)), target = byId.get(String(link.target));
     if (!source || !target || target.displayOmission) return [];
     const evidence = data.relationEvidence?.[link.evidenceKey ?? `R${link.id}`];
@@ -203,7 +220,7 @@ export function renameIdentity(data, allOrgs, links) {
   const declared = (data.meta?.case?.rootIdentityIds || []).map(String).filter(id => byId.has(id));
   declared.slice(1).forEach(id => join(declared[0], id));
   for (const link of links) {
-    if ((link.semanticKind ?? link.classification?.kind ?? link.kind) !== 'rename') continue;
+    if (relationFamily(link) !== 'rename') continue;
     const source = byId.get(String(link.source)), target = byId.get(String(link.target));
     if (!source || !target) continue;
     const resolved = resolveRelationMoment(link, data.relationEvidence?.[link.evidenceKey ?? `R${link.id}`], allOrgs);
@@ -267,7 +284,7 @@ export function inferLifecycleKinds(data) {
   const byId = new Map((data.orgs || []).map((org) => [String(org.id), org]));
   const effectAt = (id, moment, effect) => (byId.get(String(id))?.events || [])
     .some((event) => Number.isFinite(event.moment) && Math.abs(event.moment - moment) < AT && event.effect === effect);
-  const untyped = (link) => !KNOWN_KINDS.has(link.semanticKind ?? link.classification?.kind ?? link.kind)
+  const untyped = (link) => !resolveEvolutionRule(link) && !KNOWN_KINDS.has(relationFamily(link))
     && Number.isFinite(link.moment) && effectAt(link.source, link.moment, 'deactivate') && effectAt(link.target, link.moment, 'activate');
   const candidates = (data.links || []).filter(untyped);
   const sameMoment = (a, b) => Math.abs(a.moment - b.moment) < AT;

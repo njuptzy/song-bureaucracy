@@ -1732,12 +1732,12 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
         .attr("class", "root-frame-bg")
         .attr("x", fx0).attr("y", STRIP_TOP)
         .attr("width", fw).attr("height", fh)
-        .attr("fill", NORM.rootFill).attr("fill-opacity", 0.36)
+        .attr("fill", NORM.rootFill)
         .attr("mask", frameContinues ? "url(#detail-right-fade-mask)" : null)
         .style("pointer-events", "none");
       stripSeamLayer.append("rect").attr("class", "root-frame").attr("x", fx0).attr("y", STRIP_TOP)
         .attr("width", fw).attr("height", fh)
-        .attr("fill", "none").attr("stroke", NORM.rootStroke).attr("stroke-width", 1.25)
+        .attr("fill", "none").attr("stroke", NORM.rootStroke).attr("stroke-width", 1.0)
         .attr("mask", frameContinues ? "url(#detail-right-fade-mask)" : null)
         .style("pointer-events", "none");
     }
@@ -1816,7 +1816,7 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
           ? NORM.subFill
           : NORM.rootShades[index % NORM.rootShades.length];
       const runStroke = rootSelected === run.org
-        ? NORM.abolishBar
+        ? NORM.selectedStroke
         : isSynthRoot
           ? NORM.synthStroke
           : laneCount > 1 && run.isParallel
@@ -2219,9 +2219,9 @@ export function renderOverlaysAndHover({ measureOnly, model, focusKeep, shownSta
       const rec = model.links.find((other) => other.source === link.source && other.target === link.target && sameMoment(other, link));
       const vk = resolveLinkChangeType(rec || link, model.relationEvidence?.[rec?.evidenceKey]);
 
-      // 职事转入/转出（A1/A2）：在职事版绘花青蓝同源职事脉线与方向箭头
+      // 职事转入/转出（A1/A2）：在非纯编制版绘花青蓝同源职事脉线与方向箭头
       if (vk === "duty_in" || vk === "duty_out" || rec?.kind === "duty_transfer") {
-        if ((sideState.detailChannel || "duty") === "duty") {
+        if (sideState.detailChannel !== "staff") {
           const halfSpan = Math.min(14, Math.max(8, Math.abs(link.y1 - link.y0) * 0.25));
           const sx = Math.max(plotLeft + 2, srcStartX + 1, px - halfSpan);
           const tx = Math.min(rightEdge - 2, tgtEndX - 1, Math.max(sx + 6, px + halfSpan));

@@ -94,7 +94,7 @@ function consistentSpans(org, r1, isRootOrg, links = []) {
   if (!spans.length) return spans;
   spans.sort((a, b) => a.start - b.start || a.end - b.end);
   const evs = [...(org?.events || [])].filter((e) => Number.isFinite(e.moment)).sort((a, b) => a.moment - b.moment);
-  if (!evs.length) return spans;
+  if (!evs.length && !links.length) return spans;
 
   const earliestTerminalLinkAfter = (tAfter) => {
     let best = null;
@@ -153,6 +153,28 @@ function consistentSpans(org, r1, isRootOrg, links = []) {
       if (laterStop && (!laterLink || laterStop.moment <= laterLink.moment)) last.end = laterStop.moment;
       else if (laterLink) last.end = laterLink.moment;
       else last.end = r1;
+    }
+  } else if (!isRootOrg && last.exit?.semanticKind === "scope_exit" && last.end < r1 - EPS_T) {
+    // 3) 非根实体被 scope_exit 提前截断（如左藏钱库/金银库/生色匹帛库在 992.85 随父级分立被误截），但截断点并无自身罢废或出向终止边，
+    //    且后续仍有明确自身罢废/出向终止演化边（如 1015.95 合并）或明确存续记载（如 1009 并为一库）时，恢复至真实后续事件时刻（R6）。
+    const hasDeactivateAtEnd = evs.some((e) => e.effect === "deactivate" && Math.abs(e.moment - last.end) < 0.15);
+    const hasTerminalLinkAtEnd = links.some((link) => link.source === org.id
+      && TERMINAL_LINK_KINDS.has(linkKind(link))
+      && Number.isFinite(momentOf(link))
+      && Math.abs(momentOf(link) - last.end) < 0.15);
+    if (!hasDeactivateAtEnd && !hasTerminalLinkAtEnd) {
+      const laterStop = evs.find((e) => e.effect === "deactivate" && e.moment > last.end + 0.15);
+      const laterLink = earliestTerminalLinkAfter(last.end + 0.15);
+      const laterOwn = evs.filter((e) => (e.effect === "preserve" || e.effect === "attest") && e.moment > last.end + 0.15);
+      if (laterStop && (!laterLink || laterStop.moment <= laterLink.moment)) {
+        last.end = Math.min(r1, laterStop.moment);
+        last.exit = { semanticKind: laterStop.type || "abolish" };
+      } else if (laterLink) {
+        last.end = Math.min(r1, laterLink.moment);
+        last.exit = { semanticKind: laterLink.kind };
+      } else if (laterOwn.length) {
+        last.end = Math.min(r1, Math.max(...laterOwn.map((e) => e.moment)));
+      }
     }
   }
   return spans;

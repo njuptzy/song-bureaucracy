@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 840 458" width="840" height="458">
+  <rect width="840" height="458" fill="#ffffff" id="背景_Background"/>
+  <g id="根节点与主干连线_Root">
+    <rect x="18" y="182" width="114" height="84" rx="5" fill="#f7eedc" stroke="#6f4e28" stroke-width="1.8"/>
+    <text x="75" y="206" text-anchor="middle" font-family="Songti SC" font-size="12.6" font-weight="700" fill="#1f1f1f">宋代官制演变</text>
+    <text x="75" y="223" text-anchor="middle" font-family="Songti SC" font-size="12.6" font-weight="700" fill="#1f1f1f">分类结构</text>
+    <text x="75" y="242" text-anchor="middle" font-family="Songti SC" font-size="10" fill="#555555">4 轴 · 5 类原子操作</text>
+    <text x="75" y="256" text-anchor="middle" font-family="Songti SC" font-size="10" fill="#555555">30 项细类</text>
+    <path d="M 132 224 L 148 224 M 148 100 L 148 408 M 148 100 L 164 100 M 148 224 L 164 224 M 148 313 L 164 313 M 148 408 L 164 408" fill="none" stroke="#666666" stroke-width="1.3"/>
+  </g>
+  <g id="轴A_实体演替_AxisA">
+    <rect x="164" y="16" width="124" height="168" rx="5" fill="#faf9f6" stroke="#787878" stroke-width="1.3"/>
+    <text x="226" y="88" text-anchor="middle" font-family="Songti SC" font-size="11.4" font-weight="700" fill="#1f1f1f">轴 A · 实体演替</text>
+    <text x="226" y="105" text-anchor="middle" font-family="Songti SC" font-size="9.6" fill="#555555">实体集 <tspan font-family="Times New Roman" font-style="italic">V</tspan> 与演变边 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.2" font-style="normal">T</tspan></text>
+    <text x="226" y="121" text-anchor="middle" font-family="Songti SC" font-size="9.6" fill="#555555">编号 1–14</text>
+    <path d="M 288 100 L 302 100 M 302 32 L 302 120 M 302 32 L 314 32 M 302 120 L 314 120" fill="none" stroke="#787878" stroke-width="1.2"/>
+    <rect x="314" y="16" width="144" height="32" rx="4" fill="#f1f1ef" stroke="#c8c8c8" stroke-width="1"/>
+    <text x="324" y="36" font-family="Songti SC" font-size="10.2" font-weight="700" fill="#222222">A1 Add / Remove</text>
+    <rect x="458" y="16" width="364" height="32" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-width="1"/>
+    <text x="468" y="36" font-family="Songti SC" font-size="9.8" fill="#262626">1 设置（始置 / 暂罢复设）· 2 罢废（机构 / 官职 · 无 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="7.0">T</tspan><tspan dy="-1.4">）</tspan></text>
+    <rect x="314" y="56" width="144" height="128" rx="4" fill="#f1f1ef" stroke="#c8c8c8" stroke-width="1"/>
+    <text x="324" y="106" font-family="Songti SC" font-size="10.2" font-weight="700" fill="#222222">A2 Transform(<tspan font-family="Times New Roman" font-style="italic">S</tspan>→<tspan font-family="Times New Roman" font-style="italic">T</tspan>)</text>
+    <text x="324" y="123" font-family="Songti SC" font-size="8.6" fill="#555555"><tspan font-family="Times New Roman" font-style="italic">m</tspan>,<tspan font-family="Times New Roman" font-style="italic">n</tspan> ≥ 1, <tspan font-family="Times New Roman">|</tspan><tspan font-family="Times New Roman" font-style="italic">S</tspan> ∪ <tspan font-family="Times New Roman" font-style="italic">T</tspan>&#8202;<tspan font-family="Times New Roman">|</tspan> ≥ 2（含 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.6">T</tspan><tspan dy="-1.4">）</tspan></text>
+    <text x="324" y="139" font-family="Songti SC" font-size="8.4" fill="#666666">唯一跨期演替算子</text>
+    <text x="324" y="153" font-family="Songti SC" font-size="8.2" fill="#777777">按参数(<tspan font-family="Times New Roman" font-style="italic">m</tspan>,<tspan font-family="Times New Roman" font-style="italic">n</tspan>)与<tspan font-family="Times New Roman" font-style="italic">S</tspan>∩<tspan font-family="Times New Roman" font-style="italic">T</tspan>特化</text>
+    <rect x="458" y="56" width="364" height="128" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-width="1"/>
+    <text x="468" y="72" font-family="Songti SC" font-size="9.1" fill="#262626"><tspan font-weight="700" fill="#555">[<tspan font-family="Times New Roman" font-style="italic">m</tspan>=1, <tspan font-family="Times New Roman" font-style="italic">n</tspan>=1]</tspan> 3 机构改置（1→1）· 4 职位改置</text>
+    <line x1="466" y1="79" x2="814" y2="79" stroke="#ece9e2" stroke-width="0.85"/>
+    <text x="468" y="94" font-family="Songti SC" font-size="9.1" fill="#262626"><tspan font-weight="700" fill="#555">[<tspan font-family="Times New Roman" font-style="italic">m</tspan>=1, <tspan font-family="Times New Roman" font-style="italic">n</tspan>≥2]</tspan> 5 分出独立(<tspan font-family="Times New Roman" font-style="italic">S</tspan>⊂<tspan font-family="Times New Roman" font-style="italic">T</tspan>) · 6 分设下属(+Attach) · 7 整体拆分</text>
+    <text x="534" y="109" font-family="Songti SC" font-size="9.1" fill="#262626">8 职位分拆 · 9 职事分掌</text>
+    <line x1="466" y1="116" x2="814" y2="116" stroke="#ece9e2" stroke-width="0.85"/>
+    <text x="468" y="131" font-family="Songti SC" font-size="9.1" fill="#262626"><tspan font-weight="700" fill="#555">[<tspan font-family="Times New Roman" font-style="italic">m</tspan>≥2, <tspan font-family="Times New Roman" font-style="italic">n</tspan>=1]</tspan> 10 并入既有(<tspan font-family="Times New Roman" font-style="italic">T</tspan>⊂<tspan font-family="Times New Roman" font-style="italic">S</tspan>) · 12 合成新机构 · 13 职位合并 · 14 职事合掌</text>
+    <line x1="466" y1="138" x2="814" y2="138" stroke="#ece9e2" stroke-width="0.85"/>
+    <text x="468" y="155" font-family="Songti SC" font-size="9.1" fill="#262626"><tspan font-weight="700" fill="#8c2318">[<tspan font-family="Times New Roman" font-style="italic">m</tspan>≥2, <tspan font-family="Times New Roman" font-style="italic">n</tspan>≥2 多对多重组]</tspan> <tspan font-family="Times New Roman" font-style="italic">S</tspan>∩<tspan font-family="Times New Roman" font-style="italic">T</tspan>=∅ 归 3 机构改置(<tspan font-family="Times New Roman" font-style="italic">m</tspan>→<tspan font-family="Times New Roman" font-style="italic">n</tspan> 汇流)</text>
+    <text x="580" y="171" font-family="Songti SC" font-size="9.1" fill="#262626"><tspan font-family="Times New Roman" font-style="italic">S</tspan>∩<tspan font-family="Times New Roman" font-style="italic">T</tspan>≠∅ 归 11 部分并入(+C1)</text>
+  </g>
+  <g id="轴B_层级变动_AxisB">
+    <rect x="164" y="196" width="124" height="56" rx="5" fill="#f7f7f7" stroke="#525252" stroke-width="1.3"/>
+    <text x="226" y="220" text-anchor="middle" font-family="Songti SC" font-size="11.4" font-weight="700" fill="#1f1f1f">轴 B · 层级变动</text>
+    <text x="226" y="236" text-anchor="middle" font-family="Songti SC" font-size="9.6" fill="#555555">层级边 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.2" font-style="normal">H</tspan><tspan dy="-1.8">（15–18）</tspan></text>
+    <line x1="288" y1="224" x2="314" y2="224" stroke="#525252" stroke-width="1.2"/>
+    <rect x="314" y="196" width="144" height="56" rx="4" fill="#efefef" stroke="#c0c0c0" stroke-width="1"/>
+    <text x="324" y="228" font-family="Songti SC" font-size="10.2" font-weight="700" fill="#222222">B1 Attach / Detach</text>
+    <rect x="458" y="196" width="364" height="56" rx="4" fill="#ffffff" stroke="#c0c0c0" stroke-width="1"/>
+    <text x="468" y="218" font-family="Songti SC" font-size="9.8" fill="#262626">15 划为下属 · 16 转为独立 · 17 改隶(Detach+Attach)</text>
+    <text x="468" y="238" font-family="Songti SC" font-size="9.8" fill="#262626">18 多头统属 / 机构兼管（18a 多头统属 · 18b 跨司兼管）</text>
+  </g>
+  <g id="轴C_权责配置_AxisC">
+    <rect x="164" y="264" width="124" height="98" rx="5" fill="#f4f8fc" stroke="#2a628f" stroke-width="1.3"/>
+    <text x="226" y="302" text-anchor="middle" font-family="Songti SC" font-size="11.4" font-weight="700" fill="#1f1f1f">轴 C · 权责配置</text>
+    <text x="226" y="319" text-anchor="middle" font-family="Songti SC" font-size="9.6" fill="#555555">职事 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.2" font-style="normal">D</tspan><tspan dy="-1.8"> 与编制 </tspan><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.2" font-style="normal">S</tspan></text>
+    <text x="226" y="335" text-anchor="middle" font-family="Songti SC" font-size="9.6" fill="#555555">编号 19–26</text>
+    <line x1="288" y1="313" x2="314" y2="313" stroke="#2a628f" stroke-width="1.2"/>
+    <rect x="314" y="264" width="144" height="98" rx="4" fill="#edf4fa" stroke="#a6c4db" stroke-width="1"/>
+    <text x="324" y="304" font-family="Songti SC" font-size="10.2" font-weight="700" fill="#222222">C1 Assign / Revoke</text>
+    <text x="324" y="320" font-family="Songti SC" font-size="8.8" fill="#555555">职事边 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.8">D</tspan><tspan dy="-1.4"> 与编制边 </tspan><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.8">S</tspan></text>
+    <text x="324" y="335" font-family="Songti SC" font-size="8.4" fill="#666666">唯一权责边增删算子</text>
+    <rect x="458" y="264" width="364" height="98" rx="4" fill="#ffffff" stroke="#a6c4db" stroke-width="1"/>
+    <text x="468" y="282" font-family="Songti SC" font-size="9.5" fill="#262626"><tspan font-weight="700" fill="#2a628f">[<tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.8">D</tspan><tspan dy="-1.4">]</tspan></tspan> 19 机构职事增减 · 20 机构职事移交与共掌</text>
+    <text x="498" y="299" font-family="Songti SC" font-size="9.5" fill="#262626">21 官职职事增减 · 22 官职职事移交与共掌</text>
+    <line x1="466" y1="312" x2="814" y2="312" stroke="#e4ecf3" stroke-width="0.9"/>
+    <text x="468" y="330" font-family="Songti SC" font-size="9.5" fill="#262626"><tspan font-weight="700" fill="#8c5a2b">[<tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.8">S</tspan><tspan dy="-1.4">]</tspan></tspan> 23 增置职位(+Add) · 24 省罢职位(+Remove)</text>
+    <text x="498" y="347" font-family="Songti SC" font-size="9.5" fill="#262626">25 官职兼领与兼任 · 26 官职归属变更(Revoke+Assign)</text>
+  </g>
+  <g id="轴D_属性变更_AxisD">
+    <rect x="164" y="374" width="124" height="68" rx="5" fill="#fbf8f2" stroke="#8c5a2b" stroke-width="1.3"/>
+    <text x="226" y="404" text-anchor="middle" font-family="Songti SC" font-size="11.4" font-weight="700" fill="#1f1f1f">轴 D · 属性变更</text>
+    <text x="226" y="421" text-anchor="middle" font-family="Songti SC" font-size="9.6" fill="#555555">属性映射 <tspan font-family="Times New Roman" font-style="italic">ℓ</tspan>（27–30）</text>
+    <line x1="288" y1="408" x2="314" y2="408" stroke="#8c5a2b" stroke-width="1.2"/>
+    <rect x="314" y="374" width="144" height="68" rx="4" fill="#f3ebd9" stroke="#d5c4a8" stroke-width="1"/>
+    <text x="324" y="401" font-family="Songti SC" font-size="10.2" font-weight="700" fill="#222222">D1 UpdateAttr(<tspan font-family="Times New Roman" font-style="italic">x</tspan>, <tspan font-family="Times New Roman" font-style="italic">k</tspan>)</text>
+    <text x="324" y="417" font-family="Songti SC" font-size="8.6" fill="#555555"><tspan font-family="Times New Roman" font-style="italic">x</tspan> ∈ <tspan font-family="Times New Roman" font-style="italic">V</tspan> ∪ <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.6">S</tspan><tspan dy="-1.4"> · 拓扑不变</tspan></text>
+    <text x="324" y="431" font-family="Songti SC" font-size="8.4" fill="#666666">唯一属性更新算子</text>
+    <rect x="458" y="374" width="364" height="68" rx="4" fill="#ffffff" stroke="#d5c4a8" stroke-width="1"/>
+    <text x="468" y="396" font-family="Songti SC" font-size="9.5" fill="#262626"><tspan font-weight="700" fill="#7a4c21">[<tspan font-family="Times New Roman">name</tspan>]</tspan> 27 机构改名 · 28 官职改称</text>
+    <line x1="466" y1="408" x2="814" y2="408" stroke="#efe6d6" stroke-width="0.9"/>
+    <text x="468" y="429" font-family="Songti SC" font-size="9.5" fill="#262626"><tspan font-weight="700" fill="#7a4c21">[<tspan font-family="Times New Roman">quota / grade / type</tspan>]</tspan> 29 员额增减(<tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.4" font-size="6.8">S</tspan><tspan dy="-1.4">) · 30 官职品级与性质类别变更</tspan></text>
+  </g>
+</svg>

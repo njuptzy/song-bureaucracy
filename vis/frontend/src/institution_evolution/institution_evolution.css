@@ -213,7 +213,7 @@ html, body {
 /* Always fit the entire vector drawing to the available page width. Keep the
    internal label-aware coordinates; resize both axes together, never crop. */
 html, body { width: 100%; max-width: 100%; overflow-x: clip; }
-.chart-scroll { width: 100%; min-width: 0; overflow-x: clip; }
+.chart-scroll { width: 100%; min-width: 0; overflow-x: auto; }
 #chart { width: 100%; max-width: 100%; height: auto; }
 @media (max-width: 700px) {
   .page-head { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; }
@@ -248,7 +248,8 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 
 /* ── 直属版左栏：照主项目层级视图左栏（细褐框、方正悦宋小标题加下划线与 ▾、书脊式分类签、细框按钮） */
 .side-layout { display: flex; height: 100vh; }
-.side-layout .chart-scroll { flex: 1; min-width: 0; overflow-y: auto; padding-bottom: 0; scrollbar-gutter: stable; }
+.side-layout .chart-scroll { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.chart-canvas-wrap { flex: 1; min-height: 0; overflow-x: auto; overflow-y: auto; scrollbar-gutter: stable; }
 .side-panel { flex: none; width: 236px; margin: 8px 0 8px 10px; padding: 6px 12px 10px; border: 1px solid #918069; display: flex; flex-direction: column; gap: 4px; overflow: hidden; color: #563905; }
 .side-section { display: flex; flex-direction: column; min-height: 0; }
 .side-section.side-grow { flex: 1; }
@@ -288,7 +289,7 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 /* 搜索、点选时：不相干的机构变淡 */
 #chart.has-focus:not(.is-selected-view) .band:not(.is-match) { opacity: 0.18; }
 #chart:not(.is-layered-view) .band.is-selected path,
-#chart:not(.is-layered-view) .band.is-selected rect { stroke: #9e3b28; stroke-width: 1.35; }
+#chart:not(.is-layered-view) .band.is-selected rect { stroke: #2f5d7c; stroke-width: 1.45; }
 
 /* 第 3 层单体详图（非 layered-view）统一采用主站宋刻纸墨细线体系，严禁覆盖 layered-view 的精细描边 */
 [data-palette="spine"] #chart:not(.is-layered-view) .band rect:not(.norm-fill-rect),
@@ -329,7 +330,7 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 #chart:not(.is-layered-view).is-selected-view .band.is-selected,
 #chart:not(.is-layered-view).is-selected-view .band.is-selected path,
 #chart:not(.is-layered-view).is-selected-view .band.is-selected rect,
-#chart:not(.is-layered-view).is-selected-view .band.is-selected path.band-shape { stroke: #a0432e; stroke-width: 1.4; }
+#chart:not(.is-layered-view).is-selected-view .band.is-selected path.band-shape { stroke: #2f5d7c; stroke-width: 1.45; }
 
 /* 悬停聚焦：悬停的机构（各段色带、出根连线、名称、注记）照常，其余虚化 */
 /* 虚化与恢复都渐变（所有图层的直接子元素，不只是认出归属的）。只在悬停、选中及其复原期间（.hover-anim）生效，
@@ -686,8 +687,226 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 #chart .external-sleeve.is-selected > g > .external-sleeve-border,
 #chart .external-sleeve.is-selected > g > .external-sleeve-outer-border,
 #chart .external-sleeve.is-selected > .external-sleeve-bg,
-#chart .root-terminal-sleeve.is-selected path { stroke: #a0432e; stroke-width: 1.35; }
+#chart .root-terminal-sleeve.is-selected path { stroke: #2f5d7c; stroke-width: 1.45; }
 #chart .external-sleeve-drill:hover .external-sleeve-drill-bg { fill: #563905; stroke: #563905; }
 #chart .external-sleeve-drill:hover .external-sleeve-drill-label { fill: #fbfaf7; }
 #chart .layered-internal-ribbon { cursor: help; }
 #chart .layered-internal-ribbon:hover { filter: brightness(0.97); }
+
+/* ── 绘前数据一致性检核底栏与人工介入校订面板（停靠于演变图正下方，绝不遮挡画布） ── */
+.evo-data-checker {
+  flex: none;
+  position: relative;
+  z-index: 12;
+  margin: 4px 10px 6px;
+  border: 1px solid #cdbca4;
+  border-radius: 6px;
+  background: rgba(252, 249, 242, 0.97);
+  box-shadow: 0 -2px 10px rgba(58, 39, 18, 0.06);
+  font-family: "FZQINGKBYSS-M--GB1-0", "Songti SC", "STSong", serif;
+  color: #3d2c1e;
+  overflow: hidden;
+}
+.evo-data-checker[hidden] {
+  display: none !important;
+}
+.evo-checker-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 12px;
+  background: linear-gradient(90deg, rgba(250, 244, 233, 0.98), rgba(247, 241, 229, 0.95));
+  border-bottom: 1px solid #ddd0bc;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.evo-checker-bar.is-collapsed {
+  border-bottom: 0;
+}
+.evo-checker-bar.has-error {
+  background: linear-gradient(90deg, rgba(253, 240, 236, 0.98), rgba(250, 243, 232, 0.96));
+  border-bottom-color: #dec0b9;
+}
+.evo-checker-title {
+  font-weight: 600;
+  color: #4a3119;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.evo-checker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid #cbbba4;
+  background: #fbf8f1;
+  color: #5b4634;
+  cursor: pointer;
+}
+.evo-checker-pill.is-error {
+  border-color: #c97a6e;
+  background: #fdf1ee;
+  color: #9e2f23;
+  font-weight: 600;
+}
+.evo-checker-pill.is-warning {
+  border-color: #cca86b;
+  background: #fcf6e8;
+  color: #7d5315;
+}
+.evo-checker-pill.is-adjudicated {
+  border-color: #7c9ea5;
+  background: #edf4f5;
+  color: #2f545c;
+}
+.evo-checker-pill.is-active {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.evo-checker-spacer {
+  flex: 1;
+}
+.evo-checker-hint {
+  font-size: 11.5px;
+  color: #7b6855;
+}
+.evo-checker-toggle {
+  padding: 2px 9px;
+  border-radius: 4px;
+  border: 1px solid #b59e82;
+  background: #fcfaf5;
+  color: #4a3119;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.evo-checker-toggle:hover {
+  background: #f1e8d8;
+}
+.evo-checker-drawer {
+  max-height: min(30vh, 210px);
+  overflow-y: auto;
+  padding: 6px 10px 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: #cdbda8 transparent;
+}
+.evo-checker-item {
+  border: 1px solid #e1d5c3;
+  border-left-width: 3.5px;
+  border-radius: 4px;
+  background: #fffdf9;
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.evo-checker-item.sev-error {
+  border-left-color: #b53a2d;
+  background: #fffaf8;
+}
+.evo-checker-item.sev-warning {
+  border-left-color: #c2872b;
+}
+.evo-checker-item.sev-adjudicated {
+  border-left-color: #4f7b85;
+  background: #f6fafb;
+}
+.evo-checker-item:hover,
+.evo-checker-item.is-active-inspect {
+  border-color: #9e6b43;
+  box-shadow: 0 0 0 1px rgba(158, 107, 67, 0.25);
+}
+.evo-checker-item-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.evo-checker-sev {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.evo-checker-sev.sev-error {
+  background: #f9e0dc;
+  color: #9e2f23;
+}
+.evo-checker-sev.sev-warning {
+  background: #faeed6;
+  color: #845714;
+}
+.evo-checker-sev.sev-adjudicated {
+  background: #dfecee;
+  color: #2f545c;
+}
+.evo-checker-adj-sources {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #4f666c;
+}
+.evo-checker-empty {
+  margin: 0;
+  padding: 6px 4px;
+  font-size: 12px;
+  color: #7b6855;
+}
+.evo-checker-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: #6f5a46;
+  font-weight: 600;
+}
+.evo-checker-rule {
+  font-size: 11.5px;
+  color: #7c6853;
+  padding: 0 5px;
+  background: #f3ece0;
+  border-radius: 3px;
+}
+.evo-checker-headline {
+  font-weight: 600;
+  color: #342214;
+}
+.evo-checker-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #5b4938;
+}
+.evo-checker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.evo-checker-act {
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid #bfa98e;
+  background: #f9f4ea;
+  color: #472f17;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.evo-checker-act.is-primary {
+  border-color: #8f5c38;
+  background: #f3e6d3;
+  color: #3b220c;
+  font-weight: 600;
+}
+.evo-checker-act:hover {
+  background: #eadbc3;
+}

@@ -20,13 +20,8 @@ import {
 import {
   measureLayeredView, renderBreadcrumbBar, renderLayeredView,
 } from "./layered_renderer.js";
-import {
-  buildSingleEntityModel,
-  buildSingleEntityTimeMapping,
-  measureSingleEntityView,
-  renderSingleEntityView,
-  shouldUseSingleEntityView,
-} from "./single_entity_renderer.js";
+import { prepareTrackView } from "./track_view/pipeline.js";
+import { renderTrackView } from "./track_view/view.js";
 
 export {
   NEST_PAD, bindHoverIntent, buildDirectFocus, createHoverIntent,
@@ -34,6 +29,7 @@ export {
   traceLineage, updateFocusSelection,
 };
 
+export const LAYERED_MACRO_ENABLED = false;
 const MIN_VIEW_SPAN = 3;
 const WARP_FLOOR = 0.25;
 const WARP_FLOOR_MIN = 0.1;
@@ -364,7 +360,10 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     }));
     const inPrimary = new Set(primary.flatMap((spec) => spec.items.map(([title]) => title)));
     const orgs = others.filter((org) => !inPrimary.has(org.title));
-    const virtualGroups = buildDirectGroups(orgs, model.orgByTitle.get(CONFIG.root[0]).id, {
+    const primaryRootOrg = CONFIG.root.map((title) => model.orgByTitle.get(title)).find(Boolean)
+      || model.orgs.find((org) => org.scopeRole === "root")
+      || null;
+    const virtualGroups = buildDirectGroups(orgs, primaryRootOrg?.id ?? null, {
       isInitial: (org) => songStartAttested(org) && org.intervals.some((span) => span.start <= START + EPS),
       isUndated: isUndatedMember,
       parentOf,
@@ -432,7 +431,9 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       runtime.layeredState.expandedClusterKey = null;
     }
 
-    const useLayeredCanvas = clusterModel.defaultLayer === "macro"
+    // 多层宏观聚合视图暂行禁用，全部机构统一进入单体沿革详图引擎渲染
+    const useLayeredCanvas = LAYERED_MACRO_ENABLED
+      && clusterModel.defaultLayer === "macro"
       && !runtime.layeredState.forceDetail
       && !sideState.expandAll;
 
@@ -548,116 +549,70 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     runtime.layeredState.activeLayer = "detail";
     runtime.layeredScrollOverflow = false;
 
-    // ── 统一详图渲染引擎（全部非宏观聚合机构统一由此渲染，不再按 0/N 下级割裂）
+    // ── 机构沿革单体详图：谱系轨道 → 统一布局 → 图元（track_view），全部机构统一由此渲染
     const singleRootOrgs = rootHistoryOrgs.length ? rootHistoryOrgs
       : CONFIG.root.map((title) => model.orgByTitle.get(title)).filter(Boolean);
     const singleRootIdSet = new Set(singleRootOrgs.map((org) => org.id));
-    const singleDatedSubs = model.orgs.filter((org) => !singleRootIdSet.has(org.id) && !isUndatedMember(org));
     const singleUndated = model.orgs.filter((org) => !singleRootIdSet.has(org.id) && isUndatedMember(org));
-    const useSingleEntity = !sideState.expandAll
-      && !runtime.layeredState.forceDetail
-      && shouldUseSingleEntityView({
-        datedDirectCount: clusterModel.datedDirectCount,
-        raw,
-        model,
-        rootStripOrgs: singleRootOrgs,
-        undatedCount: singleUndated.length,
-        staffCount: (model.staff || []).length,
-      });
-    if (useSingleEntity) {
-      // 保留 case 元数据中的起始年（如在京市易务 case.start=1070 以便完整展现 1070–1072.5 并在京榷货务等先期关联机构）
-      const caseStart = Number.isFinite(model.meta?.case?.start) ? Math.max(START, model.meta.case.start) : shownRange[0];
-      const seRange = viewRange[0] <= START + 1e-6 && viewRange[1] >= END - 1e-6
-        ? [Math.min(shownRange[0], caseStart), shownRange[1]]
-        : shownRange;
-      const seModel = buildSingleEntityModel({
-        raw,
-        model,
-        rootStripOrgs: singleRootOrgs,
-        datedSubordinates: singleDatedSubs,
-        undatedList: singleUndated,
-        parentOf: parentResolver,
-        range: seRange,
-      });
-      const seWarp = viewRange[0] <= START + 1e-6 && viewRange[1] >= END - 1e-6
-        ? buildSingleEntityTimeMapping(seModel, available, distribute)
-        : null;
-      runtime.CURRENT_WARP = seWarp;
-      const [sr0, sr1] = seRange;
-      const seX = seWarp
-        ? (moment) => plotLeft + warpAt(seWarp, moment) * available
-        : (moment) => plotLeft + ((moment - sr0) / Math.max(1e-6, sr1 - sr0)) * available;
-      const seInvert = seWarp
-        ? (px) => Math.max(sr0, Math.min(sr1, warpInvert(seWarp, (px - plotLeft) / available)))
-        : (px) => Math.max(sr0, Math.min(sr1, sr0 + ((px - plotLeft) / Math.max(1e-6, available)) * (sr1 - sr0)));
-      const sePlotRight = seX(sr1);
-      const detailChannel = sideState.detailChannel === "staff" ? "staff" : "duty";
-      const hasStaffChannel = seModel.staffRows.length > 0;
-      const topTrim = runtime.EMBED ? 4 : 0;
-
-      // 单体详图已直接展开未定年下属虚线卡，不重复触发宿主页脚未定年按钮
-      directState.undatedHidden = [];
-      directState.undatedShown = false;
-      runtime.ROOT_BAND_IDS = singleRootIdSet;
-      runtime.FOCUS_IDS = null;
-      runtime.FOCUS_ROW_COUNT = 0;
-      runtime.FOCUS_NAT = 0;
-      runtime.CTX_ROWS = [];
-
-      const measuredGeo = measureSingleEntityView({
-        seModel,
-        detailChannel,
-        x: seX,
-        plotLeft,
-        plotRight: sePlotRight,
-        width,
-        footerGap,
-        HISTORY_H,
-        TOP_TRIM: topTrim,
-        EMBED_AXIS: runtime.EMBED_AXIS,
-        viewportHeight: measureOnly ? 0 : viewportHeight,
-      });
-      // 下级较多的详图允许纵向滚动保持 1:1 清晰字号，不强压缩小
-      runtime.layeredScrollOverflow = !measureOnly && viewportHeight > 0 && (measuredGeo.height - topTrim) > viewportHeight + 24;
-
-      if (measureOnly) {
-        const usesBreadcrumb = (runtime.layeredState.breadcrumbTrail || []).length > 0 || hasStaffChannel;
-        return { width, height: measuredGeo.height - topTrim, selected: false, usesBreadcrumb };
-      }
-
-      renderBreadcrumbBar({
-        layer: "detail",
-        rootId: singleRootOrgs[0]?.id ?? null,
-        rootTitle: CONFIG.rootLabel,
-        directCount: 0,
-        expandedCluster: null,
-        breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
-        detailChannel,
-        hasStaffChannel,
-        onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
-        onSwitchDetailChannel: (ch) => runtime.actions.setDetailChannel?.(ch),
-      });
-      return renderSingleEntityView({
-        svg,
-        model,
-        seModel,
-        detailChannel,
-        x: seX,
-        invert: seInvert,
-        shownRange: seRange,
-        plotLeft,
-        plotRight: sePlotRight,
-        width,
-        footerGap,
-        HISTORY_H,
-        TOP_TRIM: topTrim,
-        EMBED_AXIS: runtime.EMBED_AXIS,
-        viewportHeight,
-        selectedIds: sideState.focusIds,
-        selectedExternalId: sideState.selectedExternalId ?? null,
-        actions: runtime.actions,
-      });
+    const fullView = viewRange[0] <= START + 1e-6 && viewRange[1] >= END - 1e-6;
+    const caseStart = Number.isFinite(model.meta?.case?.start) ? Math.max(START, model.meta.case.start) : shownRange[0];
+    const detailChannel = sideState.detailChannel === "staff" || sideState.detailChannel === "both" ? sideState.detailChannel : "duty";
+    const modelXray = Boolean(sideState.modelXray);
+    const layoutMode = sideState.layoutMode === "v1" ? "v1" : "v2";
+    const topTrim = runtime.EMBED ? 4 : 0;
+    const view = prepareTrackView(raw, {
+      width,
+      plotLeft,
+      plotRightOverride: plotLeft + available,
+      channel: detailChannel,
+      undatedList: singleUndated,
+      textWidth,
+      range: fullView ? [Math.min(shownRange[0], caseStart), shownRange[1]] : shownRange,
+      useWarp: fullView,
+      footerGap,
+      HISTORY_H,
+      TOP_TRIM: topTrim,
+      EMBED_AXIS: runtime.EMBED_AXIS,
+      viewportHeight: measureOnly ? 0 : viewportHeight,
+      selectedIds: sideState.focusIds,
+      xray: modelXray,
+      layoutMode,
+    });
+    runtime.CURRENT_WARP = view.warp;
+    runtime.SHOWN_START = view.range[0];
+    runtime.SHOWN_END = view.range[1];
+    directState.undatedHidden = [];
+    directState.undatedShown = false;
+    runtime.ROOT_BAND_IDS = singleRootIdSet;
+    runtime.FOCUS_IDS = null;
+    runtime.FOCUS_ROW_COUNT = 0;
+    runtime.FOCUS_NAT = 0;
+    runtime.CTX_ROWS = [];
+    const renderWidth = view.width ?? width;
+    runtime.layeredScrollOverflow = !measureOnly && ((viewportHeight > 0 && (view.height - topTrim) > viewportHeight + 24) || renderWidth > width + 4);
+    const hasStaffChannel = view.tm.staff.length > 0;
+    if (measureOnly) {
+      return { width: renderWidth, height: view.height - topTrim, selected: false, usesBreadcrumb: true };
     }
+    renderBreadcrumbBar({
+      layer: "detail",
+      rootId: singleRootOrgs[0]?.id ?? null,
+      rootTitle: CONFIG.rootLabel,
+      directCount: 0,
+      expandedCluster: null,
+      breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
+      detailChannel,
+      hasStaffChannel,
+      modelXray,
+      layoutMode,
+      onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
+      onSwitchDetailChannel: (ch) => runtime.actions.setDetailChannel?.(ch),
+      onToggleModelXray: (next) => runtime.actions.toggleModelXray?.(next),
+      onToggleLayoutMode: (next) => runtime.actions.toggleLayoutMode?.(next),
+    });
+    return renderTrackView({
+      svg, view, width: renderWidth, TOP_TRIM: topTrim, EMBED_AXIS: runtime.EMBED_AXIS, HISTORY_H, actions: runtime.actions,
+    });
   }
   runtime.FOCUS_IDS = focusKeep;
   runtime.FOCUS_ROW_COUNT = 0;
@@ -819,14 +774,16 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
 
   const renderCtx = { measureOnly, model, focusKeep, shownStart, undatedList, rootHistoryOrgs, shownRange, viewWidth, zoomedStart, plotLeft, right, ROOT_X, linearScale, width, x, invert, available, warp, zoomed, viewLeft, summaryRows, footerGap, HISTORY_H, phaseTop, headerPhases, rootStripOrgs, phasesInStrip, phaseH, rootSelected, rootStaffRows, ROOT_STRIP_BASE, stripH, ROOT_STRIP_H, NOTES_BELOW, ROOT_STRIP_GEOMETRY, bands, itemByOrg, laneBand, layoutBottom, listCells, font, rowH, left, rightEdge, listHeight, bottom, TOP_TRIM, axisY, height, defs, phaseGradient, hatch, chartFrame, root, hoverDetails, gridLayer, branchLayer, bandLayer, itemLayer, linkLayer, textLayer, overlay, phaseTooltipOf };
   Object.assign(renderCtx, renderBandsAndStaff(renderCtx));
-  const detailChannel = sideState.detailChannel === "staff" ? "staff" : "duty";
+  const detailChannel = sideState.detailChannel === "staff" || sideState.detailChannel === "both" ? sideState.detailChannel : "duty";
   const hasStaffChannel = (model.staff || []).length > 0;
   svg.classed("is-layered-view", false)
     .classed("is-staff-channel", detailChannel === "staff");
   if (typeof renderBreadcrumbBar === "function" && runtime.layeredState) {
     renderBreadcrumbBar({
       layer: "detail",
-      rootId: model.orgByTitle.get(CONFIG.root[0])?.id ?? null,
+      rootId: CONFIG.root.map((title) => model.orgByTitle.get(title)?.id).find((id) => id != null)
+        ?? model.orgs.find((org) => org.scopeRole === "root")?.id
+        ?? null,
       rootTitle: CONFIG.rootLabel,
       directCount: runtime.layeredState.clusterModel?.directCount || 0,
       expandedCluster: null,

@@ -3,6 +3,8 @@
  * 收拢：evolution_data_client + phase_summary_client + timeline_bootstrap + rootNamePhases
  */
 
+import { t } from "../text/dict.js";
+
 const PHASE_EPS = 1e-7;
 
 // ---------------------------------------------------------------------------
@@ -67,18 +69,18 @@ export function rootNamePhases(data) {
 export async function loadInstitutionEvolution(entityId, {
   fetcher = globalThis.fetch, signal, timeoutMs = 120000,
 } = {}) {
-  if (!Number.isSafeInteger(entityId) || entityId <= 0) throw new Error('机构 ID 不合法');
+  if (!Number.isSafeInteger(entityId) || entityId <= 0) throw new Error(t("evolution.error.invalidID"));
   const controller = new AbortController();
   const abortFromParent = () => controller.abort(signal?.reason);
   signal?.addEventListener('abort', abortFromParent, { once: true });
   if (signal?.aborted) abortFromParent();
   let abortListener;
   const aborted = new Promise((_, reject) => {
-    abortListener = () => reject(controller.signal.reason || new DOMException('已取消读取机构沿革', 'AbortError'));
+    abortListener = () => reject(controller.signal.reason || new DOMException(t("evolution.error.abort"), 'AbortError'));
     controller.signal.addEventListener('abort', abortListener, { once: true });
     if (controller.signal.aborted) abortListener();
   });
-  const timer = setTimeout(() => controller.abort(new Error('读取机构沿革超时，请重新进入沿革图重试')), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new Error(t("evolution.error.fetchTimeout"))), timeoutMs);
   const work = async () => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -89,21 +91,21 @@ export async function loadInstitutionEvolution(entityId, {
         });
       } catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason;
-        throw new Error('沿革数据连接失败，请检查服务后重新进入沿革图', { cause: error });
+        throw new Error(t("evolution.error.connection"), { cause: error });
       }
       if (controller.signal.aborted) throw controller.signal.reason;
       let payload;
       try { payload = await response.json(); }
       catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason;
-        throw new Error('沿革数据返回格式无效，请重新进入沿革图重试', { cause: error });
+        throw new Error(t("evolution.error.payload"), { cause: error });
       }
       if (controller.signal.aborted) throw controller.signal.reason;
       if (response.ok) return payload;
       // A changed source invalidates an in-flight generation but is safe to read
       // again. Do not repeat ordinary failures or retry indefinitely during edits.
       if (attempt === 0 && response.status === 409 && payload?.code === 'source_changed' && payload?.retryable === true) continue;
-      throw new Error(payload?.error || `沿革数据读取失败（HTTP ${response.status}），请重新进入沿革图重试`);
+      throw new Error(payload?.error || t("evolution.error.http", { status: response.status }));
     }
   };
   try { return await Promise.race([work(), aborted]); }
@@ -127,19 +129,19 @@ export async function loadInstitutionEvolution(entityId, {
  * @returns {Array<object>} 校验通过的分期对象数组
  */
 export function validatePhaseResponse(result, { entityId, range }) {
-  if (result?.status !== 'ready' || !Array.isArray(result.phases)) throw new Error('没有返回有效阶段');
-  if (result.rootEntityId != null && Number(result.rootEntityId) !== Number(entityId)) throw new Error('阶段所属机构不一致');
+  if (result?.status !== 'ready' || !Array.isArray(result.phases)) throw new Error(t("evolution.error.phasesMissing"));
+  if (result.rootEntityId != null && Number(result.rootEntityId) !== Number(entityId)) throw new Error(t("evolution.error.phaseInstitution"));
   if (!result.phases.length) {
-    if (!result.limitations || (Array.isArray(result.limitations) && !result.limitations.length)) throw new Error('没有返回阶段或证据不足说明');
+    if (!result.limitations || (Array.isArray(result.limitations) && !result.limitations.length)) throw new Error(t("evolution.error.phaseReason"));
     return [];
   }
   const phases = result.phases.map(p => {
-    if (!Number.isFinite(p.from) || !Number.isFinite(p.to) || p.to <= p.from || typeof p.name !== 'string' || !p.name.trim() || [...p.name].length > 30) throw new Error('阶段名称或边界无效');
-    if (typeof p.summary !== 'string' || !Array.isArray(p.evidenceIds) || !p.evidenceIds.length || !p.evidenceIds.every(id => typeof id === 'string')) throw new Error('阶段缺少解释或证据');
+    if (!Number.isFinite(p.from) || !Number.isFinite(p.to) || p.to <= p.from || typeof p.name !== 'string' || !p.name.trim() || [...p.name].length > 30) throw new Error(t("evolution.error.phaseBounds"));
+    if (typeof p.summary !== 'string' || !Array.isArray(p.evidenceIds) || !p.evidenceIds.length || !p.evidenceIds.every(id => typeof id === 'string')) throw new Error(t("evolution.error.phaseEvidence"));
     return { ...p, sub: '', modelSuggested: true };
   });
   const same = (a, b) => Math.abs(a - b) < 1e-6;
-  if (!same(phases[0].from, range[0]) || !same(phases.at(-1).to, range[1]) || phases.some((p, i) => i && !same(phases[i - 1].to, p.from))) throw new Error('阶段范围与当前图不一致');
+  if (!same(phases[0].from, range[0]) || !same(phases.at(-1).to, range[1]) || phases.some((p, i) => i && !same(phases[i - 1].to, p.from))) throw new Error(t("evolution.error.phaseRange"));
   return phases;
 }
 
@@ -176,7 +178,7 @@ export function applyPhaseResponse(config, result, entityId) {
     return false;
   }
   const colorKey = Object.keys(config.periods)[0];
-  if (!colorKey) throw new Error('缺少现有阶段配色');
+  if (!colorKey) throw new Error(t("evolution.error.phasePalette"));
   if (!phaseFallbacks.has(config)) phaseFallbacks.set(config, {
     phases: [...config.phases], periodOf: { ...config.periodOf },
   });
@@ -192,14 +194,14 @@ export function applyPhaseResponse(config, result, entityId) {
  * @returns {string} 中文进度提示
  */
 export function phaseProgressLabel(progress) {
-  if (['synthesis', 'synthesizing'].includes(progress?.stage)) return '综合阶段…';
-  if (progress?.stage === 'validating') return '校验阶段…';
-  if (['analyzing', 'summarizing'].includes(progress?.stage)) return '生成阶段建议…';
-  if (progress?.stage === 'preparing') return '整理事件摘要…';
+  if (['synthesis', 'synthesizing'].includes(progress?.stage)) return t("evolution.phase.synthesis");
+  if (progress?.stage === 'validating') return t("evolution.phase.validation");
+  if (['analyzing', 'summarizing'].includes(progress?.stage)) return t("evolution.phase.generating");
+  if (progress?.stage === 'preparing') return t("evolution.phase.preparing");
   if (['batch', 'evidence'].includes(progress?.stage) && Number.isInteger(progress.total) && progress.total > 0) {
-    return `核对证据 ${Math.max(0, Math.min(progress.total, progress.completed || 0))}/${progress.total}`;
+    return t("evolution.phase.progress", { done: Math.max(0, Math.min(progress.total, progress.completed || 0)), total: progress.total });
   }
-  return '等待模型…';
+  return t("evolution.phase.waiting");
 }
 
 /**
@@ -218,11 +220,11 @@ export async function loadPhaseSummary(entityId, {
   signal?.addEventListener('abort', abortFromParent, { once: true });
   if (signal?.aborted) abortFromParent();
   const abortPromise = new Promise((_, reject) => {
-    abortListener = () => reject(controller.signal.reason || new DOMException('已取消', 'AbortError'));
+    abortListener = () => reject(controller.signal.reason || new DOMException(t("evolution.error.cancelled"), 'AbortError'));
     controller.signal.addEventListener('abort', abortListener, { once: true });
     if (controller.signal.aborted) abortListener();
   });
-  timeoutTimer = setTimeout(() => controller.abort(new Error('阶段分析超时，请稍后重试；已有沿革图仍可查看')), timeoutMs);
+  timeoutTimer = setTimeout(() => controller.abort(new Error(t("evolution.error.phaseTimeout"))), timeoutMs);
   async function request(method) {
     const response = await fetcher(url, { method, cache: 'no-store', signal: controller.signal });
     const result = await response.json();
@@ -246,7 +248,7 @@ export async function loadPhaseSummary(entityId, {
     const cached = await request('GET');
     if (controller.signal.aborted) throw controller.signal.reason;
     if (cached.status === 'ready' || !allowGeneration) return cached;
-    if (!['missing', 'pending'].includes(cached.status)) throw new Error('阶段服务状态无效');
+    if (!['missing', 'pending'].includes(cached.status)) throw new Error(t("evolution.error.phaseState"));
     onProgress(cached.progress || { stage: 'waiting' });
     schedulePoll();
     return request('POST');

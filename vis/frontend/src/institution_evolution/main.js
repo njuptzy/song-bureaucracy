@@ -23,12 +23,17 @@ import {
   trimUnattestedStarts, updateFocusSelection,
 } from "./model.js";
 import { buildDynamicEncodingLegendItems } from "./evolution_encoding.js";
+import { checkEvolutionData } from "./data_checker.js";
 import { staffRowsOf } from "./layout.js";
 import {
   MIN_VIEW_SPAN, notifyDirectViewState, render, restoreDirectViewState,
 } from "./time_warp.js";
 
 applyRuntimeConfig(CONFIG);
+{
+  const initialLayoutParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("layout") : null;
+  runtime.sideState.layoutMode = initialLayoutParam === "v1" ? "v1" : "v2";
+}
 Object.assign(runtime.actions, {
   selectOrg,
   clearSelection,
@@ -38,6 +43,8 @@ Object.assign(runtime.actions, {
   setViewRange,
   toggleStaff,
   setDetailChannel,
+  toggleModelXray,
+  toggleLayoutMode,
   drawStaffToggle,
   applySideFocus,
   focusOrg,
@@ -147,10 +154,14 @@ function focusOrg(id, related = []) {
  * 在页面图例容器内绘制单行统一动态编码图例（不含已停用的事件微标行与草稿代号，随职事版/编制版切换）。
  */
 function renderLegend() {
-  const mode = runtime.sideState.detailChannel === "staff" ? "staff" : "duty";
+  const mode = runtime.sideState.detailChannel === "staff" || runtime.sideState.detailChannel === "both"
+    ? runtime.sideState.detailChannel
+    : "duty";
   const keys = mode === "staff"
     ? ["start", "abolish", "rename", "possible", "staffOfficial", "staffClerk", "staffQuota", "staffConcurrent"]
-    : ["start", "abolish", "rename", "disjoint", "possible", "nominal", "dualParent", "dutyVein", "clusterCard"];
+    : mode === "both"
+      ? ["start", "abolish", "rename", "possible", "dutyVein", "staffOfficial", "staffClerk", "staffQuota"]
+      : ["start", "abolish", "rename", "disjoint", "possible", "nominal", "dualParent", "dutyVein"];
   const { title, items } = buildDynamicEncodingLegendItems(keys, { mode });
   const legendHost = document.getElementById("legend");
   if (!legendHost) return;
@@ -310,14 +321,33 @@ function zoomViewAt(factor, year) {
 }
 
 /**
- * 切换单体详图双视角（`duty` 职事版 ⇄ `staff` 编制版）。
+ * 切换单体详图三态视角（`duty` 职事版 ⇄ `staff` 编制版 ⇄ `both` 职事+编制合显版）。
  */
 function setDetailChannel(channel) {
-  const next = channel === "staff" ? "staff" : "duty";
+  const next = channel === "staff" || channel === "both" ? channel : "duty";
   if (runtime.sideState.detailChannel === next) return;
   runtime.sideState.detailChannel = next;
-  document.getElementById("side-staff")?.classList.toggle("is-on", next === "staff" || runtime.sideState.staffOpen);
+  document.getElementById("side-staff")?.classList.toggle("is-on", next === "staff" || next === "both" || runtime.sideState.staffOpen);
   renderLegend();
+  if (runtime.lastData) draw(runtime.lastData);
+}
+
+/**
+ * 显隐单体详图的「稳态时间片 S_k + 膨胀交界缝 Δ_k」数学模型透视层。
+ */
+function toggleModelXray(next) {
+  runtime.sideState.modelXray = typeof next === "boolean" ? next : !runtime.sideState.modelXray;
+  if (runtime.lastData) draw(runtime.lastData);
+}
+
+/**
+ * 一键切换单体详图五层端口流新架构（v2）与旧版（v1）以供浏览器实时对照。
+ */
+function toggleLayoutMode(nextMode) {
+  const cur = runtime.sideState.layoutMode === "v1" ? "v1" : "v2";
+  const next = (nextMode === "v1" || nextMode === "v2") ? nextMode : (cur === "v2" ? "v1" : "v2");
+  if (runtime.sideState.layoutMode === next) return;
+  runtime.sideState.layoutMode = next;
   if (runtime.lastData) draw(runtime.lastData);
 }
 
@@ -871,7 +901,10 @@ function drawNow(data) {
   const availW = scroll.clientWidth;
   const crumb = document.getElementById("evolution-breadcrumb");
   let crumbH = crumb && crumb !== scroll && !crumb.hidden ? (crumb.getBoundingClientRect?.().height || 0) : 0;
-  let availH = Math.max(320, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - 4);
+  const checker = document.getElementById("evolution-data-checker");
+  const rawCheckerH = checker && checker !== scroll && !checker.hidden ? (checker.getBoundingClientRect?.().height || 0) : 0;
+  const checkerH = rawCheckerH > 0 ? Math.ceil(rawCheckerH + 10) : 0;
+  let availH = Math.max(260, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - checkerH - 4);
   if (!runtime.EMBED_AXIS || runtime.sideState.selected != null) runtime.EMBED_SCALE = 1;
   const baseW = runtime.EMBED_AXIS ? availW / runtime.EMBED_SCALE : Math.max(1100, availW);
   let finalWidth = baseW;
@@ -879,7 +912,7 @@ function drawNow(data) {
   let metrics = measure(baseW);
   if (metrics.usesBreadcrumb && crumbH === 0) {
     crumbH = 36;
-    availH = Math.max(320, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - 4);
+    availH = Math.max(260, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - checkerH - 4);
   }
   const h = metrics.height;
   if (h > availH && !runtime.EMBED_AXIS && !metrics.selected) metrics = measure(Math.max(1100, Math.round(h * availW / availH)));
@@ -934,7 +967,7 @@ function drawNow(data) {
   node.style.height = `${Math.floor(h2 * scale)}px`;
   node.style.maxWidth = "none";
   if (runtime.EMBED) window.parent.postMessage({ type: "evolution:undated-state",
-    rootId: runtime.lastModel?.orgByTitle.get(runtime.config.root[0])?.id,
+    rootId: runtime.lastCaseMessage?.rootId ?? runtime.lastModel?.orgByTitle.get(runtime.config.root[0])?.id,
     available: Boolean(runtime.directState.undatedHidden.length || runtime.directState.undatedShown),
     shown: Boolean(runtime.directState.undatedShown),
   }, window.location.origin);
@@ -942,6 +975,256 @@ function drawNow(data) {
 
 let standaloneChangeRecords;
 let standaloneChangeData;
+
+/**
+ * 在正式绘制画布前挂载「绘前数据一致性检核」顶部栏与一键人工校订抽屉。
+ * 存在 error 级冲突时默认展开检核单，便于人工在读图前介入核查并一键直达右栏关系/辞典校订器。
+ */
+function renderPreDrawDataChecker(report, data) {
+  const host = document.getElementById("evolution-data-checker");
+  if (!host) return;
+  const rawTotal = report?.summary?.total || 0;
+  if (!rawTotal) {
+    host.hidden = true;
+    host.innerHTML = "";
+    return;
+  }
+  host.hidden = false;
+  const orgTitleOf = (id) => data.orgs?.find((o) => Number(o.id) === Number(id))?.title
+    || data.externalParents?.find((o) => Number(o.id) === Number(id))?.title
+    || data.entityTitles?.[id]
+    || `#${id}`;
+
+  const adjudicationsById = new Map();
+  const computeCounts = () => {
+    let errors = 0;
+    let warnings = 0;
+    let adjudicated = 0;
+    for (const it of report.items || []) {
+      if (it.id && adjudicationsById.has(it.id)) {
+        adjudicated += 1;
+      } else if (it.severity === "error") {
+        errors += 1;
+      } else if (it.severity === "warning") {
+        warnings += 1;
+      }
+    }
+    return { errors, warnings, total: errors + warnings, adjudicated };
+  };
+
+  const initialCounts = computeCounts();
+  const state = {
+    open: initialCounts.errors > 0,
+    filter: "all", // 'all' | 'error' | 'warning' | 'adjudicated'
+    activeIdx: -1,
+  };
+
+  const highlightMomentOnChart = (item) => {
+    const rootSel = runtime.zoomCtx?.root;
+    const xScale = runtime.zoomCtx?.x;
+    if (!rootSel || typeof xScale !== "function") return;
+    rootSel.selectAll("g.evo-checker-guide").remove();
+    if (!item || !Number.isFinite(item.moment)) return;
+    const px = xScale(item.moment);
+    if (!Number.isFinite(px)) return;
+    const axisY = runtime.zoomCtx.axisY || 460;
+    const color = item.severity === "error" ? "#b53a2d" : "#b87c24";
+    const gGuide = rootSel.append("g").attr("class", "evo-checker-guide").style("pointer-events", "none");
+    gGuide.append("rect")
+      .attr("x", px - 7).attr("y", 22).attr("width", 14).attr("height", Math.max(40, axisY - 22))
+      .attr("fill", color).attr("fill-opacity", 0.1);
+    gGuide.append("line")
+      .attr("x1", px).attr("y1", 22).attr("x2", px).attr("y2", axisY)
+      .attr("stroke", color).attr("stroke-width", 1.5).attr("stroke-dasharray", "4 3");
+    gGuide.append("text")
+      .attr("x", px + 5).attr("y", 34).attr("font-size", 10.5).attr("font-weight", 600)
+      .attr("fill", color).text(`定位：${item.timeLabel}`);
+  };
+
+  const inspectIssue = (item, relationId = null, mode = "revise") => {
+    const year = Number.isFinite(item.moment) ? Math.floor(item.moment + 1e-6) : null;
+    highlightMomentOnChart(item);
+    if (item.entityId != null && data.orgs?.some((o) => Number(o.id) === Number(item.entityId))) {
+      selectOrg(Number(item.entityId));
+    }
+    if (runtime.EMBED && window.parent && window.parent !== window) {
+      window.parent.postMessage({
+        type: "evolution:inspect-issue",
+        mode,
+        issueId: item.id || "",
+        entityId: item.entityId,
+        entityTitle: item.entityId != null ? orgTitleOf(item.entityId) : "",
+        relatedEntityIds: item.relatedEntityIds || [],
+        relationId: relationId != null ? Number(relationId) : null,
+        relationIds: item.relationIds || [],
+        timepointIds: item.timepointIds || [],
+        year,
+        severity: item.severity || "",
+        rule: item.rule || "",
+        ruleCode: item.ruleCode || "",
+        ruleLabel: item.ruleLabel || "",
+        timeLabel: item.timeLabel || "",
+        title: item.title || "",
+        detail: item.detail || "",
+      }, window.location.origin);
+    } else if (item.entityId != null && runtime.lastModel) {
+      const targetOrg = runtime.lastModel.orgById.get(Number(item.entityId));
+      if (targetOrg) openDrawer(runtime.lastModel, targetOrg, { notify: false });
+    }
+  };
+
+  const paint = () => {
+    const { errors, warnings, total, adjudicated } = computeCounts();
+    const visibleItems = (report.items || []).filter((it) => {
+      const isAdj = Boolean(it.id && adjudicationsById.has(it.id));
+      if (state.filter === "adjudicated") return isAdj;
+      if (isAdj) return false;
+      return state.filter === "all" || it.severity === state.filter;
+    });
+    const barCls = `evo-checker-bar${errors > 0 ? " has-error" : ""}${state.open ? "" : " is-collapsed"}`;
+    let html = `<div class="${barCls}">`
+      + `<span class="evo-checker-title">${errors > 0 ? "⚠" : "△"} 绘前数据检核</span>`
+      + `<button type="button" class="evo-checker-pill${state.filter === "all" ? " is-active" : ""}" data-filter="all">待处理 ${total}</button>`
+      + (errors > 0 ? `<button type="button" class="evo-checker-pill is-error${state.filter === "error" ? " is-active" : ""}" data-filter="error">冲突 ${errors}</button>` : "")
+      + (warnings > 0 ? `<button type="button" class="evo-checker-pill is-warning${state.filter === "warning" ? " is-active" : ""}" data-filter="warning">待核 ${warnings}</button>` : "")
+      + (adjudicated > 0 ? `<button type="button" class="evo-checker-pill is-adjudicated${state.filter === "adjudicated" ? " is-active" : ""}" data-filter="adjudicated">已核·史料未载 ${adjudicated}</button>` : "")
+      + `<span class="evo-checker-hint">悬停条目可在上方演变图高亮对应时刻，点按钮可交右侧代理核查或标记史料未载</span>`
+      + `<span class="evo-checker-spacer"></span>`
+      + `<button type="button" class="evo-checker-toggle" data-toggle-open>${state.open ? "收起检核单 ▾" : `展开检核单 (${total}${adjudicated > 0 ? `+${adjudicated}已核` : ""}) ▴`}</button>`
+      + `</div>`;
+
+    if (state.open) {
+      html += `<div class="evo-checker-drawer">`;
+      visibleItems.forEach((it) => {
+        const idx = report.items.indexOf(it);
+        const adj = it.id ? adjudicationsById.get(it.id) : null;
+        if (adj) {
+          const srcs = (adj.checked_sources || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("");
+          html += `<article class="evo-checker-item sev-adjudicated${state.activeIdx === idx ? " is-active-inspect" : ""}" data-card-idx="${idx}">`
+            + `<div class="evo-checker-item-head">`
+            + `<span class="evo-checker-sev sev-adjudicated">已核 · ${escapeHtml(adj.status_label || "史料未载")}</span>`
+            + `<span class="evo-checker-time">${escapeHtml(it.timeLabel)}</span>`
+            + `<span class="evo-checker-rule">${escapeHtml(it.ruleCode ? `${it.ruleCode} · ${it.ruleLabel}` : it.ruleLabel)}</span>`
+            + `<span class="evo-checker-headline">${escapeHtml(adj.title || it.title)}</span>`
+            + `</div>`
+            + `<p class="evo-checker-detail">${escapeHtml(adj.reason)}</p>`
+            + (srcs ? `<ul class="evo-checker-adj-sources">${srcs}</ul>` : "")
+            + `<div class="evo-checker-actions">`
+            + (it.entityId != null ? `<button type="button" class="evo-checker-act" data-idx="${idx}" data-ent="1">聚焦「${escapeHtml(orgTitleOf(it.entityId))}」</button>` : "")
+            + `<button type="button" class="evo-checker-act" data-reopen-id="${escapeHtml(adj.issue_id)}">撤销「史料未载」标记</button>`
+            + `</div>`
+            + `</article>`;
+          return;
+        }
+        const hasRels = (it.relationIds || []).length > 0;
+        const relBtns = (it.relationIds || []).slice(0, 4).map((rid) => (
+          `<button type="button" class="evo-checker-act is-primary" data-idx="${idx}" data-rel="${rid}">✎ 校订关系 R${rid}</button>`
+        )).join("");
+        const tpLabel = (it.timepointIds || []).slice(0, 3).map((id) => `T${id}`).join("、") + ((it.timepointIds || []).length > 3 ? "…" : "");
+        const tpBtn = (it.timepointIds || []).length
+          ? `<button type="button" class="evo-checker-act${hasRels ? "" : " is-primary"}" data-idx="${idx}" data-tp="1">${hasRels ? `定位记载 (${tpLabel})` : `✎ 交代理核查 (${tpLabel})`}</button>`
+          : "";
+        const entBtn = it.entityId != null
+          ? `<button type="button" class="evo-checker-act" data-idx="${idx}" data-ent="1">聚焦「${escapeHtml(orgTitleOf(it.entityId))}」</button>`
+          : "";
+        html += `<article class="evo-checker-item sev-${it.severity}${state.activeIdx === idx ? " is-active-inspect" : ""}" data-card-idx="${idx}">`
+          + `<div class="evo-checker-item-head">`
+          + `<span class="evo-checker-sev sev-${it.severity}">${it.severity === "error" ? "冲突" : "待核"}</span>`
+          + `<span class="evo-checker-time">${escapeHtml(it.timeLabel)}</span>`
+          + `<span class="evo-checker-rule">${escapeHtml(it.ruleCode ? `${it.ruleCode} · ${it.ruleLabel}` : it.ruleLabel)}</span>`
+          + `<span class="evo-checker-headline">${escapeHtml(it.title)}</span>`
+          + `</div>`
+          + `<p class="evo-checker-detail">${escapeHtml(it.detail)}</p>`
+          + `<div class="evo-checker-actions">${relBtns}${tpBtn}${entBtn}</div>`
+          + `</article>`;
+      });
+      if (!visibleItems.length) {
+        html += `<p class="evo-checker-empty">当前筛选下暂无未处理条目${adjudicated > 0 && state.filter === "all" ? `；另有 ${adjudicated} 条已核定为史料未载` : ""}。</p>`;
+      }
+      html += `</div>`;
+    }
+    host.innerHTML = html;
+
+    host.querySelector("[data-toggle-open]")?.addEventListener("click", () => {
+      state.open = !state.open;
+      if (!state.open) highlightMomentOnChart(null);
+      paint();
+      if (runtime.lastData) draw(runtime.lastData);
+    });
+    for (const btn of host.querySelectorAll("[data-filter]")) {
+      btn.addEventListener("click", () => {
+        const nextFilter = btn.getAttribute("data-filter") || "all";
+        const wasOpen = state.open;
+        state.filter = nextFilter;
+        state.open = true;
+        paint();
+        if (!wasOpen && runtime.lastData) draw(runtime.lastData);
+      });
+    }
+    for (const btn of host.querySelectorAll("[data-reopen-id]")) {
+      btn.addEventListener("click", async () => {
+        const iid = btn.getAttribute("data-reopen-id") || "";
+        if (!iid) return;
+        try {
+          const resp = await fetch("/api/agent/revision/adjudications/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ issue_id: iid }),
+          });
+          if (!resp.ok) return;
+          adjudicationsById.delete(iid);
+          const nextCounts = computeCounts();
+          if (state.filter === "adjudicated" && nextCounts.adjudicated === 0) state.filter = "all";
+          paint();
+          if (runtime.lastData) draw(runtime.lastData);
+        } catch {
+          /* ignore */
+        }
+      });
+    }
+    for (const card of host.querySelectorAll("[data-card-idx]")) {
+      const idx = Number(card.getAttribute("data-card-idx"));
+      card.addEventListener("mouseenter", () => highlightMomentOnChart(report.items[idx]));
+      card.addEventListener("mouseleave", () => highlightMomentOnChart(state.activeIdx >= 0 ? report.items[state.activeIdx] : null));
+    }
+    for (const act of host.querySelectorAll("[data-idx]")) {
+      act.addEventListener("click", () => {
+        const idx = Number(act.getAttribute("data-idx"));
+        const item = report.items[idx];
+        if (!item) return;
+        state.activeIdx = idx;
+        paint();
+        const relAttr = act.getAttribute("data-rel");
+        if (relAttr) {
+          inspectIssue(item, Number(relAttr), "revise");
+        } else if (act.hasAttribute("data-tp")) {
+          inspectIssue(item, null, "revise");
+        } else if (item.entityId != null) {
+          inspectIssue({ ...item, timepointIds: [] }, null, "focus");
+        }
+      });
+    }
+  };
+
+  paint();
+  fetch("/api/agent/revision/adjudications", { cache: "no-store" })
+    .then((resp) => (resp.ok ? resp.json() : null))
+    .then((payload) => {
+      const list = Array.isArray(payload?.adjudications) ? payload.adjudications : [];
+      if (!list.length) return;
+      for (const a of list) {
+        if (a?.issue_id) adjudicationsById.set(String(a.issue_id), a);
+      }
+      const nextCounts = computeCounts();
+      const prevOpen = state.open;
+      state.open = nextCounts.errors > 0;
+      paint();
+      if (prevOpen !== state.open && runtime.lastData) draw(runtime.lastData);
+    })
+    .catch(() => {
+      /* 离线静态环境忽略 */
+    });
+}
 
 onLocaleChange(() => {
   refreshPageLanguage(CONFIG);
@@ -976,21 +1259,27 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
     const askedSelect = new URLSearchParams(window.location.search).get("select");
     const selectedOrg = askedSelect && data.orgs.find((org) => org.title === askedSelect);
     if (selectedOrg) runtime.sideState.selected = selectedOrg.id;
-    const rootOrg = data.orgs.find((org) => org.title === CONFIG.root[0]);
-    runtime.lastCaseMessage = { type: "evolution:case", rootId: rootOrg?.id ?? null, rootTitle: CONFIG.rootLabel,
+    const rootOrg = CONFIG.root.map((title) => data.orgs.find((org) => org.title === title)).find(Boolean)
+      || data.orgs.find((org) => org.scopeRole === "root")
+      || null;
+    const caseRootId = Number(data.meta?.case?.rootIds?.[0]) || rootOrg?.id || null;
+    runtime.lastCaseMessage = { type: "evolution:case", rootId: caseRootId, rootTitle: CONFIG.rootLabel,
       relationEntityIds: institutionRelationCandidates(data), hasConfiguredPhases: CONFIG.hasConfiguredPhases, start: CONFIG.range[0], end: CONFIG.range[1] };
     if (runtime.EMBED) {
       window.parent.postMessage(runtime.lastCaseMessage, window.location.origin);
-      if (rootOrg && recognizedChanges) {
+      if (caseRootId != null && recognizedChanges) {
         window.parent.postMessage({
           type: "evolution:changes",
-          rootId: rootOrg.id,
+          rootId: caseRootId,
           rootTitle: CONFIG.rootLabel,
           ...recognizedChanges,
         }, window.location.origin);
       }
     }
     if (runtime.sideState.selected != null) runtime.sideState.focusIds.add(runtime.sideState.selected);
+    // 绘前数据一致性检核：在进入 draw(data) 绘图之前先运行规则检查并生成人工校订入口
+    const preDrawReport = checkEvolutionData(data);
+    renderPreDrawDataChecker(preDrawReport, data);
     draw(data);
     notifyDirectViewState(true);
     if (!CONFIG.hasConfiguredPhases && rootOrg) {
