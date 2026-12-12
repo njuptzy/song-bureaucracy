@@ -42,15 +42,15 @@ def pdftoppm_path():
         if os.access(candidate, os.X_OK): return candidate
     raise FileNotFoundError('未找到 pdftoppm（poppler），无法渲染原书页图')
 
-def page_image(page, repo):
-    """将《宋代官制辞典》指定原书页按需通过 `pdftoppm` 渲染为 PNG 字节流并在临时目录缓存。
+def page_image_path(page, repo):
+    """确保《宋代官制辞典》指定原书页已通过 `pdftoppm` 渲染到临时缓存并返回 PNG 文件路径。
 
     Args:
         page: 辞典原书页码。
         repo: 当前仓库或工作区根目录路径。
 
     Returns:
-        渲染后的 PNG 图像字节数据。
+        渲染后的 PNG 文件路径。
     """
     locator=MANIFEST['pages'].get(str(page))
     if not locator: raise FileNotFoundError('没有对应页图')
@@ -67,7 +67,19 @@ def page_image(page, repo):
     with _lock:
         if not image.exists():
             subprocess.run([pdftoppm_path(),'-f',str(locator['index']),'-l',str(locator['index']),'-scale-to','2000','-singlefile','-png',str(pdf),str(output)],check=True,timeout=40,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-    return image.read_bytes()
+    return image
+
+def page_image(page, repo):
+    """将《宋代官制辞典》指定原书页按需通过 `pdftoppm` 渲染为 PNG 字节流并在临时目录缓存。
+
+    Args:
+        page: 辞典原书页码。
+        repo: 当前仓库或工作区根目录路径。
+
+    Returns:
+        渲染后的 PNG 图像字节数据。
+    """
+    return page_image_path(page, repo).read_bytes()
 
 
 SUMMARY_LEN = 400
@@ -276,6 +288,127 @@ def is_non_evidence_build_decision(decision: str | None) -> bool:
     return bool(text and any(text.startswith(prefix) for prefix in _NON_EVIDENCE_BUILD_PREFIXES))
 
 
+def _resolve_target_dict_entry_ids(
+    entries: sqlite3.Connection,
+    target_table: str,
+    target_id: int,
+) -> list[int]:
+    """按 V2 溯源优先级解析任意业务记录对应的《宋代官制辞典》词条整数 ID 列表（去重保序）。
+
+    - `Entities`: 优先级 1 `Entities.source_entry_id`（有值时绝不混入时间点引文）
+      → 优先级 2 `Citations(target_table='Entities')`
+      → 优先级 3 `Citations(target_table='Timepoints')`（及关联 `Events` 引文兜底）。
+    - `Timepoints`: `Citations(target_table='Timepoints')` → 关联 `Events` 引文兜底。
+    - `Relationships`: `Citations(target_table='Relationships')` → 关联 `Events` 引文兜底。
+    - 其余表: `Citations(target_table=?, target_id=?)`。
+    """
+    def _dedupe(rows) -> list[int]:
+        out: list[int] = []
+        seen: set[int] = set()
+        for row in rows:
+            val = row[0]
+            if val is None:
+                continue
+            did = int(val)
+            if did not in seen:
+                seen.add(did)
+                out.append(did)
+        return out
+
+    if target_table == "Entities":
+        ent = entries.execute(
+            "SELECT source_entry_id FROM Entities WHERE id = ?",
+            (target_id,),
+        ).fetchone()
+        if ent is not None and ent[0] is not None:
+            return [int(ent[0])]
+        ent_cites = _dedupe(entries.execute(
+            """
+            SELECT dict_entry_id FROM Citations
+            WHERE target_table = 'Entities' AND target_id = ? AND dict_entry_id IS NOT NULL
+            ORDER BY id
+            """,
+            (target_id,),
+        ))
+        if ent_cites:
+            return ent_cites
+        tp_cites = _dedupe(entries.execute(
+            """
+            SELECT c.dict_entry_id
+            FROM Citations c
+            JOIN Timepoints t ON t.id = c.target_id
+            WHERE c.target_table = 'Timepoints' AND t.entity_id = ? AND c.dict_entry_id IS NOT NULL
+            ORDER BY t.id, c.id
+            """,
+            (target_id,),
+        ))
+        if tp_cites:
+            return tp_cites
+        return _dedupe(entries.execute(
+            """
+            SELECT c.dict_entry_id
+            FROM Citations c
+            JOIN Timepoints t ON t.event_id = c.target_id
+            WHERE c.target_table = 'Events' AND t.entity_id = ? AND c.dict_entry_id IS NOT NULL
+            ORDER BY t.id, c.id
+            """,
+            (target_id,),
+        ))
+
+    if target_table == "Timepoints":
+        direct = _dedupe(entries.execute(
+            """
+            SELECT dict_entry_id FROM Citations
+            WHERE target_table = 'Timepoints' AND target_id = ? AND dict_entry_id IS NOT NULL
+            ORDER BY id
+            """,
+            (target_id,),
+        ))
+        if direct:
+            return direct
+        return _dedupe(entries.execute(
+            """
+            SELECT c.dict_entry_id
+            FROM Citations c
+            JOIN Timepoints t ON t.event_id = c.target_id
+            WHERE c.target_table = 'Events' AND t.id = ? AND c.dict_entry_id IS NOT NULL
+            ORDER BY c.id
+            """,
+            (target_id,),
+        ))
+
+    if target_table == "Relationships":
+        direct = _dedupe(entries.execute(
+            """
+            SELECT dict_entry_id FROM Citations
+            WHERE target_table = 'Relationships' AND target_id = ? AND dict_entry_id IS NOT NULL
+            ORDER BY id
+            """,
+            (target_id,),
+        ))
+        if direct:
+            return direct
+        return _dedupe(entries.execute(
+            """
+            SELECT c.dict_entry_id
+            FROM Citations c
+            JOIN Relationships r ON r.event_id = c.target_id
+            WHERE c.target_table = 'Events' AND r.id = ? AND c.dict_entry_id IS NOT NULL
+            ORDER BY c.id
+            """,
+            (target_id,),
+        ))
+
+    return _dedupe(entries.execute(
+        """
+        SELECT dict_entry_id FROM Citations
+        WHERE target_table = ? AND target_id = ? AND dict_entry_id IS NOT NULL
+        ORDER BY id
+        """,
+        (target_table, target_id),
+    ))
+
+
 def _relationship_source_records(
     entries: sqlite3.Connection,
     dictionary: sqlite3.Connection,
@@ -283,17 +416,7 @@ def _relationship_source_records(
     *,
     dict_table: str = "chapter1t12",
 ) -> list[dict]:
-    """沿 `BuildRecords` 构建记录还原单条关系对应的《宋代官制辞典》来源词条列表。
-
-    Args:
-        entries: 结果库只读连接。
-        dictionary: 辞典库只读连接。
-        relation_id: 目标关系整数主键。
-        dict_table: 《宋代官制辞典》表名（默认 `'chapter1t12'`）。
-
-    Returns:
-        关联的辞典来源词条载荷列表。
-    """
+    """沿 V2 `Citations.dict_entry_id`（及所属 `Events` 引文兜底）还原单条关系对应的《宋代官制辞典》来源词条列表。"""
     return _build_record_sources(entries, dictionary, "Relationships", relation_id, dict_table=dict_table)
 
 
@@ -306,110 +429,55 @@ def _build_record_sources(
     dict_table: str = "chapter1t12",
     full_sections: bool = False,
 ) -> list[dict]:
-    """沿 `BuildRecords` 还原任意目标记录的辞典来源词条（优先“词条名+页码”精确匹配，仅在无同名歧义时按标题回退）。
+    """沿 V2 `Entities.source_entry_id` 与 `Citations.dict_entry_id` 直连整数主键还原辞典来源词条列表。"""
+    dict_entry_ids = _resolve_target_dict_entry_ids(entries, target_table, target_id)
+    return _dictionary_source_records(
+        dictionary, dict_entry_ids, dict_table=dict_table, full_sections=full_sections
+    )
 
-    Args:
-        entries: 结果库只读连接。
-        dictionary: 辞典库只读连接。
-        target_table: `BuildRecords.target_table` 表名。
-        target_id: 目标记录整数主键。
-        dict_table: 《宋代官制辞典》表名（默认 `'chapter1t12'`）。
-        full_sections: 是否在匹配的辞典记录中保留完整不截断分栏正文。
 
-    Returns:
-        按构建记录顺序排列的来源词条字典列表。
-    """
-    build_rows = list(entries.execute(
-        """
-        SELECT source_entry, source_page, decision
-        FROM BuildRecords
-        WHERE target_table = ? AND target_id = ?
-        ORDER BY id
-        """,
-        (target_table, target_id),
-    ))
+def _dictionary_source_records(
+    dictionary: sqlite3.Connection,
+    dict_entry_ids: list[int],
+    *,
+    dict_table: str = "chapter1t12",
+    full_sections: bool = False,
+) -> list[dict]:
+    """按指定词条号依次取回正式详情与草稿预览共用的来源记录。"""
+    if not dict_entry_ids:
+        return []
+    dict_cols = {r[1] for r in dictionary.execute(f'PRAGMA table_info("{dict_table}")')}
+    id_col = "id" if "id" in dict_cols else "rowid"
     records = []
-    seen_records = set()
-    for build_row in build_rows:
-        source_entry = (build_row["source_entry"] or "").strip()
-        source_page = str(build_row["source_page"] or "").strip()
-        decision = (build_row["decision"] or "").strip()
-        if is_non_evidence_build_decision(decision):
-            continue
-        record_key = (source_entry, source_page, decision)
-        if record_key in seen_records:
-            continue
-        seen_records.add(record_key)
-
-        exact_rows = []
-        if source_entry and source_page:
-            exact_rows = list(dictionary.execute(
-                f'''SELECT id, title, catalog, page, text, fields
-                    FROM "{dict_table}"
-                    WHERE trim(title) = ? AND trim(CAST(page AS TEXT)) = ?
-                    ORDER BY id''',
-                (source_entry, source_page),
-            ))
-
-        matched_rows = exact_rows
-        match_status = "exact" if exact_rows else "unmatched"
-        if not matched_rows and source_entry:
-            title_rows = list(dictionary.execute(
-                f'''SELECT id, title, catalog, page, text, fields
-                    FROM "{dict_table}"
-                    WHERE trim(title) = ?
-                    ORDER BY id''',
-                (source_entry,),
-            ))
-            if len(title_rows) == 1:
-                matched_rows = title_rows
-                match_status = "title_unique"
-        if not matched_rows and "/" in source_entry:
-            composite_rows = []
-            composite_complete = True
-            page_range_match = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", source_page)
-            page_range = (
-                range(int(page_range_match.group(1)), int(page_range_match.group(2)) + 1)
-                if page_range_match else ()
-            )
-            for title in (part.strip() for part in source_entry.split("/")):
-                if not title:
-                    continue
-                title_rows = list(dictionary.execute(
-                    f'''SELECT id, title, catalog, page, text, fields
-                        FROM "{dict_table}"
-                        WHERE trim(title) = ?
-                        ORDER BY id''',
-                    (title,),
-                ))
-                if page_range:
-                    title_rows = [
-                        row for row in title_rows
-                        if str(row["page"] or "").strip().isdigit()
-                        and int(str(row["page"]).strip()) in page_range
-                    ]
-                if len(title_rows) != 1:
-                    composite_complete = False
-                    break
-                composite_rows.extend(title_rows)
-            if composite_complete and composite_rows:
-                matched_rows = composite_rows
-                match_status = "composite_titles"
-
-        entries_payload = []
-        for row in matched_rows:
+    for did in dict_entry_ids:
+        row = dictionary.execute(
+            f'''SELECT {id_col} AS id, title, catalog, page, text, fields
+                FROM "{dict_table}"
+                WHERE {id_col} = ?''',
+            (did,),
+        ).fetchone()
+        if row is not None:
             payload = _dictionary_row_payload(row, full_sections=full_sections)
-            payload["id"] = row["id"]
+            payload["id"] = int(row["id"])
             payload["title"] = row["title"]
             payload["originalText"] = _dictionary_full_original(row)
-            entries_payload.append(payload)
-        records.append({
-            "sourceEntry": source_entry,
-            "sourcePage": source_page,
-            "decision": decision,
-            "matchStatus": match_status,
-            "entries": entries_payload,
-        })
+            records.append({
+                "sourceEntry": (row["title"] or "").strip(),
+                "sourcePage": str(row["page"] or "").strip(),
+                "decision": f"dict_entry_id={did}",
+                "dictEntryId": did,
+                "matchStatus": "exact",
+                "entries": [payload],
+            })
+        else:
+            records.append({
+                "sourceEntry": "",
+                "sourcePage": "",
+                "decision": f"dict_entry_id={did}",
+                "dictEntryId": did,
+                "matchStatus": "unmatched",
+                "entries": [],
+            })
     return records
 
 
@@ -418,11 +486,13 @@ __all__ = [
     "SECTION_LEN",
     "SUMMARY_LEN",
     "_build_record_sources",
+    "_dictionary_source_records",
     "_dictionary_full_original",
     "_dictionary_row_payload",
     "_ordered_dictionary_sections",
     "_parse_dictionary_fields",
     "_relationship_source_records",
+    "_resolve_target_dict_entry_ids",
     "build_dictionary_entry_from_db",
     "dictionary_sections",
     "is_non_evidence_build_decision",

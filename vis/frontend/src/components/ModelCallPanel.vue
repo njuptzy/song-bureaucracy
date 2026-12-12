@@ -1,58 +1,59 @@
 <template>
   <section class="model-call-panel" aria-labelledby="model-call-panel-title">
     <header class="model-heading">
-      <h2 id="model-call-panel-title"><svg class="model-title-art" width="190" height="57" viewBox="0 0 190 57" role="img" aria-label="模型调用">
-        <text x="0" y="34.41">模型调用</text>
+      <h2 id="model-call-panel-title"><svg class="model-title-art" width="190" height="57" viewBox="0 0 190 57" role="img" :aria-label="t('vue.modelCallPanel.modelCalls')">
+        <text x="0" y="34.41">{{ t('vue.modelCallPanel.modelCalls') }}</text>
         <line x1="1.65" x2="174.4" y1="48.81" y2="48.81" />
       </svg></h2>
-      <button class="model-fold" type="button" :aria-expanded="!folded" aria-controls="model-call-body" :title="folded ? '展开模型调用' : '收起模型调用'" @click="folded = !folded">
+      <button class="model-fold" type="button" :aria-expanded="!folded" aria-controls="model-call-body" :title="folded ? t('vue.modelCallPanel.expandModelCalls') : t('vue.modelCallPanel.collapseModelCalls')" @click="folded = !folded">
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path :d="folded ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
       </button>
     </header>
     <div v-show="!folded" id="model-call-body" class="model-body">
       <template v-if="context?.entityId">
-        <h3>{{ context.title || `机构 ${context.entityId}` }}<span>阶段划分</span></h3>
-        <p v-if="context.ready === false" class="model-muted">正在读取沿革…</p>
-        <p v-if="context.configured" class="model-muted">已核对分期</p>
+        <h3>{{ context.title || t('vue.modelCallPanel.institution', { value1: context.entityId }) }}<span>{{ t('vue.modelCallPanel.periodization') }}</span></h3>
+        <p v-if="context.ready === false" class="model-muted">{{ t('vue.modelCallPanel.loadingInstitutionHistory') }}</p>
+        <p v-if="context.configured" class="model-muted">{{ t('vue.modelCallPanel.reviewedPeriods') }}</p>
         <div class="model-status" :class="`status-${displayStatus}`" role="status" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
-          <span>{{ state.loading && !payload ? '读取调用状态…' : modelCallStatusText(displayStatus) }}</span>
+          <span>{{ state.loading && !payload ? t('vue.modelCallPanel.loadingCallStatus') : label(modelCallStatusText(displayStatus)) }}</span>
           <span v-if="elapsedText" class="model-muted">{{ elapsedText }}</span>
-          <span v-if="payload?.cached" class="model-muted">已缓存</span>
+          <span v-if="payload?.cached" class="model-muted">{{ t('vue.modelCallPanel.cached') }}</span>
         </div>
         <p v-if="progressText && displayStatus === 'pending'" class="model-muted">{{ progressText }}</p>
-        <p v-if="state.error || state.actionError || callError" class="model-error" role="alert">{{ state.error || state.actionError || callError }}</p>
+        <p v-if="state.error || state.actionError || callError" class="model-error" role="alert">{{ label(state.error || state.actionError || callError) }}</p>
         <div class="model-actions">
           <button type="button" :disabled="!canRetry" @click="monitor.retry()">{{ retryLabel }}</button>
-          <button type="button" :disabled="state.loading" @click="monitor.refresh()">刷新</button>
-          <button type="button" :aria-expanded="open === 'prompt'" :disabled="!messages.length" @click="open = open === 'prompt' ? null : 'prompt'">Prompt</button>
-          <button type="button" :aria-expanded="open === 'answer'" :disabled="!selectedCall && !showCachedResult" @click="open = open === 'answer' ? null : 'answer'">回答</button>
+          <button type="button" :disabled="state.loading" @click="monitor.refresh()">{{ t('vue.modelCallPanel.refresh') }}</button>
+          <button type="button" :aria-expanded="open === 'prompt'" :disabled="!messages.length" @click="open = open === 'prompt' ? null : 'prompt'">{{ t('vue.modelCallPanel.promptButton') }}</button>
+          <button type="button" :aria-expanded="open === 'answer'" :disabled="!selectedCall && !showCachedResult" @click="open = open === 'answer' ? null : 'answer'">{{ t('vue.modelCallPanel.answer') }}</button>
         </div>
-        <label v-if="calls.length > 1" class="model-history">调用记录
-          <select v-model="selectedId" aria-label="选择模型调用记录">
-            <option v-for="call in calls" :key="call.id" :value="String(call.id)">{{ callTime(call.startedAt) }} · {{ modelCallStatusText(call.status) }}{{ call.historical ? ' · 较早数据' : '' }}</option>
+        <label v-if="calls.length > 1" class="model-history">{{ t('vue.modelCallPanel.callHistory') }}
+          <select v-model="selectedId" :aria-label="t('vue.modelCallPanel.selectAModelCall')">
+            <option v-for="call in calls" :key="call.id" :value="String(call.id)">{{ callTime(call.startedAt) }} · {{ label(modelCallStatusText(call.status)) }}{{ call.historical ? t('vue.modelCallPanel.earlierData') : '' }}</option>
           </select>
         </label>
-        <p v-else-if="selectedCall?.startedAt" class="model-muted">{{ callTime(selectedCall.startedAt) }}<template v-if="selectedCall.historical"> · 较早数据版本</template></p>
-        <p v-if="!calls.length && payload?.hasResult" class="model-muted">已有缓存结果，但未保存当次调用的 Prompt 和原始答案。<template v-if="payload.cachedResult">可查看缓存阶段结果。</template></p>
-        <div v-if="open === 'prompt'" class="model-inspector" tabindex="0" aria-label="模型 Prompt">
-          <p class="inspect-note">{{ promptView.label }}</p>
+        <p v-else-if="selectedCall?.startedAt" class="model-muted">{{ callTime(selectedCall.startedAt) }}<template v-if="selectedCall.historical"> {{ t('vue.modelCallPanel.earlierDataVersion') }}</template></p>
+        <p v-if="!calls.length && payload?.hasResult" class="model-muted">{{ t('vue.modelCallPanel.aCachedResultExistsTheOriginalPromptAnd') }}<template v-if="payload.cachedResult">{{ t('vue.modelCallPanel.viewTheCachedPeriods') }}</template></p>
+        <div v-if="open === 'prompt'" class="model-inspector" tabindex="0" :aria-label="t('vue.modelCallPanel.modelPrompt')">
+          <p class="inspect-note">{{ label(promptView.label) }}</p>
           <section v-for="(message, index) in messages" :key="index" class="model-message">
             <h4>{{ roleText(message.role) }}</h4><pre>{{ message.content }}</pre>
           </section>
         </div>
-        <div v-else-if="open === 'answer'" class="model-inspector" tabindex="0" aria-label="模型原始返回答案">
-          <p class="inspect-note">{{ showCachedResult ? '缓存阶段结果（非模型原始返回）' : '模型原始返回内容' }}</p>
+        <div v-else-if="open === 'answer'" class="model-inspector" tabindex="0" :aria-label="t('vue.modelCallPanel.rawModelResponse')">
+          <p class="inspect-note">{{ showCachedResult ? t('vue.modelCallPanel.cachedPeriodsProcessedResult') : t('vue.modelCallPanel.rawModelOutput') }}</p>
           <pre v-if="showCachedResult">{{ cachedResultText }}</pre>
           <pre v-else-if="responseText">{{ responseText }}</pre>
-          <p v-else class="model-muted">{{ selectedCall?.status === 'pending' ? '模型尚未返回答案。' : '本次调用没有返回答案。' }}</p>
-          <p v-if="selectedCall?.error" class="model-error">{{ modelCallError(selectedCall.error) }}</p>
+          <p v-else class="model-muted">{{ selectedCall?.status === 'pending' ? t('vue.modelCallPanel.theModelHasYetToReturnAnAnswer') : t('vue.modelCallPanel.thisCallReturnedNoAnswer') }}</p>
+          <p v-if="selectedCall?.error" class="model-error">{{ label(modelCallError(selectedCall.error)) }}</p>
         </div>
       </template>
     </div>
   </section>
 </template>
 <script setup>
+import { t, label, locale } from '../text/dict.js';
 /**
  * 模型辅助核验与沿革分期调用记录面板：展示提示词上下文、响应耗时、模型意见缓存及手动重跑入口。
  */
@@ -81,12 +82,12 @@ const displayStatus = computed(() => state.value.retrying || payload.value?.stat
   : state.value.actionError ? 'error' : payload.value?.status || (state.value.error ? 'error' : 'missing'));
 const callError = computed(() => displayStatus.value === 'error' && latest.value?.error ? modelCallError(latest.value.error) : '');
 const canRetry = computed(() => props.context?.entityId && props.context.ready !== false && !props.context.configured && !state.value.loading && !state.value.retrying && displayStatus.value !== 'pending');
-const retryLabel = computed(() => state.value.retrying || displayStatus.value === 'pending' ? '分析中' : displayStatus.value === 'error' ? '重试' : payload.value?.hasResult || calls.value.length ? '重试' : '分析');
+const retryLabel = computed(() => state.value.retrying || displayStatus.value === 'pending' ? t('vue.modelCallPanel.analyzing') : displayStatus.value === 'error' ? t('vue.modelCallPanel.retry') : payload.value?.hasResult || calls.value.length ? t('vue.modelCallPanel.retry') : t('vue.modelCallPanel.analyze'));
 const progressText = computed(() => {
   const progress = payload.value?.progress;
   if (!progress) return '';
-  if (typeof progress === 'string') return progress;
-  return progress.label || progress.message || ({ waiting: '等待模型响应', model: '模型正在分析', preparing: '整理机构证据', validating: '核对返回格式' })[progress.stage] || '模型正在处理';
+  if (typeof progress === 'string') return label(progress);
+  return label(progress.label || progress.message) || ({ waiting: t('vue.modelCallPanel.waiting'), model: t('vue.modelCallPanel.modelAnalyzing'), preparing: t('vue.modelCallPanel.preparingEvidence'), validating: t('vue.modelCallPanel.validatingResponse') })[progress.stage] || t('vue.modelCallPanel.processing');
 });
 /**
  * 将秒级或毫秒级时间戳及 ISO 日期字符串统一换算为毫秒时间戳。
@@ -99,7 +100,7 @@ const elapsedText = computed(() => {
   if (!call) return '';
   const start = toMillis(call.startedAt);
   const elapsed = call.status === 'pending' && Number.isFinite(start) ? now.value - start : call.elapsedMs;
-  return Number.isFinite(elapsed) ? `${(Math.max(0, elapsed) / 1000).toFixed(1)} 秒` : '';
+  return Number.isFinite(elapsed) ? t('vue.modelCallPanel.elapsed', { seconds: (Math.max(0, elapsed) / 1000).toFixed(1) }) : '';
 });
 const promptView = computed(() => modelCallPrompt(selectedCall.value, payload.value?.preparedMessages || []));
 const messages = computed(() => promptView.value.messages);
@@ -113,14 +114,15 @@ const cachedResultText = computed(() => showCachedResult.value ? JSON.stringify(
  */
 const callTime = value => {
   const stamp = toMillis(value);
-  return Number.isFinite(stamp) ? new Date(stamp).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '时间未记录';
+  return Number.isFinite(stamp) ? new Date(stamp).toLocaleString(locale.value, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : t('vue.modelCallPanel.unknownTime');
 };
 /**
  * 将对话消息角色（`system` / `user` / `assistant`）映射为中文展示名称。
  * @param {string} role 消息角色标识
  * @returns {string} 中文角色名
  */
-const roleText = role => ({ system: '角色与要求', user: '输入内容', assistant: '前序回答' })[role] || role;
+const roleLabels = { system: 'vue.modelCallPanel.systemRole', user: 'vue.modelCallPanel.userRole', assistant: 'vue.modelCallPanel.assistantRole' };
+const roleText = role => roleLabels[role] ? t(roleLabels[role]) : role;
 </script>
 <style scoped>
 .model-call-panel { flex: 0 1 auto; min-height: 57px; max-height: min(43%, 430px); display: flex; flex-direction: column; color: #563905; font-family: FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, "Songti SC", serif; }

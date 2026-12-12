@@ -199,7 +199,7 @@ export function arrangeCategoryPanel(svg, { shift, compact, extra, folded, compa
  * @param {SVGSVGElement} svg 主设计 SVG 根元素
  * @param {{ selectedCategory: string, interactive: boolean, onSelect: (category: string) => void }} options 当前分类与选择回调
  */
-export function bindCategoryControls(svg, {selectedCategory, interactive, onSelect}) {
+export function bindCategoryControls(svg, {selectedCategory, interactive, onSelect, categoryBadges = null}) {
   const items = categoryItems(svg);
   const selectionTemplate = items
     .map(({ group }) => [...group.children].find(
@@ -210,13 +210,48 @@ export function bindCategoryControls(svg, {selectedCategory, interactive, onSele
     ))
     .find(Boolean)?.cloneNode(true);
 
-  for (const { group } of items) {
+  for (const { group, category } of items) {
     [...group.children]
       .filter((child) => child.tagName.toLowerCase() === "g"
         && (
           child.classList.contains("shared-category-selection")
+          || child.classList.contains("category-query-badge")
         ))
       .forEach((child) => child.remove());
+
+    const count = categoryBadges && Number.isFinite(categoryBadges[category]) ? categoryBadges[category] : null;
+    if (count != null && count > 0) {
+      const box = categoryGlyphBounds(category);
+      if (box) {
+        const badge = svgElement("g", { class: "category-query-badge", "pointer-events": "none" }, svg.ownerDocument);
+        const cx = box.x + box.width - 4;
+        const cy = box.y + 6;
+        const text = String(count);
+        const w = Math.max(16, text.length * 8 + 8);
+        badge.appendChild(svgElement("rect", {
+          x: cx - w / 2,
+          y: cy - 8,
+          width: w,
+          height: 16,
+          rx: 2,
+          fill: "#563905",
+          stroke: "#f5f3ec",
+          "stroke-width": 1,
+        }, svg.ownerDocument));
+        const labelNode = svgElement("text", {
+          x: cx,
+          y: cy + 0.5,
+          "text-anchor": "middle",
+          "dominant-baseline": "central",
+          fill: "#f5f3ec",
+          "font-size": "11",
+          "font-family": "Arial, Helvetica, sans-serif",
+        }, svg.ownerDocument);
+        labelNode.textContent = text;
+        badge.appendChild(labelNode);
+        group.appendChild(badge);
+      }
+    }
   }
 
   const selectedItem = items.find(

@@ -1,25 +1,25 @@
 <template>
-  <div v-show="bounds" ref="viewport" class="detail-panel-body" :style="panelStyle" aria-label="详情正文"
+  <div v-show="bounds" ref="viewport" class="detail-panel-body" :style="panelStyle" :aria-label="t('vue.detailPanel.detailText')"
     tabindex="0" @scroll="onScroll" @wheel.stop @pointerdown.stop @click.stop>
     <!-- 引文定位的临时提示：浮在原文上方，不占版面，几秒后自动消失 -->
-    <div class="detail-notice-anchor"><p v-if="notice" class="detail-quote-notice" role="status">{{ notice }}</p></div>
+    <div class="detail-notice-anchor"><p v-if="notice" class="detail-quote-notice" role="status">{{ label(notice) }}</p></div>
     <div ref="content" class="detail-panel-content">
       <section v-for="section in renderedSections" :key="section.key"
         class="detail-section" :data-detail-section="section.key">
         <header v-if="section.label || section.actions.length" class="detail-section-heading">
           <button v-if="section.labelAction" type="button" class="detail-section-label detail-label-link"
-            :disabled="section.labelAction.disabled" @click="activate(section.labelAction, $event)">{{ section.label }}</button>
-          <h3 v-else-if="section.label" class="detail-section-label">{{ section.label }}</h3>
+            :disabled="section.labelAction.disabled" @click="activate(section.labelAction, $event)">{{ label(section.label) }}</button>
+          <h3 v-else-if="section.label" class="detail-section-label">{{ label(section.label) }}</h3>
           <div v-if="section.actions.length" class="detail-section-actions">
             <button v-for="(action, index) in section.actions" :key="action.key ?? index" type="button"
               class="detail-evidence-action" :disabled="action.disabled"
-              :aria-label="action.ariaLabel || action.label" :title="action.title"
-              @click="activate(action, $event)">{{ action.label }}</button>
+              :aria-label="label(action.ariaLabel || action.label)" :title="label(action.title)"
+              @click="activate(action, $event)">{{ label(action.label) }}</button>
           </div>
         </header>
         <div class="detail-section-value" :class="toneClass(section)"
           :data-detail-section-content="section.key"><template v-for="(part, index) in section.parts" :key="index"><a v-if="part.reference" href="#" class="source-citation-link"
-              :aria-label="`查看${part.reference.label}古籍原文`"
+              :aria-label="t('vue.detailPanel.viewOriginalSourcesFor', { value1: part.reference.label })"
               @click.prevent="openReference(part.reference, section, $event)"
               @keydown.space.prevent="openReference(part.reference, section, $event)"><mark v-if="part.highlighted || part.located" :class="markClass(section, part)" :title="markTitle(section, part)" :data-quote="part.located ? part.quote : null">{{ part.text }}</mark><template v-else>{{ part.text }}</template></a><mark v-else-if="part.highlighted || part.located" :class="markClass(section, part)" :title="markTitle(section, part)" :data-quote="part.located ? part.quote : null">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></div>
       </section>
@@ -28,6 +28,7 @@
 </template>
 
 <script setup>
+import { t, label } from '../text/dict.js';
 /**
  * 左栏详情正文面板组件。
  * 在共享设计舞台坐标系下渲染当前实体、关系或演变事件的分节正文，处理关键词与逐字证据高亮、
@@ -95,8 +96,8 @@ const highlightClass = section => section.highlightStyle === 'name' ? 'detail-na
  * @param {Object} section - 详情分节配置对象
  * @returns {string} 悬停提示文本
  */
-const highlightTitle = section => section.highlightTitle || (section.highlightStyle === 'name'
-  ? '本实体名称或作为依据的原文句子' : '该片段是当前关系的逐字原文证据');
+const highlightTitle = section => label(section.highlightTitle) || (section.highlightStyle === 'name'
+  ? t('vue.detailPanel.entityNameOrVerbatimEvidence') : t('vue.detailPanel.relationshipVerbatimEvidence'));
 
 /**
  * 合并名称/证据高亮与“所选记载引文定位”两层标记的样式类。
@@ -112,7 +113,7 @@ const markClass = (section, part) => [part.highlighted ? highlightClass(section)
  * @param {Object} part - 文本片段
  * @returns {string} 提示文本
  */
-const markTitle = (section, part) => part.located ? '左栏时间线所选记载的逐字引文' : highlightTitle(section);
+const markTitle = (section, part) => part.located ? t('vue.detailPanel.selectedRecordQuotation') : highlightTitle(section);
 
 /**
  * 触发详情分节标题或操作按钮的回调动作。
@@ -163,10 +164,12 @@ async function scrollToSection(key) {
     .find(node => node.dataset.detailSection === String(key));
   if (!target || !viewport.value) return false;
   scrollTo(target.offsetTop);
+  emit('scroll', viewport.value.scrollTop);
   return true;
 }
 /**
  * 等待 DOM 更新后滚动到第 index 条记载引文的首个高亮处，并使其居于视口上部。
+ * 同步回写滚动位置给宿主，避免随后触发的异步重绘把视口拉回顶部。
  * @param {number} index - 引文序号（与分节 quoteRanges 的 quote 一致）
  * @returns {Promise<boolean>} 找到并定位时返回 `true`
  */
@@ -176,8 +179,20 @@ async function scrollToQuote(index) {
   if (!target || !viewport.value) return false;
   // offsetTop 以 .detail-panel-content（position: relative）为基准，不受舞台整体缩放影响
   let top = 0;
-  for (let node = target; node && node !== content.value; node = node.offsetParent) top += node.offsetTop;
+  let reachedContent = false;
+  for (let node = target; node; node = node.offsetParent) {
+    if (node === content.value) {
+      reachedContent = true;
+      break;
+    }
+    top += node.offsetTop;
+  }
+  if (!reachedContent) {
+    const section = target.closest('.detail-section');
+    if (section) top = section.offsetTop;
+  }
   scrollTo(top - Math.min(48, viewport.value.clientHeight / 4));
+  emit('scroll', viewport.value.scrollTop);
   return true;
 }
 watch(() => [props.scrollKey, props.scrollOffset], () => scrollTo(props.scrollOffset), { flush: 'post' });

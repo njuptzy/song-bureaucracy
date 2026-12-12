@@ -232,7 +232,7 @@ await (async () => {
     assert.equal(paths[1].attrs.mask, 'url(#family-mask)');
     assert.equal(paths[1].styles['stroke-dasharray'], cornerDashArray(contourEdgeLengths(path)));
     assert.equal(paths[1].styles['stroke-dashoffset'], '0');
-    assert.equal(Number(paths[1].styles['fill-opacity']), 89 / 255);
+    assert.equal(Number(paths[1].styles['fill-opacity']), 1, 'possible segment keeps solid fill (no opacity washout)');
     assert.ok(paths[1].attrs.class.includes('possible-outline'));
     assert.equal(path.styles['stroke-dasharray'], undefined);
     assert.equal(paths[1].__data__, path.__data__);
@@ -264,7 +264,7 @@ await (async () => {
     const frame = new Node('path'), defs = new Node('defs');
     applyPossibleOutline(frame, [{ start: 960, end: 1060, state: 'possible' }], interval, x, defs, 'frame');
     assert.equal(frame.styles['stroke-dasharray'], '4 3');
-    assert.equal(Number(frame.styles['fill-opacity']), 89 / 255);
+    assert.equal(Number(frame.styles['fill-opacity']), 1, 'possible keeps 100% solid fill with dashed contour');
     assert.equal(defs.children.length, 0);
   });
 

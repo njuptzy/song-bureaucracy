@@ -34,7 +34,7 @@ function splitDbChangeTypes(rawChangeType = '') {
 
 /**
  * 以正式库 `change_type` / `change_review_status` 为类别权威源；
- * `batch_change_judgments.json` 仅作为可选的判定理由、涉及机构与疑点文本附注。
+ * 仅离线对照时显式传入旧模型建议；没有正式归类时不得升格为已归类。
  */
 function resolveAuthoritativeActions({ dbChangeType, dbReviewStatus, modelActions = [], fallbackParticipants = [] }) {
   const tokens = splitDbChangeTypes(dbChangeType);
@@ -380,10 +380,10 @@ function formatSubjectText(subject, participants, details, row, root) {
   return names.length ? names.join('、') : subject;
 }
 
-function computeReviewState({ group, coarse, categoryConflict, detailConflict, issues, dbPending }) {
+function computeReviewState({ group, coarse, categoryConflict, detailConflict, issues, dbPending, unjudged }) {
   if (group === '非变化') return '非变化';
   if (dbPending || group === '待核' || coarse || categoryConflict || detailConflict || issues.length > 0) return '待核';
-  return '已归类';
+  return unjudged ? '未判定' : '已归类';
 }
 
 /** Merge records of the same dated action while retaining the original references. */
@@ -397,7 +397,8 @@ export function buildChronologicalChanges(data, records) {
   const ordered = [...records].sort((a, b) =>
     (a.moment ?? Infinity) - (b.moment ?? Infinity) || Number(b.ref.startsWith('T')) - Number(a.ref.startsWith('T')));
   for (const row of ordered) {
-    const dbPending = row.dbReviewStatus === '待核';
+    const dbPending = row.dbReviewStatus === '待核' || (row.dbAuthoritative === false && row.actions.length > 0);
+    const unjudged = row.dbReviewStatus === '未判定';
     if (!row.actions.length) {
       if (row.isRelation) {
         const canonical = normalizeRelationType(row.relationType, row.relationSubtype);
@@ -419,7 +420,7 @@ export function buildChronologicalChanges(data, records) {
           issues: [],
           refs: new Set([row.ref]),
           source: direct ? '直接迁移' : '数据库原字段',
-          reviewState: dbPending ? '待核' : direct ? '已归类' : '未判定',
+          reviewState: dbPending ? '待核' : '未判定',
         });
       } else {
         if (row.date?.time_type === 'pre_song') continue;
@@ -442,7 +443,7 @@ export function buildChronologicalChanges(data, records) {
           issues: [],
           refs: new Set([row.ref]),
           source: direct ? '直接迁移' : '数据库原字段',
-          reviewState: dbPending ? '待核' : direct ? '已归类' : '未判定',
+          reviewState: dbPending ? '待核' : '未判定',
         });
       }
       continue;
@@ -475,6 +476,7 @@ export function buildChronologicalChanges(data, records) {
         detailConflict: row.modelDetailConflict,
         issues,
         dbPending,
+        unjudged,
       });
       const groupType = type === '整体拆分为新机构' ? '分拆' : type;
       const key = !stateOnly && !row.modelCategoryConflict && Number.isFinite(row.moment)
@@ -503,6 +505,7 @@ export function buildChronologicalChanges(data, records) {
           same.issues = same.issues.filter(item => item.label !== '类别待核' && item.label !== '类别待细分');
         }
         same.dbPending ||= dbPending;
+        same.unjudged ||= unjudged;
         same.categoryConflict ||= row.modelCategoryConflict;
         same.detailConflict ||= row.modelDetailConflict;
         same.reviewState = computeReviewState(same);
@@ -517,7 +520,7 @@ export function buildChronologicalChanges(data, records) {
         group, type, coarse, subject, subjectText, participants,
         description: changeDescription(type, participants, action.participantDetails, row.title, row.summary),
         title: row.title, reason: action.reason, quotes, snippets, source,
-        reviewState, dbPending,
+        reviewState, dbPending, unjudged,
         categoryConflict: row.modelCategoryConflict,
         detailConflict: row.modelDetailConflict,
         refs: new Set([row.ref]),
@@ -538,6 +541,7 @@ export function buildChronologicalChanges(data, records) {
     for (const ref of entry.refs) decided.refs.add(ref);
     if (entry.reason) decided.issues.push({ label: '对应关系待核', detail: entry.reason });
     decided.dbPending ||= entry.dbPending;
+    decided.unjudged ||= entry.unjudged;
     decided.reviewState = computeReviewState(decided);
     decided.quotes = uniqueQuotes([...decided.quotes, ...entry.quotes]);
     return false;
@@ -643,9 +647,6 @@ export function showInstitutionChanges(records, data = {}, { embedded = false } 
   if (!panel) return serializeChronologicalChanges(records, data);
   const changes = buildChronologicalChanges(data, records);
   const rowsByRef = new Map(records.map(row => [row.ref, row]));
-  const evolutionRelations = records.filter(row => row.isRelation && row.relationType === '前后演变');
-  const directMigratedCount = changes.filter(change => change.source === '直接迁移').length;
-  const unresolvedCount = changes.filter(change => change.reviewState === '未判定').length;
   panel.hidden = !changes.length;
   if (panel.hidden) return;
   panel.querySelector('summary').textContent = t('evolution.change.heading');
@@ -784,14 +785,4 @@ export function showInstitutionChanges(records, data = {}, { embedded = false } 
   groupFilter.addEventListener('change', applyFilters);
   categoryFilter.addEventListener('change', applyFilters);
   stateFilter.addEventListener('change', applyFilters);
-  if (evolutionRelations.length) {
-    const reviewedRelations = evolutionRelations.filter(row => row.modelReview === 'available').length;
-    add(content, 'p', t("evolution.change.relationResults", { reviewed: reviewedRelations, total: evolutionRelations.length }));
-  }
-  if (directMigratedCount) {
-    add(content, 'p', t("evolution.change.migratedCount", { count: directMigratedCount }));
-  }
-  if (unresolvedCount) {
-    add(content, 'p', t("evolution.change.unresolvedCount", { count: unresolvedCount }));
-  }
 }

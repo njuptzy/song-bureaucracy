@@ -247,6 +247,17 @@ const evolutionHost = useEvolutionHost({
     width: timelineGeometry.state.frameRight - mainAreaLeft(), height: EVOLUTION_FRAME_BOTTOM - LEFT_FRAME_TOP }) },
   timeline: { yearX: year => yearScale(year), refreshWarp: () => evolutionTimeline.refresh() },
   details: { onEvent: message => evolutionNavigation.onEvolutionEventMessage(message), onExternalRelation: message => evolutionNavigation.onEvolutionExternalRelation(message),
+    onInspectIssue: message => {
+      if (Number.isSafeInteger(Number(message.relationId)) && Number(message.relationId) > 0) {
+        inspectRelation(message.relationId, {
+          sourceId: message.entityId,
+          targetId: Array.isArray(message.relatedEntityIds) ? message.relatedEntityIds[0] : null,
+        });
+      } else if (Array.isArray(message.timepointIds) && message.timepointIds.length) {
+        evolutionNavigation.onEvolutionEventMessage(message);
+      }
+      emit("inspect-issue", message);
+    },
     refresh: options => { const svg = svgMountRef.value?.querySelector("svg.live-design-svg"); if (svg) updateDetails(svg, options); } },
   render: () => renderTemplate(), onModelContext: value => emit("model-context", value),
   onRelationIds: ids => emit("relation-entity-ids", ids),
@@ -371,7 +382,45 @@ const canvasSession = createCanvasSession({
 });
 const { restoreCanvasState } = canvasSession;
 
-defineExpose({ restoreCanvasState, proposeHierarchyReparent, focusEvolutionEntity });
+function inspectRelation(relationId, { sourceId = null, targetId = null } = {}) {
+  const id = Number(relationId);
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  const raw = (props.data?.timelineRelations || []).find(row => Number(row.id) === id);
+  const change = (props.data?.changeRelations || []).find(row => Number(row.id) === id);
+  const subTp = raw?.subject_tp_id ?? raw?.subject_id ?? change?.source_timepoint_id;
+  const objTp = raw?.object_tp_id ?? raw?.object_id ?? change?.target_timepoint_id;
+  const source = Number(
+    (subTp != null ? timepointOwner(subTp) : null)
+    ?? change?.source
+    ?? sourceId
+  );
+  const target = Number(
+    (objTp != null ? timepointOwner(objTp) : null)
+    ?? change?.target
+    ?? targetId
+  );
+  if (!Number.isSafeInteger(source) || !Number.isSafeInteger(target)) return;
+  cancelEvolutionSelectionTimer();
+  hierarchySelectedLink.value = null;
+  stripSelectedRelation.value = {
+    ...(raw || {}),
+    ...(change || {}),
+    id,
+    source,
+    target,
+    relation_type: raw?.relation_type || change?.relation_type || "关联",
+    display_relation_type: change?.display_relation_type || raw?.display_relation_type || raw?.relation_type || "关联",
+  };
+  detailState.scrollOffset = 0;
+  const svg = svgMountRef.value?.querySelector("svg.live-design-svg");
+  if (svg) updateDetails(svg, { refreshTimeline: false });
+}
+
+function getViewAgentSnapshot(entityOverride = null, year = null) {
+  return detailFeature.currentViewSnapshotSummary(entityOverride, year);
+}
+
+defineExpose({ restoreCanvasState, proposeHierarchyReparent, focusEvolutionEntity, inspectRelation, getViewAgentSnapshot });
 evolutionHost.connect();
 // 沿革事件焦点（左栏时间线点记载或图上点事件）上报给右栏，关系栏据此只列该事件的关系；
 // 同步触发，保证“点记载下的关系子行”时关系选中晚于事件焦点到达
@@ -464,7 +513,8 @@ function quotaText(edge) {
 
 const detailFeature = createCanvasDetailFeature({
   state: detailState,
-  data: { get: () => props.data, model: dataModel, entities: entitySelection, childrenFor, hierarchyRootEntities, quotaText, entityTypeLetter },
+  data: { get: () => props.data, model: dataModel, entities: entitySelection, childrenFor, hierarchyRootEntities, quotaText, entityTypeLetter,
+    getDisplayedHierarchy: () => hierarchyRenderer.getDisplayedHierarchy(svgMountRef.value?.querySelector("svg.live-design-svg")) },
   selection: { selectedId, selectedRange, viewMode, expandedDetailId, inlineDetailOfficialId,
     hierarchySelectedLink, stripSelectedRelation, changeTrackGroup, hierarchyReturnNotice, selectedCategory, timelineSelectionActive },
   layout: { leftPanel, headerLayout, timelineAbsent, yearMin: YEAR_MIN, yearMax: YEAR_MAX },
@@ -473,6 +523,7 @@ const detailFeature = createCanvasDetailFeature({
   navigation: { selectLinkedEntity, revealHierarchyEntities, commitTimelineRange, refreshTemplate, focusTimelineEntity },
   surface: { hostRef, svgMountRef, timelineHtmlMountRef, detailPanelRef, detailBounds, detailSections, detailScroll, detailScrollKey },
   onSelection: value => emit('selection-change', value),
+  onTimelineContext: value => emit('timeline-agent-context', value),
   // 时间线记载行内编辑：草稿交给 App 的修订工作区，回调返回错误信息（成功为 null）
   revision: { locked: () => props.timepointEditLocked,
     version: () => JSON.stringify([props.dataVersion, props.draftVersion]),

@@ -4,11 +4,10 @@ from pathlib import Path as _Path
 _BACKEND_DIR = _Path(__file__).resolve().parents[1] / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from contextlib import closing
-import sqlite3
 from unittest.mock import patch
 
 from evidence_review import (
@@ -31,24 +30,60 @@ class EvidenceReviewTest(unittest.TestCase):
         self.cache_path = self.path.with_suffix(".evidence-reviews.db")
         conn = sqlite3.connect(self.path)
         conn.executescript("""
-        CREATE TABLE Entities(id INTEGER PRIMARY KEY, title TEXT);
+        CREATE TABLE Entities(id INTEGER PRIMARY KEY, title TEXT NOT NULL, type TEXT NOT NULL DEFAULT '机构');
+        CREATE TABLE Events(id INTEGER PRIMARY KEY, raw_time TEXT NOT NULL, summary TEXT NOT NULL);
         CREATE TABLE Timepoints(
-            id INTEGER PRIMARY KEY, entity_id INTEGER, time TEXT, event TEXT,
-            event_type TEXT, time_type TEXT, lifecycle_effect TEXT
+            id INTEGER PRIMARY KEY,
+            entity_id INTEGER NOT NULL,
+            event_id INTEGER,
+            raw_time TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            lifecycle_effect TEXT NOT NULL
         );
-        CREATE TABLE Citations(id INTEGER PRIMARY KEY, target_table TEXT, target_id INTEGER, citation TEXT, quotation TEXT);
-        INSERT INTO Entities VALUES(1, '秘书省');
-        INSERT INTO Timepoints VALUES(2, 1, '南宋建炎元年五月', '于省内复建史馆', 'restore', 'exact', 'preserve');
-        INSERT INTO Citations VALUES(3, 'Timepoints', 2, '第161页史馆条', '至南宋建炎元年五月，于秘书省复建史馆。');
-        INSERT INTO Citations VALUES(4, 'Timepoints', 99, '错误归属', '无关文字');
+        CREATE TABLE NormalizedTimes(
+            timepoint_id INTEGER PRIMARY KEY,
+            time_type TEXT NOT NULL,
+            year_start INTEGER,
+            year_end INTEGER,
+            sort_order INTEGER
+        );
+        CREATE TABLE AtomicOperations(
+            id INTEGER PRIMARY KEY,
+            event_id INTEGER NOT NULL,
+            timepoint_id INTEGER,
+            relation_id INTEGER,
+            axis TEXT NOT NULL,
+            op TEXT NOT NULL,
+            edge_kind TEXT,
+            subtype_code INTEGER,
+            subtype_label TEXT,
+            source_ids_json TEXT NOT NULL,
+            target_ids_json TEXT NOT NULL,
+            payload_json TEXT NOT NULL
+        );
+        CREATE TABLE Citations(
+            id INTEGER PRIMARY KEY,
+            target_table TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            dict_entry_id INTEGER NOT NULL,
+            citation TEXT NOT NULL,
+            quotation TEXT NOT NULL
+        );
+        INSERT INTO Entities VALUES(1, '秘书省', '机构');
+        INSERT INTO Events VALUES(10, '南宋建炎元年五月', '于省内复建史馆');
+        INSERT INTO Timepoints VALUES(2, 1, 10, '南宋建炎元年五月', '于省内复建史馆', 'preserve');
+        INSERT INTO NormalizedTimes VALUES(2, 'exact', 1127, 1127, 11270500);
+        INSERT INTO AtomicOperations VALUES(1, 10, 2, NULL, 'A', 'Add', NULL, 3, '复置', '[]', '[1]', '{"is_restore": true}');
+        INSERT INTO Citations VALUES(3, 'Timepoints', 2, 100, '第161页史馆条', '至南宋建炎元年五月，于秘书省复建史馆。');
+        INSERT INTO Citations VALUES(4, 'Timepoints', 99, 100, '错误归属', '无关文字');
         """)
         conn.commit()
         conn.close()
         dictionary = sqlite3.connect(self.dictionary_path)
         dictionary.executescript("""
-        CREATE TABLE chapter1t12(title TEXT, text TEXT, fields TEXT);
+        CREATE TABLE chapter1t12(id INTEGER PRIMARY KEY, title TEXT, text TEXT, fields TEXT);
         INSERT INTO chapter1t12 VALUES(
-            '秘书省', '官司名。',
+            100, '秘书省', '官司名。',
             '{"职源与沿革":"建炎元年五月，在秘书省内重新设置史馆。"}'
         );
         """)
@@ -62,142 +97,27 @@ class EvidenceReviewTest(unittest.TestCase):
         Path(f"{self.cache_path}-wal").unlink(missing_ok=True)
         Path(f"{self.cache_path}-shm").unlink(missing_ok=True)
 
-    def timeline_service(self):
-        from timeline_contract import SCHEMA
-        import json
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute("ALTER TABLE Entities ADD COLUMN type TEXT DEFAULT '机构'")
-            conn.executescript(SCHEMA)
-            conn.execute("INSERT INTO TimelineEvents(id,source_key,entity_id,lane,event_type,time_type,event_time,review_status,source_record_ids,event_evidence_ids,description) VALUES(7,'T2',1,'evolution','rename','range','1127—1128','pending',?,?,'更名')", (json.dumps([{'table':'Timepoints','id':2}]),'[3]'))
-        return TimelineEvidenceReviewService(self.path, dictionary_db_path=self.dictionary_path, cache_db_path=self.cache_path)
-
-    def test_timeline_reads_new_fields_not_legacy_timepoint(self):
-        service=self.timeline_service()
-        evidence=service._load(7,3)
-        self.assertEqual(evidence.event,'更名')
-        self.assertEqual(evidence.fields['event_type'],'rename')
-        self.assertEqual(evidence.fields['time_type'],'range')
-        self.assertEqual(evidence.fields['event_time'],'1127—1128')
-        self.assertNotIn('lifecycle_effect',evidence.fields)
-        with self.assertRaises(EvidenceReviewError): service._load(7,4)
-        before=evidence.fingerprint()
-        with closing(sqlite3.connect(self.path)) as conn, conn: conn.execute("UPDATE TimelineEvents SET event_time='1127—1129' WHERE id=7")
-        self.assertNotEqual(before,service._load(7,3).fingerprint())
-
-    def test_timeline_staff_fields_and_cache_are_bound_to_current_event(self):
-        service=self.timeline_service()
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute("UPDATE TimelineEvents SET lane='staff',staff_type='clerk',staff_quota=3,source_entity_id=1,target_entity_id=1,relation_type='编制隶属' WHERE id=7")
-        evidence=service._load(7,3)
-        self.assertEqual(evidence.fields['staff_type'],'clerk')
-        self.assertEqual(evidence.fields['staff_quota'],3)
-        self.assertIn('source_entity_id',evidence.fields)
-        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
-        result={'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
-        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))):
-            reviewed=service.review(7,3)
-            self.assertEqual(reviewed['timeline_event_id'],7)
-            self.assertNotIn('timepoint_id',reviewed)
-            self.assertEqual(reviewed['reviewed_fields']['staff_quota'],3)
-            self.assertTrue(service.cached_review(7,3)['cached'])
-            with closing(sqlite3.connect(self.path)) as conn, conn:conn.execute("UPDATE TimelineEvents SET staff_quota=4 WHERE id=7")
-            # 字段被改过：不再整套作废，而是沿用未改动字段的结论、只把改动字段标为待重核。
-            partial=service.cached_review(7,3)
-            self.assertTrue(partial and partial.get('partial'))
-            self.assertEqual(partial['field_errors'],{'staff_quota':'字段已更新，需重新核验'})
-            self.assertIn('staff_type',partial['reused_fields'])
-            self.assertNotIn('staff_quota',partial['checks'])
-
-    def test_timeline_reuses_unchanged_field_checks_after_edit(self):
-        service=self.timeline_service()
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute("UPDATE TimelineEvents SET lane='staff',staff_type='clerk',staff_quota=3 WHERE id=7")
-        evidence=service._load(7,3)
-        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
-        first={'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
-        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=validate_model_result(first,evidence.quotation,check_fields=list(evidence.fields))):
-            service.review(7,3)
-        with closing(sqlite3.connect(self.path)) as conn, conn:conn.execute("UPDATE TimelineEvents SET staff_quota=4 WHERE id=7")
-        edited=service._load(7,3)
-        second={'dictionary_quotations':[],'checks':{'staff_quota':assessment}}
-        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',return_value=validate_model_result(second,edited.quotation,check_fields=['staff_quota'])) as call:
-            reviewed=service.review(7,3)
-            self.assertEqual(call.call_args.kwargs.get('check_fields'),['staff_quota'])
-        # 未改动字段沿用旧结论，改动的字段用新结论，整体结论重算。
-        self.assertEqual(sorted(reviewed['checks']),sorted(edited.fields))
-        self.assertIn('staff_type',reviewed['reused_fields'])
-        self.assertEqual(reviewed['checks']['staff_type']['verdict'],'supported')
-        self.assertEqual(reviewed['checks']['staff_quota']['verdict'],'supported')
-        self.assertEqual(reviewed['verdict'],'supported')
-
-    def test_timeline_includes_cited_entry_from_citation_text(self):
-        with closing(sqlite3.connect(self.dictionary_path)) as dictionary, dictionary:
-            dictionary.execute("INSERT INTO chapter1t12 VALUES('布库','监当局名。先后隶三司、太府寺。','')")
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute(
-                "UPDATE Citations SET citation=?, quotation=? WHERE id=3",
-                ('《宋代官制辞典》第369页“布库”条', '监当局名。先后隶三司、太府寺。'),
-            )
-        evidence = self.timeline_service()._load(7, 3)
-        self.assertIn("【秘书省词条·事件主体】", evidence.dictionary_original)
-        self.assertIn("【布库词条·引文出处】", evidence.dictionary_original)
-        self.assertLess(
-            evidence.dictionary_original.index("【秘书省词条·事件主体】"),
-            evidence.dictionary_original.index("【布库词条·引文出处】"),
+    def test_timeline_service_returns_clean_404_in_v2(self):
+        service = TimelineEvidenceReviewService(
+            self.path, dictionary_db_path=self.dictionary_path, cache_db_path=self.cache_path
         )
+        with self.assertRaises(EvidenceReviewError) as ctx:
+            service.cached_review(7, 3)
+        self.assertEqual(ctx.exception.status, 404)
+        self.assertEqual(ctx.exception.code, "not_found")
+        self.assertIn("TimelineEvents", ctx.exception.message)
 
-    def test_timeline_falls_back_to_quotation_lookup_for_cited_entry(self):
-        with closing(sqlite3.connect(self.dictionary_path)) as dictionary, dictionary:
-            dictionary.execute("INSERT INTO chapter1t12 VALUES('布库','监当局名。先后隶三司、太府寺。','')")
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute(
-                "UPDATE Citations SET citation=?, quotation=? WHERE id=3",
-                ('某书卷三', '监当局名。先后隶三司、太府寺。'),
-            )
-        evidence = self.timeline_service()._load(7, 3)
-        self.assertIn("【布库词条·引文出处】", evidence.dictionary_original)
-
-    def test_timeline_reviews_current_field_values_from_client(self):
-        service=self.timeline_service()
-        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'测试','suggestion':'无需修改'}
-        captured={}
-        def fake(evidence, key, base_url, model, check_fields=None):
-            captured['fields']=evidence.fields
-            fields=list(check_fields or evidence.fields)
-            return validate_model_result({'dictionary_quotations':[],'checks':{field:assessment for field in fields}},evidence.quotation,check_fields=fields)
-        overrides={'event_type':'abolish','staff_type':'clerk','entity_id':1}
-        with patch.dict('os.environ',{'DEEPSEEK_API_KEY':'test-key'},clear=True), patch.object(service,'_call_model',side_effect=fake):
-            reviewed=service.review(7,3,overrides)
-        # 界面当前值参与核验，引文与对象名称仍来自库。
-        self.assertEqual(captured['fields']['event_type'],'abolish')
-        self.assertEqual(captured['fields']['staff_type'],'clerk')
-        self.assertEqual(captured['fields']['entity_id']['title'],'秘书省')
-        self.assertEqual(reviewed['reviewed_fields']['event_type'],'abolish')
-        self.assertIn('staff_quota',reviewed['checks'])
-
-    def test_base_fingerprint_ignores_check_field_edits(self):
-        service=self.timeline_service()
-        before=service._load(7,3)
-        after=service._load(7,3,{'event_type':'abolish','time_type':'range','event_time':'1127—1129'})
-        self.assertEqual(before.base_fingerprint(),after.base_fingerprint())
-        self.assertNotEqual(before.fingerprint(),after.fingerprint())
-
-    def test_timeline_validator_requires_actual_new_fields(self):
-        evidence=self.timeline_service()._load(7,3)
-        assessment={'verdict':'supported','concise_quotations':['复建史馆'],'reason':'明确','suggestion':'无需修改'}
-        result={'dictionary_quotations':[],'checks':{field:assessment for field in evidence.fields}}
-        validated=validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))
-        self.assertIn('event_time',validated['checks'])
-        result['checks']['lifecycle_effect']=assessment
-        with self.assertRaises(EvidenceReviewError):validate_model_result(result,evidence.quotation,check_fields=list(evidence.fields))
-
-    def test_loads_only_citation_owned_by_timepoint(self):
+    def test_loads_only_citation_owned_by_timepoint_with_v2_derived_event_type(self):
         evidence = load_evidence(
             self.path, 2, 3,
             dictionary_db_path=self.dictionary_path,
             dictionary_table="chapter1t12",
         )
         self.assertEqual(evidence.entity, "秘书省")
+        self.assertEqual(evidence.time, "南宋建炎元年五月")
+        self.assertEqual(evidence.event, "于省内复建史馆")
+        self.assertEqual(evidence.event_type, "restore")
+        self.assertEqual(evidence.time_type, "exact")
         self.assertIn("在秘书省内重新设置史馆", evidence.dictionary_original)
         with self.assertRaises(EvidenceReviewError):
             load_evidence(self.path, 2, 4)
@@ -277,7 +197,6 @@ class EvidenceReviewTest(unittest.TestCase):
                 with self.assertRaises(EvidenceReviewError):
                     validate_model_result(empty, "原文只记秘书省，未记复建史馆。")
             else:
-                # 证据不足可以没有可引文字，不必硬凑片段。
                 self.assertEqual(validate_model_result(empty, "原文只记秘书省，未记复建史馆。")["concise_quotations"], [])
 
     def test_irrelevant_and_not_supported_may_omit_excerpt(self):
@@ -359,9 +278,6 @@ class EvidenceReviewTest(unittest.TestCase):
         self.assertEqual(restored["concise_quotations"], model_result["concise_quotations"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class ContextEvidenceTest(unittest.TestCase):
     def test_context_is_allowed_only_for_new_event_checks(self):
         def assessment(span):
@@ -382,6 +298,7 @@ class ContextEvidenceTest(unittest.TestCase):
         with self.assertRaises(EvidenceReviewError):
             _validate_assessment(value, "十月改名", label="事件")
 
+
 class FieldsOnlyReviewTest(unittest.TestCase):
     def test_unlocated_optional_highlight_does_not_invalidate_field_evidence(self):
         original = "天圣九年(1031)十一月八日，即与崇文内院合并仍为崇文院。"
@@ -392,7 +309,6 @@ class FieldsOnlyReviewTest(unittest.TestCase):
         result = validate_model_result(value, original, original, ["event_type"])
         self.assertEqual(result["verdict"], "supported")
         self.assertEqual(result["dictionary_quotations"], ["与崇文内院合并仍为崇文院"])
-        # Actual verdict evidence must still be traceable, even if highlighting is optional.
         check["concise_quotations"] = ["天圣九年合并为崇文院"]
         with self.assertRaises(EvidenceReviewError):
             validate_model_result(value, original, original, ["event_type"])
@@ -407,3 +323,7 @@ class FieldsOnlyReviewTest(unittest.TestCase):
         value["verdict"] = "supported"
         with self.assertRaises(EvidenceReviewError):
             validate_model_result(value, "三司子司有勾院", "", ["relation_type", "event_time"])
+
+
+if __name__ == "__main__":
+    unittest.main()

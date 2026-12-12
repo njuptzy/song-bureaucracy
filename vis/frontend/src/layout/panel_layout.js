@@ -96,7 +96,7 @@ export function uniqueFocusRelationGroups(groups, ids) {
 // Same native design-unit width as the left sidebar at its default setting.
 export const SOURCE_SIDEBAR_DEFAULT_WIDTH = 467.5 - 80 - 79.61;
 export const SOURCE_SIDEBAR_MIN_WIDTH = 268;
-export const SOURCE_SIDEBAR_MAX_WIDTH = 600;
+export const SOURCE_SIDEBAR_MAX_WIDTH = 780;
 /**
  * 将右侧栏请求宽度限制在设计最小与最大宽度之间。
  * @param {number} value 请求的设计像素宽度

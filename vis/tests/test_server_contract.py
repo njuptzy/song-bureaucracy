@@ -10,7 +10,11 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 
+import sys
+
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 SERVER_PATH = ROOT / "vis/backend/server.py"
 SPEC = importlib.util.spec_from_file_location("server_contract", SERVER_PATH)
 SERVER = importlib.util.module_from_spec(SPEC)
@@ -18,55 +22,28 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(SERVER)
 
 
-def make_connection(*, optional_columns: bool = False) -> sqlite3.Connection:
+from extraction_agent.v2_clean.schema_v2 import SCHEMA_V2_SQL
+
+
+def make_connection() -> sqlite3.Connection:
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
-    connection.executescript(
-        """
-        CREATE TABLE Entities (
-            id INTEGER PRIMARY KEY,
-            title TEXT NOT NULL,
-            type TEXT NOT NULL
-        );
-        CREATE TABLE Timepoints (
-            id INTEGER PRIMARY KEY,
-            entity_id INTEGER NOT NULL,
-            time TEXT,
-            event TEXT
-        );
-        """
-    )
-    optional_sql = ""
-    if optional_columns:
-        optional_sql = """
-            , relation_subtype TEXT
-            , change_event_id INTEGER
-            , relation_group_id TEXT
-            , relation_scope TEXT
-        """
-    connection.execute(
-        f"""
-        CREATE TABLE Relationships (
-            id INTEGER PRIMARY KEY,
-            subject_id INTEGER NOT NULL,
-            object_id INTEGER NOT NULL,
-            relation_type TEXT,
-            quotation TEXT
-            {optional_sql}
-        )
-        """
-    )
+    connection.executescript(SCHEMA_V2_SQL)
     connection.executemany(
-        "INSERT INTO Entities(id, title, type) VALUES (?, ?, ?)",
-        [(1, "甲", "机构"), (2, "乙", "机构"), (3, "丙", "机构")],
-    )
-    connection.executemany(
-        "INSERT INTO Timepoints(id, entity_id, time, event) VALUES (?, ?, ?, ?)",
+        "INSERT INTO Entities(id, title, type, canonical_entity_id, inst_category) VALUES (?, ?, ?, ?, ?)",
         [
-            (10, 1, "北宋太平兴国八年三月七日", "甲发生变化"),
-            (11, 1, "北宋淳化四年十月", "甲的后续状态"),
-            (20, 2, "北宋淳化五年十二月二十四日", "乙发生变化"),
-            (30, 3, "宋代（未载具体年月）", "丙发生变化"),
+            (1, "甲", "机构", 1, "中央机构"),
+            (2, "乙", "机构", 2, "中央机构"),
+            (3, "丙", "机构", 3, "中央机构"),
+        ],
+    )
+    connection.executemany(
+        "INSERT INTO Timepoints(id, entity_id, raw_time, summary, lifecycle_effect) VALUES (?, ?, ?, ?, ?)",
+        [
+            (10, 1, "北宋太平兴国八年三月七日", "甲发生变化", "preserve"),
+            (11, 1, "北宋淳化四年十月", "甲的后续状态", "preserve"),
+            (20, 2, "北宋淳化五年十二月二十四日", "乙发生变化", "preserve"),
+            (30, 3, "宋代（未载具体年月）", "丙发生变化", "preserve"),
         ],
     )
     return connection
@@ -74,8 +51,8 @@ def make_connection(*, optional_columns: bool = False) -> sqlite3.Connection:
 
 def normalized_times(connection: sqlite3.Connection) -> dict[int, dict]:
     return {
-        row["id"]: SERVER._normalized_time_payload(row["time"])
-        for row in connection.execute("SELECT id, time FROM Timepoints")
+        row["id"]: SERVER._normalized_time_payload(row["raw_time"])
+        for row in connection.execute("SELECT id, raw_time FROM Timepoints")
     }
 
 
@@ -290,67 +267,88 @@ class ServerContractTest(unittest.TestCase):
         self.assertIsInstance(payload["sort_order"], int)
         self.assertEqual(payload["time_type"], "exact")
 
-    def test_legacy_schema_emits_atomic_unclassified_change_relations(self):
+    def test_v2_schema_emits_atomic_unclassified_change_relations(self):
         connection = make_connection()
         try:
             connection.executemany(
-                "INSERT INTO Relationships VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO Relationships(id, event_id, subject_tp_id, object_tp_id, relation_type, edge_action)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
                 [
-                    (1, 10, 20, "前后演变", "甲改为乙"),
-                    (2, 20, 30, "职掌·移交", "乙职掌移交丙"),
-                    (3, 10, 30, "演变·改称", "甲改称丙"),
-                    (4, 10, 20, "上下级机构", "乙隶甲"),
-                    (5, 10, 11, "前后演变", "甲内部状态演变"),
+                    (1, None, 10, 20, "前后演变", "evolve"),
+                    (4, None, 10, 20, "上下级机构", "attach"),
+                    (5, None, 10, 11, "前后演变", "evolve"),
                 ],
             )
             relations = SERVER._build_change_relations(connection, normalized_times(connection))
         finally:
             connection.close()
 
-        self.assertEqual([relation["id"] for relation in relations], [1, 2, 3, 5])
-        legacy = relations[0]
-        self.assertEqual(legacy["relation_type"], "前后演变")
-        self.assertIsNone(legacy["relation_subtype"])
-        self.assertEqual(legacy["classification_status"], "unclassified")
-        self.assertEqual(legacy["display_relation_type"], "前后演变（未分类）")
-        self.assertEqual((legacy["source"], legacy["target"]), (1, 2))
-        self.assertEqual((legacy["source_timepoint_id"], legacy["target_timepoint_id"]), (10, 20))
-        self.assertEqual(legacy["source_time"]["year_start"], 983)
-        self.assertEqual(legacy["target_time"]["year_start"], 994)
-        self.assertEqual(legacy["evidence_key"], "R1")
-        self.assertIsNone(legacy["change_event_id"])
-        self.assertIsNone(legacy["relation_group_id"])
-        self.assertNotIn("periods", legacy)
-        self.assertNotIn("effective_year", legacy)
-        self.assertEqual(relations[1]["relation_type"], "职掌·移交")
-        self.assertEqual(relations[3]["source"], relations[3]["target"])
+        self.assertEqual([relation["id"] for relation in relations], [1, 5])
+        unclassified = relations[0]
+        self.assertEqual(unclassified["relation_type"], "前后演变")
+        self.assertIsNone(unclassified["relation_subtype"])
+        self.assertEqual(unclassified["classification_status"], "unclassified")
+        self.assertEqual(unclassified["display_relation_type"], "前后演变（未分类）")
+        self.assertEqual((unclassified["source"], unclassified["target"]), (1, 2))
+        self.assertEqual((unclassified["source_timepoint_id"], unclassified["target_timepoint_id"]), (10, 20))
+        self.assertEqual(unclassified["source_time"]["year_start"], 983)
+        self.assertEqual(unclassified["target_time"]["year_start"], 994)
+        self.assertEqual(unclassified["evidence_key"], "R1")
+        self.assertIsNone(unclassified["change_event_id"])
+        self.assertIsNone(unclassified["relation_group_id"])
+        self.assertNotIn("periods", unclassified)
+        self.assertNotIn("effective_year", unclassified)
+        self.assertEqual(relations[1]["source"], relations[1]["target"])
 
-    def test_optional_relationship_columns_are_passed_through_without_inference(self):
-        connection = make_connection(optional_columns=True)
+    def test_v2_atomic_operations_classify_change_relations_without_cross_edge_pollution(self):
+        connection = make_connection()
         try:
             connection.execute(
-                """
-                INSERT INTO Relationships(
-                    id, subject_id, object_id, relation_type, quotation,
-                    relation_subtype, change_event_id, relation_group_id, relation_scope
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (7, 10, 20, "前后演变", "原文", "演变·合并", 91, "merge-91", "机构"),
+                "INSERT INTO Events(id, raw_time, summary, participants_json) VALUES (?, ?, ?, ?)",
+                (91, "北宋大中祥符八年十二月", "复合演变事件", "[]"),
             )
-            relation = SERVER._build_change_relations(
+            connection.executemany(
+                """
+                INSERT INTO Relationships(id, event_id, subject_tp_id, object_tp_id, relation_type, edge_action)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (7, 91, 10, 20, "前后演变", "evolve"),
+                    (8, 91, 30, 20, "前后演变", "evolve"),
+                ],
+            )
+            connection.executemany(
+                """
+                INSERT INTO AtomicOperations(
+                    id, event_id, timepoint_id, relation_id, axis, op, edge_kind,
+                    subtype_code, subtype_label, source_ids_json, target_ids_json, payload_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (501, 91, 20, None, "A", "Transform", "E_T", 5, "分出独立机构", "[1]", "[2]", "{}"),
+                    (502, 91, 20, None, "A", "Transform", "E_T", 12, "合成新机构", "[3]", "[2]", "{}"),
+                ],
+            )
+            relations = SERVER._build_change_relations(
                 connection, normalized_times(connection)
-            )[0]
+            )
         finally:
             connection.close()
 
-        self.assertEqual(relation["relation_subtype"], "演变·合并")
-        self.assertEqual(relation["classification_status"], "classified")
-        self.assertEqual(relation["display_relation_type"], "演变·合并")
-        self.assertEqual(relation["change_event_id"], 91)
-        self.assertEqual(relation["relation_group_id"], "merge-91")
-        self.assertEqual(relation["relation_scope"], "机构")
-        self.assertEqual(relation["source_time"]["year_start"], 983)
-        self.assertEqual(relation["target_time"]["year_start"], 994)
+        by_id = {r["id"]: r for r in relations}
+        self.assertEqual(by_id[7]["relation_subtype"], "演变·分拆")
+        self.assertEqual(by_id[7]["change_type"], "分出独立机构")
+        self.assertEqual(by_id[7]["classification_status"], "classified")
+        self.assertEqual(by_id[7]["display_relation_type"], "演变·分拆")
+        self.assertEqual(by_id[7]["change_event_id"], 91)
+        self.assertEqual(by_id[7]["source_time"]["year_start"], 983)
+        self.assertEqual(by_id[7]["target_time"]["year_start"], 994)
+
+        self.assertEqual(by_id[8]["relation_subtype"], "演变·合并")
+        self.assertEqual(by_id[8]["change_type"], "合成新机构")
+        self.assertEqual(by_id[8]["display_relation_type"], "演变·合并")
 
     def test_entity_delete_preview_route_reports_scope_without_database_or_draft_writes(self):
         from vis.tests.test_revision_store import make_database
@@ -376,12 +374,14 @@ class ServerContractTest(unittest.TestCase):
                 self.assertEqual(preview["entity"]["id"], 1)
                 self.assertEqual(preview["entity"]["title"], "甲司")
                 self.assertEqual(preview["counts"], {
-                    "Entities": 1, "Timepoints": 2, "Relationships": 2,
-                    "Citations": 2, "NormalizedTimes": 2, "BuildRecords": 1,
-                    "TimelineEvents": 0, "TimepointFacts": 0, "MergeSources": 0,
+                    "Entities": 1, "EntityAliases": 0, "Events": 0,
+                    "Timepoints": 2, "NormalizedTimes": 2, "Relationships": 2,
+                    "Duties": 0, "DutyAssignments": 0, "DutyEvolutions": 0,
+                    "AtomicOperations": 1, "Citations": 3, "DataConflicts": 0,
+                    "SchemaMeta": 0,
                 })
-                self.assertEqual(preview["total"], 10)
-                self.assertEqual(preview["updated_records"], 2)
+                self.assertEqual(preview["total"], 11)
+                self.assertEqual(preview["updated_records"], 1)
                 connection.request("GET", "/api/revisions/entities/999/delete-preview")
                 response = connection.getresponse()
                 missing = json.loads(response.read())
@@ -446,7 +446,7 @@ class ServerContractTest(unittest.TestCase):
                 self.assertEqual(preview["patch"]["timepoints"]["upsert"][0]["time"], "1005年")
                 with closing(sqlite3.connect(database)) as formal, formal:
                     self.assertEqual(
-                        formal.execute("SELECT time FROM Timepoints WHERE id=10").fetchone()[0],
+                        formal.execute("SELECT raw_time FROM Timepoints WHERE id=10").fetchone()[0],
                         "1000年",
                     )
             finally:
@@ -455,6 +455,64 @@ class ServerContractTest(unittest.TestCase):
                 httpd.server_close()
                 thread.join(timeout=5)
                 SERVER._revision_store = previous_store
+
+    def test_query_plan_endpoint_contract_and_security_guards(self):
+        previous_planner = SERVER.plan_dynamic_query
+        previous_rate = SERVER.allow_evidence_request
+        captured = []
+        try:
+            SERVER.allow_evidence_request = lambda *_args: True
+            SERVER.plan_dynamic_query = lambda payload: (
+                captured.append(payload)
+                or {
+                    "ok": True,
+                    "source": "rule_fallback",
+                    "model": None,
+                    "querySpec": {"version": 1, "rawQuery": payload.get("query", "")},
+                    "explanation": "mocked",
+                    "warnings": [],
+                    "fallbackReason": "",
+                    "audit": {"messages": [], "rawResponse": None, "elapsedMs": 1},
+                }
+            )
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), SERVER.Handler)
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+            try:
+                # 1. 合法同源 JSON 请求
+                body = json.dumps({"query": "元丰改制并入户部"}, ensure_ascii=False).encode("utf-8")
+                conn.request("POST", "/api/query-plan", body=body, headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                data = json.loads(resp.read())
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(data["ok"])
+                self.assertEqual(captured[-1]["query"], "元丰改制并入户部")
+
+                # 2. 跨站拦截
+                conn.request(
+                    "POST",
+                    "/api/query-plan",
+                    body=body,
+                    headers={"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"},
+                )
+                resp2 = conn.getresponse()
+                resp2.read()
+                self.assertEqual(resp2.status, 403)
+
+                # 3. 非 JSON 拦截
+                conn.request("POST", "/api/query-plan", body=b"query=test", headers={"Content-Type": "text/plain"})
+                resp3 = conn.getresponse()
+                resp3.read()
+                self.assertEqual(resp3.status, 415)
+            finally:
+                conn.close()
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=5)
+        finally:
+            SERVER.plan_dynamic_query = previous_planner
+            SERVER.allow_evidence_request = previous_rate
 
 
 if __name__ == "__main__":

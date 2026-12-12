@@ -3,6 +3,7 @@
  */
 // Data-driven timeline renderer. Artwork glyphs carry style, never historical facts.
 import { createHistoryGlyph } from '../design/tokens.js';
+import { t } from '../text/dict.js';
 import {adaptiveHistoryTicks, historyNameFits} from "../layout/timeline_layout.js";
 import { MAJOR_EVENTS, STATIC_MAJOR_EVENT_TITLES, normalizeMajorEvents, layoutMajorEventLabels, majorEventTooltip, normalizeTimelineEras, normalizeTimelineEmperorReigns, layoutTimelineEmperorLabels, layoutTimelineEraLabels } from "../domain/timeline.js";
 
@@ -65,7 +66,7 @@ function bindMajorEvents(svg, {yearScale, YEAR_MIN, YEAR_MAX, TIMELINE_SCALE_END
   const eventLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
   eventLayer.classList.add("timeline-major-events");
   eventLayer.setAttribute("data-source", "src/utils/major_events.js");
-  eventLayer.setAttribute("aria-label", "依据史料时间绑定的重大事件");
+  eventLayer.setAttribute("aria-label", t('app.history.events'));
 
   const events = normalizeMajorEvents(MAJOR_EVENTS, { yearMin: YEAR_MIN, yearMax: YEAR_MAX });
   const labelLayouts = layoutMajorEventLabels(events, yearScale);
@@ -158,7 +159,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
     if (emperorRecords.length) timelineSources.push("normalize_times.SONG_EMPEROR_REIGNS");
     if (eraRecords.length) timelineSources.push("normalize_times.ERA_YEARS");
     timelineDataLayer.setAttribute("data-source", timelineSources.join(","));
-    timelineDataLayer.setAttribute("aria-label", "依据完整帝王在位与年号数据绘制的时间轴");
+    timelineDataLayer.setAttribute("aria-label", t('app.history.axis'));
 
     if (emperorRecords.length) {
       const emperorLabels = layoutTimelineEmperorLabels(
@@ -192,7 +193,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         label.textContent = preserveDesignAxis ? reign.labelText : reign.name;
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
         const personalName = reign.personalName ? `（${reign.personalName}）` : "";
-        title.textContent = `${reign.name}${personalName}：${reign.start}—${reign.end}年`;
+        title.textContent = t('app.history.span', { name: `${reign.name}${personalName}`, start: reign.start, end: reign.end });
         label.appendChild(title);
         timelineDataLayer.appendChild(label);
       }
@@ -219,7 +220,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         label.setAttribute("y", "1008.07");
         label.setAttribute("text-anchor", "middle");
         label.setAttribute("pointer-events", "none");
-        label.textContent = `${year}年`;
+        label.textContent = t('app.history.year', { year });
         timelineDataLayer.appendChild(label);
       }
 
@@ -255,7 +256,7 @@ export function bindHierarchyHistory(svg, {meta, yearScale, YEAR_MIN, YEAR_MAX, 
         label.setAttribute("pointer-events", "none");
         label.textContent = preserveDesignAxis ? era.labelText : era.name;
         const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-        title.textContent = `${era.name}：${era.start}—${era.end}年`;
+        title.textContent = t('app.history.span', { name: era.name, start: era.start, end: era.end });
         label.appendChild(title);
         timelineDataLayer.appendChild(label);
       }

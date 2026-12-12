@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test_1, { test } from "node:test";
 import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
+import { yearEndEntityExistence } from "../../src/domain/snapshot.js";
 import { classifyExistenceEffect } from "../../../shared/entity_lifecycle.js";
-import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats, buildYearSnapshot, buildMomentSnapshot, classifyExistenceEffect as classifyExistenceEffect_4, hierarchyEdgesWithoutCollectives, intraYearFraction, filterSongData, splitOutChildIds } from "../../src/domain/snapshot.js";
+import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats, buildYearSnapshot, buildMomentSnapshot, augmentSnapshotWithUndated, existenceStateOf, classifyExistenceEffect as classifyExistenceEffect_4, hierarchyEdgesWithoutCollectives, intraYearFraction, filterSongData, splitOutChildIds } from "../../src/domain/snapshot.js";
 import { computed, shallowReactive, toRaw } from "vue";
 import { applyRevisionPreview } from "../../src/domain/revision_patch.js";
 import { inheritNavigationDataIdentity } from "../../src/state/persistence.js";
@@ -282,6 +283,26 @@ await (async () => {
     assert.equal(snapshot.entityIds.has(1), false);
   });
 
+  test("同年设废先后缺证不按 ID 或派生链裁决，后续明确撤销仍生效", () => {
+    for (const [offId, onId] of [[9, 3], [3, 9]]) {
+      const entity = { id: 1, title: "某院", type: "机构" };
+      const off = timepoint(offId, 1050, "罢", { lifecycle_effect: "deactivate" });
+      const on = timepoint(onId, 1050, "复", { lifecycle_effect: "activate" });
+      for (const [a, b] of [
+        [off, on],
+        [{ ...on, chain_source: "derived" }, { ...off, prev_id: onId, chain_source: "derived" }],
+        [{ ...off, year_start: 1042, time_type: "bounded" }, { ...on, year_start: 1045, year_end: 1045 }],
+      ]) {
+        const data = dataFor(entity, [a, b, timepoint(11, 1054, "罢", { lifecycle_effect: "deactivate" })]);
+        assert.equal(existenceStateOf(buildYearSnapshot(data, 1050), 1), "possible");
+        assert.equal(yearEndEntityExistence(data, 1, 1050), "possible");
+        assert.equal(yearEndEntityExistence(data, 1, 1054), null);
+      }
+      assert.equal(yearEndEntityExistence(dataFor(entity, [{ ...on, prev_id: offId }, off]), 1, 1050), "certain");
+      assert.equal(yearEndEntityExistence(dataFor(entity, [on, { ...off, prev_id: onId }]), 1, 1050), null);
+    }
+  });
+
   test("模糊时段的存废变化到区间上界才保守生效", () => {
     const entity = { id: 1, title: "某院", type: "机构" };
     const data = dataFor(entity, [
@@ -523,6 +544,19 @@ await (async () => {
     assert.equal(buildYearSnapshot(data, 1080).entityIds.has(1), false);
   });
 
+  test("临时机构同月罢复缺日时只在当年保留可能窗口", () => {
+    for (const attr_category of ["临时机构", "常设机构"]) {
+      const off = timepoint(3, 1050, "罢", { attr_category, month: 3, day: 22, lifecycle_effect: "deactivate" });
+      const on = timepoint(1, 1050, "复", { attr_category, month: 3, lifecycle_effect: "activate" });
+      for (const points of [[on, off], [off, on]]) {
+        const data = dataFor({ id: 1, title: "某院", type: "机构" }, points);
+        assert.equal(yearEndEntityExistence(data, 1, 1050), "possible");
+        assert.equal(existenceStateOf(buildYearSnapshot(data, 1050), 1), "possible");
+        if (attr_category === "临时机构") assert.equal(yearEndEntityExistence(data, 1, 1051), null);
+      }
+    }
+  });
+
   test("临时机构同年五月设九月罢，在设立后至罢废前按月可见", () => {
     const data = dataFor({ id: 1, title: "修政局", type: "机构" }, [
       timepoint(10, 1132, "置局", {
@@ -643,12 +677,14 @@ await (async () => {
       periods: [],
       states: [{ id: 30, subject_timepoint_id: 11, object_timepoint_id: 20 }],
     }];
-    const snapshot = buildYearSnapshot(dataFor(entity, [
-      timepoint(10, 977, "分为三库", { succ_id: 11, lifecycle_effect: "deactivate", event_type: "split" }),
-      timepoint(11, 993, "下分四类库藏", { prev_id: 10 }),
-    ], hierarchyEdges), 1080);
-    assert.equal(snapshot.entityIds.has(1), true);
-    assert.equal(snapshot.hierarchyEdges.length, 1);
+    for (const chain_source of [undefined, "derived"]) {
+      const snapshot = buildYearSnapshot(dataFor(entity, [
+        timepoint(10, 977, "分为三库", { chain_source, succ_id: 11, lifecycle_effect: "deactivate", event_type: "split" }),
+        timepoint(11, 993, "下分四类库藏", { chain_source, prev_id: 10 }),
+      ], hierarchyEdges), 1080);
+      assert.equal(snapshot.entityIds.has(1), true);
+      assert.equal(snapshot.hierarchyEdges.length, 1);
+    }
   });
 
   test("有纪年后继生效后前序名称沿演变链全部退出", () => {
@@ -1721,5 +1757,117 @@ await (async () => {
     const last = out.orgs.find(org => org.id === 3);
     assert.equal(last.displayOmission, null);
     assert.ok(last.intervals.some(span => span.start === 1120 && span.end > 1120));
+  });
+
+  test('非罢废的职掌移交与改隶类前后演变边不会提前截断来源机构存续', () => {
+    const core = {
+      entities: [
+        { id: 1, title: '太常礼院', type: '机构' },
+        { id: 2, title: '太常寺', type: '机构' },
+        { id: 3, title: '审官西院', type: '机构' },
+      ],
+      timepoints: {
+        1: [
+          { id: 10, entity_id: 1, time: '宋初', year_start: 960, year_end: 997, time_type: 'bounded', event_type: 'record', lifecycle_effect: 'attest', event: '沿置' },
+          { id: 11, entity_id: 1, time: '北宋康定元年十一月', year_start: 1040, year_end: 1040, month: 11, time_type: 'exact', event_type: 'duty_transfer', lifecycle_effect: 'attest', event: '太常寺收回部分职事' },
+          { id: 12, entity_id: 1, time: '北宋熙宁三年', year_start: 1070, year_end: 1070, time_type: 'exact', event_type: 'affiliation_change', lifecycle_effect: 'attest', event: '礼院归太常寺置局' },
+          { id: 13, entity_id: 1, time: '北宋元丰五年五月', year_start: 1082, year_end: 1082, month: 5, time_type: 'exact', event_type: 'abolish', lifecycle_effect: 'deactivate', event: '罢礼院' },
+        ],
+        2: [
+          { id: 20, entity_id: 2, time: '宋初', year_start: 960, year_end: 997, time_type: 'bounded', event_type: 'record', lifecycle_effect: 'attest', event: '沿置' },
+          { id: 21, entity_id: 2, time: '北宋康定元年十一月', year_start: 1040, year_end: 1040, month: 11, time_type: 'exact', event_type: 'duty_transfer', lifecycle_effect: 'attest', event: '收回部分职事' },
+          { id: 22, entity_id: 2, time: '北宋元丰五年五月', year_start: 1082, year_end: 1082, month: 5, time_type: 'exact', event_type: 'duty_transfer', lifecycle_effect: 'attest', event: '礼院职事罢归' },
+        ],
+        3: [
+          { id: 30, entity_id: 3, time: '北宋熙宁三年五月', year_start: 1070, year_end: 1070, month: 5, time_type: 'exact', event_type: 'establish', lifecycle_effect: 'activate', event: '始置' },
+        ],
+      },
+      hierarchyEdges: [],
+      staffEdges: [],
+      evolutionEdges: [
+        { id: 101, source: 1, target: 2, relation_type: '前后演变', relation_subtype: '职掌·移交', states: [{ id: 101, subject_timepoint_id: 11, object_timepoint_id: 21, relation_subtype: '职掌·移交', effective_year: 1040 }] },
+        { id: 102, source: 1, target: 3, relation_type: '前后演变', relation_subtype: '演变·改置', states: [{ id: 102, subject_timepoint_id: 12, object_timepoint_id: 30, relation_subtype: '演变·改置', effective_year: 1070 }] },
+        { id: 103, source: 1, target: 2, relation_type: '前后演变', relation_subtype: '职掌·移交', states: [{ id: 103, subject_timepoint_id: 13, object_timepoint_id: 22, relation_subtype: '职掌·移交', effective_year: 1082 }] },
+      ],
+      timelineRelations: [
+        { id: 101, relation_type: '前后演变', relation_subtype: '职掌·移交' },
+        { id: 102, relation_type: '前后演变', relation_subtype: '演变·改置' },
+        { id: 103, relation_type: '前后演变', relation_subtype: '职掌·移交' },
+      ],
+    };
+    assert.equal(buildYearSnapshot(core, 1050).entityIds.has(1), true, '1040年非罢废职掌移交后太常礼院仍存');
+    assert.equal(buildYearSnapshot(core, 1075).entityIds.has(1), true, '1070年改隶见存后太常礼院仍存');
+    assert.equal(buildYearSnapshot(core, 1083).entityIds.has(1), false, '1082年罢废后太常礼院退出');
+  });
+
+  test("augmentSnapshotWithUndated 以未载年不确定编码补全全部无年份实体与隶属/编制关系且不污染有纪年语义", () => {
+    const core = {
+      entities: [
+        { id: 1, title: "三司", type: "机构" },
+        { id: 2, title: "衣料案", type: "机构" },
+        { id: 3, title: "左藏库", type: "机构" },
+        { id: 4, title: "太府寺", type: "机构" },
+        { id: 5, title: "三司无年官", type: "官职" },
+        { id: 6, title: "孤立无年司", type: "机构" },
+      ],
+      timepoints: {
+        1: [
+          { id: 10, entity_id: 1, time: "宋初", year_start: 960, year_end: 997, time_type: "bounded", event_type: "record", lifecycle_effect: "attest", event: "沿置" },
+          { id: 11, entity_id: 1, time: "元丰五年", year_start: 1082, year_end: 1082, time_type: "exact", event_type: "abolish", lifecycle_effect: "deactivate", event: "罢三司" },
+          { id: 12, entity_id: 1, time: "原文未载", year_start: null, year_end: null, time_type: "undated", event_type: "record", lifecycle_effect: "attest", event: "隶属" },
+        ],
+        2: [
+          { id: 20, entity_id: 2, time: "原文未载", year_start: null, year_end: null, time_type: "undated", event_type: "record", lifecycle_effect: "attest", event: "隶三司" },
+        ],
+        3: [
+          { id: 30, entity_id: 3, time: "宋初", year_start: 960, year_end: 997, time_type: "bounded", event_type: "record", lifecycle_effect: "attest", event: "沿置" },
+          { id: 31, entity_id: 3, time: "原文未载", year_start: null, year_end: null, time_type: "undated", event_type: "record", lifecycle_effect: "attest", event: "隶三司" },
+          { id: 32, entity_id: 3, time: "元丰八年", year_start: 1085, year_end: 1085, time_type: "exact", event_type: "affiliation_change", lifecycle_effect: "preserve", event: "隶太府寺" },
+        ],
+        4: [
+          { id: 40, entity_id: 4, time: "宋初", year_start: 960, year_end: 997, time_type: "bounded", event_type: "record", lifecycle_effect: "attest", event: "沿置" },
+          { id: 41, entity_id: 4, time: "元丰八年", year_start: 1085, year_end: 1085, time_type: "exact", event_type: "affiliation_change", lifecycle_effect: "preserve", event: "领左藏库" },
+        ],
+        5: [
+          { id: 50, entity_id: 5, time: "原文未载", year_start: null, year_end: null, time_type: "undated", event_type: "record", lifecycle_effect: "attest", event: "编制" },
+        ],
+        6: [
+          { id: 60, entity_id: 6, time: "原文未载", year_start: null, year_end: null, time_type: "undated", event_type: "record", lifecycle_effect: "attest", event: "见存" },
+        ],
+      },
+      hierarchyEdges: [
+        { id: 100, parent: 1, child: 2, periods: [], states: [{ id: 100, subject_timepoint_id: 12, object_timepoint_id: 20 }] },
+        { id: 101, parent: 1, child: 3, periods: [], states: [{ id: 101, subject_timepoint_id: 12, object_timepoint_id: 31 }] },
+        { id: 102, parent: 4, child: 3, periods: [{ start: 1085 }], states: [{ id: 102, subject_timepoint_id: 41, object_timepoint_id: 32 }] },
+      ],
+      staffEdges: [
+        { id: 200, org: 1, official: 5, staff_quota: "", staff_type: "", states: [{ id: 200, subject_timepoint_id: 12, object_timepoint_id: 50 }] },
+      ],
+      evolutionEdges: [],
+      collectiveInstanceEdges: [],
+    };
+
+    // 1050 年：三司存续，衣料案（无年子机构）、左藏库（无年隶属三司）、三司无年官、孤立无年司全部可见且标 undated
+    const base1050 = buildYearSnapshot(core, 1050);
+    assert.equal(base1050.entityIds.has(2), false, "原始 buildYearSnapshot 不被污染");
+    const aug1050 = augmentSnapshotWithUndated(core, base1050);
+    assert.equal(aug1050.entityIds.has(2), true);
+    assert.equal(aug1050.undatedEntityIds.has(2), true);
+    assert.equal(existenceStateOf(aug1050, 2), "undated");
+    assert.equal(aug1050.hierarchyEdges.some((e) => e.parent === 1 && e.child === 2 && e.undated === true), true);
+    assert.equal(aug1050.hierarchyEdges.some((e) => e.parent === 1 && e.child === 3 && e.undated === true), true);
+    assert.equal(aug1050.unparentedIds.has(3), false);
+    assert.equal(aug1050.staffEdges.some((e) => e.org === 1 && e.official === 5 && e.undated === true), true);
+    assert.equal(aug1050.undatedEntityIds.has(5), true);
+    assert.equal(aug1050.entityIds.has(6), true);
+    assert.equal(aug1050.undatedEntityIds.has(6), true);
+
+    // 1085 年：三司已罢废，衣料案不漂浮到顶层；左藏库已有明确 1085 太府寺上级，不误挂旧三司无年边！
+    const aug1085 = augmentSnapshotWithUndated(core, buildYearSnapshot(core, 1085));
+    assert.equal(aug1085.entityIds.has(1), false);
+    assert.equal(aug1085.entityIds.has(2), false, "上级已罢废时无年子机构不漂浮为根");
+    assert.equal(aug1085.hierarchyEdges.some((e) => e.parent === 4 && e.child === 3 && !e.undated), true);
+    assert.equal(aug1085.hierarchyEdges.some((e) => e.parent === 1 && e.child === 3), false);
+    assert.equal(aug1085.entityIds.has(6), true, "全库无任何上级的纯无年机构仍可见");
   });
 })();

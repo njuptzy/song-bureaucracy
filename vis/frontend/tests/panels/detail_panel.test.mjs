@@ -4,7 +4,7 @@ import test from "node:test";
 import { createSSRApp } from "vue";
 import { parse, compileScript } from "vue/compiler-sfc";
 import { renderToString } from "vue/server-renderer";
-import { detailContentBinding, createDetailPanelHost, createDictionaryReader } from "../../src/panels/detail_panel.js";
+import { detailContentBinding, createDetailPanelHost, createDictionaryReader, createDetailCoordinator } from "../../src/panels/detail_panel.js";
 
 // ── detail_panel ──
 await (async () => {
@@ -27,6 +27,48 @@ await (async () => {
 
   const plainText = html => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+  test('同名待核机构只显示本条出处，切换旧库实体、编制官职和沿革多焦点时状态各自独立', async () => {
+    const local = { id: 2, title: "档案房", type: "机构", category: "门类待核", identityStatus: "local", identityNote: "第17页“乙院”条", sourceEntryId: 9 };
+    const other = { id: 1, title: local.title, type: "机构" };
+    const office = { id: 3, title: "主簿", type: "官职", identityStatus: "local", sourceEntryId: 11 };
+    const data = { dictionary: { 档案房: { text: "旧库甲院原文。" } },
+      entityDictionarySources: { 2: [{ entries: [
+        { id: 8, title: "档案房", text: "无关词条。" }, { id: 9, title: "乙院", page: 17, text: "乙院设档案房。" },
+      ] }] },
+    };
+    let sections, selected = local, mode = "hierarchy", focus = [];
+    const coordinator = createDetailCoordinator({
+      data: { get: () => data, entityMap: new Map([local, other, office].map(item => [item.id, item])) },
+      selection: { changeGroup: () => null, mode: () => mode, institutionEvolutionActive: () => !!focus.length,
+        stripRelation: () => null, hierarchyLink: () => null, eventFocus: () => null, returnNotice: () => null,
+        entity: () => selected, rangeLabel: () => "", focusIds: () => focus },
+      dictionary: createDictionaryReader({ getData: () => data, fetchEntry: async () => ({ ok: false }), onEntryLoaded() {} }),
+      content: { write: payload => { sections = payload.sections; }, resetScroll() {} },
+      geometry: () => ({ folded: true }),
+      chrome: { appendDetailCancelAction() {}, layoutDetailHeader() {}, appendDictionaryScanAction() {} },
+      actions: { openScribeAgent() {}, updateInlineOfficialPage() {} },
+    });
+    async function show() {
+      coordinator.updateDetails({ querySelectorAll: () => [], querySelector: () => null }, { refreshTimeline: false });
+      return plainText(await render(sections));
+    }
+    const current = await show();
+    assert.match(current, /跨词条身份待核.*史官核查.*第17页“乙院”条/s);
+    assert.match(current, /乙院设档案房/);
+    assert.match(current, /门类待核/);
+    assert.doesNotMatch(current, /甲院|无关词条/);
+    selected = other;
+    assert.doesNotMatch(await show(), /跨词条身份待核|门类待核|乙院/);
+    selected = office;
+    mode = "composition";
+    assert.match(await show(), /跨词条身份待核.*来源词条 #11.*同一官职/s);
+    mode = "hierarchy";
+    focus = [other.id, local.id];
+    const both = await show();
+    assert.equal(both.match(/跨词条身份待核/g)?.length, 1);
+    assert.match(both, /甲院.*跨词条身份待核.*乙院/s);
+  });
 
   test('未取得正文边界或折叠时隐藏，保留内容以供恢复', async () => {
     const html = await render([{ key: 'origin', value: '原文' }], null);
@@ -127,5 +169,16 @@ await (async () => {
    reader.dispose();complete({ok:true,json:async()=>({title:'甲',text:'原文'})});
    await new Promise(resolve=>setImmediate(resolve));
    assert.equal(a.status,'loaded');assert.equal(a.entry.text,'原文');assert.equal(updates,0);
+  });
+  test('homonymous dictionary entries are read and cached separately by page', async () => {
+   const urls=[];
+   const reader=createDictionaryReader({getData:()=>({}),onEntryLoaded:()=>{},fetchEntry:url=>{
+    urls.push(url);return Promise.resolve({ok:true,json:async()=>({title:'太官令',page:url.includes('page=327')?'327':'289'})});
+   }});
+   const first=reader.referencedDictionaryEntry('太官令'),byPage=reader.referencedDictionaryEntry('太官令','327');
+   assert.notEqual(first,byPage);assert.equal(reader.referencedDictionaryEntry('太官令','327'),byPage);
+   assert.deepEqual(urls,['/api/dictionary/entry?title=%E5%A4%AA%E5%AE%98%E4%BB%A4','/api/dictionary/entry?title=%E5%A4%AA%E5%AE%98%E4%BB%A4&page=327']);
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(byPage.entry.page,'327');assert.equal(first.entry.page,'289');
   });
 })();

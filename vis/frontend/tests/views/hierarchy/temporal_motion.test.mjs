@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTemporalNavigation } from "../../../src/views/hierarchy/temporal_motion.js";
+import { createTemporalNavigation, createTimelineCommit } from "../../../src/views/hierarchy/temporal_motion.js";
 import { createTemporalFocus } from "../../../src/domain/timeline.js";
 import { hierarchyMonthOptions, hierarchyMonthEvents, hierarchyMonthLabel } from "../../../src/domain/hierarchy_model.js";
 import { buildMomentSnapshot, timepointMoment } from "../../../src/domain/snapshot.js";
@@ -120,5 +120,70 @@ await (async () => {
     assert.deepEqual(calls, ['restore', 'settle', 'render']);
     navigation.selectHierarchyMonth({ moment: null });
     assert.equal(context.intraYearMoment.value, null);
+  });
+
+  test('时间线显式请求聚焦实体（beforeRender 设置 pan.focusId）时，不锁死 transitionOverride 且不延迟淡入遮蔽目标节点', () => {
+    const mockSvg = { querySelectorAll: () => [], getScreenCTM: () => null };
+    const snap = (ids) => ({ entityIds: new Set(ids), hierarchyEdges: [], staffEdges: [], renamedFrom: new Map() });
+    const makeHarness = () => {
+      const pan = { x: -120, y: 0, focusId: null, transitionOverride: null };
+      const calls = [];
+      const selectedRange = { value: [1082, 1082] };
+      const pendingRange = { value: [1082, 1082] };
+      const selectedId = { value: 1867 };
+      const commit = createTimelineCommit({
+        selection: {
+          selectedRange, pendingRange,
+          monthPicker: { value: null }, intraYearMoment: { value: null },
+          timelineSelectionActive: { value: true }, selectedId,
+        },
+        focus: {
+          evolutionEntryContext: { value: null }, hierarchyReturnNotice: { value: null },
+          focusedTransition: { value: null }, changeTrackEntityId: { value: null },
+        },
+        display: {
+          viewMode: { value: 'hierarchy' }, stepReveal: { value: null },
+          institutionEvolutionActive: { value: false }, hierarchyAnimationEnabled: { value: true },
+          isEvolutionCanvasMode: () => false,
+        },
+        pan,
+        yearMin: 960, yearMax: 1279,
+        getSvg: () => mockSvg,
+        reducedMotion: () => false,
+        getData: () => ({ entities: [{ id: 1867, title: '殿中省', type: '机构' }], timepoints: {}, hierarchyEdges: [], staffEdges: [], evolutionEdges: [] }),
+        getChangeIndex: () => ({
+          entityMap: new Map([[1867, { id: 1867, title: '殿中省', type: '机构' }]]),
+          changes: [],
+          changesByEntity: new Map(),
+          changesByYear: new Map(),
+        }),
+        getEntity: (id) => (id === 1867 ? { id: 1867, title: '殿中省', type: '机构' } : null),
+        yearSnapshot: (y) => (y === 1103 ? snap([1867]) : snap([])),
+        expandAllChangedBranches: () => { pan.x = 0; pan.y = 0; return true; },
+        focusHierarchyContext: () => {},
+        refreshTemplate: (opts) => calls.push({ type: 'refresh', override: pan.transitionOverride, focusId: pan.focusId, opts }),
+        updateDetails: () => {},
+        playHierarchyTransition: () => calls.push({ type: 'play' }),
+      });
+      return { pan, calls, commit };
+    };
+
+    const focused = makeHarness();
+    focused.commit.commitTimelineRange([1103, 1103], {
+      beforeRender: () => { focused.pan.focusId = 1867; },
+      rebindControls: true,
+    });
+    assert.equal(focused.calls.length, 1);
+    assert.equal(focused.calls[0].type, 'refresh');
+    assert.equal(focused.calls[0].override, null, '显式聚焦不能设置 transitionOverride 吞掉 pan.focusId');
+    assert.equal(focused.calls[0].focusId, 1867);
+    assert.deepEqual(focused.calls[0].opts, { rebindControls: true });
+
+    const ordinary = makeHarness();
+    ordinary.commit.commitTimelineRange([1103, 1103]);
+    assert.equal(ordinary.calls.length, 2);
+    assert.equal(ordinary.calls[0].type, 'refresh');
+    assert.deepEqual(ordinary.calls[0].override, { x: 0, y: 0 }, '普通切年保留 transitionOverride');
+    assert.equal(ordinary.calls[1].type, 'play', '普通切年照常播放跨年过渡');
   });
 })();

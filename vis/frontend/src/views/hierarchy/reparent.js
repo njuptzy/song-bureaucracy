@@ -1,3 +1,4 @@
+import { t } from "../../text/dict.js";
 import { buildHierarchyReparentProposal } from "../../domain/hierarchy_model.js";
 import { captureReparentLayout, animateReparentLayout } from "../../layout/hierarchy_motion.js";
 import { svgMatrixInDesign } from "../../stage/geometry.js";
@@ -106,8 +107,8 @@ function start(event) {
       }
     }
     const label = targetProposal?.proposal
-      ? `松开：移至${targetProposal.proposal.parentTitle}`
-      : targetProposal?.error?.message || "拖到新上级，Esc 取消";
+      ? t('host.hierarchy.drop', {title:targetProposal.proposal.parentTitle})
+      : targetProposal?.error?.message || t('host.reparent.drop_on_the_new_parent_or_press_esc_to_cancel');
     onLabel(label, { left: `${Math.min(e.clientX + 18, browser.innerWidth - 280)}px`, top: `${Math.min(e.clientY + 18, browser.innerHeight - 80)}px` });
   };
   const settle = (destination) => {
@@ -167,7 +168,7 @@ function start(event) {
       cleanup();
       onApply(proposal, before);
     } else {
-      if (!parentId) onProposal( { error: "未放到上级机构，节点已退回原位。" });
+      if (!parentId) onProposal( { error: t('host.reparent.no_parent_institution_was_selected_the_node_has_returned_to_its_original_position') });
       settle({ x: 0, y: 0 }, false);
     }
   };

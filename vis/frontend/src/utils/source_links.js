@@ -1,6 +1,8 @@
 /**
  * 《宋史》《宋会要辑稿》等古籍书名卷次识别、可点击原文引用装潢与外部安全链接校验工具。
  */
+import { t } from '../text/dict.js';
+
 // Offsets from Python are Unicode code points, not JavaScript UTF-16 indices.
 /**
  * 按字符区间掩码将原始引文切分为普通片段与高亮片段（基于 Unicode 码点数组，不拆碎生僻字代理对）。
@@ -69,7 +71,7 @@ export function decorateSourceReferences(element, context, activate) {
         link.classList.add('source-citation-link');
         link.setAttribute('role', 'button');
         link.setAttribute('tabindex', '0');
-        link.setAttribute('aria-label', `查看${ref.label}古籍原文`);
+        link.setAttribute('aria-label', t('app.source.open', { title: ref.label }));
         const run = event => { event.preventDefault(); event.stopPropagation(); activate({ ...ref, text: context, trigger: link }); };
         link.addEventListener('click', run);
         link.addEventListener('keydown', event => { if (['Enter', ' '].includes(event.key)) run(event); });
@@ -103,7 +105,8 @@ export function linkedEvidenceSegments(parts) {
     const sorted = [...cuts].sort((a,b) => a-b);
     for (let i=0; i<sorted.length-1; i++) {
       const start=sorted[i], stop=sorted[i+1];
-      result.push({text:text.slice(start,stop), highlighted:part.highlighted,
+      // 保留片段上的其他标记（如时间线记载引文定位 located/quote）
+      result.push({...part, text:text.slice(start,stop), highlighted:part.highlighted,
         reference:references.find(ref => ref.start <= start && ref.end >= stop) || null});
     }
     offset=end;

@@ -1,3 +1,4 @@
+import { t } from "../text/dict.js";
 import { ref, toRaw } from "vue";
 import { inheritNavigationDataIdentity } from "../state/persistence.js";
 import { filterSongData } from "../domain/snapshot.js";
@@ -30,6 +31,7 @@ const loadedDetailRelationIds = new Set();
 const pendingRelationDetailRequests = new Map();
 let disposed = false;
 let dataRequestGeneration = 0;
+let revisionGeneration = 0;
 async function fetchJson(url, cache = "default") {
   const response = await fetch(url, { cache });
   if (!response.ok) {
@@ -43,45 +45,46 @@ async function fetchJson(url, cache = "default") {
   return response.json();
 }
 
-function applyPreview(preview = revisionPreview.value) {
-  if (!baseData.value) return;
-  data.value = preview?.state?.draft?.group_count
-    ? applyRevisionPreview(baseData.value, preview)
+// 人工与史官追加操作可能乱序返回。只认当前生效的组（撤销后可能另有可重做的组）。
+function extendsDraft(previous, next) {
+  const count = previous.draft.group_count;
+  const active = previous.draft.groups?.slice(0, count) ?? [];
+  return previous.head === next.head && next.draft.group_count > count &&
+    active.length === count && active.every((group, i) =>
+      group.group_id != null && group.group_id === next.draft.groups?.[i]?.group_id);
+}
+
+// 无参仅按当前补丁重算；显式传入的预览须完整，不能把缺失的写入结果误认成成功。
+function applyPreview(preview, { fromRefresh = false } = {}) {
+  if (disposed) return;
+  if (arguments.length) {
+    const count = preview?.state?.draft?.group_count;
+    if (!Number.isInteger(count) || count < 0) throw new Error("Missing revision preview state");
+    if (count && (!preview.patch || typeof preview.patch !== "object" || Array.isArray(preview.patch))) {
+      throw new Error("Missing revision preview patch");
+    }
+    if (!fromRefresh && revisionState.value && !extendsDraft(revisionState.value, preview.state)) {
+      return refreshRevision();
+    }
+  }
+  const current = preview ?? revisionPreview.value;
+  const projected = current?.state?.draft?.group_count
+    ? applyRevisionPreview(baseData.value, current)
     : baseData.value;
+  if (preview) {
+    revisionGeneration++;
+    revisionPreview.value = preview;
+    revisionState.value = preview.state;
+  }
+  data.value = projected;
 }
 
 function mergeEntityDetails(target, details) {
   const entityId = String(details.entityId);
-  const quotations = details.timepointQuotations || {};
-  const timepoints = { ...(target.timepoints || {}) };
-  if (timepoints[entityId]) {
-    timepoints[entityId] = timepoints[entityId].map((item) => ({
-      ...item,
-      ...(Object.prototype.hasOwnProperty.call(quotations, item.id)
-        ? { quotation: quotations[item.id] }
-        : {}),
-    }));
-  }
-  const relationQuotations = details.relationQuotations || {};
-  const changeRelations = (target.changeRelations || []).map((relation) => ({
-    ...relation,
-    ...(Object.prototype.hasOwnProperty.call(relationQuotations, relation.id)
-      ? { quotation: relationQuotations[relation.id] }
-      : {}),
-  }));
-  const timelineRelations = (target.timelineRelations || []).map((relation) => ({
-    ...relation,
-    ...(Object.prototype.hasOwnProperty.call(relationQuotations, relation.id)
-      ? { quotation: relationQuotations[relation.id] }
-      : {}),
-  }));
   return inheritNavigationDataIdentity(toRaw(target), {
     ...target,
     detailUpdateEntityId: Number(details.entityId),
     entityDetailStatus: { ...(target.entityDetailStatus || {}), [entityId]: "loaded" },
-    timepoints,
-    changeRelations,
-    timelineRelations,
     citations: { ...(target.citations || {}), ...(details.citations || {}) },
     dictionary: { ...(target.dictionary || {}), ...(details.dictionary || {}) },
     entityDictionarySources: {
@@ -117,7 +120,7 @@ async function loadEntityDetails(entityId) {
       applyPreview();
     } catch (reason) {
       if (disposed || requestVersion !== dataVersion.value) return;
-      revisionError.value = `词条详情加载失败：${reason.message}`;
+      revisionError.value = t('host.errors.entry', {error:reason.message});
       if (baseData.value && requestVersion === dataVersion.value) {
         baseData.value = inheritNavigationDataIdentity(toRaw(baseData.value), {
           ...baseData.value,
@@ -149,7 +152,7 @@ async function loadRelationDetails(relationId) {
       applyPreview();
     } catch (reason) {
       if (disposed || requestVersion !== dataVersion.value) return;
-      revisionError.value = `关系来源原文加载失败：${reason.message}`;
+      revisionError.value = t('host.errors.relation', {error:reason.message});
     } finally {
       if (pendingRelationDetailRequests.get(numericId) === request) pendingRelationDetailRequests.delete(numericId);
     }
@@ -159,10 +162,15 @@ async function loadRelationDetails(relationId) {
 }
 
 async function refreshRevision() {
-  revisionState.value = await revisionRequest("/api/revisions/state");
-  revisionPreview.value = await revisionRequest("/api/revisions/draft/preview");
-  revisionState.value = revisionPreview.value.state || revisionState.value;
-  applyPreview();
+  if (disposed) return;
+  const generation = ++revisionGeneration;
+  const stale = () => disposed || generation !== revisionGeneration;
+  try {
+    const preview = await revisionRequest("/api/revisions/draft/preview");
+    if (!stale()) applyPreview(preview, { fromRefresh: true });
+  } catch (reason) {
+    if (!stale()) throw reason;
+  }
 }
 
 async function refreshData(force = false, { beforeFirstPaint = null } = {}) {
@@ -193,12 +201,11 @@ async function refreshData(force = false, { beforeFirstPaint = null } = {}) {
     loadedDetailRelationIds.clear();
     pendingRelationDetailRequests.clear();
     loadError.value = "";
-    if (revisionState.value?.draft?.group_count) applyPreview();
-    else data.value = baseData.value;
+    applyPreview();
     if (activeDetailEntityId.value != null) void loadEntityDetails(activeDetailEntityId.value);
   } catch (reason) {
     if (stale()) return;
-    loadError.value = `数据加载失败：${reason.message}`;
+    loadError.value = t('host.errors.data', {error:reason.message});
   }
 }
 

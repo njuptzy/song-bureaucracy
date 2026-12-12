@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { filterSongData, buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives, existenceBoundaryMoments, existenceStateOf } from "../src/domain/snapshot.js";
+import { filterSongData, buildMomentSnapshot, timepointMoment, hierarchyEdgesThroughCollectives, existenceBoundaryMoments, existenceStateOf, renameTransitions } from "../src/domain/snapshot.js";
 import { hierarchyTimeState } from "../src/domain/hierarchy_model.js";
 import { staffEdgeStateOf } from "../src/domain/composition.js";
 import { correctDirectData, readDatabaseEvidence } from './build_evolution_semantics.mjs';
@@ -66,8 +66,11 @@ export function rootRenameIdentity(core, rootId) {
       const candidate = { relationId: state.id ?? edge.id, source: edge.source, target: edge.target,
         sourceTimepointId: source.id, targetTimepointId: target.id, moment,
         sourceTime: source.raw_time || source.time, targetTime: target.raw_time || target.time,
+        subtypeCode: state.subtype_code ?? null, subtypeLabel: state.subtype_label || '', changeType: state.change_type || '',
         sourcePoint: source, targetPoint: target };
-      potential.push(candidate);
+      const isRenameTag = candidate.subtypeLabel === '机构改名' || candidate.changeType === '机构改名' || Number(candidate.subtypeCode) === 22;
+      const isExplicitNonRename = (candidate.subtypeCode != null || Boolean(candidate.subtypeLabel) || Boolean(candidate.changeType)) && !isRenameTag;
+      if (!isExplicitNonRename) potential.push(candidate);
       if (moment != null && targetMoment != null && Math.abs(moment - targetMoment) <= EPS
         && precisionKey(source) === precisionKey(target)) dated.push(candidate);
     }
@@ -75,12 +78,20 @@ export function rootRenameIdentity(core, rootId) {
   const outgoing = new Map(), incoming = new Map();
   const append = (index, key, value) => { if (!index.has(key)) index.set(key, []); index.get(key).push(value); };
   for (const edge of potential) { append(outgoing, edge.source, edge); append(incoming, edge.target, edge); }
-  const conflicts = (edge, others, otherEndpoint) => others.some(other => other[otherEndpoint] !== edge[otherEndpoint]
+  const conflicts = (edge, others, otherEndpoint) => (others || []).some(other => other[otherEndpoint] !== edge[otherEndpoint]
     && datesOverlap(edge.sourcePoint, edge.targetPoint, other.sourcePoint, other.targetPoint));
   const conflictingOperation = /改置|合并|合併|并入|並入|併入|并归|並歸|归并|歸併|分置|分为|分為|分出|析出|拆分|分拆|移交/;
-  const accepted = dated.filter(edge => edge.sourcePoint.event_type === 'rename' && edge.targetPoint.event_type === 'rename'
-    && edge.sourcePoint.lifecycle_effect === 'deactivate' && ['activate', 'preserve', 'attest'].includes(edge.targetPoint.lifecycle_effect)
-    && !conflictingOperation.test(`${edge.sourcePoint.event || ''} ${edge.targetPoint.event || ''}`)
+  const isAcceptedRename = (edge) => {
+    const isExplicitRename = edge.subtypeLabel === '机构改名' || edge.changeType === '机构改名' || Number(edge.subtypeCode) === 22;
+    if (isExplicitRename) {
+      return ['deactivate', 'preserve'].includes(edge.sourcePoint.lifecycle_effect)
+        && ['activate', 'preserve', 'attest'].includes(edge.targetPoint.lifecycle_effect);
+    }
+    return edge.sourcePoint.event_type === 'rename' && edge.targetPoint.event_type === 'rename'
+      && edge.sourcePoint.lifecycle_effect === 'deactivate' && ['activate', 'preserve', 'attest'].includes(edge.targetPoint.lifecycle_effect)
+      && !conflictingOperation.test(`${edge.sourcePoint.event || ''} ${edge.targetPoint.event || ''}`);
+  };
+  const accepted = dated.filter(edge => isAcceptedRename(edge)
     && !conflicts(edge, outgoing.get(edge.source), 'target') && !conflicts(edge, incoming.get(edge.target), 'source'));
   const adjacent = new Map();
   for (const edge of accepted) { append(adjacent, edge.source, edge.target); append(adjacent, edge.target, edge.source); }
@@ -89,13 +100,58 @@ export function rootRenameIdentity(core, rootId) {
     if (!ids.has(next)) { ids.add(next); queue.push(next); }
   }
   return { ids: [Number(rootId), ...sorted([...ids].filter(id => id !== Number(rootId)))],
-    evidence: accepted.filter(edge => ids.has(edge.source) && ids.has(edge.target)).map(({ sourcePoint, targetPoint, ...edge }) => edge) };
+    evidence: accepted.filter(edge => ids.has(edge.source) && ids.has(edge.target))
+      .map(({ sourcePoint, targetPoint, subtypeCode, subtypeLabel, changeType, ...edge }) => edge) };
 }
 
 /** Historical reachability chooses candidates, never asserts their simultaneous existence.
  * Related endpoints are context only: traversing through a common successor (e.g. 户部)
  * must not import all of that successor's children into the selected institution.
  */
+/**
+ * 将端点落在统称实体（如「三部勾院」「左、右计勾院」）上的前后演变边展开到各成员实例，
+ * 使单体沿革子图完整覆盖通过统称记载的分合与改置关联机构（V_I 中的 v_2）。
+ */
+function evolutionEdgesThroughCollectives(edges = [], collectiveEntityIds = [], collectiveInstanceEdges = []) {
+  const collectiveIds = collectiveEntityIds instanceof Set ? collectiveEntityIds : new Set(collectiveEntityIds);
+  if (!collectiveIds.size || !collectiveInstanceEdges?.length) return edges || [];
+  const membersByCollective = new Map();
+  for (const edge of collectiveInstanceEdges) {
+    if (!membersByCollective.has(edge.collective)) membersByCollective.set(edge.collective, []);
+    membersByCollective.get(edge.collective).push(edge.instance);
+  }
+  const resolveLeafInstances = (id, seen = new Set()) => {
+    if (!collectiveIds.has(id)) return [id];
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const out = [];
+    for (const inst of membersByCollective.get(id) || []) {
+      for (const leaf of resolveLeafInstances(inst, seen)) {
+        if (!out.includes(leaf)) out.push(leaf);
+      }
+    }
+    return out;
+  };
+  const expanded = [];
+  for (const edge of edges || []) {
+    const srcHas = collectiveIds.has(edge.source);
+    const tgtHas = collectiveIds.has(edge.target);
+    if (!srcHas && !tgtHas) {
+      expanded.push(edge);
+      continue;
+    }
+    const sources = resolveLeafInstances(edge.source);
+    const targets = resolveLeafInstances(edge.target);
+    for (const s of sources) {
+      for (const t of targets) {
+        if (s === t) continue;
+        expanded.push({ ...edge, source: s, target: t, viaCollective: true });
+      }
+    }
+  }
+  return expanded;
+}
+
 export function collectInstitutionScope(core, rootId, { maxDepth = null } = {}) {
   const entities = new Map(core.entities.map((entity) => [entity.id, entity]));
   const root = entities.get(Number(rootId));
@@ -103,10 +159,11 @@ export function collectInstitutionScope(core, rootId, { maxDepth = null } = {}) 
   if (maxDepth != null && (!Number.isSafeInteger(maxDepth) || maxDepth < 0)) throw new Error('depth 必须是非负整数；省略时包含全部下属层级');
   const children = new Map();
   const points = new Map(Object.values(core.timepoints || {}).flat().map((point) => [point.id, point]));
-  const hierarchy = hierarchyEdgesThroughCollectives(core.hierarchyEdges || [], core.collectiveEntityIds || [], core.collectiveInstanceEdges || [], points);
+  const hierarchy = hierarchyEdgesThroughCollectives(core.hierarchyEdges || [], core.collectiveEntityIds || [], core.collectiveInstanceEdges || [], points)
+    .filter(edge => entities.get(edge.parent)?.type === '机构' && entities.get(edge.child)?.type === '机构');
+  const evolution = evolutionEdgesThroughCollectives(core.evolutionEdges || [], core.collectiveEntityIds || [], core.collectiveInstanceEdges || []);
   const collective = new Set(core.collectiveEntityIds || []);
   for (const edge of hierarchy) {
-    if (entities.get(edge.child)?.type !== '机构') continue;
     if (!children.has(edge.parent)) children.set(edge.parent, new Set());
     children.get(edge.parent).add(edge.child);
   }
@@ -128,12 +185,109 @@ export function collectInstitutionScope(core, rootId, { maxDepth = null } = {}) 
     .sort((a, b) => a.hierarchyDepth - b.hierarchyDepth || a.id - b.id);
   const family = new Set(depth.keys());
   const related = new Set();
-  for (const edge of core.evolutionEdges || []) {
-    if (!family.has(edge.source) && !family.has(edge.target)) continue;
-    for (const id of [edge.source, edge.target]) if (!family.has(id) && !collective.has(id) && entities.get(id)?.type === '机构') related.add(id);
+  const DUTY_ONLY_SUBTYPES = new Set([9, 14, 19, 20, 21, 22]);
+  const TRUNK_TRANSFORM_SUBTYPES = new Set([4, 8, 13]);
+  const isStructuralEvolutionEdge = (edge) => {
+    const states = edge.states || [];
+    const codes = states.map((st) => Number(st.subtype_code || 0)).filter((c) => c > 0);
+    if (codes.length && codes.every((c) => DUTY_ONLY_SUBTYPES.has(c))) return false;
+    const labels = states.map((st) => String(st.subtype_label || st.change_type || '')).filter(Boolean);
+    if (!codes.length && labels.length && labels.every((lbl) => /职事分掌|职事合掌|机构职事|官职职事|职事移交|同期共掌/.test(lbl))) return false;
+    return true;
+  };
+  const isTrunkTransformEdge = (edge) => {
+    if (!isStructuralEvolutionEdge(edge)) return false;
+    return (edge.states || []).some((st) => {
+      const code = Number(st.subtype_code || 0);
+      if (TRUNK_TRANSFORM_SUBTYPES.has(code)) return true;
+      const ct = String(st.change_type || '');
+      const sl = String(st.subtype_label || '');
+      return /机构改置|^改置$|整体拆分|合成新机构/.test(ct) || /机构改置|^改置$|整体拆分|合成新机构/.test(sl);
+    });
+  };
+  const MAX_RECURSIVE_RELATED = 40;
+  const relatedIdentityEvidence = [];
+  const seenRelatedRenameRel = new Set();
+  const addRelatedEntity = (id) => {
+    if (!family.has(id) && !collective.has(id) && entities.get(id)?.type === '机构' && related.size < MAX_RECURSIVE_RELATED) {
+      related.add(id);
+      return true;
+    }
+    return false;
+  };
+  const pullRenameAliasesInto = (seedId, targetSet, queue = null) => {
+    const ren = rootRenameIdentity(core, seedId);
+    for (const aliasId of ren.ids) {
+      if (collective.has(aliasId) || entities.get(aliasId)?.type !== '机构') continue;
+      if (!family.has(aliasId) && related.size < MAX_RECURSIVE_RELATED) related.add(aliasId);
+      if (!targetSet.has(aliasId)) {
+        targetSet.add(aliasId);
+        if (queue) queue.push(aliasId);
+      }
+    }
+    for (const ev of ren.evidence || []) {
+      const key = `${ev.relationId}:${ev.source}->${ev.target}`;
+      if (!seenRelatedRenameRel.has(key)) {
+        seenRelatedRenameRel.add(key);
+        relatedIdentityEvidence.push(ev);
+      }
+    }
+  };
+  // 1) 焦点自身主体转化主干（仅沿 #03 改置 / #07 整拆 / #12 合成 单向追前身与后继，含改名同体，严禁折返传染）
+  const trunkFwd = new Set(family);
+  const fwdQueue = sorted([...family]);
+  for (let qi = 0; qi < fwdQueue.length; qi += 1) {
+    const cur = fwdQueue[qi];
+    pullRenameAliasesInto(cur, trunkFwd, fwdQueue);
+    if (related.size >= MAX_RECURSIVE_RELATED) continue;
+    for (const edge of evolution) {
+      if (edge.source !== cur || !isTrunkTransformEdge(edge)) continue;
+      const nxt = edge.target;
+      if (!trunkFwd.has(nxt) && !collective.has(nxt) && entities.get(nxt)?.type === '机构') {
+        addRelatedEntity(nxt);
+        trunkFwd.add(nxt);
+        fwdQueue.push(nxt);
+      }
+    }
   }
-  const officials = new Set((core.staffEdges || []).filter((edge) => family.has(edge.org)).map((edge) => edge.official));
-  return { root, rootIdentityIds, rootIdentityEvidence: identity.evidence, family, related, depth, excludedByDepth, officials, hierarchy, orgIds: sorted([...family, ...related]) };
+  const trunkBwd = new Set(family);
+  const bwdQueue = sorted([...family]);
+  for (let qi = 0; qi < bwdQueue.length; qi += 1) {
+    const cur = bwdQueue[qi];
+    pullRenameAliasesInto(cur, trunkBwd, bwdQueue);
+    if (related.size >= MAX_RECURSIVE_RELATED) continue;
+    for (const edge of evolution) {
+      if (edge.target !== cur || !isTrunkTransformEdge(edge)) continue;
+      const prev = edge.source;
+      if (!trunkBwd.has(prev) && !collective.has(prev) && entities.get(prev)?.type === '机构') {
+        addRelatedEntity(prev);
+        trunkBwd.add(prev);
+        bwdQueue.push(prev);
+      }
+    }
+  }
+  const trunk = new Set([...family, ...trunkFwd, ...trunkBwd]);
+  // 2) 外部关联机构严格 1 跳封顶（并入 #10/#11、析出 #05、同次拆合兄弟及 1 层职事对端，仅补齐其自身改名链，不再向外做第 2 跳扩张）
+  const oneHopStructuralPeers = new Set();
+  for (const edge of evolution) {
+    if (!trunk.has(edge.source) && !trunk.has(edge.target)) continue;
+    const structural = isStructuralEvolutionEdge(edge);
+    for (const id of [edge.source, edge.target]) {
+      if (trunk.has(id)) continue;
+      if (addRelatedEntity(id) && structural) oneHopStructuralPeers.add(id);
+      else if (related.has(id) && structural) oneHopStructuralPeers.add(id);
+    }
+  }
+  const peerDiscardSet = new Set();
+  for (const peerId of sorted([...oneHopStructuralPeers])) {
+    pullRenameAliasesInto(peerId, peerDiscardSet, null);
+  }
+  const staffing = (core.staffEdges || []).filter(edge => family.has(edge.org) && entities.get(edge.official)?.type === '官职');
+  const officials = new Set(staffing.map(edge => edge.official));
+  // 改称链只扩展采样候选。沿用与否、何时改用新名自身编制仍由截面判定。
+  const renames = renameTransitions(core.evolutionEdges, points, entities);
+  for (const id of officials) for (const { target } of renames.get(id) || []) officials.add(target);
+  return { root, rootIdentityIds, rootIdentityEvidence: identity.evidence, relatedIdentityEvidence, family, related, depth, excludedByDepth, officials, staffing, hierarchy, evolution, orgIds: sorted([...family, ...related]) };
 }
 
 /**
@@ -231,8 +385,8 @@ export function resolveInstitutionRange(core, scope, { start, end } = {}, offici
   const points = new Map(Object.values(core.timepoints || {}).flat().map((point) => [point.id, point]));
   const relatedEdges = [
     ...scope.hierarchy.filter((edge) => scope.family.has(edge.child)),
-    ...(core.staffEdges || []).filter((edge) => scope.family.has(edge.org)),
-    ...(core.evolutionEdges || []).filter((edge) => scope.family.has(edge.source) || scope.family.has(edge.target)),
+    ...scope.staffing,
+    ...(scope.evolution || core.evolutionEdges || []).filter((edge) => scope.family.has(edge.source) || scope.family.has(edge.target)),
   ];
   for (const edge of relatedEdges) for (const state of edge.states || []) {
     for (const id of [state.subject_timepoint_id, state.object_timepoint_id]) {
@@ -284,8 +438,8 @@ function refineInstitutionRange(core, scope, orgIntervals, broadRange, options, 
   }
   const edges = [
     ...scope.hierarchy.filter(edge => scope.family.has(edge.child)),
-    ...(core.staffEdges || []).filter(edge => scope.family.has(edge.org)),
-    ...(core.evolutionEdges || []).filter(edge => scope.family.has(edge.source) || scope.family.has(edge.target)),
+    ...scope.staffing,
+    ...(scope.evolution || core.evolutionEdges || []).filter(edge => scope.family.has(edge.source) || scope.family.has(edge.target)),
   ];
   for (const edge of edges) for (const state of edge.states || []) {
     const endpoints = [points.get(state.subject_timepoint_id), points.get(state.object_timepoint_id)].filter(Boolean);
@@ -434,7 +588,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   // own point is undated; include both endpoints as snapshot evaluation candidates.
   const orgSet = new Set(scope.orgIds);
   const relevantEdges = [...scope.hierarchy.filter((edge) => orgSet.has(edge.child)),
-    ...data.staffEdges.filter((edge) => scope.family.has(edge.org)),
+    ...scope.staffing,
     ...data.evolutionEdges.filter((edge) => orgSet.has(edge.source) || orgSet.has(edge.target))];
   const candidatePoints = new Set([...scope.orgIds, ...scope.officials].flatMap((id) => (data.timepoints[String(id)] || []).map((point) => point.id)));
   for (const edge of relevantEdges) for (const state of edge.states || []) {
@@ -446,10 +600,10 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   }
   const orgIntervals = new Map(scope.orgIds.map((id) => [id, []]));
   // 为家族内机构收集指向家族外上级的历史归属轨迹（不改变主窗口与存续区段），供三层聚合按真实外部去向分簇。
-  // 从全库 hierarchyEdges 提取外部上级彼此之间的真实上下级机构隶属（如 尚书省工部 ⊃ 军器监、少府监 ⊃ 文思院），
-  // 供前端绘制方案 B 双层嵌套外部外框与同刻上下级消歧。
+  // 从包含统称展开的 hierarchy 提取外部上级彼此之间的真实上下级机构隶属（如 尚书省 ⊃ 尚书省工部 ⊃ 军器监、太府寺 ⊃ 都提举市易司），
+  // 供前端绘制方案 B 多层递归外部祖先外框与同刻上下级消歧。
   const externalAncestorsByParent = new Map();
-  for (const edge of (data.hierarchyEdges || scope.hierarchy)) {
+  for (const edge of (scope.hierarchy || data.hierarchyEdges || [])) {
     if (scope.family.has(edge.child) || scope.family.has(edge.parent)) continue;
     if (entityById.get(edge.parent)?.type !== '机构' || entityById.get(edge.child)?.type !== '机构') continue;
     if (!externalAncestorsByParent.has(edge.child)) externalAncestorsByParent.set(edge.child, new Set());
@@ -565,13 +719,15 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
     const currentStaff = new Map();
     for (const edge of snapshot.staffEdges) if (familyNow.has(edge.org) && scope.officials.has(edge.official)) {
       const key = `${edge.org}:${edge.official}`;
-      currentStaff.set(key, { org: edge.org, official: edge.official, quota: edge.staff_quota ?? '', type: edge.staff_type || '' });
+      currentStaff.set(key, { quota: edge.staff_quota ?? '', type: edge.staff_type || '',
+        ...(edge.carriedFrom != null ? { carriedFrom: edge.carriedFrom, carriedRelationId: edge.id, renameRelationIds: edge.renameRelationIds } : {}) });
     }
     for (const [key, staff] of currentStaff) {
       const current = openStaff.get(key);
-      if (current && current.quota === staff.quota && current.type === staff.type) continue;
+      if (current && current.quota === staff.quota && current.type === staff.type
+        && current.carriedRelationId === staff.carriedRelationId) continue;
       if (current) current.end = moment;
-      const interval = { start: moment, end, quota: staff.quota, type: staff.type };
+      const interval = { start: moment, end, ...staff };
       if (!staffIntervals.has(key)) staffIntervals.set(key, []);
       staffIntervals.get(key).push(interval); openStaff.set(key, interval);
     }
@@ -598,7 +754,7 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   // 记载归属（区间内事件、范围外记载、无截面原因）按证据窗口判断；延长的尾段只显示存在状态，不吸纳离开后的旧记载
   const evidenceStop = Math.min(end, evidenceEnd);
   // 编制行：官职本身的存在边界，以及本机构此官记载之后转为推定、弱推定的年份。
-  const staffEvidence = data.staffEdges.filter((edge) => scope.family.has(edge.org) && scope.officials.has(edge.official))
+  const staffEvidence = scope.staffing
     .flatMap((edge) => edge.states || []).flatMap((state) => [state.subject_timepoint_id, state.object_timepoint_id])
     .map((id) => pointById.get(id)).map((point) => (point?.time_type === 'bounded' ? point.year_start : timepointMoment(point)))
     .filter(Number.isFinite);
@@ -735,10 +891,17 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       || (point.time_type === 'bounded' && Math.abs(Number(point.year_start) - moment) < EPS)))?.time;
     const ownLabel = (moment) => events.find((event) => event.moment != null && Math.abs(event.moment - moment) < EPS)?.time
       || timeAt(ownPoints, moment) || timeAt(linkedPoints, moment) || timeAt(linkedEntityPoints, moment) || `${Math.floor(moment)}年`;
-    if (scope.rootIdentityIds.has(id)) {
+    if (scope.rootIdentityIds.has(id) || scope.related.has(id)) {
       for (const span of intervals) {
-        for (const target of span.exit?.to || []) {
-          if (!scope.family.has(target.id) && entityById.get(target.id)?.type === '机构') externalParentIds.add(target.id);
+        if (!span.displayOnly) {
+          for (const pid of span.parents || []) {
+            if (!scope.family.has(pid) && entityById.get(pid)?.type === '机构') externalParentIds.add(pid);
+          }
+        }
+        if (scope.rootIdentityIds.has(id)) {
+          for (const target of span.exit?.to || []) {
+            if (!scope.family.has(target.id) && entityById.get(target.id)?.type === '机构') externalParentIds.add(target.id);
+          }
         }
       }
     }
@@ -757,40 +920,228 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       outsideRangeEvents: events.filter((event) => event.moment != null && (event.moment < start || event.moment >= evidenceStop)),
     };
   });
-  const externalParents = sorted(externalParentIds).map((pid) => {
-    const spans = [];
-    for (let index = 0; index < existenceMoments.length; index += 1) {
-      const moment = existenceMoments[index];
-      const next = existenceMoments[index + 1] ?? end;
-      if (next <= start + EPS || moment >= end - EPS) continue;
-      const alive = Boolean(existenceStateOf(snapshotAt(moment), pid));
-      if (!alive) continue;
-      const a = Math.max(start, moment);
-      const b = Math.min(end, next);
-      const last = spans.at(-1);
-      if (last && Math.abs(last.end - a) < EPS) last.end = b;
-      else spans.push({ start: a, end: b });
+  // 向上递归扩展完整外部上级祖先链直至最顶层（仅做防环保护，含保守改名链），
+  // 仅保留在当前显示窗口内真实活跃或直接改名相连的祖先节点。
+  const MAX_EXTERNAL_ANCESTOR_HOPS = 12;
+  const seedExternalParentIds = new Set(externalParentIds);
+  const externalParentHop = new Map(sorted(seedExternalParentIds).map((pid) => [pid, 0]));
+  const externalRenameCache = new Map();
+  const getExternalRename = (pid) => {
+    if (!externalRenameCache.has(pid)) {
+      const ren = rootRenameIdentity(data, pid);
+      for (const rid of ren.ids) externalRenameCache.set(rid, ren);
     }
-    // 提取同视图外部上级集合内的真实直接上级（如 尚书省工部 ⊃ 军器监、少府监 ⊃ 文思院），零虚构
-    const directParents = sorted([...(externalAncestorsByParent.get(pid) || [])].filter((anc) => anc !== pid && externalParentIds.has(anc)));
-    const primaryParent = directParents[0] ?? null;
-    return {
-      id: pid,
-      title: titleOf(pid),
-      spans,
-      ...(directParents.length ? { parentIds: directParents, parentId: primaryParent, parentTitle: titleOf(primaryParent) } : {}),
-    };
-  });
+    return externalRenameCache.get(pid);
+  };
+  const ancestorQueue = sorted(seedExternalParentIds);
+  for (let qi = 0; qi < ancestorQueue.length; qi += 1) {
+    const pid = ancestorQueue[qi];
+    const hop = externalParentHop.get(pid) ?? 0;
+    const ren = getExternalRename(pid);
+    for (const ev of ren?.evidence || []) {
+      const other = ev.source === pid ? ev.target : ev.target === pid ? ev.source : null;
+      if (other == null || other === pid || scope.family.has(other) || entityById.get(other)?.type !== '机构') continue;
+      if (!Number.isFinite(ev.moment) || ev.moment < start - 5 || ev.moment > end + 5) continue;
+      if (!externalParentHop.has(other)) {
+        externalParentHop.set(other, hop);
+        externalParentIds.add(other);
+        ancestorQueue.push(other);
+      }
+    }
+    if (hop >= MAX_EXTERNAL_ANCESTOR_HOPS) continue;
+    for (const anc of sorted(externalAncestorsByParent.get(pid) || [])) {
+      if (anc === pid || scope.family.has(anc) || externalParentHop.has(anc)) continue;
+      externalParentHop.set(anc, hop + 1);
+      externalParentIds.add(anc);
+      ancestorQueue.push(anc);
+    }
+  }
+
+  let externalParents = [];
+  if (externalParentIds.size) {
+    const extIdList = sorted(externalParentIds);
+    const extMomentSet = new Set(existenceMoments);
+    extMomentSet.add(start);
+    for (const m of existenceBoundaryMoments(data, extIdList)) {
+      if (m >= start && m < end) extMomentSet.add(m);
+    }
+    for (const edge of scope.hierarchy) {
+      if (!externalParentIds.has(edge.child)) continue;
+      for (const state of edge.states || []) {
+        for (const ptId of [state.subject_timepoint_id, state.object_timepoint_id]) {
+          const pt = pointById.get(ptId);
+          const m = timepointMoment(pt);
+          if (m != null && m >= start && m < end) extMomentSet.add(m);
+          if (pt?.time_type === 'bounded') {
+            for (const bm of [pt.year_start, pt.year_end]) {
+              if (Number.isFinite(bm) && bm >= start && bm < end) extMomentSet.add(bm);
+            }
+          }
+        }
+      }
+    }
+    const extMoments = [...extMomentSet].filter((m) => m >= start && m < end).sort((a, b) => a - b);
+    const extSnapData = extMoments.map((moment) => {
+      const snapshot = snapshotAt(moment);
+      const parentsByChild = new Map();
+      for (const edge of snapshot.hierarchyEdges) {
+        if (!externalParentIds.has(edge.child) || !externalParentIds.has(edge.parent)) continue;
+        if (edge.child === edge.parent || scope.family.has(edge.parent)) continue;
+        if (!parentsByChild.has(edge.child)) parentsByChild.set(edge.child, []);
+        parentsByChild.get(edge.child).push(edge.parent);
+      }
+      return { moment, snapshot, parentsByChild };
+    });
+
+    const rawExternalById = new Map();
+    for (const pid of extIdList) {
+      const spans = [];
+      const existence = [];
+      const intervals = [];
+      const parentDurations = new Map();
+      for (let index = 0; index < extSnapData.length; index += 1) {
+        const { moment, snapshot, parentsByChild } = extSnapData[index];
+        const next = extMoments[index + 1] ?? end;
+        if (next <= start + EPS || moment >= end - EPS) continue;
+        const state = existenceStateOf(snapshot, pid);
+        if (!state) continue;
+        const a = Math.max(start, moment);
+        const b = Math.min(end, next);
+        if (b <= a + EPS) continue;
+        const lastSpan = spans.at(-1);
+        if (lastSpan && Math.abs(lastSpan.end - a) < EPS) lastSpan.end = b;
+        else spans.push({ start: a, end: b });
+
+        const lastEx = existence.at(-1);
+        if (lastEx && lastEx.state === state && Math.abs(lastEx.end - a) < EPS) lastEx.end = b;
+        else existence.push({ start: a, end: b, state });
+
+        const activeParents = sorted(parentsByChild.get(pid) || []);
+        for (const anc of activeParents) {
+          parentDurations.set(anc, (parentDurations.get(anc) || 0) + (b - a));
+        }
+        const lastIv = intervals.at(-1);
+        if (lastIv && JSON.stringify(lastIv.parents) === JSON.stringify(activeParents) && Math.abs(lastIv.end - a) < EPS) {
+          lastIv.end = b;
+        } else {
+          intervals.push({ start: a, end: b, parents: activeParents, parentTitles: activeParents.map(titleOf) });
+        }
+      }
+      const activeDirectParents = [...parentDurations.entries()]
+        .sort((x, y) => y[1] - x[1] || x[0] - y[0])
+        .map(([anc]) => anc);
+      const fallbackDirectParents = sorted([...(externalAncestorsByParent.get(pid) || [])]
+        .filter((anc) => anc !== pid && externalParentIds.has(anc)));
+      const directParents = activeDirectParents.length ? activeDirectParents : fallbackDirectParents;
+      const renames = (getExternalRename(pid)?.evidence || [])
+        .filter((ev) => (ev.source === pid || ev.target === pid) && Number.isFinite(ev.moment) && ev.moment >= start - 5 && ev.moment <= end + 5)
+        .map((ev) => ({
+          relationId: ev.relationId,
+          fromId: ev.source,
+          fromTitle: titleOf(ev.source),
+          toId: ev.target,
+          toTitle: titleOf(ev.target),
+          moment: ev.moment,
+          time: ev.sourceTime || ev.targetTime || '',
+        }))
+        .sort((a, b) => a.moment - b.moment || a.fromId - b.fromId);
+      rawExternalById.set(pid, {
+        id: pid,
+        title: titleOf(pid),
+        ancestorHop: externalParentHop.get(pid) ?? 0,
+        spans,
+        existence,
+        intervals,
+        directParents,
+        activeDirectParents,
+        renames,
+      });
+    }
+
+    // 裁剪未在当前窗口内被任何种子或活跃祖先引用的高跳祖先，保持载荷精炼
+    const keptExtIds = new Set(seedExternalParentIds);
+    const keepQueue = sorted(keptExtIds);
+    for (let i = 0; i < keepQueue.length; i += 1) {
+      const pid = keepQueue[i];
+      const rec = rawExternalById.get(pid);
+      if (!rec) continue;
+      for (const rn of rec.renames) {
+        const other = rn.fromId === pid ? rn.toId : rn.fromId;
+        if (rawExternalById.has(other) && !keptExtIds.has(other)) {
+          keptExtIds.add(other);
+          keepQueue.push(other);
+        }
+      }
+      const nextParents = rec.activeDirectParents.length
+        ? rec.activeDirectParents
+        : (rec.spans.length === 0 ? rec.directParents : []);
+      for (const anc of nextParents) {
+        if (rawExternalById.has(anc) && !keptExtIds.has(anc)) {
+          keptExtIds.add(anc);
+          keepQueue.push(anc);
+        }
+      }
+    }
+
+    externalParents = sorted(keptExtIds).map((pid) => {
+      const rec = rawExternalById.get(pid);
+      const ownPts = data.timepoints[String(pid)] || [];
+      const directParents = rec.directParents.filter((anc) => keptExtIds.has(anc));
+      const primaryParent = directParents[0] ?? null;
+      const intervals = rec.intervals.map((iv, idx) => {
+        const parents = iv.parents.filter((anc) => keptExtIds.has(anc));
+        const hasGapBefore = idx > 0 && iv.start > rec.intervals[idx - 1].end + 0.02;
+        const startPt = ownPts.find((pt) => pt.lifecycle_effect === 'activate'
+          && Number.isFinite(timepointMoment(pt)) && Math.abs(timepointMoment(pt) - iv.start) < 0.05);
+        const endPt = iv.end < end - 0.02
+          ? ownPts.find((pt) => pt.lifecycle_effect === 'deactivate'
+            && Number.isFinite(timepointMoment(pt)) && Math.abs(timepointMoment(pt) - iv.end) < 0.05)
+          : null;
+        return {
+          start: iv.start,
+          end: iv.end,
+          parents,
+          parentTitles: parents.map(titleOf),
+          ...(startPt || hasGapBefore ? { startAttested: true } : {}),
+          ...(hasGapBefore ? { restored: true } : {}),
+          ...(endPt ? { exit: { semanticKind: endPt.event_type || 'abolish' } } : {}),
+        };
+      });
+      return {
+        id: rec.id,
+        title: rec.title,
+        ancestorHop: rec.ancestorHop,
+        spans: rec.spans,
+        existence: rec.existence,
+        intervals,
+        ...(directParents.length ? { parentIds: directParents, parentId: primaryParent, parentTitle: titleOf(primaryParent) } : {}),
+        ...(rec.renames.length ? { renames: rec.renames } : {}),
+      };
+    });
+  }
   // 改名同一体：新名从改名时点（年代区间取计算锚点）起算。旧名在此之前一直存在的，新名在年代区间内的
   // “可能存在”段只是区间纪年的副产品，机构本身确定存在，只是改名年份未定；不另画，免得主带把确定误画成空心。
   const orgById = new Map(orgs.map((org) => [org.id, org]));
-  for (const edge of scope.rootIdentityEvidence) {
+  for (const edge of [...scope.rootIdentityEvidence, ...(scope.relatedIdentityEvidence || [])]) {
     const source = orgById.get(edge.source), target = orgById.get(edge.target);
     if (!source || !target || !Number.isFinite(edge.moment)) continue;
-    const covered = (from) => source.intervals.some((span) => span.start <= from + EPS && span.end >= edge.moment - EPS);
-    const clip = (parts) => parts.filter((part) => part.end > edge.moment + EPS || !covered(part.start))
-      .map((part) => (part.start < edge.moment - EPS && covered(part.start)
-        ? { ...part, start: edge.moment, ...(part.displaySpan ? { displaySpan: { ...part.displaySpan, start: edge.moment } } : {}) }
+    // 只有改名本身引入的模糊重叠才允许折叠，不能裁去另有隶属或更早记载的截面。
+    const rename = pointById.get(edge.targetTimepointId);
+    if (rename?.time_type !== 'bounded' || target.intervals.some(span =>
+      !span.displayOnly && span.start < edge.moment - EPS &&
+      (span.start < rename.year_start - EPS || span.parents?.length))) continue;
+    // 新名自身另有见存，或截面已有独立确证时，只折叠它之前的模糊段。
+    const independent = (data.timepoints[edge.target] || []).filter(point => point.id !== rename.id)
+      .map(point => ({ point, moment: point.time_type === 'bounded' ? point.year_start : timepointMoment(point) }))
+      .filter(({ moment }) => moment != null && moment >= rename.year_start && moment < edge.moment);
+    const cutoff = Math.min(edge.moment, ...independent.map(item => item.moment),
+      ...target.existence.filter(part => part.state === 'certain' && part.end > rename.year_start).map(part => part.start));
+    const startLabel = independent.find(item => item.moment === cutoff)?.point.time || `${Math.floor(cutoff)}年`;
+    const covered = (from) => source.intervals.some((span) => span.start <= from + EPS && span.end >= cutoff - EPS);
+    const clip = (parts) => parts.filter((part) => part.end > cutoff + EPS || !covered(part.start))
+      .map((part) => (part.start < cutoff - EPS && covered(part.start)
+        ? { ...part, start: cutoff, ...(Object.hasOwn(part, 'startLabel') ? { startLabel } : {}),
+          ...(part.displaySpan ? { displaySpan: { ...part.displaySpan, start: cutoff } } : {}) }
         : part));
     target.existence = clip(target.existence);
     target.intervals = clip(target.intervals);
@@ -802,14 +1153,12 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
   // Keep undated staffing rather than silently dropping officials from the selected scope.
   const existingStaffKeys = new Set(staff.map((item) => item.id));
   const staffEdgesByPair = new Map();
-  for (const item of data.staffEdges) {
-    if (!scope.family.has(item.org)) continue;
+  for (const item of scope.staffing) {
     const key = `${item.org}:${item.official}`;
     if (!staffEdgesByPair.has(key)) staffEdgesByPair.set(key, []);
     staffEdgesByPair.get(key).push(item);
   }
-  for (const edge of data.staffEdges) {
-    if (!scope.family.has(edge.org)) continue;
+  for (const edge of scope.staffing) {
     const key = `${edge.org}:${edge.official}`;
     if (existingStaffKeys.has(key)) continue;
     existingStaffKeys.add(key);
@@ -828,23 +1177,27 @@ export function buildInstitutionSkeleton(raw, rootId, options = {}) {
       event: point.event, type: point.event_type, effect: point.lifecycle_effect });
   }
   const links = [];
-  for (const edge of data.evolutionEdges) {
-    if (!scope.family.has(edge.source) && !scope.family.has(edge.target)) continue;
+  const seenLinkKey = new Set();
+  for (const edge of (scope.evolution || data.evolutionEdges || [])) {
     if (!orgSet.has(edge.source) || !orgSet.has(edge.target)) continue;
     for (const state of edge.states || []) {
+      const linkKey = `${state.id}:${edge.source}->${edge.target}`;
+      if (seenLinkKey.has(linkKey)) continue;
+      seenLinkKey.add(linkKey);
       const source = pointById.get(state.subject_timepoint_id); const target = pointById.get(state.object_timepoint_id);
       const sourceMoment = temporalMoment(source); const targetMoment = temporalMoment(target);
       // Endpoints may describe different events; evidence enrichment resolves the relationship date.
       const moment = null;
       links.push({ id: state.id, source: edge.source, target: edge.target, sourceTitle: titleOf(edge.source), targetTitle: titleOf(edge.target),
         moment, time: source?.time || target?.time || '年月未定', kind: 'unclassified', event: target?.event || source?.event || '',
-        displayMoment: moment, sourceMoment, targetMoment, dated: moment != null });
+        displayMoment: moment, sourceMoment, targetMoment, dated: moment != null,
+        ...(edge.viaCollective ? { viaCollective: true } : {}) });
     }
   }
   return { meta: { generated: new Date().toISOString(), range: [start, end], evidenceRange: [Math.max(start, evidenceBegin), evidenceStop],
     case: { rootIds: [scope.root.id], rootIdentityIds: [...scope.rootIdentityIds], rootTitle: scope.root.title, category: scope.root.category || '', start, end, maxDepth: options.maxDepth ?? null },
     generator: 'build_institution_evolution.mjs', sourceCoreSha256: digest(raw),
-    scope: { rootIdentityEvidence: scope.rootIdentityEvidence, hierarchyDepth: options.maxDepth ?? null, depthMode: options.maxDepth == null ? 'all' : 'bounded', excludedByDepth: scope.excludedByDepth, relatedEndpointHops: 1, relatedEndpointsExpandChildren: false, evaluatedMoments: allMoments.length },
+    scope: { rootIdentityEvidence: scope.rootIdentityEvidence, relatedIdentityEvidence: scope.relatedIdentityEvidence || [], hierarchyDepth: options.maxDepth ?? null, depthMode: options.maxDepth == null ? 'all' : 'bounded', excludedByDepth: scope.excludedByDepth, relatedEndpointHops: 1, relatedEndpointsExpandChildren: false, evaluatedMoments: allMoments.length },
     rangeEndIsDisplayCutoff: true,
     note: '由当前数据与共享截面引擎重新生成。区间是截面显示段；年月未定关系仅作虚线范围，不是确切存续。关系两端纪年分别保留。' },
     roots: [...scope.rootIdentityIds], orgs, staff, links,
@@ -905,7 +1258,18 @@ export function enrichInstitutionData(skeleton, core, evidence) {
     staffRecordsByPair.get(key).push({ relationId: relation.id, quota: relation.staffQuota, type: relation.staffType, sourceTime: relation.sourceTime, targetTime: relation.targetTime, timeBasis: relation.timeBasis, evidenceKey: relation.evidenceKey });
   }
   for (const staff of out.staff) {
-    staff.records = staffRecordsByPair.get(`${staff.org}:${staff.official}`) || [];
+    staff.records = [...(staffRecordsByPair.get(`${staff.org}:${staff.official}`) || [])];
+    // 沿用不是一条新编制证据。保留原始关系两端，改称链另由 renameRelationIds 追溯。
+    for (const span of staff.intervals) {
+      if (span.carriedFrom == null) continue;
+      const sourceRecords = staffRecordsByPair.get(`${staff.org}:${span.carriedFrom}`) || [];
+      const record = sourceRecords.find(item => item.relationId === span.carriedRelationId);
+      span.evidenceRelationIds = record ? [record.relationId] : [];
+      if (!record || staff.evidenceRelationIds.includes(record.relationId)) continue;
+      staff.records.push({ ...record, carriedFrom: span.carriedFrom });
+      staff.evidenceRelationIds.push(record.relationId);
+      staff.evidenceKeys.push(record.evidenceKey);
+    }
     for (const span of staff.intervals) if (staff.undated || span.displayOnly) {
       span.displayOnly = true;
       span.displaySpan = { start: span.start, end: span.end, basis: 'undated_evidence', isHistoricalInterval: false };

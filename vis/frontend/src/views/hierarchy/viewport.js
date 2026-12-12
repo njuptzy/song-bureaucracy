@@ -1,9 +1,10 @@
+import { label as translateLabel, locale, t } from "../../text/dict.js";
 import * as d3 from "d3";
 import { select } from "d3";
-import { panScrollbarGeometry, panFromScrollbarOffset, focusPanToCenter, isHorizontalWheelGesture } from "../../layout/hierarchy_layout.js";
+import { panScrollbarGeometry, panFromScrollbarOffset, focusPanToCenter, isHorizontalWheelGesture, rowRunStackLayerCount, virtualBusY } from "../../layout/hierarchy_layout.js";
 import { svgElement } from "../../design/tokens.js";
 import { fitDynamicNodeLabel } from "../../text/labels.js";
-import { toggleInstitutionGroupIds, hierarchyPathAfterInstitutionGroupToggle, removeExpandedSubtree, mergeExpansionPaths } from "../../domain/hierarchy_model.js";
+import { toggleInstitutionGroupIds, removeExpandedSubtree, mergeExpansionPaths } from "../../domain/hierarchy_model.js";
 
 /** SVG-only viewport and clipping. All dimensions arrive from the layout layer. */
 export function createHierarchyViewport(svg, area, templatePolygonBounds) {
@@ -313,9 +314,8 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
   let nextPanX = panOverride?.x ?? pan.x;
   let nextPanY = panOverride?.y ?? pan.y;
   if (!panOverride && pan.focusId != null) {
-    const focusNode = hierarchyNodes.find((node) => (
-      node.data.id === pan.focusId
-    ));
+    const focusNode = hierarchyNodes.find((node) => !node.data.isGhost && node.data.id === pan.focusId)
+      || hierarchyNodes.find((node) => node.data.isGhost && node.data.ghostOf === pan.focusId);
     if (focusNode) {
       const focusLayout = nodeLayout.get(focusNode);
       if (focusLayout) {
@@ -325,6 +325,17 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
           minPan,
           maxPan,
         );
+        if (focusLayout.top != null && focusLayout.bottom != null) {
+          const focusCenterY = (focusLayout.top + focusLayout.bottom) / 2;
+          if (focusLayout.top + nextPanY < area.top + 12 || focusLayout.bottom + nextPanY > area.bottom - 12) {
+            nextPanY = focusPanToCenter(
+              focusCenterY,
+              (area.top + area.bottom) / 2,
+              minPanY,
+              maxPanY,
+            );
+          }
+        }
       }
     }
     pan.focusId = null;
@@ -352,6 +363,7 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
         !event.target.closest?.(".dynamic-tree-node")
         && !event.target.closest?.(".dynamic-tree-scroll-control")
         && !event.target.closest?.(".step-ghost-move")
+        && !event.target.closest?.(".row-run-close")
       ))
       .on("start", () => {
         dragSurface.style.cursor = "grabbing";
@@ -388,47 +400,131 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
 export const ROW_RUN_INK = "#563905";
 export const ROW_RUN_OUTLINE = "#b8a98c";
 export const ROW_RUN_STATE_TEXT = { certain: "确定", presumed: "推定", possible: "可能", weak: "弱推定" };
-export const ROW_RUN_CARD_PAPER = "#f5f3ec";
+export const ROW_RUN_CARD_PAPER = "#fbfaf7";
 export const ROW_RUN_CARD_INK = "#563905";
 export const ROW_RUN_CLOSE_WIDTH = 18;
-export const ROW_RUN_BRACKET_OPACITY = 1;
-export const ROW_RUN_BRACKET_WIDTH = 1.6;
+export const ROW_RUN_BRACKET_OPACITY = 0.78;
+export const ROW_RUN_BRACKET_WIDTH = 1.4;
 export const ROW_RUN_BRACKET_GAP = 12;
-export const ROW_RUN_LABEL_FONT = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS";
+export const ROW_RUN_LABEL_FONT = "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif";
+const ROW_RUN_STACK_DX = 3.2;
+const ROW_RUN_STACK_DY = 2.8;
+const ROW_RUN_SHOULDER_DROP = 3.76;
+
 /** Aggregated rows render already classified model members; expansion is an action. */
 export function createCollapsedRows({ onExpand, onCollapse }) {
 let rowRunCardSerial = 0;
-function renderRowRunNode(nodeGroup, data, bounds, label, maxCount = 1) {
+function renderRowRunNode(nodeGroup, data, bounds, label) {
   nodeGroup.classList.add("row-run-node");
   nodeGroup.querySelector("g.cls-81")?.remove();
-  const count = data.memberTitles.length;
-  nodeGroup.setAttribute("aria-label", `${data.title}：当年无变化的 ${count} 个机构，点击展开`);
-  // 框线沿用普通机构的确定性画法：可能为虚线框，推定、弱推定框线淡化（合并格不跨确定性分段）。
-  const state = data.memberStates[0] || "certain";
+  const count = data.memberTitles?.length || 0;
+  nodeGroup.setAttribute("aria-label", t('host.hierarchy.expand_row', {title:translateLabel(data.title),count}));
+  // 框线沿用普通机构的确定性画法：主牌与叠层均保持透明（fill: none）以完整透出画布宣纸纹理，绝不加异色色块。
+  const state = data.memberStates?.[0] || "certain";
+  nodeGroup.classList.toggle("is-undated-entity", state === "undated");
+  nodeGroup.classList.toggle("is-possible-entity", state === "possible");
   nodeGroup.classList.toggle("is-presumed-entity", state === "presumed");
   nodeGroup.classList.toggle("is-weak-presumed-entity", state === "weak");
+
+  const doc = nodeGroup.ownerDocument;
   for (const shape of nodeGroup.querySelectorAll("polygon")) {
+    shape.style.fill = "none";
     shape.style.stroke = ROW_RUN_INK;
     shape.classList.toggle("possible-existence-outline", state === "possible");
+    shape.classList.toggle("undated-existence-outline", state === "undated");
   }
+
+  const stackLayers = rowRunStackLayerCount(count);
+  if (bounds && stackLayers > 0) {
+    const xLeft = bounds.x;
+    const xRight = bounds.x + bounds.width;
+    const yShoulder = bounds.y + ROW_RUN_SHOULDER_DROP;
+    const yBottom = bounds.y + bounds.height;
+    for (let layerIndex = 1; layerIndex <= stackLayers; layerIndex += 1) {
+      const prevOx = (layerIndex - 1) * ROW_RUN_STACK_DX;
+      const prevOy = (layerIndex - 1) * ROW_RUN_STACK_DY;
+      const ox = layerIndex * ROW_RUN_STACK_DX;
+      const oy = layerIndex * ROW_RUN_STACK_DY;
+      const points = [
+        `${(xRight + prevOx + 0.6).toFixed(2)},${(yShoulder + oy).toFixed(2)}`,
+        `${(xRight + ox).toFixed(2)},${(yShoulder + oy).toFixed(2)}`,
+        `${(xRight + ox).toFixed(2)},${(yBottom + oy).toFixed(2)}`,
+        `${(xLeft + ox).toFixed(2)},${(yBottom + oy).toFixed(2)}`,
+        `${(xLeft + ox).toFixed(2)},${(yBottom + prevOy + 0.6).toFixed(2)}`,
+      ].join(" ");
+      const edge = svgElement("polyline", {
+        class: "row-run-stack-back",
+        points,
+        fill: "none",
+        stroke: ROW_RUN_INK,
+        "stroke-width": "1.45",
+        "stroke-miterlimit": "10",
+        "pointer-events": "none",
+      }, doc);
+      edge.classList.toggle("possible-existence-outline", state === "possible");
+      edge.classList.toggle("undated-existence-outline", state === "undated");
+      nodeGroup.appendChild(edge);
+    }
+  }
+
+  const representativeTitle = data.representativeTitle || data.memberTitles?.[0] || data.title;
   if (label && bounds) {
-    fitDynamicNodeLabel(label, data.title, bounds);
+    const labelBounds = count >= 2
+      ? { ...bounds, height: Math.max(54, bounds.height - 16) }
+      : bounds;
+    fitDynamicNodeLabel(label, representativeTitle, labelBounds);
   }
-  if (bounds) {
-    const y = bounds.y + bounds.height + 3;
-    // 浅色底槽表示满格，深色段为本格的个数；一个机构也至少留出可见的一小段。
-    nodeGroup.appendChild(svgElement("rect", {
-      class: "row-run-count-track", x: bounds.x, y, width: bounds.width, height: 4,
-      fill: ROW_RUN_INK, "fill-opacity": 0.08, "pointer-events": "none",
-    }));
-    nodeGroup.appendChild(svgElement("rect", {
-      class: "row-run-count", x: bounds.x, y,
-      width: Math.max(3, bounds.width * Math.min(1, count / Math.max(1, maxCount))), height: 4,
-      fill: ROW_RUN_INK, "fill-opacity": 0.85, "pointer-events": "none",
-    }));
+
+  if (bounds && count >= 2) {
+    const badgeText = locale.value === "zh-CN" ? `等${count}` : `×${count}`;
+    const cx = bounds.x + bounds.width / 2;
+    const cy = bounds.y + bounds.height - 1.5;
+    const badgeW = Math.max(25, Math.min(bounds.width - 2, badgeText.length * 6.5 + 8));
+    const badgeH = 13.5;
+    const badgeGroup = svgElement("g", {
+      class: "row-run-count-badge",
+      "pointer-events": "none",
+    }, doc);
+    const pill = svgElement("rect", {
+      class: "row-run-count-pill",
+      x: cx - badgeW / 2,
+      y: cy - badgeH / 2,
+      width: badgeW,
+      height: badgeH,
+      rx: 2.5,
+      fill: ROW_RUN_CARD_PAPER,
+      stroke: ROW_RUN_INK,
+      "stroke-width": 1.15,
+    }, doc);
+    pill.classList.toggle("possible-existence-outline", state === "possible");
+    pill.classList.toggle("undated-existence-outline", state === "undated");
+    badgeGroup.appendChild(pill);
+    const badgeLabel = svgElement("text", {
+      class: "row-run-count-label",
+      x: cx,
+      y: cy + 0.35,
+      "text-anchor": "middle",
+      "dominant-baseline": "central",
+      fill: "#351704",
+      "font-size": "9.2",
+      "font-family": ROW_RUN_LABEL_FONT,
+    }, doc);
+    badgeLabel.textContent = badgeText;
+    badgeGroup.appendChild(badgeLabel);
+    nodeGroup.appendChild(badgeGroup);
   }
+
+  const hitArea = nodeGroup.querySelector(".dynamic-tree-node-hit-area");
+  if (hitArea && bounds && stackLayers > 0) {
+    hitArea.setAttribute("width", String(bounds.width + stackLayers * ROW_RUN_STACK_DX));
+    hitArea.setAttribute("height", String(bounds.height + Math.max(stackLayers * ROW_RUN_STACK_DY, 6)));
+  }
+
   // 悬停：框线加深，正下方浮出名录卡片；机构名样式保持不变。
-  const outlines = [...nodeGroup.querySelectorAll("polygon")];
+  const outlines = [
+    ...nodeGroup.querySelectorAll("polygon"),
+    ...nodeGroup.querySelectorAll(".row-run-stack-back"),
+  ];
   let card = null;
   const showCard = () => {
     outlines.forEach((shape) => { shape.style.strokeOpacity = "1"; });
@@ -438,7 +534,8 @@ function renderRowRunNode(nodeGroup, data, bounds, label, maxCount = 1) {
     if (paper && !paper.id) paper.id = "design-paper-texture";
     card = rowRunCard(data, bounds, paper?.id || null);
     const transform = nodeGroup.getAttribute("transform") || "";
-    card.setAttribute("transform", `${transform} translate(${bounds.x} ${bounds.y + bounds.height + 10})`);
+    const dropOffset = 11 + stackLayers * ROW_RUN_STACK_DY;
+    card.setAttribute("transform", `${transform} translate(${bounds.x} ${bounds.y + bounds.height + dropOffset})`);
     nodeGroup.parentNode?.appendChild(card);
   };
   const hideCard = () => {
@@ -470,26 +567,27 @@ function rowRunCard(data, bounds, textureId = null) {
   const lineHeight = 15;
   const columnWidth = Math.max(...names.map((name) => name.length)) * fontSize + 16;
   const states = Object.keys(ROW_RUN_STATE_TEXT).filter((state) => data.memberStates.includes(state));
-  const head = `${names.length} 个当年无变化 · ${states.map((state) => ROW_RUN_STATE_TEXT[state]).join("、")}`;
+  const head = t('host.hierarchy.unchanged', {count:names.length,states:states.map(state => translateLabel(ROW_RUN_STATE_TEXT[state])).join(locale.value === "zh-CN" ? "、" : ", ")});
   const width = Math.max(head.length * 11 + 20, columns * columnWidth + 4);
   const height = 24 + perColumn * lineHeight + 6;
   const notch = 6;
   const tipX = bounds.width / 2;
-  const card = svgElement("g", { class: "row-run-card", "pointer-events": "none" });
+  const doc = globalThis.document;
+  const card = svgElement("g", { class: "row-run-card", "pointer-events": "none" }, doc);
   const outline = `M0 ${notch}H${tipX - notch}L${tipX} 0L${tipX + notch} ${notch}H${width}V${notch + height}H0Z`;
-  card.appendChild(svgElement("path", { d: outline, fill: ROW_RUN_CARD_PAPER }));
+  card.appendChild(svgElement("path", { d: outline, fill: ROW_RUN_CARD_PAPER }, doc));
   if (textureId) {
     const clipId = `row-run-card-clip-${rowRunCardSerial += 1}`;
-    const clip = svgElement("clipPath", { id: clipId });
-    clip.appendChild(svgElement("path", { d: outline }));
+    const clip = svgElement("clipPath", { id: clipId }, doc);
+    clip.appendChild(svgElement("path", { d: outline }, doc));
     card.appendChild(clip);
-    card.appendChild(svgElement("use", { href: `#${textureId}`, "clip-path": `url(#${clipId})` }));
+    card.appendChild(svgElement("use", { href: `#${textureId}`, "clip-path": `url(#${clipId})` }, doc));
   }
   card.appendChild(svgElement("path", {
     d: outline, fill: "none", stroke: ROW_RUN_CARD_INK, "stroke-width": 1, "stroke-linejoin": "miter",
-  }));
+  }, doc));
   const text = (x, y, value, size, color) => {
-    const element = svgElement("text", { x, y });
+    const element = svgElement("text", { x, y }, doc);
     element.style.fontSize = `${size}px`;
     element.style.fill = color;
     element.textContent = value;
@@ -506,64 +604,24 @@ function rowRunCard(data, bounds, textureId = null) {
 function setRowRunBracketHover(paths, on) {
   paths.forEach((path) => {
     path.setAttribute("stroke-opacity", on ? "1" : String(ROW_RUN_BRACKET_OPACITY));
-    path.setAttribute("stroke-width", on ? "2.4" : String(ROW_RUN_BRACKET_WIDTH));
+    path.setAttribute("stroke-width", on ? "2.1" : String(ROW_RUN_BRACKET_WIDTH));
   });
 }
 
-function rowRunBracketPath(d, className = "row-run-bracket") {
+function rowRunBracketPath(d, className = "row-run-bracket", doc = globalThis.document) {
   return svgElement("path", {
     class: className, d, fill: "none", stroke: ROW_RUN_INK,
     "stroke-opacity": ROW_RUN_BRACKET_OPACITY, "stroke-width": ROW_RUN_BRACKET_WIDTH,
-    "stroke-linecap": "square", "pointer-events": "none",
-  });
+    "stroke-linecap": "round", "pointer-events": "none",
+  }, doc);
 }
 
-function renderRowRunClose(nodeGroup, data, bounds, offsetX = 0) {
+function renderRowRunClose(nodeGroup, data) {
   nodeGroup.replaceChildren();
   nodeGroup.classList.add("row-run-close");
   nodeGroup.removeAttribute("data-entity-id");
-  nodeGroup.setAttribute("aria-label", "收起这一段，合回一格");
+  nodeGroup.setAttribute("aria-label", t('host.viewport.collapse_this_group_into_one_node'));
   nodeGroup.style.cursor = "pointer";
-  const box = bounds || { x: 763.56 - 17, y: 196.11 - 55, width: 34, height: 110 };
-  const x = box.x + box.width / 2 + offsetX;
-  const top = box.y;
-  const bottom = box.y + box.height + 3;
-  const fontSize = 13;
-  const lineHeight = 16;
-  const textTop = box.y + box.height / 2 - lineHeight;
-  const textBottom = textTop + lineHeight * 2;
-  const paths = [
-    rowRunBracketPath(`M${x + 6} ${top}H${x}V${textTop - 4}`),
-    rowRunBracketPath(`M${x} ${textBottom + 2}V${bottom}`),
-  ];
-  const glyphs = ["收", "起"].map((char, index) => {
-    const text = svgElement("text", {
-      x, y: textTop + fontSize + index * lineHeight, "text-anchor": "middle", "pointer-events": "none",
-    });
-    text.style.fontSize = `${fontSize}px`;
-    text.style.fontFamily = ROW_RUN_LABEL_FONT;
-    text.style.fill = ROW_RUN_INK;
-    text.style.fontWeight = "400";
-    text.textContent = char;
-    return text;
-  });
-  // 点击区域：整条竖笔连同文字。
-  const hit = svgElement("rect", {
-    x: x - ROW_RUN_CLOSE_WIDTH / 2, y: top - 2, width: ROW_RUN_CLOSE_WIDTH, height: bottom - top + 4,
-    fill: "transparent", "pointer-events": "all",
-  });
-  const title = svgElement("title", {});
-  title.textContent = "收起：合回一格";
-  nodeGroup.append(hit, ...paths, ...glyphs, title);
-  const hover = (on) => {
-    setRowRunBracketHover(paths, on);
-    glyphs.forEach((text) => { text.style.fill = on ? "#351704" : ROW_RUN_INK; });
-    nodeGroup.__runHover?.(on);
-  };
-  nodeGroup.addEventListener("mouseenter", () => hover(true));
-  nodeGroup.addEventListener("mouseleave", () => hover(false));
-  nodeGroup.addEventListener("focus", () => hover(true));
-  nodeGroup.addEventListener("blur", () => hover(false));
   const collapse = (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -575,44 +633,138 @@ function renderRowRunClose(nodeGroup, data, bounds, offsetX = 0) {
     .on("keydown.row-run", (event) => { if (event.key === "Enter" || event.key === " ") collapse(event); });
 }
 
+function resolveOpenRunBusY(parent, members, nodeLayout) {
+  const memberTops = members.map((node) => nodeLayout.get(node)?.top).filter(Number.isFinite);
+  const minMemberTop = memberTops.length ? Math.min(...memberTops) : 0;
+  if (!parent || parent.data?.isLayoutRoot) return minMemberTop - 9.5;
+  const parentLayout = nodeLayout.get(parent);
+  if (!parentLayout) return minMemberTop - 9.5;
+  const siblingTops = (parent.children || [])
+    .filter((child) => !child.data?.isRunClose)
+    .map((child) => nodeLayout.get(child)?.top)
+    .filter(Number.isFinite);
+  const targetTop = siblingTops.length ? Math.min(...siblingTops) : minMemberTop;
+  if (parent.data?.isInstitutionGroup || parent.data?.isVirtual) {
+    return virtualBusY(parentLayout.bottom, targetTop, parent.depth);
+  }
+  return (parentLayout.bottom + targetTop) / 2;
+}
+
 function appendOpenRunRails(layer, hierarchyNodes, nodeLayout) {
-  const groupOf = (node) => layer.querySelector(`.dynamic-tree-node[data-layout-id="${CSS.escape(String(node.data.id))}"]`);
-  for (const closeNode of hierarchyNodes.filter((node) => node.data.isRunClose)) {
-    const key = closeNode.data.runKey;
-    const siblings = closeNode.parent?.children || [];
-    const members = siblings.filter((node) => node.data.openRunKey === key && !node.data.isRun);
-    const rows = new Map();
-    for (const node of [closeNode, ...members]) {
-      const layout = nodeLayout.get(node);
-      if (!layout) continue;
-      const row = Math.round(layout.bottom);
-      if (!rows.has(row)) rows.set(row, []);
-      rows.get(row).push(layout);
-    }
-    const rails = [];
-    const closeLayout = nodeLayout.get(closeNode);
-    for (const [bottom, layouts] of rows) {
-      const withClose = layouts.includes(closeLayout);
-      const left = withClose ? (closeNode.data.bracketX ?? closeLayout.x) : Math.min(...layouts.map((item) => item.left ?? item.x - 17)) + 2;
-      const right = Math.max(...layouts.map((item) => (item.right ?? item.x + 17) - 2));
-      const y = bottom + 3;
-      const rail = rowRunBracketPath(withClose
-        ? `M${left} ${y}H${right}V${y - 4}`
-        : `M${left} ${y - 4}V${y}H${right}V${y - 4}`, "row-run-rail");
-      layer.appendChild(rail);
-      rails.push(rail);
-    }
-    const closeGroup = groupOf(closeNode);
-    if (!closeGroup) continue;
+  const doc = layer.ownerDocument;
+  const escapeId = (value) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(value)) : String(value));
+  const groupOf = (node) => layer.querySelector?.(`.dynamic-tree-node[data-layout-id="${escapeId(node.data.id)}"]`) || null;
+  const groupedMembers = new Map();
+  for (const node of hierarchyNodes) {
+    const key = node.data?.openRunKey;
+    if (!key || node.data?.isRun || node.data?.isRunClose) continue;
+    if (!groupedMembers.has(key)) groupedMembers.set(key, []);
+    groupedMembers.get(key).push(node);
+  }
+  for (const [runKey, rawMembers] of groupedMembers) {
+    const members = [...rawMembers]
+      .filter((node) => nodeLayout.has(node))
+      .sort((a, b) => nodeLayout.get(a).x - nodeLayout.get(b).x);
+    if (!members.length) continue;
+    const parent = members[0].parent || null;
+    const firstLayout = nodeLayout.get(members[0]);
+    const lastLayout = nodeLayout.get(members.at(-1));
+    const busY = resolveOpenRunBusY(parent, members, nodeLayout);
+    const spanLeft = members.length > 1
+      ? firstLayout.x
+      : (firstLayout.left ?? firstLayout.x - 17) + 3;
+    const spanRight = members.length > 1
+      ? lastLayout.x
+      : (lastLayout.right ?? lastLayout.x + 17) - 3;
+    const rail = rowRunBracketPath(
+      `M${spanLeft} ${busY + 4.5}V${busY}H${spanRight}V${busY + 4.5}`,
+      "row-run-rail",
+      doc,
+    );
+    layer.appendChild(rail);
+
+    const count = members[0].data.openRunCount || members.length;
+    const pillText = locale.value === "zh-CN"
+      ? `收起 ${count}`
+      : `${translateLabel("收起")} ${count}`;
+    const pillX = (spanLeft + spanRight) / 2;
+    const pillY = busY;
+    const pillW = Math.max(40, pillText.length * 7.2 + 12);
+    const pillH = 14.5;
+    const pillGroup = svgElement("g", {
+      class: "row-run-close row-run-bus-pill",
+      "data-run-key": runKey,
+      role: "button",
+      tabindex: "0",
+      "aria-label": t('host.viewport.collapse_this_group_into_one_node'),
+    }, doc);
+    pillGroup.style.cursor = "pointer";
+    const hit = svgElement("rect", {
+      x: pillX - pillW / 2 - 4,
+      y: pillY - 11,
+      width: pillW + 8,
+      height: 22,
+      fill: "transparent",
+      "pointer-events": "all",
+    }, doc);
+    const surface = svgElement("rect", {
+      class: "row-run-bus-pill-surface",
+      x: pillX - pillW / 2,
+      y: pillY - pillH / 2,
+      width: pillW,
+      height: pillH,
+      rx: pillH / 2,
+      fill: ROW_RUN_CARD_PAPER,
+      stroke: ROW_RUN_INK,
+      "stroke-width": 1.1,
+      "pointer-events": "none",
+    }, doc);
+    const label = svgElement("text", {
+      class: "row-run-bus-pill-label",
+      x: pillX,
+      y: pillY + 0.35,
+      "text-anchor": "middle",
+      "dominant-baseline": "central",
+      fill: "#351704",
+      "font-size": "9.5",
+      "font-family": ROW_RUN_LABEL_FONT,
+      "pointer-events": "none",
+    }, doc);
+    label.textContent = pillText;
+    const tip = svgElement("title", {}, doc);
+    tip.textContent = t('host.viewport.collapse_into_one_node');
+    pillGroup.append(hit, surface, label, tip);
+    layer.appendChild(pillGroup);
+
+    const siblings = parent?.children || [];
     const memberGroups = members.map(groupOf).filter(Boolean);
-    const otherGroups = siblings.filter((node) => node !== closeNode && !members.includes(node)).map(groupOf).filter(Boolean);
-    closeGroup.__runHover = (on) => {
-      setRowRunBracketHover(rails, on);
+    const otherGroups = siblings
+      .filter((node) => !members.includes(node) && !node.data?.isRunClose)
+      .map(groupOf)
+      .filter(Boolean);
+    const hover = (on) => {
+      setRowRunBracketHover([rail], on);
+      surface.setAttribute("fill", on ? "#efe6d5" : ROW_RUN_CARD_PAPER);
+      surface.setAttribute("stroke-width", on ? "1.55" : "1.1");
+      label.setAttribute("fill", "#351704");
       memberGroups.forEach((group) => {
-        group.querySelectorAll("polygon").forEach((shape) => { shape.style.strokeOpacity = on ? "1" : ""; });
+        group.querySelectorAll("polygon, .row-run-stack-back").forEach((shape) => { shape.style.strokeOpacity = on ? "1" : ""; });
       });
-      otherGroups.forEach((group) => { group.style.opacity = on ? "0.3" : ""; });
+      otherGroups.forEach((group) => { group.style.opacity = on ? "0.32" : ""; });
     };
+    pillGroup.addEventListener("mouseenter", () => hover(true));
+    pillGroup.addEventListener("mouseleave", () => hover(false));
+    pillGroup.addEventListener("focus", () => hover(true));
+    pillGroup.addEventListener("blur", () => hover(false));
+    const collapse = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onCollapse({ runKey });
+    };
+    d3.select(pillGroup)
+      .on("click.row-run", collapse)
+      .on("dblclick.row-run", (event) => { event.preventDefault(); event.stopPropagation(); })
+      .on("keydown.row-run", (event) => { if (event.key === "Enter" || event.key === " ") collapse(event); });
   }
 }
 return { renderRowRunNode, renderRowRunClose, appendOpenRunRails };
@@ -631,13 +783,8 @@ function bindNode(nodeGroup, node) {
         expansion.expandedInstitutionGroupIds = toggleInstitutionGroupIds(
           expansion.expandedInstitutionGroupIds,
           node.data.id,
-          true
         );
         if (!wasExpanded) expansion.lastExpandedInstitutionGroupId = node.data.id;
-        expansion.expandedHierarchyPath = hierarchyPathAfterInstitutionGroupToggle(
-          expansion.expandedHierarchyPath,
-          true,
-        );
         if (wasExpanded) {
           const members = new Set(node.data.memberEntityIds || []);
           expansion.expandedHierarchyPath = expansion.expandedHierarchyPath.filter((id) => !members.has(id));
@@ -647,8 +794,6 @@ function bindNode(nodeGroup, node) {
         }
         if (!wasExpanded) {
           actions.revealBranch(node.data);
-          actions.renderGroupCandidate();
-          return;
         }
       } else if (expansion.collapsedHierarchyIds.has(node.data.id)) {
         actions.revealBranch(node.data);
@@ -696,11 +841,8 @@ function bindNode(nodeGroup, node) {
               expansion.expandedHierarchyPath = mergeExpansionPaths(
                 expansion.expandedHierarchyPath,
                 fallbackPath,
-                true
               );
               expansion.lastExpandedHierarchyId = node.data.id;
-              actions.renderExpansionCandidate();
-              return;
             }
           }
           actions.refresh();

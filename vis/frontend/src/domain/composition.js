@@ -412,7 +412,7 @@ export function buildCompositionModel({
 // certain 确定、presumed 推定、possible 可能、weak 弱推定。
 // 一格编制同时表示“机构存在、官职存在、此关系已成立、此关系仍在延续”，取四者中最弱的。
 
-const STRENGTH = { certain: 3, presumed: 2, possible: 1, weak: 0 };
+const STRENGTH = { certain: 4, presumed: 3, possible: 2, weak: 1, undated: 0 };
 const STRONG_YEARS = 30;
 const BREAKPOINTS = [1082, 1127];
 

@@ -1,19 +1,8 @@
 import * as d3 from "d3";
-import { expansionAnchorId } from "../domain/hierarchy_model.js";
 
-/**
- * 计算将展开子树整体水平平移以对齐所属制度组中心的偏移量。
- * @param {number} groupCenterX 制度组目标中心 X
- * @param {number} groupTreeX 树算法给出的组节点 X
- * @param {number} focusTreeX 树算法给出的焦点节点 X
- * @returns {number} 水平纠偏平移量
- */
 /**
  * 机构层级树真实几何避让、制度组对齐、总线高度错层与水平滚动条映射纯函数库（不针对特定机构或年份硬编码空隙）。
  */
-export function anchorBranchToGroup(groupCenterX, groupTreeX, focusTreeX) {
-  return groupCenterX - (focusTreeX - groupTreeX);
-}
 
 /**
  * 计算连接父节点与一组子节点横梁总线的左右端点范围。
@@ -195,84 +184,6 @@ export function hierarchyPanBounds(contentStart, contentEnd, viewportStart, view
     minPan: viewportEnd - contentEnd,
     maxPan: viewportStart - contentStart,
   };
-}
-
-/**
- * 检查一组水平区间在保持最小间距前提下是否全部完整落在视口之内。
- * @param {Array<{ left: number, right: number }>} ranges 区间数组
- * @param {number} viewportLeft 视口左边界
- * @param {number} viewportRight 视口右边界
- * @param {number} [gap=18] 最小间隔
- * @returns {boolean} 是否完全容纳且无重叠
- */
-export function horizontalRangesFit(ranges, viewportLeft, viewportRight, gap = 18) {
-  const ordered = [...ranges].sort((a, b) => a.left - b.left);
-  if (ordered.some((range) => range.left < viewportLeft || range.right > viewportRight)) {
-    return false;
-  }
-  return ordered.every((range, index) => (
-    index === 0 || range.left - ordered[index - 1].right >= gap
-  ));
-}
-
-/**
- * 围绕原中心紧凑聚拢一组水平区间并消除相互重叠。
- * @param {Array<{ left: number, right: number }>} ranges 原始水平区间列表
- * @param {number} [gap=18] 区间最小净距
- * @returns {Array<object>} 紧凑排布后的区间副本列表
- */
-export function packHorizontalRanges(ranges, gap = 18) {
-  const ordered = [...ranges]
-    .map((range) => ({ ...range }))
-    .sort((a, b) => a.left - b.left || a.right - b.right);
-  if (ordered.length <= 1) return ordered;
-
-  const preferredCenter = (
-    Math.min(...ordered.map((range) => range.left))
-    + Math.max(...ordered.map((range) => range.right))
-  ) / 2;
-  let cursorRight = -Infinity;
-  for (const range of ordered) {
-    const width = Math.max(0, range.right - range.left);
-    range.left = Math.max(range.left, cursorRight + gap);
-    range.right = range.left + width;
-    cursorRight = range.right;
-  }
-
-  const packedCenter = (ordered[0].left + ordered.at(-1).right) / 2;
-  const centerShift = preferredCenter - packedCenter;
-  return ordered.map((range) => ({
-    ...range,
-    left: range.left + centerShift,
-    right: range.right + centerShift,
-  }));
-}
-
-// 按输入顺序向一个方向推开重叠范围。后续范围继承同一累计位移，
-// 因而同一方向上的节点始终一起移动，不会被分别重新打包。
-/**
- * 从左向右单向推开发生重叠的水平区间序列。
- * @param {Array<{ left: number, right: number }>} ranges 原始区间列表
- * @param {number} [gap=18] 最小间隔
- * @returns {Array<object>} 附加 `offset` 后的无重叠区间列表
- */
-export function pushOverlappingRanges(ranges, gap = 18) {
-  let cumulativeOffset = 0;
-  let previousRight = -Infinity;
-  return (ranges || []).map((range) => {
-    const left = range.left + cumulativeOffset;
-    if (Number.isFinite(previousRight) && left < previousRight + gap) {
-      cumulativeOffset += previousRight + gap - left;
-    }
-    const next = {
-      ...range,
-      left: range.left + cumulativeOffset,
-      right: range.right + cumulativeOffset,
-      offset: cumulativeOffset,
-    };
-    previousRight = next.right;
-    return next;
-  });
 }
 
 // 以实际纵向占位比较分支：深层伸出的节点不占用另一分支空着的上层。
@@ -509,6 +420,27 @@ export function relativeAffineMatrix(rootMatrix, elementMatrix) {
 }
 
 /**
+ * 计算横向同级折叠汇总格（`isRun`）所需的右下错层底牌层数（2–3 个错 1 层，4–9 个错 2 层，≥10 个错 3 层）。
+ * @param {number} count 折叠包含的同级机构数
+ * @returns {number} 错层底牌层数（0–3）
+ */
+export function rowRunStackLayerCount(count) {
+  const n = Number(count) || 0;
+  if (n < 2) return 0;
+  return n >= 10 ? 3 : n >= 4 ? 2 : 1;
+}
+
+/**
+ * 计算横向同级折叠汇总格因右下错层底牌新增的右侧几何外延像素值。
+ * @param {object|null} data 树节点数据对象
+ * @returns {number} 右侧额外像素偏移
+ */
+export function rowRunStackOffset(data) {
+  if (!data?.isRun || data?.isRunClose) return 0;
+  return rowRunStackLayerCount(data.memberTitles?.length || 0) * 3.2;
+}
+
+/**
  * 机构层级树纯几何布局引擎：基于 D3 树布局与真实几何包络执行制度组锚定、分支紧凑打包、空间避让与水平平移边界计算。
  */
 
@@ -518,7 +450,7 @@ export function relativeAffineMatrix(rootMatrix, elementMatrix) {
  */
 export function layoutHierarchy(root, {
   area, compositionGeometries, virtualSize, templatePolygonBounds, indicatorLayouts,
-  expandedInstitutionGroupIds, expandedHierarchyPath, showVirtualNodes, contentShift,
+  showVirtualNodes, contentShift,
   leftColumnFolded, INLINE_DETAIL_BOUNDS, INSTITUTION_BRANCH_GAP, ROW_RUN_CLOSE_WIDTH,
   NODE_VIEWPORT_OUTSET,
 }) {
@@ -544,9 +476,9 @@ export function layoutHierarchy(root, {
   const nodeRightExtent = (node) => {
     if (node.data.isRunClose) return ROW_RUN_CLOSE_WIDTH / 2;
     if (node.data.isVirtual) return virtualNodeWidth(node) / 2;
-    return compositionFor(node)
+    return (compositionFor(node)
       ? Math.max(17, compositionFor(node).right)
-      : 17;
+      : 17) + rowRunStackOffset(node.data);
   };
   d3.tree()
     .nodeSize([52, depthGap])
@@ -559,10 +491,6 @@ export function layoutHierarchy(root, {
   const areaCenterX = (area.left + area.right) / 2;
   const institutionGroupNodes = (root.children || []).filter(
     (node) => node.data.isInstitutionGroup
-  );
-  const expandedInstitutionGroupIdSet = new Set(expandedInstitutionGroupIds);
-  const expandedInstitutionGroupNodes = institutionGroupNodes.filter(
-    (node) => expandedInstitutionGroupIdSet.has(node.data.id)
   );
   const institutionGroupRowX = new Map();
   if (institutionGroupNodes.length) {
@@ -582,38 +510,21 @@ export function layoutHierarchy(root, {
 
   // 空间展开保持制度组及各分支的原始相对位置；超宽内容只通过整体平移浏览。
   const expandedBranchCenterX = new Map();
-  let focusedBranchNode = null;
   for (const expandedInstitutionGroupNode of institutionGroupNodes) {
     let branchCenterX = institutionGroupRowX.get(expandedInstitutionGroupNode.data.id)
       ?? areaCenterX;
-    if (expandedInstitutionGroupNode.descendants().length <= 1) {
-      expandedBranchCenterX.set(expandedInstitutionGroupNode.data.id, branchCenterX);
-      continue;
-    }
-    const branchNodes = expandedInstitutionGroupNode.descendants().slice(1);
-    // 已展开的分支始终全部保留，不再以单条展开路径为锚点。
-    const anchorId = expansionAnchorId(expandedHierarchyPath, true);
-    const branchFocus = branchNodes.find((node) => node.data.id === anchorId);
-    if (branchFocus) focusedBranchNode = branchFocus;
-    const minOffset = d3.min(
-      branchNodes,
-      (node) => node.x - expandedInstitutionGroupNode.x - nodeLeftExtent(node)
-    );
-    const maxOffset = d3.max(
-      branchNodes,
-      (node) => node.x - expandedInstitutionGroupNode.x + nodeRightExtent(node)
-    );
-    const branchWidth = maxOffset - minOffset;
-    const viewportWidth = area.right - area.left;
-    if (branchFocus) {
-      // 展开大机构时让它仍位于所属制度组正下方；超宽的下级树交给视口拖动，
-      // 不能为了塞满画布把父节点漂到相邻制度组下面。
-      branchCenterX = anchorBranchToGroup(
-        branchCenterX,
-        expandedInstitutionGroupNode.x,
-        branchFocus.x
+    if (institutionGroupNodes.length === 1 && expandedInstitutionGroupNode.descendants().length > 1) {
+      const branchNodes = expandedInstitutionGroupNode.descendants().slice(1);
+      const minOffset = d3.min(
+        branchNodes,
+        (node) => node.x - expandedInstitutionGroupNode.x - nodeLeftExtent(node)
       );
-    } else if (institutionGroupNodes.length === 1) {
+      const maxOffset = d3.max(
+        branchNodes,
+        (node) => node.x - expandedInstitutionGroupNode.x + nodeRightExtent(node)
+      );
+      const branchWidth = maxOffset - minOffset;
+      const viewportWidth = area.right - area.left;
       branchCenterX = branchWidth <= viewportWidth
         ? Math.max(
           area.left - minOffset,
@@ -705,7 +616,7 @@ export function layoutHierarchy(root, {
       ),
       right: x + (
         compositionFor(node) ? compositionFor(node).right : 17
-      ),
+      ) + rowRunStackOffset(node.data),
       top: y + (
         compositionFor(node)
           ? INLINE_DETAIL_BOUNDS.top
@@ -784,6 +695,9 @@ export function layoutHierarchy(root, {
   // 虚拟节点开启时按制度组打包；关闭后则直接按真实根机构打包。
   // 两种模式都必须让整条分支一起平移，否则点击展开真实机构后，各根分支
   // 仍可能互相覆盖。占位按实际高度分段，不把最深层宽度扩成整高矩形。
+  const visualBottomOf = (node, layout) => (
+    layout.bottom + (rowRunStackOffset(node.data) > 0 ? 6 : 0)
+  );
   const packingBranchNodes = hierarchyPackingBranches(
     root.children,
     showVirtualNodes,
@@ -799,7 +713,7 @@ export function layoutHierarchy(root, {
             left: layout.left ?? layout.x - (layout.width || 34) / 2,
             right: layout.right ?? layout.x + (layout.width || 34) / 2,
             top: layout.top,
-            bottom: layout.bottom,
+            bottom: visualBottomOf(node, layout),
           });
           const indicator = indicatorLayouts.get(node.data.id);
           if (indicator) {
@@ -857,33 +771,6 @@ export function layoutHierarchy(root, {
     }
   }
 
-  if (focusedBranchNode?.children?.length) {
-    const descendantLayouts = focusedBranchNode.descendants()
-      .slice(1)
-      .map((node) => nodeLayout.get(node));
-    const descendantLeft = d3.min(
-      descendantLayouts,
-      (layout) => layout.left ?? layout.x - (layout.width || 34) / 2
-    );
-    const descendantRight = d3.max(
-      descendantLayouts,
-      (layout) => layout.right ?? layout.x + (layout.width || 34) / 2
-    );
-    const descendantShift = fitRangeShift(
-      descendantLeft,
-      descendantRight,
-      area.left + 18,
-      area.right - 18
-    );
-    if (descendantShift) {
-      descendantLayouts.forEach((layout) => {
-        layout.x += descendantShift;
-        if (layout.left != null) layout.left += descendantShift;
-        if (layout.right != null) layout.right += descendantShift;
-      });
-    }
-  }
-
   // 视口边缘按观察红框的真实外沿计算，并留 3px 间隙，避免与裁剪边界重合。
   const nodeStrokeOutset = NODE_VIEWPORT_OUTSET;
   const horizontalBounds = [...nodeLayout.values()].map((layout) => ({
@@ -902,7 +789,7 @@ export function layoutHierarchy(root, {
     minPan = maxPan = (area.left + area.right) / 2 - (contentLeft + contentRight) / 2;
   }
   const contentTop = (d3.min([...nodeLayout.values()], (layout) => layout.top) ?? area.top) - NODE_VIEWPORT_OUTSET;
-  const contentBottom = (d3.max([...nodeLayout.values()], (layout) => layout.bottom) ?? area.bottom) + NODE_VIEWPORT_OUTSET;
+  const contentBottom = (d3.max([...nodeLayout.entries()], ([node, layout]) => visualBottomOf(node, layout)) ?? area.bottom) + NODE_VIEWPORT_OUTSET;
   const contentHeight = contentBottom - contentTop;
   const viewportHeight = area.bottom - area.top;
   const { minPan: minPanY, maxPan: maxPanY } = hierarchyPanBounds(

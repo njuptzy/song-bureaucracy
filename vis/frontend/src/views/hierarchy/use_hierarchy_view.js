@@ -36,8 +36,15 @@ export function createHierarchyRows({ queries, expansion, getSelection, getSnaps
       });
       state.cache = { year, timeline: getChangeTimeline(), edges, snapshot, chars, disappeared };
     }
-    const keep = new Set([...state.cache.chars.keys(), ...expansion.expandedHierarchyPath,
-      getSelection().selectedId, getSelection().observedId, expansion.lastExpandedHierarchyId].filter((id) => id != null));
+    const queryMatchedIds = getSelection().queryMatchedIds;
+    const keep = new Set([
+      ...state.cache.chars.keys(),
+      ...expansion.expandedHierarchyPath,
+      ...(queryMatchedIds ? [...queryMatchedIds] : []),
+      getSelection().selectedId,
+      getSelection().observedId,
+      expansion.lastExpandedHierarchyId,
+    ].filter((id) => id != null));
     return { year, chars: state.cache.chars, disappeared: state.cache.disappeared, keep };
   }
 
@@ -59,6 +66,7 @@ export function createHierarchyRows({ queries, expansion, getSelection, getSnaps
 
   function rowExistenceState(entityId) {
     const snapshot = getSnapshot();
+    if (snapshot?.undatedEntityIds?.has(entityId)) return "undated";
     if (snapshot?.weakPresumedEntityIds?.has(entityId)) return "weak";
     if (snapshot?.presumedEntityIds?.has(entityId)) return "presumed";
     if (snapshot?.possibleEntityIds?.has(entityId)) return "possible";
@@ -67,8 +75,15 @@ export function createHierarchyRows({ queries, expansion, getSelection, getSnaps
 
   function collapseRowChildren(parentKey, nodes, parentId = null, { force = false } = {}) {
     if (!state.current && !force) return nodes;
-    // 先按确定性分段（确定、推定、可能、弱推定，从左到右）；段内无变化的在前、合成一格，
-    // 有变化的与路径上的在后，各按归入该上级的先后。当年撤去的虚影排在“确定”段内。
+    // 先按确定性分段（确定、推定、可能、弱推定，从左到右）；段内 ≥2 个无变化的在前合成错层叠牌，
+    // 单个无变化机构保持原样直接可点选，不再套一层无意义的 1 机构折叠；已展开段在上方横梁挂收起胶囊，不占机构列。
+    const cleanedNodes = nodes.map((node) => {
+      if (!node || (!("openRunKey" in node) && !("openRunCount" in node))) return node;
+      const copy = { ...node };
+      delete copy.openRunKey;
+      delete copy.openRunCount;
+      return copy;
+    });
     const stateOf = (node) => (node.isGhost || node.isVirtual ? "certain" : rowExistenceState(node.id));
     const joinOf = (node) => {
       const id = node.isGhost ? node.ghostOf : node.id;
@@ -77,48 +92,39 @@ export function createHierarchyRows({ queries, expansion, getSelection, getSnaps
     const isKept = (node) => node.isGhost || node.isVirtual || node.isRun
       || state.current?.keep.has(node.id) || node.id === getSelection().selectedId || node.id === getSelection().observedId
       || Boolean(node.children?.length);
-    const ordered = orderRow(nodes, { stateOf, joinOf, isKept });
-    // 已点开的段：给其中各机构记下段键，供在段首放“收起”小牌。
-    for (const item of collapseRuns(ordered, isKept, { minRun: 1, parentKey: String(parentKey), groupOf: stateOf })) {
-      if (item.isRun && state.openRuns.has(item.key)) item.members.forEach((member) => { member.openRunKey = item.key; });
+    const ordered = orderRow(cleanedNodes, { stateOf, joinOf, isKept });
+    const openMetaById = new Map();
+    for (const item of collapseRuns(ordered, isKept, { minRun: 2, parentKey: String(parentKey), groupOf: stateOf })) {
+      if (item.isRun && state.openRuns.has(item.key)) {
+        for (const member of item.members) {
+          openMetaById.set(member.id, { openRunKey: item.key, openRunCount: item.members.length });
+        }
+      }
     }
-    // 每一行都按变化收起，整行无事也收成一格，点开就地铺回；合并格不跨确定性分段。
-    // 无变化的不论几个都合并（一个也成格），只留有变化的与当前路径上的机构单独画出。
-    // 点开的段在原合并格的位置留一块窄牌“收起”，铺回的机构紧随其后，点它合回一格。
-    const closed = new Set();
     return collapseRuns(ordered, isKept, {
-      minRun: 1,
+      minRun: 2,
       parentKey: String(parentKey),
       isOpen: (key) => state.openRuns.has(key),
       groupOf: stateOf,
-    }).flatMap((item) => {
-      const key = item.openRunKey;
-      if (item.isRun || !key || !state.openRuns.has(key) || closed.has(key)) return [item];
-      closed.add(key);
-      return [{
-        id: `runclose:${key}`,
-        isRun: true,
-        isRunClose: true,
-        runKey: key,
-        title: "收起",
-        memberTitles: [],
-        memberStates: [stateOf(item)],
-        childCount: 0,
-        hiddenCount: 0,
-        children: [],
-      }, item];
-    }).map((item) => (item.isRun && !item.isRunClose ? {
-      id: `run:${item.key}`,
-      isRun: true,
-      runKey: item.key,
-      title: runTitle(item.members[0].title, item.members.length),
-      memberEntityIds: item.members.map((member) => member.id),
-      memberTitles: item.members.map((member) => member.title),
-      memberStates: item.members.map((member) => rowExistenceState(member.id)),
-      childCount: 0,
-      hiddenCount: 0,
-      children: [],
-    } : item));
+    }).map((item) => {
+      if (item.isRun && !item.isRunClose) {
+        return {
+          id: `run:${item.key}`,
+          isRun: true,
+          runKey: item.key,
+          representativeTitle: item.members[0].title,
+          title: runTitle(item.members[0].title, item.members.length),
+          memberEntityIds: item.members.map((member) => member.id),
+          memberTitles: item.members.map((member) => member.title),
+          memberStates: item.members.map((member) => rowExistenceState(member.id)),
+          childCount: 0,
+          hiddenCount: 0,
+          children: [],
+        };
+      }
+      const meta = openMetaById.get(item.id);
+      return meta ? { ...item, ...meta } : item;
+    });
   }
   return { state, buildRowCollapse, addRowCollapseGhosts, rowExistenceState, collapseRowChildren };
 }
@@ -243,24 +249,31 @@ function appendNodeChangeIndicator(nodeGroup, node, hitBounds, geometry = hierar
 
 function stylePossibleInstitutionNode(nodeGroup, entityId, label) {
   const snapshot = getState().snapshot;
-  // 推定存在（最后一条记载之后）画实线框并按推定强弱淡化；虚线框只表示记载时间不精确的“可能存在”。
-  const presumed = Boolean(snapshot?.presumedEntityIds?.has(entityId));
+  // 推定存在（最后一条记载之后）画实线框并按推定强弱淡化；粗虚线表示模糊时期“可能存在”；极淡细点虚线表示“原文未载时间”。
+  const undated = Boolean(snapshot?.undatedEntityIds?.has(entityId));
+  const presumed = !undated && Boolean(snapshot?.presumedEntityIds?.has(entityId));
   const weakPresumed = presumed && Boolean(snapshot?.weakPresumedEntityIds?.has(entityId));
-  const possible = !presumed && Boolean(snapshot?.possibleEntityIds?.has(entityId));
+  const possible = !undated && !presumed && Boolean(snapshot?.possibleEntityIds?.has(entityId));
+  nodeGroup.classList.toggle("is-undated-entity", undated);
   nodeGroup.classList.toggle("is-possible-entity", possible);
   nodeGroup.classList.toggle("is-presumed-entity", presumed && !weakPresumed);
   nodeGroup.classList.toggle("is-weak-presumed-entity", weakPresumed);
-  if (possible) nodeGroup.dataset.existence = "possible";
+  if (undated) nodeGroup.dataset.existence = "undated";
+  else if (possible) nodeGroup.dataset.existence = "possible";
   else delete nodeGroup.dataset.existence;
   const spine = label?.parentElement;
   spine?.querySelectorAll("polygon.cls-25, g.cls-81 > polygon.cls-33")
-    .forEach(outline => outline.classList.toggle("possible-existence-outline", possible));
+    .forEach(outline => {
+      outline.classList.toggle("possible-existence-outline", possible);
+      outline.classList.toggle("undated-existence-outline", undated);
+    });
 }
 
 function parentStatusMark(entityId) {
   const snapshot = getState().snapshot;
   if (snapshot?.independentIds?.has(entityId)) return "independent";
   if (snapshot?.unparentedIds?.has(entityId)) return "unparented";
+  if (snapshot?.undatedEntityIds?.has(entityId)) return "undated";
   return null;
 }
 
@@ -317,7 +330,7 @@ export function refreshNodeIndicators(svg, contexts, append) {
  * composition/steps/observation are lazy feature ports, avoiding initialization cycles.
  * Historical algorithms remain in model/layout modules; actions cross back to the shell.
  */
-export function useHierarchyView({ data, state, layout, composition, steps, observation, actions }) {
+export function useHierarchyView({ data, state, layout, composition, steps, observation, actions, dynamicQuery = () => null }) {
   const { selectedCategory, viewMode, selectedId, rowCollapseEnabled, showVirtualNodes, stepReveal,
     timelineSelectionActive, selectedRange, intraYearAnchorId, hierarchyReturnNotice, changeTrackGroup,
     hierarchySelectedLink, stripSelectedRelation, expandedDetailId, inlineDetailOfficialId,
@@ -346,14 +359,83 @@ export function useHierarchyView({ data, state, layout, composition, steps, obse
   function hierarchyTemplates(...args) { return hierarchyPresentation.hierarchyTemplates(...args); }
   function hideHierarchyChangeHover(...args) { return hierarchyPresentation.hideHierarchyChangeHover(...args); }
   function renderHierarchyNodeLayer(...args) { return hierarchyNodeRenderer.render(...args); }
+  let queryVisibleCache = { query: null, edges: null, snapshot: null, category: null, selectedId: null, visibleIds: null };
+  function resolveCompareGhostParents(ghost, snapIds, category) {
+    const idx = data.index();
+    const entityMap = idx.entityMap;
+    const collectives = idx.collectiveEntityIds;
+    const seats = idx.seatEntityIds;
+    return (ghost.baseParents || []).filter((pid) => {
+      if (!snapIds.has(pid) || collectives.has(pid) || seats.has(pid)) return false;
+      const parent = entityMap.get(pid);
+      if (!parent || parent.type !== "机构") return false;
+      return (parent.category || "中央机构") === category;
+    });
+  }
+  function resolveQueryVisibleIds(query, edges, snapshot, category, currentSelectedId = null) {
+    if (!query?.active || query.displayMode !== "filter") return null;
+    if (
+      queryVisibleCache.query === query
+      && queryVisibleCache.edges === edges
+      && queryVisibleCache.snapshot === snapshot
+      && queryVisibleCache.category === category
+      && queryVisibleCache.selectedId === currentSelectedId
+    ) {
+      return queryVisibleCache.visibleIds;
+    }
+    // 仅看命中模式：严格保留命中机构、当前选中实体、双年对照裁撤虚影及其真实上级祖先骨架，不伪造任何父子边
+    const parentsByChild = new Map();
+    for (const edge of edges || []) {
+      if (!parentsByChild.has(edge.child)) parentsByChild.set(edge.child, []);
+      parentsByChild.get(edge.child).push(edge.parent);
+    }
+    const keepVisible = new Set();
+    const stack = [...(query.snapshotMatchedEntityIds || [])];
+    const snapIds = snapshot?.entityIds || new Set();
+    if (currentSelectedId != null) {
+      const selectedEntity = data.index().entityMap.get(currentSelectedId);
+      if (selectedEntity?.type === "机构" && snapIds.has(currentSelectedId)) {
+        stack.push(currentSelectedId);
+      } else if (selectedEntity && selectedEntity.type !== "机构") {
+        const aff = (snapshot?.staffEdges || []).find((edge) => edge.official === currentSelectedId && snapIds.has(edge.org));
+        if (aff) stack.push(aff.org);
+      }
+    }
+    if (query.compare?.active && query.compare.visibleRemovedGhosts?.length) {
+      for (const ghost of query.compare.visibleRemovedGhosts) {
+        keepVisible.add(ghost.id);
+        for (const parentId of resolveCompareGhostParents(ghost, snapIds, category)) {
+          stack.push(parentId);
+        }
+      }
+    }
+    while (stack.length) {
+      const id = stack.pop();
+      if (keepVisible.has(id)) continue;
+      keepVisible.add(id);
+      for (const parentId of parentsByChild.get(id) || []) {
+        if (!keepVisible.has(parentId)) stack.push(parentId);
+      }
+    }
+    queryVisibleCache = { query, edges, snapshot, category, selectedId: currentSelectedId, visibleIds: keepVisible };
+    return keepVisible;
+  }
 const hierarchyModel = createHierarchyModel({
   getData: () => data.read(),
   getIndex: () => ({ entityMap: data.index().entityMap, collectiveEntityIds: data.index().collectiveEntityIds, seatEntityIds: data.index().seatEntityIds, institutionGroupNames: data.index().institutionGroupNames }),
   getSnapshot: () => data.snapshot(), getEdges: () => data.edges(),
-  getSelection: () => ({ category: selectedCategory.value, viewMode: viewMode.value,
-    selectedId: selectedId.value, observedId: observedEntityId(), year: data.year(),
-    rowCollapseEnabled: rowCollapseEnabled.value, showVirtualNodes: showVirtualNodes.value,
-    stepReveal: stepReveal.value, visibleEntityIds: steps().controller.state.visibleIds }),
+  getSelection: () => {
+    const query = dynamicQuery?.();
+    const stepVisibleIds = steps().controller.state.visibleIds;
+    const queryVisibleIds = stepVisibleIds
+      ? null
+      : resolveQueryVisibleIds(query, data.edges(), data.snapshot(), selectedCategory.value, selectedId.value);
+    return { category: selectedCategory.value, viewMode: viewMode.value,
+      selectedId: selectedId.value, observedId: observedEntityId(), year: data.year(),
+      rowCollapseEnabled: rowCollapseEnabled.value, showVirtualNodes: showVirtualNodes.value,
+      stepReveal: stepReveal.value, visibleEntityIds: stepVisibleIds || queryVisibleIds,
+      queryMatchedIds: query?.active ? query.snapshotMatchedEntityIds : null };
+  },
   getChangeTimeline: () => data.timeline(), getGhostPlan: () => steps().controller.state.ghostPlan, ghostTreeNode,
   onYearExpanded: () => { hierarchyPan.x = 0; hierarchyPan.y = 0; },
 });
@@ -412,13 +494,40 @@ const nodeSelectionController = createNodeSelectionController({
 });
 
 const hierarchyNodeRenderer = createHierarchyNodeLayerRenderer({
-  readState: () => ({ selectedId: selectedId.value, previewId: layout().previewId,
-    titleColor: VIRTUAL_TITLE_TEXT, relationSelected: Boolean(hierarchySelectedLink.value || stripSelectedRelation.value), stepMarks: stepRevealMarks() }),
+  readState: () => {
+    const query = dynamicQuery?.();
+    return { selectedId: selectedId.value, previewId: layout().previewId,
+      titleColor: VIRTUAL_TITLE_TEXT, relationSelected: Boolean(hierarchySelectedLink.value || stripSelectedRelation.value),
+      stepMarks: stepRevealMarks(),
+      queryActive: Boolean(query?.active),
+      queryDisplayMode: query?.displayMode || "filter",
+      queryMatchedIds: query?.active ? query.snapshotMatchedEntityIds : null,
+      queryExcludedIds: query?.active ? query.excludedByEpistemicIds : null,
+      queryDiffMap: query?.compare?.active ? query.compare.diffByEntityId : null,
+      queryCompareYears: query?.compare?.active ? [query.compare.baseYear, query.compare.targetYear] : null };
+  },
   readNode: (node, state) => {
     const { id, isVirtual, isGhost, ghostOf } = node.data;
     const isExpanded = node.data.isInstitutionGroup ? hierarchyExpansion.expandedInstitutionGroupIds.includes(id)
       : isVirtual ? !hierarchyExpansion.collapsedHierarchyIds.has(id) : hierarchyExpansion.expandedHierarchyPath.includes(id);
     const highlighted = !isVirtual && id === jumpHighlightId.value && selectedId.value === jumpHighlightId.value;
+    const isRealEntity = !isVirtual && !isGhost && !node.data.isRun && !node.data.isRunClose;
+    const queryMatched = Boolean(state.queryActive && isRealEntity && state.queryMatchedIds?.has(id));
+    const queryExcluded = Boolean(state.queryActive && isRealEntity && !queryMatched && state.queryExcludedIds?.has(id));
+    const queryDiff = queryMatched && state.queryDiffMap ? (state.queryDiffMap.get(id) || null) : null;
+    const runHasMatched = Boolean(node.data.isRun && !node.data.isRunClose
+      && (node.data.memberEntityIds || []).some((memberId) => state.queryMatchedIds?.has(memberId)));
+    const unmatchedReal = Boolean(state.queryActive && isRealEntity && !queryMatched && !queryExcluded && id !== selectedId.value);
+    // 仅命中模式下，留在树里的未命中实节点是存续上级骨架，保持清晰墨色，避免和「裁撤」虚影混淆；高亮模式才淡化背景同级。
+    const queryAncestor = Boolean(unmatchedReal && state.queryDisplayMode === "filter");
+    const queryDimmed = Boolean(
+      state.queryActive
+      && (
+        (unmatchedReal && state.queryDisplayMode !== "filter")
+        || (node.data.isRun && !node.data.isRunClose && !runHasMatched)
+        || node.data.isRunClose
+      ),
+    );
     return { skip: isCategoryTitleNode(node), selected: id === selectedId.value,
       observed: id === observedNodeId() || (!isGhost && isRenamedObserved(id)), ghostObserved: ghostOf === observedEntityId(),
       stepMark: state.stepMarks.get(id), parentStatus: !isGhost && !isVirtual ? parentStatusMark(id) : null,
@@ -426,6 +535,13 @@ const hierarchyNodeRenderer = createHierarchyNodeLayerRenderer({
       jumpPulsing: highlighted ? performance.now() - layout().highlightStartedAt < JUMP_HIGHLIGHT_PULSE_MS : null,
       compositionAvailable: !isGhost && !node.data.isRun && !node.data.isRunClose && !isCategoryTitleNode(node) && composition().inline.inlineCompositionGeometry(id).staff.length > 0,
       isExpanded,
+      queryMatched,
+      queryExcluded,
+      queryAncestor,
+      queryDimmed,
+      queryDiffKind: queryDiff?.kind || null,
+      queryDiffDetail: queryDiff,
+      queryCompareYears: state.queryCompareYears,
     };
   },
   runs: { node: renderRowRunNode, close: renderRowRunClose },
@@ -446,15 +562,37 @@ const hierarchyRenderer = createHierarchyRenderer({
     addRowCollapseGhosts(steps().controller.state.ghostPlan);
     addObservedAbsentGhost(steps().controller.state.ghostPlan, data.snapshot());
     removeWithdrawnGhostPositions(steps().controller.state.ghostPlan);
+    const query = dynamicQuery?.();
+    if (query?.active && query.compare?.active && query.compare.visibleRemovedGhosts?.length) {
+      const plan = steps().controller.state.ghostPlan;
+      const snapIds = data.snapshot()?.entityIds || new Set();
+      const cat = selectedCategory.value;
+      for (const ghost of query.compare.visibleRemovedGhosts) {
+        if (ghost.category !== cat || snapIds.has(ghost.id)) continue;
+        const survivingParents = resolveCompareGhostParents(ghost, snapIds, cat);
+        if (survivingParents.length) {
+          for (const pid of survivingParents) {
+            if (!plan.childGhosts.has(pid)) plan.childGhosts.set(pid, []);
+            if (!plan.childGhosts.get(pid).some((item) => item.id === ghost.id)) {
+              plan.childGhosts.get(pid).push({ id: ghost.id, tag: "裁撤" });
+            }
+          }
+        } else if (!plan.rootGhosts.has(ghost.id)) {
+          plan.rootGhosts.set(ghost.id, "裁撤");
+        }
+      }
+    }
     return categoryForestData(selectedCategory.value);
   },
   orderForest: actions.orderForest, onMoveGhostIds: ids => { ghostIdsWithMoveArrow = ids; },
   compositionGeometry: id => id === expandedDetailId.value || composition().model.stepCompositionOfficials(id).size ? composition().inline.inlineCompositionGeometry(id) : null,
   indicatorGeometry: hierarchyChangeIndicatorGeometry, renderNodes: renderHierarchyNodeLayer,
   readFrame: () => {
+    const snapshot = data.snapshot();
     const relationRows = new Map((data.read().timelineRelations || []).map(row => [String(row.id), row]));
-    const edges = new Map((data.snapshot()?.hierarchyEdges || []).map(edge => [`${edge.parent}:${edge.child}`, edge]));
+    const edges = new Map((snapshot?.hierarchyEdges || []).map(edge => [`${edge.parent}:${edge.child}`, edge]));
     return { expandedDetailId: expandedDetailId.value, bracketColor: VIRTUAL_GROUP_BRACKET,
+      snapshot, hierarchyEdges: hierarchyEdgesForView(),
       layout: {
         ...layout(),
         showVirtualNodes: showVirtualNodes.value,
@@ -462,7 +600,7 @@ const hierarchyRenderer = createHierarchyRenderer({
       },
       readLink: relation => {
         const edge = relation ? edges.get(`${relation.sourceId}:${relation.targetId}`) : null;
-        return { edge, encoding: edge ? hierarchyTimeEncoding(edge, data.index().timepointRowById, relationRows, data.index().entityMap, data.snapshot()?.moment) : null,
+        return { edge, encoding: edge ? hierarchyTimeEncoding(edge, data.index().timepointRowById, relationRows, data.index().entityMap, snapshot?.moment) : null,
           selected: relation && hierarchySelectedLink.value?.parentId === relation.sourceId && hierarchySelectedLink.value?.childId === relation.targetId };
       },
     };

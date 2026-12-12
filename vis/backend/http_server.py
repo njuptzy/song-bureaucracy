@@ -25,6 +25,17 @@ from evidence_review import EvidenceReviewError  # noqa: E402
 from institution_evolution import InstitutionEvolutionError  # noqa: E402
 from phase_summary import PhaseSummaryError  # noqa: E402
 from query_planner import QueryPlannerError  # noqa: E402
+from revision_agent import (  # noqa: E402
+    AgentToolbox,
+    DEFAULT_SESSION_STORE,
+    RevisionAgentError,
+    agent_llm_status,
+    execute_approved_proposals,
+    list_agent_tools,
+    respond_session_write,
+    run_revision_agent,
+    send_session_message,
+)
 from revision_store import RevisionError  # noqa: E402
 from source_linking.service import lookup as lookup_source_links  # noqa: E402
 
@@ -112,6 +123,42 @@ def make_handler_class(runtime):
                 "application/json; charset=utf-8",
             )
 
+        def _stream_agent_sse(self, runner):
+            """以 Server-Sent Events (`text/event-stream`) 逐事件流式推送 ScribeAgent 思考、工具调用与文本增量。"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def _write_event(ev: dict):
+                chunk = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(chunk)
+                self.wfile.flush()
+
+            try:
+                snapshot = runner(_write_event)
+                _write_event({"type": "done", "snapshot": snapshot})
+            except RevisionAgentError as exc:
+                try:
+                    _write_event({"type": "error", "error": str(exc), "code": exc.code, "status": exc.status})
+                except OSError:
+                    pass
+            except RevisionError as exc:
+                try:
+                    _write_event({"type": "error", "error": str(exc), "code": exc.code, "status": exc.status})
+                except OSError:
+                    pass
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                try:
+                    _write_event({"type": "error", "error": f"校订代理会话执行失败：{exc}", "code": "agent_failed", "status": 500})
+                except OSError:
+                    pass
+
         def _read_json(self) -> dict:
             """读取并校验请求体为不超过 2 MB 的 UTF-8 JSON 对象字典。
 
@@ -144,6 +191,8 @@ def make_handler_class(runtime):
                 self._send_json(200, callback())
             except RevisionError as exc:
                 self._send_json(exc.status, exc.payload())
+            except RevisionAgentError as exc:
+                self._send_json(exc.status, {"error": str(exc), "code": exc.code})
             except Exception as exc:  # noqa: BLE001
                 import traceback
                 traceback.print_exc()
@@ -219,6 +268,35 @@ def make_handler_class(runtime):
                 "/api/design/fzqing.ttf": runtime.DESIGN_FZQING_FONT,
                 "/api/design/adobe-song.otf": runtime.DESIGN_ADOBE_SONG_FONT,
             }
+            if path == "/api/agent/revision/tools":
+                self._send_json(200, {
+                    "tools": list_agent_tools(),
+                    "llm": agent_llm_status(),
+                })
+                return
+            if path == "/api/agent/revision/sessions":
+                store = runtime.get_agent_memory_store()
+                self._send_json(200, {"ok": True, "sessions": store.list_sessions(limit=30)})
+                return
+            agent_sess_match = re.fullmatch(r"/api/agent/revision/sessions/([A-Za-z0-9_-]{4,64})", path)
+            if agent_sess_match:
+                runtime.get_agent_memory_store()
+                sess = DEFAULT_SESSION_STORE.get(agent_sess_match.group(1))
+                if sess is None:
+                    self._send_json(404, {"error": "会话不存在", "code": "SESSION_NOT_FOUND"})
+                    return
+                self._send_json(200, sess.snapshot())
+                return
+            if path == "/api/agent/revision/memories":
+                store = runtime.get_agent_memory_store()
+                self._send_json(200, {"ok": True, "memories": store.list_memories()})
+                return
+            if path == "/api/agent/revision/adjudications":
+                store = runtime.get_agent_memory_store()
+                raw_eid = query.get("entity_id", [""])[0].strip()
+                eid = int(raw_eid) if raw_eid.isdigit() else None
+                self._send_json(200, {"ok": True, "adjudications": store.list_adjudications(entity_id=eid)})
+                return
             if path in design_files:
                 content_type = {
                     ".svg": "image/svg+xml",
@@ -525,8 +603,9 @@ def make_handler_class(runtime):
             if path in ("", "/"):
                 path = "/index.html"
             safe = Path(*[p for p in path.split("/") if p not in ("", "..")])
-            target = (runtime.DIST_DIR / safe).resolve()
-            if not str(target).startswith(str(runtime.DIST_DIR.resolve())) or not target.is_file():
+            dist = runtime.DIST_DIR.resolve()
+            target = (dist / safe).resolve()
+            if not target.is_relative_to(dist) or not target.is_file():
                 # 缺失的构建资源必须直接 404：不能回退成 index.html。否则浏览器会把
                 # HTML 当作脚本执行（还按 assets 规则缓存一年），页面会一直白屏，
                 # 而且刷新也救不回来。
@@ -539,8 +618,8 @@ def make_handler_class(runtime):
                     )
                     return
                 # SPA 回退
-                target = runtime.DIST_DIR / "index.html"
-                if not target.is_file():
+                target = (dist / "index.html").resolve()
+                if not target.is_relative_to(dist) or not target.is_file():
                     self._send(503, "dist/ 不存在，请先运行 pnpm build".encode(), "text/plain; charset=utf-8")
                     return
             ctype = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
@@ -604,6 +683,254 @@ def make_handler_class(runtime):
                     self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.retryable})
                 except Exception:
                     self._send_json(500, {"error": "阶段生成失败，请重试", "code": "phase_failed", "retryable": True})
+                return
+            if path == "/api/agent/revision/session/message":
+                fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+                origin = self.headers.get("Origin", "")
+                host = self.headers.get("Host", "")
+                if fetch_site == "cross-site" or (origin and urlparse(origin).netloc != host):
+                    self._send_json(403, {"error": "不允许跨站调用校订代理会话", "code": "forbidden", "retryable": False})
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {"error": "请求必须使用 application/json", "code": "invalid_content_type", "retryable": False})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 65536:
+                    self._send_json(413 if length > 65536 else 400, {"error": "会话请求体不合法", "code": "invalid_request", "retryable": False})
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"error": "会话请求体不是有效 JSON", "code": "invalid_request", "retryable": False})
+                    return
+                runtime.get_agent_memory_store()
+                want_stream = bool(payload.get("stream")) or "text/event-stream" in (self.headers.get("Accept") or "").lower()
+                if want_stream:
+                    self._stream_agent_sse(
+                        lambda emit_ev: send_session_message(
+                            message=payload.get("message", ""),
+                            entries_db=runtime.ENTRIES_DB,
+                            dict_db=runtime.DICT_DB,
+                            dict_table=runtime.DICT_TABLE,
+                            session_id=payload.get("session_id"),
+                            context=payload.get("context") if isinstance(payload.get("context"), dict) else None,
+                            revision_store=runtime.get_revision_store(),
+                            source_links_db=runtime.SOURCE_LINKS_DB,
+                            evolution_loader=runtime.get_institution_evolution_payload,
+                            sandbox_evolution_loader=runtime.build_sandbox_institution_evolution_payload,
+                            on_event=emit_ev,
+                        )
+                    )
+                    return
+                try:
+                    result = send_session_message(
+                        message=payload.get("message", ""),
+                        entries_db=runtime.ENTRIES_DB,
+                        dict_db=runtime.DICT_DB,
+                        dict_table=runtime.DICT_TABLE,
+                        session_id=payload.get("session_id"),
+                        context=payload.get("context") if isinstance(payload.get("context"), dict) else None,
+                        revision_store=runtime.get_revision_store(),
+                        source_links_db=runtime.SOURCE_LINKS_DB,
+                        evolution_loader=runtime.get_institution_evolution_payload,
+                        sandbox_evolution_loader=runtime.build_sandbox_institution_evolution_payload,
+                    )
+                    self._send_json(200, result)
+                except RevisionAgentError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.status >= 500})
+                except Exception as exc:
+                    self._send_json(500, {"error": f"校订代理会话执行失败：{exc}", "code": "agent_failed", "retryable": True})
+                return
+            if path == "/api/agent/revision/session/respond":
+                fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+                origin = self.headers.get("Origin", "")
+                host = self.headers.get("Host", "")
+                if fetch_site == "cross-site" or (origin and urlparse(origin).netloc != host):
+                    self._send_json(403, {"error": "不允许跨站确认校订操作", "code": "forbidden", "retryable": False})
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {"error": "请求必须使用 application/json", "code": "invalid_content_type", "retryable": False})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 262144:
+                    self._send_json(413 if length > 262144 else 400, {"error": "确认请求体不合法", "code": "invalid_request", "retryable": False})
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"error": "确认请求体不是有效 JSON", "code": "invalid_request", "retryable": False})
+                    return
+                runtime.get_agent_memory_store()
+                want_stream = bool(payload.get("stream")) or "text/event-stream" in (self.headers.get("Accept") or "").lower()
+                if want_stream:
+                    self._stream_agent_sse(
+                        lambda emit_ev: respond_session_write(
+                            session_id=str(payload.get("session_id") or ""),
+                            call_id=str(payload.get("call_id") or ""),
+                            decision=str(payload.get("decision") or ""),
+                            entries_db=runtime.ENTRIES_DB,
+                            dict_db=runtime.DICT_DB,
+                            dict_table=runtime.DICT_TABLE,
+                            revision_store=runtime.get_revision_store(),
+                            source_links_db=runtime.SOURCE_LINKS_DB,
+                            evolution_loader=runtime.get_institution_evolution_payload,
+                            sandbox_evolution_loader=runtime.build_sandbox_institution_evolution_payload,
+                            edited_proposal=payload.get("edited_proposal") if isinstance(payload.get("edited_proposal"), dict) else None,
+                            cancel_reason=str(payload.get("cancel_reason") or ""),
+                            continue_loop=payload.get("continue_loop", True) is not False,
+                            on_event=emit_ev,
+                        )
+                    )
+                    return
+                try:
+                    self._revision_call(
+                        lambda: respond_session_write(
+                            session_id=str(payload.get("session_id") or ""),
+                            call_id=str(payload.get("call_id") or ""),
+                            decision=str(payload.get("decision") or ""),
+                            entries_db=runtime.ENTRIES_DB,
+                            dict_db=runtime.DICT_DB,
+                            dict_table=runtime.DICT_TABLE,
+                            revision_store=runtime.get_revision_store(),
+                            source_links_db=runtime.SOURCE_LINKS_DB,
+                            evolution_loader=runtime.get_institution_evolution_payload,
+                            sandbox_evolution_loader=runtime.build_sandbox_institution_evolution_payload,
+                            edited_proposal=payload.get("edited_proposal") if isinstance(payload.get("edited_proposal"), dict) else None,
+                            cancel_reason=str(payload.get("cancel_reason") or ""),
+                            continue_loop=payload.get("continue_loop", True) is not False,
+                        )
+                    )
+                except RevisionAgentError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.status >= 500})
+                return
+            if path == "/api/agent/revision/memories":
+                try:
+                    payload = self._read_json()
+                    store = runtime.get_agent_memory_store()
+                    if payload.get("id") is not None and "enabled" in payload:
+                        item = store.toggle_memory(int(payload["id"]), bool(payload["enabled"]))
+                        if item is None:
+                            self._send_json(404, {"error": "记忆条目不存在", "code": "NOT_FOUND"})
+                            return
+                        self._send_json(200, {"ok": True, "memory": item, "memories": store.list_memories()})
+                    else:
+                        item = store.add_memory(
+                            str(payload.get("content") or ""),
+                            category=str(payload.get("category") or "curation_rule"),
+                            source="user",
+                        )
+                        self._send_json(200, {"ok": True, "memory": item, "memories": store.list_memories()})
+                except (RevisionError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc), "code": "INVALID_MEMORY"})
+                return
+            if path == "/api/agent/revision/adjudications/delete":
+                origin = self.headers.get("Origin", "")
+                if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site" or (origin and urlparse(origin).netloc != self.headers.get("Host", "")):
+                    self._send_json(403, {"error": "不允许跨站操作检核裁决", "code": "forbidden", "retryable": False})
+                    return
+                try:
+                    payload = self._read_json()
+                    issue_id = str(payload.get("issue_id") or "").strip()
+                    if not issue_id:
+                        self._send_json(400, {"error": "issue_id 不能为空", "code": "INVALID_ADJUDICATION"})
+                        return
+                    store = runtime.get_agent_memory_store()
+                    deleted = store.delete_adjudication(issue_id)
+                    self._send_json(200, {"ok": True, "deleted": deleted, "adjudications": store.list_adjudications()})
+                except (RevisionError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc), "code": "INVALID_ADJUDICATION"})
+                return
+            if path == "/api/agent/revision/run":
+                fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+                origin = self.headers.get("Origin", "")
+                host = self.headers.get("Host", "")
+                if fetch_site == "cross-site" or (origin and urlparse(origin).netloc != host):
+                    self._send_json(403, {"error": "不允许跨站调用数据校订代理", "code": "forbidden", "retryable": False})
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {"error": "请求必须使用 application/json", "code": "invalid_content_type", "retryable": False})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 65536:
+                    self._send_json(413 if length > 65536 else 400, {"error": "校订代理请求体不合法", "code": "invalid_request", "retryable": False})
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"error": "校订代理请求体不是有效 JSON", "code": "invalid_request", "retryable": False})
+                    return
+                try:
+                    result = run_revision_agent(
+                        goal=payload.get("goal", ""),
+                        entries_db=runtime.ENTRIES_DB,
+                        dict_db=runtime.DICT_DB,
+                        dict_table=runtime.DICT_TABLE,
+                        context=payload.get("context") if isinstance(payload.get("context"), dict) else None,
+                        feedback=payload.get("feedback", ""),
+                        prior_proposals=payload.get("prior_proposals") if isinstance(payload.get("prior_proposals"), list) else None,
+                        max_steps=payload.get("max_steps", 8),
+                        revision_store=runtime.get_revision_store(),
+                        evolution_loader=runtime.get_institution_evolution_payload,
+                        sandbox_evolution_loader=runtime.build_sandbox_institution_evolution_payload,
+                    )
+                    self._send_json(200, result)
+                except RevisionAgentError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": exc.status >= 500})
+                except Exception as exc:
+                    self._send_json(500, {"error": f"校订代理执行失败：{exc}", "code": "agent_failed", "retryable": True})
+                return
+            if path in {"/api/agent/revision/execute", "/api/agent/revision/apply"}:
+                fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+                origin = self.headers.get("Origin", "")
+                host = self.headers.get("Host", "")
+                if fetch_site == "cross-site" or (origin and urlparse(origin).netloc != host):
+                    self._send_json(403, {"error": "不允许跨站执行修订工具", "code": "forbidden", "retryable": False})
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {"error": "请求必须使用 application/json", "code": "invalid_content_type", "retryable": False})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 262144:
+                    self._send_json(413 if length > 262144 else 400, {"error": "执行提案请求体不合法", "code": "invalid_request", "retryable": False})
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"error": "执行提案请求体不是有效 JSON", "code": "invalid_request", "retryable": False})
+                    return
+                try:
+                    self._revision_call(
+                        lambda: execute_approved_proposals(
+                            runtime.get_revision_store(),
+                            toolbox=AgentToolbox(
+                                runtime.ENTRIES_DB, runtime.DICT_DB, revision_store=runtime.get_revision_store(),
+                                evolution_loader=runtime.get_institution_evolution_payload,
+                                sandbox_evolution_loader=runtime.build_sandbox_institution_evolution_payload,
+                                memory_store=runtime.get_agent_memory_store(),
+                            ),
+                            proposals=payload.get("proposals") or [],
+                            goal=payload.get("goal", ""),
+                            label=payload.get("label", ""),
+                        )
+                    )
+                except RevisionAgentError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": False})
                 return
             if path == "/api/query-plan":
                 fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
@@ -781,8 +1108,28 @@ def make_handler_class(runtime):
             self._revision_call(callback)
 
         def do_DELETE(self):
-            """处理删除指定 HEAD 提交记录或定点移除单组修订草稿操作的 DELETE 请求。"""
+            """处理删除指定 HEAD 提交记录、定点移除单组修订草稿或删除代理会话/记忆的 DELETE 请求。"""
             path = urlparse(self.path).path
+            agent_sess_del = re.fullmatch(r"/api/agent/revision/sessions/([A-Za-z0-9_-]{4,64})", path)
+            if agent_sess_del:
+                origin = self.headers.get("Origin", "")
+                if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site" or (origin and urlparse(origin).netloc != self.headers.get("Host", "")):
+                    self._send_json(403, {"error": "不允许跨站删除代理会话", "code": "forbidden", "retryable": False})
+                    return
+                runtime.get_agent_memory_store()
+                try:
+                    deleted = DEFAULT_SESSION_STORE.delete(agent_sess_del.group(1))
+                except RevisionAgentError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code, "retryable": False})
+                    return
+                self._send_json(200, {"ok": True, "deleted": deleted})
+                return
+            agent_mem_del = re.fullmatch(r"/api/agent/revision/memories/([0-9]+)", path)
+            if agent_mem_del:
+                store = runtime.get_agent_memory_store()
+                deleted = store.delete_memory(int(agent_mem_del.group(1)))
+                self._send_json(200, {"ok": True, "deleted": deleted, "memories": store.list_memories()})
+                return
             commit_match = re.fullmatch(r"/api/revisions/commits/([0-9a-f]{64})", path)
             if commit_match:
                 self._revision_call(lambda: runtime.get_revision_store().delete_commit(commit_match.group(1)))

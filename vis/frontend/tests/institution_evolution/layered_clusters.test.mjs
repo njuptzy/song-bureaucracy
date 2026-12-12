@@ -549,7 +549,7 @@ test("2026-11-26 定稿编码原语：矿物色轮不撞色、方案 B 留白、
   assert.deepEqual(resolveEventChangeTypes({ type: "staffing_change", changeType: "职位合并、职位分拆" }), ["staff_merge", "staff_split"]);
   assert.deepEqual(resolveEventChangeTypes({ type: "record", changeType: "名存实废" }), ["nominal"]);
   assert.equal(resolveLinkChangeType({ kind: "split" }, { changeType: "整体拆分为新机构" }), "split_whole");
-  assert.equal(resolveLinkChangeType({ kind: "incorporate" }, { changeType: "部分并入" }), "merge_partial");
+  assert.equal(resolveLinkChangeType({ kind: "incorporate" }, { changeType: "部分并入" }), "merge_into");
   assert.equal(resolveLinkChangeType({ kind: "incorporate" }, { changeType: "并入既有机构" }), "merge_into");
   assert.equal(resolveLinkChangeType({ kind: "merge" }, { changeType: "合成新机构" }), "merge_synth");
   assert.equal(resolveLinkChangeType({ kind: "duty_transfer" }, { changeType: "职事转入" }), "duty_in");
@@ -635,11 +635,17 @@ test("2026-11-26 定稿编码原语：矿物色轮不撞色、方案 B 留白、
     { x0: 20, x1: 80, numericQuota: 2, label: "主簿 2员" },
     { x0: 80, x1: 160, numericQuota: 1, label: "1员" },
   ], { baseY: 120, isClerk: false, hasExplicitStart: true, hasExplicitEnd: true });
-  const poly = stepped.findAll((n) => n.attrs.class === "staff-stepped-fill")[0];
-  assert.ok(poly.attrs.d.includes("V120 H20 Z"), "flat-bottom stepped bar must align strictly to baseY");
+  const poly = stepped.findAll((n) => String(n.attrs.class || "").includes("staff-stepped-fill"))[0];
+  assert.ok(poly && poly.attrs.d.includes(",120 Z"), "flat-bottom rounded capsule must align strictly to baseY");
+  assert.ok(poly.attrs.d.includes("A") && poly.attrs.d.includes("C"), "Scheme 2 stepped officer capsule must use rounded end arcs and smooth cubic ramp");
+  assert.equal(poly.attrs.fill, NORM.staffOfficialFill);
+  assert.ok(stepped.findAll((n) => n.attrs.class === "staff-emblem-badge").length === 1, "Scheme 2 officer capsule must render left circular emblem badge");
 
   const pill = drawActionPill(host, { x: 10, y: 10, width: 46, height: 17, text: "×9 ▸" });
-  assert.equal(pill.findAll((n) => n.attrs.class === "action-pill-bg")[0].attrs.fill, NORM.pillFill);
+  const pillBg = pill.findAll((n) => n.attrs.class === "action-pill-bg")[0];
+  assert.equal(pillBg.attrs.fill, NORM.pillFill);
+  assert.equal(pillBg.attrs.stroke, NORM.pillStroke);
+  assert.equal(pillBg.attrs.rx, "0");
 
   const legDuty = buildDynamicEncodingLegendItems(["start", "abolish", "dutyVein"], { mode: "duty" });
   assert.equal(legDuty.title, "编码图例");
@@ -709,10 +715,28 @@ test("2026-11-26 定稿编码原语：矿物色轮不撞色、方案 B 留白、
     onSwitchDetailChannel: (ch) => switched.push(ch),
   });
   assert.equal(nav.hidden, false);
+  const standaloneBadges = nav.findAll("evo-layer-badge");
+  assert.equal(standaloneBadges.length, 1);
+  assert.equal(standaloneBadges[0].textContent, "单体沿革", "standalone single-layer detail must not claim 第 3 层");
+  assert.equal(nav.findAll("evo-crumb-prefix").length, 0, "standalone single-layer detail should omit multi-layer 路径： prefix");
   const chBtns = nav.findAll("evo-channel-btn");
-  assert.equal(chBtns.length, 2);
+  assert.equal(chBtns.length, 3);
+  assert.deepEqual(chBtns.map((b) => b.textContent), ["职事版", "编制版", "职事+编制"]);
   chBtns[1].click();
-  assert.deepEqual(switched, ["staff"]);
+  chBtns[2].click();
+  assert.deepEqual(switched, ["staff", "both"]);
+
+  // 从上级宏观/簇钻入时保留「第 3 层 · 详图」与「路径：」前缀
+  renderBreadcrumbBar({
+    container: nav,
+    layer: "detail",
+    rootTitle: "左藏库",
+    breadcrumbTrail: [{ entityId: 406, title: "三司", directCount: 53, expandedClusterKey: "ext:608", expandedClusterLabel: "太府寺系（×6）" }],
+    detailChannel: "duty",
+    hasStaffChannel: true,
+  });
+  assert.equal(nav.findAll("evo-layer-badge")[0].textContent, "第 3 层 · 详图");
+  assert.equal(nav.findAll("evo-crumb-prefix").length, 1);
 
   // 14. 改隶走廊恒定曲率/恒定转角与杜绝水平直连校验
   const sharedCurve = solveUniformCorridorCurve(
@@ -804,4 +828,67 @@ test("2026-11-26 定稿编码原语：矿物色轮不撞色、方案 B 留白、
   assert.equal(hubGeo.earlyExitLayouts.length, 1);
   assert.equal(hubGeo.earlyExitLayouts[0].bottomSleeves.length, 1);
   assert.equal(hubGeo.showSummaryCard, true);
+
+  // 18. 仅 Band 2（仅隶本司上方）允许上折，Band 4（仅隶本司下方）一律统一向下弯折保留中间呼吸留白；
+  // 且早退中段外框内所有轨道保持严格相等的垂直落差（完全平行等宽弯带）
+  const taifuLayoutHub = hubGeo.sleeveLayouts.find((s) => s.sleeve.id === 608);
+  const junqiLayoutHub = hubGeo.sleeveLayouts.find((s) => s.sleeve.id === 532);
+  assert.ok(taifuLayoutHub && junqiLayoutHub);
+  assert.ok(junqiLayoutHub.groupDy >= 24, `Band 4 regular sleeve must bend downward (>=24), got ${junqiLayoutHub.groupDy}`);
+  const midRowsHub = hubGeo.earlyExitLayouts[0].midRows;
+  assert.equal(midRowsHub.length, 2);
+  const dy0 = midRowsHub[0].midTop - midRowsHub[0].srcTop;
+  const dy1 = midRowsHub[1].midTop - midRowsHub[1].srcTop;
+  assert.ok(Math.abs(dy0 - dy1) < 1e-6, `early-exit midBox ribbons must share identical dy (${dy0} vs ${dy1})`);
+  assert.ok(dy0 >= 24);
+
+  // 19. 转折走廊编入时间轴 warp：右侧外袖左缘与早退外框精准锁回真实年份（不向右错漂数十年），且 1071 承接点落在 1082 左侧
+  const distFn = (needs, [r0, r1], avail, d0) => {
+    const cuts = [...new Set([r0, r1, ...needs.flatMap((n) => [n.a, n.b])].map((t) => +t.toFixed(6)))].sort((p, q) => p - q);
+    const pieces = cuts.slice(0, -1).map((t, i) => ({ a: t, b: cuts[i + 1], need: 0 }));
+    for (const p of pieces) for (const n of needs) if (n.a <= p.a + 1e-5 && n.b >= p.b - 1e-5) p.need = Math.max(p.need, n.density);
+    for (const p of pieces) p.density = Math.max(p.need, d0 * 0.25);
+    const total = pieces.reduce((s, p) => s + p.density * (p.b - p.a), 0);
+    const years = [r0];
+    const fr = [0];
+    let acc = 0;
+    for (const p of pieces) { acc += p.density * (p.b - p.a); years.push(p.b); fr.push(acc / total); }
+    return { warp: { years, fr }, fits: true };
+  };
+  const hubMap = buildLayeredTimeMapping({
+    clusterModel: hubCm,
+    rootPhases: { segments: [{ from: 960, to: 1082, label: "中心司" }], runs: [{ start: 960, end: 1082 }] },
+    baseRange: [960, 1083],
+    available: 1360,
+    distributeFn: distFn,
+  });
+  assert.ok(hubMap.warp && Number.isFinite(hubMap.transitionEnd));
+  assert.ok(hubMap.transitionEnd - 1082 <= 1, "transition corridor must stay within 1 year of rootEnd");
+  assert.ok(hubMap.earlyTransitionWindows.some((w) => w.kind === "exit" && w.midSleeveId === 227));
+  assert.ok(hubMap.earlyTransitionWindows.some((w) => w.kind === "handoff" && w.sleeveId === 1999));
+  const mapX = (m) => {
+    const { years, fr } = hubMap.warp;
+    for (let i = 1; i < years.length; i += 1) {
+      if (m <= years[i]) return 20 + (fr[i - 1] + (m - years[i - 1]) * (fr[i] - fr[i - 1]) / (years[i] - years[i - 1])) * 1360;
+    }
+    return 1380;
+  };
+  const mapInv = (px) => {
+    const f = (px - 20) / 1360;
+    const { years, fr } = hubMap.warp;
+    for (let i = 1; i < fr.length; i += 1) {
+      if (f <= fr[i]) return years[i - 1] + (f - fr[i - 1]) * (years[i] - years[i - 1]) / ((fr[i] - fr[i - 1]) || 1);
+    }
+    return years.at(-1);
+  };
+  const alignedGeo = measureLayeredView({
+    model: hubModel, clusterModel: hubCm,
+    rootPhases: { segments: [{ from: 960, to: 1082, label: "中心司" }], terminalExit: { moment: 1082, to: [{ id: 1368, title: "户部" }] } },
+    rootEnd: hubMap.rootEnd, transitionEnd: hubMap.transitionEnd, earlyTransitionWindows: hubMap.earlyTransitionWindows,
+    hasRightDestZone: true, x: mapX, plotLeft: 20, plotRight: 1380, width: 1410,
+  });
+  assert.ok(mapInv(alignedGeo.destX0) - 1082 <= 1.2, `destX0 must land within ~1yr of 1082, got ${mapInv(alignedGeo.destX0)}`);
+  const alignedEE = alignedGeo.earlyExitLayouts[0];
+  assert.ok(mapInv(alignedEE.midX0) - 1005 <= 1.2, `midX0 must land within ~1yr of 1005, got ${mapInv(alignedEE.midX0)}`);
+  assert.ok(alignedEE.bottomSleeves[0].botTrackX0 < alignedGeo.rootRightX, "1071 handoff sleeve must start strictly left of 1082");
 });

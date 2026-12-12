@@ -56,3 +56,11 @@ test('cycle handling is invariant to transition order', () => {
 test('invalid endpoints cannot create an undefined entity retirement', () => {
   assert.deepEqual(years([null, edge(null, 1, 1000), edge(1, undefined, 1000)], 1001), {});
 });
+
+test('attest (见存) is a recognised lifecycle effect, unknown values fall back to preserve', async () => {
+  const { classifyExistenceEffect, LIFECYCLE_EFFECT_VALUES } = await import('./entity_lifecycle.js');
+  assert.ok(LIFECYCLE_EFFECT_VALUES.includes('attest'));
+  assert.equal(classifyExistenceEffect({ lifecycle_effect: 'attest' }), 'attest');
+  assert.equal(classifyExistenceEffect({ lifecycleEffect: 'attest' }), 'attest');
+  assert.equal(classifyExistenceEffect({ lifecycle_effect: 'bogus' }), 'preserve');
+});

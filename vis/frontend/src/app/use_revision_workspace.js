@@ -1,3 +1,4 @@
+import { t } from "../text/dict.js";
 /**
  * 顶层人工修订工作区与层级拖拽改隶协同组合式模块（Composable）：管理草稿操作、预览应用、正式库提交、反向恢复与连线建边状态。
  */
@@ -161,7 +162,7 @@ export function useRevisionWorkspace({
     );
     if (!fresh) return;
     if (JSON.stringify(fresh) !== JSON.stringify(proposal)) {
-      hierarchyReparentError.value = "截面或关系已变化，请重新确认预览。";
+      hierarchyReparentError.value = t('host.use.revision.workspace.the_snapshot_or_relationship_has_changed_review_the_preview_again');
       return;
     }
     try {
@@ -185,9 +186,7 @@ export function useRevisionWorkspace({
             },
           ],
         });
-        revisionPreview.value = result.preview;
-        revisionState.value = result.preview.state;
-        getApplyPreview()(result.preview);
+        await getApplyPreview()(result.preview);
         clearHierarchyProposal();
       });
     } catch {
@@ -221,10 +220,10 @@ export function useRevisionWorkspace({
    */
   async function addOperation(payload, { openDrawer = true } = {}) {
     try {
-      const result = await runRevisionAction(() => revisionPost("/api/revisions/draft/operations", payload));
-      revisionPreview.value = result.preview;
-      revisionState.value = result.preview.state;
-      getApplyPreview()(result.preview);
+      await runRevisionAction(async () => {
+        const result = await revisionPost("/api/revisions/draft/operations", payload);
+        await getApplyPreview()(result.preview);
+      });
       if (openDrawer) revisionDrawer.value = "workspace";
       selectedFact.value = null;
     } catch {
@@ -256,10 +255,12 @@ export function useRevisionWorkspace({
    * @param {'undo'|'redo'|'discard'} action 工作区动作名
    */
   async function workspaceAction(action) {
-    if (action === "discard" && !window.confirm("放弃当前工作区的全部修改？")) return;
+    if (action === "discard" && !window.confirm(t('host.use.revision.workspace.discard_all_changes_in_this_workspace'))) return;
     try {
-      await runRevisionAction(() => revisionPost(`/api/revisions/draft/${action}`));
-      await getRefreshRevision()();
+      await runRevisionAction(async () => {
+        await revisionPost(`/api/revisions/draft/${action}`);
+        await getRefreshRevision()();
+      });
     } catch {
       /* displayed */
     }
@@ -271,8 +272,10 @@ export function useRevisionWorkspace({
    */
   async function removeGroup(groupId) {
     try {
-      await runRevisionAction(() => revisionDelete(`/api/revisions/draft/operations/${groupId}`));
-      await getRefreshRevision()();
+      await runRevisionAction(async () => {
+        await revisionDelete(`/api/revisions/draft/operations/${groupId}`);
+        await getRefreshRevision()();
+      });
     } catch {
       /* displayed */
     }
@@ -283,7 +286,10 @@ export function useRevisionWorkspace({
    * @param {string} summary 修订提交说明
    * @param {{ openDrawer?: boolean }} [options] 提交后是否聚焦历史抽屉
    */
-  async function commitDraft(summary, { openDrawer = true } = {}) {
+  async function commitDraft(summaryInput, { openDrawer = true } = {}) {
+    const summary = typeof summaryInput === "string"
+      ? summaryInput
+      : String(summaryInput?.summary || summaryInput?.reason || "");
     try {
       await runRevisionAction(() => revisionPost("/api/revisions/commit", { summary }));
       revisionPreview.value = null;
@@ -311,12 +317,12 @@ export function useRevisionWorkspace({
    * @param {string} targetHash 目标历史提交哈希
    */
   async function restoreVersion(targetHash) {
-    if (!window.confirm("恢复会创建一条新的反向提交，已有历史不会删除。继续？")) return;
+    if (!window.confirm(t('host.use.revision.workspace.restoring_creates_a_new_reversal_commit_and_keeps_the_revision_history_continue'))) return;
     try {
       const preview = await runRevisionAction(() =>
         revisionPost("/api/revisions/restore-preview", { target_hash: targetHash }),
       );
-      if (!window.confirm(`将生成 ${preview.operation_count} 项反向操作。确认恢复？`)) return;
+      if (!window.confirm(t('host.workspace.confirm_restore', {count:preview.operation_count}))) return;
       await runRevisionAction(() => revisionPost("/api/revisions/restore", { target_hash: targetHash }));
       await getRefreshData()(true);
       await Promise.all([getRefreshRevision()(), loadCommits()]);

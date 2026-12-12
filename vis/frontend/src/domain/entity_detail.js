@@ -436,6 +436,13 @@ export function createEntityRelationIndex(data) {
       staffType: relation.staff_type || '',
       staffRole: relation.staff_role || '',
       quotaText: relation.quota_text || '',
+      edgeAction: relation.edge_action || '',
+      controlMode: relation.control_mode || '',
+      quotaScope: relation.quota_scope || '',
+      axis: relation.axis || '',
+      op: relation.op || '',
+      edgeKind: relation.edge_kind || '',
+      subtypeCode: relation.subtype_code ?? null,
     };
     if (!rowsById.has(key)) rowsById.set(key, row);
     for (const id of entityKeys) {

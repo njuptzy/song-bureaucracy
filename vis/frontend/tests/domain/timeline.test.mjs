@@ -669,3 +669,20 @@ await (async () => {
     assert.deepEqual(assignLanes(spans, 2), [0, 1, 0, 1]);
   });
 })();
+
+// ── 左栏时间线关系索引：草稿中已删除或改动前的旧关系不列 ──
+test('时间线关系索引不列草稿中已删除或改动前的旧关系，也不列上下级关系', async () => {
+  const { createEntityTimelineCache } = await import("../../src/domain/timeline.js");
+  const data = {
+    timepoints: { 1: [{ id: 10 }], 2: [{ id: 20 }], 3: [{ id: 30 }] },
+    changeRelations: [
+      { id: 5, relation_type: '前后演变', display_relation_type: '前后演变（并入）', source: 3, target: 1, source_timepoint_id: 30, target_timepoint_id: 10, evidence_key: 'R5' },
+      { id: 6, relation_type: '前后演变', display_relation_type: '前后演变（未分类）', source: 2, target: 1, source_timepoint_id: 20, target_timepoint_id: 10, evidence_key: 'R6', _revision_status: 'deleted' },
+      { id: 4, relation_type: '前后演变', display_relation_type: '演变·分拆', source: 1, target: 3, source_timepoint_id: 10, target_timepoint_id: 30, evidence_key: 'R4', _revision_status: 'before' },
+    ],
+    timelineRelations: [{ id: 7, relation_type: '上下级机构', subject_id: 10, object_id: 20 }],
+  };
+  const index = createEntityTimelineCache(() => data).relations();
+  assert.deepEqual(index.get(10).map(item => [item.label, item.otherId, item.outgoing]), [['前后演变', 3, false]]);
+  assert.equal(index.get(20), undefined);
+});

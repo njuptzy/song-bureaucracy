@@ -6,13 +6,14 @@
  * 数据库中合法的生命周期影响枚举值列表。
  * @type {Array<string>}
  */
-export const LIFECYCLE_EFFECT_VALUES = ["activate", "preserve", "deactivate", "ignore"];
+// attest（见存）：此时间或区间内实体存在，但不表示从此开始或到此结束。
+export const LIFECYCLE_EFFECT_VALUES = ["activate", "preserve", "deactivate", "ignore", "attest"];
 
 // 存废影响以库里 lifecycle_effect 为准；缺失时视为不改变存废状态。
 /**
  * 提取并规范化时间点的存废影响类别，缺失或不在枚举内时默认视为维持现状（preserve）。
  * @param {Object} timepoint - 时间点记录对象
- * @returns {"activate" | "preserve" | "deactivate" | "ignore"} 规范化后的存废影响值
+ * @returns {"activate" | "preserve" | "deactivate" | "ignore" | "attest"} 规范化后的存废影响值
  */
 export function classifyExistenceEffect(timepoint) {
   const explicit = String(timepoint?.lifecycle_effect ?? timepoint?.lifecycleEffect ?? "");
@@ -87,7 +88,7 @@ export function expandHistoricalHierarchyChildIds(directChildIds, memberships) {
 export function expandCollectiveInstanceTransitions(transitions, memberships) {
   const expanded = [...(transitions || [])];
   for (const transition of transitions || []) {
-    if (transition?.effectiveYear == null) continue;
+    if (transition?.effectiveYear == null || transition.endsSource === false) continue;
     for (const membership of memberships || []) {
       if (membership?.collectiveEntityId !== transition.sourceEntityId) continue;
       if (membership.effectiveYear != null
@@ -157,8 +158,8 @@ function evolutionComponents(transitions, incomingByTarget) {
 }
 
 /**
- * “前后演变”表示同一制度对象的版本切换。只要某个有纪年的后继已经生效，
- * 它的来源实体以及沿无纪年演变边可追溯到的更早名称都必须退出年度截面。
+ * 对会终止来源的演变，在后继生效时关闭来源实体及可追溯的旧名称。
+ * 有延续证据的分拆仍参与沿革关系计算，但不触发来源退出。
  *
  * transitions: [{ sourceEntityId, targetEntityId, effectiveYear }]
  * effectiveYear 为 null 的边本身不猜测切换年份，但可在下游有确定年份时
@@ -166,7 +167,7 @@ function evolutionComponents(transitions, incomingByTarget) {
  */
 export function evolutionDeactivationYears(transitions, year) {
   const edges = (transitions || []).filter(transition =>
-    transition?.sourceEntityId != null && transition?.targetEntityId != null);
+    transition?.sourceEntityId != null && transition?.targetEntityId != null && transition.endsSource !== false);
   const incomingByTarget = new Map();
   for (const transition of edges) {
     if (!incomingByTarget.has(transition.targetEntityId)) {

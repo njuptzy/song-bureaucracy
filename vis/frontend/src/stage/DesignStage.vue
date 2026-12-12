@@ -1,5 +1,5 @@
 <template>
-  <div ref="host" class="design-stage" :data-stage-ready="ready">
+  <div ref="host" class="design-stage" :data-stage-ready="ready" @scroll.passive="lockStageOrigin">
     <div class="design-stage-artboard" :style="artboardStyle">
       <div class="design-stage-svg"><slot name="svg" /></div>
       <div class="design-stage-html"><slot name="html" /></div>
@@ -41,6 +41,13 @@ const readyWaiters = new Set();
  * 计算当前宿主容器下 1920×1080 画板的缩放倍率与屏幕左上角偏移映射。
  * @returns {object} 舞台坐标映射对象
  */
+function lockStageOrigin(event) {
+  const el = event?.currentTarget || host.value;
+  if (!el) return;
+  if (el.scrollLeft !== 0) el.scrollLeft = 0;
+  if (el.scrollTop !== 0) el.scrollTop = 0;
+}
+
 function mapping() {
   const bounds = host.value?.getBoundingClientRect();
   if (!bounds?.width || !bounds?.height) return stageMapping();
@@ -128,6 +135,7 @@ defineExpose({
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overflow: clip;
 }
 .design-stage-artboard {
   position: absolute;

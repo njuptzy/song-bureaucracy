@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { hierarchy, tree } from "d3";
-import { layoutHierarchy, anchorBranchToGroup, buildHierarchyEdgeIndex, fitRangeShift, focusPanToCenter, hierarchyNodeGap, hierarchyCardSeparation, hierarchyPanBounds, hierarchyPackingBranches, horizontalRangesFit, institutionGroupCenterX, isHorizontalWheelGesture, nextHierarchyLayerY, packHorizontalRanges, panFromScrollbarOffset, panScrollbarGeometry, pushOverlappingBranches, pushOverlappingRanges, relativeAffineMatrix, subordinateGroupAncestorId, virtualBusRange, virtualBusY } from "../../src/layout/hierarchy_layout.js";
+import { layoutHierarchy, buildHierarchyEdgeIndex, fitRangeShift, focusPanToCenter, hierarchyNodeGap, hierarchyCardSeparation, hierarchyPanBounds, hierarchyPackingBranches, institutionGroupCenterX, isHorizontalWheelGesture, nextHierarchyLayerY, panFromScrollbarOffset, panScrollbarGeometry, pushOverlappingBranches, relativeAffineMatrix, subordinateGroupAncestorId, virtualBusRange, virtualBusY } from "../../src/layout/hierarchy_layout.js";
 
 // ── hierarchy ──
 await (async () => {
@@ -78,11 +78,6 @@ await (async () => {
     assert.deepEqual(index.childrenFor(99), []);
     assert.deepEqual(index.subtreeIds(1), [1, 2, 3, 4]);
     assert.equal(index.subtreeIds(1), index.subtreeIds(1));
-  });
-
-  test("展开的大机构锚定在所属制度组正下方", () => {
-    const branchCenter = anchorBranchToGroup(620, 300, 650);
-    assert.equal(branchCenter + 650 - 300, 620);
   });
 
   test("虚拟分组总线同时覆盖来源节点和全部目标节点", () => {
@@ -226,33 +221,6 @@ await (async () => {
     });
   });
 
-  test("多个分支向右避让后统一纠偏，保留分支宽度和相邻间距", () => {
-    const branches = pushOverlappingRanges([
-      { id: "left", left: 900, right: 1200 },
-      { id: "middle", left: 1160, right: 1660 },
-      { id: "right", left: 1620, right: 1820 },
-    ], 24);
-    assert.ok(branches.at(-1).right > 1830);
-    assert.ok(branches.at(-1).right - branches[0].left < 1330);
-    const bounds = hierarchyPanBounds(branches[0].left, branches.at(-1).right, 500, 1830);
-    assert.equal(bounds.minPan, bounds.maxPan);
-    const visible = branches.map((branch) => ({
-      ...branch,
-      left: branch.left + bounds.minPan,
-      right: branch.right + bounds.minPan,
-    }));
-
-    assert.ok(horizontalRangesFit(visible, 500, 1830, 24));
-    assert.equal(visible.at(-1).right, 1830);
-    for (const [index, branch] of visible.entries()) {
-      assert.equal(branch.right - branch.left, branches[index].right - branches[index].left);
-      if (index === 0) continue;
-      assert.equal(branch.left - visible[index - 1].right,
-        branches[index].left - branches[index - 1].right);
-      assert.equal(branch.left - visible[0].left, branches[index].left - branches[0].left);
-    }
-  });
-
   test("超宽内容保留双向平移范围，滚条两端分别抵达内容首尾", () => {
     const bounds = hierarchyPanBounds(300, 2230, 500, 1830);
     assert.deepEqual(bounds, { minPan: -400, maxPan: 200 });
@@ -284,31 +252,6 @@ await (async () => {
     });
   });
 
-  test("左右分类分支互不重叠且位于视口内时可同时展示", () => {
-    assert.equal(horizontalRangesFit([
-      { left: 520, right: 760 },
-      { left: 1460, right: 1780 },
-    ], 500, 1830), true);
-    assert.equal(horizontalRangesFit([
-      { left: 520, right: 960 },
-      { left: 940, right: 1320 },
-    ], 500, 1830), false);
-    assert.equal(horizontalRangesFit([
-      { left: 420, right: 760 },
-    ], 500, 1830), false);
-  });
-
-  test("多个展开分支按原顺序排开且保留完整宽度", () => {
-    const packed = packHorizontalRanges([
-      { id: "left", left: 420, right: 1220 },
-      { id: "right", left: 900, right: 1700 },
-    ], 24);
-    assert.equal(packed[0].right - packed[0].left, 800);
-    assert.equal(packed[1].right - packed[1].left, 800);
-    assert.equal(packed[1].left - packed[0].right, 24);
-    assert.equal(packed[1].right - packed[0].left, 1624);
-  });
-
   test("关闭虚拟节点后按真实根机构分支执行碰撞打包", () => {
     const category = { data: { isVirtual: true } };
     const group = { data: { isVirtual: true, isInstitutionGroup: true } };
@@ -335,20 +278,6 @@ await (async () => {
     assert.equal((childCenterY + childTopOffset) - (parentCenterY + parentBottomOffset), 24);
   });
 
-  test("重叠范围向同一方向整体平移，后续范围保持相对位置", () => {
-    const shifted = pushOverlappingRanges([
-      { id: "left", left: 0, right: 100 },
-      { id: "middle", left: 80, right: 180 },
-      { id: "right", left: 220, right: 320 },
-    ], 24);
-    assert.deepEqual(shifted.map(({ id, left, right, offset }) => ({ id, left, right, offset })), [
-      { id: "left", left: 0, right: 100, offset: 0 },
-      { id: "middle", left: 124, right: 224, offset: 44 },
-      { id: "right", left: 264, right: 364, offset: 44 },
-    ]);
-    assert.equal(shifted[2].left - shifted[1].left, 140);
-  });
-
   test("深层单侧伸出不占满整组高度，相邻浅分支只补足同层间距", () => {
     const branches = [
       { id: "deep", bounds: [
@@ -363,10 +292,6 @@ await (async () => {
     ];
     const shifted = pushOverlappingBranches(branches, 24);
     assert.deepEqual(shifted.map((branch) => branch.offset), [0, 4]);
-    const rectangular = pushOverlappingRanges([
-      { left: -100, right: 210 }, { left: 120, right: 300 },
-    ], 24);
-    assert.equal(rectangular[1].offset - shifted[1].offset, 110);
   });
 
   test("纵向没有交集时不因水平范围重合而推开", () => {

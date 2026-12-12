@@ -273,6 +273,14 @@ class NormalizeTimesTest(unittest.TestCase):
                 self.assertIsNone(item.year_start)
                 self.assertEqual(item.time_type, "unresolved")
 
+    def test_explicit_undated_markers_classify_as_undated(self):
+        for raw in ("", "原文未载", "原文未载时间", "未载"):
+            with self.subTest(raw=raw):
+                item = normalize_time(raw)
+                self.assertIsNone(item.year_start)
+                self.assertIsNone(item.year_end)
+                self.assertEqual(item.time_type, "undated")
+
 
 if __name__ == "__main__":
     unittest.main()

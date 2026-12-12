@@ -111,5 +111,34 @@ class DictionarySectionsTest(unittest.TestCase):
         self.assertEqual(original, "官司名。\n职源与沿革、职掌：参“勾院”条。")
 
 
+class HomonymousDictionaryEntryTest(unittest.TestCase):
+    """辞典同名词条（如殿中省、光禄寺两条“太官令”）按页码取出处所指的那一条。"""
+
+    def setUp(self):
+        import tempfile
+        from dictionary_entries import build_dictionary_entry_from_db
+        self.build = build_dictionary_entry_from_db
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = _Path(self.tmp.name) / "dict.db"
+        with closing(sqlite3.connect(self.db)) as connection:
+            connection.execute("CREATE TABLE chapter1t12 (id INTEGER PRIMARY KEY, title TEXT, catalog TEXT, page TEXT, text TEXT, fields TEXT)")
+            connection.execute("INSERT INTO chapter1t12 VALUES (1,'太官令','五、殿中省门','289','殿中省太官令。','{}')")
+            connection.execute("INSERT INTO chapter1t12 VALUES (2,'太官令','四、光禄寺门','327','光禄寺太官令。','{}')")
+            connection.commit()
+
+    def connect(self, path):
+        connection = sqlite3.connect(path)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def test_page_selects_homonymous_entry(self):
+        self.assertEqual(self.build("太官令", connect_fn=self.connect, dict_db=self.db, page="327")["text"], "光禄寺太官令。")
+
+    def test_without_or_unknown_page_falls_back_to_first_entry(self):
+        self.assertEqual(self.build("太官令", connect_fn=self.connect, dict_db=self.db)["text"], "殿中省太官令。")
+        self.assertEqual(self.build("太官令", connect_fn=self.connect, dict_db=self.db, page="999")["text"], "殿中省太官令。")
+
+
 if __name__ == "__main__":
     unittest.main()

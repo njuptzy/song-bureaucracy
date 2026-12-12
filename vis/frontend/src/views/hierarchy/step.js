@@ -1,3 +1,4 @@
+import { t } from "../../text/dict.js";
 import { diffFocusFacts } from "../../domain/transition_model.js";
 import { resolveHierarchyContext } from "../../domain/hierarchy_model.js";
 import * as d3 from "d3";
@@ -14,7 +15,7 @@ export function createStepRevealState() { return {base: null, visibleIds: null, 
 export function createStepController({refs, expansion, composition, getSnapshot, getObservedId,
   factsAt, currentChangeInfo, captureExpansion, clearMoveFocus, childrenFor,
   revealStepChanges, revealObservedGhost, stepRelationInstitutions, state = createStepRevealState()}) {
-  function prepareStepReveal(prefix = "较上一步") {
+  function prepareStepReveal(prefix = t('host.hierarchy.previous_step')) {
     const entityId = getObservedId();
     const snapshot = getSnapshot();
     const previousFacts = snapshot && entityId != null ? factsAt(snapshot, entityId) : null;

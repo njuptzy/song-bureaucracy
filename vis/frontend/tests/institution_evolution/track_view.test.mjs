@@ -180,15 +180,15 @@ function makeSyntheticPayload() {
 }
 
 test("linkKind 与 groupEvents 正确归类演变子类并依据事件 ID 聚合", () => {
-  assert.equal(linkKind({ subtypeCode: 27, kind: "rename" }), "rename");
-  assert.equal(linkKind({ subtypeCode: 15, kind: "belong" }), "attach");
-  assert.equal(linkKind({ subtypeCode: 16, kind: "independent" }), "detach");
-  assert.equal(linkKind({ subtypeCode: 10, kind: "merge" }), "merge");
+  assert.equal(linkKind({ subtypeCode: 22, kind: "rename" }), "rename");
+  assert.equal(linkKind({ subtypeCode: 10, kind: "belong" }), "attach");
+  assert.equal(linkKind({ subtypeCode: 11, kind: "independent" }), "detach");
+  assert.equal(linkKind({ subtypeCode: 7, kind: "merge" }), "merge");
 
   const rows = [
-    { id: "a", source: "A", target: "B", subtypeCode: 27, moment: 1072.5385 },
-    { id: "b", source: "R", target: "B", subtypeCode: 15, moment: 1072.5445 },
-    { id: "c", source: "C", target: "R", subtypeCode: 10, moment: 1075.0 },
+    { id: "a", source: "A", target: "B", subtypeCode: 22, moment: 1072.5385 },
+    { id: "b", source: "R", target: "B", subtypeCode: 10, moment: 1072.5445 },
+    { id: "c", source: "C", target: "R", subtypeCode: 7, moment: 1075.0 },
   ];
   assert.equal(groupEvents(rows).length, 3, "仅时间接近不能合组");
   rows[0].eventId = rows[1].eventId = "E";
@@ -518,7 +518,7 @@ test("distributeNeeds 注水求解不二次暴涨亚年短缝，且 #19 机构�
   assert.equal(svg.includes("#6d4c6b"), false, "职事版不应因 #19 编号错位画出绛紫色官职图元");
 });
 
-test("#06 分设下属机构与 #05 分出独立机构严格按当前时段对齐边界，不倒推未来厚度且不干扰 #07 整体拆分", () => {
+test("新设下属（#01+#10）与 #04 分出独立机构严格遵循五层端口流守恒规范，且不干扰 #05 整体拆分", () => {
   const raw = {
     meta: { case: { rootIds: ["E_MOTHER"], label: "母机构" }, range: [960, 1080] },
     orgs: [
@@ -555,8 +555,8 @@ test("#06 分设下属机构与 #05 分出独立机构严格按当前时段对�
       },
     ],
     links: [
-      { id: "L_SPLIT1", source: "E_MOTHER", target: "E_IND1", kind: "split", subtypeCode: 5, moment: 992 },
-      { id: "L_SPLIT2", source: "E_MOTHER", target: "E_IND2", kind: "split", subtypeCode: 5, moment: 1015 },
+      { id: "L_SPLIT1", source: "E_MOTHER", target: "E_IND1", kind: "split", subtypeCode: 4, moment: 992 },
+      { id: "L_SPLIT2", source: "E_MOTHER", target: "E_IND2", kind: "split", subtypeCode: 4, moment: 1015 },
     ],
   };
 
@@ -567,7 +567,7 @@ test("#06 分设下属机构与 #05 分出独立机构严格按当前时段对�
     channel: "duty",
     range: [960, 1080],
   });
-  assert.equal(view.issues.length, 0, `应零几何违规: ${JSON.stringify(view.issues)}`);
+  assert.equal(view.issues.length, 0, `应零几何与端口违规: ${JSON.stringify(view.issues)}`);
 
   const motherGeom = view.geo.runGeoms.find((rg) => rg.band.lineage.members.includes("E_MOTHER"));
   const sub1Geom = view.geo.runGeoms.find((rg) => rg.band.lineage.members.includes("E_SUB1"));
@@ -576,39 +576,46 @@ test("#06 分设下属机构与 #05 分出独立机构严格按当前时段对�
   const ind2Geom = view.geo.runGeoms.find((rg) => rg.band.lineage.members.includes("E_IND2"));
   assert.ok(motherGeom && sub1Geom && sub2Geom && ind1Geom && ind2Geom);
 
-  // 1. 母体在非嵌套时段的自身高度严格一致（不因未来的 #05 倒推虚高；1015 前后完全平直，自动合为同一稳态片 [992, 1080]）
+  // 1. 方案 A（顶侧等宽析出）：992 分出甲时母体含内嵌子框，甲自动走顶侧等宽剥离（topExtra = ind1H）；子框底边零额外预备空气层
   const preSubPiece = motherGeom.pieces.find((p) => p.t1 <= 977.1);
   const bulgePiece = motherGeom.pieces.find((p) => p.t0 >= 976.9 && p.t1 <= 992.1);
-  const postPiece = motherGeom.pieces.find((p) => p.t0 >= 991.9 && p.t1 >= 1079.9);
-  assert.ok(preSubPiece && bulgePiece && postPiece);
-  assert.equal(motherGeom.pieces.length, 3, "母体在 1015 分出独立机构时应保持平直连续不产生台阶");
+  const postBulgePieces = motherGeom.pieces.filter((p) => p.t0 >= 991.9);
+  assert.ok(preSubPiece && bulgePiece && postBulgePieces.length >= 1);
   const ownH = motherGeom.band.contentH;
-  assert.equal(preSubPiece.h, ownH, "960..977 母体不应提前垫高");
-  assert.equal(postPiece.h, ownH, "992..1080 母体全程保持自身高度");
+  const ind1H = ind1Geom.pieces[0].h;
+  assert.equal(preSubPiece.topExtra, ind1H, "960..977 顶侧携带甲的等高预备条");
+  assert.equal(preSubPiece.h, ownH + ind1H, "960..977 母体高 = ownH + 顶侧预备条（不透支 1015 乙）");
+  for (const p of postBulgePieces) {
+    assert.equal(p.topExtra, 0, "992 分出甲后顶侧预备条归零");
+    assert.equal(p.h, ownH, "992 之后子框结束，母体严格保持自身内容高 ownH（无未来分出空气层）");
+  }
 
-  // 2. #06 鼓包内子框顶底严丝合缝对齐：第一个子框从母体平直底边正下方起笔，鼓包底边紧贴最底子框 + PAD_IN_INNER
+  // 2. 内嵌子框顶底对齐：母体正文底边（含 topExtra）紧贴首个子框，鼓包底边严格紧贴最底子框 + PAD_IN_INNER，零底侧空白底盘
   const sub1Piece = sub1Geom.pieces[0];
   const sub2Piece = sub2Geom.pieces[0];
-  const motherOwnBottom = bulgePiece.y + ownH;
-  assert.equal(sub1Piece.y, motherOwnBottom + GEO.INNER_TOP, "首个内嵌下属应从母体自身底边正下方 INNER_TOP 处开始");
-  assert.equal(bulgePiece.y + bulgePiece.h, sub2Piece.y + sub2Piece.h + GEO.PAD_IN_INNER, "鼓包底边应紧贴最底子框下方 PAD_IN_INNER，不得留空肚子");
+  const motherOwnBottom = bulgePiece.y + (bulgePiece.topExtra || 0) + ownH;
+  assert.equal(sub1Piece.y, motherOwnBottom + GEO.INNER_TOP, "首个内嵌下属应紧贴母体自身内容底边正下方 INNER_TOP");
+  assert.equal(
+    bulgePiece.y + bulgePiece.h,
+    sub2Piece.y + sub2Piece.h + GEO.PAD_IN_INNER,
+    "鼓包总底边严格等于最底子框底 + PAD_IN_INNER（零底侧预备空气层）",
+  );
 
-  // 3. #05 分出独立机构（复合收窄+析出 & 单独析出）：流带终点与新机构 1:1 对齐且新机构标出起始边界
-  const splitRibbons = view.geo.ribbons.filter((rb) => rb.kind === "split_out");
-  assert.equal(splitRibbons.length, 2, "两条 #05 边应生成 split_out 流带");
+  // 3. #04 端口流：统一为 port_flow(split_out)，甲从顶侧等宽剥离（sH === tH），乙从底侧平滑析出，目标左端均敞口无缝接入
+  const splitRibbons = view.geo.ribbons.filter((rb) => rb.kind === "port_flow" && rb.flowSubtype === "split_out");
+  assert.equal(splitRibbons.length, 2, "两条 #04 边应统一生成 port_flow(split_out)");
+  assert.ok(Math.abs((splitRibbons[0].sBot - splitRibbons[0].sTop) - ind1H) < 0.01, "方案 A 顶侧剥离甲保持 1:1 等宽切出");
+  assert.ok(ind1Geom.pieces[0].y < motherGeom.pieces[0].y, "方案 A 甲排在母体上方泳道");
   for (const [rb, dstGeom] of [[splitRibbons[0], ind1Geom], [splitRibbons[1], ind2Geom]]) {
     const dstP = dstGeom.pieces[0];
-    assert.equal(rb.tTop, dstP.y, "split_out 到达顶边应与目标色带顶边 1:1 对齐");
-    assert.equal(rb.tBot, dstP.y + dstP.h, "split_out 到达底边应与目标色带底边 1:1 对齐");
-    assert.equal(rb.xe, dstGeom.x0, "split_out 终点应紧贴目标色带起点");
-    assert.equal(dstGeom.run.startSplitInd, true, "#05 新分出独立机构应标记 startSplitInd 以绘制起始立边 ‖");
-    assert.equal(dstGeom.run.startOpen, false);
+    assert.equal(rb.tTop, dstP.y, "右端口顶边与新机构顶边 1:1 齐平");
+    assert.equal(rb.tBot, dstP.y + dstP.h, "右端口底边与新机构底边 1:1 齐平");
+    assert.ok((rb.sBot - rb.sTop) > 0, "母体左分出端口严格非空且落在母体实际截面内");
+    assert.equal(rb.xe, dstGeom.x0, "端口流右截面 wb 紧贴目标色带起点");
+    assert.equal(dstGeom.run.startOpen, true, "#04 新分出机构左端敞口与母体流带同体相连，不画阻断墙 ‖");
   }
-  const joint992 = motherGeom.joints.find((j) => Math.abs(j.b.t0 - 992) < 1e-3);
-  assert.ok(joint992 && joint992.retractEndX != null, "992 复合收窄+分出时刻应先完成鼓包收窄再分出");
-  assert.ok(splitRibbons[0].depL >= joint992.retractEndX - 1e-6, "992 split_out 应从收窄完成后的母体平直底边出发");
 
-  // 4. #07 整体拆分不受影响，仍为 split_whole 且目标保持 startOpen
+  // 4. #07 整体拆分同样走统一 port_flow(split_whole)，源与目标端口总高守恒且两侧均敞口
   const wholeView = prepareTrackView({
     meta: { case: { rootIds: ["E_OLD"], label: "原整拆机构" }, range: [1000, 1080] },
     orgs: [
@@ -617,14 +624,84 @@ test("#06 分设下属机构与 #05 分出独立机构严格按当前时段对�
       { id: "E_WHOLE_B", title: "整拆新司乙", scopeRole: "related", intervals: [{ start: 1040, end: 1080, parents: [], startAttested: true }] },
     ],
     links: [
-      { id: "L_WHOLE_A", source: "E_OLD", target: "E_WHOLE_A", kind: "split_whole", subtypeCode: 7, moment: 1040 },
-      { id: "L_WHOLE_B", source: "E_OLD", target: "E_WHOLE_B", kind: "split_whole", subtypeCode: 7, moment: 1040 },
+      { id: "L_WHOLE_A", source: "E_OLD", target: "E_WHOLE_A", kind: "split_whole", subtypeCode: 5, moment: 1040 },
+      { id: "L_WHOLE_B", source: "E_OLD", target: "E_WHOLE_B", kind: "split_whole", subtypeCode: 5, moment: 1040 },
     ],
   }, { width: 900, plotLeft: 36, plotRightOverride: 860, channel: "duty", range: [1000, 1080] });
   assert.equal(wholeView.issues.length, 0);
   const wholeAGeom = wholeView.geo.runGeoms.find((rg) => rg.band.lineage.members.includes("E_WHOLE_A"));
-  const wholeRibbons = wholeView.geo.ribbons.filter((rb) => rb.kind === "split_whole");
+  const wholeRibbons = wholeView.geo.ribbons.filter((rb) => rb.kind === "port_flow" && rb.flowSubtype === "split_whole");
   assert.equal(wholeRibbons.length, 2);
   assert.equal(wholeAGeom.run.startOpen, true);
   assert.equal(wholeAGeom.run.startSplitInd, false);
+});
+
+test("后续见存不续接旧隶属；有完整区间的内嵌子合并与母体分出仍保持端口顺序", () => {
+  const raw = {
+    meta: { case: { rootIds: ["E_ZUO"], label: "左藏库" }, range: [960, 1060] },
+    orgs: [
+      {
+        id: "E_ZUO",
+        title: "左藏库",
+        scopeRole: "root",
+        intervals: [{ start: 960, end: 1060, parents: [], startAttested: false }],
+      },
+      {
+        id: "E_QIAN",
+        title: "左藏钱库",
+        scopeRole: "subordinate",
+        intervals: [{ start: 977, end: 992.85, parents: ["E_ZUO"], startAttested: true, exit: { semanticKind: "scope_exit" } }],
+        events: [{ id: "EV_1009", moment: 1009, effect: "preserve", type: "incorporate", event: "钱库金银库并为一库" }],
+      },
+      {
+        id: "E_PIBO",
+        title: "左藏生色匹帛库",
+        scopeRole: "subordinate",
+        intervals: [{ start: 977, end: 992.85, parents: ["E_ZUO"], startAttested: true, exit: { semanticKind: "scope_exit" } }],
+        events: [{ id: "EV_1016", moment: 1016, effect: "deactivate", type: "merge", event: "生色杂色二库合并" }],
+      },
+      {
+        id: "E_NAN",
+        title: "左藏南库",
+        scopeRole: "related",
+        intervals: [{ start: 1016, end: 1060, parents: [], startAttested: true }],
+      },
+      {
+        id: "E_BEI",
+        title: "左藏北库",
+        scopeRole: "related",
+        intervals: [{ start: 1016, end: 1060, parents: [], startAttested: true }],
+      },
+    ],
+    links: [
+      { id: "L_M", source: "E_PIBO", target: "E_NAN", kind: "merge_synth", subtypeCode: 8, moment: 1016 },
+      { id: "L_S1", source: "E_ZUO", target: "E_NAN", kind: "split", subtypeCode: 4, moment: 1016 },
+      { id: "L_S2", source: "E_ZUO", target: "E_BEI", kind: "split", subtypeCode: 4, moment: 1016 },
+    ],
+  };
+
+  const limited = buildTrackModel(raw);
+  for (const id of ["E_QIAN", "E_PIBO"]) {
+    assert.equal(limited.lineages.get(id).segments.at(-1).end, 992.85);
+  }
+  const focused = buildTrackModel({...raw, meta:{...raw.meta,case:{rootIds:["E_QIAN"]}}});
+  assert.equal(focused.lineages.get("E_QIAN").segments.at(-1).end, 992.85);
+  // 独立对照：只有截面本身给出连续区间，旧上级才能持续至后续事件。
+  for (const [org, end] of [[raw.orgs[1], 1009], [raw.orgs[2], 1016]]) {
+    org.intervals[0].end = end;
+    org.intervals[0].exit = end === 1016 ? {semanticKind:"merge"} : null;
+  }
+  const view = prepareTrackView(raw, { width: 1100, plotLeft: 36, plotRightOverride: 1060 });
+  assert.equal(view.issues.length, 0, `复合内嵌合并+双分出应零端口与顺序违规: ${JSON.stringify(view.issues)}`);
+  const qianLin = [...view.tm.lineages.values()].find((l) => l.members.includes("E_QIAN"));
+  const piboLin = [...view.tm.lineages.values()].find((l) => l.members.includes("E_PIBO"));
+  assert.equal(qianLin.segments[0].end, 1009);
+  assert.equal(piboLin.segments[0].end, 1016);
+  const nanLin = [...view.tm.lineages.values()].find((l) => l.members.includes("E_NAN"));
+  const beiLin = [...view.tm.lineages.values()].find((l) => l.members.includes("E_BEI"));
+  assert.ok(view.geo.posAt(nanLin, 1020).y < view.geo.posAt(beiLin, 1020).y, "接收内嵌子库合并的南库应自动排在北库上方以避免打叉");
+  const reversed = prepareTrackView({...raw, orgs:[...raw.orgs].reverse(), links:[...raw.links].reverse()},
+    {width:1100, plotLeft:36, plotRightOverride:1060});
+  assert.equal(reversed.geo.ribbons.length, 3);
+  assert.deepEqual(reversed.scene, view.scene);
 });

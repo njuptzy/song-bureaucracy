@@ -1,73 +1,74 @@
 <template>
-  <aside class="hierarchy-relation-editor" aria-label="层级关系校订">
+  <aside class="hierarchy-relation-editor" :aria-label="t('vue.hierarchyRelationEditor.hierarchyRevision')">
     <header>
-      <button class="editor-toggle" type="button" title="调整上下级关系" aria-label="调整上下级关系" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">调整层级</button>
+      <button class="editor-toggle" type="button" :title="t('vue.hierarchyRelationEditor.adjustReportingRelationships')" :aria-label="t('vue.hierarchyRelationEditor.adjustReportingRelationships')" :aria-pressed="enabled" :disabled="busy" @click="$emit('toggle')">{{ t('vue.hierarchyRelationEditor.adjustHierarchy') }}</button>
     </header>
     <div v-if="enabled" v-show="!collapsed && !dragging" class="editor-body">
-      <div class="panel-heading"><strong>调整上下级关系</strong><button type="button" @click="collapsed = true">收起</button></div>
-      <nav class="editor-sections" aria-label="关系校订工具">
-        <button v-for="section in sections" :key="section.id" type="button" :aria-pressed="activeSection === section.id" @click="showSection(section.id)">{{ section.label }}<span v-if="section.id === 'draft' && state?.draft?.group_count"> {{ state.draft.group_count }}</span></button>
+      <div class="panel-heading"><strong>{{ t('vue.hierarchyRelationEditor.adjustReportingRelationships') }}</strong><button type="button" @click="collapsed = true">{{ t('vue.hierarchyRelationEditor.collapse') }}</button></div>
+      <nav class="editor-sections" :aria-label="t('vue.hierarchyRelationEditor.relationshipEditor')">
+        <button v-for="section in sections" :key="section.id" type="button" :aria-pressed="activeSection === section.id" @click="showSection(section.id)">{{ label(section.label) }}<span v-if="section.id === 'draft' && state?.draft?.group_count"> {{ state.draft.group_count }}</span></button>
       </nav>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <section v-show="activeSection === 'edit'" aria-label="编辑关系">
-      <label v-if="candidates.length">选择要纠正的原关系
+      <section v-show="activeSection === 'edit'" :aria-label="t('vue.hierarchyRelationEditor.editRelationship')">
+      <label v-if="candidates.length">{{ t('vue.hierarchyRelationEditor.selectTheExistingRelationshipToCorrect') }}
         <select :disabled="busy" :value="proposal?.relationId || ''" @change="$emit('choose-relation', Number($event.target.value))">
-          <option value="" disabled>请选择原关系</option>
-          <option v-for="item in candidates" :key="item.relationId" :value="item.relationId">{{ titleOf(item.oldParentId) }} → 当前机构（关系 {{ item.relationId }}）</option>
+          <option value="" disabled>{{ t('vue.hierarchyRelationEditor.selectAnExistingRelationship') }}</option>
+          <option v-for="item in candidates" :key="item.relationId" :value="item.relationId">{{ t('vue.hierarchyRelationEditor.currentInstitutionRelationship', { value1: titleOf(item.oldParentId), value2: item.relationId }) }}</option>
         </select>
       </label>
       <form v-if="proposal" @submit.prevent="preview">
         <p class="proposal"><strong>{{ proposal.childTitle }}</strong><br>{{ proposal.oldParentTitle }} → {{ proposal.parentTitle }}</p>
-        <p v-if="proposal.originalTime || proposal.newParentTime">原上级纪年：{{ proposal.originalTime || '未注明' }}<br>新上级引用纪年：{{ proposal.newParentTime || '未注明' }}</p>
-        <p>虚线节点及连线为待确认预览。保留原关系纪年；保存草稿记录修改，提交后才写入数据库。</p>
-        <label>修改理由（选填）<textarea v-model="reason" rows="2" :disabled="busy" /></label>
-        <details><summary>补充原文证据（可选）</summary>
-          <p>留空沿用原关系的证据。</p>
-          <label>引文<textarea v-model="quotation" rows="3" :disabled="busy" /></label>
-          <label>出处<input v-model="citation" :disabled="busy"></label>
+        <p v-if="proposal.originalTime || proposal.newParentTime">{{ t('vue.hierarchyRelationEditor.dateForFormerParent', { value1: proposal.originalTime || t('vue.hierarchyRelationEditor.unrecorded') }) }}<br>{{ t('vue.hierarchyRelationEditor.referenceDateForNewParent', { value1: proposal.newParentTime || t('vue.hierarchyRelationEditor.unrecorded') }) }}</p>
+        <p>{{ t('vue.hierarchyRelationEditor.dashedNodesAndLinksAreAPreviewThe') }}</p>
+        <label>{{ t('vue.hierarchyRelationEditor.reasonForRevisionOptional') }}<textarea v-model="reason" rows="2" :disabled="busy" /></label>
+        <details><summary>{{ t('vue.hierarchyRelationEditor.addSourceEvidenceOptional') }}</summary>
+          <p>{{ t('vue.hierarchyRelationEditor.leaveBlankToRetainTheCurrentRelationshipsEvidence') }}</p>
+          <label>{{ t('vue.hierarchyRelationEditor.quotation') }}<textarea v-model="quotation" rows="3" :disabled="busy" /></label>
+          <label>{{ t('vue.hierarchyRelationEditor.source') }}<input v-model="citation" :disabled="busy"></label>
         </details>
-        <div class="commands"><button type="submit" :disabled="busy">保存草稿并预览</button><button type="button" :disabled="busy" @click="$emit('cancel')">取消本次选择</button></div>
+        <div class="commands"><button type="submit" :disabled="busy">{{ t('vue.hierarchyRelationEditor.saveDraftAndPreview') }}</button><button type="button" :disabled="busy" @click="$emit('cancel')">{{ t('vue.hierarchyRelationEditor.cancelThisSelection') }}</button></div>
       </form>
       </section>
-      <section v-show="activeSection === 'draft'" aria-label="全部草稿">
+      <section v-show="activeSection === 'draft'" :aria-label="t('vue.hierarchyRelationEditor.allDrafts')">
         <div class="commands">
-          <button type="button" :disabled="busy || !state?.draft?.can_undo" @click="$emit('workspace-action', 'undo')">撤销</button>
-          <button type="button" :disabled="busy || !state?.draft?.can_redo" @click="$emit('workspace-action', 'redo')">重做</button>
-          <button type="button" :disabled="busy || !state?.draft?.total_group_count" @click="$emit('workspace-action', 'discard')">放弃全部草稿</button>
+          <button type="button" :disabled="busy || !state?.draft?.can_undo" @click="$emit('workspace-action', 'undo')">{{ t('vue.hierarchyRelationEditor.undo') }}</button>
+          <button type="button" :disabled="busy || !state?.draft?.can_redo" @click="$emit('workspace-action', 'redo')">{{ t('vue.entityRelationsPanel.redo') }}</button>
+          <button type="button" :disabled="busy || !state?.draft?.total_group_count" @click="$emit('workspace-action', 'discard')">{{ t('vue.hierarchyRelationEditor.discardAllDrafts') }}</button>
         </div>
-        <p v-if="!groups.length">暂无草稿。</p>
+        <p v-if="!groups.length">{{ t('vue.hierarchyRelationEditor.noDraftsYet') }}</p>
         <ol>
           <li v-for="group in groups" :key="group.group_id" :class="{ inactive: group.position > state.draft.cursor }">
-            <strong>{{ group.label }}</strong><span v-if="group.position > state.draft.cursor">（已撤销）</span>
+            <strong>{{ group.label }}</strong><span v-if="group.position > state.draft.cursor">{{ t('vue.entityRelationsPanel.undone') }}</span>
             <p>{{ group.reason }}</p>
-            <details><summary>{{ group.operations?.length || 0 }} 项操作与证据</summary>
+            <details><summary>{{ t('vue.hierarchyRelationEditor.operationsAndTheirEvidence', { value1: group.operations?.length || 0 }) }}</summary>
               <div v-for="(operation, index) in group.operations" :key="index" class="operation">
-                <span>{{ operation.automatic ? '自动联动' : '人工修改' }}</span>
+                <span>{{ operation.automatic ? t('vue.hierarchyRelationEditor.automaticAdjustment') : t('vue.hierarchyRelationEditor.manualEdit') }}</span>
                 <strong>{{ operationLabel(operation) }}</strong>
-                <dl><template v-for="change in operationChanges(operation)" :key="change.field"><dt>{{ change.label }}</dt><dd>{{ valueText(change.before) }} → {{ valueText(change.after) }}</dd></template></dl>
+                <dl><template v-for="change in operationChanges(operation)" :key="change.field"><dt>{{ label(change.label) }}</dt><dd>{{ valueText(change.before) }} → {{ valueText(change.after) }}</dd></template></dl>
               </div>
               <blockquote v-for="(evidence, index) in group.evidence || []" :key="index">{{ evidence.quotation }}<cite>{{ evidence.citation }}</cite></blockquote>
             </details>
-            <button type="button" :disabled="busy" @click="$emit('remove-group', group.group_id)">移除此组</button>
+            <button type="button" :disabled="busy" @click="$emit('remove-group', group.group_id)">{{ t('vue.entityRelationsPanel.removeThisGroup') }}</button>
           </li>
         </ol>
         <template v-if="state?.draft?.group_count">
-          <p>提交将包含工作区全部有效草稿，包括其他视图的修改。</p>
-          <label>提交说明<input v-model="commitSummary" :disabled="busy" placeholder="可留空，由草稿生成说明"></label>
-          <button type="button" :disabled="busy" @click="$emit('commit', revisionCommitSummary(commitSummary, state?.draft))">提交全部草稿</button>
+          <p>{{ t('vue.hierarchyRelationEditor.theCommitIncludesEveryActiveDraftInThe') }}</p>
+          <label>{{ t('vue.hierarchyRelationEditor.commitSummary') }}<input v-model="commitSummary" :disabled="busy" :placeholder="t('vue.hierarchyRelationEditor.leaveBlankToGenerateASummaryFromThe')"></label>
+          <button type="button" :disabled="busy" @click="$emit('commit', revisionCommitSummary(commitSummary, state?.draft))">{{ t('vue.entityRelationsPanel.commitAllDrafts') }}</button>
         </template>
       </section>
-      <section v-show="activeSection === 'history'" aria-label="版本历史与恢复">
-        <p>恢复到所选版本，保留历史记录。</p>
-        <label>选择版本<select v-model="restoreHash" :disabled="busy"><option value="">请选择版本</option><option v-for="commit in commits" :key="commit.hash" :value="commit.hash">{{ commit.hash === state?.head ? '当前 · ' : '' }}{{ commit.summary }} · {{ commit.hash.slice(0, 8) }}</option></select></label>
-        <button type="button" :disabled="busy || !restoreHash || restoreHash === state?.head" @click="$emit('restore', restoreHash)">恢复所选版本</button>
+      <section v-show="activeSection === 'history'" :aria-label="t('vue.hierarchyRelationEditor.versionHistoryAndRecovery')">
+        <p>{{ t('vue.hierarchyRelationEditor.restoreTheSelectedVersionAndKeepTheVersion') }}</p>
+        <label>{{ t('vue.hierarchyRelationEditor.selectVersion') }}<select v-model="restoreHash" :disabled="busy"><option value="">{{ t('vue.hierarchyRelationEditor.chooseAVersion') }}</option><option v-for="commit in commits" :key="commit.hash" :value="commit.hash">{{ commit.hash === state?.head ? t('vue.hierarchyRelationEditor.current') : '' }}{{ commit.summary }} · {{ commit.hash.slice(0, 8) }}</option></select></label>
+        <button type="button" :disabled="busy || !restoreHash || restoreHash === state?.head" @click="$emit('restore', restoreHash)">{{ t('vue.hierarchyRelationEditor.restoreSelectedVersion') }}</button>
       </section>
     </div>
-    <button v-if="enabled && collapsed && !dragging" class="reopen-panel" type="button" @click="collapsed = false">展开校订面板</button>
+    <button v-if="enabled && collapsed && !dragging" class="reopen-panel" type="button" @click="collapsed = false">{{ t('vue.hierarchyRelationEditor.expandRevisionPanel') }}</button>
   </aside>
 </template>
 
 <script setup>
+import { t, label } from '../text/dict.js';
 /**
  * 层级视图上下级关系拖拽校订侧边浮层：管理拖拽改隶提案填写、草稿预览、撤回重做与历史版本恢复。
  */
@@ -99,7 +100,7 @@ watch(() => props.state?.draft?.group_count, (count, previous) => {
  * @param {number} id 机构实体 ID
  * @returns {string} 机构名称或兜底编号文案
  */
-const titleOf = id => props.entityOptions.find(entity => entity.id === id)?.title || `机构 ${id}`;
+const titleOf = id => props.entityOptions.find(entity => entity.id === id)?.title || t('vue.hierarchyRelationEditor.institutionWithId', { id });
 watch(() => props.proposal?.childId, () => { reason.value = ''; quotation.value = ''; citation.value = ''; });
 watch([() => props.dragging, () => props.proposal], ([dragging, proposal]) => {
   if (!dragging && proposal) collapsed.value = false;
@@ -110,14 +111,43 @@ watch([() => props.dragging, () => props.proposal], ([dragging, proposal]) => {
 function preview() {
   if (!props.busy && props.proposal) emit('preview', {reason: reason.value.trim(), quotation: quotation.value.trim(), citation: citation.value.trim()});
 }
-const fields = {subject_id: '上级时间点', object_id: '下级时间点', relation_type: '关系类型', quotation: '引文', citation: '出处', note: '说明', time: '纪年', event: '事件', event_type: '事件类型', lifecycle_effect: '存废影响', title: '名称', type: '类型', staff_quota: '员额', staff_type: '人员类型', entity_id: '实体', year_start: '起始年', year_end: '结束年', attr_grade: '品级', attr_category: '类别', attr_officer_type: '官吏类别'};
+const fields = {
+  subject_id: '上级时间点', subject_tp_id: '上级时间点', object_id: '下级时间点', object_tp_id: '下级时间点',
+  relation_type: '关系类型', relation_subtype: '演变子类型', edge_action: '边动作', control_mode: '统属方式',
+  change_type: '变化细类', change_group: '变化大类', change_review_status: '核查状态',
+  axis: '演变轴', op: '原子动词', edge_kind: '边类别', subtype_code: '细类编号', subtype_label: '变化细类',
+  quotation: '引文', citation: '出处', note: '说明', dict_entry_id: '辞典词条编号',
+  time: '纪年', raw_time: '纪年', event: '事件', summary: '事件', event_type: '事件类型',
+  lifecycle_effect: '存废影响', duty_state: '职事状态', title: '名称', type: '类型',
+  inst_category: '机构层级类别', canonical_entity_id: '归并主实体', identity_note: '身份说明',
+  staff_quota: '员额', quota_text: '员额原文', quota_min: '员额下限', quota_max: '员额上限', quota_scope: '员额口径',
+  staff_type: '人员类型', staff_role: '人员角色', entity_id: '实体', event_id: '事件编号', relation_id: '关系编号',
+  year_start: '起始年', year_end: '结束年',
+  attr_grade: '品级', grade: '品级', attr_category: '类别', attr_officer_type: '官吏类别',
+  office_role: '官职性质', personnel_track: '人事序列', appointment_note: '除授说明',
+};
 /**
  * 将底层表操作动作与目标表名格式化为中文标签。
  * @param {object} operation 底层表变更对象
  * @returns {string} 中文操作标签
  */
 function operationLabel(operation) {
-  return `${({insert: '新增', update: '修改', delete: '删除'})[operation.action] || operation.action}${({Entities: '实体', Relationships: '关系', Timepoints: '时间点', Citations: '引用', NormalizedTimes: '纪年'})[operation.target_table] || operation.target_table} #${operation.target_id}`;
+  const action = label(({insert: '新增', update: '修改', delete: '删除'})[operation.action] || operation.action);
+  const table = label(({
+    Entities: '实体',
+    EntityAliases: '别称',
+    Events: '事件',
+    Relationships: '关系',
+    Timepoints: '时间点',
+    AtomicOperations: '演变算子',
+    DutyAssignments: '职事归属',
+    DutyEvolutions: '职事演变',
+    Duties: '职事',
+    Citations: '引用',
+    DataConflicts: '史料冲突',
+    NormalizedTimes: '纪年',
+  })[operation.target_table] || operation.target_table);
+  return t('vue.hierarchyRelationEditor.operationRecord', { action, table, id: operation.target_id });
 }
 /**
  * 提取底层表操作中发生实际变化的业务字段及其前后值文本。
@@ -135,7 +165,7 @@ function operationChanges(operation) {
  * @param {any} value 原始字段值
  * @returns {string} 格式化文本
  */
-function valueText(value) { return value == null || value === '' ? '未填写' : typeof value === 'object' ? JSON.stringify(value) : String(value); }
+function valueText(value) { return value == null || value === '' ? t('vue.hierarchyRelationEditor.notEntered') : typeof value === 'object' ? JSON.stringify(value) : String(value); }
 </script>
 
 <style scoped>

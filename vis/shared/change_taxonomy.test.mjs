@@ -6,6 +6,7 @@ import {
   CHANGE_GROUP_ORDER,
   CHANGE_RELATION_TYPES,
   CHANGE_SUBTYPES,
+  FORMAL_TAXONOMY_25,
   FORMAL_TAXONOMY_30,
   ORTHOGONAL_LIFECYCLE_STATES,
   detectChangeTypeConflict,
@@ -18,11 +19,11 @@ import {
   parseEditableChangeTypes,
 } from './change_taxonomy.js';
 
-test('7 大类与全部 27 个文档细类均可自映射且不标记为 coarse', () => {
+test('7 大类与全部 25 个面板细类均可自映射且不标记为 coarse', () => {
   assert.equal(CHANGE_GROUPS.length, 7);
   const allSubtypes = CHANGE_GROUPS.flatMap(group => group.subtypes.map(type => [group.label, type]));
-  assert.equal(allSubtypes.length, 27);
-  assert.equal(CHANGE_SUBTYPES.length, 27);
+  assert.equal(allSubtypes.length, 25);
+  assert.equal(CHANGE_SUBTYPES.length, 25);
   for (const [group, type] of allSubtypes) {
     assert.deepEqual(normalizeChangeType(type), { group, type, coarse: false });
   }
@@ -37,12 +38,12 @@ test('旧关系判定、change_facts.py 输出及历史别名均归一化到标�
     ['合成新机构', { group: '合并', type: '合成新机构', coarse: false }],
     ['合成另一机构', { group: '合并', type: '合成新机构', coarse: false }],
     ['并入既有', { group: '合并', type: '并入既有机构', coarse: false }],
-    ['合并·部分并入·送出', { group: '合并', type: '部分并入', coarse: false }],
+    ['合并·部分并入·送出', { group: '合并', type: '并入既有机构', coarse: false }],
     ['合并', { group: '合并', type: '未细分', coarse: true }],
     ['分拆·一分为几·母体', { group: '分拆', type: '整体拆分为新机构', coarse: false }],
     ['整体拆分为新机构', { group: '分拆', type: '整体拆分为新机构', coarse: false }],
     ['整体拆分为另一机构', { group: '分拆', type: '整体拆分为新机构', coarse: false }],
-    ['分拆·分设下属·新生', { group: '分拆', type: '分设下属机构', coarse: false }],
+    ['分拆·分设下属·新生', { group: '隶属变化', type: '划为下属', coarse: false }],
     ['分拆·分出独立·母体', { group: '分拆', type: '分出独立机构', coarse: false }],
     ['分拆', { group: '分拆', type: '未细分', coarse: true }],
     ['隶属·独立', { group: '隶属变化', type: '转为独立', coarse: false }],
@@ -87,13 +88,13 @@ test('人工编辑多细类解析、大类派算、旧字段映射与语义冲�
     suggestedStatus: '非变化',
   });
   assert.throws(() => parseEditableChangeTypes('编造细类'), /无效的变化细类/);
-  assert.equal(deriveChangeGroup('改置、分设下属机构'), '改名与改置、分拆');
+  assert.equal(deriveChangeGroup('改置、分出独立机构'), '改名与改置、分拆');
   assert.equal(inferEventTypeFromChangeTypes('改为兼领'), 'staffing_change');
   assert.equal(inferEventTypeFromChangeTypes('划为下属'), 'affiliation_change');
   assert.equal(inferEventTypeFromChangeTypes('非变化'), 'record');
-  assert.equal(inferRelationSubtypeFromChangeTypes('分设下属机构'), '演变·分拆');
+  assert.equal(inferRelationSubtypeFromChangeTypes('分出独立机构'), '演变·分拆');
   assert.equal(inferRelationSubtypeFromChangeTypes('划为下属'), null);
-  assert.ok(detectChangeTypeConflict('改置、分设下属机构'));
+  assert.ok(detectChangeTypeConflict('改置、分出独立机构'));
   assert.equal(detectChangeTypeConflict('增置职位、职掌扩大'), null);
 });
 
@@ -112,10 +113,11 @@ test('主库 event_type 与 relationType 映射符合白名单与粗细粒度规
   assert.equal(CHANGE_RELATION_TYPES.has('官职兼任官职'), true);
 });
 
-test('新版 4 轴 30 项细类与正交存续态均可被 normalizeChangeType 无损识别', () => {
-  assert.equal(FORMAL_TAXONOMY_30.length, 30);
+test('新版 4 轴 25 项细类与正交存续态均可被 normalizeChangeType 无损识别', () => {
+  assert.equal(FORMAL_TAXONOMY_25.length, 25);
+  assert.equal(FORMAL_TAXONOMY_30, FORMAL_TAXONOMY_25);
   assert.deepEqual(ORTHOGONAL_LIFECYCLE_STATES, ['名存实废']);
-  for (const item of FORMAL_TAXONOMY_30) {
+  for (const item of FORMAL_TAXONOMY_25) {
     const res = normalizeChangeType(item.type);
     assert.equal(res.group, item.group, `group mismatch for ${item.type}`);
     assert.equal(res.coarse, false, `must not be coarse for ${item.type}`);

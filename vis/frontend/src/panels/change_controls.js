@@ -1,3 +1,4 @@
+import { label as translateLabel, t } from "../text/dict.js";
 import { select } from "d3";
 import { svgElement } from "../design/tokens.js";
 import { svgTextRight as textRight, svgBoundsInDesign, svgLocalBounds } from "../stage/geometry.js";
@@ -130,7 +131,7 @@ export function drawNodeChangeCard(layer, model, { pinned, minX, onDismiss }) {
     y += lineGap - 1;
   }
   if (!pinned) {
-    texts.push(appendNodeChangeText(content, { x: padX, y, text: "点击跳转到该年", size: 9, fill: "#918069" }));
+    texts.push(appendNodeChangeText(content, { x: padX, y, text: t('host.change.controls.click_to_go_to_this_year'), size: 9, fill: "#918069" }));
     y += lineGap - 1;
   }
   const width = Math.max(150, Math.max(...texts.map((text) => textRight(text, 200))) + padX + (pinned ? 14 : 0));
@@ -149,7 +150,7 @@ export function drawNodeChangeCard(layer, model, { pinned, minX, onDismiss }) {
 
   if (pinned) {
     const close = svgElement("g", {
-      class: "node-change-close", role: "button", tabindex: 0, "aria-label": "关闭变化说明",
+      class: "node-change-close", role: "button", tabindex: 0, "aria-label": t('host.change.controls.close_change_details'),
     });
     close.append(svgElement("rect", { x: width - 17, y: -8, width: 14, height: 14, fill: "transparent" }));
     appendNodeChangeText(close, { x: width - 10, y: -1, text: "×", size: 12, fill: "#7a6a55", anchor: "middle" });
@@ -191,7 +192,7 @@ export function drawNodeChangeCaption(layer, { pending, progressText, text, lege
   let legendX = textRight(caption, x + 130) + 14;
   for (const [kind, label] of legend) {
     layer.appendChild(nodeChangeGlyph(kind, legendX + 3, y, 0.75));
-    const legendText = appendNodeChangeText(layer, { x: legendX + 9, y, text: label, size: 9, fill: "#7a6a55" });
+    const legendText = appendNodeChangeText(layer, { x: legendX + 9, y, text: translateLabel(label), size: 9, fill: "#7a6a55" });
     legendX = textRight(legendText, legendX + 40) + 10;
   }
 }
@@ -237,12 +238,12 @@ export function drawIntraYearStages(svg, { stages, active, canCompare, canBrowse
   if (!svg) return;
   svg.querySelector(".intra-year-stages")?.remove();
   if (!stages.length && !hasChangeInfo && !canCompare && !canBrowseMonths) return;
-  const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": "年内分段" });
+  const layer = svgElement("g", { class: "intra-year-stages", role: "group", "aria-label": t('host.change.controls.within_year_stages') });
   svg.appendChild(layer);
   let x = 0;
   if (canBrowseMonths) {
     const chip = svgElement("g", { class: "hierarchy-month-picker", role: "button", tabindex: 0,
-      "aria-haspopup": "dialog", "aria-label": "选择月份截面" });
+      "aria-haspopup": "dialog", "aria-label": t('host.change.controls.choose_a_monthly_snapshot') });
     const right = appendHeaderTextAction(layer, chip, 0,
       `${monthLabel} ▾`);
     chip.style.cursor = "pointer";
@@ -262,12 +263,12 @@ export function drawIntraYearStages(svg, { stages, active, canCompare, canBrowse
       role: "button",
       tabindex: 0,
       "aria-haspopup": "dialog",
-      "aria-label": "与指定年份月份的截面比较",
+      "aria-label": t('host.change.controls.compare_with_a_selected_year_and_month'),
     });
-    const right = appendHeaderTextAction(layer, chip, x, "比较…");
+    const right = appendHeaderTextAction(layer, chip, x, t('host.change.controls.compare'));
     chip.style.cursor = "pointer";
     const title = svgElement("title");
-    title.textContent = "以当前画面为前一截面，选择年份和月份比较";
+    title.textContent = t('host.change.controls.choose_a_year_and_month_to_compare_with_the_current_snapshot');
     chip.appendChild(title);
     const open = (event) => {
       event.preventDefault();
@@ -283,7 +284,7 @@ export function drawIntraYearStages(svg, { stages, active, canCompare, canBrowse
     x = right + 10;
   }
   if (stages.length) {
-    const hint = appendNodeChangeText(layer, { x, y: INTRA_YEAR_STAGE_Y, text: "年内", size: 10, fill: "#918069" });
+    const hint = appendNodeChangeText(layer, { x, y: INTRA_YEAR_STAGE_Y, text: t('host.change.controls.within_year'), size: 10, fill: "#918069" });
     x = textRight(hint, x + 22) + 8;
   }
   const chips = [];
@@ -295,7 +296,7 @@ export function drawIntraYearStages(svg, { stages, active, canCompare, canBrowse
       role: "button",
       tabindex: 0,
       "aria-pressed": String(isActive),
-      "aria-label": `查看${stage.label}的截面`,
+      "aria-label": t('host.changes.view_snapshot', {stage: translateLabel(stage.label)}),
     });
     const surface = svgElement("rect", {
       y: INTRA_YEAR_STAGE_Y - 7.5,
@@ -339,11 +340,11 @@ export function drawIntraYearStages(svg, { stages, active, canCompare, canBrowse
   let note = null;
   let full = "";
   if (changeText) {
-    full = `查看全部变化 · ${changePrefix}　${changeText}`;
+    full = t('host.changes.full', {prefix:changePrefix,text:changeText});
     note = appendNodeChangeText(layer, {
       x: x + 6,
       y: INTRA_YEAR_STAGE_Y + 0.5,
-      text: `查看全部变化 · ${changeText.slice(0, 90)}${changeText.length > 90 ? "…" : ""}`,
+      text: t('host.changes.all', {text: changeText.length > 90 ? changeText.slice(0, 90) + "…" : changeText}),
       size: 10,
       fill: "#7a6a55",
     });
@@ -380,7 +381,7 @@ export function drawIntraYearStages(svg, { stages, active, canCompare, canBrowse
     note.setAttribute("pointer-events", "auto");
     note.setAttribute("role", "button");
     note.setAttribute("tabindex", "0");
-    note.setAttribute("aria-label", "查看本步完整变化");
+    note.setAttribute("aria-label", t('host.change.controls.view_all_changes_for_this_step'));
     note.style.cursor = "pointer";
     const openDetails = (event) => {
       event.preventDefault();

@@ -5,7 +5,6 @@
 import { t, onLocaleChange } from "../text/dict.js";
 import { CONFIG } from "./config.js";
 import { recognizeInstitutionChanges, showInstitutionChanges } from "./relation_judgments.js";
-import batchChangeJudgments from "./batch_change_judgments.json";
 import {
   applyPhaseResponse, loadPhaseSummary, loadTimelineBootstrap,
   phaseProgressLabel,
@@ -30,10 +29,6 @@ import {
 } from "./time_warp.js";
 
 applyRuntimeConfig(CONFIG);
-{
-  const initialLayoutParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("layout") : null;
-  runtime.sideState.layoutMode = initialLayoutParam === "v1" ? "v1" : "v2";
-}
 Object.assign(runtime.actions, {
   selectOrg,
   clearSelection,
@@ -44,7 +39,6 @@ Object.assign(runtime.actions, {
   toggleStaff,
   setDetailChannel,
   toggleModelXray,
-  toggleLayoutMode,
   drawStaffToggle,
   applySideFocus,
   focusOrg,
@@ -337,17 +331,6 @@ function setDetailChannel(channel) {
  */
 function toggleModelXray(next) {
   runtime.sideState.modelXray = typeof next === "boolean" ? next : !runtime.sideState.modelXray;
-  if (runtime.lastData) draw(runtime.lastData);
-}
-
-/**
- * 一键切换单体详图五层端口流新架构（v2）与旧版（v1）以供浏览器实时对照。
- */
-function toggleLayoutMode(nextMode) {
-  const cur = runtime.sideState.layoutMode === "v1" ? "v1" : "v2";
-  const next = (nextMode === "v1" || nextMode === "v2") ? nextMode : (cur === "v2" ? "v1" : "v2");
-  if (runtime.sideState.layoutMode === next) return;
-  runtime.sideState.layoutMode = next;
   if (runtime.lastData) draw(runtime.lastData);
 }
 
@@ -888,6 +871,7 @@ const CTX_MAX = 12;            // 聚焦时上下文行至多 12 高：够写小
  */
 function drawNow(data) {
   const scroll = document.getElementById("chart-scroll");
+  const canvas = document.getElementById("chart-canvas-wrap") || scroll;
   const node = svg.node();
   runtime.FOCUS_ZOOM = 1;
   runtime.ALL_ROW_EXTRA = 0;
@@ -895,10 +879,11 @@ function drawNow(data) {
   runtime.CTX_SUMMARY_LANE = 6;
   const preparedContext = { model: prepareBase(data) };
   preparedContext.parentOf = createDisplayParentResolver(preparedContext.model.orgs);
-  if (!runtime.FIT_SCREEN || scroll.clientWidth < 50 || window.innerHeight < 50) { render(data, null, { preparedContext }); return; }
+  if (!runtime.FIT_SCREEN || canvas.clientWidth < 50 || window.innerHeight < 50) { render(data, null, { preparedContext }); return; }
   node.style.width = "";
   node.style.height = "";
-  const availW = scroll.clientWidth;
+  // 内层绘图区的 clientWidth 已扣除纵向滚动条，面包屑所在的外层没有。
+  const availW = canvas.clientWidth;
   const crumb = document.getElementById("evolution-breadcrumb");
   let crumbH = crumb && crumb !== scroll && !crumb.hidden ? (crumb.getBoundingClientRect?.().height || 0) : 0;
   const checker = document.getElementById("evolution-data-checker");
@@ -906,7 +891,7 @@ function drawNow(data) {
   const checkerH = rawCheckerH > 0 ? Math.ceil(rawCheckerH + 10) : 0;
   let availH = Math.max(260, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - checkerH - 4);
   if (!runtime.EMBED_AXIS || runtime.sideState.selected != null) runtime.EMBED_SCALE = 1;
-  const baseW = runtime.EMBED_AXIS ? availW / runtime.EMBED_SCALE : Math.max(1100, availW);
+  const baseW = runtime.EMBED_AXIS ? availW / runtime.EMBED_SCALE : runtime.layeredState ? availW : Math.max(1100, availW);
   let finalWidth = baseW;
   const measure = (width) => { finalWidth = width; return render(data, width, { measureOnly: true, preparedContext }); };
   let metrics = measure(baseW);
@@ -915,7 +900,7 @@ function drawNow(data) {
     availH = Math.max(260, window.innerHeight - scroll.getBoundingClientRect().top - crumbH - checkerH - 4);
   }
   const h = metrics.height;
-  if (h > availH && !runtime.EMBED_AXIS && !metrics.selected) metrics = measure(Math.max(1100, Math.round(h * availW / availH)));
+  if (h > availH && !runtime.EMBED_AXIS && !metrics.selected && !runtime.layeredState) metrics = measure(Math.max(1100, Math.round(h * availW / availH)));
   if (metrics.selected && (runtime.FOCUS_ROW_COUNT || runtime.CTX_ROWS.length)) {
     const limit = availH * baseW / availW;
     const base = metrics.height;
@@ -935,7 +920,7 @@ function drawNow(data) {
   }
   if (runtime.EMBED_AXIS) {
     // 优先一屏完整装下（包括第 2 层展开态）；仅在超大簇需缩到 0.72 以下时保底可读字号并允许纵向滚动
-    const minScale = runtime.layeredScrollOverflow ? 0.72 : 0.25;
+    const minScale = runtime.layeredScrollOverflow || runtime.layeredState?.activeLayer === "detail" ? 0.72 : 0.25;
     for (let i = 0; i < 4; i += 1) {
       const target = Math.max(minScale, Math.min(1, availH / metrics.height));
       if (Math.abs(target - runtime.EMBED_SCALE) < 0.002) break;
@@ -962,10 +947,11 @@ function drawNow(data) {
     if (key !== runtime.lastWarpKey) { runtime.lastWarpKey = key; window.parent.postMessage({ type: "evolution:warp", warp: runtime.CURRENT_WARP }, "*"); }
   }
   const w = +node.getAttribute("width"), h2 = +node.getAttribute("height");
-  const scale = runtime.EMBED_AXIS ? runtime.EMBED_SCALE : runtime.layeredScrollOverflow ? Math.min(availW / w, 1) : Math.min(availW / w, availH / h2, 1);
+  const scale = runtime.layeredState ? availW / w
+    : runtime.EMBED_AXIS ? Math.min(runtime.EMBED_SCALE, availW / w) : Math.min(availW / w, availH / h2, 1);
   node.style.width = `${Math.floor(w * scale)}px`;
   node.style.height = `${Math.floor(h2 * scale)}px`;
-  node.style.maxWidth = "none";
+  node.style.maxWidth = "100%";
   if (runtime.EMBED) window.parent.postMessage({ type: "evolution:undated-state",
     rootId: runtime.lastCaseMessage?.rootId ?? runtime.lastModel?.orgByTitle.get(runtime.config.root[0])?.id,
     available: Boolean(runtime.directState.undatedHidden.length || runtime.directState.undatedShown),
@@ -1001,7 +987,7 @@ function renderPreDrawDataChecker(report, data) {
     let warnings = 0;
     let adjudicated = 0;
     for (const it of report.items || []) {
-      if (it.id && adjudicationsById.has(it.id)) {
+      if (adjudicationsById.has(it.adjudicationKey)) {
         adjudicated += 1;
       } else if (it.severity === "error") {
         errors += 1;
@@ -1076,7 +1062,7 @@ function renderPreDrawDataChecker(report, data) {
   const paint = () => {
     const { errors, warnings, total, adjudicated } = computeCounts();
     const visibleItems = (report.items || []).filter((it) => {
-      const isAdj = Boolean(it.id && adjudicationsById.has(it.id));
+      const isAdj = adjudicationsById.has(it.adjudicationKey);
       if (state.filter === "adjudicated") return isAdj;
       if (isAdj) return false;
       return state.filter === "all" || it.severity === state.filter;
@@ -1097,7 +1083,7 @@ function renderPreDrawDataChecker(report, data) {
       html += `<div class="evo-checker-drawer">`;
       visibleItems.forEach((it) => {
         const idx = report.items.indexOf(it);
-        const adj = it.id ? adjudicationsById.get(it.id) : null;
+        const adj = adjudicationsById.get(it.adjudicationKey);
         if (adj) {
           const srcs = (adj.checked_sources || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("");
           html += `<article class="evo-checker-item sev-adjudicated${state.activeIdx === idx ? " is-active-inspect" : ""}" data-card-idx="${idx}">`
@@ -1244,7 +1230,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
   .then(({ data, history }) => { runtime.HISTORY.svg = history.svg; runtime.HISTORY.meta = history.meta; return data; })
   .then((data) => {
     data = projectInstitutionScope(data);
-    const changeRecords = recognizeInstitutionChanges(data, batchChangeJudgments);
+    const changeRecords = recognizeInstitutionChanges(data);
     if (!runtime.EMBED) { standaloneChangeRecords = changeRecords; standaloneChangeData = data; }
     const recognizedChanges = showInstitutionChanges(
       changeRecords,
@@ -1341,7 +1327,8 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
       void readOrGeneratePhases();
     }
     let timer = null;
-    const sizeOf = () => `${document.getElementById("chart-scroll").clientWidth}x${window.innerHeight}`;
+    const viewport = document.getElementById("chart-canvas-wrap") || document.getElementById("chart-scroll");
+    const sizeOf = () => `${viewport.clientWidth}x${window.innerHeight}`;
     let lastSize = sizeOf();
     const onResize = () => {
       clearTimeout(timer);
@@ -1351,7 +1338,7 @@ loadTimelineBootstrap({ config: CONFIG, embedded: runtime.EMBED })
       }, 150);
     };
     window.addEventListener("resize", onResize);
-    if (window.ResizeObserver) new ResizeObserver(onResize).observe(document.getElementById("chart-scroll"));
+    if (window.ResizeObserver) new ResizeObserver(onResize).observe(viewport);
   })
   .catch((error) => {
     console.error(error);

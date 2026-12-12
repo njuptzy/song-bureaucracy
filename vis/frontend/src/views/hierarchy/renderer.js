@@ -39,6 +39,7 @@ export function appendHierarchyLink(layer, { points, endpoints = null, rawPoints
       if (segment.dashed) {
         polyline.dataset.timePrecision = encoding.effectivePrecision;
         polyline.style.strokeDasharray = encoding.dash;
+        if (encoding.strokeOpacity != null) polyline.style.strokeOpacity = String(encoding.strokeOpacity);
       }
       polyline.style.pointerEvents = "none";
       if (selected) {
@@ -66,9 +67,32 @@ export function removeWithdrawnGhostPositions(plan) {
   return plan;
 }
 
+export function collectDisplayedHierarchy(nodes, routes, hierarchyEdges = []) {
+  const entityIds = new Set();
+  for (const { data } of nodes) {
+    if (Number.isSafeInteger(data.id) && data.id > 0
+      && !data.isVirtual && !data.isLayoutRoot && !data.isRun && !data.isGhost) {
+      entityIds.add(data.id);
+    }
+  }
+  const displayedPairs = new Set();
+  for (const route of routes) {
+    const link = route.relation ?? route.endpoints;
+    if (route.style !== "group-bracket" && entityIds.has(link?.sourceId) && entityIds.has(link?.targetId)) {
+      displayedPairs.add(`${link.sourceId}:${link.targetId}`);
+    }
+  }
+  const edges = hierarchyEdges.filter((edge) => displayedPairs.has(`${edge.parent}:${edge.child}`));
+  return { entityIds, edges };
+}
+
 /** Renderer orchestration. Layout receives the same algorithm inputs as the original canvas. */
 export function createHierarchyRenderer({ getTemplates, isHidden, readFrame, prepareForest, orderForest,
   compositionGeometry, indicatorGeometry, renderNodes, pan, decorations, beforeRender, onMoveGhostIds }) {
+  const displayedHierarchy = new WeakMap();
+  function getDisplayedHierarchy(svg) {
+    return displayedHierarchy.get(svg?.querySelector(".dynamic-tree-viewport")) || null;
+  }
   function render(svg) {
     beforeRender();
     const templates = getTemplates(svg);
@@ -97,7 +121,8 @@ export function createHierarchyRenderer({ getTemplates, isHidden, readFrame, pre
     const viewportParts = createHierarchyViewport(svg, area, templatePolygonBounds);
     const { viewport, layer, nodeLabelClipId } = viewportParts;
     bindHierarchyPan({ svg, ...viewportParts, area, pan, ...layout, expandedDetailId: frame.expandedDetailId });
-    for (const node of hierarchyNodes) for (const route of linksFromNode(node)) {
+    const routes = hierarchyNodes.flatMap(linksFromNode);
+    for (const route of routes) {
       const relation = route.relation ?? route.endpoints ?? null;
       appendHierarchyLink(layer, { ...route, relation, ...frame.readLink(relation),
         rawPoints: route.points, points: route.points.map(point => point.join(',')).join(' ') }, {
@@ -113,9 +138,13 @@ export function createHierarchyRenderer({ getTemplates, isHidden, readFrame, pre
       const transform = mark.parentNode.getAttribute('transform'); if (transform) mark.setAttribute('transform', transform);
       layer.appendChild(mark);
     }
+    displayedHierarchy.set(viewport, {
+      ...collectDisplayedHierarchy(hierarchyNodes, routes, frame.hierarchyEdges),
+      snapshot: frame.snapshot,
+    });
     svg.appendChild(viewport);
   }
-  return { render };
+  return { render, getDisplayedHierarchy };
 }
 
 /**
@@ -458,11 +487,13 @@ function render(layer, { templates, hierarchyNodes, nodeLayout, compositionFor,
       const bracketX = nextLayout ? (nextLayout.left ?? nextLayout.x - 17) - ROW_RUN_BRACKET_GAP : layout.x;
       node.data.bracketX = bracketX;
       runs.close(nodeGroup, node.data, polygonBounds, bracketX - layout.x);
+      if (facts.queryDimmed) nodeGroup.classList.add("is-query-dimmed");
       continue;
     }
     if (node.data.isRun) {
       runs.node(nodeGroup, node.data, polygonBounds, label, maxRunCount);
       if (label && polygonBounds) clipHierarchyNodeLabel(label, nodeLabelClipId);
+      if (facts.queryDimmed) nodeGroup.classList.add("is-query-dimmed");
       continue;
     }
     if (hitBounds && facts.observed) {
@@ -474,6 +505,74 @@ function render(layer, { templates, hierarchyNodes, nodeLayout, compositionFor,
       // 选着一条上下级连线时不再突出某个机构，免得把关系详情误读成该机构的详情
       if (facts.selected && !state.relationSelected) appendSelectedNodeFrame(nodeGroup, hitBounds, label);
       marks.possible(nodeGroup, node.data.id, label);
+      if (facts.queryMatched) {
+        nodeGroup.classList.add("is-query-matched");
+        const diffKind = facts.queryDiffKind;
+        const palette = diffKind === "added"
+          ? { fill: "#496b5d", opacity: 0.09, stroke: "#496b5d", badge: "+新", badgeBg: "#496b5d" }
+          : diffKind === "reparented"
+            ? { fill: "#9a6318", opacity: 0.1, stroke: "#9a6318", badge: "⇄改", badgeBg: "#9a6318" }
+            : { fill: "#c9a46b", opacity: 0.13, stroke: "#896137", badge: "", badgeBg: "" };
+        if (diffKind) nodeGroup.classList.add(`is-query-diff-${diffKind}`);
+        const gap = 2;
+        nodeGroup.appendChild(svgElement("rect", {
+          class: "query-match-frame",
+          x: hitBounds.x - gap,
+          y: hitBounds.y - gap,
+          width: hitBounds.width + gap * 2,
+          height: hitBounds.height + gap * 2,
+          rx: 2.5,
+          fill: palette.fill,
+          "fill-opacity": palette.opacity,
+          stroke: palette.stroke,
+          "stroke-width": 1.5,
+          "pointer-events": "none",
+        }, nodeGroup.ownerDocument));
+        if (palette.badge) {
+          // 徽章骑跨于机构框顶边（top - 3.5 .. top + 5.8）：既不侵入层间 23px 连线走廊/上行「裁撤」标签，也不压正文首字（top + 6.5 起）
+          const badgeGroup = svgElement("g", { class: "query-diff-badge", "pointer-events": "none" }, nodeGroup.ownerDocument);
+          const bx = hitBounds.x + hitBounds.width / 2;
+          const badgeW = 22;
+          const badgeH = 9.5;
+          const badgeTop = hitBounds.y - 3.5;
+          badgeGroup.appendChild(svgElement("rect", {
+            x: bx - badgeW / 2,
+            y: badgeTop,
+            width: badgeW,
+            height: badgeH,
+            rx: 2,
+            fill: palette.badgeBg,
+            stroke: "#f5f3ec",
+            "stroke-width": 0.9,
+          }, nodeGroup.ownerDocument));
+          const bText = svgElement("text", {
+            x: bx,
+            y: badgeTop + badgeH / 2 + 0.3,
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+            fill: "#fbf8f1",
+            "font-size": "7.5",
+            "font-family": "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif",
+          }, nodeGroup.ownerDocument);
+          bText.textContent = palette.badge;
+          badgeGroup.appendChild(bText);
+          nodeGroup.appendChild(badgeGroup);
+        }
+        if (diffKind === "reparented" && facts.queryDiffDetail) {
+          const [by, ty] = facts.queryCompareYears || ["", ""];
+          const fromText = facts.queryDiffDetail.fromTitles?.length ? facts.queryDiffDetail.fromTitles.join("、") : "无上级";
+          const toText = facts.queryDiffDetail.toTitles?.length ? facts.queryDiffDetail.toTitles.join("、") : "独立/无上级";
+          const tip = svgElement("title", {}, nodeGroup.ownerDocument);
+          tip.textContent = `${node.data.title}（改隶：${by}年 ${fromText} → ${ty}年 ${toText}）`;
+          nodeGroup.appendChild(tip);
+        }
+      } else if (facts.queryExcluded) {
+        nodeGroup.classList.add("is-query-epistemic-excluded");
+      } else if (facts.queryAncestor) {
+        nodeGroup.classList.add("is-query-ancestor");
+      } else if (facts.queryDimmed) {
+        nodeGroup.classList.add("is-query-dimmed");
+      }
     }
     if (!node.data.isVirtual) fitDynamicNodeLabel(label, node.data.title, polygonBounds);
     if (compositionFor(node)) {
@@ -498,6 +597,7 @@ function render(layer, { templates, hierarchyNodes, nodeLayout, compositionFor,
       nodeGroup.style.cursor = "pointer";
       nodeGroup.setAttribute("role", "button");
       nodeGroup.setAttribute("tabindex", "0");
+      if (hitBounds && node.data.ghostTag === "裁撤") marks.rowChanges(nodeGroup, hitBounds, node.data);
       selection.bindGhost(nodeGroup, node);
       if (facts.ghostObserved) {
         appendObservedNodeFrame(nodeGroup, hitBounds);
@@ -552,6 +652,10 @@ const PARENT_STATUS_MARKS = {
     text: "上级未载",
     tip: (title) => t('host.hierarchy.parent_evidence', {title}),
   },
+  undated: {
+    text: "未载年",
+    tip: (title) => `${title}：原文未载起止年份，随相关机构当期存续以细虚线示出`,
+  },
 };
 // 小字基线距节点底边。节点底边线宽 2（外扩 1）；底边到下一层连线横段约 11.6，
 // 8px 字配 2px 描边：字顶离开底边线，字底不碰连线。
@@ -569,30 +673,37 @@ function styleGhostNode(nodeGroup, bounds, nodeData) {
   nodeGroup.classList.add("step-ghost-node");
   nodeGroup.setAttribute("aria-label", `${nodeData.title}（${nodeData.ghostTag}）`);
   if (!bounds) return;
-  const gap = 4;
+  const isCompareRemoved = nodeData.ghostTag === "裁撤";
+  const gap = isCompareRemoved ? 2 : 4;
   nodeGroup.appendChild(svgElement("rect", {
     class: "step-ghost-frame",
     x: bounds.x - gap,
     y: bounds.y - gap,
     width: bounds.width + gap * 2,
     height: bounds.height + gap * 2,
-    rx: 3,
-    fill: "none",
+    rx: 2.5,
+    fill: isCompareRemoved ? "#a23a26" : "none",
+    ...(isCompareRemoved ? { "fill-opacity": 0.045 } : {}),
     stroke: "#a23a26",
-    "stroke-opacity": 0.55,
+    "stroke-opacity": isCompareRemoved ? 0.68 : 0.55,
     "stroke-width": 1.2,
     "stroke-dasharray": "2 2.5",
   }));
-  // 标注放在节点下方，避开上方的前后变化圆圈。
+  // 标注放在节点下方；「裁撤」紧贴底边（与「上级未载」同基线 +9.2px），绝不越过层间连线（+11.6px）或碰触下层节点。
   const tag = svgElement("text", {
     class: "cls-39",
     x: bounds.x + bounds.width / 2,
-    y: bounds.y + bounds.height + gap + 10,
+    y: isCompareRemoved ? (bounds.y + bounds.height + 9.2) : (bounds.y + bounds.height + gap + 10),
     "text-anchor": "middle",
   });
-  tag.style.fontSize = "9px";
-  tag.style.fontWeight = "600";
+  tag.style.fontSize = isCompareRemoved ? "8px" : "9px";
+  tag.style.fontWeight = isCompareRemoved ? "500" : "600";
   tag.style.fill = "#a23a26";
+  if (isCompareRemoved) {
+    tag.style.stroke = NODE_CHANGE_PAPER;
+    tag.style.strokeWidth = "2.2px";
+    tag.style.paintOrder = "stroke";
+  }
   tag.textContent = translateLabel(nodeData.ghostTag);
   nodeGroup.appendChild(tag);
   if (nodeData.ghostTag !== "移出") return;

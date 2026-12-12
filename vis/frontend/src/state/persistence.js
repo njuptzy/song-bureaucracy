@@ -1,3 +1,4 @@
+import { browserStorage, readText, writeText } from "./browser_storage.js";
 import { DESIGN_TOKENS } from "../design/tokens.js";
 import { normalizeSectionSizes, clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_WIDTH } from "../layout/panel_layout.js";
 
@@ -7,40 +8,8 @@ import { normalizeSectionSizes, clampSourceSidebarWidth, SOURCE_SIDEBAR_DEFAULT_
  * 不阻断界面；旧键迁移只有在新值写入并读回一致后才删除旧键。
  */
 
-/**
- * 获取浏览器存储；兼容无 window 环境及浏览器拒绝访问的情况。
- * @param {'local'|'session'} [kind='local'] 存储作用域。
- * @param {Window|undefined} [browser=globalThis.window] 浏览器对象，可注入测试替身。
- * @returns {Storage|null} 可访问的存储对象；不存在或访问抛错时返回 null。
- */
-export function browserStorage(kind = 'local', browser = globalThis.window) {
-  try { return browser?.[kind === 'session' ? 'sessionStorage' : 'localStorage'] ?? null; }
-  catch { return null; }
-}
+export { browserStorage, readText, writeText };
 
-/**
- * 读取文本；键不存在、存储不可用或读取抛错时返回调用方的回退值。
- * @template T
- * @param {string} key 存储键。
- * @param {T} [fallback=null] 读取失败时原样返回的值。
- * @param {Storage|null} [storage=browserStorage()] 默认使用 localStorage。
- * @returns {string|T} 已保存的文本或 fallback；空字符串属于有效文本。
- */
-export function readText(key, fallback = null, storage = browserStorage()) {
-  try { return storage?.getItem(key) ?? fallback; }
-  catch { return fallback; }
-}
-/**
- * 将值转成字符串并写入指定键，覆盖该键的旧内容。
- * @param {string} key 存储键。
- * @param {*} value 待保存的值，使用 String 转换。
- * @param {Storage|null} [storage=browserStorage()] 默认使用 localStorage。
- * @returns {boolean} setItem 未抛错时为 true；不代表已经读回验证。
- */
-export function writeText(key, value, storage = browserStorage()) {
-  try { if (!storage) return false; storage.setItem(key, String(value)); return true; }
-  catch { return false; }
-}
 /**
  * 删除指定存储键；键原本不存在也视为成功。
  * @param {string} key 待删除的存储键。

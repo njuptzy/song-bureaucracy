@@ -2,7 +2,7 @@
  * 机构沿革单体详图 · 第 ①② 层：状态时间片与跨轨流转编译器（纯数据，不含任何图形或坐标）。
  *
  * 三层清晰建模核心：
- * 1. 谱系（Lineage）：仅由「机构改名（细类 29）」串起且时间互不重叠的延续主体；
+ * 1. 谱系（Lineage）：仅由「机构改名（细类 22）」串起且时间互不重叠的延续主体；
  * 2. 稳态时间片状态 S(L, I_k) = (life, name, parent, content)：
  *    - life ∈ { live, hiatus(暂罢空窗), dead }
  *    - name = 当前阶段机构称谓
@@ -14,7 +14,12 @@
 import { collectRuleEvents, hostIdsForEvent } from "./rule_events.js";
 import { resolveEvolutionRule } from "../evolution_rules.js";
 
+// EPS_T 仅供旧布局兼容。快照中相邻两日仅相差 1 / (26 × 32) 年。
 export const EPS_T = 0.02;
+export const MOMENT_EPS = 1e-6;
+const sameMoment = (a, b) => Math.abs(a - b) <= MOMENT_EPS;
+const byId = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
+const uncertainTime = (status) => ["anchored", "bounded", "inferred", "unattested", "undated", "unresolved", "range"].includes(status);
 
 const KIND_ALIAS = {
   rename: "rename",
@@ -39,26 +44,50 @@ export function linkKind(link) {
 
 const momentOf = (link) => [link?.moment, link?.displayMoment, link?.targetMoment, link?.sourceMoment].find(Number.isFinite) ?? null;
 
-/** 将浮点时刻格式化为「年.月」标签；优先使用原始记载里的月份。 */
-export function createMomentLabeler(orgs = [], links = []) {
+/** 年内小数只用于排序。没有纪年证据时不按公历月份倒推日期。 */
+export function createMomentLabeler(orgs = [], links = [], relationEvidence = {}, start = null) {
   const byKey = new Map();
-  const put = (moment, month) => {
+  const startRanges = new Set();
+  // 标尺旧实现对断点取四位小数，宋历日槽之间的间隔大于 0.001 年。
+  const keyOf = (moment) => moment.toFixed(4);
+  const put = (moment, date) => {
     if (!Number.isFinite(moment)) return;
-    const key = moment.toFixed(3);
-    if (byKey.has(key)) return;
-    const year = Math.floor(moment + 1e-6);
-    byKey.set(key, Number.isFinite(month) && month > 0 ? `${year}.${month}` : null);
+    const key = keyOf(moment);
+    const year = Math.floor(moment + MOMENT_EPS);
+    const source = date?.sourceTime ?? date;
+    const month = Number(date?.month ?? source?.month), day = Number(date?.day ?? source?.day);
+    const leap = date?.leap || date?.is_leap_month || source?.is_leap_month;
+    const uncertain = uncertainTime(source?.time_type) || uncertainTime(date?.timeBasis?.status);
+    const hasRange = uncertain && Number.isFinite(source?.year_start) && source.year_end > source.year_start;
+    const hasMonth = month >= 1 && month <= 12 && !uncertain;
+    const hasDay = hasMonth && day >= 1 && day <= 30;
+    const label = hasMonth ? `${year}.${leap ? "闰" : ""}${month}${hasDay ? "." + day : ""}`
+      : hasRange ? `${source.year_start}–${source.year_end}` : uncertain ? `约${year}` : String(year);
+    const rank = hasDay ? 4 : hasMonth ? 3 : !uncertain ? 2 : hasRange ? 1 : 0;
+    const old = byKey.get(key);
+    if (hasRange && source.year_start === start) startRanges.add(label);
+    if (!old || rank > old.rank || (rank === old.rank && label < old.label)) byKey.set(key, { rank, label, hasRange });
   };
-  for (const org of orgs) for (const ev of org.events || []) put(ev.moment, Number(ev.month));
-  for (const link of links) put(momentOf(link), Number(link?.sourceTime?.month ?? link?.targetTime?.month));
-  return (moment) => {
+  for (const org of orgs) for (const ev of org.events || []) put(ev.moment, ev);
+  for (const link of [...links, ...Object.values(relationEvidence || {})]) {
+    for (const side of ["source", "target"]) {
+      const date = link[side + "Time"];
+      const moment = link[side + "Moment"] ?? link.timeBasis?.[side + "Moment"];
+      if (date && typeof date === "object") put(moment ?? momentOf(link), date);
+    }
+  }
+  const labelOf = (moment) => {
     if (!Number.isFinite(moment)) return "";
-    const known = byKey.get(moment.toFixed(3));
-    if (known) return known;
-    const year = Math.floor(moment + 1e-6);
-    const frac = moment - year;
-    return frac > 0.04 && frac < 0.96 ? `${year}.${Math.max(1, Math.min(12, Math.floor(frac * 12) + 1))}` : `${year}`;
+    return byKey.get(keyOf(moment))?.label ?? String(Math.floor(moment + MOMENT_EPS));
   };
+  // 时间标尺显示坐标，区间在证实的范围起点标一次；事件详情始终保留原区间。
+  labelOf.tick = (moment) => {
+    const known = byKey.get(keyOf(moment));
+    if (moment === start && startRanges.size === 1 && !known) return [...startRanges][0];
+    if (known?.hasRange && startRanges.has(known.label) && startRanges.size === 1) return String(Math.floor(moment + MOMENT_EPS));
+    return labelOf(moment);
+  };
+  return labelOf;
 }
 
 /** 只有来源事件标识才能把不同的记录归并。旧载荷按单条出处保留。 */
@@ -84,16 +113,55 @@ const realIntervals = (org) => (org?.intervals || []).filter((span) => !span.dis
  * 状态一致性补全：
  * 1. 若实体在某区间结束后仍有明确「复置（restore/activate）」事件（如熙宁八年并入、数月后复置杂卖场），
  *    补全复置后的实存段，使两段之间自然形成「暂罢空窗（hiatus）」双虚线桥，绝不静默丢弃复置段；
- * 2. 若根实体区间被过早截断，但后续仍有明确 preserve 事件且中间无 deactivate（如左藏库 992 分左右库后仍持续存续），
- *    延续实存区间至真实终止点。
+ * 2. 后续见存或罢废不足以证明中间连续存续，更不能据此延续旧隶属。
  */
 const TERMINAL_LINK_KINDS = new Set(["merge", "merge_synth", "split_whole", "reorganize"]);
 
-function consistentSpans(org, r1, isRootOrg, links = []) {
+// 只生成缺少关系原文时的图注。分拆必须同源、合成必须同归，不能按日期或名称合组。
+function describeTransformations(transitions, titleOf, continuesAt) {
+  const groups = new Map();
+  for (const tr of transitions) {
+    if (tr.text || !["reorganize", "split", "split_whole", "merge", "merge_synth"].includes(tr.kind)) continue;
+    const merge = tr.kind === "merge" || tr.kind === "merge_synth";
+    const common = merge ? tr.targetEntity : tr.sourceEntity;
+    const key = tr.eventId == null ? tr.key : JSON.stringify([tr.eventId, tr.moment, tr.kind, common]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(tr);
+  }
+  for (const [key, group] of groups) {
+    const tr = group[0];
+    const names = field => [...new Set(group.map(row => row[field]))].sort(byId).map(titleOf).join("、");
+    const from = names("sourceEntity"), to = names("targetEntity");
+    let text;
+    switch (tr.kind) {
+      case "reorganize": text = `${from}改置为${to}`; break;
+      case "split":
+        text = `${from}分出${to}` + (continuesAt(tr.source, tr.moment) ? `，${from}续存` : "");
+        break;
+      case "split_whole":
+        text = group.length > 1 ? `${from}整体拆分为${to}` : `${from}整体拆分，分设${to}`;
+        break;
+      case "merge":
+        text = `${from}并入${to}` + (continuesAt(tr.target, tr.moment) ? `，${to}续存` : "");
+        break;
+      case "merge_synth":
+        text = group.length > 1 ? `${from}合成新机构${to}` : `${from}参与合成新机构${to}`;
+        break;
+    }
+    for (const row of group) {
+      row.text = text;
+      row.captionKey = key;
+    }
+  }
+}
+
+function consistentSpans(org, r1, links = []) {
   const spans = realIntervals(org).map((s) => ({ ...s }));
   if (!spans.length) return spans;
   spans.sort((a, b) => a.start - b.start || a.end - b.end);
-  const evs = [...(org?.events || [])].filter((e) => Number.isFinite(e.moment)).sort((a, b) => a.moment - b.moment);
+  // 已物化的区间来自和层级、编制共用的截面；缺口由检核器提示，绘制阶段不再补段。
+  if (Array.isArray(org.existence)) return spans;
+  const evs = [...(org?.events || [])].filter((e) => Number.isFinite(e.moment)).sort((a, b) => a.moment - b.moment || byId(a.id, b.id));
   if (!evs.length && !links.length) return spans;
 
   const earliestTerminalLinkAfter = (tAfter) => {
@@ -103,7 +171,7 @@ function consistentSpans(org, r1, isRootOrg, links = []) {
       const k = linkKind(link);
       if (!TERMINAL_LINK_KINDS.has(k)) continue;
       const m = momentOf(link);
-      if (!Number.isFinite(m) || m <= tAfter + EPS_T) continue;
+      if (!Number.isFinite(m) || m <= tAfter + MOMENT_EPS) continue;
       if (!best || m < best.moment) best = { moment: m, kind: k };
     }
     return best;
@@ -111,11 +179,12 @@ function consistentSpans(org, r1, isRootOrg, links = []) {
 
   const last = spans.at(-1);
   // 1) 同实体暂罢/并入后的「复置」段恢复（止点同时检查后续 deactivate 事件与出向终止演化边，避免复置段越过后续并入/合成/改置）
+  // 同刻设废的先后未载，不位移事件，也不补出未经证实的复置区间。
   const restoreEv = evs.find((e) => (e.type === "restore" || (e.effect === "activate" && /复置|复立|复设|恢复/.test(e.event || "")))
-    && e.moment >= last.end - EPS_T);
+    && e.moment > last.end + MOMENT_EPS && e.moment < r1);
   if (restoreEv) {
-    const resStart = restoreEv.moment <= last.end + EPS_T ? last.end + 0.45 : restoreEv.moment;
-    const laterStop = evs.find((e) => e.effect === "deactivate" && e.moment > restoreEv.moment + EPS_T && e.id !== restoreEv.id);
+    const resStart = restoreEv.moment;
+    const laterStop = evs.find((e) => e.effect === "deactivate" && e.moment > restoreEv.moment + MOMENT_EPS);
     const laterLink = earliestTerminalLinkAfter(resStart);
     let resEnd = r1;
     let exitKind = null;
@@ -126,12 +195,13 @@ function consistentSpans(org, r1, isRootOrg, links = []) {
       resEnd = laterLink.moment;
       exitKind = laterLink.kind;
     }
-    if (resEnd > resStart + 0.05 && !spans.some((s) => s.end > resStart + 0.05)) {
+    if (resEnd > resStart + MOMENT_EPS && !spans.some((s) => s.end > resStart + MOMENT_EPS)) {
       spans.push({
         start: resStart,
         end: resEnd,
         parents: [],
         startAttested: true,
+        startTemporalStatus: restoreEv.timeBasis?.status,
         restored: true,
         restoreText: restoreEv.event || "复置",
         restoreTime: restoreEv.time || "",
@@ -141,42 +211,6 @@ function consistentSpans(org, r1, isRootOrg, links = []) {
     return spans;
   }
 
-  // 2) 根实体后续仍有明确存续事件（preserve）且截断点无 deactivate 时，延续存续区间
-  if (isRootOrg && last.end < r1 - 0.5) {
-    const hasDeactivateAtEnd = evs.some((e) => e.effect === "deactivate" && Math.abs(e.moment - last.end) < 0.1);
-    const laterPreserve = evs.filter((e) => e.effect === "preserve" && e.moment > last.end + 0.2);
-    if (!hasDeactivateAtEnd && laterPreserve.length) {
-      const maxPreserve = Math.max(...laterPreserve.map((e) => e.moment));
-      const laterStop = evs.find((e) => e.effect === "deactivate" && e.moment > last.end + 0.2);
-      // 仅当出向终止边发生在全部明确 preserve 实证之后（且该时刻本身无 preserve 实证）时，才允许其截断根机构
-      const laterLink = earliestTerminalLinkAfter(Math.max(last.end + 0.2, maxPreserve + 0.1));
-      if (laterStop && (!laterLink || laterStop.moment <= laterLink.moment)) last.end = laterStop.moment;
-      else if (laterLink) last.end = laterLink.moment;
-      else last.end = r1;
-    }
-  } else if (!isRootOrg && last.exit?.semanticKind === "scope_exit" && last.end < r1 - EPS_T) {
-    // 3) 非根实体被 scope_exit 提前截断（如左藏钱库/金银库/生色匹帛库在 992.85 随父级分立被误截），但截断点并无自身罢废或出向终止边，
-    //    且后续仍有明确自身罢废/出向终止演化边（如 1015.95 合并）或明确存续记载（如 1009 并为一库）时，恢复至真实后续事件时刻（R6）。
-    const hasDeactivateAtEnd = evs.some((e) => e.effect === "deactivate" && Math.abs(e.moment - last.end) < 0.15);
-    const hasTerminalLinkAtEnd = links.some((link) => link.source === org.id
-      && TERMINAL_LINK_KINDS.has(linkKind(link))
-      && Number.isFinite(momentOf(link))
-      && Math.abs(momentOf(link) - last.end) < 0.15);
-    if (!hasDeactivateAtEnd && !hasTerminalLinkAtEnd) {
-      const laterStop = evs.find((e) => e.effect === "deactivate" && e.moment > last.end + 0.15);
-      const laterLink = earliestTerminalLinkAfter(last.end + 0.15);
-      const laterOwn = evs.filter((e) => (e.effect === "preserve" || e.effect === "attest") && e.moment > last.end + 0.15);
-      if (laterStop && (!laterLink || laterStop.moment <= laterLink.moment)) {
-        last.end = Math.min(r1, laterStop.moment);
-        last.exit = { semanticKind: laterStop.type || "abolish" };
-      } else if (laterLink) {
-        last.end = Math.min(r1, laterLink.moment);
-        last.exit = { semanticKind: laterLink.kind };
-      } else if (laterOwn.length) {
-        last.end = Math.min(r1, Math.max(...laterOwn.map((e) => e.moment)));
-      }
-    }
-  }
   return spans;
 }
 
@@ -220,19 +254,19 @@ export function classifyCalloutIcon(ev) {
 export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   const orgMap = new Map((raw?.orgs || []).map((org) => [org.id, org]));
   for (const org of raw?.allOrgs || []) orgMap.set(org.id, org);
-  const orgs = [...orgMap.values()];
-  const externals = raw?.externalParents || [];
-  const links = raw?.allLinks || raw?.links || [];
+  const orgs = [...orgMap.values()].sort((a, b) => byId(a.id, b.id));
+  const externals = [...(raw?.externalParents || [])].sort((a, b) => byId(a.id, b.id));
+  const links = [...(raw?.allLinks || raw?.links || [])].sort((a, b) =>
+    (momentOf(a) ?? Infinity) - (momentOf(b) ?? Infinity) || byId(a.source, b.source) || byId(a.target, b.target) || byId(a.id, b.id));
   const orgById = new Map(orgs.map((org) => [org.id, org]));
   const extById = new Map(externals.map((ext) => [ext.id, ext]));
   const titleOf = (id) => orgById.get(id)?.title || extById.get(id)?.title || raw?.entityTitles?.[id] || String(id);
-  const labelOf = createMomentLabeler(orgs, links);
   const caseMeta = raw?.meta?.case || {};
   const rootIds = [...new Set([...(caseMeta.rootIds || []), ...(caseMeta.rootIdentityIds || []), ...(raw?.roots || [])])]
     .filter((id) => orgById.has(id));
   const primaryRootId = rootIds[0] ?? orgs.find((org) => org.scopeRole === "root")?.id ?? null;
-  const rootIdSet = new Set(rootIds.length ? rootIds : (primaryRootId != null ? [primaryRootId] : []));
   let [r0, r1] = range || raw?.meta?.range || [960, 1280];
+  const labelOf = createMomentLabeler([...orgs, ...externals], links, raw?.relationEvidence, r0);
 
   // ── 谱系：改名连成的、时间互不重叠的实体组（并查集）
   const parent = new Map();
@@ -242,12 +276,12 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   const spansOf = (id) => {
     if (spanCache.has(id)) return spanCache.get(id);
     const res = orgById.has(id)
-      ? consistentSpans(orgById.get(id), r1, rootIdSet.has(id) || orgById.get(id)?.scopeRole === "root", links)
+      ? consistentSpans(orgById.get(id), r1, links)
       : (extById.get(id)?.intervals || []).filter((s) => s.end > s.start + 1e-6);
     spanCache.set(id, res);
     return res;
   };
-  const overlaps = (a, b) => spansOf(a).some((sa) => spansOf(b).some((sb) => sa.start < sb.end - EPS_T && sb.start < sa.end - EPS_T));
+  const overlaps = (a, b) => spansOf(a).some((sa) => spansOf(b).some((sb) => sa.start < sb.end - MOMENT_EPS && sb.start < sa.end - MOMENT_EPS));
   const membersOf = (rootKey) => [...parent.keys()].filter((id) => find(id) === rootKey);
   for (const org of orgs) ensure(org.id);
   for (const ext of externals) ensure(ext.id);
@@ -284,7 +318,11 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       for (const span of spansOf(id)) {
         const a = Math.max(r0, span.start), b = Math.min(r1, span.end);
         if (b <= a + 1e-6) continue;
-        const initState = existenceList.find((ex) => ex.start <= a + EPS_T && ex.end > a + EPS_T)?.state;
+        const initState = existenceList.find((ex) => ex.start <= a + MOMENT_EPS && ex.end > a + MOMENT_EPS)?.state;
+        const clippedEnd = span.end > r1 + MOMENT_EPS;
+        const parentEntityIds = [...new Set(span.parents || [])].sort(byId);
+        const startEvent = org?.events?.find((e) => sameMoment(e.moment, a)
+          && (e.type === "restore" || (e.effect === "activate" && /复置|复设|复立/.test(e.event || ""))));
         const unattestedExtStart = isExternal && span.startAttested !== true && !span.restored
           && (span.start > r0 + 1e-6 || (initState != null && initState !== "certain"));
         lin.segments.push({
@@ -294,13 +332,17 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
           end: b,
           rawStart: span.start,
           rawEnd: span.end,
-          parentEntityIds: [...(span.parents || [])],
-          parentEntityId: (span.parents || [])[0] ?? null,
+          parentEntityIds,
+          parentEntityId: parentEntityIds[0] ?? null,
           startAttested: span.startAttested === true,
-          startUncertain: (span.startTemporalStatus === "unattested" && span.startAttested !== true) || unattestedExtStart,
-          restored: span.restored === true,
-          restoreText: span.restoreText || "",
-          exitKind: span.exit?.semanticKind || null,
+          endAttested: !clippedEnd && span.endAttested === true,
+          startTemporalStatus: span.startTemporalStatus,
+          endTemporalStatus: span.endTemporalStatus,
+          startUncertain: uncertainTime(span.startTemporalStatus) || unattestedExtStart,
+          endUncertain: !clippedEnd && uncertainTime(span.endTemporalStatus),
+          restored: sameMoment(a, span.start) && (span.restored === true || Boolean(startEvent)),
+          restoreText: span.restoreText || startEvent?.event || "",
+          exitKind: clippedEnd ? null : (span.exit?.semanticKind || null),
           existence: existenceList,
         });
       }
@@ -330,14 +372,15 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       const last = merged.at(-1);
       if (last && last.entityId === seg.entityId
         && JSON.stringify(last.parentEntityIds) === JSON.stringify(seg.parentEntityIds)
-        && Math.abs(last.end - seg.start) < EPS_T) {
+        && !seg.restored && !last.exitKind && sameMoment(last.end, seg.start)) {
         last.end = Math.max(last.end, seg.end);
         last.rawEnd = seg.rawEnd;
         last.exitKind = seg.exitKind;
+        last.endAttested = seg.endAttested;
+        last.endUncertain = seg.endUncertain;
+        last.endTemporalStatus = seg.endTemporalStatus;
       } else {
-        const nextSeg = { ...seg };
-        if (last && nextSeg.start > last.end + EPS_T && nextSeg.entityId === last.entityId) nextSeg.restored = true;
-        merged.push(nextSeg);
+        merged.push({ ...seg });
       }
     }
     lin.segments = merged;
@@ -350,9 +393,9 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       const m = momentOf(link);
       if (!Number.isFinite(m) || m < r0 - 1e-6 || m > r1) continue;
       if (spansOf(link.source).length) continue;
-      const covered = lin.segments.some((seg) => seg.start < m - EPS_T && seg.end > m - 2 * EPS_T);
+      const covered = lin.segments.some((seg) => seg.start < m - MOMENT_EPS && seg.end > m - 2 * MOMENT_EPS);
       if (covered) continue;
-      const successor = lin.segments.find((seg) => Math.abs(seg.start - m) < 0.05);
+      const successor = lin.segments.find((seg) => Math.abs(seg.start - m) < MOMENT_EPS);
       if (!successor) continue;
       if (lin.segments.some((seg) => seg.stub && seg.entityId === link.source)) continue;
       lin.segments.unshift({
@@ -363,18 +406,18 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     lin.segments.sort((a, b) => a.start - b.start || (a.stub ? -1 : 0) - (b.stub ? -1 : 0));
   }
 
-  // ── 时刻对齐：将 EPS_T 内的同事件时刻归并，避免产生碎缝
+  // 只消除浮点误差。区间端点直接保留原始数值，不按可视距离聚类。
   const momentPool = [];
   for (const lin of lineages.values()) for (const seg of lin.segments) momentPool.push(seg.start, seg.end);
   for (const link of links) { const m = momentOf(link); if (m != null) momentPool.push(m); }
-  const sortedMoments = [...new Set(momentPool.filter(Number.isFinite).map((m) => +m.toFixed(6)))].sort((a, b) => a - b);
+  const sortedMoments = [...new Set(momentPool.filter(Number.isFinite))].sort((a, b) => a - b);
   const snapMap = new Map();
   let clusterHead = null;
   for (const m of sortedMoments) {
-    if (clusterHead == null || m - clusterHead > EPS_T) clusterHead = m;
+    if (clusterHead == null || m - clusterHead > MOMENT_EPS) clusterHead = m;
     snapMap.set(m, clusterHead);
   }
-  const snap = (m) => (Number.isFinite(m) ? (snapMap.get(+m.toFixed(6)) ?? m) : m);
+  const snap = (m) => snapMap.get(m) ?? m;
   for (const lin of lineages.values()) {
     for (const seg of lin.segments) { seg.start = snap(seg.start); seg.end = snap(seg.end); }
     lin.segments = lin.segments.filter((seg) => seg.stub || seg.end > seg.start + 1e-6);
@@ -411,13 +454,13 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   // ── 跨谱系 Flow（严格遵守「主体无缝延续优先于终止」与「容器内嵌扩张 #06 不叠画跨轨流带 #05/#10」）
   const segAtSide = (lin, t, side) => lin?.segments.find((seg) => !seg.stub && (
     side === "before"
-      ? seg.start < t - 1e-6 && seg.end >= t - EPS_T
-      : seg.start <= t + EPS_T && seg.end > t + 1e-6
+      ? seg.start < t - 1e-6 && seg.end >= t - MOMENT_EPS
+      : seg.start <= t + MOMENT_EPS && seg.end > t + 1e-6
   )) || null;
   const continuesSeamless = (lin, m) => lin?.segments.some((seg) => !seg.stub && (
-    (seg.start < m - EPS_T && seg.end > m + EPS_T)
-    || (lin.segments.some((s1) => !s1.stub && Math.abs(s1.end - m) < EPS_T)
-      && lin.segments.some((s2) => !s2.stub && Math.abs(s2.start - m) < EPS_T))
+    (seg.start < m - MOMENT_EPS && seg.end > m + MOMENT_EPS)
+    || (lin.segments.some((s1) => !s1.stub && Math.abs(s1.end - m) < MOMENT_EPS)
+      && lin.segments.some((s2) => !s2.stub && Math.abs(s2.start - m) < MOMENT_EPS))
   ));
   const STRUCTURAL_FLOW_KINDS = new Set(["split", "split_whole", "merge", "merge_synth", "merge_partial"]);
   const events = groupEvents(links);
@@ -428,7 +471,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       const kind = linkKind(link);
       const src = lineageOf(link.source), tgt = lineageOf(link.target);
       if (!src || !tgt || src === tgt) continue;
-      if (["rename", "attach", "detach", "reparent"].includes(kind)) continue;
+      if (["rename", "attach", "detach", "reparent", "concurrent_control", "dual_parent", "control_unspecified"].includes(kind)) continue;
       const m = snap(momentOf(link));
       if (m < r0 - 1e-6 || m > r1 + 1e-6) continue;
       if (src.isPureExternal || tgt.isPureExternal) continue;
@@ -451,7 +494,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       else if (kind === "reorganize") shape = "reorganize";
       else if (kind === "duty_transfer" || kind === "office_duty_transfer") shape = "duty";
       else if (kind === "duty_shared" || kind === "office_duty_shared") shape = "duty_shared";
-      const key = JSON.stringify([ev.eventId ?? link.id ?? link.evidenceKey, link.source, link.target, kind, link.subtypeCode, link.dutyId ?? link.dutyName, m]);
+      const key = JSON.stringify([ev.eventId ?? link.id ?? link.evidenceKey, link.source, link.target, kind, link.subtypeCode, link.dutyId ?? link.duty_id ?? link.dutyName, m]);
       if (seenTransition.has(key)) {
         transitions.find((tr) => tr.key === key)?.linkIds.push(link.id);
         continue;
@@ -461,6 +504,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
         key, shape, kind, eventId: ev.eventId, moment: m, label: labelOf(m),
         source: src.id, target: tgt.id, sourceEntity: link.source, targetEntity: link.target,
         subtypeCode: Number(link.subtypeCode) || null, linkIds: [link.id], text: link.event || "",
+        dutyId: link.dutyId ?? link.duty_id ?? null,
         dutyName: link.dutyName || "",
       });
     }
@@ -539,9 +583,17 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       if (!lineages.get(tr.target)?.isPureExternal) actorSet.add(tr.target);
     }
   }
-  const ruleEvents = collectRuleEvents(raw, [r0, r1]).filter((event) => {
+  const controlEndpoints = new Set();
+  const inScope = event => [...hostIdsForEvent(event, raw)].some(id => trunk.has(lineageOf(id)?.id));
+  const undatedRules = collectRuleEvents(raw, [r0,r1], {undated:true}).filter(inScope);
+  const datedRules = collectRuleEvents(raw, [r0,r1]);
+  const ruleEvents = datedRules.filter((event) => {
     const participants = [...hostIdsForEvent(event, raw)].map(lineageOf).filter(Boolean);
-    if (!participants.some((lin) => core.has(lin.id))) return false;
+    if (!inScope(event)) return false;
+    if (event.code === 13) {
+      // 显式多头统属/兼管的次端点要留作连线锚点，不改变单值嵌套父指针。
+      for (const lin of participants) if (hasBody(lin)) controlEndpoints.add(lin.id);
+    }
     if (event.rule?.channel === "duty" || event.rule?.channel === "staff") {
       for (const lin of participants) {
         if (!lin.isPureExternal && hasBody(lin)) actorSet.add(lin.id);
@@ -550,6 +602,24 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     return true;
   });
 
+  // 已显示的兼领对端也需要其官职起止，不能据此再扩张一跳。
+  const retained = new Set(ruleEvents);
+  // 双正式统属只投影一次。两个同级父框的上下位置与当前聚焦机构无关。
+  const shared = [];
+  for (const event of ruleEvents) {
+    if (event.rule?.kind !== "dual_parent" || !event.rows.every(row => row.op === "Attach")) continue;
+    const ids = field => [...new Set(event.rows.flatMap(row => row[field]).map(id => lineageOf(id)?.id))];
+    const parents = ids("sourceIds").sort(byId), children = ids("targetIds");
+    if (parents.length !== 2 || children.length !== 1 || [...parents,...children].some(id => id == null)
+      || parents.includes(children[0])) continue;
+    shared.push({ event, parents, child: children[0] });
+  }
+  for (const event of datedRules) {
+    if (retained.has(event) || ![18,19].includes(event.code)) continue;
+    if (event.rows.some(row => row.sourceIds.some(id => actorSet.has(lineageOf(id)?.id)))) {
+      ruleEvents.push(event);
+    }
+  }
   // 4) 仅对 S_struct 全递归上溯外部祖先至 p_0（N^1_{E_D} / N^1_{E_S} 对端不上溯新外框）
   const frameParentMap = new Map();
   const walkAncestorsToTop = (seedIds, targetSet) => {
@@ -582,7 +652,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       }
     }
   }
-  const relevant = new Set([...actorSet]);
+  const relevant = new Set([...actorSet, ...controlEndpoints]);
   walkAncestorsToTop(allParentSeeds, relevant);
   for (const id of [...lineages.keys()]) {
     if (id === rootLin?.id) continue;
@@ -620,13 +690,9 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     if (ancId === descId) return true;
     if (seen.has(descId)) return false;
     seen.add(descId);
-    const dLin = lineages.get(descId);
-    if (!dLin) return false;
-    const dSeg = dLin.segments.find((s) => !s.stub && s.start <= mid && mid <= s.end);
-    const cands = [
-      ...(dSeg?.rawContainers || []),
-      ...(frameParentMap.has(descId) ? [frameParentMap.get(descId)] : []),
-    ];
+    // frameParentMap 汇总全期可达性，不能当作某一时期的实际隶属。
+    const dSeg = hostSpansById.get(descId)?.find((s) => s.start <= mid && mid < s.end);
+    const cands = dSeg?.rawContainers || [];
     return cands.some((pid) => pid != null && lineages.has(pid) && isHostAliveAt(pid, mid) && isAncestorCandidateOf(ancId, pid, mid, seen));
   };
 
@@ -649,16 +715,20 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
         prevChosen = null;
         continue;
       }
-      const pts = [seg.start, seg.end];
-      for (const cid of inGraphParents) {
+      const pts = new Set([seg.start, seg.end]);
+      // 祖先改隶也可能改变两个候选父框的相对层级。
+      const ancestors = new Set(inGraphParents);
+      for (const cid of ancestors) {
         for (const hs of hostSpansById.get(cid) || []) {
-          if (hs.start > seg.start + 1e-6 && hs.start < seg.end - 1e-6) pts.push(hs.start);
-          if (hs.end > seg.start + 1e-6 && hs.end < seg.end - 1e-6) pts.push(hs.end);
+          if (hs.end <= seg.start || hs.start >= seg.end) continue;
+          if (hs.start > seg.start) pts.add(hs.start);
+          if (hs.end < seg.end) pts.add(hs.end);
+          for (const ancestor of hs.rawContainers) ancestors.add(ancestor);
         }
       }
-      pts.sort((a, b) => a - b);
-      for (let i = 0; i < pts.length - 1; i += 1) {
-        const a = pts[i], b = pts[i + 1];
+      const bounds = [...pts].sort((a, b) => a - b);
+      for (let i = 0; i < bounds.length - 1; i += 1) {
+        const a = bounds[i], b = bounds[i + 1];
         if (b - a <= 1e-6) continue;
         const mid = (a + b) / 2;
         const alive = inGraphParents.filter((cid) => isHostAliveAt(cid, mid) && !isAncestorCandidateOf(lin.id, cid, mid));
@@ -676,14 +746,18 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
             const dCov = covOf(c2) - covOf(c1);
             if (Math.abs(dCov) > 0.5) return dCov;
             if (prevChosen != null && (c1 === prevChosen) !== (c2 === prevChosen)) return c1 === prevChosen ? -1 : 1;
-            return inGraphParents.indexOf(c1) - inGraphParents.indexOf(c2);
+            return byId(c1, c2);
           });
-          chosen = pool[0];
+          const pair = shared.find(p => p.child === lin.id && p.event.moment <= mid
+            && pool.length === 2 && p.parents.every(id => pool.includes(id)));
+          chosen = pair?.parents[0] ?? pool[0];
         }
         prevChosen = chosen;
         const extIds = alive.filter((cid) => lineages.get(cid)?.role === "frame");
         const last = sliced.at(-1);
-        if (last && !last.stub && last.entityId === seg.entityId && last.container === chosen && Math.abs(last.end - a) < 1e-6) {
+        if (last && !last.stub && last.entityId === seg.entityId && last.container === chosen
+          && last.rawContainers === seg.rawContainers && last.containers.length === alive.length
+          && last.containers.every((id, idx) => id === alive[idx]) && sameMoment(last.end, a)) {
           last.end = b;
         } else {
           sliced.push({
@@ -702,8 +776,8 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   }
 
   // ── 6) 剪除未被任何前景谱系实际引用的悬空空外部框（消灭无子带的 22px 幽灵青绿空条）
-  const usedFrames = new Set();
-  const frameQueue = [];
+  const usedFrames = new Set([...controlEndpoints].filter((id) => lineages.get(id)?.role === "frame"));
+  const frameQueue = [...usedFrames];
   for (const lin of lineages.values()) {
     if (lin.role === "frame") continue;
     for (const seg of lin.segments) {
@@ -717,10 +791,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     const fid = frameQueue.shift();
     const fLin = lineages.get(fid);
     if (!fLin) continue;
-    const upIds = new Set([
-      ...(frameParentMap.has(fid) ? [frameParentMap.get(fid)] : []),
-      ...fLin.segments.map((s) => s.container).filter((cid) => cid != null),
-    ]);
+    const upIds = new Set(fLin.segments.map((s) => s.container).filter((cid) => cid != null));
     for (const pid of upIds) {
       if (lineages.get(pid)?.role === "frame" && !usedFrames.has(pid)) {
         usedFrames.add(pid);
@@ -745,8 +816,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     if (visiting.has(id)) return 0;
     visiting.add(id);
     const lin = lineages.get(id);
-    const segParent = lin?.segments.find((s) => s.container != null && lineages.has(s.container))?.container ?? null;
-    const pId = segParent ?? (frameParentMap.has(id) && lineages.has(frameParentMap.get(id)) ? frameParentMap.get(id) : null);
+    const pId = lin?.segments.find((s) => s.container != null && lineages.has(s.container))?.container ?? null;
     const d = (pId != null && pId !== id && lineages.has(pId)) ? depthFromTop(pId, visiting) + 1 : 0;
     visiting.delete(id);
     depthFromTopMemo.set(id, d);
@@ -759,11 +829,28 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     }
   }
   const liveTransitions = transitions.filter((tr) => lineages.has(tr.source) && lineages.has(tr.target));
+  const sharedFrames = shared.filter(({event,parents,child}) => lineages.get(child)?.segments.some(s =>
+    s.start <= event.moment + 1e-6 && s.end > event.moment && s.container === parents[0]
+    && s.containers?.length === 2 && parents.every(id => lineages.has(id) && s.containers.includes(id))));
+  describeTransformations(liveTransitions, titleOf, (id, moment) => {
+    const lin = lineages.get(id);
+    return continuesSeamless(lin, moment) && !lin.segments.some(seg =>
+      (sameMoment(seg.end, moment) && ["abolish", "deactivate", "remove", "lifecycle_end"].includes(seg.exitKind))
+      || (sameMoment(seg.start, moment) && seg.restored));
+  });
 
   // ── 事件注记（去重 + 补充关键并入/复置注记 + 8 类矢量微标分类）
   const calloutEvents = [];
   if (rootLin) {
     const rawCallouts = [];
+    for (const {event,parents,child} of sharedFrames) {
+      const atEvent = id => lineages.get(id).segments.find(s => s.start <= event.moment && s.end > event.moment)?.label;
+      const names = parents.map(atEvent);
+      if (!names.every(Boolean) || !atEvent(child)) continue;
+      const label = labelOf(event.moment);
+      rawCallouts.push({ moment:event.moment, label, time:label, type:"attach",
+        text:names.join("、") + "共同统辖" + atEvent(child), captionKey:event.key });
+    }
     for (const id of rootLin.members) {
       for (const ev of orgById.get(id)?.events || []) {
         if (!Number.isFinite(ev.moment) || ev.moment < r0 - 1e-6 || ev.moment > r1) continue;
@@ -773,18 +860,19 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     }
     for (const tr of liveTransitions) {
       if (tr.target === rootLin.id || tr.source === rootLin.id) {
-        const peerLin = lineages.get(tr.source === rootLin.id ? tr.target : tr.source);
-        const resSeg = peerLin?.segments.find((s) => s.restored && s.restoreText && s.start >= tr.moment);
-        const baseText = tr.text || `${titleOf(tr.sourceEntity)} → ${titleOf(tr.targetEntity)}`;
-        const fullText = resSeg ? `${baseText.replace(/[。；;]+$/, "")}；未几${resSeg.restoreText}` : baseText;
-        rawCallouts.push({ moment: tr.moment, label: tr.label, text: fullText, time: tr.label, type: tr.kind });
+        const from = titleOf(tr.sourceEntity), to = titleOf(tr.targetEntity);
+        const duty = tr.dutyName ? `「${tr.dutyName}」` : "职事";
+        const baseText = tr.text || (tr.shape === "duty" ? `${from}将${duty}移交${to}`
+          : tr.shape === "duty_shared" ? `${from}与${to}共掌${duty}` : `${from} → ${to}`);
+        rawCallouts.push({ moment: tr.moment, label: tr.label, text: baseText, time: tr.label, type: tr.kind, captionKey: tr.captionKey });
       }
     }
-    rawCallouts.sort((a, b) => a.moment - b.moment || b.text.length - a.text.length);
+    rawCallouts.sort((a, b) => a.moment - b.moment || b.text.length - a.text.length || byId(a.text, b.text));
     const normCore = (s) => String(s).replace(/[，。；、：\s「」“”]/g, "").replace(/^(创置|始置|初置|设置|置)/, "置").replace(/京师/g, "在京");
     for (const item of rawCallouts) {
       const coreTxt = normCore(item.text);
-      const dup = calloutEvents.find((prev) => Math.abs(prev.moment - item.moment) < 0.05 && (
+      const dup = calloutEvents.find((prev) => Math.abs(prev.moment - item.moment) < MOMENT_EPS && (
+        item.captionKey != null || prev.captionKey != null ? item.captionKey === prev.captionKey :
         normCore(prev.text).slice(0, 6) === coreTxt.slice(0, 6)
         || normCore(prev.text).includes(coreTxt.slice(0, 7))
         || coreTxt.includes(normCore(prev.text).slice(0, 7))
@@ -837,8 +925,11 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   const staff = (raw?.staff || []).filter((item) => lineages.has(lineageOf(item.org)?.id)).map((item) => ({
     id: item.id, official: item.official, title: item.title, org: item.org,
     spans: (item.intervals || []).filter((s) => !s.displayOnly && s.end > s.start + 1e-6)
-      .map((s) => ({ start: Math.max(r0, s.start), end: Math.min(r1, s.end), quota: s.quota, type: s.type, startLabel: s.startLabel }))
-      .filter((s) => s.end > s.start + 1e-6),
+      .map((s) => ({ ...s, start: Math.max(r0, s.start), end: Math.min(r1, s.end),
+        startLabel: s.start < r0 ? undefined : s.startLabel,
+        endLabel: s.end > r1 ? undefined : s.endLabel }))
+      .filter((s) => s.end > s.start + MOMENT_EPS)
+      .sort((a, b) => a.start - b.start || a.end - b.end),
   })).filter((item) => item.spans.length);
 
   return {
@@ -852,10 +943,12 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     undatedSuperiors,
     undatedSubs: (undatedList || []).map((org) => ({ id: org.id, title: org.title })),
     staff,
-    ruleEvents,
+    ruleEvents, sharedFrames,
+    undatedRules,
     dutyNames: raw.dutyNames || {},
     frameParentMap,
     titleOf,
     labelOf,
+    tickLabelOf: labelOf.tick,
   };
 }

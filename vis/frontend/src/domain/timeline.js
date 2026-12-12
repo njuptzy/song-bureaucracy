@@ -260,7 +260,8 @@ function stripRelationIndex() {
   const retired = (row) => row?._revision_status === "deleted" || row?._revision_status === "before";
   for (const relation of data?.changeRelations || []) {
     if (retired(relation)) continue;
-    const label = String(relation.display_relation_type || relation.relation_type || "关联").replace(/（[^）]*）|\([^)]*\)/g, "");
+    const fineType = relation.change_type && relation.change_type !== "待核" && relation.change_type !== "非变化" ? relation.change_type : "";
+    const label = String(fineType || relation.display_relation_type || relation.relation_type || "关联").replace(/（[^）]*）|\([^)]*\)/g, "");
     push(relation.source_timepoint_id, { otherId: relation.target, outgoing: true, label, relation });
     push(relation.target_timepoint_id, { otherId: relation.source, outgoing: false, label, relation });
   }

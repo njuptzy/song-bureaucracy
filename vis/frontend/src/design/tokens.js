@@ -1,6 +1,7 @@
 import artwork from "./glyphs/artwork.json" with { type: "json" };
 import chrome from "./glyphs/chrome.json" with { type: "json" };
 import { stackCategoryLabel } from "../text/labels.js";
+import { t } from "../text/dict.js";
 
 /** Design units. Values preserve the current artwork; none encode historical facts. */
 export const DESIGN_TOKENS = Object.freeze({
@@ -148,6 +149,19 @@ export const canvasSlot = (svg, name) => svg.querySelector(`[data-slot="${name}"
  */
 export const canvasSlots = (svg, prefix) => [...svg.querySelectorAll(`[data-slot^="${prefix}"]`)];
 
+/** Keep the authored SVG layout while updating its permanent labels. */
+export function localizeCanvasShell(svg) {
+  for (const [name, key] of Object.entries({
+    'project-title': 'app.projectTitle',
+    dynasty: 'app.dynasty',
+    'category-heading': 'app.categories',
+  })) {
+    const node = canvasSlot(svg, name);
+    const span = node?.querySelector('tspan') ?? node;
+    if (span) span.textContent = t(key);
+  }
+}
+
 /** Create only permanent UI chrome. All historical content comes from domain data.
  * CSS classes are retained for the existing data renderers; the source artboards
  * are development inputs and are never fetched or parsed by this runtime.
@@ -194,6 +208,7 @@ export function createCanvasShell(mode = 'hierarchy', doc = document) {
     navigation.appendChild(group);
   }
   svg.appendChild(navigation);
+  localizeCanvasShell(svg);
   return svg;
 }
 

@@ -84,7 +84,10 @@
     </aside>
     <main class="chart-scroll" id="chart-scroll">
       <nav id="evolution-breadcrumb" class="evolution-breadcrumb" aria-label="机构沿革层级导航" hidden></nav>
-      <svg id="chart" role="img" aria-label="宋代机构设置沿革图" data-i18n-aria-label="evolution.page.chart"></svg>
+      <div class="chart-canvas-wrap" id="chart-canvas-wrap">
+        <svg id="chart" role="img" aria-label="宋代机构设置沿革图" data-i18n-aria-label="evolution.page.chart"></svg>
+      </div>
+      <section id="evolution-data-checker" class="evo-data-checker" aria-label="绘前数据一致性检核" hidden></section>
     </main>
     </div>
     <div class="tooltip" id="tooltip" hidden></div>

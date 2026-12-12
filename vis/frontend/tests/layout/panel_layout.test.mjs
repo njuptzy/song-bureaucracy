@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DESIGN_CANVAS, DESIGN_VIEW_BOX, fitDesignCanvas, focusIdsFromCanvas, focusRelationScope, uniqueFocusRelationGroups, sourceSidebarBounds, sourceMainRight, SOURCE_SIDEBAR_DEFAULT_WIDTH, clampSourceSidebarWidth } from "../../src/layout/panel_layout.js";
+import { DESIGN_CANVAS, DESIGN_VIEW_BOX, fitDesignCanvas, focusIdsFromCanvas, focusRelationScope, uniqueFocusRelationGroups, sourceSidebarBounds, sourceMainRight, SOURCE_SIDEBAR_DEFAULT_WIDTH, SOURCE_SIDEBAR_MAX_WIDTH, clampSourceSidebarWidth } from "../../src/layout/panel_layout.js";
 
 // ── design_canvas ──
 await (async () => {
@@ -59,7 +59,7 @@ await (async () => {
   });
 
   test('resizing moves the main boundary while keeping the sidebar right edge fixed',()=>{
-   for(const width of [268,307.89,450,600]) {
+   for(const width of [268,307.89,450,600,SOURCE_SIDEBAR_MAX_WIDTH]) {
     const box=sourceSidebarBounds(false,false,width);
     assert.equal(box.width,width);assert.equal(box.x+box.width,1830);
     assert.equal(sourceMainRight(true,width),box.x-18);
@@ -67,6 +67,6 @@ await (async () => {
    }
    assert.equal(clampSourceSidebarWidth(NaN),SOURCE_SIDEBAR_DEFAULT_WIDTH);
    assert.equal(clampSourceSidebarWidth(-100),268);
-   assert.equal(clampSourceSidebarWidth(9999),600);
+   assert.equal(clampSourceSidebarWidth(9999),SOURCE_SIDEBAR_MAX_WIDTH);
   });
 })();

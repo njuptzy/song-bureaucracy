@@ -45,8 +45,8 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       const meta = node.meta;
       if (!meta) continue;
       const tip = `<h3>${escapeHtml(meta.title || "")}</h3>${meta.tip ? `<div class="muted">${escapeHtml(meta.tip)}</div>` : ""}`;
-      sel.on("mouseenter", (event) => showTooltip(event, pieceTip(meta, event, root, tip)))
-        .on("mousemove", (event) => showTooltip(event, pieceTip(meta, event, root, tip)))
+      sel.on("mouseenter", (event) => showTooltip(event, pieceTip(meta, event, root, tip, view.tm.boundaryLabelOf)))
+        .on("mousemove", (event) => showTooltip(event, pieceTip(meta, event, root, tip, view.tm.boundaryLabelOf)))
         .on("mouseleave", hideTooltip);
       const entityAt = (event) => {
         if (!meta.pieces) return meta.entityId;
@@ -117,12 +117,14 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   const cursor = overlay.append("g").style("display", "none");
   cursor.append("line").attr("class", "cursor-line").attr("y1", GEO.RULER_TOP + 10).attr("y2", axisY);
   const cursorLabel = cursor.append("text").attr("class", "cursor-label").attr("font-size", 11).attr("y", GEO.RULER_TOP + 24);
+  const tickLabels = scene.layers.ruler.filter(node => node.tag === "text");
   svg.on("mousemove.cursor", (event) => {
     const [px, py] = d3.pointer(event, root.node());
     if (px < plotLeft || px > plotRight || py < GEO.RULER_TOP || py > axisY) { cursor.style("display", "none"); return; }
     cursor.style("display", null).attr("transform", `translate(${px},0)`);
+    const tick = tickLabels.find(node => Math.abs(node.attrs.x - px) <= 4);
     cursorLabel.attr("x", px > plotRight - 64 ? -6 : 6).attr("text-anchor", px > plotRight - 64 ? "end" : "start")
-      .text(t("evolution.chart.year", { year: Math.floor(invert(px)) }));
+      .text(tick?.text || t("evolution.chart.year", { year: Math.floor(invert(px)) }));
   }).on("mouseleave.cursor", () => cursor.style("display", "none"));
 
   runtime.zoomCtx = { width, axisY, plotLeft, plotRight, x, invert, root, paintHistory, hint: svg.append("text").style("display", "none") };
@@ -133,11 +135,10 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   return { height, axisY };
 }
 
-function pieceTip(meta, event, root, fallback) {
+function pieceTip(meta, event, root, fallback, fmt) {
   if (!meta.pieces) return fallback;
   const [px] = d3.pointer(event, root.node());
   const piece = meta.pieces.find((p) => px >= p.x0 - 1 && px <= p.x1 + 1) || meta.pieces[0];
-  const fmt = (v) => (v >= 1279 ? "宋末" : String(Math.floor(v)));
   return `<h3>${escapeHtml(piece.label)}</h3><div class="muted">${fmt(piece.t0)}—${fmt(piece.t1)}</div>`
     + `<div class="hint">${meta.external ? "外部上级 · " : ""}单击查看左侧详情与时间线 · 双击进入该机构沿革图</div>`;
 }

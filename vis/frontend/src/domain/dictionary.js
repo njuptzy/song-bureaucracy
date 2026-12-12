@@ -107,7 +107,9 @@ function pageLabel(page) {
  * @returns {object} 解析出的主词条、间接来源词条与统称词条集合
  */
 export function resolveEntityDictionary(data = {}, entity = {}) {
-  const direct = data.dictionary?.[entity?.title];
+  // 身份待核的记录只认本条来源，不能借同名词头补齐正文。
+  const local = entity?.identityStatus === "local";
+  const direct = !local && data.dictionary?.[entity?.title];
   // 辞典按词头为键存放，条目本身不带词头；补上，供显示正文时标明是哪一条。
   if (direct) {
     const entry = direct.title ? direct : { ...direct, title: entity.title };
@@ -117,6 +119,7 @@ export function resolveEntityDictionary(data = {}, entity = {}) {
   const sourceEntries = [];
   const seen = new Set();
   records.forEach((record) => (record.entries || []).forEach((entry) => {
+    if (local && entity.sourceEntryId != null && String(entry.id) !== String(entity.sourceEntryId)) return;
     const key = `${entry.id ?? ""}|${entry.title ?? ""}|${entry.page ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -126,6 +129,9 @@ export function resolveEntityDictionary(data = {}, entity = {}) {
     .filter((record) => !(record.entries || []).length && record.sourceEntry)
     .map((record) => ({ title: record.sourceEntry, page: record.sourcePage || "" }));
   const entry = sourceEntries[0] || null;
+  if (local && entry?.title === entity.title) {
+    return { entry, via: null, sourceEntries: [], unmatchedSources: [], decisions: [] };
+  }
   // 构建记录写下的建实体依据（如“三司编制明确列子司三司都主辖支收司”）。
   const decisions = [...new Set(records.map((record) => String(record.decision || "").trim()).filter(Boolean))];
   return {

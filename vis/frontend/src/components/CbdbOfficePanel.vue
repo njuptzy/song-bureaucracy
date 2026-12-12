@@ -1,12 +1,12 @@
 <template>
   <section v-if="entityIds.length" class="cbdb-panel" aria-labelledby="cbdb-panel-title">
     <header class="cbdb-heading">
-      <h2 id="cbdb-panel-title"><svg class="cbdb-title-art" width="190" height="57" viewBox="0 0 190 57" role="img" aria-label="任官记录">
-        <text x="0" y="34.41">任官记录</text>
+      <h2 id="cbdb-panel-title"><svg class="cbdb-title-art" width="190" height="57" viewBox="0 0 190 57" role="img" :aria-label="t('vue.cbdbOfficePanel.appointmentRecords')">
+        <text x="0" y="34.41">{{ t('vue.cbdbOfficePanel.appointmentRecords') }}</text>
         <text class="cbdb-title-note" x="84" y="34.41">CBDB</text>
         <line x1="1.65" x2="174.4" y1="48.81" y2="48.81" />
       </svg></h2>
-      <button class="cbdb-fold" type="button" :aria-expanded="!folded" aria-controls="cbdb-panel-body" :title="folded ? '展开任官记录' : '收起任官记录'" @click="folded = !folded">
+      <button class="cbdb-fold" type="button" :aria-expanded="!folded" aria-controls="cbdb-panel-body" :title="folded ? t('vue.cbdbOfficePanel.expandAppointmentRecords') : t('vue.cbdbOfficePanel.collapseAppointmentRecords')" @click="folded = !folded">
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path :d="folded ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
       </button>
     </header>
@@ -15,13 +15,13 @@
         <template v-if="records[id]?.status === 'loaded'">
           <template v-for="record in [records[id].data]" :key="record.entityId">
             <h3>{{ record.title }}</h3>
-            <p v-if="!record.enabled" class="cbdb-muted">当前服务未接入 CBDB。</p>
-            <p v-else-if="!record.match" class="cbdb-muted">CBDB 宋代官名中没有同名者。</p>
+            <p v-if="!record.enabled" class="cbdb-muted">{{ t('vue.cbdbOfficePanel.cbdbIsNotConfiguredOnThisServer') }}</p>
+            <p v-else-if="!record.match" class="cbdb-muted">{{ t('vue.cbdbOfficePanel.noSongOfficeWithThisNameWasFound') }}</p>
             <template v-else>
               <p class="cbdb-stats" :title="record.source">
-                <template v-if="record.firstYear">{{ record.firstYear }}–{{ record.lastYear }}年 · </template>{{ record.total ? `任官 ${record.people} 人` : '无任官记录' }}<template v-if="record.match.kind !== 'exact'"> · CBDB 作“{{ record.match.names.join('、') }}”</template>
+                <template v-if="record.firstYear">{{ t('vue.cbdbOfficePanel.calendarDate', { value1: record.firstYear, value2: record.lastYear }) }} </template>{{ record.total ? t('vue.cbdbOfficePanel.officeholders', { value1: record.people }) : t('vue.cbdbOfficePanel.noAppointmentRecords') }}<template v-if="record.match.kind !== 'exact'"> {{ t('vue.cbdbOfficePanel.listedInCbdbAs', { value1: record.match.names.join('、') }) }}</template>
               </p>
-              <div v-if="record.dated && record.firstYear" class="cbdb-axis-box" title="滚轮缩放 · 拖动平移 · 双击复原"
+              <div v-if="record.dated && record.firstYear" class="cbdb-axis-box" :title="t('vue.cbdbOfficePanel.scrollToZoomDragToPanDoubleClick')"
                    @wheel.prevent="onWheel($event, record)" @pointerdown="onPointerDown($event, record)" @dblclick="resetView(record)">
                 <div class="cbdb-track" :style="{ height: `${trackHeight(record)}px` }">
                   <span v-for="mark in marks(record)" :key="mark.key" class="cbdb-mark"
@@ -35,7 +35,7 @@
                 </div>
               </div>
               <details v-if="record.dated" class="cbdb-list" :open="openLists[record.entityId]" @toggle="openLists[record.entityId] = $event.target.open">
-                <summary>任官记录（{{ record.dated }}）</summary>
+                <summary>{{ t('vue.cbdbOfficePanel.appointmentRecords2', { value1: record.dated }) }}</summary>
                 <ol>
                   <li v-for="(item, n) in record.postings" :key="n" :data-row="`${record.entityId}:${n}`"
                       :class="{ outside: item.outsideSong, active: hoveredKey === `${record.entityId}:${n}`, picked: pickedKey === `${record.entityId}:${n}` }"
@@ -47,13 +47,13 @@
                     <span v-if="item.source" class="cbdb-source">{{ item.source }}<template v-if="item.pages"> {{ item.pages }}</template></span>
                   </li>
                 </ol>
-                <p v-if="record.truncated" class="cbdb-muted">仅列前 {{ record.postings.length }} 条。</p>
+                <p v-if="record.truncated" class="cbdb-muted">{{ t('vue.cbdbOfficePanel.showingTheFirstRecords', { value1: record.postings.length }) }}</p>
               </details>
             </template>
           </template>
         </template>
-        <p v-else-if="records[id]?.status === 'error'" class="cbdb-muted">任官记录读取失败。</p>
-        <p v-else class="cbdb-muted">正在读取任官记录…</p>
+        <p v-else-if="records[id]?.status === 'error'" class="cbdb-muted">{{ t('vue.cbdbOfficePanel.couldNotLoadAppointmentRecords') }}</p>
+        <p v-else class="cbdb-muted">{{ t('vue.cbdbOfficePanel.loadingAppointmentRecords') }}</p>
       </article>
     </div>
     <div v-if="tip" class="cbdb-tip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">
@@ -62,6 +62,7 @@
   </section>
 </template>
 <script setup>
+import { t } from '../text/dict.js';
 /**
  * CBDB 历代人物任官记录时间轴与明细列表面板：支持按实体异步查询宋代任职分布、滚轮缩放平移及点选查看原始记录。
  */

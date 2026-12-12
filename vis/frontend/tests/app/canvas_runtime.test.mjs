@@ -432,10 +432,10 @@ await (async () => {
     assert.deepEqual([...ctx.expandedInstitutionGroupIds], [groupIds[1]]);
   });
 
-  test('确定性混合且一项当年有变化时，虚拟开关不改变分组成员、状态或隐藏数量', () => {
+  test('确定性混合且一项当年有变化时，虚拟开关不改变分组成员、状态或隐藏数量，且单项不伪折叠', () => {
     const ctx = setup({ timeline: new Map([[5, [{ year, kinds: ['staffAdded'] }]]]) });
     ctx.currentSnapshot.value.presumedEntityIds.add(2);
-    ctx.currentSnapshot.value.possibleEntityIds.add(3);
+    ctx.currentSnapshot.value.presumedEntityIds.add(3);
     ctx.currentSnapshot.value.weakPresumedEntityIds.add(4);
     ctx.expandAllChangedBranches(year);
     const describe = forest => asPlain(realNodes(forest).map(node => ({
@@ -444,9 +444,9 @@ await (async () => {
     const before = draw(ctx);
     assert.equal(before.childCount, 6);
     assert.equal(before.hiddenCount, 0, '两个虚拟组承载六个根，不能用六减二统计隐藏机构');
-    assert.deepEqual(realNodes(before).filter(node => !node.isRun).map(node => node.id), [5]);
+    assert.deepEqual(realNodes(before).filter(node => !node.isRun).map(node => node.id), [1, 6, 5, 4]);
     assert.deepEqual(realNodes(before).filter(node => node.isRun).map(node => Array.from(node.memberStates)),
-      [['certain'], ['presumed'], ['possible'], ['certain'], ['weak']]);
+      [['presumed', 'presumed']]);
     toggle(ctx);
     const after = draw(ctx);
     assert.deepEqual(institutionIds(after), [1, 2, 3, 4, 5, 6]);

@@ -1,12 +1,13 @@
 <template>
     <aside v-if="open && lines.length"
-      class="step-change-details" aria-label="本步完整变化" @keydown.esc="emit('close')">
-      <header><strong>完整变化{{ prefix ? ` · ${prefix}` : "" }}</strong><button type="button" @click="emit('close')">收起</button></header>
-      <p>图中展开当前类别的相关节点；跨类别、已撤编制等变化一并列在下方。</p>
+      class="step-change-details" :aria-label="t('vue.stepChangeDetails.allChangesInThisStep')" @keydown.esc="emit('close')">
+      <header><strong>{{ t('vue.stepChangeDetails.allChanges', { value1: prefix ? ` · ${prefix}` : "" }) }}</strong><button type="button" @click="emit('close')">{{ t('vue.hierarchyRelationEditor.collapse') }}</button></header>
+      <p>{{ t('vue.stepChangeDetails.theGraphShowsNodesInTheCurrentCategory') }}</p>
       <ul><li v-for="(line, index) in lines" :key="index">{{ line }}</li></ul>
     </aside>
 </template>
 <script setup>
+import { t } from '../text/dict.js';
 /**
  * 单步完整变化明细抽屉面板组件。
  * 在时间步进或截面比较时展开展示当前步的全部机构与编制变化条目（含跨类别与已撤编制变化），支持按键或按钮收起。

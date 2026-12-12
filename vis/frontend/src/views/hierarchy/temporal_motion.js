@@ -1,3 +1,4 @@
+import { t } from "../../text/dict.js";
 import * as d3 from "d3";
 import { relativeAffineMatrix } from "../../layout/hierarchy_layout.js";
 import { svgLocalBounds as elementBounds } from "../../stage/geometry.js";
@@ -402,7 +403,7 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
       tabindex: 0,
       "data-ghost-layout-id": String(node.data.id),
       "data-live-layout-id": String(live.data.id),
-      "aria-label": `${node.data.title}：移出至${ghostDestinationText(node.data.ghostOf, Infinity)}`,
+      "aria-label": t('host.hierarchy.moved', {title:node.data.title,destination:ghostDestinationText(node.data.ghostOf, Infinity)}),
     });
     group.appendChild(svgElement("path", {
       class: "step-ghost-move-arrow",
@@ -424,7 +425,7 @@ function appendGhostMoveArrows(layer, hierarchyNodes, nodeLayout) {
       "pointer-events": "stroke",
     }));
     const title = svgElement("title");
-    title.textContent = `${node.data.title}：移出至${ghostDestinationText(node.data.ghostOf, Infinity)}（点击突出显示，再次点击取消）`;
+    title.textContent = t('host.hierarchy.moved_tip', {title:node.data.title,destination:ghostDestinationText(node.data.ghostOf, Infinity)});
     group.appendChild(title);
     const toggle = (event) => {
       event.preventDefault();
@@ -529,8 +530,8 @@ export function createTemporalNavigation({selection, monthPicker, compare, getYe
   function compareToMoment(option) {
     const year = compare.year;
     if (year == null || selection.mode.value !== "hierarchy") return;
-    const target = option.key === "year" ? `${year}年` : momentText(year, option.moment, option.label);
-    const reveal = actions.prepareReveal(`较${compare.currentText}（比较至${target}）`);
+    const target = option.key === "year" ? t('host.year', {year}) : momentText(year, option.moment, option.label);
+    const reveal = actions.prepareReveal(t('host.hierarchy.compare', {start:compare.currentText,end:target}));
     compare.close();
     if (getYear() === year) {
       selection.moment.value = option.moment;
@@ -587,7 +588,7 @@ export function createTimelineCommit({selection, focus, display, pan, yearMin, y
   const {selectedRange,pendingRange,monthPicker,intraYearMoment,timelineSelectionActive,selectedId} = selection;
   const {evolutionEntryContext,hierarchyReturnNotice,focusedTransition,changeTrackEntityId} = focus;
   const {viewMode,stepReveal,institutionEvolutionActive,hierarchyAnimationEnabled,isEvolutionCanvasMode} = display;
-  function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = null } = {}) {
+  function commitTimelineRange(nextRange, { focusedChange = null, beforeRender = null, skipRender = false, rebindControls = false } = {}) {
     const normalized = [
       Math.max(yearMin, Math.min(yearMax, Math.round(nextRange[0]))),
       Math.max(yearMin, Math.min(yearMax, Math.round(nextRange[1] ?? nextRange[0]))),
@@ -609,21 +610,24 @@ export function createTimelineCommit({selection, focus, display, pan, yearMin, y
       };
     }
     hierarchyReturnNotice.value = null;
+    const refreshOptions = rebindControls ? { rebindControls: true } : undefined;
     if (oldRange[0] === normalized[0] && oldRange[1] === normalized[1]) {
       focusedTransition.value = focusedChange;
       if (viewMode.value === "hierarchy" && !stepReveal.value && !institutionEvolutionActive.value) {
         expandAllChangedBranches(nextYear);
         beforeRender?.();
-        refreshTemplate();
+        if (!skipRender) refreshTemplate(refreshOptions);
         return;
       }
-      const svg = getSvg();
-      if (svg) updateDetails(svg);
+      if (!skipRender) {
+        const svg = getSvg();
+        if (svg) updateDetails(svg);
+      }
       return;
     }
 
     const svg = getSvg();
-    const animateHierarchy = hierarchyAnimationShouldRun({
+    const animateHierarchy = !skipRender && hierarchyAnimationShouldRun({
       enabled: hierarchyAnimationEnabled.value,
       viewMode: viewMode.value,
       hasSvg: Boolean(svg),
@@ -669,19 +673,23 @@ export function createTimelineCommit({selection, focus, display, pan, yearMin, y
     } else if (selection.reason === "context-only" && currentEntityId != null) {
       changeTrackEntityId.value = currentEntityId;
     }
-    // 调用方要在同一次重绘里做的调整（如步进揭示），放在重绘与层级动画之前，避免二次重绘打断动画。
+    // 调用方要在同一次重绘里做的调整（如步进揭示、时间线聚焦），放在重绘与层级动画之前，避免二次重绘打断动画。
     beforeRender?.();
-    if (oldFrame && svg) {
+    if (skipRender) return;
+    // 若调用方显式请求聚焦某个节点（pan.focusId != null），直接按焦点居中并立即呈现，
+    // 既不用 transitionOverride 锁死旧偏移，也不让新出现节点在跨年淡入动画里隐身 3.5 秒。
+    const explicitFocusPan = pan.focusId != null;
+    if (oldFrame && svg && !explicitFocusPan) {
       pan.transitionOverride = { x: pan.x, y: pan.y };
       try {
-        refreshTemplate();
+        refreshTemplate(refreshOptions);
       } finally {
         pan.transitionOverride = null;
       }
     } else {
-      refreshTemplate();
+      refreshTemplate(refreshOptions);
     }
-    if (oldFrame && svg) playHierarchyTransition(svg, oldFrame, changes);
+    if (oldFrame && svg && !explicitFocusPan) playHierarchyTransition(svg, oldFrame, changes);
   }
   return {commitTimelineRange};
 }

@@ -2,41 +2,41 @@
   <aside :class="['source-reader', { 'is-docked': docked }]" aria-labelledby="source-reader-title" @keydown.esc.stop="emit('close')">
     <header v-if="!docked" class="reader-header">
       <div class="reader-heading">
-        <h2 id="source-reader-title">古籍原文</h2>
+        <h2 id="source-reader-title">{{ t('vue.sourceEvidencePanel.originalSources') }}</h2>
         <p v-if="!data?.items?.length" class="reader-location">{{ request.label }}</p>
       </div>
-      <button ref="closeButton" class="close-reader" aria-label="关闭古籍原文" @click="emit('close')">
+      <button ref="closeButton" class="close-reader" :aria-label="t('vue.sourceEvidencePanel.closeOriginalSources')" @click="emit('close')">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-        <span>关闭</span>
+        <span>{{ t('vue.dictionaryParallelReader.close') }}</span>
       </button>
     </header>
     <div ref="readerBody" class="source-reader-body" :aria-busy="loading">
       <p v-if="docked && !data?.items?.length" class="reader-location docked-location">{{ request.label }}</p>
       <div v-if="loading" class="reader-state" role="status">
-        <h3>正在读取关联原文</h3><p>载入词条相关的古籍原文…</p>
+        <h3>{{ t('vue.sourceEvidencePanel.loadingLinkedSourceText') }}</h3><p>{{ t('vue.sourceEvidencePanel.loadingTheSourcesLinkedToThisEntry') }}</p>
       </div>
-      <div v-else-if="error" class="reader-state" role="alert"><h3>原文暂时无法读取</h3><p>{{ error }}</p><button class="retry-reader" @click="load">重新加载</button></div>
-      <div v-else-if="!data?.enabled" class="reader-state"><h3>尚未接入古籍原文</h3><p>当前服务未配置古籍关联库。</p></div>
-      <div v-else-if="!data.items?.length" class="reader-state"><h3>暂未找到关联结果</h3><p>这处引用可能已修订，或尚未建立索引。</p></div>
+      <div v-else-if="error" class="reader-state" role="alert"><h3>{{ t('vue.sourceEvidencePanel.sourceTextTemporarilyUnavailable') }}</h3><p>{{ error }}</p><button class="retry-reader" @click="load">{{ t('vue.dictionaryParallelReader.reload') }}</button></div>
+      <div v-else-if="!data?.enabled" class="reader-state"><h3>{{ t('vue.sourceEvidencePanel.noSourceCorpusConfigured') }}</h3><p>{{ t('vue.sourceEvidencePanel.thisServerHasNoLinkedSourceCorpus') }}</p></div>
+      <div v-else-if="!data.items?.length" class="reader-state"><h3>{{ t('vue.sourceEvidencePanel.noMatchingSourcesFound') }}</h3><p>{{ t('vue.sourceEvidencePanel.thisReferenceMayHaveChangedOrMayNot') }}</p></div>
       <template v-else>
-        <p v-if="data.truncated" class="source-note result-limit">结果较多，仅显示前 {{ data.items.length }} 项。</p>
+        <p v-if="data.truncated" class="source-note result-limit">{{ t('vue.sourceEvidencePanel.showingTheFirstResults', { value1: data.items.length }) }}</p>
         <article v-for="item in data.items" :key="`${resultRevision}:${item.id}`" class="evidence-entry">
           <div class="entry-heading"><h3>{{ item.entry_title }}</h3></div>
-          <section v-if="item.matching_text || item.quote_raw" class="dictionary-excerpt" aria-label="对应辞典段落">
+          <section v-if="item.matching_text || item.quote_raw" class="dictionary-excerpt" :aria-label="t('vue.sourceEvidencePanel.matchingDictionaryPassage')">
             <h4 class="dictionary-reference">{{ item.locator_raw || request.label }}</h4>
             <blockquote>{{ item.matching_text || item.quote_raw }}</blockquote>
           </section>
           <div v-if="scoreSummary(item).total" class="relevance-filter">
-            <label class="relevance-filter-label"><span>筛选严格度</span><input v-model.number="strictness" type="range" min="0" max="100" step="1" aria-label="筛选严格度" :aria-valuetext="`${strictness}%，显示 ${scoreSummary(item).visible} 段`" /><output>{{ strictness }}%</output></label>
+            <label class="relevance-filter-label"><span>{{ t('vue.sourceEvidencePanel.filterStrictness') }}</span><input v-model.number="strictness" type="range" min="0" max="100" step="1" :aria-label="t('vue.sourceEvidencePanel.filterStrictness')" :aria-valuetext="t('vue.sourceEvidencePanel.passagesShown', { value1: strictness, value2: scoreSummary(item).visible })" /><output>{{ strictness }}%</output></label>
           </div>
           <p v-if="!item.candidates?.length" class="missing-source">{{ missingLabel(item.status) }}</p>
           <div v-if="scoreSummary(item).total" class="ranked-passages">
             <section v-for="paragraph in rankedResults(item)" :key="paragraph.key" class="ranked-passage">
-              <p class="ranked-text"><span class="relevance-score" :aria-label="`TF-IDF 相似度 ${paragraph.score.toFixed(3)}`" title="TF-IDF 余弦相似度">{{ paragraph.score.toFixed(3) }}</span>{{ paragraph.text }}</p>
+              <p class="ranked-text"><span class="relevance-score" :aria-label="t('vue.sourceEvidencePanel.tfIdfSimilarity', { value1: paragraph.score.toFixed(3) })" :title="t('vue.sourceEvidencePanel.tfIdfCosineSimilarity')">{{ paragraph.score.toFixed(3) }}</span>{{ paragraph.text }}</p>
               <details class="source-context" @toggle="toggleContext($event, item, paragraph)">
-                <summary>查看上下文</summary>
+                <summary>{{ t('vue.sourceEvidencePanel.viewContext') }}</summary>
                 <p v-if="openContexts.has(contextKey(item, paragraph))" class="source-original"><template v-for="(segment, n) in evidenceSegments(paragraph.candidate.raw, [paragraph])" :key="n"><mark v-if="segment.highlighted">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></p>
-                <div v-if="safeSourceUrl(paragraph.candidate.source)" class="source-provenance"><a :href="safeSourceUrl(paragraph.candidate.source)" target="_blank" rel="noopener noreferrer">来源网页</a></div>
+                <div v-if="safeSourceUrl(paragraph.candidate.source)" class="source-provenance"><a :href="safeSourceUrl(paragraph.candidate.source)" target="_blank" rel="noopener noreferrer">{{ t('vue.sourceEvidencePanel.sourcePage') }}</a></div>
               </details>
             </section>
           </div>
@@ -52,6 +52,7 @@
   </aside>
 </template>
 <script setup>
+import { t } from '../text/dict.js';
 /**
  * 古籍原文检索与比对阅读器面板：调用 `source_linking` 接口检索《宋史》《续资治通鉴长编》《宋会要辑稿》等匹配段落并支持严格度过滤与上下文展开。
  */
@@ -105,7 +106,7 @@ let controller;
  * @param {string} status 检索返回状态标识
  * @returns {string} 缺文提示文本
  */
-const missingLabel = status => status === 'corpus_missing' ? '需要补充该卷可检索的文字原文。' : '当前没有可展示的原文片段。';
+const missingLabel = status => status === 'corpus_missing' ? t('vue.sourceEvidencePanel.corpusMissing') : t('vue.sourceEvidencePanel.noPassage');
 /**
  * 按当前请求参数向后端发起可中断的古籍原文关联检索。
  */
@@ -119,10 +120,10 @@ async function load() {
   try {
     const params = new URLSearchParams({ text: props.request.text, book: props.request.book, locator: props.request.label });
     const response = await fetch(`/api/source-links?${params}`, { signal: active.signal });
-    if (!response.ok) throw new Error(`读取失败（${response.status}）`);
+    if (!response.ok) throw new Error(t('vue.sourceEvidencePanel.requestFailure', { status: response.status }));
     const result = await response.json();
     if (controller === active) data.value = result;
-  } catch (err) { if (controller === active && err.name !== 'AbortError') error.value = err.message || '暂时无法读取，请重试。'; }
+  } catch (err) { if (controller === active && err.name !== 'AbortError') error.value = err.message || t('vue.sourceEvidencePanel.loadFailure'); }
   finally {
     if (controller === active) {
       loading.value = false;

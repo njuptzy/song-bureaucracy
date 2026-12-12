@@ -1,11 +1,11 @@
 <template>
-  <section class="cbdb-record" aria-label="CBDB 任官原始记录">
+  <section class="cbdb-record" :aria-label="t('vue.cbdbPostingRecord.originalCbdbAppointmentRecord')">
     <div class="record-heading">
       <h3>{{ pick.person }} · {{ pick.office }}</h3>
-      <button v-if="canReturn" type="button" class="record-back" @click="emit('close')">返回词典原文</button>
+      <button v-if="canReturn" type="button" class="record-back" @click="emit('close')">{{ t('vue.cbdbPostingRecord.backToTheDictionaryEntry') }}</button>
     </div>
-    <p v-if="state === 'loading'" class="record-muted">正在读取原始记录…</p>
-    <p v-else-if="state === 'error'" class="record-muted">原始记录读取失败。</p>
+    <p v-if="state === 'loading'" class="record-muted">{{ t('vue.cbdbPostingRecord.loadingTheOriginalRecord') }}</p>
+    <p v-else-if="state === 'error'" class="record-muted">{{ t('vue.cbdbPostingRecord.couldNotLoadTheOriginalRecord') }}</p>
     <template v-else-if="data">
       <p v-if="data.remark" class="record-remark">{{ data.remark }}</p>
       <table>
@@ -16,7 +16,7 @@
             <td><span class="record-value">{{ field.value }}</span><span v-if="field.meaning" class="record-meaning">{{ field.meaning }}</span></td>
           </tr>
           <tr v-for="place in data.places" :key="`addr-${place.value}`">
-            <th scope="row"><code>c_addr_id</code><span>任所（POSTED_TO_ADDR_DATA）</span></th>
+            <th scope="row"><code>c_addr_id</code><span>{{ t('vue.cbdbPostingRecord.postingLocationsPostedToAddrData') }}</span></th>
             <td><span class="record-value">{{ place.value }}</span><span v-if="place.meaning" class="record-meaning">{{ place.meaning }}</span></td>
           </tr>
         </tbody>
@@ -26,6 +26,7 @@
   </section>
 </template>
 <script setup>
+import { t } from '../text/dict.js';
 /**
  * CBDB 单条任官原始记录详情卡片：按 `postingId` 与 `officeId` 拉取并展示人物传记、职官、纪年与亲属关联原始字段。
  */

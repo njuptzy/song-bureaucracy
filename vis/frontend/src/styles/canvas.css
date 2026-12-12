@@ -20,6 +20,16 @@
   font-size: 14px;
   pointer-events: none;
 }
+.timeline-focus-notice {
+  border: 1px solid #a23a2678;
+  border-radius: 3px;
+  padding: 6px 11px;
+  color: #7a291a;
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 4px 12px rgba(53, 23, 4, 0.12);
+  z-index: 25;
+}
 .svg-mount :deep(.step-ghost-move) { cursor: pointer; outline: none; }
 .svg-mount :deep(.step-ghost-move-arrow) { transition: stroke-width .12s, stroke-opacity .12s; }
 .svg-mount :deep(.step-ghost-move:is(:hover, :focus-visible, .is-move-focus) .step-ghost-move-arrow) {
@@ -217,6 +227,15 @@
 .svg-mount :deep(.is-possible-entity > .jump-highlight-ring),
 .svg-mount :deep(.is-possible-entity > .jump-highlight-halo) {
   stroke-dasharray: 4 3;
+}
+
+/* 原文未载时间（undated）：极淡细点虚线框，区别于模糊时期粗虚线（4 3）与推定淡实线；机构名保持清晰可读。 */
+.svg-mount :deep(.undated-existence-outline),
+.svg-mount :deep(.is-undated-entity > .observed-node-frame),
+.svg-mount :deep(.is-undated-entity > .jump-highlight-ring),
+.svg-mount :deep(.is-undated-entity > .jump-highlight-halo) {
+  stroke-dasharray: 1.5 2.5;
+  stroke-opacity: 0.45;
 }
 
 /* 推定只淡化边框（及框内线条），机构名保持清晰。 */
@@ -417,4 +436,40 @@
 /* Fold the detail content without removing the shared left-column frame. */
 .svg-mount :deep(.detail-panel-group.is-section-collapsed > :not(.detail-panel-frame):not(.left-column-top-border):not(.left-column-divider)) {
   display: none !important;
+}
+
+/* AI 动态查询：层级树聚焦高亮、仅命中存续上级骨架、高亮模式淡化与口径排除提示 */
+.svg-mount :deep(.dynamic-tree-node.is-query-ancestor) {
+  opacity: 0.84;
+  transition: opacity 0.14s ease;
+}
+.svg-mount :deep(.dynamic-tree-node.is-query-ancestor:hover) {
+  opacity: 1;
+}
+.svg-mount :deep(.dynamic-tree-node.is-query-dimmed) {
+  opacity: 0.28;
+  transition: opacity 0.14s ease;
+}
+.svg-mount :deep(.dynamic-tree-node.is-query-dimmed:hover) {
+  opacity: 0.72;
+}
+.svg-mount :deep(.dynamic-tree-node.is-query-epistemic-excluded) {
+  opacity: 0.16;
+  transition: opacity 0.14s ease;
+}
+.svg-mount :deep(.dynamic-tree-node.is-query-epistemic-excluded polygon) {
+  stroke-dasharray: 3 3;
+}
+.svg-mount :deep(.dynamic-tree-node.is-query-matched) {
+  opacity: 1;
+}
+.svg-mount :deep(.timeline-query-bar:hover rect:first-of-type) {
+  fill-opacity: 1 !important;
+}
+.svg-mount :deep(.timeline-query-bar:focus) {
+  outline: none;
+}
+.svg-mount :deep(.timeline-query-bar:focus-visible rect:first-of-type) {
+  stroke: #351704;
+  stroke-width: 1px;
 }

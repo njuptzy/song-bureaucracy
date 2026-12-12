@@ -30,6 +30,7 @@ export const EVOLUTION_MESSAGES = Object.freeze({
   'evolution:external-relation': { direction: 'frame-to-host', fields: 'id:number,source:number,target:number', meaning: '关系详情的两端及记录编号' },
   'evolution:selected': { direction: 'frame-to-host', fields: 'id:number|null', meaning: '动画后的详情目标；null 取消待执行选择' },
   'evolution:navigate-root': { direction: 'frame-to-host', fields: 'action:drill|return,entityId:number,crumbIndex?:number,expandedClusterKey?:string|null,fromClusterKey?:string|null,fromClusterLabel?:string|null,fromDirectCount?:number|null', meaning: '三层视图钻取进入下级机构第 3 层详图或经面包屑返回上游机构第 1/2 层' },
+  'evolution:inspect-issue': { direction: 'frame-to-host', fields: 'entityId:number,issueId?:string,relatedEntityIds?:number[],relationId?:number|null,relationIds?:number[],timepointIds?:number[],year?:number|null', meaning: '绘前数据检核项一键定位并打开右侧关系或辞典人工校订面板' },
   'evolution:breadcrumb': { direction: 'host-to-frame', fields: 'trail:object[],initialExpandedClusterKey?:string|null', meaning: '向子页面同步当前面包屑祖先路径与返回后应恢复展开的簇' },
 });
 
@@ -173,7 +174,12 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
   const active = computed(() => state.on && selection.viewMode.value === 'hierarchy' && currentCase.value.rootId != null);
   const frameCase = computed(() => active.value ? currentCase.value : state.prewarm);
   const frameKey = computed(() => frameCase.value ? `${frameCase.value.key}:${versions.data()}:${versions.draft()}` : null);
-  const frameSrc = computed(() => frameCase.value ? `./institution-evolution/evolution.html?embed=1&ui=destination-paper-2&entity=${frameCase.value.rootId}` : 'about:blank');
+  const frameSrc = computed(() => {
+    if (!frameCase.value) return 'about:blank';
+    const layoutParam = new URLSearchParams(browser.location?.search || '').get('layout');
+    const layoutQuery = (layoutParam === 'v1' || layoutParam === 'v2') ? `&layout=${layoutParam}` : '';
+    return `./institution-evolution/evolution.html?embed=1&ui=destination-paper-2&entity=${frameCase.value.rootId}${layoutQuery}`;
+  });
   const frameRef = shallowRef(null), frameStyle = ref({display:'none'});
   let connected = false, disposed = false;
   const stops=[];
@@ -337,6 +343,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     if(!state.ready)return;
     if(message.type==='evolution:warp'){state.warp=message.warp||null;if(active.value)timeline.refreshWarp();return;}
     if(message.type==='evolution:external-relation'){details.onExternalRelation(message);return;}
+    if(message.type==='evolution:inspect-issue'){details.onInspectIssue?.(message);return;}
     if(message.type==='evolution:navigate-root'){navigateToRoot(message);return;}
     if(message.type==='evolution:selected'){
       const id=message.id??null;state.lastReceived=id;state.lastSent=id;selectionScheduler.schedule(id);

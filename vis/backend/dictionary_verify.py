@@ -1,23 +1,32 @@
 #!/usr/bin/env python3
-"""SVS 多词条空间对读核验后端服务：按实体聚合原子沿革核验单与 4 级辞典原文/PDF 页图召回。"""
+"""SVS 多词条空间对读核验后端服务：按 V2 10 表原生结构聚合原子沿革核验单与 4 级辞典原文/PDF 页图召回。"""
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 import json
 from pathlib import Path
 import re
 import sqlite3
 import threading
-from typing import Callable
+from typing import Any, Callable
 
 from dictionary_entries import (
     MANIFEST,
     _dictionary_full_original,
     _ordered_dictionary_sections,
     _parse_dictionary_fields,
+    _resolve_target_dict_entry_ids,
     entry_pages,
-    is_non_evidence_build_decision,
+)
+from evolution_atomic import (
+    derive_relation_classification,
+    derive_timepoint_classification,
+    format_v2_quota,
+    index_atomic_operations,
+    match_relation_atomic_ops,
+    match_timepoint_atomic_ops,
+    read_atomic_operations,
 )
 from formal_model_api import entity_atomic_operations_from_conn
 
@@ -85,21 +94,30 @@ def _load_batch_judgments(batch_json_path: Path | None) -> tuple[dict[int, dict]
         return tp_map, rel_map
 
 
-def _matched_timepoint(model: dict | None, point: sqlite3.Row) -> dict | None:
+def _matched_timepoint(model: dict | None, *, time_str: str, event_str: str, event_type: str) -> dict | None:
     if model and (
         model.get("time"), model.get("summary"), model.get("kind")
-    ) == (point["time"] or "", point["event"] or "", point["event_type"] or ""):
+    ) == (time_str or "", event_str or "", event_type or ""):
         return model
     return None
 
 
-def _matched_relation(model: dict | None, relation: sqlite3.Row) -> dict | None:
+def _matched_relation(
+    model: dict | None,
+    *,
+    relation_type: str,
+    s_eid: int,
+    o_eid: int,
+    s_tp: int,
+    o_tp: int,
+    s_time: str,
+    o_time: str,
+) -> dict | None:
     if model and (
         model.get("relationType", "前后演变"), model.get("source"), model.get("target"),
         model.get("sourcePoint"), model.get("targetPoint"), model.get("sourceTime"), model.get("targetTime"),
     ) == (
-        relation["relation_type"], relation["s_eid"], relation["o_eid"],
-        relation["s_tp"], relation["o_tp"], relation["s_time"] or "", relation["o_time"] or "",
+        relation_type, s_eid, o_eid, s_tp, o_tp, s_time or "", o_time or "",
     ):
         return model
     return None
@@ -169,7 +187,23 @@ def _parse_citation_refs(citations: list[dict]) -> list[tuple[str, str]]:
     return found
 
 
-_is_non_evidence_build_decision = is_non_evidence_build_decision
+def _dict_id_col(dictionary: sqlite3.Connection, dict_table: str) -> str:
+    cols = {r[1] for r in dictionary.execute(f'PRAGMA table_info("{dict_table}")')}
+    return "id" if "id" in cols else "rowid"
+
+
+def _lookup_dict_row_by_id(
+    dictionary: sqlite3.Connection,
+    dict_table: str,
+    dict_entry_id: int,
+    *,
+    id_col: str = "id",
+) -> sqlite3.Row | None:
+    """按整数 `id = dict_entry_id` 精确查询 `chapter1t12` 单条记录。"""
+    return dictionary.execute(
+        f'SELECT {id_col} AS id, title, catalog, page, text, fields FROM "{dict_table}" WHERE {id_col} = ?',
+        (int(dict_entry_id),),
+    ).fetchone()
 
 
 def _lookup_dict_rows(
@@ -177,6 +211,8 @@ def _lookup_dict_rows(
     dict_table: str,
     title: str,
     page: str = "",
+    *,
+    id_col: str = "id",
 ) -> list[sqlite3.Row]:
     """按 `(title, page)` 精确查辞典词条，无页码或未命中页码时按标题回退（保留全部同名异司）。"""
     wanted = (title or "").strip()
@@ -185,15 +221,15 @@ def _lookup_dict_rows(
     wanted_page = str(page or "").strip()
     if wanted_page:
         rows = list(dictionary.execute(
-            f'SELECT id, title, catalog, page, text, fields FROM "{dict_table}" '
-            "WHERE trim(title) = ? AND trim(CAST(page AS TEXT)) = ? ORDER BY id",
+            f'SELECT {id_col} AS id, title, catalog, page, text, fields FROM "{dict_table}" '
+            f"WHERE trim(title) = ? AND trim(CAST(page AS TEXT)) = ? ORDER BY {id_col}",
             (wanted, wanted_page),
         ))
         if rows:
             return rows
     return list(dictionary.execute(
-        f'SELECT id, title, catalog, page, text, fields FROM "{dict_table}" '
-        "WHERE trim(title) = ? ORDER BY id",
+        f'SELECT {id_col} AS id, title, catalog, page, text, fields FROM "{dict_table}" '
+        f"WHERE trim(title) = ? ORDER BY {id_col}",
         (wanted,),
     ))
 
@@ -261,17 +297,28 @@ def search_verify_entities(
     entries = connect_fn(entries_db)
     try:
         entries.row_factory = sqlite3.Row
+        existing_tables = {
+            r[0] for r in entries.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        has_aliases = "EntityAliases" in existing_tables
+        has_dc = "DataConflicts" in existing_tables
+        pending_expr = (
+            "(SELECT COUNT(*) FROM DataConflicts dc WHERE dc.entity_id = e.id AND dc.resolution_status = 'open')"
+            if has_dc else "0"
+        )
         type_clause = "AND e.type = ?" if entity_type in ("机构", "官职") else ""
         params: list = []
         if q:
+            alias_clause = (
+                "OR EXISTS (SELECT 1 FROM EntityAliases a WHERE a.entity_id = e.id AND a.alias LIKE ?)"
+                if has_aliases else ""
+            )
             sql = f"""
                 SELECT e.id, e.title, e.type,
                        (SELECT COUNT(*) FROM Timepoints t WHERE t.entity_id = e.id) AS tp_count,
-                       (SELECT COUNT(*) FROM Timepoints t WHERE t.entity_id = e.id AND t.change_review_status = '待核') AS pending_count
+                       {pending_expr} AS pending_count
                 FROM Entities e
-                WHERE (e.title LIKE ? OR EXISTS (
-                    SELECT 1 FROM EntityAliases a WHERE a.entity_id = e.id AND a.alias LIKE ?
-                )) {type_clause}
+                WHERE (e.title LIKE ? {alias_clause}) {type_clause}
                 ORDER BY
                     CASE WHEN e.title = ? THEN 0 WHEN e.title LIKE ? THEN 1 ELSE 2 END,
                     CASE WHEN e.type = '机构' THEN 0 ELSE 1 END,
@@ -279,7 +326,7 @@ def search_verify_entities(
                     e.id ASC
                 LIMIT ?
             """
-            params = [f"%{q}%", f"%{q}%"]
+            params = [f"%{q}%", f"%{q}%"] if has_aliases else [f"%{q}%"]
             if type_clause:
                 params.append(entity_type)
             params.extend([q, f"{q}%", limit])
@@ -287,7 +334,7 @@ def search_verify_entities(
             sql = f"""
                 SELECT e.id, e.title, e.type,
                        (SELECT COUNT(*) FROM Timepoints t WHERE t.entity_id = e.id) AS tp_count,
-                       (SELECT COUNT(*) FROM Timepoints t WHERE t.entity_id = e.id AND t.change_review_status = '待核') AS pending_count
+                       {pending_expr} AS pending_count
                 FROM Entities e
                 WHERE 1=1 {type_clause}
                 ORDER BY
@@ -335,117 +382,145 @@ def build_dictionary_verify_payload(
     try:
         entries.row_factory = sqlite3.Row
         dictionary.row_factory = sqlite3.Row
+        dict_id_col = _dict_id_col(dictionary, dict_table)
+
+        existing_tables = {
+            r[0] for r in entries.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        ent_cols = {r[1] for r in entries.execute("PRAGMA table_info(Entities)")}
+        se_expr = "source_entry_id" if "source_entry_id" in ent_cols else "NULL AS source_entry_id"
 
         ent_row = entries.execute(
-            "SELECT id, title, type, quotation FROM Entities WHERE id = ?",
+            f"SELECT id, title, type, {se_expr} FROM Entities WHERE id = ?",
             (entity_id,),
         ).fetchone()
         if ent_row is None:
             raise ValueError(f"未找到实体 ID: {entity_id}")
 
         entity_title = (ent_row["title"] or "").strip()
-
-        # Check optional tables/columns safely
-        existing_tables = {
-            r[0] for r in entries.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
-        tp_cols = {r[1] for r in entries.execute("PRAGMA table_info(Timepoints)")}
-        rel_cols = {r[1] for r in entries.execute("PRAGMA table_info(Relationships)")}
+        entity_quotation = ""
+        if "Citations" in existing_tables:
+            ec_row = entries.execute(
+                "SELECT quotation FROM Citations WHERE target_table = 'Entities' AND target_id = ? ORDER BY id LIMIT 1",
+                (entity_id,),
+            ).fetchone()
+            if ec_row and ec_row[0]:
+                entity_quotation = ec_row[0]
 
         aliases: list[dict] = []
         if "EntityAliases" in existing_tables:
-            alias_cols = {r[1] for r in entries.execute("PRAGMA table_info(EntityAliases)")}
-            a_col = "alias" if "alias" in alias_cols else ("name" if "name" in alias_cols else None)
-            if a_col:
-                for ar in entries.execute(
-                    f"SELECT * FROM EntityAliases WHERE entity_id = ? ORDER BY id",
-                    (entity_id,),
-                ):
-                    ad = dict(ar)
-                    val = str(ad.get(a_col) or "").strip()
-                    if val:
-                        aliases.append({
-                            "alias": val,
-                            "kind": str(ad.get("kind") or ad.get("alias_type") or ad.get("scope") or "").strip(),
-                        })
+            for ar in entries.execute(
+                "SELECT id, alias, kind, period FROM EntityAliases WHERE entity_id = ? ORDER BY id",
+                (entity_id,),
+            ):
+                val = str(ar["alias"] or "").strip()
+                if val:
+                    aliases.append({
+                        "alias": val,
+                        "kind": str(ar["kind"] or "").strip(),
+                    })
 
-        # 1. Fetch all Timepoints of this entity in chronological order
-        nt_join = (
-            "LEFT JOIN NormalizedTimes nt ON nt.timepoint_id = t.id"
-            if "NormalizedTimes" in existing_tables else ""
-        )
+        all_aos = read_atomic_operations(entries) if "AtomicOperations" in existing_tables else []
+        aos_by_rel, aos_by_tp, aos_by_ev = index_atomic_operations(all_aos)
+
+        has_nt = "NormalizedTimes" in existing_tables
+        has_ev = "Events" in existing_tables
+        nt_join = "LEFT JOIN NormalizedTimes nt ON nt.timepoint_id = t.id" if has_nt else ""
         nt_cols = (
             "nt.year_start, nt.year_end, nt.time_type, nt.sort_order, nt.parse_note"
-            if "NormalizedTimes" in existing_tables
+            if has_nt
             else "NULL AS year_start, NULL AS year_end, NULL AS time_type, NULL AS sort_order, NULL AS parse_note"
         )
-        opt_tp_cols = ", ".join(
-            f"t.{c}" if c in tp_cols else f"NULL AS {c}"
-            for c in ("duty_state", "change_group", "change_type", "change_review_status")
-        )
+        ev_join = "LEFT JOIN Events ev ON ev.id = t.event_id" if has_ev else ""
+        ev_cols = "ev.raw_time AS ev_raw_time, ev.summary AS ev_summary" if has_ev else "NULL AS ev_raw_time, NULL AS ev_summary"
+        tp_cols = {r[1] for r in entries.execute("PRAGMA table_info(Timepoints)")}
+        ev_id_col = "t.event_id" if "event_id" in tp_cols else "NULL AS event_id"
+        ds_col = "t.duty_state" if "duty_state" in tp_cols else "NULL AS duty_state"
+        order_expr = "COALESCE(nt.sort_order, 999999999), t.id" if has_nt else "t.id"
+
         tp_rows = list(entries.execute(f"""
-            SELECT t.id, t.time, t.event, t.event_type, t.lifecycle_effect,
-                   {opt_tp_cols}, {nt_cols}
+            SELECT t.id, t.entity_id, {ev_id_col}, t.raw_time, t.summary, t.lifecycle_effect,
+                   {ds_col}, {ev_cols}, {nt_cols}
             FROM Timepoints t
+            {ev_join}
             {nt_join}
             WHERE t.entity_id = ?
-            ORDER BY COALESCE(nt.sort_order, 999999999), t.id
+            ORDER BY {order_expr}
         """, (entity_id,)))
         tp_ids = [int(r["id"]) for r in tp_rows]
 
-        # Batch-load TimepointFacts & Citations & BuildRecords for Timepoints
-        facts_by_tp: dict[int, list[dict]] = {}
-        if tp_ids and "TimepointFacts" in existing_tables:
-            ph = ",".join("?" for _ in tp_ids)
-            tf_cols = {r[1] for r in entries.execute("PRAGMA table_info(TimepointFacts)")}
-            ref_sel = "f.ref_entity_id, re.title AS ref_title" if "ref_entity_id" in tf_cols else "NULL AS ref_entity_id, NULL AS ref_title"
-            ref_join = "LEFT JOIN Entities re ON re.id = f.ref_entity_id" if "ref_entity_id" in tf_cols else ""
-            for fr in entries.execute(
-                f"SELECT f.timepoint_id, f.fact_type, f.content, {ref_sel} "
-                f"FROM TimepointFacts f {ref_join} WHERE f.timepoint_id IN ({ph}) ORDER BY f.id",
-                tp_ids,
-            ):
-                facts_by_tp.setdefault(int(fr["timepoint_id"]), []).append({
-                    "factType": fr["fact_type"],
-                    "content": fr["content"] or "",
-                    "refEntityId": fr["ref_entity_id"],
-                    "refTitle": fr["ref_title"] or "",
-                })
+        conflict_tp_ids: set[int] = set()
+        conflict_rel_ids: set[int] = set()
+        if "DataConflicts" in existing_tables:
+            for dc_tp, dc_rel in entries.execute("SELECT timepoint_id, relation_id FROM DataConflicts"):
+                if dc_tp is not None:
+                    conflict_tp_ids.add(int(dc_tp))
+                if dc_rel is not None:
+                    conflict_rel_ids.add(int(dc_rel))
+
+        def _format_cit(cr: sqlite3.Row, has_conflict: bool = False) -> dict[str, Any]:
+            did = int(cr["dict_entry_id"]) if cr["dict_entry_id"] is not None else None
+            return {
+                "id": int(cr["id"]),
+                "dictEntryId": did,
+                "citation": cr["citation"] or "",
+                "quotation": cr["quotation"] or "",
+                "note": f"dict_entry_id={did}" if did else "",
+                "conflictFlag": has_conflict,
+            }
 
         cits_by_tp: dict[int, list[dict]] = {}
         if tp_ids and "Citations" in existing_tables:
             ph = ",".join("?" for _ in tp_ids)
             for cr in entries.execute(
-                f"SELECT id, target_id, citation, quotation, note, conflict_flag "
+                f"SELECT id, target_id, dict_entry_id, citation, quotation "
                 f"FROM Citations WHERE target_table = 'Timepoints' AND target_id IN ({ph}) ORDER BY id",
                 tp_ids,
             ):
-                cits_by_tp.setdefault(int(cr["target_id"]), []).append({
-                    "id": int(cr["id"]),
-                    "citation": cr["citation"] or "",
-                    "quotation": cr["quotation"] or "",
-                    "note": cr["note"] or "",
-                    "conflictFlag": bool(cr["conflict_flag"]),
-                })
+                tid_val = int(cr["target_id"])
+                cits_by_tp.setdefault(tid_val, []).append(_format_cit(cr, tid_val in conflict_tp_ids))
 
-        # 2. Fetch institutional / structural Relationships touching this entity
-        opt_rel_cols = ", ".join(
+            # Fallback to Events citations for any TP missing direct Citations
+            missing_tp_evs = {
+                int(r["event_id"])
+                for r in tp_rows
+                if int(r["id"]) not in cits_by_tp and r["event_id"] is not None
+            }
+            if missing_tp_evs:
+                ph_ev = ",".join("?" for _ in missing_tp_evs)
+                ev_cits: dict[int, list[sqlite3.Row]] = defaultdict(list)
+                for cr in entries.execute(
+                    f"SELECT id, target_id, dict_entry_id, citation, quotation "
+                    f"FROM Citations WHERE target_table = 'Events' AND target_id IN ({ph_ev}) ORDER BY id",
+                    sorted(missing_tp_evs),
+                ):
+                    ev_cits[int(cr["target_id"])].append(cr)
+                for r in tp_rows:
+                    tid_val = int(r["id"])
+                    if tid_val not in cits_by_tp and r["event_id"] is not None:
+                        rows_ev = ev_cits.get(int(r["event_id"]), [])
+                        if rows_ev:
+                            cits_by_tp[tid_val] = [_format_cit(cr, tid_val in conflict_tp_ids) for cr in rows_ev]
+
+        # 2. Fetch institutional / structural V2 Relationships touching this entity
+        rel_cols = {r[1] for r in entries.execute("PRAGMA table_info(Relationships)")}
+        rel_opt_cols = ", ".join(
             f"r.{c}" if c in rel_cols else f"NULL AS {c}"
-            for c in ("relation_subtype", "change_group", "change_type", "change_review_status", "staff_quota", "staff_type")
+            for c in ("event_id", "staff_role", "quota_min", "quota_max", "quota_text")
         )
         rel_rows = list(entries.execute(f"""
-            SELECT r.id, r.relation_type, {opt_rel_cols},
+            SELECT r.id, r.relation_type, {rel_opt_cols},
                    t1.id AS s_tp, t1.entity_id AS s_eid, e1.title AS s_name, e1.type AS s_type,
-                   t1.time AS s_time, t1.event AS s_ev,
+                   t1.raw_time AS s_time, t1.summary AS s_ev,
                    t2.id AS o_tp, t2.entity_id AS o_eid, e2.title AS o_name, e2.type AS o_type,
-                   t2.time AS o_time, t2.event AS o_ev,
-                   {"nt1.sort_order AS s_sort, nt2.sort_order AS o_sort" if "NormalizedTimes" in existing_tables else "NULL AS s_sort, NULL AS o_sort"}
+                   t2.raw_time AS o_time, t2.summary AS o_ev,
+                   {"nt1.sort_order AS s_sort, nt2.sort_order AS o_sort" if has_nt else "NULL AS s_sort, NULL AS o_sort"}
             FROM Relationships r
-            JOIN Timepoints t1 ON t1.id = r.subject_id
+            JOIN Timepoints t1 ON t1.id = r.subject_tp_id
             JOIN Entities e1 ON e1.id = t1.entity_id
-            JOIN Timepoints t2 ON t2.id = r.object_id
+            JOIN Timepoints t2 ON t2.id = r.object_tp_id
             JOIN Entities e2 ON e2.id = t2.entity_id
-            {"LEFT JOIN NormalizedTimes nt1 ON nt1.timepoint_id = t1.id LEFT JOIN NormalizedTimes nt2 ON nt2.timepoint_id = t2.id" if "NormalizedTimes" in existing_tables else ""}
+            {"LEFT JOIN NormalizedTimes nt1 ON nt1.timepoint_id = t1.id LEFT JOIN NormalizedTimes nt2 ON nt2.timepoint_id = t2.id" if has_nt else ""}
             WHERE (t1.entity_id = ? OR t2.entity_id = ?)
               AND r.relation_type IN ('前后演变', '兼管', '上下级机构', '编制隶属')
             ORDER BY
@@ -464,61 +539,40 @@ def build_dictionary_verify_payload(
         if rel_ids and "Citations" in existing_tables:
             ph = ",".join("?" for _ in rel_ids)
             for cr in entries.execute(
-                f"SELECT id, target_id, citation, quotation, note, conflict_flag "
+                f"SELECT id, target_id, dict_entry_id, citation, quotation "
                 f"FROM Citations WHERE target_table = 'Relationships' AND target_id IN ({ph}) ORDER BY id",
                 rel_ids,
             ):
-                cits_by_rel.setdefault(int(cr["target_id"]), []).append({
-                    "id": int(cr["id"]),
-                    "citation": cr["citation"] or "",
-                    "quotation": cr["quotation"] or "",
-                    "note": cr["note"] or "",
-                    "conflictFlag": bool(cr["conflict_flag"]),
-                })
+                rid_val = int(cr["target_id"])
+                cits_by_rel.setdefault(rid_val, []).append(_format_cit(cr, rid_val in conflict_rel_ids))
 
-        # Load BuildRecords for entity + its TPs + its Relationships (excluding pointer-maintenance logs)
-        build_refs_by_claim: dict[str, list[tuple[str, str]]] = {}
-        entity_build_refs: list[tuple[str, str]] = []
-        if "BuildRecords" in existing_tables:
-            br_cols = {r[1] for r in entries.execute("PRAGMA table_info(BuildRecords)")}
-            dec_sel = ", decision" if "decision" in br_cols else ", '' AS decision"
-            for br in entries.execute(
-                f"SELECT source_entry, source_page{dec_sel} FROM BuildRecords WHERE target_table = 'Entities' AND target_id = ? ORDER BY id",
-                (entity_id,),
-            ):
-                if _is_non_evidence_build_decision(br["decision"]):
-                    continue
-                se = (br["source_entry"] or "").strip()
-                sp = str(br["source_page"] or "").strip()
-                if se:
-                    entity_build_refs.append((se, sp))
-            if tp_ids:
-                ph = ",".join("?" for _ in tp_ids)
-                for br in entries.execute(
-                    f"SELECT target_id, source_entry, source_page{dec_sel} FROM BuildRecords WHERE target_table = 'Timepoints' AND target_id IN ({ph}) ORDER BY id",
-                    tp_ids,
+            missing_rel_evs = {
+                int(r["event_id"])
+                for r in rel_rows
+                if int(r["id"]) not in cits_by_rel and r["event_id"] is not None
+            }
+            if missing_rel_evs:
+                ph_ev = ",".join("?" for _ in missing_rel_evs)
+                ev_cits_rel: dict[int, list[sqlite3.Row]] = defaultdict(list)
+                for cr in entries.execute(
+                    f"SELECT id, target_id, dict_entry_id, citation, quotation "
+                    f"FROM Citations WHERE target_table = 'Events' AND target_id IN ({ph_ev}) ORDER BY id",
+                    sorted(missing_rel_evs),
                 ):
-                    if _is_non_evidence_build_decision(br["decision"]):
-                        continue
-                    se = (br["source_entry"] or "").strip()
-                    sp = str(br["source_page"] or "").strip()
-                    if se:
-                        build_refs_by_claim.setdefault(f"T{br['target_id']}", []).append((se, sp))
-            if rel_ids:
-                ph = ",".join("?" for _ in rel_ids)
-                for br in entries.execute(
-                    f"SELECT target_id, source_entry, source_page{dec_sel} FROM BuildRecords WHERE target_table = 'Relationships' AND target_id IN ({ph}) ORDER BY id",
-                    rel_ids,
-                ):
-                    if _is_non_evidence_build_decision(br["decision"]):
-                        continue
-                    se = (br["source_entry"] or "").strip()
-                    sp = str(br["source_page"] or "").strip()
-                    if se:
-                        build_refs_by_claim.setdefault(f"R{br['target_id']}", []).append((se, sp))
+                    ev_cits_rel[int(cr["target_id"])].append(cr)
+                for r in rel_rows:
+                    rid_val = int(r["id"])
+                    if rid_val not in cits_by_rel and r["event_id"] is not None:
+                        rows_ev = ev_cits_rel.get(int(r["event_id"]), [])
+                        if rows_ev:
+                            cits_by_rel[rid_val] = [_format_cit(cr, rid_val in conflict_rel_ids) for cr in rows_ev]
+
+        # Resolve entity source dict_entry_ids (Priority 1: source_entry_id -> Citations(Entities) -> Citations(Timepoints))
+        entity_source_dids = _resolve_target_dict_entry_ids(entries, "Entities", entity_id)
 
         # 3. Assemble atomic claims list (Timepoints + institutional Relationships)
         claims: list[dict] = []
+        claim_dict_ids: dict[str, list[int]] = {}
         claim_doc_hints: dict[str, list[tuple[str, str]]] = {}
         claim_norm_quotes: dict[str, list[str]] = {}
 
@@ -526,34 +580,46 @@ def build_dictionary_verify_payload(
             tid = int(tp["id"])
             cid = f"T{tid}"
             cits = cits_by_tp.get(tid, [])
-            reasons, uncs = _extract_model_notes(_matched_timepoint(tp_model_map.get(tid), tp))
-            has_conflict = any(c["conflictFlag"] for c in cits)
+            raw_time = (tp["raw_time"] or tp["ev_raw_time"] or "")
+            event_text = (tp["summary"] or tp["ev_summary"] or f"{entity_title}记录")
+            tp_ops = match_timepoint_atomic_ops(tid, entity_id, tp["event_id"], aos_by_tp, aos_by_ev)
+            ev_type, cg, ct, rev_status = derive_timepoint_classification(tp_ops, tp["lifecycle_effect"])
+
+            dynasty_only = (tp["parse_note"] or "").startswith("仅知属于")
+            year_start = None if dynasty_only else tp["year_start"]
+            year_end = None if dynasty_only else tp["year_end"]
+            sort_order = None if dynasty_only else tp["sort_order"]
+
+            reasons, uncs = _extract_model_notes(
+                _matched_timepoint(tp_model_map.get(tid), time_str=raw_time, event_str=event_text, event_type=ev_type)
+            )
+            has_conflict = (tid in conflict_tp_ids) or any(c["conflictFlag"] for c in cits)
             claims.append({
                 "claimId": cid,
                 "kind": "timepoint",
                 "id": tid,
-                "time": tp["time"] or "",
-                "yearStart": tp["year_start"],
-                "yearEnd": tp["year_end"],
+                "time": raw_time,
+                "yearStart": year_start,
+                "yearEnd": year_end,
                 "timeType": tp["time_type"] or "",
-                "sortOrder": tp["sort_order"],
-                "event": tp["event"] or "",
-                "eventType": tp["event_type"] or "",
+                "sortOrder": sort_order,
+                "event": event_text,
+                "eventType": ev_type,
                 "lifecycleEffect": tp["lifecycle_effect"] or "",
                 "dutyState": tp["duty_state"],
-                "changeGroup": tp["change_group"] or "",
-                "changeType": tp["change_type"] or "",
-                "changeReviewStatus": tp["change_review_status"] or "",
+                "changeGroup": cg,
+                "changeType": ct,
+                "changeReviewStatus": rev_status,
                 "hasConflict": has_conflict,
-                "facts": facts_by_tp.get(tid, []),
+                "facts": [],
                 "citations": cits,
                 "modelReasons": reasons,
                 "modelUncertains": uncs,
                 "linkedDocIds": [],
             })
-            cit_refs = _parse_citation_refs(cits)
-            hints = cit_refs if cit_refs else list(build_refs_by_claim.get(cid, []))
-            claim_doc_hints[cid] = hints
+            dids = list(dict.fromkeys(c["dictEntryId"] for c in cits if c.get("dictEntryId") is not None))
+            claim_dict_ids[cid] = dids
+            claim_doc_hints[cid] = _parse_citation_refs(cits) if not dids else []
             claim_norm_quotes[cid] = [
                 nq for nq in (_normalize_match_text(c["quotation"]) for c in cits) if len(nq) >= 6
             ]
@@ -562,23 +628,48 @@ def build_dictionary_verify_payload(
             rid = int(rel["id"])
             cid = f"R{rid}"
             cits = cits_by_rel.get(rid, [])
-            reasons, uncs = _extract_model_notes(_matched_relation(rel_model_map.get(rid), rel))
-            is_out = int(rel["s_eid"]) == entity_id
-            peer_id = int(rel["o_eid"]) if is_out else int(rel["s_eid"])
+            s_eid = int(rel["s_eid"])
+            o_eid = int(rel["o_eid"])
+            s_tp = int(rel["s_tp"])
+            o_tp = int(rel["o_tp"])
+            s_time = rel["s_time"] or ""
+            o_time = rel["o_time"] or ""
+
+            rel_ops = match_relation_atomic_ops(
+                rid, rel["event_id"], rel["relation_type"], s_eid, o_eid, aos_by_rel, aos_by_ev
+            )
+            r_sub, _, cg, ct, rev_status = derive_relation_classification(rel["relation_type"], rel_ops)
+            staff_quota, _ = format_v2_quota(rel["quota_min"], rel["quota_max"], rel["quota_text"])
+
+            reasons, uncs = _extract_model_notes(
+                _matched_relation(
+                    rel_model_map.get(rid),
+                    relation_type=rel["relation_type"],
+                    s_eid=s_eid,
+                    o_eid=o_eid,
+                    s_tp=s_tp,
+                    o_tp=o_tp,
+                    s_time=s_time,
+                    o_time=o_time,
+                )
+            )
+            is_out = s_eid == entity_id
+            peer_id = o_eid if is_out else s_eid
             peer_title = rel["o_name"] if is_out else rel["s_name"]
             peer_type = rel["o_type"] if is_out else rel["s_type"]
-            t_disp = rel["o_time"] or rel["s_time"] or ""
-            if rel["s_time"] and rel["o_time"] and rel["s_time"] != rel["o_time"]:
-                t_disp = f"{rel['s_time']} → {rel['o_time']}"
+            t_disp = o_time or s_time or ""
+            if s_time and o_time and s_time != o_time:
+                t_disp = f"{s_time} → {o_time}"
             summary = f"{rel['s_name']} → {rel['o_name']}"
-            if rel["relation_type"] == "编制隶属" and rel["staff_quota"] is not None:
-                summary += f"（员额 {rel['staff_quota']}）"
+            if rel["relation_type"] == "编制隶属" and staff_quota is not None:
+                summary += f"（员额 {staff_quota}）"
+            has_conflict = (rid in conflict_rel_ids) or any(c["conflictFlag"] for c in cits)
             claims.append({
                 "claimId": cid,
                 "kind": "relationship",
                 "id": rid,
                 "relationType": rel["relation_type"],
-                "relationSubtype": rel["relation_subtype"] or "",
+                "relationSubtype": r_sub or "",
                 "direction": "outgoing" if is_out else "incoming",
                 "peerId": peer_id,
                 "peerTitle": peer_title,
@@ -588,18 +679,18 @@ def build_dictionary_verify_payload(
                 "event": summary,
                 "sourceEvent": rel["s_ev"] or "",
                 "targetEvent": rel["o_ev"] or "",
-                "changeGroup": rel["change_group"] or "",
-                "changeType": rel["change_type"] or "",
-                "changeReviewStatus": rel["change_review_status"] or "",
-                "hasConflict": any(c["conflictFlag"] for c in cits),
+                "changeGroup": cg,
+                "changeType": ct,
+                "changeReviewStatus": rev_status,
+                "hasConflict": has_conflict,
                 "citations": cits,
                 "modelReasons": reasons,
                 "modelUncertains": uncs,
                 "linkedDocIds": [],
             })
-            cit_refs = _parse_citation_refs(cits)
-            hints = cit_refs if cit_refs else list(build_refs_by_claim.get(cid, []))
-            claim_doc_hints[cid] = hints
+            dids = list(dict.fromkeys(c["dictEntryId"] for c in cits if c.get("dictEntryId") is not None))
+            claim_dict_ids[cid] = dids
+            claim_doc_hints[cid] = _parse_citation_refs(cits) if not dids else []
             claim_norm_quotes[cid] = [
                 nq for nq in (_normalize_match_text(c["quotation"]) for c in cits) if len(nq) >= 6
             ]
@@ -613,7 +704,6 @@ def build_dictionary_verify_payload(
             did = int(row["id"])
             doc_id = f"{row['title']}|{row['page']}"
             if did in recalled:
-                # Upgrade tier if stronger, append recall reason
                 old_rank = TIER_META[recalled[did]["tier"]][1]
                 new_rank = TIER_META[tier][1]
                 if new_rank < old_rank:
@@ -642,29 +732,37 @@ def build_dictionary_verify_payload(
             return doc_id
 
         # Tier 1: Primary dictionary entry (exact title match, preserves homonyms)
-        for row in _lookup_dict_rows(dictionary, dict_table, entity_title):
+        for row in _lookup_dict_rows(dictionary, dict_table, entity_title, id_col=dict_id_col):
             register_row(row, "primary", "主词条精确匹配")
 
-        # Tier 2: Evidence / BuildRecords + Citations source entries
+        # Tier 2: V2 Entities.source_entry_id & Citations.dict_entry_id direct lookup
         claim_direct_docs: dict[str, set[str]] = {}
-        for se, sp in entity_build_refs:
-            for row in _lookup_dict_rows(dictionary, dict_table, se, sp):
-                register_row(row, "evidence", "实体构建来源")
+        for did in entity_source_dids:
+            row = _lookup_dict_row_by_id(dictionary, dict_table, did, id_col=dict_id_col)
+            if row is not None:
+                register_row(row, "evidence", "实体来源词条")
 
         for claim in claims:
             cid = claim["claimId"]
             c_docs: set[str] = set()
+            for did in claim_dict_ids.get(cid, []):
+                row = _lookup_dict_row_by_id(dictionary, dict_table, did, id_col=dict_id_col)
+                if row is not None:
+                    did_str = register_row(row, "evidence", f"被 {cid} 引用")
+                    if did_str:
+                        c_docs.add(did_str)
             for se, sp in claim_doc_hints.get(cid, []):
-                # Support slash-joined composite source_entry like "甲/乙"
                 parts = [p.strip() for p in se.split("/") if p.strip()] if "/" in se else [se]
                 for part in parts:
-                    for row in _lookup_dict_rows(dictionary, dict_table, part, sp if len(parts) == 1 else ""):
+                    for row in _lookup_dict_rows(
+                        dictionary, dict_table, part, sp if len(parts) == 1 else "", id_col=dict_id_col
+                    ):
                         did_str = register_row(row, "evidence", f"被 {cid} 引用")
                         if did_str:
                             c_docs.add(did_str)
             claim_direct_docs[cid] = c_docs
 
-        # Tier 3: 1-hop cross-references inside Tier 1 & Tier 2 texts (参“XXX”条 / 见“XXX”条)
+        # Tier 3: 1-hop cross-references inside Tier 1 & Tier 2 texts
         seed_docs = list(recalled.values())
         for doc in seed_docs:
             full_text = doc["fullText"]
@@ -672,7 +770,7 @@ def build_dictionary_verify_payload(
                 ref_title = m.group(1).strip()
                 if not ref_title or ref_title == doc["title"]:
                     continue
-                for row in _lookup_dict_rows(dictionary, dict_table, ref_title):
+                for row in _lookup_dict_rows(dictionary, dict_table, ref_title, id_col=dict_id_col):
                     register_row(row, "cross_ref", f"《{doc['title']}》参见")
 
         # Tier 4: Full-text mentions across dictionary (catches missed extractions!)
@@ -683,7 +781,6 @@ def build_dictionary_verify_payload(
             a = al["alias"]
             if len(a) >= 3 and a not in _GENERIC_STOP_TERMS and a not in search_terms:
                 search_terms.append(a)
-        # Inside already-recalled Tier 1-3 entries, 2-char non-generic aliases (e.g. 礼院) also count as mentions
         local_mention_terms = list(search_terms)
         for al in aliases:
             a = al["alias"]
@@ -699,7 +796,8 @@ def build_dictionary_verify_payload(
                 like_params.extend([f"%{term}%", f"%{term}%"])
             candidates = []
             for row in dictionary.execute(
-                f'SELECT id, title, catalog, page, text, fields FROM "{dict_table}" WHERE {where_clauses} ORDER BY id',
+                f'SELECT {dict_id_col} AS id, title, catalog, page, text, fields '
+                f'FROM "{dict_table}" WHERE {where_clauses} ORDER BY {dict_id_col}',
                 like_params,
             ):
                 if int(row["id"]) in recalled or _is_placeholder_row(row):
@@ -725,7 +823,6 @@ def build_dictionary_verify_payload(
             doc_linked_claims: list[str] = []
             doc_linked_set: set[str] = set()
 
-            # Candidate claims: those that explicitly cite this doc, OR verbatim quote match inside it
             doc_norm_full = _normalize_match_text(doc["fullText"])
             matching_claims_for_doc: list[str] = []
             for claim in claims:
@@ -733,7 +830,6 @@ def build_dictionary_verify_payload(
                 if doc_id in claim_direct_docs.get(cid, set()):
                     matching_claims_for_doc.append(cid)
                     continue
-                # Verbatim fallback match (>= 10 normalized chars so short phrases don't false-link)
                 for nq in claim_norm_quotes.get(cid, []):
                     if len(nq) >= 10 and nq in doc_norm_full:
                         matching_claims_for_doc.append(cid)
@@ -750,7 +846,6 @@ def build_dictionary_verify_payload(
                     for nq in claim_norm_quotes.get(cid, []):
                         if not nq:
                             continue
-                        # Either quote contains segment (short sentence) or segment contains quote / substantial overlap
                         probe = nq[:18] if len(nq) >= 18 else nq
                         if probe in seg_norm or (len(seg_norm) >= 8 and seg_norm in nq):
                             matched_quote = True
@@ -775,7 +870,6 @@ def build_dictionary_verify_payload(
                     "unlinkedMention": unlinked,
                 })
 
-            # Ensure direct BuildRecord/Citation links always connect claim <-> doc even if OCR punctuation shifted
             for cid in matching_claims_for_doc:
                 if cid not in doc_linked_set:
                     doc_linked_set.add(cid)
@@ -800,7 +894,6 @@ def build_dictionary_verify_payload(
                 "segments": out_segments,
             })
 
-        # Sort documents cleanly: tier priority, then pageNum, then dictId
         documents_payload.sort(
             key=lambda d: (
                 TIER_META[d["tier"]][1],
@@ -809,7 +902,6 @@ def build_dictionary_verify_payload(
             )
         )
 
-        # Page bounds from manifest for neighbor page flipping
         manifest_pages = [int(p) for p in MANIFEST.get("pages", {}).keys() if str(p).isdigit()]
         min_page = min(manifest_pages) if manifest_pages else 1
         max_page = max(manifest_pages) if manifest_pages else 1
@@ -821,14 +913,14 @@ def build_dictionary_verify_payload(
                 "id": int(ent_row["id"]),
                 "title": entity_title,
                 "type": ent_row["type"],
-                "quotation": ent_row["quotation"] or "",
+                "quotation": entity_quotation,
                 "aliases": aliases,
             },
             "summary": {
                 "claimCount": len(claims),
                 "timepointCount": len(tp_rows),
                 "relationshipCount": len(rel_rows),
-                "pendingCount": sum(1 for c in claims if c["changeReviewStatus"] == "待核"),
+                "pendingCount": sum(1 for c in claims if c["changeReviewStatus"] == "待核" or c["hasConflict"]),
                 "documentCount": len(documents_payload),
                 "uniquePageCount": len(unique_pages),
                 "totalMentionCount": total_mention_count,
@@ -850,27 +942,49 @@ def build_entity_change_judgments(
     entries_db: Path,
     batch_judgments_path: Path | None = None,
 ) -> dict:
-    """按需返回单个实体下全部时间点及关联关系的离线模型变化判定理由、疑点与双模型分歧。"""
+    """按需返回单个实体下全部时间点及关联关系的 V2 原子算子及离线模型变化判定理由。"""
     entries = connect_fn(entries_db)
     try:
         entries.row_factory = sqlite3.Row
+        existing_tables = {
+            r[0] for r in entries.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        ent_row = entries.execute("SELECT title FROM Entities WHERE id = ?", (entity_id,)).fetchone()
+        entity_title = (ent_row[0] or "").strip() if ent_row else ""
+
+        has_ev = "Events" in existing_tables
+        tp_cols = {r[1] for r in entries.execute("PRAGMA table_info(Timepoints)")}
+        ev_id_col = "t.event_id" if "event_id" in tp_cols else "NULL AS event_id"
+        ev_join = "LEFT JOIN Events ev ON ev.id = t.event_id" if has_ev else ""
+        ev_cols = "ev.raw_time AS ev_raw_time, ev.summary AS ev_summary" if has_ev else "NULL AS ev_raw_time, NULL AS ev_summary"
+
         tp_rows = list(entries.execute(
-            "SELECT id, time, event, event_type FROM Timepoints WHERE entity_id = ? ORDER BY id",
+            f"""
+            SELECT t.id, {ev_id_col}, t.raw_time, t.summary, t.lifecycle_effect, {ev_cols}
+            FROM Timepoints t
+            {ev_join}
+            WHERE t.entity_id = ?
+            ORDER BY t.id
+            """,
             (entity_id,),
         ))
         rel_rows = list(entries.execute(
             """
             SELECT r.id, r.relation_type,
-                   s.id AS s_tp, s.entity_id AS s_eid, s.time AS s_time,
-                   o.id AS o_tp, o.entity_id AS o_eid, o.time AS o_time
+                   s.id AS s_tp, s.entity_id AS s_eid, s.raw_time AS s_time,
+                   o.id AS o_tp, o.entity_id AS o_eid, o.raw_time AS o_time
             FROM Relationships r
-            JOIN Timepoints s ON s.id = r.subject_id
-            JOIN Timepoints o ON o.id = r.object_id
+            JOIN Timepoints s ON s.id = r.subject_tp_id
+            JOIN Timepoints o ON o.id = r.object_tp_id
             WHERE s.entity_id = ? OR o.entity_id = ?
             ORDER BY r.id
             """,
             (entity_id, entity_id),
         ))
+
+        all_aos = read_atomic_operations(entries) if "AtomicOperations" in existing_tables else []
+        _, aos_by_tp, aos_by_ev = index_atomic_operations(all_aos)
+
         tp_atomic_ops, rel_atomic_ops = entity_atomic_operations_from_conn(
             entries,
             [int(r["id"]) for r in tp_rows],
@@ -923,8 +1037,15 @@ def build_entity_change_judgments(
 
     tp_out = {}
     for row in tp_rows:
-        key = str(row["id"])
-        matched = _matched_timepoint(batch_tp.get(row["id"]), row)
+        tid = int(row["id"])
+        key = str(tid)
+        raw_time = row["raw_time"] or row["ev_raw_time"] or ""
+        ev_text = row["summary"] or row["ev_summary"] or f"{entity_title}记录"
+        matched_aos = match_timepoint_atomic_ops(tid, entity_id, row["event_id"], aos_by_tp, aos_by_ev)
+        ev_type, _, _, _ = derive_timepoint_classification(matched_aos, row["lifecycle_effect"])
+        matched = _matched_timepoint(
+            batch_tp.get(tid), time_str=raw_time, event_str=ev_text, event_type=ev_type
+        )
         ops = tp_atomic_ops.get(key) or []
         if matched is None and not ops:
             continue
@@ -942,8 +1063,18 @@ def build_entity_change_judgments(
 
     rel_out = {}
     for row in rel_rows:
-        key = str(row["id"])
-        matched = _matched_relation(batch_rel.get(row["id"]), row)
+        rid = int(row["id"])
+        key = str(rid)
+        matched = _matched_relation(
+            batch_rel.get(rid),
+            relation_type=row["relation_type"],
+            s_eid=int(row["s_eid"]),
+            o_eid=int(row["o_eid"]),
+            s_tp=int(row["s_tp"]),
+            o_tp=int(row["o_tp"]),
+            s_time=row["s_time"] or "",
+            o_time=row["o_time"] or "",
+        )
         ops = rel_atomic_ops.get(key) or []
         if matched is None and not ops:
             continue

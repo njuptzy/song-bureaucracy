@@ -1,3 +1,4 @@
+import { t } from "./dict.js";
 import { DESIGN_TOKENS } from "../design/tokens.js";
 
 /**
@@ -214,7 +215,7 @@ export function fitQuotaLabel(quota, person, edge, rect, style) {
   const width = Number(rect.getAttribute("width"));
   const height = Number(rect.getAttribute("height"));
   if (![x, y, width, height].every(Number.isFinite)) return;
-  const text = edge.staff_quota ? `（${edge.staff_quota}）` : "未载";
+  const text = edge.staff_quota ? `（${edge.staff_quota}）` : t('host.labels.unrecorded');
   quota.textContent = text;
   quota.removeAttribute("transform");
   quota.style.writingMode = "horizontal-tb";

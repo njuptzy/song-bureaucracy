@@ -387,10 +387,11 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   runtime.SHOWN_START = shownStart;
   const viewRange = runtime.viewRange;
   const shownRange = [Math.max(viewRange[0], shownStart), viewRange[1]];
-  const viewWidth = widthOverride ?? Math.max(1100, Math.floor(document.getElementById("chart-scroll").clientWidth));
+  const viewWidth = widthOverride ?? (document.getElementById("chart-canvas-wrap")?.clientWidth
+    || document.getElementById("chart-scroll").clientWidth || 1100);
   const zoomedStart = shownRange[0] > START + 1e-6;
-  const plotLeft = runtime.EMBED_AXIS ? runtime.EMBED_AXIS.left / runtime.EMBED_SCALE : zoomedStart ? 36 : 36 + ROOT_FRAME_PAD;
-  const right = runtime.EMBED_AXIS ? viewWidth - runtime.EMBED_AXIS.right / runtime.EMBED_SCALE : 24;
+  const plotLeft = runtime.EMBED_AXIS ? Math.min(viewWidth - 1, Math.max(0, runtime.EMBED_AXIS.left / runtime.EMBED_SCALE)) : zoomedStart ? 36 : 36 + ROOT_FRAME_PAD;
+  const right = runtime.EMBED_AXIS ? Math.max(0, Math.min(viewWidth - plotLeft - 1, viewWidth - runtime.EMBED_AXIS.right / runtime.EMBED_SCALE)) : 24;
   const ROOT_X = runtime.EMBED_AXIS ? 2 : 36;
   const linearScale = buildTimeScale(model, viewWidth, right, labelConstraints(model), { linear: true, range: shownRange, left: plotLeft });
   const { width } = linearScale;
@@ -558,7 +559,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     const caseStart = Number.isFinite(model.meta?.case?.start) ? Math.max(START, model.meta.case.start) : shownRange[0];
     const detailChannel = sideState.detailChannel === "staff" || sideState.detailChannel === "both" ? sideState.detailChannel : "duty";
     const modelXray = Boolean(sideState.modelXray);
-    const layoutMode = sideState.layoutMode === "v1" ? "v1" : "v2";
     const topTrim = runtime.EMBED ? 4 : 0;
     const view = prepareTrackView(raw, {
       width,
@@ -576,7 +576,6 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       viewportHeight: measureOnly ? 0 : viewportHeight,
       selectedIds: sideState.focusIds,
       xray: modelXray,
-      layoutMode,
     });
     runtime.CURRENT_WARP = view.warp;
     runtime.SHOWN_START = view.range[0];
@@ -590,7 +589,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     runtime.CTX_ROWS = [];
     const renderWidth = view.width ?? width;
     runtime.layeredScrollOverflow = !measureOnly && ((viewportHeight > 0 && (view.height - topTrim) > viewportHeight + 24) || renderWidth > width + 4);
-    const hasStaffChannel = view.tm.staff.length > 0;
+    const hasStaffChannel = view.tm.staff.length > 0 || view.tm.monthDetails.some(d => d.channel === "staff");
     if (measureOnly) {
       return { width: renderWidth, height: view.height - topTrim, selected: false, usesBreadcrumb: true };
     }
@@ -604,11 +603,9 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       detailChannel,
       hasStaffChannel,
       modelXray,
-      layoutMode,
       onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
       onSwitchDetailChannel: (ch) => runtime.actions.setDetailChannel?.(ch),
       onToggleModelXray: (next) => runtime.actions.toggleModelXray?.(next),
-      onToggleLayoutMode: (next) => runtime.actions.toggleLayoutMode?.(next),
     });
     return renderTrackView({
       svg, view, width: renderWidth, TOP_TRIM: topTrim, EMBED_AXIS: runtime.EMBED_AXIS, HISTORY_H, actions: runtime.actions,

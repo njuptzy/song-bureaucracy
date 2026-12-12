@@ -20,7 +20,9 @@ import gzip
 import json
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -61,6 +63,8 @@ from evidence_review import (  # noqa: E402
     EvidenceReviewService,
     TimelineEvidenceReviewService,
 )
+from agent_memory import AgentMemoryStore  # noqa: E402
+from revision_agent import DEFAULT_SESSION_STORE  # noqa: E402
 from formal_model_api import (  # noqa: E402
     build_duty_detail,
     build_entity_duty_flows,
@@ -103,7 +107,12 @@ from revision_store import RevisionError, RevisionStore  # noqa: E402
 DEFAULT_HOST = os.environ.get("SONG_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("SONG_PORT", "8150"))
 SOURCE_LINKS_DB: Path | None = None
-ENTRIES_DB = REPO_ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
+_DEFAULT_V2_DB = REPO_ROOT / "output/v2_clean/full_ch1t12_v2_final/song_bureaucracy_v2.db"
+ENTRIES_DB = (
+    _DEFAULT_V2_DB
+    if _DEFAULT_V2_DB.is_file()
+    else REPO_ROOT / "data/database/song_bureaucracy_entries_ch1t12.db"
+)
 EVIDENCE_REVIEWS_DB = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
 DICT_DB = REPO_ROOT / "data/database/song_bureaucracy_dictionary_ch1t12.db"
 # CBDB 宋代官名与任官记录（只读，旁证用）：data/external/cbdb/cbdb_*.sqlite3，缺失时接口返回 enabled=false
@@ -121,6 +130,7 @@ DESIGN_ADOBE_SONG_FONT = DESIGN_DIR / "adobe_song_std_light.otf"
 _cache = {}
 _cache_lock = threading.Lock()
 _revision_store = None
+_agent_memory_store = None
 _evidence_review_service = None
 _evidence_rate_lock = threading.Lock()
 _evidence_rate_hits = {}
@@ -266,14 +276,12 @@ def build_dictionary_verify(
     max_mentions: int = 16,
 ) -> dict:
     """按实体 ID 构建 SVS 多词条空间对读核验载荷（原子沿革清单 + 4 级辞典原文/PDF 页图召回）。"""
-    batch_json = REPO_ROOT / "vis/frontend/src/institution_evolution/batch_change_judgments.json"
     return build_dictionary_verify_payload(
         entity_id,
         connect_fn=lambda path: _connect_current_entries() if path == ENTRIES_DB else _connect(path),
         entries_db=ENTRIES_DB,
         dict_db=DICT_DB,
         dict_table=DICT_TABLE,
-        batch_json_path=batch_json if batch_json.is_file() else None,
         include_mentions=include_mentions,
         max_mentions=max_mentions,
     )
@@ -296,13 +304,11 @@ def search_dictionary_verify_entities(
 
 
 def build_change_judgments_for_entity(entity_id: int) -> dict:
-    """按实体 ID 按需读取离线模型变化判定理由、疑点与双模型分歧（供左栏时间线展开核查）。"""
-    batch_json = REPO_ROOT / "vis/frontend/src/institution_evolution/batch_change_judgments.json"
+    """按实体 ID 读取当前数据库或草稿预览中的原子操作，供左栏时间线展开核查。"""
     return build_entity_change_judgments(
         entity_id,
         connect_fn=lambda _path: _connect_current_entries(),
         entries_db=ENTRIES_DB,
-        batch_judgments_path=batch_json if batch_json.is_file() else None,
     )
 
 
@@ -631,6 +637,61 @@ def get_institution_evolution_payload(entity_id: int) -> bytes:
     return _institution_evolution_service.get(entity_id)
 
 
+def build_sandbox_institution_evolution_payload(sandbox_db: Path, entity_id: int) -> bytes:
+    """在沙盒副本库上构建指定根机构的沿革图数据包 UTF-8 JSON 字节流（零全局缓存污染）。"""
+    sandbox_path = Path(sandbox_db)
+    core_path = sandbox_path.with_suffix(".core.json")
+    if not core_path.exists():
+        core_bytes = json.dumps(build_payload(include_details=False, entries_db=sandbox_path), ensure_ascii=False).encode("utf-8")
+        tmp_core = sandbox_path.with_suffix(".core.json.tmp")
+        tmp_core.write_bytes(core_bytes)
+        os.replace(tmp_core, core_path)
+    target_root_id = int(entity_id)
+    try:
+        core_obj = json.loads(core_path.read_bytes())
+        inst_ids = {
+            int(e["id"])
+            for e in (core_obj.get("entities") or [])
+            if isinstance(e, dict) and e.get("type") == "机构" and e.get("id") is not None
+        }
+        if target_root_id not in inst_ids:
+            with sqlite3.connect(f"file:{sandbox_path}?mode=ro", uri=True) as conn:
+                row = conn.execute(
+                    "SELECT canonical_entity_id FROM Entities WHERE id = ?",
+                    (target_root_id,),
+                ).fetchone()
+            if row and row[0] is not None:
+                canon_id = int(row[0])
+                if canon_id in inst_ids:
+                    target_root_id = canon_id
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        pass
+    node = os.environ.get("SONG_EVOLUTION_NODE") or shutil.which("node")
+    if not node or not EVOLUTION_BUILD_SCRIPT.is_file():
+        raise InstitutionEvolutionError("沿革数据生成程序不可用", code="generator_unavailable")
+    out_path = sandbox_path.with_name(f"{sandbox_path.stem}.evo-{target_root_id}.json")
+    args = [
+        str(node),
+        str(EVOLUTION_BUILD_SCRIPT),
+        "--root-id", str(target_root_id),
+        "--core", str(core_path),
+        "--entries-db", str(sandbox_path),
+        "--output", str(out_path),
+    ]
+    result = subprocess.run(
+        args,
+        cwd=EVOLUTION_BUILD_SCRIPT.parent.parent,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    if result.returncode != 0 or not out_path.is_file():
+        err_txt = (result.stderr or result.stdout or "").strip()[:240]
+        raise InstitutionEvolutionError(f"沙盒沿革生成失败：{err_txt or result.returncode}", code="sandbox_evolution_failed")
+    return out_path.read_bytes()
+
+
 def get_institution_evolution_encoded(entity_id: int, accept_encoding: str = "") -> tuple[bytes, str | None]:
     """返回支持 `zstd`/`gzip` 预编码缓存的指定根机构沿革图响应体（自动感知草稿态或正式态）。
 
@@ -768,6 +829,16 @@ def get_revision_store() -> RevisionStore:
     return _revision_store
 
 
+def get_agent_memory_store() -> AgentMemoryStore:
+    """返回旁路 SQLite 校订代理会话与长期记忆仓库（惰性初始化并挂载到默认会话表）。"""
+    global _agent_memory_store
+    if _agent_memory_store is None:
+        db_path = ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.agent-memory.db")
+        _agent_memory_store = AgentMemoryStore(db_path)
+        DEFAULT_SESSION_STORE.attach_memory_store(_agent_memory_store)
+    return _agent_memory_store
+
+
 class _RuntimeProxy:
     """将当前模块的全局符号字典包装为动态属性访问对象，兼容动态导入与测试打桩。"""
 
@@ -799,12 +870,13 @@ Handler = make_handler_class(_RuntimeProxy(globals()))
 
 def main():
     """解析命令行参数，初始化修订库、沿革图服务并预热缓存后启动有界多线程 HTTP 服务。"""
-    global ENTRIES_DB, DICT_DB, DICT_TABLE, EVIDENCE_REVIEWS_DB, SOURCE_LINKS_DB
-    global _revision_store, _evidence_review_service
+    global ENTRIES_DB, DICT_DB, DICT_TABLE, EVIDENCE_REVIEWS_DB, SOURCE_LINKS_DB, DIST_DIR
+    global _revision_store, _agent_memory_store, _evidence_review_service
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--dist-dir", type=Path, help="仅此实例使用的前端构建目录")
     parser.add_argument("--entries-db", type=Path, default=ENTRIES_DB)
     parser.add_argument("--dict-db", type=Path, default=DICT_DB)
     parser.add_argument("--dict-table", default=DICT_TABLE)
@@ -820,6 +892,10 @@ def main():
     )
     parser.add_argument("--source-links-db", type=Path, help="预计算古籍关联库（只读）")
     args = parser.parse_args()
+    if args.dist_dir is not None:
+        DIST_DIR = args.dist_dir.expanduser().resolve()
+        if not (DIST_DIR / "index.html").is_file() or not (DIST_DIR / "institution-evolution/evolution.html").is_file():
+            parser.error("--dist-dir 缺少主页面或沿革页面")
     SOURCE_LINKS_DB = args.source_links_db.expanduser().resolve() if args.source_links_db else None
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.dict_table):
         parser.error("--dict-table 必须是合法的 SQLite 表名")
@@ -832,7 +908,11 @@ def main():
         else ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
     )
     revisions_db = args.revisions_db.expanduser().resolve() if args.revisions_db else None
-    _revision_store = RevisionStore(ENTRIES_DB, _normalized_time_payload, revisions_db)
+    _revision_store = RevisionStore(
+        ENTRIES_DB, _normalized_time_payload, revisions_db, dict_db=DICT_DB, dict_table=DICT_TABLE
+    )
+    _agent_memory_store = AgentMemoryStore(ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.agent-memory.db"))
+    DEFAULT_SESSION_STORE.attach_memory_store(_agent_memory_store)
     _evidence_review_service = EvidenceReviewService(
         ENTRIES_DB,
         dictionary_db_path=DICT_DB,
@@ -843,6 +923,7 @@ def main():
     print(f"[server] 结构化数据源: {ENTRIES_DB}")
     print(f"[server] 辞典数据源: {DICT_DB}（表 {DICT_TABLE}）")
     print(f"[server] 版本工作区: {_revision_store.revisions_db}")
+    print(f"[server] 代理记忆库: {_agent_memory_store.db_path}")
     print(f"[server] 引文核验缓存: {EVIDENCE_REVIEWS_DB}")
     print(f"[server] 古籍关联库（只读）: {SOURCE_LINKS_DB or '未启用'}")
     print(f"[server] 服务地址: http://{args.host}:{args.port}/", flush=True)

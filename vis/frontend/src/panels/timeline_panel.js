@@ -251,7 +251,395 @@ export function drawTimelineChangeMarks(svg, {visible, subject, yearMin: YEAR_MI
 }
 
 /**
- * 画布时间轴关联图层门面模块：统一封装年份主标题、年内阶段条、时间轴刷选器与历年变化标记的更新入口。
+ * 底部时间轴动态查询按年高亮机构数柱状图（Scented Histogram）与查询时间窗底衬图层绘制函数。
+ * 每一年的柱高严格 = 点到该年时上方当前大类层级树实际高亮的机构个数（按机构去重，遵循当前存续口径）。
+ * 平时无激活查询时不绘制任何节点，保持宣纸时间轴零打扰。
+ * @param {SVGSVGElement} svg 主设计 SVG 根元素
+ * @param {object} options 命中分布数组、当前大类、柱图口径模式、查询时间窗、当前选中年与点击跳转回调
+ */
+export function drawDynamicQueryHistogram(svg, {
+  visible,
+  histogram = [],
+  selectedCategory = null,
+  histogramMode = "event",
+  yearRange = null,
+  compareSpan = null,
+  yearMin = 960,
+  yearMax = 1279,
+  yearScale,
+  singleYear = null,
+  auditMode = false,
+  onSelectYear,
+}) {
+  if (!svg) return;
+  svg.querySelector(".timeline-query-histogram")?.remove();
+  if (!visible) return;
+
+  const layer = svgElement("g", {
+    class: "timeline-query-histogram",
+    "aria-label": t("vue.dynamicQuery.histogramAria"),
+  });
+
+  // 1. 查询时间窗或双年对照跨度底衬（宣纸暖赭淡洗，绝不引入刺眼冷色，不干扰 D3 刷选拖拽）
+  const activeSpan = compareSpan && compareSpan.baseYear != null && compareSpan.targetYear != null
+    ? [Math.min(compareSpan.baseYear, compareSpan.targetYear), Math.max(compareSpan.baseYear, compareSpan.targetYear)]
+    : (Array.isArray(yearRange) && yearRange.length === 2 ? yearRange : null);
+  if (activeSpan) {
+    const start = Math.max(yearMin, Math.min(yearMax, activeSpan[0]));
+    const end = Math.max(start, Math.min(yearMax, activeSpan[1]));
+    const x1 = yearScale(start);
+    const x2 = yearScale(Math.min(yearMax + 1, end + 1));
+    const width = Math.max(2, x2 - x1);
+    const bandColor = auditMode ? "#a23a26" : (compareSpan ? "#c4a676" : "#8c6d3f");
+    layer.appendChild(svgElement("rect", {
+      class: "timeline-query-window-band",
+      x: x1,
+      y: 909.73,
+      width,
+      height: 114.27,
+      fill: bandColor,
+      "fill-opacity": compareSpan ? 0.16 : 0.09,
+      "pointer-events": "none",
+    }));
+    for (const bx of [x1, x1 + width]) {
+      layer.appendChild(svgElement("line", {
+        x1: bx,
+        x2: bx,
+        y1: 909.73,
+        y2: 1024,
+        stroke: auditMode ? "#a23a26" : "#918069",
+        "stroke-opacity": 0.45,
+        "stroke-width": 0.8,
+        "stroke-dasharray": "2 2",
+        "pointer-events": "none",
+      }));
+    }
+  }
+
+  // 1b. 双年对照基准年标记线与轴底标牌（沿用系统朱砂印红 #a23a26，与深墨对比年自然呼应）
+  if (compareSpan && compareSpan.baseYear != null) {
+    const baseYear = Math.max(yearMin, Math.min(yearMax, compareSpan.baseYear));
+    const baseX = yearScale(baseYear);
+    layer.appendChild(svgElement("line", {
+      class: "timeline-query-compare-base-line",
+      x1: baseX,
+      x2: baseX,
+      y1: 864.5,
+      y2: 1024,
+      stroke: "#a23a26",
+      "stroke-opacity": 0.72,
+      "stroke-width": 1.05,
+      "stroke-dasharray": "2.5 2",
+      "pointer-events": "none",
+    }));
+    layer.appendChild(svgElement("polygon", {
+      class: "timeline-query-compare-base-tri",
+      points: `${baseX},1024 ${baseX - 3.6},1029.8 ${baseX + 3.6},1029.8`,
+      fill: "#a23a26",
+      "pointer-events": "none",
+    }));
+    const flipAnchor = compareSpan.targetYear == null || baseYear <= compareSpan.targetYear;
+    const baseTag = svgElement("text", {
+      class: "timeline-query-compare-base-label",
+      x: flipAnchor ? (baseX - 7) : (baseX + 7),
+      y: 1035.22,
+      "text-anchor": flipAnchor ? "end" : "start",
+      fill: "#a23a26",
+      stroke: "#f5f3ec",
+      "stroke-width": "3",
+      "paint-order": "stroke",
+      "font-size": "10.5",
+      "font-family": "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif",
+      "pointer-events": "none",
+    });
+    baseTag.textContent = t("vue.dynamicQuery.compareBaseAxisLabel", { year: baseYear });
+    layer.appendChild(baseTag);
+  }
+
+  // 2. 按年柱状图：利用滚动条下沿至时间轴上沿（y = 864.5..908.5，44px）给柱高，留 2px 避开上方横向滚动条
+  const baselineY = 908.5;
+  const maxBarHeight = 44;
+  const ceilingY = baselineY - maxBarHeight;
+  const leftX = yearScale(yearMin);
+  const rightX = yearScale(yearMax + 1);
+  const categoryLabel = selectedCategory ? translateLabel(selectedCategory) : t("vue.dynamicQuery.allCategories");
+
+  const filtered = histogram.filter((item) => item.year >= yearMin && item.year <= yearMax && item.count > 0);
+  const maxCount = filtered.length ? Math.max(...filtered.map((item) => item.count)) : 0;
+
+  layer.appendChild(svgElement("line", {
+    class: "timeline-query-histogram-baseline",
+    x1: leftX,
+    x2: rightX,
+    y1: baselineY,
+    y2: baselineY,
+    stroke: "#918069",
+    "stroke-opacity": 0.36,
+    "stroke-width": 0.7,
+    "pointer-events": "none",
+  }));
+
+  if (filtered.length && maxCount > 0) {
+    layer.appendChild(svgElement("line", {
+      class: "timeline-query-histogram-ceiling",
+      x1: leftX,
+      x2: rightX,
+      y1: ceilingY,
+      y2: ceilingY,
+      stroke: "#918069",
+      "stroke-opacity": 0.22,
+      "stroke-width": 0.6,
+      "stroke-dasharray": "2 3",
+      "pointer-events": "none",
+    }));
+
+    // 纵轴数值标尺与短刻度（贴在时间轴左端留白内，清晰与首根柱子拉开距离）
+    const appendAxisTick = (text, tickY, textY, cls) => {
+      layer.appendChild(svgElement("line", {
+        x1: leftX - 3.5,
+        x2: leftX,
+        y1: tickY,
+        y2: tickY,
+        stroke: "#918069",
+        "stroke-opacity": 0.55,
+        "stroke-width": 0.7,
+        "pointer-events": "none",
+      }));
+      const el = svgElement("text", {
+        class: cls,
+        x: leftX - 6,
+        y: textY,
+        "text-anchor": "end",
+        fill: "#756156",
+        "font-size": "9.5",
+        "font-family": "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif",
+        "pointer-events": "none",
+      });
+      el.textContent = String(text);
+      layer.appendChild(el);
+    };
+    appendAxisTick(maxCount, ceilingY, ceilingY + 4, "timeline-query-axis-max");
+    appendAxisTick(0, baselineY, baselineY + 0.5, "timeline-query-axis-min");
+
+    const pixelsPerYear = Math.abs(yearScale(yearMin + 1) - yearScale(yearMin));
+    const barWidth = Math.max(2.2, Math.min(7, pixelsPerYear * 0.72));
+    const hitWidth = Math.max(5.5, Math.min(11, pixelsPerYear));
+    let selectedBarInfo = null;
+    let selectedPillEl = null;
+
+    const spanLo = activeSpan ? Math.min(activeSpan[0], activeSpan[1]) : null;
+    const spanHi = activeSpan ? Math.max(activeSpan[0], activeSpan[1]) : null;
+    const compareModeLabel = compareSpan?.mode
+      ? t(`vue.dynamicQuery.compareMode_${compareSpan.mode}`)
+      : t("vue.dynamicQuery.compareMode_changed");
+
+    const estimatePillWidth = (text, fontSize = 10) => {
+      let units = 0;
+      for (const ch of String(text || "")) {
+        units += /[\u2e80-\uffff]/.test(ch) ? 1.02 : 0.56;
+      }
+      return Math.ceil(units * fontSize + 12);
+    };
+
+    const createPaperPill = (cls, { borderColor = "#8c6d3f", textColor = "#351704", fontSize = 10, height = 16 } = {}) => {
+      const g = svgElement("g", { class: cls, "pointer-events": "none" });
+      const bg = svgElement("rect", {
+        class: `${cls}-bg`,
+        y: 0,
+        height,
+        rx: 2,
+        fill: "#fbf8f1",
+        "fill-opacity": 0.96,
+        stroke: borderColor,
+        "stroke-width": 0.85,
+      });
+      const labelEl = svgElement("text", {
+        class: `${cls}-text`,
+        y: height / 2 + 0.5,
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+        fill: textColor,
+        "font-size": String(fontSize),
+        "font-family": "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif",
+      });
+      g.append(bg, labelEl);
+      return { g, bg, labelEl, height, fontSize };
+    };
+
+    const placePill = (pill, anchorX, topY, text) => {
+      pill.labelEl.textContent = text;
+      let measured = 0;
+      try {
+        measured = pill.labelEl.getComputedTextLength?.() || 0;
+      } catch {
+        measured = 0;
+      }
+      const width = Math.max(24, Math.ceil(measured > 0 ? measured + 12 : estimatePillWidth(text, pill.fontSize)));
+      const clampedLeft = Math.max(leftX + 1, Math.min(rightX - width - 1, anchorX - width / 2));
+      pill.bg.setAttribute("x", String(clampedLeft));
+      pill.bg.setAttribute("y", String(topY));
+      pill.bg.setAttribute("width", String(width));
+      pill.labelEl.setAttribute("x", String(clampedLeft + width / 2));
+      pill.labelEl.setAttribute("y", String(topY + pill.height / 2 + 0.4));
+    };
+
+    // 悬停细朱砂导引线 + 宣纸底圆角信息条（浮于柱区顶端，绝不压进柱纹也不遮挡下方帝王年号）
+    const hoverGuide = svgElement("line", {
+      class: "timeline-query-hover-guide",
+      display: "none",
+      y1: ceilingY,
+      y2: baselineY,
+      stroke: "#a23a26",
+      "stroke-opacity": 0.65,
+      "stroke-width": 0.85,
+      "pointer-events": "none",
+    });
+    const hoverPill = createPaperPill("timeline-query-hover-pill", {
+      borderColor: "#a23a26",
+      textColor: "#351704",
+      fontSize: 10.5,
+      height: 17,
+    });
+    hoverPill.g.setAttribute("display", "none");
+
+    for (const bucket of filtered) {
+      const x = yearScale(bucket.year);
+      const ratio = bucket.count / maxCount;
+      const height = Math.max(2.5, ratio * maxBarHeight);
+      const isSelected = bucket.year === singleYear;
+      const inSpan = spanLo != null && bucket.year >= spanLo && bucket.year <= spanHi;
+      const isPendingPeak = auditMode && bucket.pendingCount > 0;
+      // 柔和宣纸浅褐柱身，保证选中年（深墨 #351704）与悬停年（朱砂 #a23a26）一眼清晰脱颖而出
+      const fill = isSelected
+        ? "#351704"
+        : isPendingPeak
+          ? "#a23a26"
+          : inSpan
+            ? "#8c6d3f"
+            : "#b8a58b";
+      const opacity = isSelected ? 1 : (isPendingPeak ? 0.82 : inSpan ? 0.78 : (0.52 + ratio * 0.26));
+
+      const sampleList = (bucket.sampleTitles || []).slice(0, 3);
+      const sampleStr = sampleList.join("、");
+      const sampleSuffix = sampleStr ? `（${sampleStr}${bucket.count > sampleList.length ? "等" : ""}）` : "";
+      const hoverText = compareSpan?.baseYear != null
+        ? t("vue.dynamicQuery.histogramHoverCompare", {
+          year: bucket.year,
+          base: compareSpan.baseYear,
+          mode: compareModeLabel,
+          count: bucket.count,
+          entities: sampleSuffix,
+        })
+        : t("vue.dynamicQuery.histogramHoverNormal", {
+          year: bucket.year,
+          category: categoryLabel,
+          count: bucket.count,
+          entities: sampleSuffix,
+        });
+
+      const group = svgElement("g", {
+        class: `timeline-query-bar${isSelected ? " is-selected" : ""}`,
+        role: "button",
+        tabindex: 0,
+        "aria-label": t("vue.dynamicQuery.histogramBarAria", {
+          year: bucket.year,
+          category: categoryLabel,
+          count: bucket.count,
+          entities: sampleStr || String(bucket.count),
+        }),
+      });
+      group.style.cursor = "pointer";
+
+      const barW = isSelected ? Math.max(barWidth + 0.8, 3.2) : barWidth;
+      const barRect = svgElement("rect", {
+        class: "timeline-query-bar-rect",
+        x: x - barW / 2,
+        y: baselineY - height,
+        width: barW,
+        height,
+        rx: 0.6,
+        fill,
+        "fill-opacity": opacity.toFixed(2),
+        "pointer-events": "none",
+      });
+      group.appendChild(barRect);
+
+      group.appendChild(svgElement("rect", {
+        x: x - hitWidth / 2,
+        y: ceilingY,
+        width: hitWidth,
+        height: maxBarHeight + 1,
+        fill: "transparent",
+        "pointer-events": "all",
+      }));
+
+      const activate = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onSelectYear?.(bucket.year);
+      };
+      const showHover = () => {
+        group.classList.add("is-hovered");
+        barRect.setAttribute("fill", "#a23a26");
+        barRect.setAttribute("fill-opacity", "0.96");
+        hoverGuide.setAttribute("x1", String(x));
+        hoverGuide.setAttribute("x2", String(x));
+        hoverGuide.setAttribute("y1", String(ceilingY + 15));
+        hoverGuide.removeAttribute("display");
+        hoverPill.g.removeAttribute("display");
+        placePill(hoverPill, x, ceilingY - 1, hoverText);
+        selectedPillEl?.setAttribute("display", "none");
+      };
+      const hideHover = () => {
+        group.classList.remove("is-hovered");
+        barRect.setAttribute("fill", fill);
+        barRect.setAttribute("fill-opacity", opacity.toFixed(2));
+        hoverGuide.setAttribute("display", "none");
+        hoverPill.g.setAttribute("display", "none");
+        selectedPillEl?.removeAttribute("display");
+      };
+      d3.select(group)
+        .on("mousedown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        })
+        .on("mouseenter", showHover)
+        .on("mouseleave", hideHover)
+        .on("focus", showHover)
+        .on("blur", hideHover)
+        .on("click", activate)
+        .on("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") activate(event);
+        });
+      layer.appendChild(group);
+
+      if (isSelected) {
+        selectedBarInfo = { year: bucket.year, x, height, count: bucket.count };
+      }
+    }
+
+    // 当前选中年精确数值小纸牌（宣纸实底深墨细框，哪怕四周全是高柱也 100% 清晰可读）
+    if (selectedBarInfo) {
+      const pill = createPaperPill("timeline-query-selected-pill", {
+        borderColor: "#351704",
+        textColor: "#351704",
+        fontSize: 10,
+        height: 15,
+      });
+      const pillTop = Math.max(ceilingY - 1, Math.min(baselineY - 17, baselineY - selectedBarInfo.height - 2));
+      layer.appendChild(pill.g);
+      placePill(pill, selectedBarInfo.x, pillTop, String(selectedBarInfo.count));
+      selectedPillEl = pill.g;
+    }
+    layer.appendChild(hoverGuide);
+    layer.appendChild(hoverPill.g);
+  }
+
+  svg.appendChild(layer);
+}
+
+/**
+ * 画布时间轴关联图层门面模块：统一封装年份主标题、年内阶段条、时间轴刷选器、命中密度条与历年变化标记的更新入口。
  */
 
 const NODE_CHANGE_MARKS_VISIBLE = false;
@@ -270,7 +658,7 @@ const NODE_CHANGE_GROUP_LEGEND = [
 ];
 
 /** Adapts current time and observation state to the independent SVG layer renderers. */
-export function createTimelineLayers({getData,getIndex,selection,observation,calendar,geometry,actions}) {
+export function createTimelineLayers({getData,getIndex,selection,observation,calendar,geometry,actions,dynamicQuery = () => null}) {
   const {viewMode,timelineSelectionActive,pendingRange,selectedRange,pinnedNodeChange,
     stepReveal,stepDetailsOpen,monthPicker,comparePicker}=selection;
   const {nodeChangeSubject,currentIntraYearStages,currentStageChangeInfo,singleSelectedYear,
@@ -354,6 +742,34 @@ export function createTimelineLayers({getData,getIndex,selection,observation,cal
     });
   }
 
+  function renderDynamicQueryHistogram(svg) {
+    if (!svg) return;
+    const query = dynamicQuery?.();
+    const visible = Boolean(query?.active && viewMode.value === "hierarchy" && !institutionEvolutionActive.value);
+    const temporal = query?.spec?.temporal;
+    const auditMode = Boolean(
+      query?.spec?.epistemic?.onlyPendingReview
+      || query?.spec?.epistemic?.onlyBounded
+      || query?.spec?.epistemic?.onlyUnclassified,
+    );
+    drawDynamicQueryHistogram(svg, {
+      visible,
+      histogram: visible ? (query.yearHistogram || []) : [],
+      selectedCategory: visible ? (query.selectedCategory || null) : null,
+      histogramMode: visible ? (query.stats?.histogramMode || "event") : "event",
+      yearRange: visible && temporal?.yearActive ? [temporal.startYear, temporal.endYear] : null,
+      compareSpan: visible && query.compare?.active
+        ? { baseYear: query.compare.baseYear, targetYear: query.compare.targetYear, mode: query.compare.mode }
+        : null,
+      yearMin: YEAR_MIN,
+      yearMax: YEAR_MAX,
+      yearScale,
+      singleYear: singleSelectedYear(),
+      auditMode,
+      onSelectYear: (year) => commitTimelineRange([year, year]),
+    });
+  }
+
   function renderSelectedYearHeader(svg) {
     drawSelectedYearHeader(svg, {
       yearLabel: formatTimelineSelectionHeader({ selectionActive: timelineSelectionActive.value,
@@ -363,8 +779,8 @@ export function createTimelineLayers({getData,getIndex,selection,observation,cal
       layout: headerLayout(),
     });
   }
-  return {renderNodeChangeCard,renderNodeChangeCaption,renderNodeChangeMarks,renderIntraYearStages,
-    bindTimelineRange,renderSelectedYearHeader};
+  return {renderNodeChangeCard,renderNodeChangeCaption,renderNodeChangeMarks,renderDynamicQueryHistogram,
+    renderIntraYearStages,bindTimelineRange,renderSelectedYearHeader};
 }
 
 /**

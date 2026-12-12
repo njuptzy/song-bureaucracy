@@ -12,27 +12,20 @@
  *    - 满足严格端口总高守恒：∑|P_i^-| === H(u, t_k^-)，∑|P_j^+| === H(v, t_k^+)；
  * 3. 保序配对：同侧多端口按对端纵坐标单调排序，由 Bernstein 凸组合保序性保证缝内流带零交叉、厚度恒正、C^1 水平相切衔接。
  */
-import { EPS_T } from "./track_model.js";
+import { reorganizationBundles } from "./rule_events.js";
 import { MERGE_RESERVE_STEP, classifyTransitionPortRule } from "./port_rules.js";
 
 /** 两端水平零斜率三次 Hermite 曲线 SVG 片段。 */
 export const sCurve = (xa, ya, xb, yb) => {
-  const mx = (xa + xb) / 2;
-  return `C${mx},${ya} ${mx},${yb} ${xb},${yb}`;
+  const dx = (xb - xa) / 3;
+  return `C${xa + dx},${ya} ${xb - dx},${yb} ${xb},${yb}`;
 };
 
 export function sCurveYAt(xa, ya, xb, yb, xq) {
   if (xq <= xa) return ya;
   if (xq >= xb) return yb;
-  const mx = (xa + xb) / 2;
-  let lo = 0, hi = 1;
-  for (let i = 0; i < 22; i += 1) {
-    const t = (lo + hi) / 2, u = 1 - t;
-    const bx = u * u * u * xa + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * xb;
-    if (bx < xq) lo = t; else hi = t;
-  }
-  const t = (lo + hi) / 2, u = 1 - t;
-  return u * u * u * ya + 3 * u * u * t * ya + 3 * u * t * t * yb + t * t * t * yb;
+  const t = (xq - xa) / (xb - xa);
+  return ya + (yb - ya) * t * t * (3 - 2 * t);
 }
 
 export function solvePortFlows(tm, st, { x, GEO }) {
@@ -40,18 +33,9 @@ export function solvePortFlows(tm, st, { x, GEO }) {
   const lineages = tm.lineages;
   const { breaks, posAt, segAt, contentH, activeMerges, activeSplits, showDuty } = st;
 
-  const reorgBundleMoments = new Set();
-  {
-    const byM = new Map();
-    for (const tr of tm.transitions) {
-      if (tr.shape !== "reorganize") continue;
-      const k = tr.moment.toFixed(3);
-      if (!byM.has(k)) byM.set(k, { srcs: new Set(), tgts: new Set() });
-      byM.get(k).srcs.add(tr.source);
-      byM.get(k).tgts.add(tr.target);
-    }
-    for (const [k, g] of byM) if (g.srcs.size >= 2 && g.tgts.size >= 2) reorgBundleMoments.add(k);
-  }
+  const bundles = reorganizationBundles(tm.transitions);
+  const reorgBundleMoments = new Set(bundles.map(group => group[0].moment.toFixed(3)));
+  const bundled = new Set(bundles.flat());
 
   const needsTransitionGap = (tk) => {
     if (tm.transitions.some((tr) => Math.abs(tr.moment - tk) < 1e-3)) return true;
@@ -102,10 +86,11 @@ export function solvePortFlows(tm, st, { x, GEO }) {
   };
 
   // 1) 计算每个结构断点 tk 的全局统一交界缝半宽 hw(tk)
+  const needsGapArr = breaks.map((tk, idx) => (idx > 0 && idx < breaks.length - 1 ? needsTransitionGap(tk) : false));
   const halfWidthByBreak = new Map();
   for (let i = 1; i < breaks.length - 1; i += 1) {
     const tk = breaks[i];
-    if (!needsTransitionGap(tk)) {
+    if (!needsGapArr[i]) {
       halfWidthByBreak.set(tk.toFixed(5), 0);
       continue;
     }
@@ -119,17 +104,29 @@ export function solvePortFlows(tm, st, { x, GEO }) {
         const sa = segAt(lin, tk - 1e-4), sb = segAt(lin, tk + 1e-4);
         return sa && sb && Math.abs(posAt(lin, tk - 1e-4).y - posAt(lin, tk + 1e-4).y) > 8;
       });
-    const hasSplitOrMerge = activeSplits.some((s) => Math.abs(s.end - tk) < 1e-3)
+    const hasSplitOrMerge = tm.transitions.some((tr) => tr.shape === "split_out" && Math.abs(tr.moment - tk) < 1e-3)
       || activeMerges.some((m) => Math.abs(m.start - tk) < 1e-3 || Math.abs(m.end - tk) < 1e-3);
+    const changesParent = [...lineages.values()].some(lin => {
+      const sa = segAt(lin, tk - 1e-4), sb = segAt(lin, tk + 1e-4);
+      return sa && sb && sa.container !== sb.container;
+    });
+    const structural = tm.transitions.some(tr => ["reorganize", "split_whole", "merge_synth"].includes(tr.shape)
+      && Math.abs(tr.moment - tk) < 1e-3);
     const desiredHalf = isBundle
-      ? Math.min(24, Math.max(16, maxDy * 0.16))
+      ? Math.min(28, Math.max(16, maxDy * 0.16))
+      : (changesParent || structural)
+        ? Math.min(42, Math.max(G.TITLE_H, maxDy * 0.45))
       : hasSplitOrMerge
-        ? Math.min(20, Math.max(13, maxDy * 0.15))
+        ? Math.min(28, Math.max(G.TITLE_H, maxDy * 0.4))
         : hasCompoundDuty
-          ? Math.min(22, Math.max(16, maxDy * 0.15))
-          : Math.min(16, Math.max(9.5, maxDy * 0.14));
-    const ratioCap = isBundle ? 0.28 : (hasSplitOrMerge || hasCompoundDuty) ? 0.26 : 0.23;
-    const hw = Math.max(3, Math.min(desiredHalf, leftPx * ratioCap, rightPx * ratioCap));
+          ? Math.min(28, Math.max(16, maxDy * 0.15))
+          : maxDy > 80
+            ? Math.min(42, Math.max(16, maxDy * 0.14))
+            : Math.min(16, Math.max(9.5, maxDy * 0.14));
+    const baseRatio = isBundle ? 0.28 : (hasSplitOrMerge || hasCompoundDuty) ? 0.26 : (maxDy > 80 ? 0.34 : 0.23);
+    const leftRatio = !needsGapArr[i - 1] && maxDy > 80 ? 0.44 : baseRatio;
+    const rightRatio = !needsGapArr[i + 1] && maxDy > 80 ? 0.44 : baseRatio;
+    const hw = Math.max(3, Math.min(desiredHalf, leftPx * leftRatio, rightPx * rightRatio));
     halfWidthByBreak.set(tk.toFixed(5), hw);
   }
   const gapHalfAt = (t) => halfWidthByBreak.get((+t).toFixed(5)) ?? 0;
@@ -152,15 +149,14 @@ export function solvePortFlows(tm, st, { x, GEO }) {
     const xm = x(tk);
     const wa = xm - hw, wb = xm + hw;
     const bk = breakKey(tk);
-    const isBundle = reorgBundleMoments.has(bk);
 
     // 收集此断点上的全部原子跨轨流操作
     const trsHere = tm.transitions.filter((tr) => Math.abs(tr.moment - tk) < 1e-3);
     const releasesHere = activeMerges.filter((m) => Number.isFinite(m.end) && Math.abs(m.end - tk) < 1e-3);
 
     // a) 多对多改置集束单独记录为 reorg_bundle（占满源/目标全截面，但带改置束腰口与 | / || 端帽）
-    if (isBundle) {
-      const bundleTrs = trsHere.filter((tr) => tr.shape === "reorganize");
+    for (const bundleTrs of bundles) {
+      if (!trsHere.includes(bundleTrs[0])) continue;
       for (const tr of bundleTrs) {
         reorgEndKeys.add(`${tr.source}@${bk}`);
         reorgStartKeys.add(`${tr.target}@${bk}`);
@@ -170,7 +166,7 @@ export function solvePortFlows(tm, st, { x, GEO }) {
 
     const structuralSpecs = [];
     for (const tr of trsHere) {
-      if (isBundle && tr.shape === "reorganize") continue;
+      if (bundled.has(tr)) continue;
       if (tr.shape === "duty" || tr.shape === "duty_shared") {
         specialFlows.push({ kind: tr.shape, tk, xm, hw, wa, wb, tr });
         continue;
@@ -342,12 +338,33 @@ export function solvePortFlows(tm, st, { x, GEO }) {
         const topOuts = outSpecs.filter((s) => !s.toBelow).sort((a, b) => peerCenterYAfter(a.target) - peerCenterYAfter(b.target));
         const botOuts = outSpecs.filter((s) => s.toBelow).sort((a, b) => peerCenterYAfter(a.target) - peerCenterYAfter(b.target));
         const rawTopSum = topOuts.reduce((acc, s) => acc + (s.reserveH ?? MERGE_RESERVE_STEP), 0);
+        const freed = Math.max(0, pa.h - pb.h - rawTopSum);
+        if (freed && botOuts.length && botOuts.every(s => s.type === "split_out" && s.reserveH == null)) {
+          // 续存边保持水平；把实际释放的截面按各新带高度分给同刻分支。
+          const heights = botOuts.map(s => posAt(lineages.get(s.target), tk + 1e-4).h);
+          const sum = heights.reduce((a, b) => a + b, 0);
+          if (sum > 0) botOuts.forEach((s, i) => { s.reserveH = freed * heights[i] / sum; });
+        }
         const rawBotSum = botOuts.reduce((acc, s) => acc + (s.reserveH ?? MERGE_RESERVE_STEP), 0);
-        // 保证自身延续端口至少保留 min(pb.h, pa.h * 0.35)，正常情况下 pa.h - (rawTopSum + rawBotSum) === pb.h
+        // 几何边界不变量：若母体在 tk^- 含有活跃内嵌子框，下方出向端口群严格限制在母体底边留白区 [maxChildBot + 1, yaBot] 内，绝不侵入子框
+        let activeChildMaxBot = null;
+        for (const kid of lineages.values()) {
+          if (kid.id === uId) continue;
+          const ks = segAt(kid, tk - 1e-4);
+          if (ks && ks.container === uId) {
+            const kp = posAt(kid, tk - 1e-4);
+            if (kp) activeChildMaxBot = activeChildMaxBot == null ? (kp.y + kp.h) : Math.max(activeChildMaxBot, kp.y + kp.h);
+          }
+        }
+        const botRimBudget = activeChildMaxBot != null ? Math.max(2, yaBot - activeChildMaxBot - 1) : Infinity;
+        const clampedBotSum = Math.min(rawBotSum, botRimBudget);
+        // 保证自身延续端口至少保留 min(pb.h, pa.h * 0.3)
         const maxOutBudget = Math.max(0, pa.h - Math.min(pb.h, Math.max(14, pa.h * 0.3)));
-        const scale = (rawTopSum + rawBotSum) > maxOutBudget + 1e-3 && (rawTopSum + rawBotSum) > 0
-          ? (maxOutBudget / (rawTopSum + rawBotSum))
+        const totalRequested = rawTopSum + clampedBotSum;
+        const scale = totalRequested > maxOutBudget + 1e-3 && totalRequested > 0
+          ? (maxOutBudget / totalRequested)
           : 1;
+        const botScale = rawBotSum > 0 ? (clampedBotSum / rawBotSum) * scale : scale;
 
         const ports = [];
         let topCursor = yaTop;
@@ -357,14 +374,14 @@ export function solvePortFlows(tm, st, { x, GEO }) {
           ports.push({ kind: sp.type, top: topCursor, bot: topCursor + h });
           topCursor += h;
         }
-        const botTotal = rawBotSum * scale;
+        const botTotal = rawBotSum * botScale;
         const contTop = topCursor;
         const contBot = yaBot - botTotal;
         ports.push({ kind: "continuation", top: contTop, bot: contBot });
         let botCursor = contBot;
         for (let idx = 0; idx < botOuts.length; idx += 1) {
           const sp = botOuts[idx];
-          const nextY = idx === botOuts.length - 1 ? yaBot : botCursor + (sp.reserveH ?? MERGE_RESERVE_STEP) * scale;
+          const nextY = idx === botOuts.length - 1 ? yaBot : botCursor + (sp.reserveH ?? MERGE_RESERVE_STEP) * botScale;
           leftPortsOfSpec.set(sp, [botCursor, nextY]);
           ports.push({ kind: sp.type, top: botCursor, bot: nextY });
           botCursor = nextY;
@@ -388,16 +405,15 @@ export function solvePortFlows(tm, st, { x, GEO }) {
       const ybTop = pb.y, ybBot = pb.y + pb.h;
       const inSpecs = structuralSpecs.filter((s) => s.target === vId);
       const vPreexisted = Boolean(segAt(v, tk - 1e-4)) && inSpecs.some((s) => s.tgtContinues);
+      // 同一来源可能已拆分给多个目标，实际端口中心不等于来源带中心。
+      const leftCenter = sp => {
+        const p = leftPortsOfSpec.get(sp);
+        return p ? (p[0] + p[1]) / 2 : peerCenterYBefore(sp.source);
+      };
+      const sorted = inSpecs.sort((a,b) => leftCenter(a) - leftCenter(b));
 
       if (!vPreexisted) {
         // 新生目标：整个 [ybTop, ybBot] 按源纵坐标由上至下分配给所有入向流（若含 #05 已定好 reserveH 则严格匹配该高度）
-        const sorted = [...inSpecs].sort((a, b) => {
-          const la = leftPortsOfSpec.get(a);
-          const lb = leftPortsOfSpec.get(b);
-          const ya = la ? (la[0] + la[1]) / 2 : peerCenterYBefore(a.source);
-          const yb = lb ? (lb[0] + lb[1]) / 2 : peerCenterYBefore(b.source);
-          return ya - yb;
-        });
         const weights = sorted.map((sp) => {
           if (sp.reserveH != null && sp.reserveH > 0) return sp.reserveH;
           const lp = leftPortsOfSpec.get(sp);
@@ -416,8 +432,10 @@ export function solvePortFlows(tm, st, { x, GEO }) {
       } else {
         // 既有延续目标（#10 并入）：[上方吸纳端口群] + [自身延续右端口] + [下方吸纳端口群]
         const pa = posAt(v, tk - 1e-4);
-        const topIns = inSpecs.filter((s) => !s.fromBelow).sort((a, b) => peerCenterYBefore(a.source) - peerCenterYBefore(b.source));
-        const botIns = inSpecs.filter((s) => s.fromBelow).sort((a, b) => peerCenterYBefore(a.source) - peerCenterYBefore(b.source));
+        // 保留求高时上下两侧预留的端口数量；嵌套和紧排后按实测纵序分配，不跨侧逆序。
+        const topCount = sorted.filter(s => !s.fromBelow).length;
+        const topIns = sorted.slice(0, topCount);
+        const botIns = sorted.slice(topCount);
         // 考虑上限 min(24, count * MERGE_RESERVE_STEP) 带来的真实顶/底扩增厚度
         const actualTopGain = Math.max(0, Math.min(24, topIns.length * MERGE_RESERVE_STEP));
         const actualBotGain = Math.max(0, Math.min(24, botIns.length * MERGE_RESERVE_STEP));

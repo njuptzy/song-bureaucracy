@@ -1,3 +1,4 @@
+import { label as translateLabel, t } from "../../text/dict.js";
 import { svgTextLength } from "../../stage/geometry.js";
 import { svgElement } from "../../design/tokens.js";
 import * as d3 from "d3";
@@ -304,7 +305,7 @@ export function renderInlineStaff({ compositionContent, officialTemplate, pageTe
       tag.style.fontSize = "7.5px";
       tag.style.fontWeight = "400";
       tag.style.fill = "#a23a26";
-      tag.textContent = "撤";
+      tag.textContent = translateLabel("撤");
       group.appendChild(tag);
       compositionContent.appendChild(group);
       return;
@@ -326,10 +327,10 @@ export function renderInlineStaff({ compositionContent, officialTemplate, pageTe
       tag.style.fontSize = "7.5px";
       tag.style.fontWeight = "400";
       tag.style.fill = "#a23a26";
-      tag.textContent = stageMark.short;
+      tag.textContent = translateLabel(stageMark.short);
       group.appendChild(tag);
       const tagTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      tagTitle.textContent = `${officialTitleText}：${stageMark.text}`;
+      tagTitle.textContent = t('host.staffing.stage_mark', {title:officialTitleText,change:translateLabel(stageMark.text)});
       group.appendChild(tagTitle);
     }
     if (edge.deferredYear == null && !edge.ghostRemoved && snapshot) {
@@ -340,6 +341,10 @@ export function renderInlineStaff({ compositionContent, officialTemplate, pageTe
         if (state === "possible") bar.style.strokeDasharray = "4 3";
         if (state === "presumed") bar.style.strokeOpacity = "0.55";
         if (state === "weak") bar.style.strokeOpacity = "0.2";
+        if (state === "undated") {
+          bar.style.strokeDasharray = "1.5 2.5";
+          bar.style.strokeOpacity = "0.45";
+        }
       }
     }
     if (edge.deferredYear != null) {
@@ -361,17 +366,17 @@ export function renderInlineStaff({ compositionContent, officialTemplate, pageTe
         quota.setAttribute("y", String(barBottom - 13));
       }
       if (person && Number.isFinite(barBottom)) {
-        presentation.setText(person, edge.deferredSuffix ?? "年始见");
+        presentation.setText(person, translateLabel(edge.deferredSuffix ?? "年始见"));
         person.style.display = "";
         person.style.fontSize = "8px";
         person.style.fill = "#7a3b1e";
         person.setAttribute("y", String(barBottom - 3));
       }
       const hintTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      hintTitle.textContent = `${officialTitleText}：本机构此时尚无编制记录，`
-        + `最早一批编制关系锚定于${edge.deferredText ?? `${edge.deferredYear}年`}`
-        + `${edge.staff_quota ? `（${edge.staff_quota}人${edge.staff_type ? `，${edge.staff_type}` : ""}）` : ""}。`
-        + (edge.deferredSuffix === "始见" ? "" : "若原文员额为概述性记载，锚定时间可能偏晚，待核。");
+      const date = edge.deferredText ?? t('host.year', {year:edge.deferredYear});
+      const quota = edge.staff_quota ? t('host.staffing.quota', {count:edge.staff_quota,type:edge.staff_type ? t('host.staffing.type_suffix', {type:translateLabel(edge.staff_type)}) : ""}) : "";
+      hintTitle.textContent = t('host.staffing.first_record', {title:officialTitleText,date,quota})
+        + (edge.deferredSuffix === "始见" ? "" : t('host.staffing.date_uncertain'));
       group.appendChild(hintTitle);
     }
     group.classList.toggle("inline-official-selected", isSelected);
@@ -686,7 +691,7 @@ export function createInlineCompositionController({ model, getData, getIndex, ge
       selection: getSelection(), presentation, actions });
     card.appendChild(compositionViewport);
 
-    card.setAttribute("aria-label", `${entity.title}：点击官职翻开详情书页，点击机构书脊收起`);
+    card.setAttribute("aria-label", t('host.staffing.card', {title:entity.title}));
     d3.select(card)
       .on("click.inline-detail", (event) => event.stopPropagation())
       .on("dblclick.inline-detail", (event) => event.stopPropagation());
@@ -731,7 +736,7 @@ export function updateInlineOfficialPage(page, { getEntity, getStatus, detailVal
   if (!official) return;
   page.querySelector("text.cls-66")?.remove();
   const loaded = !getStatus() || getStatus()[official.id] === "loaded";
-  const text = loaded ? detailValues(official).duty : "正在载入…";
+  const text = loaded ? detailValues(official).duty : t('host.renderer.loading');
   let content = page.querySelector("[data-inline-duty-anchor]");
   if (!content) {
     content = svgElement("rect", {
@@ -741,7 +746,7 @@ export function updateInlineOfficialPage(page, { getEntity, getStatus, detailVal
     });
     page.appendChild(content);
   }
-  content.__htmlText = { text, heading: "执掌", fontFamily: font };
+  content.__htmlText = { text, heading: t('host.renderer.duties'), fontFamily: font };
   content.setAttribute("data-content-revision", String(Number(content.getAttribute("data-content-revision") || 0) + 1));
   let title = page.querySelector(":scope > title");
   if (!title) {

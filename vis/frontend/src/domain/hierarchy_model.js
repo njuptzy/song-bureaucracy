@@ -261,17 +261,16 @@ export function createHierarchyForest({ queries, expansion, getIndex, getSelecti
 }
 
 /**
- * 合并现有展开节点集合与新点击分支路径（非空间感知模式下直接替换为新路径）。
+ * 机构层级树与制度分组展开/收起路径纯函数状态机。
+ */
+
+/**
+ * 合并现有展开节点集合与新点击分支路径。
  * @param {Array<number|string>} currentIds 当前已展开 ID 列表
  * @param {Array<number|string>} nextPath 新目标路径 ID 列表
- * @param {boolean} spaceAware 是否开启空间感知多分支并存
  * @returns {Array<number|string>} 合并后的展开 ID 列表
  */
-/**
- * 机构层级树与制度分组展开/收起路径纯函数状态机：支持空间感知多分支并存模式与单主干聚焦模式。
- */
-export function mergeExpansionPaths(currentIds, nextPath, spaceAware) {
-  if (!spaceAware) return [...nextPath];
+export function mergeExpansionPaths(currentIds, nextPath) {
   return [...new Set([...currentIds, ...nextPath])];
 }
 
@@ -287,72 +286,16 @@ export function removeExpandedSubtree(currentIds, subtreeIds) {
 }
 
 /**
- * 将经视口宽度预算裁剪后的可见候选展开节点列表固化为新展开态。
- * @param {{ candidateIds: Iterable<number|string> }} params 裁剪后的候选 ID
- * @returns {Array<number|string>} 新展开 ID 数组
- */
-export function expansionAfterLayout({
-  candidateIds,
-}) {
-  return [...candidateIds];
-}
-
-/**
- * 解析单主干聚焦模式下的主锚点节点 ID。
- * @param {Array<number|string>} expandedIds 已展开 ID 列表
- * @param {boolean} spaceAware 是否开启空间感知模式
- * @returns {number|string|null} 锚点节点 ID 或 `null`
- */
-export function expansionAnchorId(expandedIds, spaceAware) {
-  return spaceAware ? null : expandedIds[0] ?? null;
-}
-
-/**
  * 切换顶层制度分组虚拟节点的展开或收起状态。
  * @param {string[]} currentIds 当前已展开制度组 ID 列表
  * @param {string} clickedId 被点击的制度组 ID
- * @param {boolean} spaceAware 是否允许多制度组同时展开
  * @returns {string[]} 更新后的制度组展开列表
  */
-export function toggleInstitutionGroupIds(currentIds, clickedId, spaceAware) {
+export function toggleInstitutionGroupIds(currentIds, clickedId) {
   if (currentIds.includes(clickedId)) {
     return currentIds.filter((id) => id !== clickedId);
   }
-  return spaceAware ? [...currentIds, clickedId] : [clickedId];
-}
-
-/**
- * 固化布局宽度核查后保留展开的制度分组 ID 列表。
- * @param {{ candidateIds: Iterable<string> }} params 候选制度组 ID
- * @returns {string[]} 保留展开的制度组列表
- */
-export function institutionGroupsAfterLayout({
-  candidateIds,
-}) {
-  return [...candidateIds];
-}
-
-/**
- * 切换顶层制度组后决定是否保留已展开的下层机构路径。
- * @param {Array<number|string>} currentIds 当前已展开机构 ID 列表
- * @param {boolean} spaceAware 是否开启空间感知模式
- * @returns {Array<number|string>} 更新后的机构展开路径
- */
-export function hierarchyPathAfterInstitutionGroupToggle(currentIds, spaceAware) {
-  return spaceAware ? [...currentIds] : [];
-}
-
-/**
- * 将多组展开的制度组收敛为仅保留最近操作的那一组。
- * @param {string[]} expandedIds 当前展开的制度组 ID 列表
- * @param {string|null} lastExpandedId 最近一次展开的制度组 ID
- * @returns {string[]} 收敛后的单元素或空数组
- */
-export function collapseInstitutionGroups(expandedIds, lastExpandedId) {
-  const focusId = expandedIds.includes(lastExpandedId)
-    ? lastExpandedId
-    : expandedIds.at(-1);
-  return focusId ? [focusId] : [];
+  return [...currentIds, clickedId];
 }
 
 /**
@@ -497,6 +440,18 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map(), entit
         ? `${years.length > 1 ? '取两端较晚年份' : '取可定年的一端'}，为${effective}年`
         : `该关系采用${effective}年`;
   }
+  if (edge?.undated) {
+    return {
+      bounded: false,
+      label: '时间未载',
+      incomplete: true,
+      effectivePrecision: 'undated',
+      uncertain: true,
+      dash: '1.2 2.4',
+      strokeOpacity: 0.52,
+      description: '原文未载该隶属关系发生年份，因相关机构当期存续以细虚线一并示出。',
+    };
+  }
   const { precision: effectivePrecision, settleYear } = effectiveTiming(edge, points, relations);
   // 与机构框一致：确切年和原文明示的起止区间都算确定；模糊时期到区间终点之前画虚线，之后确定。
   const settled = effectivePrecision === 'bounded' && Number.isFinite(atMoment) && atMoment >= settleYear;
@@ -515,6 +470,7 @@ export function hierarchyTimeEncoding(edge, points, relations = new Map(), entit
  * @returns {{ precision: string, settled: boolean, uncertain: boolean }} 确定性布尔状态
  */
 export function hierarchyTimeState(edge, points, relations = new Map(), atMoment = null) {
+  if (edge?.undated) return 'undated';
   const { precision: effectivePrecision, settleYear } = effectiveTiming(edge, points, relations);
   const settled = effectivePrecision === 'bounded' && Number.isFinite(atMoment) && atMoment >= settleYear;
   const uncertain = !['exact', 'range'].includes(effectivePrecision) && !settled;

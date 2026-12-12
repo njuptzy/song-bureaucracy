@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyRevisionPreview } from "../../src/domain/revision_patch.js";
 import { buildYearSnapshot } from "../../src/domain/snapshot.js";
+import { relationshipSourceOriginal, selectionRelationIds } from "../../src/domain/relation.js";
 
 const base = {
   entities: [
@@ -128,6 +129,38 @@ test("引用补丁按目标键增量合并", () => {
   assert.equal(result.citations.T10[0].citation, "新出处");
 });
 
+test("关系引文迁到临时关系：旧来源清空，事件兜底让位于直引，不动其他关系", () => {
+  const old = [{entries:[{id:8, originalText:"原条"}]}];
+  const data = {...base, relationshipSources:{11:old, 12:old}, citations:{R11:[{id:1}], R12:[{id:2}]}};
+  const row = {id:1, target_table:"Relationships", target_id:"tmp:r", quotation:"甲隶乙"};
+  const result = applyRevisionPreview(data, {
+    patch:{citations:{upsert:[row]}},
+    relationshipSources:{11:[], "tmp:r":[{entries:[{id:9, originalText:"甲隶乙。"}]}]},
+    relationshipCitations:{11:[], "tmp:r":[{id:1, quotation:"甲隶乙"}]},
+  });
+  assert.equal(relationshipSourceOriginal(result, ["R11"]).status, "unmatched");
+  assert.deepEqual(result.citations.R11, []);
+  assert.equal(result.relationshipSources[12], old);
+  assert.equal(result.citations.R12, data.citations.R12);
+  assert.equal(data.relationshipSources[11], old);
+  assert.deepEqual(selectionRelationIds({kind:"relation", item:{evidenceKeys:["Rtmp:r"]}}), ["tmp:r"]);
+  assert.match(relationshipSourceOriginal(result, ["Rtmp:r"]).text, /甲隶乙。/);
+});
+
+test("旧预览无来源快照时，关系引文换源、删除和事件引文变化都不能沿用旧原文", () => {
+  const old = [{entries:[{id:8, originalText:"旧原文"}]}];
+  const data = {...base, timelineRelations:[{id:13, event_id:90}], relationshipSources:{11:old, 12:old, 13:old, 14:old}};
+  const result = applyRevisionPreview(data, {
+    patch:{citations:{upsert:[
+      {id:1, target_table:"Relationships", target_id:11, dict_entry_id:9},
+      {id:3, target_table:"Events", target_id:90, dict_entry_id:9},
+    ], delete:[2]}},
+    differences:[{target_table:"Citations", action:"delete", before:{id:2, target_table:"Relationships", target_id:12}}],
+  });
+  assert.deepEqual(result.relationshipSources, {11:[], 12:[], 13:[], 14:old});
+  assert.equal(result.citations.R11[0].dict_entry_id, 9);
+});
+
 test("编制关系补丁同步更新信息带所用的编制边并保留修改前虚影", () => {
   const staffingBase = {
     ...base,
@@ -230,4 +263,59 @@ test("草稿新增的官职实体并入实体表，编制边能指向它", () =>
   const edge = result.staffEdges.find((item) => item.official === "tmp:official");
   assert.equal(edge?.org, 1);
   assert.equal(edge?.staff_quota, 34);
+});
+
+test("原生 V2 列补丁兼容：subject_tp_id/raw_time/quota_text/staff_role 及 evolutionEdge 保留细类与编号", () => {
+  const preview = {
+    patch: {
+      timepoints: {
+        upsert: [{
+          id: 10, entity_id: 1, raw_time: "1002年", summary: "甲司分拆",
+          year_start: 1002, year_end: 1002, time_type: "exact",
+        }],
+        delete: [],
+      },
+      relationships: {
+        upsert: [
+          {
+            id: 100, subject_tp_id: 10, object_tp_id: 20, relation_type: "前后演变",
+            edge_action: "evolve", relation_subtype: "演变·分拆",
+            subtype_code: 7, change_group: "分拆", change_type: "分设下属机构",
+            change_review_status: "已归类",
+          },
+          {
+            id: "tmp:staff", subject_tp_id: 10, object_tp_id: 30, relation_type: "编制隶属",
+            edge_action: "assign", quota_text: "二至四人", staff_role: "吏人",
+          },
+        ],
+        delete: [],
+      },
+      atomic_operations: {
+        upsert: [{
+          id: 500, event_id: 1, timepoint_id: 10, relation_id: 100,
+          axis: "A", op: "Split", edge_kind: "E_T", subtype_code: 7, subtype_label: "分设下属机构",
+          source_ids_json: "[1]", target_ids_json: "[2]", payload_json: "{\"review_status\":\"已归类\"}",
+        }],
+        delete: [],
+      },
+    },
+    differences: [
+      { action: "update", target_table: "Relationships", target_id: 100, automatic: false,
+        before: { id: 100, subject_tp_id: 10, object_tp_id: 20, relation_type: "前后演变", change_type: "机构改置", subtype_code: 4 },
+        after: { id: 100, subject_tp_id: 10, object_tp_id: 20, relation_type: "前后演变", change_type: "分设下属机构", subtype_code: 7 } },
+    ],
+  };
+  const result = applyRevisionPreview({ ...base, staffEdges: [], atomicOperations: [] }, preview);
+  const tp10 = result.timepoints[1].find((r) => r.id === 10);
+  assert.equal(tp10.time, "1002年");
+  assert.equal(tp10.event, "甲司分拆");
+  const evo = result.evolutionEdges.find((e) => e.id === 100);
+  assert.equal(evo.change_type, "分设下属机构");
+  assert.equal(evo.subtype_code, 7);
+  assert.equal(evo._revision_status, "modified");
+  const staff = result.staffEdges.find((e) => e.id === "tmp:staff");
+  assert.equal(staff.staff_quota, "二至四人");
+  assert.equal(staff.staff_role, "吏人");
+  assert.equal(result.atomicOperations.length, 1);
+  assert.deepEqual(result.atomicOperations[0].sourceIds, [1]);
 });

@@ -10,7 +10,9 @@
  * - 时间标尺严禁裸标 960 / 1279，统一采用区间刻度。
  */
 import { drawRuleMark } from "./rule_marks.js";
-import { GEO, sCurveYAt } from "./layout.js";
+import { drawConcurrentFrames } from "./concurrent_frames.js";
+import { GEO } from "./layout.js";
+import { sCurve as sCurveD, sCurveYAt } from "./port_flow.js";
 
 export const PAL = {
   ink: "#351704",
@@ -113,7 +115,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
   // 改法 1：按所处状态填色（独立或嵌于青绿上级框时统一为 PAL.band，仅嵌在米色主带内部的子机构 c_1 为 PAL.nested）
   const runFillOf = (lin, rg) => {
     if (lin.role === "frame") return frameFillOf(lin);
-    if (lin.role === "root") return PAL.band;
+    if (lin.role === "root" && !rg.pieces.some(p => p.sharedFrame?.child === lin.id)) return PAL.band;
     const realPieces = rg.pieces.filter((p) => !p.stub);
     if (!realPieces.length) return PAL.band;
     const anyNested = realPieces.some((p) => p.isNested);
@@ -166,8 +168,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const stroke = strokeOf(lin);
     const sw = lin.role === "frame" ? 1.05 : lin.role === "root" ? 1.1 : 1.0;
     const first = rg.pieces[0], last = rg.pieces.at(-1);
-    const hasLaterRestore = rg.band.runs.indexOf(run) < rg.band.runs.length - 1;
-    const fade = run.continuesRight && !run.endOpen && !run.endReorg && !hasLaterRestore;
+    const fade = run.continuesRight && !run.endOpen && !run.endReorg && !run.abolished;
     const nodes = [];
     const selected = rg.pieces.some((p) => selectedIds.has(p.seg.entityId));
 
@@ -175,7 +176,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     nodes.push(el("path", { d: rg.fillD, fill, stroke: "none", class: "tv-fill" }));
 
     // 上下边线
-    const uncertainStart = !run.hasStub && !run.startOpen && !run.startReorg && (first.seg.startUncertain || run.clippedLeft) && !first.seg.startAttested;
+    const uncertainStart = !run.hasStub && !run.startOpen && !run.startReorg &&
+      (first.seg.startUncertain || (run.clippedLeft && !first.seg.startAttested));
+    const edgeStart = nodes.length;
     for (const [which, edge] of [["top", rg.top], ["bottom", rg.bottom]]) {
       const dashedList = edge.dashed || (edge.dashedD ? [edge.dashedD] : []);
       const strokeList = edge.strokes || edge.strokeParts || [];
@@ -195,6 +198,47 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       });
     }
 
+    // 以证据边界裁剪同一条曲线，避免因确定性变化虚构一次机构分合。
+    const ranges = [];
+    for (const p of rg.pieces) {
+      if (p.stub) continue;
+      if (p.unframed) {
+        used.add("unframed");
+        ranges.push({ left:p.x0, right:p.x1, state:"unframed" });
+        continue;
+      }
+      for (const ex of p.seg.existence || []) {
+        if (!["possible", "presumed", "weak"].includes(ex.state)) continue;
+        const a = Math.max(p.t0,ex.start), b = Math.min(p.t1,ex.end);
+        if (b > a) ranges.push({left:x(a),right:x(b),state:ex.state});
+      }
+    }
+    if (ranges.length) {
+      if (ranges.some(r => r.state !== "unframed")) used.add("possible");
+      const edges = nodes.splice(edgeStart);
+      const clipEdges = (left,right,state) => {
+        if (right <= left) return;
+        const id = "tv-proof-" + extraDefs.length;
+        extraDefs.push(`<clipPath id="${id}"><rect x="${left}" width="${right-left}" height="${geo.bottom}"/></clipPath>`);
+        for (const edge of edges) {
+          const attrs = {...edge.attrs, "clip-path":"url(#"+id+")"};
+          if (state === "unframed") {
+            attrs["data-affiliation"] = "unresolved";
+            attrs["stroke-dasharray"] = "2 2";
+          } else attrs["data-existence"] = state;
+          if (state === "possible") attrs["stroke-dasharray"] = "4.2 2.8";
+          if (state === "presumed" || state === "weak") attrs.opacity = state === "weak" ? 0.2 : 0.55;
+          nodes.push({...edge,attrs});
+        }
+      };
+      let cursor = rg.x0 - 1;
+      for (const {left,right,state} of ranges.sort((a,b) => a.left-b.left)) {
+        clipEdges(cursor,left,"certain");
+        clipEdges(Math.max(cursor,left),right,state);
+        cursor = Math.max(cursor,right);
+      }
+      clipEdges(cursor,rg.x1+1,"certain");
+    }
     // 左端帽
     const ly0 = first.y, ly1 = first.y + first.h;
     if (run.hasStub) {
@@ -217,8 +261,8 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const ry0 = last.y, ry1 = last.y + last.h;
     if (run.endOpen) {
       // 光滑汇入流带，不画阻断竖墙（fig06 #11 / #10 / #07）
-    } else if (hasLaterRestore || run.abolished || run.endReorg) {
-      nodes.push(el("line", { x1: rg.x1 - 1, y1: ry0, x2: rg.x1 - 1, y2: ry1, stroke: PAL.stop, "stroke-width": 2.15 }));
+    } else if (run.abolished || run.endReorg) {
+      nodes.push(el("line", { x1: rg.x1 - 1, y1: ry0, x2: rg.x1 - 1, y2: ry1, stroke: PAL.stop, "stroke-width": 2.15, "stroke-dasharray":last.seg.endUncertain ? "4 2" : null }));
       used.add("abolish");
     } else if (fade) {
       // 延至显示范围末端：右端渐隐遮罩
@@ -232,6 +276,8 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       class: `band tv-band tv-role-${lin.role}${selected ? " is-selected" : ""}`,
       "data-lineage": lin.id,
       "data-entity-id": first.seg.entityId,
+      "data-start": !run.hasStub && !run.startOpen && (run.startReorg || run.startSplitInd || first.seg.restored || (first.seg.startAttested && !run.clippedLeft)) ? "activate" : null,
+      "data-end": !run.endOpen && (run.abolished || run.endReorg) ? "deactivate" : null,
       mask: fade ? "url(#tv-right-fade)" : null,
     }, nodes, {
       entityId: first.seg.entityId,
@@ -250,7 +296,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const size = fullW > lab.avail && fullW > 0
         ? Math.max(minSize, Math.floor((baseSize * ((lab.avail - 0.5) / fullW)) * 20) / 20)
         : baseSize;
-      const text = clip(lab.text, size, lab.avail, tw);
+      const roleLabel = lab.sharedRole && `${lab.text}（${lab.sharedRole}）`;
+      const text = roleLabel && tw(roleLabel, size) <= lab.avail
+        ? roleLabel : clip(lab.text, size, lab.avail, tw);
       if (!text) continue;
       const boxH = lab.headerH ?? titleH;
       layers.labels.push(el("text", {
@@ -353,23 +401,29 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
 
   // ── 5. 编制胶囊（方案 B · 对称圆徽印：左双环「官」徽起 + 右内嵌朱砂 ✕ 止徽）
   for (const c of geo.capsules) {
+    const w = c.strokeWidth ?? 10.2;
+    const linecap = c.openStart || c.openEnd ? "butt" : "round";
     const nodes = [
-      el("path", { d: c.d, fill: "none", stroke: PAL.staffStroke, "stroke-width": 12.2, "stroke-linecap": "round" }),
-      el("path", { d: c.d, fill: "none", stroke: PAL.staffFill, "stroke-width": 10.2, "stroke-linecap": "round" }),
+      el("path", { d: c.d, fill: "none", stroke: PAL.staffStroke, "stroke-width": w+2, "stroke-linecap": linecap }),
+      el("path", { d: c.d, fill: "none", stroke: PAL.staffFill, "stroke-width": w, "stroke-linecap": linecap }),
     ];
-    if (c.startAttested) {
+    if (Boolean(c.openStart) !== Boolean(c.openEnd)) {
+      const cx = c.openStart ? c.x1 : c.x0, cy = c.openStart ? c.yEnd : c.y;
+      nodes.push(el("circle",{cx,cy,r:w/2+1,fill:PAL.staffStroke}),el("circle",{cx,cy,r:w/2,fill:PAL.staffFill}));
+    }
+    if (!c.openStart && c.startAttested) {
       nodes.push(
         el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: "#fcfaf5", stroke: "#4e2f4c", "stroke-width": 1.35 }),
         el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 4.3, fill: PAL.staffStroke }),
         el("text", { x: c.x0 + 0.5, y: c.y + 2.2, "text-anchor": "middle", "font-size": 5.6, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: "官" }),
       );
-    } else {
+    } else if (!c.openStart) {
       nodes.push(
         el("circle", { cx: c.x0 + 1, cy: c.y, r: 4.6, fill: PAL.staffStroke }),
         el("text", { x: c.x0 + 1, y: c.y + 2.4, "text-anchor": "middle", "font-size": 5.8, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: "官" }),
       );
     }
-    if (c.endAbolished && (c.x1 - c.x0) >= 22) {
+    if (!c.openEnd && c.endAbolished) {
       const ex = c.x1 - 0.5;
       const ey = c.yEnd ?? c.y;
       nodes.push(
@@ -567,10 +621,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       if (isDuty && rb.isVeinFlow) {
         const u = Number.isFinite(rb.arrowU) ? rb.arrowU : 0.5;
         const v = 1 - u;
-        const mx = (rb.xs + rb.xe) / 2;
-        const cx = v * v * v * rb.xs + 3 * v * v * u * mx + 3 * v * u * u * mx + u * u * u * rb.xe;
+        const dx = rb.xe - rb.xs;
+        const cx = rb.xs + u * dx;
         const cy = v * v * v * rb.sy + 3 * v * v * u * rb.sy + 3 * v * u * u * rb.ty + u * u * u * rb.ty;
-        const dx = 3 * v * v * (mx - rb.xs) + 3 * u * u * (rb.xe - mx);
         const dy = 6 * v * u * (rb.ty - rb.sy);
         const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
         children.push(el("polygon", {
@@ -592,27 +645,39 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
   layers.ruler.push(el("line", { x1: plotLeft, y1: rulerY, x2: plotRight, y2: rulerY, stroke: PAL.muted, "stroke-width": 0.8 }));
   const ticks = [];
   const [r0, r1] = tm.range;
-  const interiorBreaks = geo.breaks.filter((t) => t > r0 + 1e-6 && t < r1 - 1e-6);
-  const candidates = [...new Set([r0, ...interiorBreaks, r1].map((t) => +t.toFixed(4)))].sort((a, b) => a - b);
-  for (const t of candidates) {
-    const px = x(t);
-    if (ticks.length && px - ticks.at(-1).px < 42 && t !== r1) continue;
-    if (t === r1 && ticks.length && px - ticks.at(-1).px < 48) ticks.pop();
-    ticks.push({ t, px });
-  }
+  // 职事增减、移交等不一定改变机构几何。标尺使用实际时间锚点，不用微标避让后的 symbolX。
+  const operationTimes = geo.ruleMarks.filter(mark => {
+    if (!Number.isFinite(mark.moment) || Math.abs(x(mark.moment) - mark.x) > 1e-6) return false;
+    return mark.rows.every(row => {
+      const precision = row.timeBasis?.status ?? row.sourceTime?.time_type ?? row.time_type;
+      if (precision && precision !== "exact") return false;
+      if (/未载|未详|不详|推定|未定/.test(row.time || "")) return false;
+      const anchors = mark.anchors.filter(a => a.row === row);
+      return anchors.length > 0 && ["source", "target"].every(side =>
+        (row[side + "Ids"] || []).every(id => anchors.some(a => a.role === side && a.id === id)));
+    });
+  }).map(mark => mark.moment);
+  const interiorBreaks = [...new Set([...geo.breaks, ...operationTimes])]
+    .filter(t => t > r0 + 1e-6 && t < r1 - 1e-6).sort((a, b) => a - b);
+  const candidates = [...new Set([r0, ...interiorBreaks, r1])].sort((a, b) => a - b);
   const formatBoundTick = (tk) => {
-    if (Math.abs(tk.t - r0) < 1e-4 && r0 <= 960.5) {
-      const nextYr = interiorBreaks.length ? Math.floor(interiorBreaks[0]) : 976;
-      return nextYr > 960 && nextYr <= 1022 ? `960–${nextYr}` : "960–976";
-    }
-    if (Math.abs(tk.t - r1) < 1e-4 && r1 >= 1278.5) {
+    if (Math.abs(tk.t - r1) < 1e-4 && r1 === 1280) {
       const prevYr = interiorBreaks.length ? Math.floor(interiorBreaks.at(-1)) : Math.floor(r0);
       return prevYr < 1279 ? `${prevYr}–1279` : "宋末";
     }
-    return tm.labelOf(tk.t);
+    return (tm.tickLabelOf || tm.labelOf)(tk.t);
   };
+  // 端点优先，按实际标签区间避让。无法区分月日的同年刻度只标一次。
+  for (const t of candidates) {
+    const px = x(t), label = formatBoundTick({t});
+    const w = tw(label,10), left = px - (t === r0 ? 0 : t === r1 ? w : w/2);
+    if (t === r1) {
+      while (ticks.length > 1 && ticks.at(-1).right + 8 > left) ticks.pop();
+    } else if (ticks.length && (ticks.at(-1).label === label || ticks.at(-1).right + 8 > left)) continue;
+    ticks.push({ t, px, label, right:left+w });
+  }
   for (const tk of ticks) {
-    const label = formatBoundTick(tk);
+    const label = tk.label;
     layers.ruler.push(el("line", { x1: tk.px, y1: rulerY - 3, x2: tk.px, y2: rulerY + 3, stroke: PAL.muted, "stroke-width": 0.8 }));
     layers.ruler.push(el("text", { x: tk.px, y: rulerY - 6, "text-anchor": tk.t === r1 ? "end" : tk.t === r0 ? "start" : "middle", "font-size": 10, fill: PAL.muted, "font-family": YEAR_FONT }, { text: label }));
     layers.grid.push(el("line", { x1: tk.px, y1: rulerY + 4, x2: tk.px, y2: geo.contentBottom + 6, stroke: PAL.grid, "stroke-width": 0.7, "stroke-dasharray": "2 3" }));
@@ -648,11 +713,14 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     }
   }
 
-  const hasVeins = geo.veins.length > 0;
-  const hasDutyRibbons = geo.ribbons.some((r) => r.kind === "duty" || r.kind === "duty_shared");
+  const depictedDuties = new Set(geo.veins.flatMap(v => v.ruleKeys || []));
   for (const mark of geo.ruleMarks) {
-    layers.callouts.push(drawRuleMark(mark, { el, g, palette: PAL, font: FONT, suppressDutyOverlay: hasVeins || hasDutyRibbons }));
+    const suppressDutyOverlay = depictedDuties.has(mark.key) || (mark.code === 15 && geo.ribbons.some(({kind,tr}) =>
+      kind === (mark.rule.kind === "duty_transfer" ? "duty" : mark.rule.kind) && tr.eventId != null && tr.eventId === mark.eventId &&
+      tr.moment === mark.moment && mark.rows.some(r => r.targetIds.includes(tr.dutyId))));
+    layers.callouts.push(drawRuleMark(mark, { el, g, palette: PAL, font: FONT, suppressDutyOverlay }));
   }
+  if (drawConcurrentFrames(tm,geo,layers,{x,el,g,palette:PAL,extraDefs}).size) used.add("shared");
 
   // ── 10. 模型透视（X-Ray）解剖叠加层：直观展示「稳态片 S_k」与「共享膨胀交界缝 Δ_k = [x⁻, x⁺]」
   if (geo.xray) {
@@ -765,11 +833,6 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
   return { layers, used, extraDefs: extraDefs.join("") };
 }
 
-function sCurveD(xa, ya, xb, yb) {
-  const mx = (xa + xb) / 2;
-  return `C${mx},${ya} ${mx},${yb} ${xb},${yb}`;
-}
-
 export { sCurveYAt };
 
 /** 离线导出：场景 → SVG 字符串。 */
@@ -806,6 +869,8 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     ["abolish", "罢废 / 暂止"],
     ["rename", "改名"],
     ["bend", "进出上级"],
+    ["shared", "两上级共同统辖"],
+    ["unframed", "隶属时间未定"],
     ["merge", "并入 / 分出流带"],
     ["reorganize", "改置"],
     ["duty", "职事脉线"],
@@ -832,6 +897,10 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
       el("text", { x: sx + 11, y: sy + 4.2, "text-anchor": "middle", "font-size": 5.8, fill: PAL.ink, "font-family": FONT }, { text: "改名" }),
     );
     else if (key === "bend") nodes.push(el("path", { d: `M${sx},${sy + 8} C${sx + 10},${sy + 8} ${sx + 10},${sy + 1} ${sx + 20},${sy + 1}`, fill: "none", stroke: PAL.bandStroke, "stroke-width": 1.1 }));
+    else if (key === "unframed") nodes.push(el("rect", { x:sx, y:sy, width:18, height:10,
+      fill:PAL.band, stroke:PAL.bandStroke, "stroke-dasharray":"2 2" }));
+    else if (key === "shared") nodes.push(el("rect", { x:sx, y:sy, width:18, height:10,
+      fill:"url(#tv-shared-frame-hatch)", stroke:PAL.frameStroke, "stroke-width":0.8 }));
     else if (key === "merge") nodes.push(
       el("path", { d: `M${sx},${sy + 6} L${sx},${sy + 10} C${sx + 9},${sy + 10} ${sx + 9},${sy + 9} ${sx + 20},${sy + 9} L${sx + 20},${sy + 1} L${sx + 6},${sy + 1} L${sx + 6},${sy + 4} C${sx + 4},${sy + 4} ${sx + 3},${sy + 6} ${sx},${sy + 6} Z`, fill: PAL.band, stroke: PAL.bandStroke, "stroke-width": 0.85 }),
     );

@@ -1,4 +1,12 @@
 import { evidenceHighlightTerms, mentionNames, entityDictionaryOriginal, uniqueEvidenceCitations } from "./dictionary.js";
+import {
+  REVIEW_STATES,
+  inferEventTypeFromChangeTypes,
+  inferRelationSubtypeFromChangeTypes,
+  normalizeChangeType,
+  parseEditableChangeTypes,
+  splitChangeTypes,
+} from "../../../shared/change_taxonomy.js";
 
 /**
  * @module relation_basis
@@ -87,8 +95,7 @@ export function timepointBasisHighlightTerms(text, point, quotations = [], { ent
  * 关系证据原文与端点辞典词条合并组装工具：优先呈现关系自身引文出处，必要时并列两端实体词条供对照。
  */
 function relationIdFromKey(key) {
-  const match = /^R(\d+)$/.exec(String(key || ""));
-  return match ? Number(match[1]) : null;
+  return /^R(\d+|tmp:.+)$/.exec(String(key || ""))?.[1] ?? null;
 }
 
 // plain：不加“【来源词条n】”与书名页码标题行，每段正文末尾注一行“——《宋代官制辞典》第n页“某”条”。
@@ -161,7 +168,7 @@ export function relationshipSourceOriginal(data = {}, evidenceKeys = [], { plain
     count: 0,
     text: sourceLabels.length
       ? `构建记录标注来源为${sourceLabels.join("、")}，但未匹配到可展示的完整辞典词条原文。`
-      : "该关系没有 BuildRecords 来源记录，无法展示完整词条原文。",
+      : "该关系暂无可展示的来源词条原文。",
   };
 }
 
@@ -242,7 +249,7 @@ export function relationBasisPayload({ source: parent, target: child, via = null
   const pointIds = new Set();
   for (const row of data.timelineRelations || []) {
     if (!relationIds.some(id => String(id) === String(row.id))) continue;
-    for (const pointId of [row.subject_id, row.object_id]) {
+    for (const pointId of [row.subject_tp_id ?? row.subject_id, row.object_tp_id ?? row.object_id]) {
       if (pointId != null) pointIds.add(pointId);
     }
   }
@@ -351,10 +358,27 @@ export const DUTY_STATE_OPTIONS = [
   { value: 'none', label: '无职事（名存实废）' },
   { value: 'added', label: '新增职事' },
 ];
-// 时间线记载（Timepoints）行内编辑可改的字段；机构另有职事状态，官职另有官员类型与品级
+// 变化分类核查状态（Timepoints / Relationships.change_review_status）
+export const CHANGE_REVIEW_STATUS_OPTIONS = [
+  { value: '', label: '未标注（空）' },
+  ...REVIEW_STATES.map(value => ({ value, label: value })),
+];
+// 时间线记载（Timepoints）行内编辑可改的字段；机构改用新变化细类/核查状态与职事状态，官职另有官员类型与品级
 export const TIMEPOINT_EDIT_FIELDS = ['time', 'event', 'event_type', 'lifecycle_effect', 'attr_category'];
-export const INSTITUTION_TIMEPOINT_FIELDS = ['duty_state'];
+export const INSTITUTION_TIMEPOINT_FIELDS = ['change_type', 'change_group', 'change_review_status', 'duty_state'];
 export const OFFICER_TIMEPOINT_FIELDS = ['attr_officer_type', 'attr_grade'];
+const V2_SUBVARIANT_TYPE_COMPAT = {
+  机构兼管: '多头统属／兼管',
+  设置: '始置',
+  机构职事移交: '机构职事移交与共掌',
+  官职职事移交: '官职职事移交与共掌',
+  机构同期共掌: '机构职事移交与共掌',
+  官职同期共掌: '官职职事移交与共掌',
+};
+function normalizeEditableChangeInput(raw) {
+  return splitChangeTypes(raw).map(tok => V2_SUBVARIANT_TYPE_COMPAT[tok] || tok).join('、');
+}
+const NULLABLE_TIMEPOINT_FIELDS = new Set(['duty_state', 'change_type', 'change_group', 'change_review_status']);
 /**
  * 构建修改单条时间线记载（时间点）的草稿操作载荷，只提交与原值不同的字段。
  * @param {{ point: object, form: object, reason?: string, entityType?: string, entityTitle?: string }} params 原时间点、表单值、校订理由与所属实体
@@ -372,12 +396,37 @@ export function buildTimepointEdit({ point, form = {}, reason, entityType = '', 
   if ('event_type' in values && !EVENT_TYPE_OPTIONS.some(item => item.value === values.event_type)) throw new Error('请选择有效的事件类型');
   if ('lifecycle_effect' in values && !LIFECYCLE_EFFECT_OPTIONS.some(item => item.value === values.lifecycle_effect)) throw new Error('请选择有效的存废影响');
   if ('duty_state' in values && !DUTY_STATE_OPTIONS.some(item => item.value === values.duty_state)) throw new Error('请选择有效的职事状态');
-  // 原文纪年以 time 字段为准；载荷里的 raw_time 只是它的展示副本
-  const original = key => String((key === 'time' ? point.time ?? point.raw_time : point[key]) ?? '').trim();
+  if ('change_review_status' in values && values.change_review_status && !REVIEW_STATES.includes(values.change_review_status)) {
+    throw new Error('请选择有效的核查状态');
+  }
+  // 原文纪年兼容 V2 raw_time / summary / grade / office_role 与前端字段别名
+  const original = key => {
+    if (key === 'time') return String((point.time ?? point.raw_time) ?? '').trim();
+    if (key === 'event') return String((point.event ?? point.summary) ?? '').trim();
+    if (key === 'attr_grade') return String((point.attr_grade ?? point.grade) ?? '').trim();
+    if (key === 'attr_officer_type') return String((point.attr_officer_type ?? point.office_role ?? point.personnel_track) ?? '').trim();
+    return String(point[key] ?? '').trim();
+  };
+  if ('change_type' in values) {
+    const parsed = parseEditableChangeTypes(normalizeEditableChangeInput(values.change_type), {
+      fallbackGroup: values.change_group || original('change_group'),
+    });
+    values.change_type = parsed.type;
+    values.change_group = parsed.group;
+    const typeChanged = values.change_type !== original('change_type');
+    if (typeChanged && !('change_review_status' in values)) {
+      values.change_review_status = parsed.suggestedStatus;
+    }
+    // 机构表单不暴露旧 event_type；改了新细类时在底层静默保持旧字段兼容
+    if (typeChanged && !('event_type' in values)) {
+      const inferred = inferEventTypeFromChangeTypes(parsed.type);
+      if (inferred) values.event_type = inferred;
+    }
+  }
   const after = Object.fromEntries(
     Object.entries(values)
       .filter(([key, value]) => value !== original(key))
-      .map(([key, value]) => [key, key === 'duty_state' && !value ? null : value]),
+      .map(([key, value]) => [key, NULLABLE_TIMEPOINT_FIELDS.has(key) && !value ? null : value]),
   );
   if (!Object.keys(after).length) throw new Error('记载字段尚未修改');
   const label = `修改记载 T${point.id}${entityTitle ? `（${entityTitle}）` : ''}`;
@@ -406,6 +455,27 @@ export function endpointDefaults(subtype, side) {
   const item = RELATION_SUBTYPES.find(entry => entry.value === subtype);
   return item ? { event_type: item.eventType, lifecycle_effect: side === 'subject_id' ? item.source : item.target } : { event_type: 'record', lifecycle_effect: 'preserve' };
 }
+/**
+ * 根据新标准变化细类与主体/客体端位置返回新建端点时间点的默认 `event_type` 与 `lifecycle_effect`。
+ * @param {string} changeType 标准变化细类（支持顿号多选）
+ * @param {'subject_id'|'object_id'} side 端点键名
+ * @returns {{ event_type: string, lifecycle_effect: string }}
+ */
+export function endpointDefaultsForChangeType(changeType, side) {
+  const first = splitChangeTypes(changeType).map(tok => normalizeChangeType(tok).type)[0] || '';
+  if (!first) return { event_type: 'record', lifecycle_effect: 'preserve' };
+  const eventType = inferEventTypeFromChangeTypes(first) || 'record';
+  if (['改名', '改置', '合成新机构', '整体拆分为新机构'].includes(first)) {
+    return { event_type: eventType, lifecycle_effect: side === 'subject_id' ? 'deactivate' : 'activate' };
+  }
+  if (first === '并入既有机构') {
+    return { event_type: eventType, lifecycle_effect: side === 'subject_id' ? 'deactivate' : 'preserve' };
+  }
+  if (first === '分出独立机构') {
+    return { event_type: eventType, lifecycle_effect: side === 'subject_id' ? 'preserve' : 'activate' };
+  }
+  return { event_type: eventType, lifecycle_effect: 'preserve' };
+}
 // 变化类型选填：留空记为未分类
 /**
  * 校验并规整关系子类型枚举字符串，非法值抛出错误。
@@ -427,16 +497,16 @@ export function selectionRelationIds(selection) {
   if (selection?.kind !== 'relation') return [];
   return [...new Set([
     selection.id,
-    ...(selection.item?.evidenceKeys || []).map(key => /^R(\d+)$/.exec(String(key))?.[1]),
+    ...(selection.item?.evidenceKeys || []).map(relationIdFromKey),
   ].filter(id => id != null && id !== '').map(String))];
 }
 /**
- * 判断给定关系大类是否支持前端内联编辑（上下级机构、编制隶属、前后演变）。
+ * 判断给定关系大类是否支持前端内联编辑（上下级机构、编制隶属、前后演变、兼管）。
  * @param {string} type 关系类型名称
  * @returns {boolean} 是否支持编辑
  */
 export function relationEditable(type) {
-  return ['上下级机构', '编制隶属', '前后演变'].includes(type);
+  return ['上下级机构', '编制隶属', '前后演变', '兼管'].includes(type);
 }
 /**
  * 提取数据集中全部有效实体时间点选项列表供关系端点下拉选择。
@@ -452,7 +522,7 @@ export function relationEndpointOptions(data) {
     return [{
       ...point, entityId: /^\d+$/.test(entityId) ? Number(entityId) : entityId, entityType: entities.get(entityId)?.type,
       entityTitle: entities.get(entityId)?.title || `实体 ${entityId}`,
-      label: `${entities.get(entityId)?.title || entityId} · ${point.raw_time || point.time || '时间未载'} · ${point.event || '记载'} [${point.id}]`,
+      label: `${entities.get(entityId)?.title || entityId} · ${point.raw_time || point.time || '时间未载'} · ${point.summary || point.event || '记载'} [${point.id}]`,
     }];
   })));
 }
@@ -489,15 +559,51 @@ export function buildRelationEdit({ relation, data, action = 'update', form = {}
     const type = relation.relation_type;
     if (type === '上下级机构' && (source.entityType !== '机构' || target.entityType !== '机构')) throw new Error('上下级关系两端必须都是机构');
     if (type === '上下级机构' && source.entityId === target.entityId) throw new Error('机构不能作为自己的上级');
+    if (type === '兼管' && (!['机构', '官职'].includes(source.entityType) || target.entityType !== '机构')) throw new Error('兼管关系须由机构或官职指向机构');
+    if (type === '兼管' && source.entityId === target.entityId) throw new Error('机构不能兼管自身');
     if (type === '编制隶属' && (source.entityType !== '机构' || target.entityType !== '官职')) throw new Error('编制隶属必须由机构指向官职');
     if (type === '前后演变' && source.entityType !== target.entityType) throw new Error('前后演变两端须为相同实体类型');
-    if (type === '前后演变') values.relation_subtype = checkedSubtype(form.relation_subtype);
+    if (type === '前后演变' || type === '兼管') {
+      if ('change_type' in form) {
+        const parsed = parseEditableChangeTypes(normalizeEditableChangeInput(form.change_type), {
+          fallbackGroup: form.change_group || relation.change_group || '',
+        });
+        values.change_type = parsed.type || null;
+        values.change_group = parsed.group || null;
+        if ('change_review_status' in form) {
+          const status = String(form.change_review_status ?? '').trim();
+          if (status && !REVIEW_STATES.includes(status)) throw new Error('请选择有效的核查状态');
+          values.change_review_status = status || null;
+        } else if (String(values.change_type ?? '') !== String(relation.change_type ?? '')) {
+          values.change_review_status = parsed.suggestedStatus || null;
+        }
+        if (type === '前后演变' && !('relation_subtype' in form)) {
+          if (String(values.change_type ?? '') !== String(relation.change_type ?? '')) {
+            values.relation_subtype = inferRelationSubtypeFromChangeTypes(parsed.type);
+          }
+        }
+      } else if ('change_review_status' in form) {
+        const status = String(form.change_review_status ?? '').trim();
+        if (status && !REVIEW_STATES.includes(status)) throw new Error('请选择有效的核查状态');
+        values.change_review_status = status || null;
+      }
+      if (type === '前后演变' && 'relation_subtype' in form) {
+        values.relation_subtype = checkedSubtype(form.relation_subtype);
+      }
+    }
     if (type === '编制隶属') {
       // Historical quotas can be prose or ranges; never coerce them into NaN.
       values.staff_quota = String(form.staff_quota ?? '').trim() || null;
       values.staff_type = String(form.staff_type ?? '').trim() || null;
     }
-    operation.after = Object.fromEntries(Object.entries(values).filter(([key, value]) => String(value ?? '') !== String(relation[key] ?? '')));
+    const originalRelField = key => {
+      if (key === 'subject_id') return relation.subject_tp_id ?? relation.subject_id;
+      if (key === 'object_id') return relation.object_tp_id ?? relation.object_id;
+      if (key === 'staff_quota') return relation.quota_text ?? relation.staff_quota;
+      if (key === 'staff_type') return relation.staff_role ?? relation.staff_type;
+      return relation[key];
+    };
+    operation.after = Object.fromEntries(Object.entries(values).filter(([key, value]) => String(value ?? '') !== String(originalRelField(key) ?? '')));
     if (!Object.keys(operation.after).length && proof?.mode !== 'new') throw new Error('关系字段尚未修改');
   }
   return { label: `${action === 'delete' ? '删除' : '修改'}${relation.relation_type}关系 #${relation.id}`, reason: why, operations: [operation] };
@@ -545,16 +651,38 @@ export function buildRelationCreate({ data, form = {}, reason, evidence, newTime
   if (String(source.id) === String(target.id)) throw new Error('来源和目标不能是同一时间点');
   if (type === '上下级机构' && (source.entityType !== '机构' || target.entityType !== '机构')) throw new Error('上下级关系两端必须都是机构');
   if (type === '上下级机构' && source.entityId === target.entityId) throw new Error('机构不能作为自己的上级');
+  if (type === '兼管' && (!['机构', '官职'].includes(source.entityType) || target.entityType !== '机构')) throw new Error('兼管关系须由机构或官职指向机构');
+  if (type === '兼管' && source.entityId === target.entityId) throw new Error('机构不能兼管自身');
   if (type === '编制隶属' && (source.entityType !== '机构' || target.entityType !== '官职')) throw new Error('编制隶属必须由机构指向官职');
   if (type === '前后演变' && source.entityType !== target.entityType) throw new Error('前后演变两端须为相同实体类型');
   const after = { relation_type: type, subject_id: source.id, object_id: target.id };
-  if (type === '前后演变' && checkedSubtype(form.relation_subtype)) after.relation_subtype = checkedSubtype(form.relation_subtype);
+  if (type === '前后演变' || type === '兼管') {
+    if ('change_type' in form && String(form.change_type ?? '').trim()) {
+      const parsed = parseEditableChangeTypes(normalizeEditableChangeInput(form.change_type), { fallbackGroup: form.change_group || '' });
+      after.change_type = parsed.type;
+      after.change_group = parsed.group;
+      const status = String(form.change_review_status ?? '').trim();
+      if (status && !REVIEW_STATES.includes(status)) throw new Error('请选择有效的核查状态');
+      after.change_review_status = status || parsed.suggestedStatus;
+      if (type === '前后演变' && !('relation_subtype' in form)) {
+        const inferred = inferRelationSubtypeFromChangeTypes(parsed.type);
+        if (inferred) after.relation_subtype = inferred;
+      }
+    } else if ('change_review_status' in form && String(form.change_review_status ?? '').trim()) {
+      const status = String(form.change_review_status).trim();
+      if (!REVIEW_STATES.includes(status)) throw new Error('请选择有效的核查状态');
+      after.change_review_status = status;
+    }
+    if (type === '前后演变' && 'relation_subtype' in form && checkedSubtype(form.relation_subtype)) {
+      after.relation_subtype = checkedSubtype(form.relation_subtype);
+    }
+  }
   if (type === '编制隶属') {
     after.staff_quota = String(form.staff_quota ?? '').trim() || null;
     after.staff_type = String(form.staff_type ?? '').trim() || null;
   }
   const existing = [...(data?.timelineRelations || []), ...(data?.changeRelations || [])];
-  if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String(row.staff_quota ?? '').trim() === String(after.staff_quota ?? '') && String(row.staff_type ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
+  if (existing.some(row => row._revision_status !== 'deleted' && row.relation_type === type && String(row.subject_tp_id ?? row.subject_id ?? row.source_timepoint_id) === String(after.subject_id) && String(row.object_tp_id ?? row.object_id ?? row.target_timepoint_id) === String(after.object_id) && String((row.quota_text ?? row.staff_quota) ?? '').trim() === String(after.staff_quota ?? '') && String((row.staff_role ?? row.staff_type) ?? '').trim() === String(after.staff_type ?? ''))) throw new Error('相同关系记录已存在，请编辑原关系');
   return { label: `新增${type}关系`, reason: String(reason ?? '').trim(), operations: [...operations, { action: 'insert', target_table: 'Relationships', after, evidence: proofs }] };
 }
 
@@ -580,7 +708,7 @@ export function relationCreateSelection(data, ids = [], type = null) {
   if (selected.length === 1) {
     const entity = selected[0];
     if (result.relation_type === '编制隶属') result[entity.type === '机构' ? 'subjectEntityId' : 'objectEntityId'] = entity.id;
-    else if (result.relation_type === '前后演变' || entity.type === '机构') result.subjectEntityId = entity.id;
+    else if (result.relation_type === '前后演变' || result.relation_type === '兼管' || entity.type === '机构') result.subjectEntityId = entity.id;
     return result;
   }
   let [source, target] = selected;
@@ -589,6 +717,9 @@ export function relationCreateSelection(data, ids = [], type = null) {
     if (source.type === '官职') [source, target] = [target, source];
   } else if (result.relation_type === '上下级机构') {
     if (source.type !== '机构' || target.type !== '机构') return result;
+  } else if (result.relation_type === '兼管') {
+    if (source.type === '官职' && target.type === '官职') return result;
+    if (target.type === '官职') [source, target] = [target, source];
   } else if (source.type !== target.type) return result;
   return { ...result, subjectEntityId: source.id, objectEntityId: target.id };
 }

@@ -45,50 +45,475 @@ const timeOf = (point) => Object.fromEntries(timeFields.map((key) => [key, point
 
 const READ_EVIDENCE = String.raw`
 import json, sqlite3, sys
-db, request = sys.argv[1], json.loads(sys.argv[2])
+from collections import defaultdict
+db, request = sys.argv[1], json.load(sys.stdin)
+sys.path.insert(0, sys.argv[2])
+from evolution_atomic import (
+    derive_relation_classification,
+    derive_timepoint_classification,
+    duty_transfers,
+    format_v2_quota,
+    index_atomic_operations,
+    match_relation_atomic_ops,
+    match_timepoint_atomic_ops,
+    read_atomic_operations,
+    synthetic_undated_institution_timepoint,
+)
+from formal_model_api import resolve_data_conflicts_from_conn
+
 con = sqlite3.connect('file:' + db + '?mode=ro', uri=True)
 con.row_factory = sqlite3.Row
 con.execute('BEGIN')
+
 def select_ids(table, ids, column='id', extra=''):
     out = []
-    ids = sorted(set(ids))
+    ids = sorted({int(x) for x in ids if isinstance(x, int) or (isinstance(x, str) and x.isdigit())})
     for start in range(0, len(ids), 400):
         part = ids[start:start+400]
         query = 'SELECT * FROM ' + table + ' WHERE ' + column + ' IN (' + ','.join('?' for _ in part) + ')' + extra
         out.extend(dict(r) for r in con.execute(query, part))
     return out
-orgs = request['orgs']
-officials = request['officials']
-linked = select_ids('Relationships', request['links'])
-relations = {r['id']: r for r in linked}
-for start in range(0, len(orgs), 300):
-    part = orgs[start:start+300]
-    if not part: continue
+
+orgs = [int(x) for x in request['orgs']]
+officials = [int(x) for x in request['officials']]
+
+rel_cols_probe = {r[1] for r in con.execute('PRAGMA table_info(Relationships)')}
+if 'subject_tp_id' not in rel_cols_probe:
+    # Legacy V1 formal database compatibility (subject_id / object_id)
+    linked = select_ids('Relationships', [x for x in request['links'] if isinstance(x, int)])
+    relations = {int(r['id']): r for r in linked}
+    for start in range(0, len(orgs), 300):
+        part = orgs[start:start+300]
+        if not part:
+            continue
+        marks = ','.join('?' for _ in part)
+        query = (
+            "SELECT r.* FROM Relationships r "
+            "JOIN Timepoints s ON s.id = r.subject_id "
+            "JOIN Timepoints o ON o.id = r.object_id "
+            "WHERE (r.relation_type = '上下级机构' AND o.entity_id IN (" + marks + ")) "
+            "   OR (r.relation_type = '编制隶属' AND s.entity_id IN (" + marks + "))"
+        )
+        for row in con.execute(query, part + part):
+            relations[int(row['id'])] = dict(row)
+    visible = set(request['visibleRelations']) - retracted_rids
+    relations = {k: v for k, v in relations.items() if k in visible}
+    points = select_ids('Timepoints', orgs + officials, 'entity_id')
+    point_by_id = {int(r['id']): r for r in points}
+    ep_ids = [r[k] for r in relations.values() for k in ('subject_id', 'object_id') if r.get(k) is not None]
+    for row in select_ids('Timepoints', ep_ids):
+        point_by_id[int(row['id'])] = row
+    relations = {
+        k: v for k, v in relations.items()
+        if v['relation_type'] != '编制隶属' or point_by_id[int(v['object_id'])]['entity_id'] in officials
+    }
+    citations = {}
+    for table, ids, prefix in [('Timepoints', point_by_id, 'T'), ('Relationships', relations, 'R')]:
+        for row in select_ids('Citations', ids, 'target_id', " AND target_table='" + table + "'"):
+            citations.setdefault(prefix + str(row['target_id']), []).append(row)
+    build_records = {}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='BuildRecords'").fetchone():
+        for row in select_ids('BuildRecords', relations, 'target_id', " AND target_table='Relationships'"):
+            build_records.setdefault('R' + str(row['target_id']), []).append(row)
+    v1_res = {
+        'dutyNames': {},
+        'unresolvedTransferIds': [],
+        'atomicOperations': [],
+        'timepoints': sorted(point_by_id.values(), key=lambda r: r['id']),
+        'relations': sorted(relations.values(), key=lambda r: r['id']),
+        'citations': citations,
+        'buildRecords': build_records,
+        'dataConflicts': [],
+    }
+    con.rollback()
+    con.close()
+    print(json.dumps(v1_res, ensure_ascii=False))
+    sys.exit(0)
+
+retracted_rids = set()
+retracted_tids = set()
+if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ConflictAdjudications'").fetchone():
+    for adj in con.execute("SELECT retract_relation_ids_json, retract_timepoint_ids_json FROM ConflictAdjudications WHERE verdict='retract_erroneous' AND confidence='high'"):
+        try:
+            for x in json.loads(adj['retract_relation_ids_json'] or '[]'):
+                retracted_rids.add(int(x))
+        except Exception:
+            pass
+        try:
+            for x in json.loads(adj['retract_timepoint_ids_json'] or '[]'):
+                retracted_tids.add(int(x))
+        except Exception:
+            pass
+
+all_ops = [
+    op for op in read_atomic_operations(con)
+    if op.get('relationId') not in retracted_rids and op.get('timepointId') not in retracted_tids
+]
+ops_by_rel, ops_by_tp, ops_by_ev = index_atomic_operations(all_ops)
+
+ent_cols = {r[1] for r in con.execute('PRAGMA table_info(Entities)')}
+ent_sel = ', '.join(c if c in ent_cols else f'NULL AS {c}' for c in ('id', 'title', 'type', 'canonical_entity_id', 'inst_category', 'source_entry_id'))
+ent_by_id = {}
+raw_c = {}
+valid_e = set()
+for er in con.execute(f'SELECT {ent_sel} FROM Entities'):
+    eid = int(er['id'])
+    ent_by_id[eid] = dict(er)
+    valid_e.add(eid)
+    raw_c[eid] = int(er['canonical_entity_id']) if er['canonical_entity_id'] is not None else eid
+
+def resolve_all(mapping):
+    out = {}
+    for eid in valid_e:
+        cur = eid
+        seen = {cur}
+        while cur in mapping and mapping[cur] != cur and mapping[cur] in valid_e and mapping[cur] not in seen:
+            cur = mapping[cur]
+            seen.add(cur)
+        out[eid] = cur
+    return out
+
+initial_c = resolve_all(raw_c)
+rel_cols = {r[1] for r in con.execute('PRAGMA table_info(Relationships)')}
+ev_col = 'r.event_id' if 'event_id' in rel_cols else 'NULL AS event_id'
+rename_pairs = []
+for rrow in con.execute(
+    f'SELECT r.id AS rid, {ev_col}, r.relation_type, ts.entity_id AS s_eid, to_.entity_id AS o_eid '
+    'FROM Relationships r '
+    'JOIN Timepoints ts ON r.subject_tp_id = ts.id '
+    'JOIN Timepoints to_ ON r.object_tp_id = to_.id '
+    "WHERE r.relation_type = '前后演变' AND ts.entity_id != to_.entity_id ORDER BY r.id"
+):
+    rid, s_eid, o_eid = int(rrow['rid']), int(rrow['s_eid']), int(rrow['o_eid'])
+    if rid in retracted_rids:
+        continue
+    matched = match_relation_atomic_ops(rid, rrow['event_id'], rrow['relation_type'], s_eid, o_eid, ops_by_rel, ops_by_ev, canonical_map=None)
+    if not matched and initial_c.get(s_eid, s_eid) != initial_c.get(o_eid, o_eid):
+        matched = match_relation_atomic_ops(rid, rrow['event_id'], rrow['relation_type'], s_eid, o_eid, ops_by_rel, ops_by_ev, canonical_map=initial_c)
+    _, sc, _, ct, _ = derive_relation_classification(rrow['relation_type'], matched)
+    if sc == 22 or ct == '机构改名' or any(o.get('subtypeCode') == 22 or o.get('subtypeLabel') == '机构改名' for o in matched):
+        rename_pairs.append((s_eid, o_eid))
+
+final_c = initial_c
+changed = bool(rename_pairs)
+while changed:
+    changed = False
+    for s_eid, o_eid in rename_pairs:
+        cs, co = final_c.get(s_eid, s_eid), final_c.get(o_eid, o_eid)
+        if cs != co:
+            continue
+        if s_eid == cs and o_eid != cs:
+            raw_c[o_eid] = o_eid
+        elif o_eid == cs and s_eid != cs:
+            raw_c[s_eid] = s_eid
+        else:
+            raw_c[o_eid] = o_eid
+        final_c = resolve_all(raw_c)
+        changed = True
+
+canonical_map = {}
+aliases_by_canon = {}
+for eid, cur in final_c.items():
+    canonical_map[eid] = cur
+    aliases_by_canon.setdefault(cur, []).append(eid)
+
+def expand_ids(id_list):
+    out = []
+    seen = set()
+    for x in id_list:
+        for alias_id in aliases_by_canon.get(x, [x]):
+            if alias_id not in seen:
+                seen.add(alias_id)
+                out.append(alias_id)
+    return out
+
+expanded_orgs = expand_ids(orgs)
+expanded_officials = expand_ids(officials)
+
+real_link_ids = [x for x in request['links'] if isinstance(x, int) and x < 9_000_000 and x not in retracted_rids]
+linked = select_ids('Relationships', real_link_ids)
+raw_relations = {
+    int(r['id']): r
+    for r in linked
+    if int(r['id']) not in retracted_rids
+    and int(r['subject_tp_id']) not in retracted_tids
+    and int(r['object_tp_id']) not in retracted_tids
+}
+for start in range(0, len(expanded_orgs), 300):
+    part = expanded_orgs[start:start+300]
+    if not part:
+        continue
     marks = ','.join('?' for _ in part)
-    query = '''SELECT r.* FROM Relationships r JOIN Timepoints s ON s.id=r.subject_id JOIN Timepoints o ON o.id=r.object_id
-      WHERE (r.relation_type='上下级机构' AND o.entity_id IN (''' + marks + '''))
-         OR (r.relation_type='编制隶属' AND s.entity_id IN (''' + marks + '))'
-    for row in con.execute(query, part + part): relations[row['id']] = dict(row)
-# Core API is authoritative for currently visible relationship IDs, including soft deletion.
-visible = set(request['visibleRelations'])
-relations = {k:v for k,v in relations.items() if k in visible}
-points = select_ids('Timepoints', orgs + officials, 'entity_id')
-point_by_id = {r['id']:r for r in points}
-for row in select_ids('Timepoints', [r[k] for r in relations.values() for k in ('subject_id','object_id')]):
-    point_by_id[row['id']] = row
-relations = {k:v for k,v in relations.items() if v['relation_type'] != '编制隶属' or point_by_id[v['object_id']]['entity_id'] in officials}
+    query = '''SELECT r.* FROM Relationships r
+      JOIN Timepoints s ON s.id = r.subject_tp_id
+      JOIN Timepoints o ON o.id = r.object_tp_id
+      WHERE (r.relation_type = '上下级机构' AND o.entity_id IN (''' + marks + '''))
+         OR (r.relation_type = '编制隶属' AND s.entity_id IN (''' + marks + '))'
+    for row in con.execute(query, part + part):
+        rid_i = int(row['id'])
+        if rid_i in retracted_rids or int(row['subject_tp_id']) in retracted_tids or int(row['object_tp_id']) in retracted_tids:
+            continue
+        raw_relations[rid_i] = dict(row)
+
+# Pair E_D duty transfers identically to payload_builder
+transfers = list(duty_transfers(all_ops, canonical_map))
+by_old_endpoints = {}
+for tr in transfers:
+    by_old_endpoints.setdefault((tr['subject_id'], tr['object_id']), []).append(tr)
+unresolved_legacy = set()
+for old in request.get('transferStates', []):
+    matches = by_old_endpoints.get((old.get('source_timepoint_id'), old.get('target_timepoint_id')), [])
+    matches = [tr for tr in matches if old.get('duty_id') in (None, tr['dutyId'])]
+    if len(matches) == 1:
+        transfers.append(dict(matches[0], id=old['id']))
+    elif not any(tr['id'] == old['id'] for tr in matches):
+        unresolved_legacy.add(old['id'])
+
+# Gather raw Timepoints for expanded entities + relation endpoints + transfer endpoints
+raw_tp_rows = {}
+for r in select_ids('Timepoints', expanded_orgs + expanded_officials, 'entity_id'):
+    if int(r['id']) in retracted_tids:
+        continue
+    raw_tp_rows[int(r['id'])] = r
+endpoint_tp_ids = [
+    int(r[k])
+    for r in raw_relations.values()
+    for k in ('subject_tp_id', 'object_tp_id')
+    if r.get(k) is not None and int(r[k]) not in retracted_tids
+] + [
+    int(tr[k])
+    for tr in transfers
+    for k in ('subject_id', 'object_id')
+    if tr.get(k) is not None and int(tr[k]) not in retracted_tids
+]
+for r in select_ids('Timepoints', endpoint_tp_ids):
+    if int(r['id']) in retracted_tids:
+        continue
+    raw_tp_rows[int(r['id'])] = r
+
+has_events_tbl = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Events'").fetchone())
+events_by_id = {}
+if has_events_tbl:
+    needed_ev_ids = [r['event_id'] for r in raw_tp_rows.values() if r.get('event_id') is not None]
+    for erow in select_ids('Events', needed_ev_ids):
+        events_by_id[int(erow['id'])] = erow
+
+point_by_id = {}
+for tid, r in raw_tp_rows.items():
+    raw_eid = int(r['entity_id'])
+    canon_eid = canonical_map.get(raw_eid, raw_eid)
+    ent_row = ent_by_id.get(raw_eid)
+    canon_row = ent_by_id.get(canon_eid) or ent_row
+    title = (ent_row['title'] if ent_row else '') or ''
+    inst_cat = (
+        (canon_row['inst_category'] if canon_row and canon_row.get('inst_category') else None)
+        or (ent_row['inst_category'] if ent_row else None)
+        or ''
+    )
+    ev_id = int(r['event_id']) if r.get('event_id') is not None else None
+    ev_row = events_by_id.get(ev_id) if ev_id is not None else None
+    raw_time = r.get('raw_time') or (ev_row.get('raw_time') if ev_row else '') or ''
+    event_text = r.get('summary') or (ev_row.get('summary') if ev_row else '') or f'{title}记录'
+    tp_ops = match_timepoint_atomic_ops(tid, raw_eid, ev_id, ops_by_tp, ops_by_ev, canonical_map)
+    ev_type, cg, ct, rev_status = derive_timepoint_classification(tp_ops, r.get('lifecycle_effect'))
+    office_role = r.get('office_role') or ''
+    point_by_id[tid] = {
+        'id': tid,
+        'entity_id': canon_eid,
+        'event_id': ev_id,
+        'time': raw_time,
+        'raw_time': raw_time,
+        'event': event_text,
+        'event_type': ev_type,
+        'lifecycle_effect': r.get('lifecycle_effect') or 'attest',
+        'attr_category': inst_cat,
+        'attr_officer_type': office_role,
+        'attr_grade': r.get('grade') or '',
+        'attr_nature': office_role,
+        'attr_system': r.get('personnel_track') or '',
+        'duty_state': r.get('duty_state') or '',
+        'change_group': cg,
+        'change_type': ct,
+        'change_review_status': rev_status,
+    }
+
+# Synthesize deterministic 8_000_000 + eid timepoint for 0-TP canonical institutions in orgs
+entities_with_tps = {pt['entity_id'] for pt in point_by_id.values()}
+for org_id in orgs:
+    erow = ent_by_id.get(org_id)
+    if erow and erow.get('type') == '机构' and org_id not in entities_with_tps:
+        syn = synthetic_undated_institution_timepoint(org_id, erow.get('title') or str(org_id), erow.get('inst_category'))
+        point_by_id[syn['id']] = syn
+
+relations = {}
+for rid, r in raw_relations.items():
+    sub_tp = int(r['subject_tp_id'])
+    obj_tp = int(r['object_tp_id'])
+    raw_s = raw_tp_rows[sub_tp]['entity_id'] if sub_tp in raw_tp_rows else point_by_id[sub_tp]['entity_id']
+    raw_o = raw_tp_rows[obj_tp]['entity_id'] if obj_tp in raw_tp_rows else point_by_id[obj_tp]['entity_id']
+    ev_id = int(r['event_id']) if r.get('event_id') is not None else None
+    rel_type = r['relation_type']
+    matched_ops = match_relation_atomic_ops(rid, ev_id, rel_type, raw_s, raw_o, ops_by_rel, ops_by_ev, canonical_map)
+    r_sub, sc, cg, ct, rev_status = derive_relation_classification(rel_type, matched_ops)
+    staff_quota, quantity_kind = format_v2_quota(r.get('quota_min'), r.get('quota_max'), r.get('quota_text'))
+    first_lbl = next((o.get('subtypeLabel') for o in matched_ops if o.get('subtypeLabel')), '')
+    relations[rid] = {
+        'id': rid,
+        'event_id': ev_id,
+        'subject_id': sub_tp,
+        'object_id': obj_tp,
+        'relation_type': rel_type,
+        'relation_subtype': r_sub,
+        'edge_action': r.get('edge_action'),
+        'control_mode': r.get('control_mode'),
+        'staff_quota': staff_quota,
+        'staff_type': r.get('staff_role') or '',
+        'staff_role': r.get('staff_role'),
+        'quota_text': r.get('quota_text'),
+        'quantity_kind': quantity_kind,
+        'subtype_code': sc,
+        'subtype_label': first_lbl,
+        'change_group': cg,
+        'change_type': ct,
+        'change_review_status': rev_status,
+        'atomic_operations': matched_ops,
+    }
+
+for tr in transfers:
+    relations[tr['id']] = dict(
+        id=tr['id'],
+        subject_id=tr['subject_id'],
+        object_id=tr['object_id'],
+        relation_type='职掌·移交',
+        relation_subtype='职掌·移交',
+        change_group='职责与职掌变化',
+        change_type=tr['subtypeLabel'],
+        change_review_status='auto_v2',
+        subtype_code=tr['subtypeCode'],
+        subtype_label=tr['subtypeLabel'],
+        duty_name=tr['dutyName'],
+        duty_id=tr['dutyId'],
+        event_id=tr['eventId'],
+        staff_quota=None,
+        staff_type='',
+        atomic_operations=tr['atomicOperations'],
+    )
+
+visible = set(request['visibleRelations']) - retracted_rids
+relations = {
+    k: v for k, v in relations.items()
+    if k in visible and (v['relation_type'] != '编制隶属' or point_by_id[v['object_id']]['entity_id'] in officials)
+}
+
+org_set = set(orgs)
+rel_set = set(relations.keys())
+data_conflicts = []
+for item in resolve_data_conflicts_from_conn(con, canonical_map=canonical_map):
+    if (item['entityId'] in org_set) or bool(set(item['participantEntityIds']) & org_set) or (item['relationId'] in rel_set):
+        data_conflicts.append({
+            'id': item['id'],
+            'entity_id': item['entityId'],
+            'timepoint_id': item['timepointId'],
+            'relation_id': item['relationId'],
+            'conflict_type': item['conflictType'],
+            'summary': item['summary'],
+            'resolution_status': item['resolutionStatus'],
+        })
+
+def format_cite(row):
+    did = int(row['dict_entry_id']) if row.get('dict_entry_id') is not None else None
+    return {
+        'id': int(row['id']),
+        'target_table': row.get('target_table'),
+        'target_id': int(row['target_id']),
+        'dict_entry_id': did,
+        'source_doc_id': row.get('source_doc_id'),
+        'citation': row.get('citation') or '',
+        'quotation': row.get('quotation') or '',
+        'note': f'dict_entry_id={did}' if did else '',
+        'conflict_flag': 0,
+    }
+
 citations = {}
-for table, ids, prefix in [('Timepoints',point_by_id,'T'),('Relationships',relations,'R')]:
-    for row in select_ids('Citations', ids, 'target_id', " AND target_table='"+table+"'"):
-        citations.setdefault(prefix+str(row['target_id']),[]).append(row)
-build_records = {}
-if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='BuildRecords'").fetchone():
-    for row in select_ids('BuildRecords', relations, 'target_id', " AND target_table='Relationships'"):
-        build_records.setdefault('R'+str(row['target_id']),[]).append(row)
-result = {'timepoints': sorted(point_by_id.values(),key=lambda r:r['id']), 'relations': sorted(relations.values(),key=lambda r:r['id']), 'citations':citations, 'buildRecords':build_records}
+real_tp_ids = [tid for tid in point_by_id if tid < 8_000_000]
+real_rel_ids = [rid for rid in relations if rid < 9_000_000]
+for table, ids, prefix in [('Timepoints', real_tp_ids, 'T'), ('Relationships', real_rel_ids, 'R')]:
+    for row in select_ids('Citations', ids, 'target_id', " AND target_table='" + table + "'"):
+        citations.setdefault(prefix + str(row['target_id']), []).append(format_cite(row))
+
+# Fallback via Events citations when direct Citations row is absent
+missing_tp_evs = {
+    point_by_id[tid]['event_id']
+    for tid in real_tp_ids
+    if f'T{tid}' not in citations and point_by_id[tid].get('event_id') is not None
+}
+missing_rel_evs = {
+    relations[rid]['event_id']
+    for rid in real_rel_ids
+    if f'R{rid}' not in citations and relations[rid].get('event_id') is not None
+}
+fallback_evs = sorted({x for x in (missing_tp_evs | missing_rel_evs) if x is not None})
+if fallback_evs:
+    ev_cites = defaultdict(list)
+    for row in select_ids('Citations', fallback_evs, 'target_id', " AND target_table='Events'"):
+        ev_cites[int(row['target_id'])].append(format_cite(row))
+    for tid in real_tp_ids:
+        ev_id = point_by_id[tid].get('event_id')
+        if f'T{tid}' not in citations and ev_id in ev_cites:
+            citations[f'T{tid}'] = list(ev_cites[ev_id])
+    for rid in real_rel_ids:
+        ev_id = relations[rid].get('event_id')
+        if f'R{rid}' not in citations and ev_id in ev_cites:
+            citations[f'R{rid}'] = list(ev_cites[ev_id])
+
+def permitted(op):
+    return op['relationId'] is None or op['relationId'] in visible
+
+matched_rel_op_ids = {op['id'] for r in relations.values() for op in r.get('atomic_operations', ())}
+selected = [
+    op for op in all_ops
+    if permitted(op) and (op['timepointId'] in point_by_id or op['relationId'] in relations or op['id'] in matched_rel_op_ids)
+]
+selected_ids = {op['id'] for op in selected}
+selected_events = {op['eventId'] for op in selected if op['eventId'] is not None}
+selected = [op for op in all_ops if permitted(op) and (op['id'] in selected_ids or op['eventId'] in selected_events)]
+
+action_cites = {}
+for row in select_ids('Citations', [op['id'] for op in selected], 'target_id', " AND target_table='AtomicOperations'"):
+    action_cites.setdefault(int(row['target_id']), []).append(format_cite(row))
+for op in selected:
+    op['citations'] = action_cites.get(op['id'], [])
+for tr in transfers:
+    if tr['id'] in relations:
+        ordered = {}
+        for op in tr['atomicOperations']:
+            ordered.update({c['id']: c for c in action_cites.get(op['id'], [])})
+        citations['R' + str(tr['id'])] = list(ordered.values())
+
+duty_ids = set()
+for op in selected:
+    if op['edgeKind'] == 'E_D':
+        duty_ids.update(op['targetIds'])
+    if op['payload'].get('domain') == 'duty':
+        duty_ids.update(op['sourceIds'] + op['targetIds'])
+duty_names = {}
+if duty_ids and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Duties'").fetchone():
+    numeric_duty_ids = [did for did in duty_ids if isinstance(did, int)]
+    duty_names = {row['id']: row['canonical_name'] for row in select_ids('Duties', numeric_duty_ids)}
+
+result = {
+    'dutyNames': duty_names,
+    'unresolvedTransferIds': sorted(unresolved_legacy),
+    'atomicOperations': selected,
+    'timepoints': sorted(point_by_id.values(), key=lambda r: r['id']),
+    'relations': sorted(relations.values(), key=lambda r: r['id']),
+    'citations': citations,
+    'buildRecords': {},
+    'dataConflicts': data_conflicts,
+}
 con.rollback()
 con.close()
-print(json.dumps(result,ensure_ascii=False))
+print(json.dumps(result, ensure_ascii=False))
 `;
 
 /**
@@ -110,8 +535,11 @@ function visibleRelationIds(core) {
  * @returns {object} 数据库原始时间点、关系与引用证据包
  */
 export function readDatabaseEvidence(db, direct, core) {
-  const request = { orgs: direct.orgs.map((org) => org.id), officials: [...new Set(direct.staff.map((staff) => staff.official))], links: direct.links.map((link) => link.id), visibleRelations: visibleRelationIds(core) };
-  const result = spawnSync("python3", ["-c", READ_EVIDENCE, path.resolve(db), JSON.stringify(request)], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const request = { orgs: direct.orgs.map((org) => org.id), officials: [...new Set(direct.staff.map((staff) => staff.official))], links: direct.links.map((link) => link.id), visibleRelations: visibleRelationIds(core),
+    transferStates: (core.changeRelations || []).filter(r => r.relation_type === "职掌·移交").map(
+      ({ id, source_timepoint_id, target_timepoint_id, duty_id }) => ({ id, source_timepoint_id, target_timepoint_id, duty_id })),
+  };
+  const result = spawnSync("python3", ["-c", READ_EVIDENCE, path.resolve(db), fileURLToPath(new URL("../../backend/", import.meta.url))], { input: JSON.stringify(request), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (result.status !== 0) throw new Error(`只读证据查询失败：${result.stderr || result.error || result.status}`);
   return JSON.parse(result.stdout);
 }
@@ -124,6 +552,13 @@ export function readDatabaseEvidence(db, direct, core) {
  * @returns {object} 校订补全后的沿革数据副本
  */
 export function correctDirectData(original, core, evidence) {
+  // 只绑定本条事实与自己的证据；别处改稿或引文返回顺序变化不应重开检核。
+  const factVersion = (fields, citations) => createHash("sha256")
+    .update(JSON.stringify([fields, citations.map(c =>
+      [c.id, c.dict_entry_id, c.source_doc_id, c.citation, c.quotation]).sort((a,b) => a[0] - b[0])]))
+    .digest("hex");
+  const pointVersion = point => factVersion([point.entity_id, point.event_id, point.time, point.event,
+    point.lifecycle_effect, timeOf(point)], point.citations);
   const out = clone(original);
   const corePoints = new Map(Object.entries(core.timepoints || {}).flatMap(([entityId, points]) => points.map((point) => [point.id, { ...point, entity_id: Number(entityId) }])));
   const points = new Map();
@@ -141,24 +576,54 @@ export function correctDirectData(original, core, evidence) {
     byEntity.get(point.entity_id).push(point);
   }
   out.entityTitles = Object.fromEntries(core.entities.map((entity) => [entity.id, entity.title]));
+  out.dutyNames = evidence.dutyNames || {};
+  const opsByPoint = new Map();
+  out.atomicOperations = (evidence.atomicOperations || []).map((op) => {
+    const point = points.get(op.timepointId) ?? corePoints.get(op.timepointId);
+    const action = { ...op, entityId: point?.entity_id ?? null, time: point?.raw_time || point?.time || "",
+      moment: temporalMoment(point), evidenceKey: `AO${op.id}` };
+    if (op.timepointId != null) {
+      if (!opsByPoint.has(op.timepointId)) opsByPoint.set(op.timepointId, []);
+      opsByPoint.get(op.timepointId).push(action);
+    }
+    return action;
+  });
+  const actionsById = new Map(out.atomicOperations.map(a => [a.id, a]));
+  const unresolved = new Set(evidence.unresolvedTransferIds || []);
+  out.links = out.links.filter(link => !unresolved.has(link.id));
   const relations = new Map();
   for (const row of evidence.relations) {
     const sourcePoint = points.get(row.subject_id);
     const targetPoint = points.get(row.object_id);
     if (!sourcePoint || !targetPoint) throw new Error(`R${row.id} 缺少端点时间点`);
     const basis = relationTemporalBasis(sourcePoint, targetPoint);
+    const actions = (row.atomic_operations || []).map(op => actionsById.get(op.id)).filter(Boolean);
+    const eventIds = new Set(actions.map(op => op.eventId).filter(id => id != null));
+    const codes = new Set(actions.map(op => op.subtypeCode).filter(code => code != null));
+    const code = row.subtype_code ?? (codes.size === 1 ? [...codes][0] : null);
+    const first = actions.find(op => op.subtypeCode === code);
     relations.set(row.id, {
       id: row.id, relationType: row.relation_type, relationSubtype: row.relation_subtype || null,
+      changeGroup: row.change_group || "", changeType: row.change_type || "", changeReviewStatus: row.change_review_status || "",
       source: sourcePoint.entity_id, target: targetPoint.entity_id,
       sourceTitle: out.entityTitles[sourcePoint.entity_id], targetTitle: out.entityTitles[targetPoint.entity_id],
       subjectTimepointId: row.subject_id, objectTimepointId: row.object_id,
       sourcePoint, targetPoint, sourceTime: timeOf(sourcePoint), targetTime: timeOf(targetPoint),
+      factVersion: factVersion([row.subject_id, row.object_id, row.relation_type, row.edge_action,
+        row.relation_subtype, row.event_id, code, pointVersion(sourcePoint), pointVersion(targetPoint)],
+        evidence.citations[`R${row.id}`] || []),
       citations: evidence.citations[`R${row.id}`] || [],
       buildRecords: evidence.buildRecords?.[`R${row.id}`] || [], evidenceKey: `R${row.id}`,
-      staffQuota: row.staff_quota, staffType: row.staff_type, timeBasis: basis,
+      staffQuota: row.staff_quota, staffType: row.staff_type, dutyName: row.duty_name || "",
+      atomicOperations: actions, eventId: row.event_id ?? (eventIds.size === 1 ? [...eventIds][0] : null), dutyId: row.duty_id ?? null,
+      ...(code ? { subtypeCode: Number(code), subtypeLabel: row.subtype_label || first?.subtypeLabel || "", atomicAxis: first?.axis || "", atomicOp: first?.op || "" } : {}),
+      timeBasis: basis,
     });
   }
   out.relationEvidence = Object.fromEntries([...relations].map(([id, relation]) => [`R${id}`, relation]));
+  if (Array.isArray(evidence.dataConflicts) && evidence.dataConflicts.length) {
+    out.dataConflicts = evidence.dataConflicts;
+  }
   const diagnostics = { counts: {}, relationKindChanges: [], unclassifiedRelations: [], nonExactRelations: [], correctedExits: [], mergedUndatedSpans: [], unresolvedLifecycle: [] };
   for (const link of out.links) {
     const relation = relations.get(link.id);
@@ -174,6 +639,9 @@ export function correctDirectData(original, core, evidence) {
       sourceMoment: relation.timeBasis.sourceMoment, targetMoment: relation.timeBasis.targetMoment,
       sameTime: relation.timeBasis.sameTime, temporalStatus: relation.timeBasis.status, timeBasis: relation.timeBasis,
       citations: relation.citations, evidenceKey: relation.evidenceKey,
+      atomicOperations: relation.atomicOperations, eventId: relation.eventId, dutyId: relation.dutyId,
+      ...(relation.dutyName ? { dutyName: relation.dutyName } : {}),
+      ...(relation.subtypeCode ? { subtypeCode: relation.subtypeCode, subtypeLabel: relation.subtypeLabel || "", atomicAxis: relation.atomicAxis || "", atomicOp: relation.atomicOp || "" } : {}),
     });
     const resolution = resolveRelationMoment(link, relation, out.orgs);
     link.moment = resolution.status === "resolved" ? resolution.moment : null;
@@ -199,7 +667,11 @@ export function correctDirectData(original, core, evidence) {
     const point = points.get(event.id);
     if (!point) throw new Error(`图中事件 T${event.id} 不在当前库范围内`);
     const basis = relationTemporalBasis(point, point);
-    return { ...event, time: point.time, event: point.event, type: point.event_type, effect: point.lifecycle_effect,
+    const actions = opsByPoint.get(point.id) || [];
+    const ids = new Set(actions.map(op => op.eventId).filter(id => id != null));
+    return { ...event, atomicOperations: actions, eventId: ids.size === 1 ? [...ids][0] : null, time: point.time, event: point.event, type: point.event_type, effect: point.lifecycle_effect,
+      changeGroup: point.change_group || "", changeType: point.change_type || "", changeReviewStatus: point.change_review_status || "",
+      factVersion: pointVersion(point),
       quotes: point.citations.map((citation) => ({ ...citation })), citations: point.citations,
       sourceTime: timeOf(point), timeBasis: basis, evidenceIds: [`T${point.id}`, ...point.citations.map((citation) => `C${citation.id}`)] };
   };
@@ -207,6 +679,7 @@ export function correctDirectData(original, core, evidence) {
     const entityPoints = byEntity.get(org.id) || [];
     org.events = (org.events || []).map(eventOf);
     org.undatedEvents = (org.undatedEvents || []).map(eventOf);
+    org.outsideRangeEvents = (org.outsideRangeEvents || []).map((event) => (points.has(event.id) ? eventOf(event) : event));
     org.sourceDisplaySpans ??= clone(org.intervals);
     org.intervals = clone(org.sourceDisplaySpans);
     const orgRelations = hierarchy.filter((relation) => relation.target === org.id);
@@ -283,6 +756,7 @@ export function correctDirectData(original, core, evidence) {
     org.endAttested = Boolean(last?.endAttested);
   }
   for (const staff of out.staff) {
+    staff.events = (staff.events || []).map(eventOf);
     const matching = [...relations.values()].filter((relation) => relation.relationType === "编制隶属" && relation.source === staff.org && relation.target === staff.official);
     staff.evidenceRelationIds = matching.map((relation) => relation.id);
     staff.evidenceKeys = matching.map((relation) => relation.evidenceKey);

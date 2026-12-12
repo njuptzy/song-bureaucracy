@@ -2,7 +2,7 @@ import { readJSON, writeJSON } from "./persistence.js";
 import { normalizeWindow } from "../layout/timeline_layout.js";
 import { ref, computed, watch } from "vue";
 import { buildDataIndexes, createYearSnapshotCache, intraYearStages } from "../domain/transition_model.js";
-import { buildMomentSnapshot } from "../domain/snapshot.js";
+import { buildMomentSnapshot, buildYearSnapshot, augmentSnapshotWithUndated } from "../domain/snapshot.js";
 
 /**
  * 画布浏览状态本地持久化消毒与读写工具：清洗视图模式、年份范围、选中实体及层级展开路径，防止脏缓存破坏状态契约。
@@ -445,7 +445,7 @@ export function createCanvasSession({selection, hierarchy, evolution, compositio
 /** Owns data indexes and bounded snapshot/stage caches for one canvas. */
 export function createCanvasData({getData,selection,getObservedId,yearMin}) {
   let index=buildDataIndexes(getData());
-  const years=createYearSnapshotCache();
+  const years=createYearSnapshotCache({build:(data,year)=>augmentSnapshotWithUndated(data,buildYearSnapshot(data,year))});
   const stages=new Map();
   function rebuild(data) {index=buildDataIndexes(data);}
   function yearSnapshot(year) {return years.get(getData(),year);}
@@ -460,7 +460,7 @@ export function createCanvasData({getData,selection,getObservedId,yearMin}) {
   const currentSnapshot=computed(()=>{
     if (!selection.active.value) return null;
     const moment=activeIntraYearMoment();
-    return moment!=null ? buildMomentSnapshot(getData(),moment) : yearSnapshot(selection.range.value[0]);
+    return moment!=null ? augmentSnapshotWithUndated(getData(),buildMomentSnapshot(getData(),moment)) : yearSnapshot(selection.range.value[0]);
   });
   function intraYearStagesFor(year) {
     const anchor=index.entityMap.get(getObservedId());

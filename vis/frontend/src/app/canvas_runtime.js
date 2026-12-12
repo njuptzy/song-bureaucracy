@@ -38,7 +38,7 @@ export const CANVAS_PROPS = {
   globalUndoAvailable: { type: Boolean, default: false },
   fixedViewMode: { type: String, default: "" },
 };
-export const CANVAS_EVENTS = ["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request", "event-focus-change", "timepoint-edit"];
+export const CANVAS_EVENTS = ["state-change", "selection-change", "detail-entity-change", "global-undo", "hierarchy-reparent", "hierarchy-drag-state", "left-settings-layout", "source-reference", "ready-change", "model-context", "relation-entity-ids", "details-request", "event-focus-change", "timepoint-edit", "inspect-issue", "timeline-agent-context"];
 
 /**
  * 主画布基础设施装配模块：初始化画布响应式状态仓库、索引快照缓存、URL 路由同步与基础舞台表面。
@@ -195,7 +195,8 @@ export function createCanvasControls({ view, selection, settings, expansion, pan
     svg.querySelector('.timetree-view-control')?.remove(); svg.querySelector('.comparison-view-control')?.remove();
     headerControls.styleCompactViewTabs(svg); headerControls.bindViewLabels(svg);
     bindCategoryControls(svg, { selectedCategory: sidebar.selectedCategory(),
-      interactive: view.mode.value === 'hierarchy' && !view.institutionEvolutionActive.value, onSelect: selectCategory });
+      interactive: view.mode.value === 'hierarchy' && !view.institutionEvolutionActive.value, onSelect: selectCategory,
+      categoryBadges: sidebar.categoryBadges?.() ?? null });
     settingsControls.bindSpaceAwareExpansionControl(svg); settingsControls.bindHierarchyAnimationControl(svg);
   }
   return { ...headerControls, ...settingsControls, activateHeaderView, selectCategory, toggleVirtualNodeVisibility,
@@ -361,7 +362,7 @@ export function createCanvasRenderer({ surface, status, prepare, layout, layers,
       for (const method of ['__syncTimelineSelectionStyle','__moveTimelineSelection','__syncSpaceAwareExpansionControl','__syncHierarchyAnimationControl','__syncVirtualNodeVisibilityControl']) svg[method]?.();
       controls.steps(svg);
     }
-    layers.changeMarks(svg); layers.yearStages(svg); layers.persistExpansion();
+    layers.changeMarks(svg); layers.queryHistogram?.(svg); layers.yearStages(svg); layers.persistExpansion();
     if (mount) { controls.fold(svg); surface.setLive(svg); layers.warp(svg); layers.positionIframe(); }
   }
   function refresh(options={}) {

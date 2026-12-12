@@ -8,7 +8,8 @@
  *   3. 全局谱系纵向拓扑序比较器 compareLineageOrder(aId, bId, t)，在求高之前一次性确定
  *      所有 #10 并入的 fromBelow 与 #05 析出的 toBelow，彻底切断「高度 ↔ 方向」循环依赖。
  */
-import { EPS_T } from "./track_model.js";
+import { MOMENT_EPS as EPS_T } from "./track_model.js";
+import { wholeTransforms } from "./center_transforms.js";
 
 export const realSegsOf = (lin) => (lin?.segments || []).filter((s) => !s.stub);
 
@@ -32,6 +33,7 @@ export function runIntervalsOf(lin) {
 export function optimizeLaneOrder({
   lanes,
   memberIdsList,
+  laneOfAt = null,
   subRankOf = () => 0.5,
   transitions = [],
   releaseEdges = [],
@@ -42,10 +44,20 @@ export function optimizeLaneOrder({
   if (n <= 1) return lanes.map((_, i) => i);
   const laneOfLin = new Map();
   memberIdsList.forEach((set, idx) => { for (const id of set) laneOfLin.set(id, idx); });
+  const resolveLane = (linId, t) => {
+    if (laneOfAt) {
+      const idx = laneOfAt(linId, t);
+      if (idx != null) return idx;
+    }
+    return laneOfLin.get(linId);
+  };
 
   const edges = [];
+  const extInEdges = [];
+  const extOutEdges = [];
   for (const tr of transitions) {
-    const a = laneOfLin.get(tr.source), b = laneOfLin.get(tr.target);
+    if (tr.shape === "duty" || tr.shape === "duty_shared") continue;
+    const a = resolveLane(tr.source, tr.moment - 1e-4), b = resolveLane(tr.target, tr.moment + 1e-4);
     if (a != null && b != null && a !== b) {
       edges.push({
         a,
@@ -54,21 +66,25 @@ export function optimizeLaneOrder({
         subA: subRankOf(tr.source, a, "out", tr),
         subB: subRankOf(tr.target, b, "in", tr),
       });
+    } else if (a == null && b != null) {
+      extInEdges.push({ b, t: tr.moment, extRank: subRankOf(tr.source, null, "out", tr) });
+    } else if (a != null && b == null) {
+      extOutEdges.push({ a, t: tr.moment, extRank: subRankOf(tr.target, null, "in", tr) });
     }
   }
   for (const rel of releaseEdges) {
-    const a = laneOfLin.get(rel.source), b = laneOfLin.get(rel.target);
+    const a = resolveLane(rel.source, rel.t - 1e-4), b = resolveLane(rel.target, rel.t + 1e-4);
     if (a != null && b != null && a !== b) {
       edges.push({ a, b, t: rel.t, subA: 0.5, subB: 0.5 });
     }
   }
   for (const rep of reparentEdges) {
-    const a = laneOfLin.get(rep.from), b = laneOfLin.get(rep.to);
+    const a = resolveLane(rep.from, rep.t - 1e-4), b = resolveLane(rep.to, rep.t + 1e-4);
     if (a != null && b != null && a !== b) {
       edges.push({ a, b, t: rep.t, subA: 0.5, subB: 0.5 });
     }
   }
-  if (!edges.length) return lanes.map((_, i) => i);
+  if (!edges.length && extInEdges.length < 2 && extOutEdges.length < 2) return lanes.map((_, i) => i);
 
   const aliveCache = new Map();
   const isAlive = (laneIdx, t) => {
@@ -99,6 +115,22 @@ export function optimizeLaneOrder({
         const ya2 = pos[e2.a] + (e2.subA ?? 0.5) * 0.4;
         const yb2 = pos[e2.b] + (e2.subB ?? 0.5) * 0.4;
         if ((ya1 - ya2) * (yb1 - yb2) < -1e-6) score += 4;
+      }
+    }
+    for (let i = 0; i < extInEdges.length; i += 1) {
+      const e1 = extInEdges[i];
+      for (let j = i + 1; j < extInEdges.length; j += 1) {
+        const e2 = extInEdges[j];
+        if (Math.abs(e1.t - e2.t) >= EPS_T) continue;
+        if ((e1.extRank - e2.extRank) * (pos[e1.b] - pos[e2.b]) < -1e-6) score += 4;
+      }
+    }
+    for (let i = 0; i < extOutEdges.length; i += 1) {
+      const e1 = extOutEdges[i];
+      for (let j = i + 1; j < extOutEdges.length; j += 1) {
+        const e2 = extOutEdges[j];
+        if (Math.abs(e1.t - e2.t) >= EPS_T) continue;
+        if ((pos[e1.a] - pos[e2.a]) * (e1.extRank - e2.extRank) < -1e-6) score += 4;
       }
     }
     for (let r = 0; r < n; r += 1) score += 0.001 * Math.abs(r - perm[r]);
@@ -239,6 +271,22 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     const perm = optimizeLaneOrder({
       lanes,
       memberIdsList: memberLists,
+      subRankOf: (linId, _laneIdx, dir, tr) => {
+        const lin = lineages.get(linId);
+        if (!lin) return 0.5;
+        const tProbe = dir === "out" ? (tr.moment - 1e-4) : (tr.moment + 1e-4);
+        const seg = segAtTime(lin, tProbe) || segAtTime(lin, tr.moment);
+        if (seg?.container != null) {
+          const plan = siblingPlanByHost.get(seg.container);
+          if (plan) {
+            const r = plan.rankByKid.get(linId) ?? 0;
+            return 0.25 + 0.45 * ((r + 0.5) / Math.max(1, plan.orderedLanes.length));
+          }
+          return 0.45;
+        }
+        if (dir === "out" && tr.shape === "split_out") return 0.92;
+        return 0.5;
+      },
       transitions: tm.transitions,
       releaseEdges,
       reparentEdges,
@@ -251,7 +299,52 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     siblingPlanByHost.set(hostId, { orderedLanes, rankByKid, spansByKid });
   }
 
-  // 辅助：计算某谱系在其顶层泳道内的归一化相对纵秩 [0, 1]（使内嵌子机构出向流优先排在宿主底边分出流上方）
+  // 收集满足「方案 A · 顶侧等宽析出」条件的 #04 分出独立机构目标：
+  // 母体在分出前含活跃内嵌下属（底侧被子框占据），且新生平级目标不接收母体下属的同刻合并流，
+  // 此时将该平级目标排在母体上方泳道，直接从母体无子框的顶缘等宽剥离。
+  const topPeelTargets = new Set();
+  const topPeelHostOf = new Map();
+  const rootTopContainerAt = (linId, t) => {
+    let cur = linId;
+    const seen = new Set();
+    while (cur != null && !seen.has(cur)) {
+      seen.add(cur);
+      const l = lineages.get(cur);
+      const s = l ? (segAtTime(l, t) || realSegsOf(l)[0]) : null;
+      if (!s || s.container == null || !lineages.has(s.container)) return cur;
+      cur = s.container;
+    }
+    return cur;
+  };
+  for (const tr of tm.transitions) {
+    if (tr.shape !== "split_out" || tr.source === tr.target) continue;
+    const u = lineages.get(tr.source), v = lineages.get(tr.target);
+    if (!u || !v || u.role === "frame" || v.role === "frame") continue;
+    if (!realSegsOf(v).every((s) => s.container == null)) continue;
+    const uBefore = segAtTime(u, tr.moment - 1e-4), uAfter = segAtTime(u, tr.moment + 1e-4);
+    const vBefore = segAtTime(v, tr.moment - 1e-4), vAfter = segAtTime(v, tr.moment + 1e-4);
+    if (!uBefore || !uAfter || vBefore || !vAfter) continue;
+    if (uBefore.container != null && lineages.get(uBefore.container)?.role !== "frame") continue;
+    const uKids = childrenOf.get(u.id);
+    const uHasInner = Boolean(uKids && [...uKids].some((k) => {
+      const ks = segAtTime(lineages.get(k), tr.moment - 1e-4);
+      return Boolean(ks && ks.container === u.id);
+    }));
+    if (!uHasInner) continue;
+    // 同缝分出的任一目标若还接收子带，整组走子带侧，由穿带代价决定近远。
+    const receivers = new Set(tm.transitions.filter(other => other.source === u.id
+      && other.shape === "split_out" && Math.abs(other.moment - tr.moment) < EPS_T).map(other => other.target));
+    const receivesFromChild = tm.transitions.some((other) => {
+      if (!receivers.has(other.target) || other.source === u.id || Math.abs(other.moment - tr.moment) > EPS_T) return false;
+      const os = segAtTime(lineages.get(other.source), tr.moment - 1e-4);
+      return Boolean(os && os.container === u.id);
+    });
+    if (receivesFromChild) continue;
+    topPeelTargets.add(v.id);
+    topPeelHostOf.set(v.id, { hostTopId: rootTopContainerAt(u.id, tr.moment - 1e-4), moment: tr.moment });
+  }
+
+  // 辅助：计算某谱系在其顶层泳道内的归一化相对纵秩 [0, 1]（顶侧析出归 0.08，内嵌子机构居中，底侧分出归 0.92）
   const innerRelativeRank = (linId, dir, tr) => {
     const lin = lineages.get(linId);
     if (!lin) return 0.5;
@@ -263,7 +356,9 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
       const total = Math.max(1, plan.orderedLanes.length);
       return 0.25 + 0.45 * ((r + 0.5) / total);
     }
-    if (dir === "out" && tr.shape === "split_out") return 0.92;
+    if (dir === "out" && tr.shape === "split_out") {
+      return topPeelTargets.has(tr.target) ? 0.08 : 0.92;
+    }
     return 0.5;
   };
 
@@ -273,25 +368,63 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     const segs = realSegsOf(lin).filter((seg) => seg.container == null);
     return [x(Math.min(...segs.map((s) => s.start))) - bendW, x(Math.max(...segs.map((s) => s.end))) + bendW];
   };
-  topLineages.sort((a, b) => Number(containsFocus(b.id)) - Number(containsFocus(a.id))
+  // 优先对齐续存主干。聚焦新分支或被并方时，也不把分支翻转到主干上方。
+  const trunks = new Set();
+  for (const tr of tm.transitions) {
+    if (tr.shape !== "split_out" && tr.shape !== "merge_into") continue;
+    const id = tr.shape === "split_out" ? tr.source : tr.target;
+    const lin = lineages.get(id);
+    if (lin && segAtTime(lin, tr.moment - 1e-4) && segAtTime(lin, tr.moment + 1e-4)) trunks.add(id);
+  }
+  const sharedHosts = new Set((tm.sharedFrames || []).map(p => p.parents[0]));
+  // 整拆、合成中的平行支带没有主次，不因当前点击其中一支就将它置顶。
+  const branches = new Set(wholeTransforms(tm).flatMap(g => [...g.branches]));
+  const focusPriority = lin => !branches.has(lin.id) && containsFocus(lin.id);
+  topLineages.sort((a, b) => Number(sharedHosts.has(b.id)) - Number(sharedHosts.has(a.id))
+    || Number(trunks.has(b.id)) - Number(trunks.has(a.id))
+    || Number(focusPriority(b)) - Number(focusPriority(a))
     || Number(b.role === "frame") - Number(a.role === "frame")
-    || topExtent(a)[0] - topExtent(b)[0]);
+    || topExtent(a)[0] - topExtent(b)[0]
+    || String(a.id).localeCompare(String(b.id), "en", {numeric:true}));
 
   const topPureContainers = topLineages.filter((lin) => realSegsOf(lin).every((s) => s.container == null));
   const topMixed = topLineages
     .filter((lin) => realSegsOf(lin).some((s) => s.container != null))
     .sort((a, b) => Number(b.role === "frame") - Number(a.role === "frame") || Number(containsFocus(b.id)) - Number(containsFocus(a.id)));
 
+  const rawAboveLanes = [];
   const rawTopLanes = [];
   for (const lin of topPureContainers) {
     const [a, b] = topExtent(lin);
     const isFoc = containsFocus(lin.id);
-    let lane = rawTopLanes.findIndex((ln) => ln.isFocus === isFoc && ln.items.every(([p, q]) => b < p - 10 || a > q + 10));
-    if (lane < 0) { lane = rawTopLanes.length; rawTopLanes.push({ items: [], spans: [], lins: [], isFocus: isFoc }); }
-    rawTopLanes[lane].items.push([a, b]);
-    rawTopLanes[lane].spans.push(...realSegsOf(lin));
-    rawTopLanes[lane].lins.push(lin);
+    const peelInfo = topPeelHostOf.get(lin.id) || null;
+    const targetBucket = peelInfo ? rawAboveLanes : rawTopLanes;
+    const peelHostId = peelInfo?.hostTopId ?? null;
+    let lane = targetBucket.findIndex((ln) => ln.isFocus === isFoc
+      && (ln.peelHostId ?? null) === peelHostId
+      && ln.items.every(([p, q]) => b < p - 10 || a > q + 10));
+    if (lane < 0) {
+      lane = targetBucket.length;
+      targetBucket.push({ items: [], spans: [], lins: [], isFocus: isFoc, peelHostId });
+    }
+    targetBucket[lane].items.push([a, b]);
+    targetBucket[lane].spans.push(...realSegsOf(lin));
+    targetBucket[lane].lins.push(lin);
   }
+  const rawTopLaneByLin = new Map();
+  rawTopLanes.forEach((ln, idx) => { for (const l of ln.lins) rawTopLaneByLin.set(l.id, idx); });
+  const topLaneAt = (laneByLin) => (linId, t) => {
+    let cur = linId;
+    const seen = new Set();
+    while (cur != null && !seen.has(cur)) {
+      if (laneByLin.has(cur)) return laneByLin.get(cur);
+      seen.add(cur);
+      const lin = lineages.get(cur);
+      const seg = lin ? (segAtTime(lin, t) || segAtTime(lin, t + 2e-4) || segAtTime(lin, t - 2e-4)) : null;
+      cur = (seg?.container != null && seg.container !== cur && lineages.has(seg.container)) ? seg.container : null;
+    }
+    return null;
+  };
   const topPerm = optimizeLaneOrder({
     lanes: rawTopLanes,
     memberIdsList: rawTopLanes.map((ln) => {
@@ -299,13 +432,21 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
       for (const l of ln.lins) for (const id of subtreeLineages(l.id)) set.add(id);
       return set;
     }),
+    laneOfAt: topLaneAt(rawTopLaneByLin),
     subRankOf: (linId, _laneIdx, dir, tr) => innerRelativeRank(linId, dir, tr),
     transitions: tm.transitions,
     releaseEdges,
     reparentEdges,
     pinFirst: rawTopLanes.length > 0 && rawTopLanes[0].isFocus,
   });
-  const orderedPureTopLanes = topPerm.map((idx) => rawTopLanes[idx]);
+  const orderedMainLanes = topPerm.map((idx) => rawTopLanes[idx]);
+  const orderedPureTopLanes = [...orderedMainLanes];
+  for (const aboveLn of rawAboveLanes) {
+    const hostIdx = aboveLn.peelHostId != null
+      ? orderedPureTopLanes.findIndex((ln) => ln.lins.some((l) => l.id === aboveLn.peelHostId))
+      : 0;
+    orderedPureTopLanes.splice(hostIdx >= 0 ? hostIdx : 0, 0, aboveLn);
+  }
 
   // 为任意谱系建立顶层代表泳道秩查询（含 topMixed 通过其隶属宿主或排在后置槽确定的拓扑秩）
   const prelimTopRank = new Map();
@@ -382,6 +523,7 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     topPureContainers,
     topMixed,
     orderedPureTopLanes,
+    topPeelHostOf,
     releaseEdges,
     reparentEdges,
     innerRelativeRank,

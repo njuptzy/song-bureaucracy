@@ -154,20 +154,48 @@ export function checkEvolutionData(raw) {
   const fmtMoment = createCheckerMomentLabeler(orgs, links);
 
   const items = [];
-  const seenIds = new Set();
+  const byIssue = new Map();
+  const eventsById = new Map();
+  for (const org of orgs) for (const ev of org.events || []) {
+    const id = parseTpNum(ev.id ?? ev.evidenceKey);
+    if (id) eventsById.set(id, [org.id, ev.effect, ev.moment, ev.eventId, ev.factVersion]);
+  }
+  const sorted = ids => [...ids].sort((a, b) => a - b);
   const pushItem = (entry) => {
-    if (seenIds.has(entry.id)) return;
-    seenIds.add(entry.id);
+    const existing = byIssue.get(entry.id);
+    if (existing) {
+      // 同一条检核提示可能由多组事实触发，结案必须覆盖全部参与者。
+      for (const field of ["relatedEntityIds", "relationIds", "timepointIds"]) {
+        existing[field] = [...new Set([...existing[field], ...(entry[field] || []).map(Number)
+          .filter(n => Number.isSafeInteger(n) && n > 0)])];
+      }
+      return;
+    }
     const codeMatch = String(entry.rule || "").match(/^(R\d+)/);
     const ruleCode = entry.ruleCode || (codeMatch ? codeMatch[1] : "");
-    items.push({
+    const item = {
       ...entry,
       ruleCode,
       entityId: entry.entityId != null ? Number(entry.entityId) : null,
       relatedEntityIds: [...new Set((entry.relatedEntityIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
       relationIds: [...new Set((entry.relationIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
       timepointIds: [...new Set((entry.timepointIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
+    };
+    byIssue.set(item.id, item);
+    items.push(item);
+  };
+  const bindAdjudication = item => {
+    // id 供人核对；结案仅对当时的事实有效。旧台账没有版本键，保留但不自动豁免。
+    const points = sorted(item.timepointIds).map(id => [id, eventsById.get(id)]);
+    const relations = sorted(item.relationIds).map(id => {
+      const rel = raw.relationEvidence?.["R" + id] ?? linkById.get("id:" + id);
+      return [id, rel?.source, rel?.target, rel?.subjectTimepointId, rel?.objectTimepointId,
+        rel?.eventId, rel?.factVersion, rel?.sourceMoment, rel?.targetMoment,
+        rel?.sourceTime?.year_start, rel?.sourceTime?.year_end, rel?.targetTime?.year_start, rel?.targetTime?.year_end];
     });
+    item.adjudicationKey = item.id + ":v2:" + JSON.stringify([
+      item.rule, item.severity, item.entityId, item.moment, sorted(item.relatedEntityIds), points, relations,
+    ]);
   };
 
   // ── R1: 终止性演化边与后续明确存续（preserve）实证冲突
@@ -372,6 +400,18 @@ export function checkEvolutionData(raw) {
   }
 
   // ── R5: 子图内实体参与定年演变边但缺失有效存续区间（导致只能画虚线短桩或断尾）
+  const rootIdSet = new Set((raw?.meta?.case?.rootIdentityIds || raw?.roots || []).map(Number).filter(Number.isFinite));
+  const isNonRootDescendant = (org) => Boolean(org && !rootIdSet.has(Number(org.id)) && org.scopeRole !== "root");
+  const earliestInScopeStartOfPeers = (peerIds) => {
+    let minS = Infinity;
+    for (const pid of peerIds) {
+      const pSpans = realIntervalsOf(orgMap.get(pid));
+      if (pSpans.length && pSpans[0].parents?.length) {
+        minS = Math.min(minS, pSpans[0].start);
+      }
+    }
+    return Number.isFinite(minS) ? minS : null;
+  };
   for (const org of orgs) {
     if (org.scopeRole === "external") continue;
     if (realIntervalsOf(org).length > 0) continue;
@@ -383,9 +423,14 @@ export function checkEvolutionData(raw) {
     });
     if (!touchedLinks.length) continue;
     const moments = touchedLinks.map(linkMoment).filter(Number.isFinite).sort((a, b) => a - b);
+    const peers = touchedLinks.map((l) => (Number(l.source) === Number(org.id) ? Number(l.target) : Number(l.source)));
+    // 非根下属若全部演变边均早于其关联对象进入当前父视图作用域的起点（scope_entry），属父视图作用域裁剪而非缺失存续区间
+    if (isNonRootDescendant(org)) {
+      const peerEntry = earliestInScopeStartOfPeers(peers);
+      if (peerEntry != null && moments.length && moments.at(-1) < peerEntry - 1.0) continue;
+    }
     const relIds = touchedLinks.map((l) => parseRelNum(l.id ?? l.evidenceKey)).filter(Boolean);
     const tpIds = (org.events || []).map((e) => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean);
-    const peers = touchedLinks.map((l) => (Number(l.source) === Number(org.id) ? Number(l.target) : Number(l.source)));
     pushItem({
       id: `R5:${org.id}`,
       rule: "R5_TRANSITION_WITHOUT_LIFESPAN",
@@ -601,7 +646,7 @@ export function checkEvolutionData(raw) {
       if (hasRestore) continue;
       const tpIds = [
         parseTpNum(dEv.id ?? dEv.evidenceKey),
-        ...laterAlive.slice(0, 4).map((e) => parseTpNum(e.id ?? e.evidenceKey)),
+        ...laterAlive.map((e) => parseTpNum(e.id ?? e.evidenceKey)),
       ].filter(Boolean);
       pushItem({
         id: `R11:${org.id}:${dEv.moment.toFixed(2)}`,
@@ -634,6 +679,8 @@ export function checkEvolutionData(raw) {
       if (!org || !spans.length) continue;
       const insideAny = spans.some((s) => m >= s.start - 1.0 && m <= s.end + 1.0);
       if (insideAny) continue;
+      // 非根下属因隶属关系在某时刻才进入当前父视图作用域（scope_entry），其入域之前已发生的历史演变边不属存续期外错误
+      if (isNonRootDescendant(org) && spans[0].parents?.length && m < spans[0].start - 1.0) continue;
       const rangeStr = spans.map((s) => `${fmtMoment(s.start)}—${fmtMoment(s.end)}`).join("、");
       pushItem({
         id: `R12:${relId || `${srcId}->${tgtId}`}:${eid}`,
@@ -657,10 +704,10 @@ export function checkEvolutionData(raw) {
     const evs = [...(org.events || [])].filter((e) => Number.isFinite(e.moment));
     const acts = evs.filter((e) => e.effect === "activate" && e.moment >= r0 - 1e-6 && e.moment <= r1 + 1e-6);
     const deacts = evs.filter((e) => e.effect === "deactivate" && e.moment >= r0 - 1e-6 && e.moment <= r1 + 1e-6);
-    for (const a of acts) {
-      const clash = deacts.find((d) => Math.abs(d.moment - a.moment) <= EPS_T);
-      if (!clash) continue;
-      const tpIds = [parseTpNum(a.id ?? a.evidenceKey), parseTpNum(clash.id ?? clash.evidenceKey)].filter(Boolean);
+    for (const a of acts.sort((x, y) => x.moment - y.moment)) {
+      const clashes = deacts.filter(d => Math.abs(d.moment - a.moment) <= EPS_T);
+      if (!clashes.length) continue;
+      const tpIds = sorted([a, ...clashes].map(e => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean));
       pushItem({
         id: `R13:clash:${org.id}:${a.moment.toFixed(2)}`,
         rule: "R13_SAME_MOMENT_LIFECYCLE_CLASH",
@@ -828,6 +875,7 @@ export function checkEvolutionData(raw) {
     });
   }
 
+  items.forEach(bindAdjudication);
   // 排序：error 优先于 warning，同级按时间升序
   items.sort((a, b) => {
     const sa = a.severity === "error" ? 0 : 1;

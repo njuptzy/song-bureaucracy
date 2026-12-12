@@ -1,12 +1,16 @@
 <template>
   <main ref="applicationShellRef" class="application-shell">
+    <select class="language-select" :value="locale" :aria-label="t('app.language')" :title="t('app.language')" @change="setLocale($event.target.value)">
+      <option value="zh-CN" lang="zh-CN">中文</option>
+      <option value="en" lang="en">English</option>
+    </select>
     <ApplicationBoundary>
     <component :is="activeCanvas"
       v-if="data"
       ref="canvasRef"
       :data="data"
       :data-version="dataVersion"
-      :draft-version="draftVersion"
+      :draft-version="effectiveDraftVersion"
       :model-result="modelResult"
       @model-context="modelContext = $event"
       :initial-state="canvasState"
@@ -28,25 +32,16 @@
       @timepoint-edit="handleTimepointEdit"
       :timepoint-edit-locked="Boolean(revisionBusy || revisionState?.edit_locked)"
       @event-focus-change="handleEventFocusChange"
+      @inspect-issue="handleInspectIssue"
+      @timeline-agent-context="handleTimelineAgentContext"
       @details-request="(request) => request.entityIds.forEach((id) => void loadEntityDetails(id))"
       @detail-entity-change="handleDetailEntityChange"
       @global-undo="undoCanvasNavigation"
     >
-      <template #source-sidebar><SourceEvidenceSidebar :model-context="modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :relation-filter="sidebarRelationFilter" :focus-entities="evolutionFocusEntities" :focused-id="evolutionFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @entity-delete="addOperation" @relation-save="addRelationOperation" @relation-workspace="workspaceAction" @relation-remove="removeGroup" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" :relation-data="data" :relation-entity-ids="relationEntityIds" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
+      <template #source-sidebar><SourceEvidenceSidebar :revision-key="JSON.stringify([dataVersion, effectiveDraftVersion])" :view-mode="activeViewMode" :canvas-year="activeCanvasYear" :get-view-snapshot="getActiveViewSnapshot" :agent-goal-seed="agentGoalSeed" :model-context="modelContext" @model-result="modelResult = $event" :request="sourceRequest" :cbdb-entity-ids="sidebarEntityIds" :relation-filter="sidebarRelationFilter" :active-focus="sidebarChartFocus" :focus-entities="evolutionFocusEntities" :focused-id="evolutionFocusedId" @focus-entity="showFocusedEntity" :revision-state="revisionState" :revision-busy="revisionBusy" :revision-error="revisionError" :revision-commits="commits" @agent-executed="handleAgentExecuted" @relation-workspace="workspaceAction" @relation-commit="commitRelationDraft" @relation-history="loadRelationHistory" @relation-restore="restoreVersion" @inspect-relation="handleInspectRelation" :relation-data="data" :relation-entity-ids="relationEntityIds" :width="sourceSidebarWidth" @width-change="sourceSidebarWidth = $event" @collapse-change="sourceSidebarCollapsed = $event" /></template>
     </component>
-    <div v-else class="loading">{{ loadError || "正在读取职官数据…" }}</div>
+    <div v-else class="loading">{{ loadError || t('app.loading') }}</div>
     </ApplicationBoundary>
-    <HierarchyRelationEditor v-if="data && canvasReady && (canvasState?.viewMode || 'hierarchy') === 'hierarchy' && leftSettings.visible"
-      :style="hierarchyEditorStyle"
-      :enabled="hierarchyReparentEnabled" :proposal="hierarchyProposal" :dragging="hierarchyDragging"
-      :error="hierarchyReparentError || revisionError" :busy="revisionBusy"
-      :entity-options="hierarchyParentOptions" :candidates="hierarchyCandidates"
-      :state="revisionState" :commits="commits"
-      @toggle="toggleHierarchyReparent" @choose-parent="chooseHierarchyParent"
-      @choose-relation="chooseHierarchyRelation" @preview="previewHierarchyReparent"
-      @cancel="clearHierarchyProposal" @commit="commitDraft" @restore="restoreVersion"
-      @workspace-action="workspaceAction" @remove-group="removeGroup" @history="loadHierarchyHistory"
-    />
   </main>
 </template>
 
@@ -64,9 +59,8 @@ import { useRevisionWorkspace } from "./app/use_revision_workspace.js";
 import { createNavigationStore, readCanvasRoute, initialCanvasRouteState } from "./state/canvas_state.js";
 import { readSourceSidebarWidth, writeSourceSidebarWidth } from "./state/persistence.js";
 import SourceEvidenceSidebar from "./components/SourceEvidenceSidebar.vue";
-import HierarchyRelationEditor from "./components/HierarchyRelationEditor.vue";
 import { readCanvasState } from "./state/canvas_state.js";
-import { revisionRequest } from "./state/services.js";
+import { locale, setLocale, t } from "./text/dict.js";
 
 const sourceSidebarWidth = ref(readSourceSidebarWidth());
 watch(sourceSidebarWidth, (width) => writeSourceSidebarWidth(width));
@@ -172,6 +166,49 @@ const sidebarEntityIds = computed(() =>
 );
 // 左栏时间线点选关系或记载时，右栏关系栏只列对应关系；以最近一次点选为准
 const sidebarRelationFilter = shallowRef(null);
+// 沿革图点选事件或层级图点选关系/时间点时，透传给右栏辞典对读面板做实时置顶与句段高亮
+const eventFocusContext = shallowRef(null);
+const sidebarChartFocus = computed(() => {
+  const sel = selectedFact.value;
+  // 若用户最近显式点选了某条关系（如时间线下的关系子行或层级连线），辞典对读只聚焦该关系，不混入旧事件
+  if (sel?.kind === "relation" && sidebarRelationFilter.value?.kind === "relation") {
+    const relIds = [...new Set(selectionRelationIds(sel).map(String))];
+    if (relIds.length) {
+      return {
+        entityId: sel.entityId ?? null,
+        fromCaseChange: false,
+        label: "",
+        timepointIds: [],
+        relationIds: relIds,
+      };
+    }
+  }
+  const timepointIds = [];
+  const relationIds = [];
+  if (eventFocusContext.value) {
+    const evTps = eventFocusContext.value.evidenceTimepointIds ?? eventFocusContext.value.timepointIds ?? [];
+    const evRels = eventFocusContext.value.evidenceRelationIds ?? eventFocusContext.value.relationIds ?? [];
+    timepointIds.push(...evTps);
+    relationIds.push(...evRels);
+  }
+  if (sel?.kind === "timepoint" && sel.id != null) {
+    timepointIds.push(sel.id);
+  }
+  relationIds.push(...selectionRelationIds(sel));
+  const uniqTimepoints = [...new Set(timepointIds.map(String))];
+  const uniqRelations = [...new Set(relationIds.map(String))];
+  if (!uniqTimepoints.length && !uniqRelations.length && !eventFocusContext.value?.fromCaseChange) {
+    return null;
+  }
+  return {
+    entityId: eventFocusContext.value?.entityId ?? sel?.entityId ?? null,
+    fromCaseChange: Boolean(eventFocusContext.value?.fromCaseChange),
+    label: eventFocusContext.value?.label || "",
+    timepointIds: uniqTimepoints,
+    relationIds: uniqRelations,
+    quotes: [...(eventFocusContext.value?.quotes || [])],
+  };
+});
 
 /**
  * 把左栏时间线记载的行内修改存为修订草稿，并把结果（错误信息或 null）回传给时间线。
@@ -185,11 +222,173 @@ async function handleTimepointEdit(payload, done) {
 
 /**
  * 接收沿革事件焦点变更，令右栏关系栏只列该事件关联的关系；焦点取消时只撤销由事件产生的筛选。
- * @param {{ relationIds: number[] }|null} focus 事件焦点摘要
+ * @param {{ entityId?: number, timepointIds?: number[], relationIds: number[], fromCaseChange?: boolean, label?: string }|null} focus 事件焦点摘要
  */
+function handleInspectRelation(payload) {
+  if (!payload || typeof payload !== "object") return;
+  const id = Number(payload.id);
+  const source = Number(payload.source);
+  const target = Number(payload.target);
+  if (Number.isSafeInteger(id) && id > 0) void loadRelationDetails(id);
+  if (Number.isSafeInteger(source) && source > 0) void loadEntityDetails(source);
+  if (Number.isSafeInteger(target) && target > 0) void loadEntityDetails(target);
+  canvasRef.value?.inspectRelation?.(id, {
+    sourceId: Number.isSafeInteger(source) && source > 0 ? source : null,
+    targetId: Number.isSafeInteger(target) && target > 0 ? target : null,
+  });
+}
+
+const agentGoalSeed = ref(null);
+const adjudicationTick = ref(0);
+const effectiveDraftVersion = computed(() => (
+  adjudicationTick.value ? `${draftVersion.value}@adj${adjudicationTick.value}` : draftVersion.value
+));
+
+async function handleAgentExecuted(preview) {
+  if (!preview) return;
+  if (preview.__adjudicationOnly) {
+    adjudicationTick.value += 1;
+    return;
+  }
+  try {
+    await applyPreview(preview);
+  } catch (reason) {
+    revisionError.value = t('app.versionError', { error: reason.message });
+    return;
+  }
+  if (activeDetailEntityId.value != null) {
+    void loadEntityDetails(activeDetailEntityId.value);
+  }
+}
+
+function handleInspectIssue(issue) {
+  if (!issue || typeof issue !== "object") return;
+  const entityId = Number(issue.entityId);
+  const validEntityId = Number.isSafeInteger(entityId) && entityId > 0 ? entityId : null;
+  const related = (issue.relatedEntityIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  const allEntities = [...new Set([validEntityId, ...related].filter((n) => Number.isSafeInteger(n) && n > 0))];
+  for (const id of allEntities) void loadEntityDetails(id);
+  const relIds = [...new Set([issue.relationId, ...(issue.relationIds || [])].map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
+  for (const rid of relIds) void loadRelationDetails(rid);
+  if (allEntities.length) cbdbEntityIds.value = allEntities;
+
+  const tpIds = (issue.timepointIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  const targetEntityId = validEntityId ?? allEntities[0] ?? null;
+  const resolvedEntityTitle = issue.entityTitle
+    || (data.value?.entities || []).find((e) => Number(e.id) === Number(targetEntityId))?.title
+    || "";
+
+  eventFocusContext.value = {
+    entityId: targetEntityId,
+    year: issue.year ?? null,
+    fromCaseChange: true,
+    label: issue.title || "",
+    timepointIds: tpIds,
+    relationIds: relIds,
+    evidenceTimepointIds: tpIds,
+    evidenceRelationIds: relIds,
+    quotes: [],
+  };
+
+  if (issue.mode === "focus") return;
+
+  const targetRelId = Number.isSafeInteger(Number(issue.relationId)) && Number(issue.relationId) > 0 ? Number(issue.relationId) : null;
+  const focusedRelIds = targetRelId != null ? [targetRelId] : relIds;
+  const sevLabel = issue.severity === "error" ? "冲突" : issue.severity === "warning" ? "待核" : "检核";
+  const ruleDisplay = issue.ruleCode && issue.ruleLabel
+    ? `${issue.ruleCode} ${issue.ruleLabel}`
+    : (issue.ruleCode || issue.ruleLabel || "");
+  const badgeParts = [
+    sevLabel,
+    ruleDisplay,
+    focusedRelIds.length ? focusedRelIds.map((r) => `R${r}`).join("/") : "",
+  ].filter(Boolean);
+
+  const lines = [
+    issue.issueId ? `- 检核项 issue_id：${issue.issueId}` : "",
+    issue.title ? `- 问题：${issue.title}` : "",
+    ruleDisplay ? `- 规则：${ruleDisplay}${issue.timeLabel ? `（${issue.timeLabel}）` : ""}` : "",
+    issue.detail ? `- 说明：${issue.detail}` : "",
+    focusedRelIds.length ? `- 涉及关系：${focusedRelIds.map((r) => `R${r}`).join("、")}` : "",
+    tpIds.length ? `- 涉及时间点：${tpIds.map((t) => `#${t}`).join("、")}` : "",
+  ].filter(Boolean);
+
+  agentGoalSeed.value = {
+    stamp: Date.now(),
+    source: "checker",
+    kind: "issue",
+    autoOpen: true,
+    autoFocus: true,
+    entityId: targetEntityId,
+    entityTitle: resolvedEntityTitle,
+    relatedEntityIds: allEntities,
+    year: issue.year ?? null,
+    issueId: issue.issueId || "",
+    relationId: targetRelId,
+    relationIds: focusedRelIds,
+    timepointIds: tpIds,
+    issueBadge: badgeParts.join(" · "),
+    prompt: `【绘前检核问题背景（若核查确认史料缺载/粒度不足导致无法改库，必须调用 propose_adjudication 返回结构化状态卡；若确属可修数据或结构问题，查清关联实体后直接调用 propose_revision 提交待确认方案卡片）】\n${lines.join("\n")}`,
+  };
+}
+
+const activeViewMode = computed(() => {
+  if (canvasState.value?.institutionEvolutionOn) return "institution-evolution";
+  return canvasState.value?.viewMode || "hierarchy";
+});
+
+const activeCanvasYear = computed(() => {
+  const r = canvasState.value?.selectedRange;
+  if (Array.isArray(r) && r.length && Number.isFinite(Number(r[0]))) {
+    return r[0] === r[1] ? Math.round(Number(r[0])) : null;
+  }
+  return null;
+});
+
+function getActiveViewSnapshot(entityOverride = null, year = null) {
+  return canvasRef.value?.getViewAgentSnapshot?.(entityOverride, year) || "";
+}
+
+function handleTimelineAgentContext(payload) {
+  if (!payload || payload.clear) {
+    if (agentGoalSeed.value?.source === "timeline") {
+      agentGoalSeed.value = { clear: true, source: "timeline", stamp: Date.now() };
+    }
+    return;
+  }
+  const isDirectOpen = payload.source === "canvas_view" || payload.autoOpen === true;
+  agentGoalSeed.value = {
+    ...payload,
+    source: payload.source || "timeline",
+    autoOpen: isDirectOpen,
+    autoFocus: Boolean(payload.autoFocus ?? isDirectOpen),
+    stamp: Date.now(),
+  };
+}
+
 function handleEventFocusChange(focus) {
-  if (focus) sidebarRelationFilter.value = { kind: "event", ids: focus.relationIds.map(String) };
-  else if (sidebarRelationFilter.value?.kind === "event") sidebarRelationFilter.value = null;
+  eventFocusContext.value = focus
+    ? {
+        entityId: focus.entityId,
+        fromCaseChange: Boolean(focus.fromCaseChange),
+        label: focus.label || "",
+        timepointIds: [...(focus.timepointIds || [])],
+        relationIds: [...(focus.relationIds || [])],
+        evidenceTimepointIds: Array.isArray(focus.evidenceTimepointIds)
+          ? [...focus.evidenceTimepointIds]
+          : null,
+        evidenceRelationIds: Array.isArray(focus.evidenceRelationIds)
+          ? [...focus.evidenceRelationIds]
+          : null,
+        quotes: Array.isArray(focus.quotes) ? [...focus.quotes] : [],
+      }
+    : null;
+  if (focus) {
+    sidebarRelationFilter.value = { kind: "event", ids: focus.relationIds.map(String) };
+    if (focus.fromCaseChange) {
+      for (const id of new Set(focus.relationIds)) void loadRelationDetails(id);
+    }
+  } else if (sidebarRelationFilter.value?.kind === "event") sidebarRelationFilter.value = null;
 }
 const evolutionFocusedId = computed(
   () =>
@@ -199,7 +398,7 @@ const evolutionFocusedId = computed(
 );
 const evolutionFocusEntities = computed(() => {
   const titles = new Map((data.value?.entities || []).map((entity) => [Number(entity.id), entity.title]));
-  return (evolutionFocusIds.value || []).map((id) => ({ id, title: titles.get(id) || `机构 ${id}` }));
+  return (evolutionFocusIds.value || []).map((id) => ({ id, title: titles.get(id) || t('app.institution', { id }) }));
 });
 
 /**
@@ -328,19 +527,15 @@ onMounted(async () => {
   updateRevisionPanelGeometry();
   panelResizeObserver = new ResizeObserver(updateRevisionPanelGeometry);
   if (applicationShellRef.value) panelResizeObserver.observe(applicationShellRef.value);
-  const revisionReady = revisionRequest("/api/revisions/draft/preview")
-    .then((preview) => {
-      revisionPreview.value = preview;
-      revisionState.value = preview.state;
-    })
-    .catch((reason) => {
-      revisionError.value = `版本工作区加载失败：${reason.message}`;
-    });
+  const revisionReady = refreshRevision().catch((reason) => {
+    revisionError.value = t('app.versionError', { error: reason.message });
+  });
   await refreshData(true, { beforeFirstPaint: revisionReady });
+  if (applicationDisposed) return;
   try {
     await loadCommits();
   } catch (reason) {
-    revisionError.value = `版本工作区加载失败：${reason.message}`;
+    revisionError.value = t('app.versionError', { error: reason.message });
   }
   if (!applicationDisposed) versionTimer = window.setInterval(refreshData, 30000);
 });
@@ -354,6 +549,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.application-shell { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.application-shell { position: relative; width: 100%; height: 100%; overflow: hidden; overflow: clip; }
+.language-select { position: absolute; inset: 4px 4px auto auto; z-index: 12; max-width: 76px; padding: 2px 4px; border: 1px solid #c4b9a5; border-radius: 3px; color: var(--ink-2); background: var(--paper, #fbfaf7); font: inherit; font-size: 12px; line-height: 1.3; }
 .loading { width: 100%; height: 100%; display: grid; place-items: center; color: var(--ink-2); letter-spacing: 4px; }
 </style>

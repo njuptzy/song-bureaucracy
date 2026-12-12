@@ -776,7 +776,7 @@ function addChange(byEntity, change) {
  * @returns {string} 变迁事件文本
  */
 function changeEventText(timepoint, fallback) {
-  return String(timepoint.event || timepoint.quotation || fallback);
+  return String(timepoint.event || fallback);
 }
 
 /**
@@ -845,7 +845,6 @@ function normalizeExplicitRelations(data, timepointById) {
           ?? first.relation_type ?? first.relationType ?? "前后演变",
       ),
       citationKeys: relationIds.map((id) => `R${id}`),
-      quotation: members.map(({ relation }) => relation.quotation).filter(Boolean).join("；"),
       certainty: "explicit",
       relationId: relationIds.length === 1 ? relationIds[0] : null,
       relationGroupId: groupKey,
@@ -973,7 +972,6 @@ function normalizeLifecycleChanges(data, timepointById) {
         eventTime: item.time || `${year}年`,
         eventText: changeEventText(item, CHANGE_TYPE_LABELS[type]),
         citationKeys: item.id != null ? [`T${item.id}`] : [],
-        quotation: item.quotation || "",
         focusEntityId: entityId,
         key: `lifecycle:${entityId}:${item.id ?? year}:${type}`,
       }));
@@ -1025,7 +1023,6 @@ function normalizeRecordedStructuralChanges(data, timepointById, claimedIds = ne
       eventTime: timepoint.time || `${year}年`,
       eventText: changeEventText(timepoint, CHANGE_TYPE_LABELS[type]),
       citationKeys: timepoint.id != null ? [`T${timepoint.id}`] : [],
-      quotation: timepoint.quotation || "",
       certainty: "explicit",
       focusEntityId: entityId,
       key: `recorded-structure:${entityId}:${timepoint.id ?? year}:${type}`,

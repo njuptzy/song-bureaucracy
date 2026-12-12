@@ -474,36 +474,30 @@ def make_sort_order(year: int, month: int | None, leap: int, day: int | None) ->
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SOURCE = ROOT / "vis/data/song_bureaucracy_best.db"
-DEFAULT_OUTPUT = ROOT / "vis/data/song_bureaucracy_visualization.db"
+DEFAULT_SOURCE = ROOT / "output/v2_clean/full_ch1t12_v2_final/song_bureaucracy_v2.db"
+DEFAULT_OUTPUT = ROOT / "vis/data/song_bureaucracy_v2_normalized.db"
 DEFAULT_REPORT = ROOT / "vis/reports/time-normalization-report.md"
 
 NORMALIZATION_VERSION = "1.7.0"
 
 _UPSERT_NORMALIZED_SQL = """
 INSERT INTO NormalizedTimes (
-    timepoint_id, raw_time, year_start, year_end,
-    month, is_leap_month, day,
-    end_month, end_is_leap_month, end_day,
-    month_text, day_text, end_month_text, end_day_text,
-    sort_order, time_type, parse_note
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    timepoint_id, time_type, year_start, year_end,
+    month, day, is_leap_month,
+    end_month, end_day, end_is_leap_month,
+    sort_order, parse_note
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(timepoint_id) DO UPDATE SET
-    raw_time=excluded.raw_time,
+    time_type=excluded.time_type,
     year_start=excluded.year_start,
     year_end=excluded.year_end,
     month=excluded.month,
-    is_leap_month=excluded.is_leap_month,
     day=excluded.day,
+    is_leap_month=excluded.is_leap_month,
     end_month=excluded.end_month,
-    end_is_leap_month=excluded.end_is_leap_month,
     end_day=excluded.end_day,
-    month_text=excluded.month_text,
-    day_text=excluded.day_text,
-    end_month_text=excluded.end_month_text,
-    end_day_text=excluded.end_day_text,
+    end_is_leap_month=excluded.end_is_leap_month,
     sort_order=excluded.sort_order,
-    time_type=excluded.time_type,
     parse_note=excluded.parse_note
 """
 
@@ -729,6 +723,8 @@ def normalize_time(raw: str) -> Normalized:
         解析后的 `Normalized` 实例。
     """
     raw = raw.strip()
+    if raw in ("", "原文未载", "原文未载时间", "未载", "无载"):
+        return make_undated("原文未载时间")
     if raw in KNOWN_INVALID_TIMES:
         return Normalized(
             None, None, None, 0, None, None, 0, None,
@@ -877,92 +873,73 @@ def create_working_copy(source: Path, output: Path) -> None:
 
 
 def normalized_values(timepoint_id: int, raw_time: str, item: Normalized) -> tuple:
-    """将 `Normalized` 实例展开为与 `NormalizedTimes` 表列顺序一致的参数元组。
-
-    Args:
-        timepoint_id: 时间点主键 ID。
-        raw_time: 原始时间字符串。
-        item: 解析得到的 `Normalized` 实例。
-
-    Returns:
-        可直接绑定 INSERT 语句的 17 元组。
-    """
+    """将 `Normalized` 实例展开为与 V2 `NormalizedTimes` 表列顺序一致的 12 元组。"""
+    del raw_time
     return (
-        timepoint_id, raw_time, item.year_start, item.year_end,
-        item.month, item.is_leap_month, item.day,
-        item.end_month, item.end_is_leap_month, item.end_day,
-        item.month_text, item.day_text,
-        item.end_month_text, item.end_day_text,
-        item.sort_order, item.time_type, item.parse_note,
+        timepoint_id,
+        item.time_type,
+        item.year_start,
+        item.year_end,
+        item.month,
+        item.day,
+        int(bool(item.is_leap_month)),
+        item.end_month,
+        item.end_day,
+        int(bool(item.end_is_leap_month)),
+        item.sort_order,
+        item.parse_note,
     )
 
 
 def create_normalized_times_table(conn: sqlite3.Connection) -> None:
-    """在目标连接中创建带完整性检查约束与索引的 `NormalizedTimes` 派生表。
-
-    Args:
-        conn: SQLite 数据库连接。
-    """
+    """在目标连接中创建与 V2 10 表一致的 `NormalizedTimes` 表与索引。"""
     conn.execute(
         """
         CREATE TABLE NormalizedTimes (
-            timepoint_id INTEGER PRIMARY KEY,
-            raw_time TEXT NOT NULL,
-            year_start INTEGER,
-            year_end INTEGER,
-            month INTEGER,
-            is_leap_month INTEGER NOT NULL DEFAULT 0,
-            day INTEGER,
-            end_month INTEGER,
-            end_is_leap_month INTEGER NOT NULL DEFAULT 0,
-            end_day INTEGER,
-            month_text TEXT,
-            day_text TEXT,
-            end_month_text TEXT,
-            end_day_text TEXT,
-            sort_order INTEGER,
+            timepoint_id INTEGER PRIMARY KEY REFERENCES Timepoints(id),
             time_type TEXT NOT NULL CHECK (
                 time_type IN (
                     'exact', 'range', 'bounded', 'undated', 'pre_song', 'unresolved'
                 )
             ),
-            parse_note TEXT,
-            FOREIGN KEY (timepoint_id) REFERENCES Timepoints(id)
+            year_start INTEGER,
+            year_end INTEGER,
+            month INTEGER,
+            day INTEGER,
+            is_leap_month INTEGER NOT NULL DEFAULT 0,
+            end_month INTEGER,
+            end_day INTEGER,
+            end_is_leap_month INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER,
+            parse_note TEXT
         )
         """
     )
     conn.execute(
-        "CREATE INDEX idx_normalized_times_year ON NormalizedTimes(year_start, sort_order)"
+        "CREATE INDEX IF NOT EXISTS idx_normalized_times_year ON NormalizedTimes(year_start, sort_order)"
     )
     conn.execute(
-        "CREATE INDEX idx_normalized_times_type ON NormalizedTimes(time_type)"
+        "CREATE INDEX IF NOT EXISTS idx_normalized_times_type ON NormalizedTimes(time_type)"
     )
 
 
 def ensure_bounded_schema(conn: sqlite3.Connection) -> None:
-    """检测旧版 `NormalizedTimes` 表的 `CHECK` 约束是否支持 `'bounded'` 类型，不支持时重建该派生表。
-
-    Args:
-        conn: SQLite 数据库连接。
-    """
+    """检测 `NormalizedTimes` 表是否对齐 V2 12 列结构与 `'bounded'` 约束，不符时重建。"""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(NormalizedTimes)")}
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'NormalizedTimes'"
     ).fetchone()
-    if row and "bounded" in (row[0] or ""):
+    if row and "bounded" in (row[0] or "") and "raw_time" not in cols:
         return
     conn.execute("DROP TABLE IF EXISTS NormalizedTimes")
     create_normalized_times_table(conn)
 
 
 def ensure_metadata_table(conn: sqlite3.Connection) -> None:
-    """确保目标库中存在记录时间标准化元数据的 `TimeNormalizationMetadata` 表。
-
-    Args:
-        conn: SQLite 数据库连接。
-    """
+    """确保目标库中存在记录时间标准化元数据的 V2 `SchemaMeta` 表。"""
     conn.execute(
         """
-        CREATE TABLE IF NOT EXISTS TimeNormalizationMetadata (
+        CREATE TABLE IF NOT EXISTS SchemaMeta (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         )
@@ -971,38 +948,29 @@ def ensure_metadata_table(conn: sqlite3.Connection) -> None:
 
 
 def write_normalized_times(output: Path, source: Path) -> dict[str, int]:
-    """在工作副本库中全量重建 `NormalizedTimes` 与元数据表，并返回各时间类型计数。
-
-    Args:
-        output: 目标工作库路径。
-        source: 记录到元数据中的源库路径。
-
-    Returns:
-        按 `time_type` 统计的条数字典。
-    """
+    """在 V2 工作副本库中全量重建 `NormalizedTimes` 并更新 `SchemaMeta`。"""
     with closing(sqlite3.connect(output)) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("DROP TABLE IF EXISTS NormalizedTimes")
-        conn.execute("DROP TABLE IF EXISTS TimeNormalizationMetadata")
         create_normalized_times_table(conn)
-        rows = conn.execute("SELECT id, time FROM Timepoints ORDER BY id").fetchall()
+        rows = conn.execute("SELECT id, raw_time FROM Timepoints ORDER BY id").fetchall()
         counts: dict[str, int] = {}
         for timepoint_id, raw_time in rows:
-            item = normalize_time(raw_time)
+            item = normalize_time(raw_time or "")
             counts[item.time_type] = counts.get(item.time_type, 0) + 1
-            conn.execute(_UPSERT_NORMALIZED_SQL, normalized_values(timepoint_id, raw_time, item))
+            conn.execute(_UPSERT_NORMALIZED_SQL, normalized_values(timepoint_id, raw_time or "", item))
         ensure_metadata_table(conn)
         metadata = {
-            "normalization_version": NORMALIZATION_VERSION,
+            "time_normalizer_version": NORMALIZATION_VERSION,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source_database": str(source),
-            "rule_summary": RULE_SUMMARY,
+            "time_rule_summary": RULE_SUMMARY,
             "reference_year_era_table": " | ".join(REFERENCE_SOURCES["year_era_table"]),
             "reference_calendar": " | ".join(REFERENCE_SOURCES["calendar_reference"]),
             "calendar_reference_usage": "仅作为历法转换边界参考；当前版本未进行农历月日到公历日期转换",
         }
         conn.executemany(
-            "INSERT INTO TimeNormalizationMetadata(key, value) VALUES (?, ?)",
+            "INSERT OR REPLACE INTO SchemaMeta(key, value) VALUES (?, ?)",
             metadata.items(),
         )
         conn.commit()
@@ -1010,14 +978,7 @@ def write_normalized_times(output: Path, source: Path) -> dict[str, int]:
 
 
 def refresh_normalized_times(output: Path) -> tuple[dict[str, int], dict[tuple[str, str], int], int]:
-    """在现有工作库内以单事务原子增量刷新 `NormalizedTimes`，不复制或改动其他业务表。
-
-    Args:
-        output: 待原地刷新的目标数据库路径。
-
-    Returns:
-        三元组 `(counts, transitions, changed)`，分别为各类型计数、旧新类型迁移矩阵与实际变更行数。
-    """
+    """在现有 V2 工作库内以单事务原子增量刷新 `NormalizedTimes`，不复制或改动其他业务表。"""
     with closing(sqlite3.connect(output)) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         try:
@@ -1027,12 +988,11 @@ def refresh_normalized_times(output: Path) -> tuple[dict[str, int], dict[tuple[s
             rows = conn.execute(
                 """
                 SELECT
-                    t.id, COALESCE(t.time, ''), COALESCE(n.time_type, 'missing'),
-                    n.raw_time, n.year_start, n.year_end,
-                    n.month, n.is_leap_month, n.day,
-                    n.end_month, n.end_is_leap_month, n.end_day,
-                    n.month_text, n.day_text, n.end_month_text, n.end_day_text,
-                    n.sort_order, n.time_type, n.parse_note
+                    t.id, COALESCE(t.raw_time, ''), COALESCE(n.time_type, 'missing'),
+                    n.time_type, n.year_start, n.year_end,
+                    n.month, n.day, n.is_leap_month,
+                    n.end_month, n.end_day, n.end_is_leap_month,
+                    n.sort_order, n.parse_note
                 FROM Timepoints t
                 LEFT JOIN NormalizedTimes n ON n.timepoint_id = t.id
                 ORDER BY t.id
@@ -1052,16 +1012,13 @@ def refresh_normalized_times(output: Path) -> tuple[dict[str, int], dict[tuple[s
                     changed += 1
                 conn.execute(_UPSERT_NORMALIZED_SQL, new_values)
             metadata_updates = {
-                "normalization_version": NORMALIZATION_VERSION,
+                "time_normalizer_version": NORMALIZATION_VERSION,
                 "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "rule_summary": RULE_SUMMARY,
+                "time_rule_summary": RULE_SUMMARY,
                 "reference_year_era_table": " | ".join(REFERENCE_SOURCES["year_era_table"]),
             }
             conn.executemany(
-                """
-                INSERT INTO TimeNormalizationMetadata(key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value
-                """,
+                "INSERT OR REPLACE INTO SchemaMeta(key, value) VALUES (?, ?)",
                 metadata_updates.items(),
             )
             conn.commit()
@@ -1072,21 +1029,16 @@ def refresh_normalized_times(output: Path) -> tuple[dict[str, int], dict[tuple[s
 
 
 def write_report(output: Path, report: Path, counts: dict[str, int]) -> None:
-    """读取标准化结果并生成包含分类占比与未解析条目明细的 Markdown 运行报告。
-
-    Args:
-        output: 已写入 `NormalizedTimes` 的数据库路径。
-        report: Markdown 报告输出路径。
-        counts: 按 `time_type` 汇总的条数字典。
-    """
+    """读取 V2 标准化结果并生成包含分类占比与未解析条目明细的 Markdown 运行报告。"""
     with closing(sqlite3.connect(output)) as conn:
         total = conn.execute("SELECT COUNT(*) FROM NormalizedTimes").fetchone()[0]
         unresolved = conn.execute(
             """
-            SELECT timepoint_id, raw_time, COALESCE(parse_note, '')
-            FROM NormalizedTimes
-            WHERE time_type = 'unresolved'
-            ORDER BY timepoint_id
+            SELECT n.timepoint_id, t.raw_time, COALESCE(n.parse_note, '')
+            FROM NormalizedTimes n
+            JOIN Timepoints t ON t.id = n.timepoint_id
+            WHERE n.time_type = 'unresolved'
+            ORDER BY n.timepoint_id
             """
         ).fetchall()
 

@@ -1,3 +1,4 @@
+import { t } from "../text/dict.js";
 import { DESIGN_TOKENS, svgElement } from "../design/tokens.js";
 import { clampSectionBoundary } from "../layout/panel_layout.js";
 import { writeLeftColumnExtra, writeSectionSizes, readLeftColumnExtra, readSectionSizes } from "../state/persistence.js";
@@ -49,14 +50,19 @@ export const LEFT_PANEL_FONT = DESIGN_TOKENS.fonts.display;
 
 /** Side-effect-free design geometry. State is owned by the panel controller. */
 export function createLeftPanelGeometry({ state, viewMode, headerLayout, timelineAbsent }) {
-    const contentShift = () => headerLayout().contentShift || 0;
+  const contentShift = () => headerLayout().contentShift || 0;
   const leftExtra = () => (headerLayout().compact && !leftColumnFolded() ? state.leftColumnExtra : 0);
   const leftFrameRight = () => LEFT_FRAME_RIGHT_BASE + leftExtra();
+  const dynamicQueryExtra = () => (
+    viewMode.value === "hierarchy" && !state.settingsPanelCollapsed
+      ? Math.max(0, Number(state.dynamicQueryHeight) || 0)
+      : 0
+  );
   const sectionOffset = (key) => {
     if (!headerLayout().compact) return 0;
     const baseTimeline = 364 + (leftColumnShift() || contentShift()) + leftCompact("stats") - (categoryFolded() ? CATEGORY_FOLD : 0);
     const baseFilter = baseTimeline - leftOptionsRow();
-    const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0);
+    const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0) + dynamicQueryExtra();
     if (key === "category") {
       if (state.categoryPanelCollapsed || state.settingsPanelCollapsed) return 0;
       return clampSectionBoundary(state.leftSectionSizes.category, -26.8, 824 - filterMin - baseFilter) ?? 0;
@@ -90,7 +96,7 @@ export function createLeftPanelGeometry({ state, viewMode, headerLayout, timelin
   const leftOptionsRow = () => (filterSectionActive()
     ? (state.settingsPanelCollapsed
       ? SECTION_HEADING_STEP
-      : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0))
+      : FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0) + dynamicQueryExtra())
     : 0);
   const filterReleasedHeight = () => filterSectionActive() && state.settingsPanelCollapsed
     ? FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0) - SECTION_HEADING_STEP
@@ -127,7 +133,7 @@ export function createLeftPanelResize({ state, geometry, viewMode, headerLayout,
     const handle = svgElement("rect", { class: "left-column-resizer", x: x - 5, y: LEFT_FRAME_TOP, width: 10,
       height: 1024 - LEFT_FRAME_TOP, fill: "transparent", cursor: "col-resize" });
     handle.appendChild(svgElement("title", {}));
-    handle.firstChild.textContent = "左右拖动调整左栏宽度，双击恢复默认";
+    handle.firstChild.textContent = t('host.left.panel.drag_to_resize_the_left_sidebar_double_click_to_reset');
     handle.style.touchAction = "none";
     const toSvgX = (event) => designStageRef.value?.clientToDesign({ x: event.clientX, y: event.clientY })?.x ?? x;
     const clampX = (value) => Math.max(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MIN, Math.min(LEFT_FRAME_RIGHT_BASE + LEFT_COLUMN_EXTRA_MAX, value));
@@ -179,13 +185,14 @@ export function createLeftPanelResize({ state, geometry, viewMode, headerLayout,
     const categoryY = position(heading)?.y ?? 98;
     const filterY = settingsHeadingY(), timelineY = stripTitleY();
     const detailY = DETAIL_HEADING_BASE + detailPanelShift();
-    const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0);
+    const filterMin = FILTER_SEARCH_BLOCK + (viewMode.value === "hierarchy" ? FILTER_SETTINGS_ROW : 0)
+      + (viewMode.value === "hierarchy" && !state.settingsPanelCollapsed ? Math.max(0, Number(state.dynamicQueryHeight) || 0) : 0);
     const specs = [
-      { key: "category", name: "机构分类与数据筛选", y: filterY, min: categoryY + 135, max: 824 - filterMin,
+      { key: "category", name: t('host.left.panel.categories_and_filters'), y: filterY, min: categoryY + 135, max: 824 - filterMin,
         enabled: !state.categoryPanelCollapsed && !state.settingsPanelCollapsed },
-      { key: "filter", name: "数据筛选与时间线", y: timelineY, min: filterY + filterMin, max: 824,
+      { key: "filter", name: t('host.left.panel.filters_and_timeline'), y: timelineY, min: filterY + filterMin, max: 824,
         enabled: !state.settingsPanelCollapsed && !state.timelinePanelCollapsed && !timelineAbsent() },
-      { key: "detail", name: "时间线与详情", y: detailY, min: timelineY + 80, max: 904,
+      { key: "detail", name: t('host.left.panel.timeline_and_details'), y: detailY, min: timelineY + 80, max: 904,
         enabled: !state.timelinePanelCollapsed && !timelineAbsent() && !state.detailPanelCollapsed },
     ];
     const layer = svgElement("g", { class: "left-section-resizers" });
@@ -194,7 +201,7 @@ export function createLeftPanelResize({ state, geometry, viewMode, headerLayout,
       if (!spec.enabled || spec.max < spec.min) continue;
       const y = spec.y - 29;
       const group = svgElement("g", { role: "separator", tabindex: "0", cursor: "row-resize",
-        "aria-label": `调整${spec.name}高度`, "aria-orientation": "horizontal",
+        "aria-label": t('host.left.adjust_height', {name:spec.name}), "aria-orientation": "horizontal",
         "aria-valuemin": spec.min, "aria-valuemax": spec.max, "aria-valuenow": spec.y });
       const line = svgElement("line", { x1: 88, x2: leftFrameRight() - 12, y1: y, y2: y,
         stroke: "#918069", "stroke-opacity": 0.2, "stroke-width": 1 });
@@ -274,6 +281,7 @@ export function createLeftPanelController({ viewMode, headerLayout, timelineAbse
     designStageRef, searchBounds, renderTemplate, onSettingsLayout, categoryHeading, position }) {
   const state = shallowReactive({
     leftColumnExtra: readLeftColumnExtra(), leftSectionSizes: readSectionSizes(), timelineUnusedHeight: 0,
+    dynamicQueryHeight: 0,
     categoryPanelCollapsed: false, timelinePanelCollapsed: false, detailPanelCollapsed: false,
     leftColumnCollapsed: false, settingsPanelCollapsed: false, entitySearchListOpen: false,
   });
@@ -301,7 +309,7 @@ export function createLeftPanelController({ viewMode, headerLayout, timelineAbse
     const heading = categoryHeading(svg);
     if (!heading) return;
     const toggle = sectionFoldToggle({
-      name: "机构分类", baseline: position(heading)?.y ?? 98.41, arrowX: 176, collapsed: state.categoryPanelCollapsed,
+      name: t('host.left.panel.categories'), baseline: position(heading)?.y ?? 98.41, arrowX: 176, collapsed: state.categoryPanelCollapsed,
       onFlip: () => { state.categoryPanelCollapsed = !state.categoryPanelCollapsed; },
     });
     toggle.classList.add("category-fold-toggle");
@@ -318,7 +326,7 @@ export function createLeftPanelController({ viewMode, headerLayout, timelineAbse
       renderTemplate();
     };
     const control = svgElement("g", { class: "left-column-fold", cursor: "pointer", role: "button", tabindex: "0",
-      "aria-label": state.leftColumnCollapsed ? "展开左栏" : "收起左栏", "font-family": LEFT_PANEL_FONT });
+      "aria-label": state.leftColumnCollapsed ? t('host.left.panel.expand_left_sidebar') : t('host.left.panel.collapse_left_sidebar'), "font-family": LEFT_PANEL_FONT });
     if (state.leftColumnCollapsed) {
       // 左栏内容（标题栏底线以下、主区左界以左）全部藏起
       for (const element of [...svg.children]) {
@@ -351,7 +359,7 @@ export function createLeftPanelController({ viewMode, headerLayout, timelineAbse
 
   function sectionFoldToggle({ name, baseline, arrowX, collapsed, onFlip }) {
     const toggle = svgElement("g", { cursor: "pointer", role: "button", tabindex: "0",
-      "aria-label": `${collapsed ? "展开" : "折起"}${name}` });
+      "aria-label": collapsed ? t('host.left.expand', {name}) : t('host.left.collapse', {name}) });
     toggle.appendChild(svgElement("rect", { x: 84, y: baseline - 22, width: arrowX - 84 + 16, height: 28, fill: "transparent" }));
     const arrow = svgElement("text", { x: arrowX, y: baseline - 3, fill: "#918069", "font-size": 13, "font-family": LEFT_PANEL_FONT });
     arrow.textContent = collapsed ? "▸" : "▾";
@@ -385,11 +393,11 @@ export function createLeftPanelController({ viewMode, headerLayout, timelineAbse
       fill: "#563905", "font-size": 24.45, "font-family": "FZQINGKBYSS-M--GB1-0, FZQingKeBenYueSongS, serif",
       style: "writing-mode:horizontal-tb;",
     });
-    heading.textContent = "数据筛选";
+    heading.textContent = t('host.left.panel.filters');
     layer.appendChild(heading);
     layer.appendChild(svgElement("line", { x1: 88.53, x2: 261.28, y1: headingY + 14.4, y2: headingY + 14.4, stroke: "#351704", "stroke-width": 0.82 }));
     layer.appendChild(sectionFoldToggle({
-      name: "数据筛选", baseline: headingY, arrowX: 176, collapsed: state.settingsPanelCollapsed,
+      name: t('host.left.panel.filters'), baseline: headingY, arrowX: 176, collapsed: state.settingsPanelCollapsed,
       onFlip: () => { state.settingsPanelCollapsed = !state.settingsPanelCollapsed; },
     }));
     svg.appendChild(layer);

@@ -254,7 +254,12 @@ def build_composite_events_from_payload(
             or "未分类" in relation_type
         )
         display_relation_type = "前后演变" if unclassified_evolution else relation_type
-        text = relation.get("quotation") or relation_type
+        evidence_key = relation.get("evidence_key") or f"R{relation.get('id')}"
+        # 分类依据关系的逐字出处。
+        cited_text = "；".join(
+            str(citation.get("quotation") or "") for citation in citations.get(evidence_key, [])
+        ).strip("；")
+        text = cited_text or relation_type
         band, subtype = _composite_event_band(
             relation_type,
             text,
@@ -268,7 +273,6 @@ def build_composite_events_from_payload(
                 relation.get("source_timepoint_id"),
                 relation.get("target_timepoint_id"),
             ]))
-        evidence_key = relation.get("evidence_key") or f"R{relation.get('id')}"
         source_endpoints = [source] if source else []
         target_endpoints = [target] if target else []
         add_event({
@@ -305,7 +309,6 @@ def build_composite_events_from_payload(
                     "subject_id": relation.get("source_timepoint_id"),
                     "object_id": relation.get("target_timepoint_id"),
                     "relation_type": relation.get("relation_type") or "前后演变",
-                    "quotation": relation.get("quotation") or "",
                 },
             },
             "uncertainty": "；".join(filter(None, [
@@ -343,7 +346,7 @@ def build_composite_events_from_payload(
             ):
                 # 机构存废由上方主线的三角形完整表达，信息带不再重复。
                 continue
-            event = str(point.get("event") or point.get("quotation") or "").strip()
+            event = str(point.get("event") or "").strip()
             if not event:
                 continue
             hierarchy_change = hierarchy_change_by_timepoint.get(point.get("id"))
@@ -426,7 +429,6 @@ def build_composite_events_from_payload(
                         "attr_category": point.get("attr_category") or "",
                         "attr_officer_type": point.get("attr_officer_type") or "",
                         "attr_grade": point.get("attr_grade") or "",
-                        "quotation": point.get("quotation") or "",
                     },
                 },
                 "uncertainty": "",

@@ -1,3 +1,4 @@
+import { label as translateLabel, t } from "../text/dict.js";
 import { shallowReactive, toRef, toRaw, computed, nextTick } from "vue";
 import { createFocusChangesClient, createNodeChangesClient, createIdlePrewarmer } from "../workers/worker_clients.js";
 import { createObservationController, createChangeJump, createStepExpansion, createStepController, createStepRevealState } from "../views/hierarchy/step.js";
@@ -15,6 +16,13 @@ import { entityInstitutionGroup, institutionGroupId } from "../domain/hierarchy_
 import { searchNavigationYear, buildInlineDetailValues } from "../domain/entity_detail.js";
 import { createDictionaryReader, useDictionaryScan, createDetailPanelHost, createRelationSelection, createDetailCoordinator } from "../panels/detail_panel.js";
 import { createEntityTimelinePanel } from "../panels/timeline_panel.js";
+import {
+  buildTimepointTimelineSeed,
+  buildRelationTimelineSeed,
+  buildCaseChangeTimelineSeed,
+  buildCanvasViewAgentSeed,
+  buildCanvasViewSnapshotSummary,
+} from "../domain/timeline_agent_context.js";
 import { updateInlineOfficialPage as refreshOfficialPage } from "../views/composition/renderer.js";
 import { svgElement } from "../design/tokens.js";
 import { LEFT_COLUMN_NARROW, LEFT_FRAME_TOP, LEFT_FRAME_LEFT, DETAIL_HEADING_BASE, LEFT_PANEL_FONT, CATEGORY_HEADING_SCALE } from "../panels/left_panel.js";
@@ -102,13 +110,13 @@ export function createCanvasNavigation({selection,evolution,hierarchy,compositio
   function enterEvolutionView({ entityId = null, sourceView = viewMode.value } = {}) {
     if (viewModeLocked.value) return;
     const focus = evolutionEntryEntity(entityId);
-    if (!focus) { evolutionEntryNotice.value = "请先在层级图或搜索结果中选择一个机构，再查看沿革。"; return; }
+    if (!focus) { evolutionEntryNotice.value = t('host.canvas.features.select_an_institution_in_the_hierarchy_or_search_results_to_view_its_evolution'); return; }
     evolutionEntryNotice.value = "";
     if (focus.type === "官职") {
       institutionEvolutionOn.value = false;
       if (institutionEvolution?.state) institutionEvolution.state.warp = null;
       selectedId.value = focus.id;
-      evolutionEntryNotice.value = "官职独立演变页已移除，请在详情和编制视图中查看。";
+      evolutionEntryNotice.value = t('host.canvas.features.see_offices_in_details_or_staffing');
       return;
     }
     if (focus.type === "机构") enterInstitutionEvolutionView(focus.id, sourceView);
@@ -495,11 +503,11 @@ function templateSelectionCategory() {
 }
 
 function selectedRangeLabel() {
-  if (!selection.timeActive.value) return `宋代历史全貌（${data.yearMin}—${data.yearMax}年）`;
+  if (!selection.timeActive.value) return t('host.range.all', {start:data.yearMin,end:data.yearMax});
   const [start, end] = selection.range.value;
-  if (start === data.yearMin && end === data.yearMax) return `宋代历史全貌（${start}—${end}年）`;
-  if (start === end) return `公元${start}年制度截面`;
-  return `公元${start}—${end}年制度范围`;
+  if (start === data.yearMin && end === data.yearMax) return t('host.range.all', {start,end});
+  if (start === end) return t('host.range.point', {year:start});
+  return t('host.range.period', {start,end});
 }
 return {selectLinkedEntity,searchEntities,locateSearchEntity,focusHierarchyContext,revealHierarchyEntities,selectedEntity,graphFocusEntity,activeTimepoints,staffEdgesForView,staffFor,titleOf,intervalOverlapsRange,timepointActive,templateSelectionCategory,selectedRangeLabel};
 }
@@ -512,10 +520,10 @@ return {selectLinkedEntity,searchEntities,locateSearchEntity,focusHierarchyConte
  * 创建画布详情面板初始可变状态（滚动偏移、待定位分节与条带焦点）。
  * @returns {{ scrollOffset: number, pendingSection: string|null, stripFocus: object|null, quoteFocus: object|null }} 详情状态对象（quoteFocus：时间线所选记载的引文定位）
  */
-export function createCanvasDetailState(){return {scrollOffset:0,pendingSection:null,stripFocus:null,quoteFocus:null,pendingQuote:null,pendingQuoteNotice:''};}
+export function createCanvasDetailState(){return {scrollOffset:0,pendingSection:null,stripFocus:null,quoteFocus:null,pendingQuote:null,pendingQuoteNotice:'',quoteScrollInFlight:false,quoteScrollToken:0};}
 
 /** Detail feature owns scroll/selection-local evidence surfaces; source data stays read-only. */
-export function createCanvasDetailFeature({state,data,selection,layout,institutionEvolution,navigation,surface,onSelection,revision=null}) {
+export function createCanvasDetailFeature({state,data,selection,layout,institutionEvolution,navigation,surface,onSelection,onTimelineContext=null,revision=null}) {
   const dataModel=data.model;
   const currentSnapshot=dataModel.currentSnapshot;
   const {selectedId,selectedRange,viewMode,expandedDetailId,inlineDetailOfficialId,
@@ -529,7 +537,7 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
   const {sectionFoldToggle,renderLeftSectionResizers}=leftPanel;
   const {host:evolutionHost,active:institutionEvolutionActive,viewStates:evolutionViewStates,currentCase:evolutionCase,
     timepointOwner,relationIdsAtTimepoint,requestEvolutionEventDetails,postEvolutionEventLink}=institutionEvolution;
-  const {selectLinkedEntity,revealHierarchyEntities,commitTimelineRange,refreshTemplate}=navigation;
+  const {selectLinkedEntity,revealHierarchyEntities,commitTimelineRange,refreshTemplate,focusTimelineEntity}=navigation;
   const {hostRef,svgMountRef,timelineHtmlMountRef,detailPanelRef,detailBounds,detailSections,detailScroll,detailScrollKey}=surface;
   const {viewer:scanViewerRef,entry:scanView,open:openDictionaryScan,placement:scanPlacementBox}=useDictionaryScan(()=>hostRef.value);
   const dictionaryReader = createDictionaryReader({ getData: () => data.get(), onEntryLoaded: () => {
@@ -573,34 +581,80 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
 
   const {setupDetailPanel,layoutDetailHeader,appendDetailCancelAction,appendDictionaryScanAction}=detailPanelHost;
 
+  const clampTimelineYear = (year) => {
+    if (year == null || !Number.isFinite(Number(year))) return null;
+    return Math.max(layout.yearMin, Math.min(layout.yearMax, Math.round(Number(year))));
+  };
+
   const entityTimelinePanel = createEntityTimelinePanel({
     getMount: () => timelineHtmlMountRef.value, revision,
     data: { get: () => data.get(), entities: () => dataModel.index.entityMap },
     selection: { mode: () => viewMode.value, range: () => selectedRange.value, entity: selectedEntity,
       timeActive: () => timelineSelectionActive.value, focus: () => state.stripFocus, quoteFocus: () => state.quoteFocus,
       institutionEvolutionActive: () => institutionEvolutionActive.value, eventFocus: () => evolutionHost.state.eventFocus,
+      caseChanges: () => evolutionHost.state.changesByRoot?.[evolutionCase.value?.rootId] || null,
       relationId: () => stripSelectedRelation.value?.id, yearMin: layout.yearMin, yearMax: layout.yearMax },
     layout: { state: leftPanel.state, header: headerLayout, folded: leftColumnFolded, extra: leftExtra,
       titleY: stripTitleY, detailBottom: detailPanelBottom, detailShift: detailPanelShift, absent: timelineAbsent,
       headingBaseline: DETAIL_HEADING_BASE, font: LEFT_PANEL_FONT, headingScale: CATEGORY_HEADING_SCALE,
       foldToggle: sectionFoldToggle },
     actions: { selectEntity: selectLinkedEntity, selectRelation: selectStripRelation, postEventLink: postEvolutionEventLink,
-      focusEvent(entity, event, year) {
+      focusEvent(entity, event, year, { skipUpdate = false } = {}) {
         // fromTimeline：详情栏仍显示原文，只高亮这条记载的引文（沿革图上点事件图标仍显示事件详情）
-        evolutionHost.state.eventFocus = { entityId: entity.id, ids: [Number(event.id)], relationIds: relationIdsAtTimepoint(event.id), fromTimeline: true };
-        state.quoteFocus = timelineQuoteFocus(entity, event, year ?? null);
+        // relationIds 仍供右栏「关系」筛出挂接在本时间点的关系；辞典对读只核验本时间点自身（evidenceRelationIds: []），
+        // 不把仅仅借用本时间点作锚点的无关编制隶属关系（如判太常寺、同判太常寺）混进本条记载的依据。
+        const clampedYear = clampTimelineYear(year);
+        evolutionHost.state.eventFocus = {
+          entityId: entity.id,
+          ids: [Number(event.id)],
+          relationIds: relationIdsAtTimepoint(event.id),
+          evidenceRelationIds: [],
+          fromTimeline: true,
+        };
+        state.quoteFocus = timelineQuoteFocus(entity, event, clampedYear);
         requestEvolutionEventDetails(evolutionHost.state.eventFocus);
         stripSelectedRelation.value = null; state.scrollOffset = 0;
+        onSelection?.(null);
         postEvolutionEventLink('evolution:event-focus', [Number(event.id)], year);
-        const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
-        if (svg) updateDetails(svg);
+        if (!skipUpdate) {
+          onTimelineContext?.(buildTimepointTimelineSeed({
+            entity,
+            event,
+            year: clampedYear,
+            data: data.get(),
+            entityMap: dataModel.index.entityMap,
+            timepointOwner,
+          }));
+          const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+          if (svg) updateDetails(svg);
+        }
       },
       activateEvent(entity, event, year) {
+        const clampedYear = clampTimelineYear(year);
+        onTimelineContext?.(buildTimepointTimelineSeed({
+          entity,
+          event,
+          year: clampedYear,
+          data: data.get(),
+          entityMap: dataModel.index.entityMap,
+          timepointOwner,
+        }));
         stripSelectedRelation.value = null;
-        state.stripFocus = { entityId: entity.id, year, ids: [event.id] };
-        state.quoteFocus = timelineQuoteFocus(entity, event, year);
+        state.stripFocus = { entityId: entity.id, year: clampedYear, ids: [event.id] };
+        state.quoteFocus = timelineQuoteFocus(entity, event, clampedYear);
         state.scrollOffset = 0;
-        commitTimelineRange([year, year], { beforeRender: () => { selectedId.value = entity.id; } });
+        if (!institutionEvolutionActive.value) {
+          onSelection?.({ kind: 'timepoint', id: event.id, entityId: entity.id });
+        } else {
+          onSelection?.(null);
+        }
+        commitTimelineRange([year, year], {
+          beforeRender: () => {
+            selectedId.value = entity.id;
+            focusTimelineEntity?.(entity, clampedYear ?? year);
+          },
+          rebindControls: !institutionEvolutionActive.value && viewMode.value === 'hierarchy',
+        });
       },
       // 时间线“取消选择”：撤销所选记载及其原文高亮，详情回到本机构原文；所选年份不变
       clearQuote() {
@@ -609,17 +663,115 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
           evolutionHost.state.eventFocus = null;
           postEvolutionEventLink('evolution:event-focus', [], null);
         }
-        state.scrollOffset = 0;
+        onSelection?.(null);
+        onTimelineContext?.({ clear: true, source: 'timeline' });
+        state.scrollOffset = 0; state.quoteScrollInFlight = false; state.quoteScrollToken += 1;
         const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
         if (svg) updateDetails(svg);
       },
-      // 无纪年记载：不跳年，只在详情原文中定位其引文
+      // 无纪年记载：不跳年，只在详情原文中定位其引文；层级视图下同步聚焦该实体
       quoteEvent(entity, event) {
+        onTimelineContext?.(buildTimepointTimelineSeed({
+          entity,
+          event,
+          year: null,
+          data: data.get(),
+          entityMap: dataModel.index.entityMap,
+          timepointOwner,
+        }));
         stripSelectedRelation.value = null;
         state.quoteFocus = timelineQuoteFocus(entity, event, null);
         state.scrollOffset = 0;
+        if (!institutionEvolutionActive.value) {
+          onSelection?.({ kind: 'timepoint', id: event.id, entityId: entity.id });
+        } else {
+          onSelection?.(null);
+        }
+        if (!institutionEvolutionActive.value && viewMode.value === 'hierarchy' && focusTimelineEntity) {
+          focusTimelineEntity(entity, null);
+          refreshTemplate({ rebindControls: true });
+          return;
+        }
         const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
         if (svg) updateDetails(svg, { refreshTimeline: false });
+      },
+      // 全案变化条目点击：联动沿革图高亮、右栏关系与辞典原页对读，并按需跳年
+      focusCaseChange(item) {
+        const tpIds = (item.timepointIds || []).map(Number).filter(Number.isSafeInteger);
+        // 严格保留本条变化自身携带的 relationIds，不把同时间点上其他无关编制隶属关系拉进来污染辞典对读
+        const relIds = [...new Set(
+          (item.relationIds || []).map(Number).filter(Number.isSafeInteger),
+        )];
+        const entityIds = (item.entityIds || []).map(Number).filter(Number.isSafeInteger);
+        const currentSelected = Number(selectedId.value);
+        const targetEntityId = entityIds.includes(currentSelected)
+          ? currentSelected
+          : (entityIds[0] ?? (Number.isSafeInteger(currentSelected) ? currentSelected : evolutionCase.value?.rootId ?? null));
+        const keepEntityId = Number.isSafeInteger(currentSelected) ? currentSelected : targetEntityId;
+        const label = [item.time || item.yearText, item.type || item.group, item.description]
+          .filter(Boolean)
+          .join(' · ');
+        evolutionHost.state.eventFocus = {
+          entityId: targetEntityId,
+          ids: tpIds,
+          relationIds: relIds,
+          evidenceRelationIds: relIds,
+          caseChangeId: item.id || null,
+          fromTimeline: true,
+          fromCaseChange: true,
+          label,
+          quotes: (item.quotes || []).map((q) => q?.text || q?.quotation).filter(Boolean),
+        };
+        const keys = [
+          ...tpIds.map((id) => `T${id}`),
+          ...relIds.map((id) => `R${id}`),
+        ];
+        const rawYear = item.year != null && Number.isFinite(Number(item.year)) ? Math.round(Number(item.year)) : null;
+        const clampedYear = clampTimelineYear(rawYear);
+        state.quoteFocus = {
+          entityId: keepEntityId,
+          year: clampedYear,
+          timepointId: tpIds[0] ?? null,
+          keys,
+          fallback: item.quotes?.[0]?.text || '',
+          extraQuotes: item.quotes || [],
+          relatedEntityIds: [...new Set([targetEntityId, ...entityIds].filter(Number.isSafeInteger))],
+          label,
+          index: 0,
+          scroll: true,
+        };
+        requestEvolutionEventDetails(evolutionHost.state.eventFocus);
+        stripSelectedRelation.value = null;
+        onSelection?.(null);
+        onTimelineContext?.(buildCaseChangeTimelineSeed({
+          item,
+          selectedEntityId: keepEntityId,
+          year: clampedYear,
+          data: data.get(),
+          entityMap: dataModel.index.entityMap,
+          timepointOwner,
+        }));
+        state.scrollOffset = 0;
+        evolutionHost.post({ type: 'evolution:event-focus', timepointIds: tpIds, year: item.year ?? null, relationIds: relIds });
+        if (rawYear != null) {
+          commitTimelineRange([rawYear, rawYear], {
+            beforeRender: () => { if (keepEntityId != null) selectedId.value = keepEntityId; },
+          });
+        } else {
+          const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+          if (svg) updateDetails(svg);
+        }
+      },
+      // 从全案变化一键切到涉事机构的本机构时间线，便于直接行内编辑
+      editCaseChangeEntity(entityId, item) {
+        if (entityId != null) {
+          evolutionHost.focusEntity(Number(entityId), { preserve: true });
+          selectLinkedEntity(Number(entityId));
+        }
+        if (item?.year != null && Number.isFinite(Number(item.year))) {
+          const y = Math.round(Number(item.year));
+          commitTimelineRange([y, y]);
+        }
       },
     }, svgElement,
   });
@@ -636,7 +788,7 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
   function timelineQuoteFocus(entity, event, year) {
     const item = event.item || {};
     return { entityId: entity.id, year, timepointId: event.id, keys: [`T${event.id}`],
-      fallback: '', label: `${String(item.raw_time || item.time || '').trim() || '年月未载'}　${String(item.event || '').trim() || '未载事件'}`,
+      fallback: '', label: `${String(item.raw_time || item.time || '').trim() || translateLabel('年月未载')}　${String(item.event || '').trim() || translateLabel('未载事件')}`,
       index: 0, scroll: true };
   }
 
@@ -653,7 +805,65 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
   });
 
   const {appendLinkHitArea,hierarchyLinkDetailPayload,stripRelationDetailPayload}=relationSelection;
-  function selectStripRelation(...args){return relationSelection.selectStripRelation(...args);}
+  function selectStripRelation(relation, year, ...rest){
+    if (relation) {
+      onTimelineContext?.(buildRelationTimelineSeed({
+        relation,
+        year: clampTimelineYear(year),
+        selectedEntity: selectedEntity(),
+        data: data.get(),
+        entityMap: dataModel.index.entityMap,
+        timepointOwner,
+      }));
+    }
+    return relationSelection.selectStripRelation(relation, year, ...rest);
+  }
+
+  function currentViewContext(entityOverride, requestedYear = null) {
+    const entityMap = dataModel.index.entityMap;
+    const entity = entityOverride == null
+      ? selectedEntity()
+      : entityMap.get(Number(entityOverride?.id ?? entityOverride));
+    const snap = currentSnapshot.value;
+    const year = snap ? clampTimelineYear(currentCanvasYear()) : null;
+    if (!entity || (requestedYear != null && (year == null || Number(requestedYear) !== year))) return null;
+
+    const mode = institutionEvolutionActive.value ? "institution-evolution" : viewMode.value;
+    const display = mode === "hierarchy" ? data.getDisplayedHierarchy() : null;
+    const sameSnapshot = Boolean(display && display.snapshot === snap);
+    return {
+      viewMode: mode,
+      entity,
+      year,
+      rangeLabel: selectedRangeLabel(),
+      hierarchyEdges: mode === "hierarchy"
+        ? (sameSnapshot ? display.edges : [])
+        : (snap?.hierarchyEdges || data.get()?.hierarchyEdges || []),
+      hierarchyTargetVisible: mode === "hierarchy" ? sameSnapshot && display.entityIds.has(entity.id) : null,
+      staffEdges: snap?.staffEdges || data.get()?.staffEdges || [],
+      activeTimepoints: activeTimepoints(entity.id),
+      entityMap,
+    };
+  }
+
+  function openScribeAgentFromDetail(opts = {}) {
+    const context = currentViewContext(opts.hierarchyEdge?.child ?? opts.entity);
+    if (!context) return;
+    const seed = buildCanvasViewAgentSeed({
+      ...context,
+      kind: opts.kind || "entity",
+      hierarchyEdge: opts.hierarchyEdge || null,
+      relation: opts.relation || null,
+      data: data.get(),
+      timepointOwner,
+    });
+    if (seed) onTimelineContext?.(seed);
+  }
+
+  function currentViewSnapshotSummary(entityOverride = null, year = null) {
+    const context = currentViewContext(entityOverride, year);
+    return context ? buildCanvasViewSnapshotSummary(context) : "";
+  }
 
   const detailCoordinator = createDetailCoordinator({
     data: { get: () => data.get(), get entityMap() { return dataModel.index.entityMap; }, getChangeIndex: () => dataModel.index.structuralChangeIndex, titleOf },
@@ -676,23 +886,39 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     payloads: { evolutionEvent: evolutionEventDetailPayload, stripRelation: stripRelationDetailPayload, hierarchyLink: hierarchyLinkDetailPayload },
     geometry: () => ({ folded: leftColumnFolded() || leftPanel.state.detailPanelCollapsed,
       shift: detailPanelShift(), narrow: LEFT_COLUMN_NARROW, extra: leftExtra(), extension: detailPanelExtension() }),
-    content: { resetScroll: () => { state.scrollOffset = 0; }, requestQuoteScroll: (quote, notice = '') => { state.pendingQuote = quote; state.pendingQuoteNotice = notice; }, write(binding) {
-      detailBounds.value = binding.bounds; detailSections.value = binding.sections;
-      detailScroll.value = state.scrollOffset; detailScrollKey.value += 1;
-      if (state.pendingQuote != null) {
-        const quote = state.pendingQuote, notice = state.pendingQuoteNotice; state.pendingQuote = null; state.pendingQuoteNotice = '';
-        nextTick(() => {
-          if (quote >= 0) detailPanelRef.value?.scrollToQuote(quote);
-          if (notice) detailPanelRef.value?.showNotice(notice);
-        });
-      }
-      if (state.pendingSection) {
-        const key = state.pendingSection; state.pendingSection = null;
-        nextTick(() => detailPanelRef.value?.scrollToSection(key));
-      }
-    } },
+    content: {
+      resetScroll: () => { state.scrollOffset = 0; state.quoteScrollInFlight = false; state.quoteScrollToken += 1; },
+      requestQuoteScroll: (quote, notice = '') => { state.pendingQuote = quote; state.pendingQuoteNotice = notice; },
+      write(binding) {
+        detailBounds.value = binding.bounds; detailSections.value = binding.sections;
+        const hasPendingQuote = state.pendingQuote != null;
+        const quote = state.pendingQuote, notice = state.pendingQuoteNotice;
+        state.pendingQuote = null; state.pendingQuoteNotice = '';
+        const pendingSection = state.pendingSection; state.pendingSection = null;
+        if (hasPendingQuote && quote >= 0) {
+          const token = ++state.quoteScrollToken;
+          state.quoteScrollInFlight = true;
+          nextTick(async () => {
+            await detailPanelRef.value?.scrollToQuote(quote);
+            if (state.quoteScrollToken === token) state.quoteScrollInFlight = false;
+            if (notice) detailPanelRef.value?.showNotice(notice);
+          });
+        } else {
+          if (!state.quoteScrollInFlight) {
+            detailScroll.value = state.scrollOffset;
+            detailScrollKey.value += 1;
+          }
+          if (hasPendingQuote && notice) {
+            nextTick(() => detailPanelRef.value?.showNotice(notice));
+          }
+        }
+        if (pendingSection) {
+          nextTick(() => detailPanelRef.value?.scrollToSection(pendingSection));
+        }
+      },
+    },
     chrome: { layoutDetailHeader, appendDetailCancelAction, appendDictionaryScanAction, headingBaseline: DETAIL_HEADING_BASE },
-    actions: { commitTimelineRange, updateInlineOfficialPage, renderTimeline: renderEntityTimelineStrip, renderResizers: renderLeftSectionResizers },
+    actions: { commitTimelineRange, updateInlineOfficialPage, renderTimeline: renderEntityTimelineStrip, renderResizers: renderLeftSectionResizers, openScribeAgent: openScribeAgentFromDetail },
   });
   function updateDetails(...args){return detailCoordinator.updateDetails(...args);}
   function onDetailScroll(top){state.scrollOffset=top;}
@@ -701,5 +927,6 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     detailPanelHost,setupDetailPanel,layoutDetailHeader,appendDetailCancelAction,appendDictionaryScanAction,
     entityTimelinePanel,renderEntityTimelineStrip,relationSelection,appendLinkHitArea,
     hierarchyLinkDetailPayload,stripRelationDetailPayload,selectStripRelation,evolutionEventDetailPayload,
+    openScribeAgentFromDetail,currentViewSnapshotSummary,
     detailCoordinator,updateDetails};
 }

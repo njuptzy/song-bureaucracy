@@ -1,18 +1,19 @@
 <template>
-  <span ref="trigger" class="page-buttons" v-show="!hideTrigger"><button v-for="page in pages" :key="page" :title="`查看第${page}页原图`" :aria-label="`查看${entryTitle}第${page}页原图`" @click="open(page)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="page-shadow" d="M6 3h14v16H6z"/><path class="page-sheet" d="M3.5 5.5h15v15h-15z"/><path d="M6.5 17.5 10 13.5l2.5 2.5 2-3 1 4.5z"/><circle cx="8" cy="10" r="1.25"/></svg></button></span>
+  <span ref="trigger" class="page-buttons" v-show="!hideTrigger"><button v-for="page in pages" :key="page" :title="t('vue.dictionaryPageButtons.viewScanOfPage', { value1: page })" :aria-label="t('vue.dictionaryPageButtons.viewPage', { value1: entryTitle, value2: page })" @click="open(page)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="page-shadow" d="M6 3h14v16H6z"/><path class="page-sheet" d="M3.5 5.5h15v15h-15z"/><path d="M6.5 17.5 10 13.5l2.5 2.5 2-3 1 4.5z"/><circle cx="8" cy="10" r="1.25"/></svg></button></span>
   <Teleport to="body">
-    <dialog ref="dialog" class="scan-dialog" aria-label="辞典原页" :style="placement" @keydown.esc.stop.prevent="close" @close="onClose">
+    <dialog ref="dialog" class="scan-dialog" :aria-label="t('vue.dictionaryPageButtons.dictionaryScans')" :style="placement" @keydown.esc.stop.prevent="close" @close="onClose">
       <div class="scan-frame">
-        <header class="scan-toolbar"><span class="scan-source"><b>{{entryTitle}}</b><span class="scan-page">第 {{selected}} 页</span></span>
-          <nav v-if="pages.length>1" aria-label="词条跨页切换"><button v-for="page in pages" :key="page" :class="{active:page===selected}" :aria-pressed="page===selected" @click="open(page)">第{{page}}页</button></nav>
-          <button class="scan-close" autofocus aria-label="关闭原图" @click="close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+        <header class="scan-toolbar"><span class="scan-source"><b>{{entryTitle}}</b><span class="scan-page">{{ t('vue.dictionaryPageButtons.page', { value1: selected }) }}</span></span>
+          <nav v-if="pages.length>1" :aria-label="t('vue.dictionaryPageButtons.switchPagesWithinTheEntry')"><button v-for="page in pages" :key="page" :class="{active:page===selected}" :aria-pressed="page===selected" @click="open(page)">{{ t('vue.dictionaryPageButtons.page2', { value1: page }) }}</button></nav>
+          <button class="scan-close" autofocus :aria-label="t('vue.dictionaryPageButtons.closeScan')" @click="close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
         </header>
-        <div class="scan-body"><p v-if="loading" class="scan-message">正在加载原书页图…</p><p v-if="failed" class="scan-message">页图加载失败，请关闭后重试。</p><img v-if="selected" :key="selected" :src="`/api/dictionary-page/${selected}.png`" :alt="`${entryTitle}，辞典第${selected}页`" @load="loading=false" @error="failed=true;loading=false" /></div>
+        <div class="scan-body"><p v-if="loading" class="scan-message">{{ t('vue.dictionaryPageButtons.loadingTheScannedPage') }}</p><p v-if="failed" class="scan-message">{{ t('vue.dictionaryPageButtons.thePageCouldNotLoadCloseAndTry') }}</p><img v-if="selected" :key="selected" :src="`/api/dictionary-page/${selected}.png`" :alt="t('vue.dictionaryPageButtons.dictionaryPage', { value1: entryTitle, value2: selected })" @load="loading=false" @error="failed=true;loading=false" /></div>
       </div>
     </dialog>
   </Teleport>
 </template>
 <script setup>
+import { t } from '../text/dict.js';
 /**
  * 《中国历代职官辞典》扫描原图页码按钮与浮窗查看器组件：支持多页切换、加载态提示及跟随锚点自适应定位。
  */

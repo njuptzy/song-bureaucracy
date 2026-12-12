@@ -381,4 +381,142 @@ await (async () => {
         operations: [{ action: 'delete', target_table: 'Timepoints', target_id: 414, evidence: [] }] });
     assert.throws(() => buildTimepointDelete({ point: null }), /记载不存在/);
   });
+
+  test('机构时间点编辑新变化细类：自动派算大类、静默同步旧 event_type 且支持多选与清空', async () => {
+    const { timepointFormValues } = await import('../../src/panels/timepoint_editor.js');
+    const point = {
+      id: 359,
+      time: '北宋熙宁三年',
+      event: '礼院归太常寺置局',
+      event_type: 'affiliation_change',
+      change_group: '改名与改置、分拆',
+      change_type: '改置、分设下属机构',
+      change_review_status: '已归类',
+      lifecycle_effect: 'attest',
+      duty_state: '',
+      attr_category: '',
+    };
+    const orgForm = timepointFormValues(point, '机构');
+    assert.equal('event_type' in orgForm, false, '机构编辑表单不再接入旧 event_type');
+    assert.equal('change_type' in orgForm, true);
+    const officialForm = timepointFormValues(point, '官职');
+    assert.equal('event_type' in officialForm, true, '官职编辑表单保留 event_type');
+
+    const fixed = buildTimepointEdit({
+      point,
+      entityType: '机构',
+      entityTitle: '太常礼院',
+      form: { ...orgForm, change_type: '划为下属、改为兼领', change_review_status: '已归类' },
+    });
+    assert.deepEqual(fixed.operations[0].after, {
+      change_type: '划为下属、改为兼领',
+      change_group: '隶属变化、编制变化',
+    });
+
+    const toStaff = buildTimepointEdit({
+      point,
+      entityType: '机构',
+      entityTitle: '太常礼院',
+      form: { ...orgForm, change_type: '官职改称', change_review_status: '已归类' },
+    });
+    assert.deepEqual(toStaff.operations[0].after, {
+      change_type: '官职改称',
+      change_group: '编制变化',
+      event_type: 'staffing_change',
+    });
+
+    const cleared = buildTimepointEdit({
+      point,
+      entityType: '机构',
+      entityTitle: '太常礼院',
+      form: { ...orgForm, change_type: '', change_review_status: '' },
+    });
+    assert.deepEqual(cleared.operations[0].after, {
+      change_type: null,
+      change_group: null,
+      change_review_status: null,
+      event_type: 'record',
+    });
+    assert.throws(() => buildTimepointEdit({ point, entityType: '机构', form: { change_type: '不存在细类' } }), /无效的变化细类/);
+  });
+
+  test('前后演变与兼管关系编辑新变化细类：自动派算大类并同步 relation_subtype', () => {
+    const relData = {
+      entities: [{ id: 1, title: '甲', type: '机构' }, { id: 2, title: '乙', type: '机构' }],
+      timepoints: { 1: [{ id: 10, time: '宋初' }], 2: [{ id: 20, time: '熙宁三年' }] },
+      citations: {},
+    };
+    assert.equal(relationEditable('兼管'), true);
+    const evo = {
+      id: 14477,
+      subject_id: 10,
+      object_id: 20,
+      relation_type: '前后演变',
+      relation_subtype: '演变·改置',
+      change_group: '改名与改置',
+      change_type: '改置',
+      change_review_status: '已归类',
+    };
+    const edited = buildRelationEdit({
+      relation: evo,
+      data: relData,
+      form: { subject_id: 10, object_id: 20, change_type: '分出独立机构', change_review_status: '已归类' },
+      reason: '核对辞典原文',
+    });
+    assert.deepEqual(edited.operations[0].after, {
+      change_type: '分出独立机构',
+      change_group: '分拆',
+      relation_subtype: '演变·分拆',
+    });
+
+    const createdConcurrent = buildRelationCreate({
+      data: relData,
+      form: { relation_type: '兼管', subject_id: 10, object_id: 20, change_type: '多头统属／兼管', change_review_status: '已归类' },
+      reason: '补录兼管关系',
+    });
+    assert.deepEqual(createdConcurrent.operations[0].after, {
+      relation_type: '兼管',
+      subject_id: 10,
+      object_id: 20,
+      change_type: '多头统属／兼管',
+      change_group: '隶属变化',
+      change_review_status: '已归类',
+    });
+  });
+
+  test('原生 V2 字段回退与官职兼管机构支持', async () => {
+    const { timepointFormValues } = await import('../../src/panels/timepoint_editor.js');
+    const v2Data = {
+      entities: [
+        { id: 551, title: '翰林学士', type: '官职' },
+        { id: 547, title: '差遣院', type: '机构' },
+      ],
+      timepoints: {
+        551: [{ id: 2302, raw_time: '淳化四年', summary: '置院', office_role: '职事官', grade: '正三品' }],
+        547: [{ id: 2303, raw_time: '淳化四年', summary: '以学士兼领' }],
+      },
+      citations: {},
+    };
+    assert.deepEqual(relationCreateSelection(v2Data, [547, 551], '兼管'), {
+      relation_type: '兼管',
+      subjectEntityId: 551,
+      objectEntityId: 547,
+    });
+    const opts = relationEndpointOptions(v2Data);
+    assert.equal(opts.find(o => o.id === 2302).label, '翰林学士 · 淳化四年 · 置院 [2302]');
+    const created = buildRelationCreate({
+      data: v2Data,
+      form: { relation_type: '兼管', subject_id: 2302, object_id: 2303, change_type: '机构兼管' },
+      reason: '补录官职兼管机构',
+    });
+    assert.equal(created.operations[0].after.subject_id, 2302);
+    assert.equal(created.operations[0].after.object_id, 2303);
+
+    const v2Point = v2Data.timepoints[551][0];
+    const tpForm = timepointFormValues(v2Point, '官职');
+    assert.equal(tpForm.time, '淳化四年');
+    assert.equal(tpForm.event, '置院');
+    assert.equal(tpForm.attr_officer_type, '职事官');
+    assert.equal(tpForm.attr_grade, '正三品');
+  });
 })();

@@ -1,13 +1,14 @@
 <template>
   <section v-if="failure" class="application-error" role="alert">
-    <h1>视图暂时无法显示</h1>
+    <h1>{{ t('vue.applicationBoundary.viewTemporarilyUnavailable') }}</h1>
     <p>{{ failure }}</p>
-    <button type="button" @click="retry">重新打开视图</button>
+    <button type="button" @click="retry">{{ t('vue.applicationBoundary.reopenView') }}</button>
   </section>
   <slot v-else :key="generation" />
 </template>
 
 <script setup>
+import { t } from '../text/dict.js';
 /**
  * 应用级错误边界组件：捕获子组件渲染或运行期异常并提供一键重载恢复入口。
  */

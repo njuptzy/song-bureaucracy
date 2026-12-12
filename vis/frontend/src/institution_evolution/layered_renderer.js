@@ -80,20 +80,17 @@ export function renderBreadcrumbBar({
   detailChannel = "duty",
   hasStaffChannel = false,
   modelXray = false,
-  layoutMode = "v2",
   onSelectRootMacro = () => {},
   onCollapseCluster = () => {},
   onReturnCrumb = () => {},
   onSwitchDetailChannel = () => {},
   onToggleModelXray = null,
-  onToggleLayoutMode = null,
 }) {
   if (!container) return;
   const trail = Array.isArray(breadcrumbTrail) ? breadcrumbTrail : [];
   const showChannelSwitch = layer === "detail" && Boolean(hasStaffChannel);
   const showXraySwitch = layer === "detail" && typeof onToggleModelXray === "function";
-  const showLayoutSwitch = layer === "detail" && typeof onToggleLayoutMode === "function";
-  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch || showXraySwitch || showLayoutSwitch;
+  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch || showXraySwitch;
   container.hidden = !shouldShow;
   if (!shouldShow) {
     container.innerHTML = "";
@@ -229,20 +226,6 @@ export function renderBreadcrumbBar({
       switcher.appendChild(btn);
     }
     right.appendChild(switcher);
-  }
-  if (showLayoutSwitch) {
-    const isV2 = layoutMode !== "v1";
-    const layoutBtn = doc.createElement("button");
-    layoutBtn.type = "button";
-    layoutBtn.className = `evo-channel-btn evo-layout-btn${isV2 ? " is-active" : ""}`;
-    layoutBtn.setAttribute("aria-pressed", isV2 ? "true" : "false");
-    layoutBtn.title = "一键对比切换：五层端口流新布局（v2） ↔ 旧版补丁布局（v1）";
-    layoutBtn.textContent = isV2 ? "端口流 v2" : "旧版 v1";
-    layoutBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      onToggleLayoutMode(isV2 ? "v1" : "v2");
-    });
-    right.appendChild(layoutBtn);
   }
   if (showXraySwitch) {
     const xrayBtn = doc.createElement("button");
@@ -3030,11 +3013,11 @@ export function renderLayeredView({
       rename: "改名",
       reorganize: "改置",
       split_independent: "分出独立机构",
-      split_subordinate: "分设下属机构",
+      split_subordinate: "划为下属",
       split_whole: "整体拆分",
       split: "分拆",
       merge_into: "并入既有机构",
-      merge_partial: "部分并入",
+      merge_partial: "并入既有机构",
       merge_synth: "合成新机构",
       merge: "合并",
       incorporate: "并入",

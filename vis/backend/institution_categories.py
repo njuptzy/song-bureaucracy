@@ -1,6 +1,9 @@
 """Classify institutions into the five categories used by the design visualization."""
 
+from __future__ import annotations
+
 from collections.abc import Iterable
+import re
 
 
 CATEGORY_NAMES = (
@@ -204,11 +207,43 @@ _ATTRIBUTE_MARKERS = {
 # 标题兜底标记：仅当时间点类别与辞典目录都无法判定时启用。
 # 规则按类别顺序匹配，命中即返回，判定依据会标注"标题推断（兜底）"。
 _TITLE_FALLBACK_RULES = (
-    ("军队机构", ("宣抚",)),
-    ("中央机构", ("八作司", "榷易院")),
+    (
+        "内廷机构",
+        (
+            "詹事府", "春坊", "东宫", "内侍省", "入内省", "御药", "皇城司",
+            "军头引见", "翰林", "学士院", "内东门", "后苑", "尚书内省", "殿中省",
+            "德寿宫", "重华宫", "慈宁宫", "寿康宫", "寿慈宫", "行宫",
+        ),
+    ),
+    (
+        "军队机构",
+        (
+            "宣抚", "制置", "招讨", "总领所", "都统制", "殿前", "侍卫亲军",
+            "马军司", "步军司", "三衙", "御营",
+        ),
+    ),
+    (
+        "路级机构",
+        (
+            "转运", "发运", "提点刑狱", "提刑司", "提举常平", "常平司",
+            "市舶", "安抚", "经总制",
+        ),
+    ),
+    (
+        "中央机构",
+        (
+            "八作司", "榷易院", "尚书", "中书", "门下", "枢密", "三司",
+            "御史", "谏院", "大理", "太常", "宗正", "光禄", "卫尉",
+            "太仆", "鸿胪", "司农", "太府", "国子", "秘书", "少府",
+            "将作", "军器", "都水", "三班",
+        ),
+    ),
 )
 # “某府”默认是州府级行政单位（州县机构），但下列例外不是。
-_TITLE_FU_EXCLUSIONS = ("都督府", "元帅府", "王府", "都护府", "折冲府")
+_TITLE_FU_EXCLUSIONS = ("都督府", "元帅府", "王府", "都护府", "折冲府", "詹事府", "太府", "少府")
+_PROVINCIAL_SHRINE_RE = re.compile(
+    r"(?:州|府|军|县|西京|南京|北京|嵩山|武夷|洞霄|玉局|灵仙|明道|云台|崇道|仙都|玉隆|崇福|鸿庆)"
+)
 
 
 def _title_fallback_category(title: str) -> str | None:
@@ -220,10 +255,27 @@ def _title_fallback_category(title: str) -> str | None:
     Returns:
         命中的机构大类名称；无可靠特征时返回 None。
     """
+    base = title.strip()
+    if "（" in base and base.endswith("）"):
+        base = base.rsplit("（", 1)[0].strip()
+    elif "(" in base and base.endswith(")"):
+        base = base.rsplit("(", 1)[0].strip()
+    if not base:
+        return None
     for category, markers in _TITLE_FALLBACK_RULES:
-        if any(marker in title for marker in markers):
+        if any(marker in base for marker in markers):
             return category
-    if title.endswith("府") and not title.endswith(_TITLE_FU_EXCLUSIONS):
+    if base.endswith(("岳庙", "王庙")):
+        return "州县机构"
+    if base.endswith(("宫", "观")) and len(base) >= 3:
+        if _PROVINCIAL_SHRINE_RE.search(base):
+            return "州县机构"
+        return "中央机构"
+    if base.endswith("府") and not base.endswith(_TITLE_FU_EXCLUSIONS):
+        return "州县机构"
+    if len(base) >= 3 and base.endswith("路") and not base.endswith("道路") and not base.startswith("某"):
+        return "路级机构"
+    if len(base) >= 2 and base.endswith(("州", "县")) and not base.startswith(("某", "本")):
         return "州县机构"
     return None
 
@@ -354,7 +406,7 @@ def resolve_source_order(
         entity_title: 机构实体名称。
         source_refs: `(source_entry, source_page)` 溯源引用可迭代对象。
         orders_by_reference: `(词条名, 页码) -> 序号集合` 精确索引。
-        orders_by_page: `页码 -> 序号集合` 索引。
+        orders_by_page: `页码 -> 目录集合` 索引。
         orders_by_title: `词条名 -> 序号集合` 兜底索引。
 
     Returns:
