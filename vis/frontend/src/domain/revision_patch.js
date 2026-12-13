@@ -525,7 +525,7 @@ function applyCitationPatch(data, preview) {
 
 // 正式库的关系详情和实体详情分别补全来源、引文。每次重投影都按当前草稿
 // 整组替换两者（含空数组），避免正式库的事件兜底引文和新直引并存。
-function applyEvidencePatch(data, preview) {
+export function applyEvidencePatch(data, preview) {
   const citations = applyCitationPatch(data, preview);
   const relationshipSources = { ...data.relationshipSources };
   for (const [id, rows] of Object.entries(preview.relationshipCitations || {})) {

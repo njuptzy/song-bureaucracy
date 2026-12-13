@@ -193,7 +193,15 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
       verticalThumb.setAttribute("height", String(geometry.thumbSize));
     }
   };
-  const applyHierarchyPan = (nextPanX, nextPanY = pan.y) => {
+  let panFrame = null;
+  const paintPan = () => {
+    panFrame = null;
+    layer.setAttribute("transform", `translate(${pan.x} ${pan.y})`);
+    updateEdgeFade(Math.max(0, area.left - (contentLeft + pan.x)), Math.max(0, contentRight + pan.x - area.right));
+    updatePanControls();
+  };
+  const applyHierarchyPan = (nextPanX, nextPanY = pan.y, batch = false) => {
+    const prevX = pan.x, prevY = pan.y;
     // 切年过渡必须沿用切换前的画布偏移。新年份的内容范围不同，
     // 如果此处立即按新范围 clamp，会在正式节点生成的瞬间把整棵树
     // 向上/向下推一段距离，过渡层随后只能表现为“最后一帧跳动”。
@@ -206,13 +214,13 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
       pan.x = Math.max(minPan, Math.min(maxPan, nextPanX));
       pan.y = Math.max(minPanY, Math.min(maxPanY, nextPanY));
     }
-    layer.setAttribute("transform", `translate(${pan.x} ${pan.y})`);
-    // Fade only once actual content crosses this side of the clipping boundary.
-    // Ramp with overflow so a fully visible node never fades just for being near it.
-    const leftOverflow = Math.max(0, area.left - (contentLeft + pan.x));
-    const rightOverflow = Math.max(0, contentRight + pan.x - area.right);
-    updateEdgeFade(leftOverflow, rightOverflow);
-    updatePanControls();
+    if (batch) {
+      if (prevX === pan.x && prevY === pan.y) return;
+      if (panFrame == null) panFrame = requestAnimationFrame(paintPan);
+    } else {
+      if (panFrame != null) cancelAnimationFrame(panFrame);
+      paintPan();
+    }
   };
   // 供键盘左右键平移使用；每次重绘都会以最新的边界重新挂载。
   svg.__panHierarchyBy = (dx) => applyHierarchyPan(pan.x + dx, pan.y);
@@ -369,7 +377,7 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
         dragSurface.style.cursor = "grabbing";
       })
       .on("drag", (event) => {
-        applyHierarchyPan(pan.x + event.dx, pan.y + event.dy);
+        applyHierarchyPan(pan.x + event.dx, pan.y + event.dy, true);
       })
       .on("end", () => {
         dragSurface.style.cursor = "grab";
@@ -385,10 +393,10 @@ export function bindHierarchyPan({ svg, viewport, layer, dragSurface, updateEdge
       event.preventDefault();
       event.stopPropagation();
       if (contentHeight > viewportHeight && !event.shiftKey && Math.abs(event.deltaY) >= Math.abs(event.deltaX)) {
-        applyHierarchyPan(pan.x, pan.y - event.deltaY);
+        applyHierarchyPan(pan.x, pan.y - event.deltaY, true);
       } else {
         const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-        applyHierarchyPan(pan.x - delta, pan.y);
+        applyHierarchyPan(pan.x - delta, pan.y, true);
       }
     }, { passive: false });
 

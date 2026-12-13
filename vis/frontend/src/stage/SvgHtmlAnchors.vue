@@ -22,6 +22,10 @@ const items = shallowRef([]);
 const ids = new WeakMap();
 let sequence = 0, observer = null, frame = null, root = null;
 const transitions = new Map();
+let anchors = null;
+function getAnchors() {
+  return anchors ??= [...root.querySelectorAll('[data-inline-duty-anchor]')];
+}
 /**
  * 读取 SVG 节点的数值型属性（缺省为 0）。
  * @param {Element} node SVG 元素
@@ -109,6 +113,10 @@ function maskStyle(definition, matrix) {
  */
 function sync() {
   if (!root?.isConnected) { items.value = []; return; }
+  if (!getAnchors().length) {
+    if (items.value.length) items.value = [];
+    return;
+  }
   const cache = new Map();
   const styleOf = node => {
     if (!cache.has(node)) cache.set(node, getComputedStyle(node));
@@ -116,7 +124,7 @@ function sync() {
   };
   const geometryOptions = { styleOf };
   const next = [];
-  for (const anchor of root.querySelectorAll('[data-inline-duty-anchor]')) {
+  for (const anchor of anchors) {
     const content = anchor.__htmlText;
     const anchorMatrix = svgMatrixInDesign(anchor, root, geometryOptions);
     if (!content || !anchorMatrix) continue;
@@ -166,12 +174,13 @@ function animate() {
 function transition(event) {
   if (!['transform', 'opacity'].includes(event.propertyName)) return;
   if (event.type === 'transitionrun') {
-    if (!event.target.querySelector?.('[data-inline-duty-anchor]')) return;
+    if (!getAnchors().some(anchor => event.target.contains(anchor))) return;
     if (!transitions.has(event.target)) transitions.set(event.target, new Set());
     transitions.get(event.target).add(event.propertyName);
     if (frame == null) frame = requestAnimationFrame(animate);
   } else {
     const active = transitions.get(event.target);
+    if (!active) return;
     active?.delete(event.propertyName);
     if (!active?.size) transitions.delete(event.target);
     sync();
@@ -181,6 +190,7 @@ function transition(event) {
  * 销毁 `MutationObserver`、取消挂起动画帧并移除过渡事件监听。
  */
 function disconnect() {
+  anchors = null;
   observer?.disconnect();
   if (frame != null) cancelAnimationFrame(frame);
   frame = null;
@@ -190,11 +200,16 @@ function disconnect() {
 watch(() => props.svgRoot, value => {
   disconnect(); root = value;
   if (root) {
-    // One mutation batch per layout/animation frame; no polling while idle.
-    observer = new MutationObserver(sync);
+    // 平移只改变坐标，锚点集合仅在节点增删或标识改变时失效。
+    observer = new MutationObserver(records => {
+      if (records.some(r => r.type === 'childList' || r.attributeName === 'data-inline-duty-anchor')) anchors = null;
+      if (anchors?.length === 0) return;
+      if (anchors && frame == null) sync();
+      else if (frame == null) frame = requestAnimationFrame(animate);
+    });
     observer.observe(root, { subtree: true, childList: true, attributes: true,
       attributeFilter: ['transform', 'style', 'class', 'clip-path', 'mask', 'opacity', 'display', 'visibility', 'pointer-events',
-        'x', 'y', 'width', 'height', 'viewBox', 'data-content-revision', 'stop-opacity', 'offset'] });
+        'x', 'y', 'width', 'height', 'viewBox', 'data-inline-duty-anchor', 'data-content-revision', 'stop-opacity', 'offset'] });
     for (const name of ['transitionrun', 'transitionend', 'transitioncancel']) root.addEventListener(name, transition, true);
   }
   sync();

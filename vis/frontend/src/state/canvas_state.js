@@ -1,4 +1,4 @@
-import { readJSON, writeJSON } from "./persistence.js";
+import { readJSON, writeJSON, navigationDataIdentity } from "./persistence.js";
 import { normalizeWindow } from "../layout/timeline_layout.js";
 import { ref, computed, watch } from "vue";
 import { buildDataIndexes, createYearSnapshotCache, intraYearStages } from "../domain/transition_model.js";
@@ -492,15 +492,20 @@ export function createCanvasData({getData,selection,getObservedId,yearMin}) {
 /** Evidence hydration updates details only; structural replacement resets derived navigation. */
 export function createCanvasDataObserver({getData,model,getDetailContext,getMount,
   resetReveal,scheduleChanges,updateDetails,refreshTemplate}) {
-  function onData(data) {
-    model.rebuild(data);
-    const detailOnly=data?.detailUpdateEntityId!=null && !data?.revisionPreview;
+  function onData(data, previous) {
+    // Vue 可能把结构变更与详情响应合并到同一次回调，必须比较前后结构身份。
+    const sameStructure = previous && data && navigationDataIdentity(previous) === navigationDataIdentity(data);
+    if (!sameStructure) model.rebuild(data);
+    const detailOnly = sameStructure || (!previous && data?.detailUpdateEntityId!=null && !data?.revisionPreview);
     if (detailOnly) {
       const svg=getMount()?.querySelector('svg.live-design-svg');
       const detail=getDetailContext();
       const id=Number(data.detailUpdateEntityId);
-      if (svg && (id===Number(detail.selectedId) || detail.focusIds.includes(id)
-        || detail.relationSelected || detail.eventEntityIds.includes(id))) {
+      // 同一轮可能补齐多个实体，最后返回的未必是当前打开的那一个。
+      const changed = key => key != null && (Number(key) === id ||
+        previous?.entityDetailStatus?.[key] !== data.entityDetailStatus?.[key]);
+      if (svg && (changed(detail.selectedId) || detail.focusIds.some(changed)
+        || detail.relationSelected || detail.eventEntityIds.some(changed))) {
         updateDetails(svg,{refreshTimeline:false});
       }
       return;

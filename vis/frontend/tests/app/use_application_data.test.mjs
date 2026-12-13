@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ref } from "vue";
+import { createCanvasDataObserver } from "../../src/state/canvas_state.js";
 import { useApplicationData, VIEW_REGISTRY, registeredView, createViewComponents } from "../../src/app/use_application_data.js";
 import { useRevisionWorkspace } from "../../src/app/use_revision_workspace.js";
 import { relationBasisPayload } from "../../src/domain/relation.js";
@@ -146,11 +147,31 @@ await (async () => {
     const app = controller();
     app.baseData.value = core;
     app.applyPreview(preview('旧稿'));
+    const previous = app.data.value;
+    const calls = [];
+    const observer = createCanvasDataObserver({
+      model:{rebuild:()=>calls.push("index"),invalidate:()=>calls.push("invalidate")},
+      getMount:()=>({querySelector:()=>({})}),getDetailContext:()=>({selectedId:1,focusIds:[],eventEntityIds:[]}),
+      updateDetails:()=>calls.push("detail"),scheduleChanges:()=>calls.push("worker"),
+      refreshTemplate:()=>calls.push("render"),resetReveal:()=>{},
+    });
     const refresh = app.refreshRevision();
     await app.loadEntityDetails(1);
+    const enriched = app.data.value;
+    observer.onData(enriched, previous);
+    assert.deepEqual(calls, ["detail"]);
+    assert.equal(enriched.entities, previous.entities);
+    assert.equal(enriched.citations.T11[0].quotation, '原文');
+    calls.length = 0;
+    t.mock.method(globalThis, 'fetch', async () => response({entityId:2}));
+    await app.loadEntityDetails(2);
+    observer.onData(app.data.value, previous);
+    assert.deepEqual(calls, ["detail"], "同一轮最后补全的是另一个实体，仍要刷新选中的正文");
     assert.equal(app.data.value.entities[0].title, '旧稿');
     pending.resolve(response(preview('新稿')));
     await refresh;
+    observer.onData(app.data.value, enriched);
+    assert.deepEqual(calls, ["detail","index","worker","invalidate","render"]);
     assert.equal(app.data.value.entities[0].title, '新稿');
     assert.equal(app.data.value.citations.T11[0].quotation, '原文');
   });

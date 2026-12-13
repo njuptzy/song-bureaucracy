@@ -1,8 +1,8 @@
 import { t } from "../text/dict.js";
-import { ref, toRaw } from "vue";
+import { ref, shallowRef, toRaw } from "vue";
 import { inheritNavigationDataIdentity } from "../state/persistence.js";
 import { filterSongData } from "../domain/snapshot.js";
-import { applyRevisionPreview } from "../domain/revision_patch.js";
+import { applyRevisionPreview, applyEvidencePatch } from "../domain/revision_patch.js";
 import { revisionRequest } from "../state/services.js";
 
 /**
@@ -21,8 +21,8 @@ export function resolveInitialEvolutionState(state, route, entities) {
 
 /** Versioned core and lazy evidence loading. Draft preview always wins over core. */
 export function useApplicationData({revisionState, revisionPreview, revisionError, canvasState, route, activeDetailEntityId}) {
-const baseData = ref(null);
-const data = ref(null);
+const baseData = shallowRef(null);
+const data = shallowRef(null);
 const dataVersion = ref('');
 const loadError = ref('');
 const loadedDetailEntityIds = new Set();
@@ -67,7 +67,7 @@ function applyPreview(preview, { fromRefresh = false } = {}) {
       return refreshRevision();
     }
   }
-  const current = preview ?? revisionPreview.value;
+  const current = toRaw(preview ?? revisionPreview.value);
   const projected = current?.state?.draft?.group_count
     ? applyRevisionPreview(baseData.value, current)
     : baseData.value;
@@ -77,6 +77,26 @@ function applyPreview(preview, { fromRefresh = false } = {}) {
     revisionState.value = preview.state;
   }
   data.value = projected;
+}
+
+// 迟到的详情只改变证据。沿用此刻生效的草稿结构，按正式库证据重新叠加当前引文补丁。
+function publishDetails() {
+  const base = baseData.value;
+  const preview = toRaw(revisionPreview.value);
+  if (!preview?.state?.draft?.group_count) {
+    data.value = base;
+    return;
+  }
+  if (!data.value?.revisionPreview) return applyPreview();
+  data.value = inheritNavigationDataIdentity(data.value, {
+    ...data.value,
+    detailUpdateEntityId: base.detailUpdateEntityId,
+    entityDetailStatus: base.entityDetailStatus,
+    dictionary: base.dictionary,
+    entityDictionarySources: base.entityDictionarySources,
+    entityProfiles: base.entityProfiles,
+    ...applyEvidencePatch(base, preview),
+  });
 }
 
 function mergeEntityDetails(target, details) {
@@ -117,7 +137,7 @@ async function loadEntityDetails(entityId) {
       if (disposed || !baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeEntityDetails(baseData.value, details);
       loadedDetailEntityIds.add(numericId);
-      applyPreview();
+      publishDetails();
     } catch (reason) {
       if (disposed || requestVersion !== dataVersion.value) return;
       revisionError.value = t('host.errors.entry', {error:reason.message});
@@ -127,7 +147,7 @@ async function loadEntityDetails(entityId) {
           detailUpdateEntityId: numericId,
           entityDetailStatus: { ...(baseData.value.entityDetailStatus || {}), [numericId]: "error" },
         });
-        applyPreview();
+        publishDetails();
       }
     } finally {
       if (pendingDetailRequests.get(numericId) === request) pendingDetailRequests.delete(numericId);
@@ -149,7 +169,7 @@ async function loadRelationDetails(relationId) {
       if (disposed || !baseData.value || requestVersion !== dataVersion.value) return;
       baseData.value = mergeRelationDetails(baseData.value, details);
       loadedDetailRelationIds.add(numericId);
-      applyPreview();
+      publishDetails();
     } catch (reason) {
       if (disposed || requestVersion !== dataVersion.value) return;
       revisionError.value = t('host.errors.relation', {error:reason.message});
