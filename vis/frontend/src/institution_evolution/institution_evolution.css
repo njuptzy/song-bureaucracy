@@ -7,19 +7,20 @@
 }
 
 :root {
-  /* 与主项目（vis/frontend）同一套设计稿用色 */
-  --paper: #f5f3ec;
-  --paper-deep: #eceade;
-  --ink: #351704;
-  --ink-soft: #756156;
-  --trunk: #351704;
+  /* 策展级素宣 × 宋韵石青赭金统一主题变量 */
+  --paper: #f6f4ee;
+  --paper-canvas: #fcfbf8;
+  --paper-deep: #ece7dc;
+  --ink: #2f1804;
+  --ink-soft: #6b5c4d;
+  --trunk: #2f1804;
   --bu: #563905;
-  --head: #756156;
-  --leaf: #918069;
-  --gold: #918069;
-  --gold-soft: #cdbda8;
-  --accent: #a0432e;
-  --line: rgba(86, 57, 5, 0.35);
+  --head: #6b5c4d;
+  --leaf: #917c60;
+  --gold: #917c60;
+  --gold-soft: #d5cbb9;
+  --accent: #c0392b;
+  --line: rgba(86, 57, 5, 0.28);
   color-scheme: light;
   font-synthesis: none;
 }
@@ -37,8 +38,8 @@
 
 html, body {
   margin: 0;
-  /* 与主项目同一张纸纹底（shared-timeline/paper.png），避免 WebKit 下 fixed 背景重绘抖动与缩放错位 */
-  background: var(--paper) url("../assets/timeline/paper.png") center / cover no-repeat;
+  /* 策展级洁净素宣底：去粗颗粒噪点，兼顾宋韵温润感与 IEEE VIS 双栏白底论文清晰度 */
+  background: var(--paper);
   color: var(--ink);
   font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
 }
@@ -105,6 +106,11 @@ html, body {
   padding: 0 0 18px;
 }
 
+.chart-canvas-wrap {
+  background: var(--paper-canvas);
+  border-bottom: 1px solid #e4ddd0;
+}
+
 #chart { display: block; }
 .fit-width #chart { width: 100%; height: auto; }
 
@@ -113,10 +119,10 @@ html, body {
   z-index: 20;
   max-width: 360px;
   padding: 10px 12px;
-  /* 全站统一悬停卡：纸纹底，细墨线框，无投影、无色条 */
-  background: var(--paper) url("../assets/timeline/paper.png") center / cover no-repeat;
-  border: 1px solid rgba(145, 128, 105, 0.6);
-  box-shadow: none;
+  /* 策展级素宣悬停卡：洁净无噪、细墨线框 */
+  background: #faf8f3;
+  border: 1px solid rgba(145, 124, 96, 0.55);
+  box-shadow: 0 4px 14px rgba(47, 24, 4, 0.08);
   color: #563905;
   font-size: 12px;
   line-height: 1.65;
@@ -289,7 +295,7 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 /* 搜索、点选时：不相干的机构变淡 */
 #chart.has-focus:not(.is-selected-view) .band:not(.is-match) { opacity: 0.18; }
 #chart:not(.is-layered-view) .band.is-selected path,
-#chart:not(.is-layered-view) .band.is-selected rect { stroke: #2f5d7c; stroke-width: 1.45; }
+#chart:not(.is-layered-view):not(.is-single-entity-view) .band.is-selected rect { stroke: #2f5d7c; stroke-width: 1.45; }
 
 /* 第 3 层单体详图（非 layered-view）统一采用主站宋刻纸墨细线体系，严禁覆盖 layered-view 的精细描边 */
 [data-palette="spine"] #chart:not(.is-layered-view) .band rect:not(.norm-fill-rect),
@@ -330,25 +336,25 @@ html, body { width: 100%; max-width: 100%; overflow-x: clip; }
 #chart:not(.is-layered-view).is-selected-view .band.is-selected,
 #chart:not(.is-layered-view).is-selected-view .band.is-selected path,
 #chart:not(.is-layered-view).is-selected-view .band.is-selected rect,
-#chart:not(.is-layered-view).is-selected-view .band.is-selected path.band-shape { stroke: #2f5d7c; stroke-width: 1.45; }
+#chart:not(.is-layered-view):not(.is-single-entity-view).is-selected-view .band.is-selected path.band-shape { stroke: #2f5d7c; stroke-width: 1.45; }
 
 /* 悬停聚焦：悬停的机构（各段色带、出根连线、名称、注记）照常，其余虚化 */
 /* 虚化与恢复都渐变（所有图层的直接子元素，不只是认出归属的）。只在悬停、选中及其复原期间（.hover-anim）生效，
    不影响收展下级时逐帧驱动的动画 */
-#chart.hover-anim .chart-zoom > g > *, #chart.hover-anim .chart-zoom [data-entity-id], #chart.hover-anim .chart-zoom .band { transition: opacity 0.35s ease; }
-#chart.is-hovering:not(.is-selected-view) .chart-zoom > g:not(.grid-layer):not(.overlay-layer) > *:not(.hover-on):not(.ctx-summary):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.15; }
-#chart.is-hovering:not(.is-selected-view) .chart-zoom .hover-related { opacity: 0.6; }
+#chart:not(.is-single-entity-view).hover-anim .chart-zoom > g > *, #chart:not(.is-single-entity-view).hover-anim .chart-zoom [data-entity-id], #chart:not(.is-single-entity-view).hover-anim .chart-zoom .band { transition: opacity 0.35s ease; }
+#chart:not(.is-single-entity-view).is-hovering:not(.is-selected-view) .chart-zoom > g:not(.grid-layer):not(.overlay-layer) > *:not(.hover-on):not(.ctx-summary):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.15; }
+#chart:not(.is-single-entity-view).is-hovering:not(.is-selected-view) .chart-zoom .hover-related { opacity: 0.6; }
 /* 固定焦点仍保留完整上下文；淡显条带及按钮继续接收点击。 */
-#chart.is-selected-view .chart-zoom > g:not(.grid-layer):not(.overlay-layer):not(.top-event-notes):not(.far-links) > *:not(.root-strip):not(.ctx-summary):not(.hover-on):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.26; }
-#chart.is-selected-view .chart-zoom .hover-related { opacity: 0.8; }
+#chart:not(.is-single-entity-view).is-selected-view .chart-zoom > g:not(.grid-layer):not(.overlay-layer):not(.top-event-notes):not(.far-links) > *:not(.root-strip):not(.ctx-summary):not(.hover-on):not(:has(.hover-on)):not(.hover-related):not(:has(.hover-related)) { opacity: 0.26; }
+#chart:not(.is-single-entity-view).is-selected-view .chart-zoom .hover-related { opacity: 0.8; }
 /* 相关机构的组框保持原色，层级关系不被聚焦淡化 */
-#chart.is-selected-view .chart-zoom .family-frame.hover-related,
-#chart.is-hovering .chart-zoom .family-frame.hover-related { opacity: 1; }
+#chart:not(.is-single-entity-view).is-selected-view .chart-zoom .family-frame.hover-related,
+#chart:not(.is-single-entity-view).is-hovering .chart-zoom .family-frame.hover-related { opacity: 1; }
 /* 编制层里同时有聚焦机构的编制行和别的机构的 ◆：按条目各自虚化，不因整层含聚焦元素而全部照常 */
-#chart.is-hovering:not(.is-selected-view) .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.15; }
-#chart.is-selected-view .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.26; }
+#chart:not(.is-single-entity-view).is-hovering:not(.is-selected-view) .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.15; }
+#chart:not(.is-single-entity-view).is-selected-view .chart-zoom .staff-layer > *:not(.hover-on):not(.hover-related) { opacity: 0.26; }
 #chart .direct-toggles [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-#chart.is-hovering .chart-zoom .hover-on, #chart.is-hovering .chart-zoom .hover-on * { opacity: 1; }
+#chart:not(.is-single-entity-view).is-hovering .chart-zoom .hover-on, #chart:not(.is-single-entity-view).is-hovering .chart-zoom .hover-on * { opacity: 1; }
 
 /* 已按多下级聚合与分层展开方案取消悬停纵向重排（保留纯透明度过渡，杜绝悬停跳行） */
 #chart.hover-anim .chart-zoom .row-mover { transition: opacity 0.35s ease; }
@@ -386,10 +392,10 @@ body.is-embedded { background: transparent; }
   box-sizing: border-box;
   max-width: min(360px, calc(100vw - 16px));
   padding: 12px 14px;
-  background: #f5f3ec url("../assets/timeline/paper.png") center / cover no-repeat;
+  background: #faf8f3;
   color: #563905;
-  border: 1px solid rgba(145, 128, 105, 0.6);
-  box-shadow: none;
+  border: 1px solid rgba(145, 124, 96, 0.55);
+  box-shadow: 0 4px 14px rgba(47, 24, 4, 0.08);
   border-radius: 0;
   font-family: AdobeSongStd-Light-GBpc-EUC-H, "Songti SC", serif;
   font-size: 14px;
@@ -539,10 +545,10 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   gap: 8px;
   min-height: 30px;
   padding: 4px 16px;
-  background: rgba(245, 243, 236, 0.78);
+  background: rgba(246, 244, 238, 0.94);
   backdrop-filter: blur(2px);
-  border-bottom: 1px solid rgba(86, 57, 5, 0.22);
-  color: #351704;
+  border-bottom: 1px solid #dfd7c9;
+  color: #2f1804;
   font-size: 12px;
   line-height: 1.4;
 }
@@ -564,9 +570,9 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   color: #a0432e;
 }
 .evo-layer-badge.is-detail {
-  background: rgba(165, 166, 141, 0.28);
-  border-color: #6d705c;
-  color: #351704;
+  background: #e5eef5;
+  border-color: #6a859c;
+  color: #1d3347;
 }
 .evo-crumb-prefix {
   color: #756156;
@@ -909,4 +915,186 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 }
 .evo-checker-act:hover {
   background: #eadbc3;
+}
+
+/* ── 单机构沿革 track_view 多下级原位 Focus + Context 细带与二维 FLIP 形变样式 ── */
+#chart .band.is-flip-morphing path,
+#chart .band.is-flip-morphing rect,
+#chart .band.is-flip-morphing line {
+  vector-effect: non-scaling-stroke;
+}
+#chart .tv-ctx-item .tv-ctx-bar {
+  transition: fill 0.16s ease, fill-opacity 0.16s ease, stroke 0.16s ease;
+}
+#chart .tv-ctx-item.is-thin-ctx:not(.tv-ctx-broad-chip).is-ctx-hover .tv-ctx-bar,
+#chart .tv-ctx-item.is-thin-ctx:not(.tv-ctx-broad-chip):hover .tv-ctx-bar {
+  fill: #785e46;
+  fill-opacity: 0.9;
+  stroke: #563905;
+  stroke-width: 0.75px;
+}
+#chart .tv-ctx-item.is-overview-ctx.is-ctx-hover .tv-ctx-bar,
+#chart .tv-ctx-item.is-overview-ctx:hover .tv-ctx-bar,
+#chart .tv-ctx-broad-chip.is-ctx-hover .tv-ctx-bar,
+#chart .tv-ctx-broad-chip:hover .tv-ctx-bar {
+  fill: #efe5d4;
+  fill-opacity: 0.98;
+  stroke: #5c4326;
+  stroke-opacity: 1;
+  stroke-width: 1.25px;
+}
+#chart.has-cluster-hover .tv-ctx-item.is-overview-ctx:not(.is-cluster-peer-hover) {
+  opacity: 0.52;
+  transition: opacity 0.14s ease;
+}
+#chart .tv-ctx-item.is-overview-ctx.is-cluster-peer-hover .tv-ctx-bar {
+  fill: #f3eadb;
+  stroke: #1b6575;
+  stroke-width: 1.25px;
+}
+#chart .tv-ctx-item.is-overview-ctx.is-ctx-hover.is-cluster-peer-hover .tv-ctx-bar {
+  fill: #eae0ce;
+  stroke: #5c4326;
+  stroke-width: 1.35px;
+}
+#chart.is-single-entity-view .band.is-selected .tv-ctx-bar {
+  stroke: #563905;
+  stroke-width: 1.35px;
+}
+#chart.is-single-entity-view.is-subfocus-active .band.is-selected:not(.tv-ctx-item):not(.tv-is-container) path:not(.tv-fill),
+#chart.is-single-entity-view.is-subfocus-active .band.is-selected:not(.tv-ctx-item):not(.tv-is-container) rect:not(.tv-fill) {
+  stroke: #563905;
+  stroke-width: 1.45px;
+}
+#chart .tv-ctx-hover-label {
+  display: none;
+  opacity: 0;
+  paint-order: stroke;
+  stroke: rgba(252, 251, 248, 0.96);
+  stroke-width: 3.6px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+#chart .tv-ctx-hover-label.is-visible {
+  display: block;
+  opacity: 1;
+}
+#chart .tv-ov-vlink-bundle {
+  opacity: 0.72;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+#chart .tv-ov-vlink-bundle .tv-ov-vlink-tag {
+  opacity: 0;
+  paint-order: stroke;
+  stroke: rgba(245, 242, 235, 0.96);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  transition: opacity 0.14s ease;
+}
+#chart .tv-ov-vlink-bundle.is-vlink-dim {
+  opacity: 0.24;
+}
+#chart .tv-ov-vlink-bundle.is-vlink-strong,
+#chart .tv-ov-vlink-bundle:hover {
+  opacity: 1;
+}
+#chart .tv-ov-vlink-bundle.is-vlink-strong .tv-ov-vlink-shaft,
+#chart .tv-ov-vlink-bundle:hover .tv-ov-vlink-shaft {
+  stroke-width: 2px;
+}
+#chart .tv-ov-vlink-bundle.is-vlink-strong .tv-ov-vlink-tag,
+#chart .tv-ov-vlink-bundle:hover .tv-ov-vlink-tag {
+  opacity: 1;
+}
+#chart.has-dest-hover .tv-ov-cluster-card:not(.is-dest-linked) {
+  opacity: 0.42;
+  transition: opacity 0.14s ease;
+}
+#chart .tv-ov-cluster-card.is-dest-linked .tv-ov-card-face,
+#chart .tv-ov-cluster-card.is-dest-linked .tv-ov-card-stagger {
+  stroke: #587185;
+  stroke-width: 1.35px;
+}
+#chart .tv-ov-focus-pill {
+  cursor: pointer;
+  transition: filter 0.12s ease;
+}
+#chart .tv-ov-focus-pill:hover {
+  filter: brightness(1.12);
+}
+#chart .tv-ctx-dest-badge {
+  cursor: pointer;
+}
+#chart .tv-ctx-dest-badge:hover text {
+  fill: #c0392b;
+  font-weight: 600;
+}
+#chart .tv-drill-pill {
+  cursor: pointer;
+}
+#chart .tv-drill-pill:not(.is-open):hover rect {
+  fill: #d9ebf2;
+  stroke: #2f5e75;
+  stroke-width: 1.05px;
+}
+#chart .tv-drill-pill:not(.is-open):hover text {
+  fill: #123647;
+}
+#chart .tv-drill-pill.is-open:hover rect {
+  fill: #bdd9e6;
+  stroke: #1e4b61;
+}
+.evo-sub-toggle-btn {
+  border-color: #9e907e !important;
+  color: #563905 !important;
+  background: #faf8f3 !important;
+  font-weight: 600;
+}
+.evo-sub-toggle-btn:hover {
+  background: #efeae0 !important;
+  border-color: #664b2c !important;
+  color: #2f1804 !important;
+}
+.evo-sub-toggle-btn.is-active {
+  background: #e4ddd0 !important;
+  border-color: #664b2c !important;
+  color: #2f1804 !important;
+}
+.evo-sub-toggle-btn.is-active:hover {
+  background: #d9d0c0 !important;
+}
+.evo-reset-focus-btn {
+  border-color: #8f5c38 !important;
+  color: #4a2a10 !important;
+  background: #f6ede0 !important;
+}
+.evo-reset-focus-btn:hover {
+  background: #ebdBC4 !important;
+}
+#chart .tv-ov-cluster-card {
+  cursor: pointer;
+}
+#chart .tv-ov-cluster-card:hover .tv-ov-card-face {
+  stroke: #5c4326;
+  stroke-width: 1.3px;
+}
+#chart .tv-ov-cluster-card:hover .tv-ov-pill-bg {
+  fill: #efeae0;
+  stroke: #5c4326;
+}
+#chart .tv-ov-cluster-pill {
+  cursor: pointer;
+}
+#chart .tv-ov-cluster-pill:hover rect {
+  fill: #d0c6b4;
+  stroke: #563905;
+}
+#chart .tv-ov-receiver-frame {
+  cursor: pointer;
+}
+#chart .tv-ov-receiver-frame:hover .tv-ov-receiver-box {
+  fill: #d3e2ec;
+  stroke: #3f596e;
+  stroke-width: 1.3px;
 }

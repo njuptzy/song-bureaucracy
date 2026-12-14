@@ -77,20 +77,25 @@ export function renderBreadcrumbBar({
   directCount = 0,
   expandedCluster = null,
   breadcrumbTrail = [],
+  inCanvasFocus = null,
   detailChannel = "duty",
   hasStaffChannel = false,
   modelXray = false,
+  focusContextInfo = null,
   onSelectRootMacro = () => {},
   onCollapseCluster = () => {},
   onReturnCrumb = () => {},
   onSwitchDetailChannel = () => {},
   onToggleModelXray = null,
+  onToggleSubordinates = null,
+  onClearSubFocus = null,
 }) {
   if (!container) return;
   const trail = Array.isArray(breadcrumbTrail) ? breadcrumbTrail : [];
   const showChannelSwitch = layer === "detail" && Boolean(hasStaffChannel);
   const showXraySwitch = layer === "detail" && typeof onToggleModelXray === "function";
-  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch || showXraySwitch;
+  const showFocusCtx = layer === "detail" && Boolean(focusContextInfo?.active || focusContextInfo?.hasSubordinates || inCanvasFocus);
+  const shouldShow = layer === "macro" || layer === "expanded" || trail.length > 0 || showChannelSwitch || showXraySwitch || showFocusCtx;
   container.hidden = !shouldShow;
   if (!shouldShow) {
     container.innerHTML = "";
@@ -144,6 +149,16 @@ export function renderBreadcrumbBar({
       active: true,
     });
   } else {
+    if (inCanvasFocus?.trail?.length) {
+      inCanvasFocus.trail.forEach((step, idx) => {
+        crumbs.push({
+          text: idx === 0 && !trail.length ? `← ${step.text}` : step.text,
+          clickable: true,
+          title: step.title || step.text,
+          onClick: step.onClick,
+        });
+      });
+    }
     crumbs.push({ text: rootTitle || String(rootId ?? ""), clickable: false, active: true });
   }
 
@@ -151,9 +166,25 @@ export function renderBreadcrumbBar({
     ? t("evolution.layered.macroHint")
     : layer === "expanded"
       ? t("evolution.layered.expandedHint")
-      : isStandaloneDetail
-        ? t("evolution.layered.singleHint")
-        : t("evolution.layered.detailHint");
+      : inCanvasFocus
+        ? `原位聚焦「${inCanvasFocus.targetTitle}」（宋韵石青上级框 + 赭金主带） · 点空白 / Esc 返回「${inCanvasFocus.parentLabel}」`
+        : showFocusCtx
+        ? (focusContextInfo.subordinatesHidden
+          ? `本体沿革：仅展示「${rootTitle}」自身演变 · 含 ${focusContextInfo.directSubCount > 0 ? `直属 ${focusContextInfo.directSubCount} 司` : `${focusContextInfo.undatedSubCount} 个未载年下属`}，按需点「展开辖属」查看`
+          : focusContextInfo.focusMode === "direct_full"
+            ? `直属 ${focusContextInfo.directSubCount} 司已展开 · 点 [展开N司 ▾] 或双击原位打开内部抽屉`
+            : focusContextInfo.hasOpenDrawer
+              ? `原位抽屉已展开 · 抽屉内单击聚焦子项 · 点 [收起 ▴] 合拢抽屉或「收起辖属」回本体`
+              : focusContextInfo.hasSubFocus
+                ? `同层原位聚焦 · 簇内单击切详情 · 点空白 / Esc 退回辖属全览`
+                : focusContextInfo.hasClusterOverview
+                  ? (focusContextInfo.expandedClusterKey
+                    ? `原位单簇已展平 · 单击具体机构平滑聚焦 · 点 [收起 ▴] 回到叠卡总览`
+                    : `辖属分流总览（${focusContextInfo.directSubCount} 司收束为 ${focusContextInfo.overviewTrackCount} 轨） · 点 [×N ▸] 原位展开该簇 · 单击单司或外部青绿框看详图`)
+                  : `辖属全览（直属 ${focusContextInfo.directSubCount} 司） · 单击某司聚焦其分合链 · 点 [展开N司 ▾] 原位开抽屉`)
+        : isStandaloneDetail
+          ? t("evolution.layered.singleHint")
+          : t("evolution.layered.detailHint");
 
   container.replaceChildren();
   const doc = container.ownerDocument;
@@ -226,6 +257,49 @@ export function renderBreadcrumbBar({
       switcher.appendChild(btn);
     }
     right.appendChild(switcher);
+  }
+  if (inCanvasFocus && typeof inCanvasFocus.onExitPrev === "function") {
+    const exitFocusBtn = doc.createElement("button");
+    exitFocusBtn.type = "button";
+    exitFocusBtn.className = "evo-channel-btn evo-reset-focus-btn";
+    exitFocusBtn.title = `平滑退回「${inCanvasFocus.parentLabel}」（快捷键 Esc 或点击空白处）`;
+    exitFocusBtn.textContent = `← 返回${inCanvasFocus.parentLabel}`;
+    exitFocusBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      inCanvasFocus.onExitPrev();
+    });
+    right.appendChild(exitFocusBtn);
+  }
+  if (showFocusCtx && focusContextInfo?.hasSubordinates && typeof onToggleSubordinates === "function") {
+    const subsOpen = !focusContextInfo.subordinatesHidden;
+    const subToggleBtn = doc.createElement("button");
+    subToggleBtn.type = "button";
+    subToggleBtn.className = `evo-channel-btn evo-sub-toggle-btn${subsOpen ? " is-active" : ""}`;
+    subToggleBtn.setAttribute("aria-pressed", subsOpen ? "true" : "false");
+    const countLabel = focusContextInfo.directSubCount > 0
+      ? `${focusContextInfo.directSubCount} 司`
+      : `${focusContextInfo.undatedSubCount} 未载年`;
+    subToggleBtn.title = subsOpen
+      ? `收起全部下属，回到「${rootTitle}」纯粹本体沿革视图`
+      : `在原位平滑展开「${rootTitle}」的直属下级全览（${countLabel}）`;
+    subToggleBtn.textContent = subsOpen ? "收起辖属 ▴" : `展开辖属 (${countLabel}) ▾`;
+    subToggleBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onToggleSubordinates();
+    });
+    right.appendChild(subToggleBtn);
+  }
+  if (showFocusCtx && !inCanvasFocus && focusContextInfo && !focusContextInfo.subordinatesHidden && (focusContextInfo.isCompressed || focusContextInfo.hasOpenDrawer) && typeof onClearSubFocus === "function") {
+    const resetFocusBtn = doc.createElement("button");
+    resetFocusBtn.type = "button";
+    resetFocusBtn.className = "evo-channel-btn evo-reset-focus-btn";
+    resetFocusBtn.title = "收起当前聚焦下属或子抽屉，丝滑退回辖属全览（快捷键 Esc 或点击空白处）";
+    resetFocusBtn.textContent = "还原全览";
+    resetFocusBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onClearSubFocus();
+    });
+    right.appendChild(resetFocusBtn);
   }
   if (showXraySwitch) {
     const xrayBtn = doc.createElement("button");

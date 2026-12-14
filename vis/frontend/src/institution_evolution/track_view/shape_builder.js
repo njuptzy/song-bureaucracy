@@ -13,14 +13,15 @@ import { computeSliceThickness } from "./slice_thickness.js";
 import { solvePortFlows, sCurve, sCurveYAt } from "./port_flow.js";
 import { GEO } from "./layout.js";
 
-export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, textWidth, xray = false, GEO: G = GEO }) {
+export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, textWidth, xray = false, showFooterNotes = true, GEO: G = GEO }) {
   const tw = textWidth || ((s, size) => String(s).length * size);
   const [r0, r1] = tm.range;
   const lineages = tm.lineages;
   const {
     root, frames, D, showDuty, showStaff, xrayBarY, topY, supCards,
     dutyPlanByLin, dutyLinkBindings, dutyRowsOf, staffOf, titleHOf, contentH,
-    activeMerges, posAt, segAt, breaks, mainBottom, rootInsideY,
+    activeMerges, bodyExtraAt, posAt, segAt, breaks, mainBottom, rootInsideY,
+    contextPlan, contextOffsets, contextPlanByHost, contextOffsetsByHost,
   } = st;
   const {
     gapHalfAt, continuationPorts, portFlowsByBreak, specialFlows, portAuditSeams,
@@ -291,7 +292,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
 
       // 文字只能落在稳态段。分合后同名的续存段、改隶后的子带都要能独立读出身份。
       const labels = [];
-      const bare = lin.role !== "frame" && !dutyRowsOf(lin) && !staffOf(lin).length && !topo.childrenOf.get(lin.id)?.size;
+      const bare = lin.role !== "frame" && !dutyRowsOf(lin) && !staffOf(lin).length && !topo.childrenOf.get(lin.id)?.size && !(lin === root && contextPlan) && !contextPlanByHost?.has(lin.id);
       let first = 0;
       const candidates = [];
       for (let i = 0; i < pieces.length; i++) {
@@ -862,7 +863,9 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     }
     callouts.push({ ev, cx, anchorY, lx0, lx1, alignRight, row, y: calloutTop + row * G.CALLOUT_ROW, text, maxW: w - 16, iconKind: ev.iconKind || "rename" });
   }
-  let cursorY = calloutTop + (rowsEnd.length ? Math.min(6, rowsEnd.length) * G.CALLOUT_ROW + 8 : 0);
+  let cursorY = showFooterNotes
+    ? calloutTop + (rowsEnd.length ? Math.min(6, rowsEnd.length) * G.CALLOUT_ROW + 8 : 0)
+    : contentBottom + 10;
 
   const cardRow = (items, y, prefix) => {
     const cells = [];
@@ -1004,10 +1007,1121 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     c.d = `M${c.x0},${c.y}${c.bends} H${c.x1}`;
   }
 
+  // ── 多宿主原位 Context 细带几何、叠卡分流总览与去向束流派生（同时支持顶层母框与原位打开的大型二级抽屉框）
+  let contextLayout = null;
+  const activeHostPlans = contextPlanByHost?.size
+    ? [...contextPlanByHost.entries()]
+    : (root && contextPlan && contextOffsets ? [[root.id, contextPlan]] : []);
+  if (activeHostPlans.length) {
+    const itemGeoms = new Map();
+    const laneRows = [];
+    const sectionHeaders = [];
+    const clusterTracks = [];
+    const clusterInternalFlows = [];
+    const clusterVerticalBundles = [];
+    const receiverFrames = [];
+    let topologyFocusBay = null;
+    let broadChipBlock = null;
+    let macroSparkline = null;
+    const rootRuns = root ? runGeoms.filter((rg) => rg.band.lineage === root) : [];
+
+    // 严格区分时间轴与分合关系：横向仅表达本机构存续（暂罢留空不画横桥），平铺/抽屉条带间的演变分合统一用竖向分束直线表达
+    const classifyLinkKind = (shape) => (
+      shape === "reorganize" || shape === "reorg" ? "reorg"
+        : (shape === "split" || shape === "split_out" || shape === "split_whole") ? "split"
+          : "merge"
+    );
+
+    // 移植并精炼早期直属版竖向分束演变连线（sansi_ribbon.js L2412–2494）：
+    // 竖直落在演变时刻，来源圆点 ●、目标箭头 ▾/▴；合并实线、分拆虚线、改置石青虚线；默认细淡，悬停高亮并现单字「合/分/改」。
+    const buildTrayVerticalBundles = (trk, expandedEntries, minX, maxX) => {
+      const entryByLin = new Map(expandedEntries.map((e) => [e.item.lineageId, e]));
+      const anchorPiece = (entry, moment, prefer) => {
+        const pcs = [...(entry.pieces || [])].sort((a, b) => a.x0 - b.x0);
+        if (!pcs.length) return null;
+        if (prefer === "end") {
+          const hit = pcs.find((p) => Math.abs(p.t1 - moment) <= 1.5);
+          if (hit) return hit;
+        } else if (prefer === "start") {
+          const hit = pcs.find((p) => Math.abs(p.t0 - moment) <= 1.5);
+          if (hit) return hit;
+        }
+        const spanHit = pcs.find((p) => moment >= p.t0 - 1.5 && moment <= p.t1 + 1.5);
+        if (spanHit) return spanHit;
+        return pcs.reduce((best, cur) => (
+          Math.min(Math.abs(cur.t0 - moment), Math.abs(cur.t1 - moment))
+          < Math.min(Math.abs(best.t0 - moment), Math.abs(best.t1 - moment)) ? cur : best
+        ), pcs[0]);
+      };
+      const clampX = (px) => Math.max(minX + 1, Math.min(maxX - 1, px));
+
+      const directEdges = [];
+      for (const tr of trk.internalFlows || []) {
+        const sE = entryByLin.get(tr.source);
+        const tE = entryByLin.get(tr.target);
+        if (!sE || !tE || Math.abs(sE.y - tE.y) < 1) continue;
+        const sPc = anchorPiece(sE, tr.moment, "end");
+        const tPc = anchorPiece(tE, tr.moment, "start");
+        if (!sPc || !tPc) continue;
+        const rawX = x(tr.moment);
+        const sAtEnd = Math.abs(sPc.x1 - rawX) <= 6;
+        const tAtStart = Math.abs(tPc.x0 - rawX) <= 6;
+        const px = clampX((sAtEnd && tAtStart) ? (sPc.x1 + tPc.x0) / 2 : (tAtStart ? tPc.x0 : sAtEnd ? sPc.x1 : rawX));
+        directEdges.push({
+          source: tr.source,
+          target: tr.target,
+          sE,
+          tE,
+          sPc,
+          tPc,
+          px,
+          moment: tr.moment,
+          kind: classifyLinkKind(tr.shape),
+          shape: tr.shape,
+          sTitle: sE.item.shortLabel,
+          tTitle: tE.item.shortLabel,
+        });
+      }
+
+      const usedEdge = new Set();
+      const bundles = [];
+      for (let i = 0; i < directEdges.length; i += 1) {
+        if (usedEdge.has(i)) continue;
+        const group = [directEdges[i]];
+        usedEdge.add(i);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (let j = 0; j < directEdges.length; j += 1) {
+            if (usedEdge.has(j)) continue;
+            const cand = directEdges[j];
+            const touches = group.some((g) => (
+              g.kind === cand.kind
+              && Math.abs(g.px - cand.px) <= 5.5
+              && (g.source === cand.source || g.target === cand.target || g.source === cand.target || g.target === cand.source)
+            ));
+            if (touches) {
+              group.push(cand);
+              usedEdge.add(j);
+              grew = true;
+            }
+          }
+        }
+        const px = group.reduce((acc, g) => acc + g.px, 0) / group.length;
+        const kind = group[0].kind;
+        const moment = group[0].moment;
+        const srcMap = new Map();
+        const tgtMap = new Map();
+        for (const ed of group) {
+          if (!srcMap.has(ed.source)) srcMap.set(ed.source, { entry: ed.sE, pc: ed.sPc, title: ed.sTitle });
+          if (!tgtMap.has(ed.target)) tgtMap.set(ed.target, { entry: ed.tE, pc: ed.tPc, title: ed.tTitle });
+        }
+        const srcList = [...srcMap.values()];
+        const tgtList = [...tgtMap.values()];
+        const dots = srcList.map(({ entry, pc }) => {
+          const cy = entry.y + entry.h / 2;
+          const onWall = Math.abs(px - pc.x1) <= 4.5 || Math.abs(px - pc.x0) <= 4.5;
+          const nearestTgt = tgtList.reduce((best, cur) => (
+            Math.abs((cur.entry.y + cur.entry.h / 2) - cy) < Math.abs((best.entry.y + best.entry.h / 2) - cy) ? cur : best
+          ), tgtList[0]);
+          const dir = Math.sign((nearestTgt.entry.y + nearestTgt.entry.h / 2) - cy) || 1;
+          return {
+            lineageId: entry.item.lineageId,
+            y: onWall ? cy : (dir > 0 ? entry.y + entry.h : entry.y),
+          };
+        });
+        const arrows = tgtList.map(({ entry }) => {
+          const cy = entry.y + entry.h / 2;
+          const nearestSrc = srcList.reduce((best, cur) => (
+            Math.abs((cur.entry.y + cur.entry.h / 2) - cy) < Math.abs((best.entry.y + best.entry.h / 2) - cy) ? cur : best
+          ), srcList[0]);
+          const dir = Math.sign(cy - (nearestSrc.entry.y + nearestSrc.entry.h / 2)) || 1;
+          return {
+            lineageId: entry.item.lineageId,
+            y: dir > 0 ? entry.y : entry.y + entry.h,
+            dir,
+          };
+        });
+        const allYs = [...dots.map((d) => d.y), ...arrows.map((a) => a.y)];
+        const minY = Math.min(...allYs);
+        const maxY = Math.max(...allYs);
+        const tag = kind === "reorg" ? "改" : kind === "split" ? "分" : "合";
+        const verb = kind === "reorg" ? "改置为" : kind === "split" ? "分置" : "合为";
+        const srcNames = srcList.map((s) => s.title).join("、");
+        const tgtNames = tgtList.map((t) => t.title).join("、");
+        const firstArr = arrows[0];
+        bundles.push({
+          clusterKey: trk.key,
+          mode: "direct",
+          kind,
+          tag,
+          px,
+          minY,
+          maxY,
+          dots,
+          arrows,
+          labelY: firstArr ? firstArr.y - firstArr.dir * 6 : (minY + maxY) / 2,
+          lineages: [...new Set([...srcMap.keys(), ...tgtMap.keys()])],
+          title: `${tm.labelOf(moment)} · ${srcNames} → ${tgtNames}`,
+          tip: `${tm.labelOf(moment)} · ${srcNames} ${verb} ${tgtNames} ｜ 单击条带查看完整演变拓扑`,
+        });
+      }
+
+      const bestCoByKey = new Map();
+      for (const co of trk.sharedPartnerLinks || []) {
+        const members = co.memberLinIds
+          .map((id) => entryByLin.get(id))
+          .filter(Boolean)
+          .sort((a, b) => a.y - b.y);
+        if (members.length < 2) continue;
+        const prefer = co.direction === "out" ? "end" : "start";
+        const rawX = x(co.moment);
+        const wallXs = members.map((m) => {
+          const pc = anchorPiece(m, co.moment, prefer);
+          if (!pc) return null;
+          const wx = prefer === "end" ? pc.x1 : pc.x0;
+          return Math.abs(wx - rawX) <= 6 ? wx : null;
+        }).filter((v) => v != null);
+        const dedupKey = `${co.partnerLinId}:${co.direction}`;
+        const prev = bestCoByKey.get(dedupKey);
+        if (!prev || wallXs.length > prev.wallXs.length) {
+          bestCoByKey.set(dedupKey, { co, members, wallXs, rawX });
+        }
+      }
+      for (const { co, members, wallXs, rawX } of bestCoByKey.values()) {
+        const px = clampX(wallXs.length ? wallXs.reduce((a, b) => a + b, 0) / wallXs.length : rawX);
+        if (bundles.some((b) => Math.abs(b.px - px) <= 5.5 && b.lineages.some((id) => co.memberLinIds.includes(id)))) continue;
+
+        const names = members.map((m) => m.item.shortLabel).join("、");
+        if (co.direction === "out") {
+          const dots = members.map((m, idx) => {
+            const pc = anchorPiece(m, co.moment, "end");
+            const onWall = pc && (Math.abs(px - pc.x1) <= 4.5 || Math.abs(px - pc.x0) <= 4.5);
+            const dir = idx === 0 ? 1 : -1;
+            return {
+              lineageId: m.item.lineageId,
+              y: onWall ? (m.y + m.h / 2) : (dir > 0 ? m.y + m.h : m.y),
+            };
+          });
+          const minY = Math.min(...dots.map((d) => d.y));
+          const maxY = Math.max(...dots.map((d) => d.y));
+          bundles.push({
+            clusterKey: trk.key,
+            mode: "co_merge",
+            kind: "merge",
+            tag: "合",
+            px,
+            minY,
+            maxY,
+            dots,
+            arrows: [],
+            labelY: (minY + maxY) / 2,
+            lineages: members.map((m) => m.item.lineageId),
+            title: `${tm.labelOf(co.moment)} · 合为${co.partnerTitle}`,
+            tip: `${tm.labelOf(co.moment)} · ${names} 合并为${co.partnerTitle} ｜ 单击条带查看完整演变拓扑`,
+          });
+        } else {
+          const yMidAll = (members[0].y + members[0].h + members.at(-1).y) / 2;
+          const arrows = members.map((m) => {
+            const cy = m.y + m.h / 2;
+            const dir = cy < yMidAll ? -1 : 1;
+            return {
+              lineageId: m.item.lineageId,
+              y: dir > 0 ? m.y : m.y + m.h,
+              dir,
+            };
+          });
+          const minY = Math.min(...arrows.map((a) => a.y));
+          const maxY = Math.max(...arrows.map((a) => a.y));
+          bundles.push({
+            clusterKey: trk.key,
+            mode: "co_split",
+            kind: "split",
+            tag: "分",
+            px,
+            minY,
+            maxY,
+            dots: [{ lineageId: null, y: (minY + maxY) / 2, hollow: true }],
+            arrows,
+            labelY: (minY + maxY) / 2,
+            lineages: members.map((m) => m.item.lineageId),
+            title: `${tm.labelOf(co.moment)} · 自${co.partnerTitle}复分`,
+            tip: `${tm.labelOf(co.moment)} · 自${co.partnerTitle}复分为 ${names} ｜ 单击条带查看完整演变拓扑`,
+          });
+        }
+      }
+      return bundles;
+    };
+
+    const emitFlatVerticalBundles = (entries, keyPrefix, minX, maxX) => {
+      if (entries.length < 2) return;
+      const entryByLin = new Map(entries.map((e) => [e.item.lineageId, e]));
+      const flatFlows = [];
+      for (const e of entries) {
+        for (const ev of e.item.structEvents || []) {
+          if (ev.direction !== "out" || !entryByLin.has(ev.partnerLinId) || ev.partnerLinId === e.item.lineageId) continue;
+          flatFlows.push({
+            source: e.item.lineageId,
+            target: ev.partnerLinId,
+            moment: ev.moment,
+            shape: ev.shape || "merge_synth",
+            label: ev.label || "",
+          });
+        }
+      }
+      if (!flatFlows.length) return;
+      const directed = [];
+      const seenMutual = new Set();
+      for (const f of flatFlows) {
+        const isMutual = flatFlows.some((rev) => (
+          rev !== f && rev.source === f.target && rev.target === f.source && Math.abs(rev.moment - f.moment) < 0.1
+        ));
+        if (!isMutual) {
+          directed.push(f);
+          continue;
+        }
+        const pairKey = `${Math.min(f.source, f.target)}:${Math.max(f.source, f.target)}@${f.moment.toFixed(2)}`;
+        if (seenMutual.has(pairKey)) continue;
+        seenMutual.add(pairKey);
+        const eA = entryByLin.get(f.source), eB = entryByLin.get(f.target);
+        if (!eA || !eB || Math.abs(eA.y - eB.y) < 1) continue;
+        const topE = eA.y < eB.y ? eA : eB;
+        const botE = eA.y < eB.y ? eB : eA;
+        const rawX = x(f.moment);
+        const hitA = [...topE.pieces].find((p) => Math.abs(p.x1 - rawX) <= 6 || Math.abs(p.x0 - rawX) <= 6);
+        const px = Math.max(minX + 1, Math.min(maxX - 1, hitA ? (Math.abs(hitA.x1 - rawX) <= 6 ? hitA.x1 : hitA.x0) : rawX));
+        const yTop = topE.y + topE.h / 2;
+        const yBot = botE.y + botE.h / 2;
+        const kind = classifyLinkKind(f.shape);
+        clusterVerticalBundles.push({
+          clusterKey: `${keyPrefix}:mutual`,
+          mode: "mutual",
+          kind,
+          tag: kind === "reorg" ? "改" : kind === "split" ? "分" : "合",
+          px,
+          minY: yTop,
+          maxY: yBot,
+          dots: [
+            { lineageId: topE.item.lineageId, y: yTop },
+            { lineageId: botE.item.lineageId, y: yBot },
+          ],
+          arrows: [],
+          labelY: (yTop + yBot) / 2,
+          lineages: [topE.item.lineageId, botE.item.lineageId],
+          title: `${tm.labelOf(f.moment)} · ${topE.item.shortLabel} ↔ ${botE.item.shortLabel}`,
+          tip: `${tm.labelOf(f.moment)} · ${topE.item.shortLabel} 与 ${botE.item.shortLabel} 分置/对设 ｜ 双击条带查看完整演变详图`,
+        });
+      }
+      if (directed.length) {
+        const flatBundles = buildTrayVerticalBundles(
+          { key: `${keyPrefix}:all`, internalFlows: directed, sharedPartnerLinks: [] },
+          entries,
+          minX,
+          maxX,
+        );
+        for (const b of flatBundles) clusterVerticalBundles.push(b);
+      }
+    };
+
+    for (const [hostId, hostPlan] of activeHostPlans) {
+      const hostLin = lineages.get(hostId);
+      const hostOffsets = contextOffsetsByHost?.get(hostId) || (root && hostId === root.id ? contextOffsets : null);
+      if (!hostLin || !hostPlan || !hostOffsets) continue;
+      const hostRuns = runGeoms.filter((rg) => rg.band.lineage === hostLin);
+      if (!hostRuns.length) continue;
+      const { laneH, laneGap, isCompressed, aboveLanes, belowLanes, aboveSections = [], belowSections = [] } = hostPlan;
+
+      // ── 分支 A：纯拓扑叠卡总览与原位 Port-Flow 拓扑展开（仅顶层大枢纽非压缩态）
+      if (root && hostId === root.id && hostPlan.clusterPlan && !isCompressed) {
+        const widestRootRun = hostRuns.reduce((best, cur) => ((cur.x1 - cur.x0) > (best.x1 - best.x0) ? cur : best), hostRuns[0]);
+        const realRootPcs = widestRootRun.pieces.filter((p) => !p.stub);
+        const midRootT = realRootPcs.length ? (realRootPcs[0].t0 + realRootPcs.at(-1).t1) / 2 : tm.range[0];
+        const rp = posAt(root, midRootT);
+        const rootBodyY = rp.y + (rp.topExtra || 0) + (contentH.get(root.id) || 0) + (bodyExtraAt ? bodyExtraAt(root, midRootT) : 0);
+        const rootLeftX = Math.min(...hostRuns.map((r) => r.x0));
+        const rootRightX = Math.max(...hostRuns.map((r) => r.x1));
+        const insetL = rootLeftX + 10;
+        const insetR = rootRightX - 10;
+        const rightRoomTotal = plotRight - rootRightX;
+        const canDrawReceivers = rightRoomTotal >= 120;
+        const corridorW = canDrawReceivers ? Math.min(46, Math.max(28, rightRoomTotal * 0.2)) : 0;
+        const recX0 = rootRightX + corridorW;
+        const recX1 = plotRight - 2;
+
+        const projectMemberBar = (item, laneY, memberH, hostLeftPx, hostRightPx) => {
+          const geomKey = `${hostId}:${item.lineageId}`;
+          const entry = {
+            item,
+            hostLinId: hostId,
+            isCompressed: false,
+            pieces: [],
+            x0: Infinity,
+            x1: -Infinity,
+            y: laneY,
+            h: memberH,
+            placement: "below",
+          };
+          item.spans.forEach((sp, spIdx) => {
+            for (const rrg of hostRuns) {
+              const realHostPieces = rrg.pieces.filter((p) => !p.stub);
+              if (!realHostPieces.length) continue;
+              const rStart = realHostPieces[0].t0;
+              const rEnd = realHostPieces.at(-1).t1;
+              const a = Math.max(rStart, sp.start);
+              const b = Math.min(rEnd, sp.end);
+              if (b <= a + 1e-6) continue;
+              const il = Math.max(hostLeftPx, rrg.x0 + 8);
+              const ir = Math.min(hostRightPx, rrg.x1 - 8);
+              if (ir - il < 6) continue;
+              const sx0 = Math.max(il, Math.min(ir - 3, x(a)));
+              const sx1 = Math.max(sx0 + 4, Math.min(ir, x(b)));
+              const hasCertain = (sp.existence || []).some((ex) => ex.state === "certain" && ex.start < b && ex.end > a);
+              const uncertain = !hasCertain && (sp.startUncertain || (sp.existence || []).some((ex) => ex.state === "possible" && ex.start < b && ex.end > a));
+              const isFirst = spIdx === 0 && a <= sp.start + 0.05;
+              const isTerminal = sp === item.spans.at(-1) && b >= sp.end - 0.05;
+              const pc = {
+                t0: a,
+                t1: b,
+                x0: sx0,
+                x1: sx1,
+                y: laneY,
+                h: memberH,
+                label: sp.label,
+                entityId: sp.entityId,
+                uncertain,
+                startAttested: isFirst && Boolean(sp.startAttested && !uncertain),
+                abolished: isTerminal && item.abolished,
+                hostLeft: il,
+                hostRight: ir,
+              };
+              entry.pieces.push(pc);
+              entry.x0 = Math.min(entry.x0, sx0);
+              entry.x1 = Math.max(entry.x1, sx1);
+            }
+          });
+          if (entry.pieces.length) itemGeoms.set(geomKey, entry);
+          return entry;
+        };
+
+        const projectCardGeom = (trk, yTop, faceH, boundL, boundR) => {
+          const clampX = (t) => Math.max(boundL, Math.min(boundR, x(t)));
+          const rawSpans = trk.cardSpans?.length ? trk.cardSpans : [{ start: trk.start, end: trk.end, staggerStart: null, staggerEnd: null }];
+          const cardSegs = rawSpans.map((sp) => {
+            const sx0 = clampX(sp.start);
+            const sx1 = Math.max(sx0 + 12, Math.min(boundR, x(sp.end)));
+            const staggerStartX1 = sp.staggerStart ? Math.max(sx0 + 6, Math.min(sx1 - 12, clampX(sp.staggerStart.to))) : null;
+            const staggerEndX0 = sp.staggerEnd ? Math.max(sx0 + 12, Math.min(sx1 - 6, clampX(sp.staggerEnd.from))) : null;
+            return {
+              start: sp.start,
+              end: sp.end,
+              x0: sx0,
+              x1: sx1,
+              y: yTop,
+              h: faceH,
+              staggerStartX1: staggerStartX1 != null && staggerStartX1 - sx0 >= 8 ? staggerStartX1 : null,
+              staggerEndX0: staggerEndX0 != null && sx1 - staggerEndX0 >= 8 ? staggerEndX0 : null,
+            };
+          });
+          const cardGapsPx = (trk.cardGaps || []).map((gp) => {
+            const gx0 = clampX(gp.t0);
+            const gx1 = clampX(gp.t1);
+            return gx1 - gx0 >= 8 ? { x0: gx0, x1: gx1, yMid: yTop + faceH / 2, tip: gp.tip } : null;
+          }).filter(Boolean);
+          return {
+            x0: cardSegs[0].x0,
+            x1: cardSegs.at(-1).x1,
+            cardSegs,
+            cardGapsPx,
+          };
+        };
+
+        const geomByTrackKey = new Map();
+        const expandedEntryByLin = new Map();
+
+        const projectOneTrack = (trk, yTop, faceH, boundL, boundR) => {
+          if (trk.isExpanded) {
+            const trayX0 = insetL - 2;
+            const trayX1 = insetR + 2;
+            const trayInnerL = trayX0 + 10;
+            const trayInnerR = trayX1 - 10;
+            const expandedEntries = [];
+            for (const ln of trk.expandedLanes || []) {
+              const laneY = yTop + ln.relY;
+              const rowEntries = [];
+              for (const item of ln.items) {
+                const entry = projectMemberBar(item, laneY, trk.memberH, trayInnerL, trayInnerR);
+                if (entry.pieces.length) {
+                  rowEntries.push(entry);
+                  expandedEntries.push(entry);
+                  expandedEntryByLin.set(item.lineageId, entry);
+                }
+              }
+              rowEntries.sort((a, b) => a.x0 - b.x0);
+              rowEntries.forEach((e, idx) => {
+                e.freeLeft = idx > 0 ? rowEntries[idx - 1].x1 + 5 : trayInnerL;
+                e.freeRight = idx + 1 < rowEntries.length ? rowEntries[idx + 1].x0 - 5 : trayInnerR;
+              });
+            }
+            if (canDrawReceivers && trk.destTitle) {
+              for (const e of expandedEntries) {
+                if (e.item.destTitle === trk.destTitle) e.hideInlineDest = true;
+              }
+            }
+            const vBundles = buildTrayVerticalBundles(trk, expandedEntries, trayInnerL, trayInnerR);
+            for (const b of vBundles) clusterVerticalBundles.push(b);
+            const out = {
+              ...trk,
+              x0: trayX0,
+              x1: trayX1,
+              y: yTop,
+              expandedEntries,
+            };
+            clusterTracks.push(out);
+            geomByTrackKey.set(trk.key, out);
+            if (canDrawReceivers && trk.destTitle) {
+              const directOutEntries = expandedEntries.filter((e) => e.item.destTitle === trk.destTitle);
+              if (directOutEntries.length) {
+                receiverFrames.push({
+                  clusterKey: trk.key,
+                  destTitle: trk.destTitle,
+                  destEntityId: trk.destEntityId,
+                  count: directOutEntries.length,
+                  isExpanded: true,
+                  isCluster: true,
+                  x0: recX0,
+                  x1: recX1,
+                  yTop,
+                  yBot: yTop + trk.h,
+                  srcX: trayX1,
+                  members: directOutEntries.map((e) => {
+                    const lastPc = e.pieces.reduce((best, p) => (p.x1 > best.x1 ? p : best), e.pieces[0]);
+                    return {
+                      entityId: e.item.entityId,
+                      lineageId: e.item.lineageId,
+                      label: lastPc?.label || e.item.shortLabel,
+                      srcX: e.x1,
+                      y0: e.y,
+                      y1: e.y + e.h,
+                    };
+                  }),
+                });
+              }
+            }
+            return out;
+          }
+          if (!trk.isCluster && trk.members.length === 1) {
+            const item = trk.members[0];
+            const entry = projectMemberBar(item, yTop, faceH, boundL, boundR);
+            if (entry.pieces.length) {
+              entry.freeLeft = boundL;
+              entry.freeRight = boundR;
+              entry.isOverviewSingleTrack = true;
+              expandedEntryByLin.set(item.lineageId, entry);
+            }
+            const out = {
+              ...trk,
+              x0: entry.pieces.length ? entry.x0 : Math.max(boundL, Math.min(boundR - 14, x(trk.start))),
+              x1: entry.pieces.length ? entry.x1 : Math.min(boundR, x(trk.end)),
+              y: yTop,
+              faceH,
+              singleEntry: entry,
+            };
+            clusterTracks.push(out);
+            geomByTrackKey.set(trk.key, out);
+            if (canDrawReceivers && trk.destTitle && entry.pieces.length) {
+              entry.hideInlineDest = true;
+              const lastPc = entry.pieces.reduce((best, p) => (p.x1 > best.x1 ? p : best), entry.pieces[0]);
+              receiverFrames.push({
+                clusterKey: trk.key,
+                destTitle: trk.destTitle,
+                destEntityId: trk.destEntityId,
+                count: 1,
+                isExpanded: false,
+                isCluster: false,
+                x0: recX0,
+                x1: recX1,
+                yTop: yTop - 16,
+                yBot: yTop + faceH + 5,
+                srcX: entry.x1,
+                srcY0: yTop,
+                srcY1: yTop + faceH,
+                barLabel: lastPc?.label || item.shortLabel,
+                entityId: item.entityId,
+                lineageId: item.lineageId,
+              });
+            }
+            return out;
+          }
+          const cg = projectCardGeom(trk, yTop, faceH, boundL, boundR);
+          const out = {
+            ...trk,
+            x0: cg.x0,
+            x1: cg.x1,
+            y: yTop,
+            faceH,
+            freeLeft: boundL,
+            freeRight: boundR,
+            cardSegs: cg.cardSegs,
+            cardGapsPx: cg.cardGapsPx,
+          };
+          clusterTracks.push(out);
+          geomByTrackKey.set(trk.key, out);
+          if (canDrawReceivers && trk.destTitle) {
+            const directOutCount = (trk.members || []).filter((m) => m.destTitle === trk.destTitle).length || trk.count;
+            receiverFrames.push({
+              clusterKey: trk.key,
+              destTitle: trk.destTitle,
+              destEntityId: trk.destEntityId,
+              count: directOutCount,
+              isExpanded: false,
+              isCluster: true,
+              x0: recX0,
+              x1: recX1,
+              yTop: yTop - 16,
+              yBot: yTop + faceH + 7,
+              srcX: cg.x1,
+              srcY0: yTop,
+              srcY1: yTop + faceH,
+              barLabel: `改隶${trk.destTitle}（×${directOutCount}）`,
+              entityId: trk.members[0]?.entityId ?? null,
+            });
+          }
+          return out;
+        };
+
+        const projectClusterTrackList = (trackList, baseRelTop) => {
+          for (const trk of trackList || []) {
+            const yTop = rootBodyY + baseRelTop + trk.relY;
+            if (trk.isPackedRow && trk.packedItems?.length) {
+              const rowOuts = trk.packedItems.map((pi) => {
+                const h = pi.isCluster ? trk.faceH : Math.min(trk.faceH, 21);
+                const py = yTop + (trk.faceH - h) / 2;
+                return projectOneTrack(pi, py, h, insetL, insetR);
+              });
+              rowOuts.sort((a, b) => a.x0 - b.x0);
+              rowOuts.forEach((ro, idx) => {
+                const fl = idx > 0 ? rowOuts[idx - 1].x1 + 8 : insetL;
+                const fr = idx + 1 < rowOuts.length ? rowOuts[idx + 1].x0 - 8 : insetR;
+                ro.freeLeft = fl;
+                ro.freeRight = fr;
+                if (ro.singleEntry) {
+                  ro.singleEntry.freeLeft = fl;
+                  ro.singleEntry.freeRight = fr;
+                }
+              });
+            } else {
+              projectOneTrack(trk, yTop, trk.faceH, insetL, insetR);
+            }
+          }
+        };
+
+        const topoExp = hostPlan.clusterPlan.topologyExpansion || null;
+        if (topoExp) {
+          projectClusterTrackList(hostPlan.clusterPlan.aboveTracks || [], hostOffsets.aboveTopRel);
+          projectClusterTrackList(hostPlan.clusterPlan.belowTracks || [], hostOffsets.belowTopRel);
+          if (topoExp.isVirtualGroup && hostPlan.clusterPlan.topologyHeaderRelY != null) {
+            const headerH = hostPlan.clusterPlan.topologyHeaderH || 22;
+            const bayTop = rootBodyY + hostOffsets.aboveTopRel + hostPlan.clusterPlan.topologyHeaderRelY;
+            const bayBot = Math.max(
+              bayTop + headerH + 28,
+              rootBodyY + hostOffsets.belowTopRel - 4,
+            );
+            topologyFocusBay = {
+              clusterKey: topoExp.clusterKey,
+              title: topoExp.title,
+              count: topoExp.count,
+              memberCount: topoExp.memberLinIds?.length || topoExp.count,
+              isDrawerSubFocus: Boolean(topoExp.isDrawerSubFocus),
+              hostDrawerTitle: topoExp.hostDrawerTitle || "",
+              hostDrawerCount: topoExp.hostDrawerCount || 0,
+              x0: insetL,
+              x1: insetR,
+              yTop: bayTop,
+              yBot: bayBot,
+              headerH,
+            };
+          }
+        } else {
+          projectClusterTrackList(hostPlan.clusterPlan.tracks, hostOffsets.belowTopRel);
+        }
+
+        // 对全部平铺展开条带之间直接存在的同层结构演变边（例如超大 22 房变化团如枢密院、北/南作坊 976.9 分置）补绘竖向分束直线
+        emitFlatVerticalBundles([...expandedEntryByLin.values()], "flat", insetL, insetR);
+
+        // 跨顶层总览轨的真实竖向分束演变连线（如 核心三部→左/右计司 @993.8；粮料院/在京粮料院→改隶太府寺 @980.1）
+        const resolveCrossAnchor = (linId, trkKey, moment, prefer) => {
+          const entry = expandedEntryByLin.get(linId);
+          if (entry && entry.pieces?.length) {
+            const pcs = [...entry.pieces].sort((a, b) => a.x0 - b.x0);
+            const hit = prefer === "end"
+              ? pcs.find((p) => Math.abs(p.t1 - moment) <= 1.5)
+              : pcs.find((p) => Math.abs(p.t0 - moment) <= 1.5);
+            const pc = hit || pcs.find((p) => moment >= p.t0 - 1.5 && moment <= p.t1 + 1.5) || pcs[0];
+            return {
+              anchorKey: `lin:${linId}`,
+              lineageId: linId,
+              trackKey: trkKey,
+              title: entry.item.shortLabel,
+              y: entry.y,
+              h: entry.h,
+              x0: pc.x0,
+              x1: pc.x1,
+            };
+          }
+          const trk = geomByTrackKey.get(trkKey);
+          if (!trk) return null;
+          const segs = trk.cardSegs?.length ? trk.cardSegs : [{ x0: trk.x0, x1: trk.x1, start: trk.start, end: trk.end }];
+          const hit = prefer === "end"
+            ? segs.find((s) => Math.abs(s.end - moment) <= 1.8)
+            : segs.find((s) => Math.abs(s.start - moment) <= 1.8);
+          const seg = hit || segs.find((s) => moment >= s.start - 1.8 && moment <= s.end + 1.8) || segs[0];
+          return {
+            anchorKey: `trk:${trkKey}`,
+            lineageId: linId,
+            trackKey: trkKey,
+            title: trk.title,
+            y: trk.y,
+            h: trk.faceH || trk.h || 24,
+            x0: seg.x0,
+            x1: seg.x1,
+          };
+        };
+
+        const rawCross = [];
+        for (const cl of hostPlan.clusterPlan.crossTrackLinks || []) {
+          const sa = resolveCrossAnchor(cl.source, cl.sourceTrackKey, cl.moment, "end");
+          const ta = resolveCrossAnchor(cl.target, cl.targetTrackKey, cl.moment, "start");
+          if (!sa || !ta || Math.abs(sa.y - ta.y) < 1) continue;
+          const rawX = x(cl.moment);
+          const sAtEnd = Math.abs(sa.x1 - rawX) <= 6;
+          const tAtStart = Math.abs(ta.x0 - rawX) <= 6;
+          const px = Math.max(insetL + 1, Math.min(insetR - 1, (sAtEnd && tAtStart) ? (sa.x1 + ta.x0) / 2 : (tAtStart ? ta.x0 : sAtEnd ? sa.x1 : rawX)));
+          rawCross.push({
+            ...cl,
+            sa,
+            ta,
+            px,
+            kind: classifyLinkKind(cl.shape),
+          });
+        }
+        const usedCross = new Set();
+        for (let i = 0; i < rawCross.length; i += 1) {
+          if (usedCross.has(i)) continue;
+          const grp = [rawCross[i]];
+          usedCross.add(i);
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (let j = 0; j < rawCross.length; j += 1) {
+              if (usedCross.has(j)) continue;
+              const cand = rawCross[j];
+              const touches = grp.some((g) => (
+                g.kind === cand.kind
+                && Math.abs(g.px - cand.px) <= 6
+                && (g.sa.anchorKey === cand.sa.anchorKey || g.ta.anchorKey === cand.ta.anchorKey)
+              ));
+              if (touches) {
+                grp.push(cand);
+                usedCross.add(j);
+                grew = true;
+              }
+            }
+          }
+          const px = grp.reduce((acc, g) => acc + g.px, 0) / grp.length;
+          const kind = grp[0].kind;
+          const moment = grp[0].moment;
+          const srcByKey = new Map();
+          const tgtByKey = new Map();
+          const allLins = new Set();
+          const allTrkKeys = new Set();
+          for (const g of grp) {
+            if (!srcByKey.has(g.sa.anchorKey)) srcByKey.set(g.sa.anchorKey, g.sa);
+            if (!tgtByKey.has(g.ta.anchorKey)) tgtByKey.set(g.ta.anchorKey, g.ta);
+            allLins.add(g.source);
+            allLins.add(g.target);
+            allTrkKeys.add(g.sa.trackKey);
+            allTrkKeys.add(g.ta.trackKey);
+          }
+          const srcList = [...srcByKey.values()];
+          const tgtList = [...tgtByKey.values()];
+          const dots = srcList.map((s) => {
+            const cy = s.y + s.h / 2;
+            const onWall = Math.abs(px - s.x1) <= 5 || Math.abs(px - s.x0) <= 5;
+            const nearest = tgtList.reduce((best, cur) => (
+              Math.abs((cur.y + cur.h / 2) - cy) < Math.abs((best.y + best.h / 2) - cy) ? cur : best
+            ), tgtList[0]);
+            const dir = Math.sign((nearest.y + nearest.h / 2) - cy) || 1;
+            return {
+              lineageId: s.lineageId,
+              y: onWall ? cy : (dir > 0 ? s.y + s.h : s.y),
+            };
+          });
+          const arrows = tgtList.map((t) => {
+            const cy = t.y + t.h / 2;
+            const nearest = srcList.reduce((best, cur) => (
+              Math.abs((cur.y + cur.h / 2) - cy) < Math.abs((best.y + best.h / 2) - cy) ? cur : best
+            ), srcList[0]);
+            const dir = Math.sign(cy - (nearest.y + nearest.h / 2)) || 1;
+            return {
+              lineageId: t.lineageId,
+              y: dir > 0 ? t.y : t.y + t.h,
+              dir,
+            };
+          });
+          const allYs = [...dots.map((d) => d.y), ...arrows.map((a) => a.y)];
+          const minY = Math.min(...allYs);
+          const maxY = Math.max(...allYs);
+          const tag = kind === "reorg" ? "改" : kind === "split" ? "分" : "合";
+          const verb = kind === "reorg" ? "改置为" : kind === "split" ? "分置" : "合为";
+          const srcNames = srcList.map((s) => s.title).join("、");
+          const tgtNames = tgtList.map((t) => t.title).join("、");
+          const firstArr = arrows[0];
+          clusterVerticalBundles.push({
+            clusterKey: [...allTrkKeys].join(","),
+            trackKeys: [...allTrkKeys],
+            mode: "cross_track",
+            kind,
+            tag,
+            px,
+            minY,
+            maxY,
+            dots,
+            arrows,
+            labelY: firstArr ? firstArr.y - firstArr.dir * 6 : (minY + maxY) / 2,
+            lineages: [...allLins],
+            title: `${tm.labelOf(moment)} · ${srcNames} → ${tgtNames}`,
+            tip: `${tm.labelOf(moment)} · ${srcNames} ${verb} ${tgtNames}`,
+          });
+        }
+
+        // 把直接前身轨关联键写到对应右侧外部承接框，供「去向索引」悬停高亮整条来路（12 方案 §4.2）
+        for (const rf of receiverFrames) {
+          const predKeys = clusterTracks
+            .filter((ct) => ct.feedsDestTitle && ct.feedsDestTitle === rf.destTitle)
+            .map((ct) => ct.key);
+          rf.linkedTrackKeys = [rf.clusterKey, ...predKeys];
+        }
+
+        // 右侧外部承接框纵向避让：保证任意两个青绿承接框零重叠，且不越出顶栏
+        if (receiverFrames.length) {
+          receiverFrames.sort((a, b) => a.yTop - b.yTop);
+          let prevBot = rootBodyY - 6;
+          for (const rf of receiverFrames) {
+            const minH = rf.isExpanded ? Math.max(44, rf.yBot - rf.yTop) : 36;
+            const curH = Math.max(minH, rf.yBot - rf.yTop);
+            if (rf.yTop < prevBot + 6) {
+              rf.yTop = prevBot + 6;
+            }
+            rf.yBot = rf.yTop + curH;
+            prevBot = rf.yBot;
+          }
+          const maxRfBot = Math.max(...receiverFrames.map((r) => r.yBot));
+          if (maxRfBot > contentBottom) {
+            contentBottom = maxRfBot + 4;
+            cursorY = Math.max(cursorY, contentBottom + 8);
+          }
+        }
+      } else {
+        const projectSections = (secs, baseRelTop) => {
+          if (!secs.length) return;
+          const widestRun = hostRuns.reduce((best, cur) => ((cur.x1 - cur.x0) > (best.x1 - best.x0) ? cur : best), hostRuns[0]);
+          const realPcs = widestRun.pieces.filter((p) => !p.stub);
+          const midT = realPcs.length ? (realPcs[0].t0 + realPcs.at(-1).t1) / 2 : tm.range[0];
+          const hp = posAt(hostLin, midT);
+          const hostBodyY = hp.y + (hp.topExtra || 0) + (contentH.get(hostLin.id) || 0) + (bodyExtraAt ? bodyExtraAt(hostLin, midT) : 0);
+          const sx0 = Math.min(...hostRuns.map((r) => r.x0)) + 8;
+          const sx1 = Math.max(...hostRuns.map((r) => r.x1)) - 8;
+          for (const sec of secs) {
+            sectionHeaders.push({
+              hostLinId: hostId,
+              x0: sx0,
+              x1: sx1,
+              y: hostBodyY + baseRelTop + sec.relY,
+              h: sec.h,
+              sectionKey: sec.sectionKey,
+              sectionLabel: sec.sectionLabel,
+              count: sec.count,
+            });
+          }
+        };
+
+        const projectLaneBlock = (lanes, baseRelTop, placement) => {
+          lanes.forEach((lane, idx) => {
+            const relY = baseRelTop + (Number.isFinite(lane.relY) ? lane.relY : (3 + idx * (laneH + laneGap)));
+            const laneBoxes = [];
+            const laneEntries = [];
+            for (const item of lane.items) {
+              const geomKey = `${hostId}:${item.lineageId}`;
+              let entry = itemGeoms.get(geomKey);
+              if (!entry) {
+                entry = {
+                  item,
+                  hostLinId: hostId,
+                  isCompressed: Boolean(isCompressed),
+                  pieces: [],
+                  x0: Infinity,
+                  x1: -Infinity,
+                  y: 0,
+                  h: laneH,
+                  placement,
+                };
+                itemGeoms.set(geomKey, entry);
+              }
+              laneEntries.push(entry);
+              item.spans.forEach((sp, spIdx) => {
+                for (const rrg of hostRuns) {
+                  const realHostPieces = rrg.pieces.filter((p) => !p.stub);
+                  if (!realHostPieces.length) continue;
+                  const rStart = realHostPieces[0].t0;
+                  const rEnd = realHostPieces.at(-1).t1;
+                  const a = Math.max(rStart, sp.start);
+                  const b = Math.min(rEnd, sp.end);
+                  if (b <= a + 1e-6) continue;
+                  const insetL = rrg.x0 + 6;
+                  const insetR = rrg.x1 - 6;
+                  if (insetR - insetL < 6) continue;
+                  const sx0 = Math.max(insetL, Math.min(insetR - 3, x(a)));
+                  const sx1 = Math.max(sx0 + 3.5, Math.min(insetR, x(b)));
+                  const mid = (a + b) / 2;
+                  const hp = posAt(hostLin, mid);
+                  const hostBodyY = hp.y + (hp.topExtra || 0) + (contentH.get(hostLin.id) || 0) + (bodyExtraAt ? bodyExtraAt(hostLin, mid) : 0);
+                  const y = hostBodyY + relY;
+                  const hasCertain = (sp.existence || []).some((ex) => ex.state === "certain" && ex.start < b && ex.end > a);
+                  const uncertain = !hasCertain && (sp.startUncertain || (sp.existence || []).some((ex) => ex.state === "possible" && ex.start < b && ex.end > a));
+                  const isFirst = spIdx === 0 && a <= sp.start + 0.05;
+                  const isTerminal = sp === item.spans.at(-1) && b >= sp.end - 0.05;
+                  const pc = {
+                    t0: a,
+                    t1: b,
+                    x0: sx0,
+                    x1: sx1,
+                    y,
+                    h: laneH,
+                    label: sp.label,
+                    entityId: sp.entityId,
+                    uncertain,
+                    startAttested: isFirst && Boolean(sp.startAttested && !uncertain),
+                    abolished: isTerminal && item.abolished,
+                    hostLeft: insetL,
+                    hostRight: insetR,
+                  };
+                  entry.pieces.push(pc);
+                  entry.x0 = Math.min(entry.x0, sx0);
+                  entry.x1 = Math.max(entry.x1, sx1);
+                  entry.y = y;
+                  laneBoxes.push(pc);
+                }
+              });
+            }
+            const sortedEntries = laneEntries.filter((e) => e.pieces.length > 0).sort((a, b) => a.x0 - b.x0);
+            sortedEntries.forEach((entry, eIdx) => {
+              const hostL = Math.min(...entry.pieces.map((p) => p.hostLeft));
+              const hostR = Math.max(...entry.pieces.map((p) => p.hostRight));
+              entry.freeLeft = eIdx > 0 ? sortedEntries[eIdx - 1].x1 + 5 : hostL;
+              entry.freeRight = eIdx + 1 < sortedEntries.length ? sortedEntries[eIdx + 1].x0 - 5 : hostR;
+            });
+            if (laneBoxes.length && root && hostId === root.id) {
+              laneRows.push({
+                destKey: lane.destKey,
+                destTitle: lane.destTitle,
+                destLinId: lane.destLinId,
+                destEntityId: lane.destEntityId,
+                destMoment: lane.destMoment,
+                placement,
+                laneGap,
+                yTop: Math.min(...laneBoxes.map((b) => b.y)),
+                yBot: Math.max(...laneBoxes.map((b) => b.y + b.h)),
+                xRight: Math.max(...laneBoxes.map((b) => b.x1)),
+                items: lane.items,
+              });
+            }
+          });
+        };
+
+        projectSections(aboveSections, hostOffsets.aboveTopRel);
+        projectSections(belowSections, hostOffsets.belowTopRel);
+        projectLaneBlock(aboveLanes, hostOffsets.aboveTopRel, "above");
+        projectLaneBlock(belowLanes, hostOffsets.belowTopRel, "below");
+      }
+
+      if (root && hostId === root.id && hostPlan.broadRows?.length && hostRuns.length) {
+        const widestRootRun = hostRuns.reduce((best, cur) => ((cur.x1 - cur.x0) > (best.x1 - best.x0) ? cur : best), hostRuns[0]);
+        const realPcs = widestRootRun.pieces.filter((p) => !p.stub);
+        const midT = realPcs.length ? (realPcs[0].t0 + realPcs.at(-1).t1) / 2 : tm.range[0];
+        const rp = posAt(root, midT);
+        const rootBodyY = rp.y + (rp.topExtra || 0) + (contentH.get(root.id) || 0) + (bodyExtraAt ? bodyExtraAt(root, midT) : 0);
+        const datedBelowH = hostPlan.datedBelowH || 0;
+        const blockTopY = rootBodyY + hostOffsets.belowTopRel + datedBelowH + (datedBelowH > 0 ? 6 : 0);
+        const baseX = widestRootRun.x0 + 10;
+        const maxRight = widestRootRun.x1 - 8;
+        const cells = [];
+        hostPlan.broadRows.forEach((row, rIdx) => {
+          const cy = blockTopY + hostPlan.broadHeaderH + rIdx * (hostPlan.chipH + hostPlan.chipGapY);
+          for (const cell of row) {
+            const cx = baseX + cell.relX;
+            const cw = Math.max(28, Math.min(cell.w, maxRight - cx));
+            if (cx + 24 > maxRight) continue;
+            cells.push({
+              item: cell.item,
+              x: cx,
+              y: cy,
+              w: cw,
+              h: hostPlan.chipH,
+              fontSize: hostPlan.chipFont,
+            });
+          }
+        });
+        if (cells.length) {
+          broadChipBlock = {
+            x0: widestRootRun.x0 + 8,
+            x1: widestRootRun.x1 - 8,
+            topY: blockTopY,
+            headerH: hostPlan.broadHeaderH,
+            count: hostPlan.broadItems.length,
+            hasSubFocus: Boolean(isCompressed),
+            cells,
+          };
+        }
+      }
+    }
+
+    // ── 展开态二级抽屉子司的竖向分合直线：
+    // 1) 同抽屉内部（如左藏库 1015.12 左藏生色匹帛库 → 左藏南库）
+    // 2) 跨层连接已可见的一级机构（如户部抽屉展开后，户部勾院 ↔ 盐铁户部勾院/三司勾院/三司都勾院、户部凭由司 → 三司都凭由司）
+    const openDrawerEntries = [...itemGeoms.values()].filter(
+      (e) => e.pieces.length && !e.isCompressed && (!root || e.hostLinId !== root.id),
+    );
+    if (openDrawerEntries.length) {
+      const visibleAnchorByLin = new Map();
+      for (const rg of runGeoms) {
+        const lin = rg.band.lineage;
+        if (!lin || lin.role === "root" || lin.role === "frame") continue;
+        const realPcs = rg.pieces.filter((p) => !p.stub);
+        if (!realPcs.length) continue;
+        const prev = visibleAnchorByLin.get(lin.id);
+        const mappedPcs = realPcs.map((p) => ({ t0: p.t0, t1: p.t1, x0: p.x0, x1: p.x1, y: p.y, h: p.h }));
+        if (prev) {
+          prev.pieces.push(...mappedPcs);
+        } else {
+          visibleAnchorByLin.set(lin.id, {
+            item: { lineageId: lin.id, shortLabel: realPcs[0].seg?.label || lin.label || "" },
+            y: realPcs[0].y,
+            h: realPcs[0].h,
+            pieces: mappedPcs,
+            isNativeBand: true,
+          });
+        }
+      }
+      for (const e of itemGeoms.values()) {
+        if (!e.pieces.length || e.isCompressed) continue;
+        visibleAnchorByLin.set(e.item.lineageId, e);
+      }
+      const rootBoundsL = rootRuns.length ? Math.min(...rootRuns.map((r) => r.x0)) + 6 : plotLeft;
+      const rootBoundsR = rootRuns.length ? Math.max(...rootRuns.map((r) => r.x1)) - 6 : plotRight;
+      const drawerFlows = [];
+      const seenDrawerEdge = new Set();
+      for (const e of openDrawerEntries) {
+        for (const ev of e.item.structEvents || []) {
+          if (ev.partnerLinId == null || ev.partnerLinId === e.item.lineageId) continue;
+          if (!visibleAnchorByLin.has(ev.partnerLinId)) continue;
+          const src = ev.direction === "out" ? e.item.lineageId : ev.partnerLinId;
+          const tgt = ev.direction === "out" ? ev.partnerLinId : e.item.lineageId;
+          const key = `${src}:${tgt}@${Math.round((ev.moment ?? 0) * 100)}`;
+          if (seenDrawerEdge.has(key)) continue;
+          seenDrawerEdge.add(key);
+          drawerFlows.push({
+            source: src,
+            target: tgt,
+            moment: ev.moment,
+            shape: ev.shape || (ev.direction === "out" ? "merge_synth" : "split_whole"),
+            label: ev.label || "",
+          });
+        }
+      }
+      if (drawerFlows.length) {
+        const drawerBundles = buildTrayVerticalBundles(
+          { key: "drawer:cross", internalFlows: drawerFlows, sharedPartnerLinks: [] },
+          [...visibleAnchorByLin.values()],
+          rootBoundsL,
+          rootBoundsR,
+        );
+        for (const b of drawerBundles) {
+          b.isCrossDrawerLink = true;
+          clusterVerticalBundles.push(b);
+        }
+      }
+    }
+
+    const rootPlan = (root && contextPlanByHost?.get(root.id)) || contextPlan || activeHostPlans[0][1];
+    const rootGap = rootPlan?.laneGap ?? 2.5;
+    const destBundles = [];
+    for (const lr of laneRows) {
+      if (!lr.destTitle || lr.destKey === "__self__") continue;
+      const prev = destBundles.at(-1);
+      if (prev && prev.destKey === lr.destKey && prev.placement === lr.placement && lr.yTop - prev.yBot <= (lr.laneGap ?? rootGap) + 4) {
+        prev.yBot = Math.max(prev.yBot, lr.yBot);
+        prev.xRight = Math.max(prev.xRight, lr.xRight);
+        for (const it of lr.items) if (!prev.items.includes(it)) prev.items.push(it);
+      } else {
+        destBundles.push({
+          destKey: lr.destKey,
+          destTitle: lr.destTitle,
+          destLinId: lr.destLinId,
+          destEntityId: lr.destEntityId,
+          destMoment: lr.destMoment,
+          placement: lr.placement,
+          yTop: lr.yTop,
+          yBot: lr.yBot,
+          xRight: lr.xRight,
+          items: [...lr.items],
+        });
+      }
+    }
+    for (const bundle of destBundles) {
+      const targetFrameRg = bundle.destLinId != null
+        ? runGeoms.find((rg) => rg.band.lineage.id === bundle.destLinId
+          && (bundle.destMoment == null || rg.pieces.some((p) => !p.stub && p.t1 > bundle.destMoment - 0.5)))
+        : null;
+      if (targetFrameRg) {
+        const hitP = targetFrameRg.pieces.find((p) => !p.stub && (bundle.destMoment == null || p.t1 > bundle.destMoment - 0.5)) || targetFrameRg.pieces[0];
+        bundle.targetFrameBox = {
+          x0: Math.max(bundle.xRight + 6, hitP.x0),
+          y0: hitP.y,
+          y1: hitP.y + hitP.h,
+        };
+      } else {
+        bundle.targetFrameBox = null;
+      }
+    }
+
+    contextLayout = {
+      hasSubFocus: Boolean(rootPlan?.hasSubFocus),
+      isSelfFocus: Boolean(rootPlan?.isSelfFocus),
+      isCompressed: Boolean(rootPlan?.isCompressed ?? rootPlan?.hasSubFocus),
+      laneH: rootPlan?.laneH ?? 0,
+      laneGap: rootGap,
+      totalSubCount: tm.focusContext?.totalSubCount || 0,
+      directSubCount: tm.focusContext?.directSubCount || tm.focusContext?.totalSubCount || 0,
+      focusedSubCount: tm.focusContext?.focusSubIds?.size || 0,
+      items: [...itemGeoms.values()].filter((e) => e.pieces.length > 0),
+      sectionHeaders,
+      macroSparkline,
+      clusterTracks,
+      clusterInternalFlows,
+      clusterVerticalBundles,
+      topologyFocusBay,
+      receiverFrames,
+      broadChipBlock,
+      destBundles,
+      rootRightX: rootRuns.length ? Math.max(...rootRuns.map((r) => r.x1)) : plotRight,
+    };
+  }
+
   return {
     root, frames, D, topY, rootInsideY, mainBottom, contentBottom, bottom: cursorY,
     runGeoms, renameSeams, restoreBridges, ribbons, veins, capsules: showStaff ? capsules : [],
     callouts, supCards, subCards, ruleMarks, xray: xraySpec,
+    contextLayout,
     breaks, posAt, segAt, contentH, titleHOf,
     layoutMode: "v2",
     portAudit: { seams: portAuditSeams, gapHalfAt },

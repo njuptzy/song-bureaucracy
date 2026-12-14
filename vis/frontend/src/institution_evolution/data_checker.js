@@ -851,14 +851,59 @@ export function checkEvolutionData(raw) {
   // ── R16: 改名（rename）关系两端机构存续区间重叠（buildTrackModel 谱系并查集拒绝归并）
   for (const x of transitionList) {
     if (x.kind !== "rename" || x.src === x.tgt) continue;
-    const srcSpans = realIntervalsOf(orgMap.get(x.src));
-    const tgtSpans = realIntervalsOf(orgMap.get(x.tgt));
+    const srcOrg = orgMap.get(x.src);
+    const tgtOrg = orgMap.get(x.tgt);
+    const srcSpans = realIntervalsOf(srcOrg);
+    const tgtSpans = realIntervalsOf(tgtOrg);
     if (!srcSpans.length || !tgtSpans.length) continue;
     const overlapSpan = srcSpans.find((sa) => tgtSpans.some((sb) => sa.start < sb.end - EPS_T && sb.start < sa.end - EPS_T));
     if (!overlapSpan) continue;
     const tgtMatch = tgtSpans.find((sb) => overlapSpan.start < sb.end - EPS_T && sb.start < overlapSpan.end - EPS_T);
     const ovStart = Math.max(overlapSpan.start, tgtMatch.start);
     const ovEnd = Math.min(overlapSpan.end, tgtMatch.end);
+
+    const affRelSet = new Set();
+    for (const sp of [...srcSpans, ...tgtSpans]) {
+      for (const rec of sp.affiliationRecords || []) {
+        const p = Number(rec.parent), c = Number(rec.child ?? (srcSpans.includes(sp) ? x.src : x.tgt));
+        if ((p === Number(x.src) && c === Number(x.tgt)) || (p === Number(x.tgt) && c === Number(x.src))) {
+          const rid = parseRelNum(rec.relationId ?? rec.evidenceKey);
+          if (rid) affRelSet.add(`R${rid}`);
+        }
+      }
+    }
+    const hasSharedChildren = orgs.some((o) => {
+      if (Number(o.id) === Number(x.src) || Number(o.id) === Number(x.tgt)) return false;
+      const ps = new Set(realIntervalsOf(o).flatMap((iv) => (iv.parents || []).map(Number)));
+      return ps.has(Number(x.src)) && ps.has(Number(x.tgt));
+    });
+    const srcAtRename = (srcOrg?.events || [])
+      .filter((e) => Number.isFinite(e.moment) && Math.abs(e.moment - x.m) <= 0.05 && e.effect !== "deactivate")
+      .map((e) => parseTpNum(e.id ?? e.evidenceKey))
+      .filter(Boolean)
+      .slice(0, 3);
+    const tgtPreEvs = (tgtOrg?.events || [])
+      .filter((e) => Number.isFinite(e.moment) && e.moment < x.m - 0.05 && e.effect !== "ignore" && e.effect !== "deactivate")
+      .map((e) => parseTpNum(e.id ?? e.evidenceKey))
+      .filter(Boolean)
+      .slice(0, 4);
+
+    const clues = [];
+    if (affRelSet.size) {
+      clues.push(`两实体间同时存在上下级隶属边（${[...affRelSet].join("、")}）${hasSharedChildren ? "，且导致下属子机构在改名期跨轨深 V 跳变" : ""}，高度疑似「同名异体消歧混并」（同一实体既承载改名期称谓、又混装了另一时期同名下属子机构或合一期记录）`);
+    } else if (hasSharedChildren) {
+      clues.push("无法合轨导致下属子机构在改名期跨轨深 V 跳变");
+    }
+    if (srcAtRename.length || overlapSpan.end > x.m + 0.05) {
+      clues.push(`源机构「${titleOf(x.src)}」在改名点未闭合存续段${srcAtRename.length ? `（${srcAtRename.map((t) => `T${t}`).join("、")} 仍为 preserve/attest，漏标 deactivate）` : ""}`);
+    }
+    if (tgtMatch.start < x.m - 0.05) {
+      clues.push(`目标机构「${titleOf(x.tgt)}」在改名前（${fmtMoment(tgtMatch.start)} 起）已有存续段${tgtPreEvs.length ? `（早期时间点 ${tgtPreEvs.map((t) => `T${t}`).join("、")}）` : ""}`);
+    }
+    const clueText = clues.length
+      ? ` 诊断线索：${clues.join("；")}。修复指引（仅改 canonical_entity_id 无法消除 R16）：①若属同名异体消歧混并，须新建独立实体拆分非改名期（如下属子机构）时间点并清理合一期错挂上下级边；②若改名旧名在改名期停用，须将改名时刻旧端时间点设为 deactivate（复归原名时刻设 activate）；③若两机构实为同期并存发生合并/改置而非改名，应改关系细类。`
+      : "";
+
     pushItem({
       id: `R16:${x.relId || `${x.src}->${x.tgt}`}`,
       rule: "R16_RENAME_OVERLAPPING_LIFESPANS",
@@ -867,7 +912,7 @@ export function checkEvolutionData(raw) {
       moment: x.m,
       timeLabel: fmtMoment(x.m),
       title: `改名关系「${titleOf(x.src)} → ${titleOf(x.tgt)}」两端存续期在 ${fmtMoment(ovStart)}—${fmtMoment(ovEnd)} 重叠`,
-      detail: `关系 ${x.relId ? `R${x.relId}` : ""} 标为改名（rename），按渲染模型同一谱系内新旧机构存续期必须首尾相接互不重叠；当前重叠导致无法合并为单条延续谱系。`,
+      detail: `关系 ${x.relId ? `R${x.relId}` : ""} 标为改名（rename），按渲染模型同一谱系内新旧机构存续期必须首尾相接互不重叠；当前重叠导致无法合并为单条延续谱系。${clueText}`,
       entityId: x.src,
       relatedEntityIds: [x.tgt],
       relationIds: x.relId ? [x.relId] : [],

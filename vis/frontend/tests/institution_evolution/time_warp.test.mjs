@@ -569,8 +569,20 @@ await (async () => {
     data: { type: 'evolution:restore-view-state', rootId: 99, state } });
    restore({ expanded: [], collapsed: [], focusIds: [1, 2], focusedId: 1 });
    assert.deepEqual([...s.focusIds], [1, 2]); assert.equal(s.selected, 1);
+   restore({
+     expanded: [], collapsed: [], focusIds: [2], focusedId: 2,
+     showSubordinates: true, focusedSubEntityId: 2, focusedSubShowSubs: true,
+     focusMode: 'drawer', expandedDrawerIds: [1], drawerSubSeedId: 2,
+   });
+   assert.equal(s.showSubordinates, true);
+   assert.equal(s.focusedSubEntityId, 2);
+   assert.equal(s.focusedSubShowSubs, true);
+   assert.equal(s.focusMode, 'drawer');
+   assert.deepEqual([...s.expandedDrawerIds], [1]);
+   assert.equal(s.drawerSubSeedId, 2);
    restore({ expanded: [], collapsed: [], focusIds: [], focusedId: null });
    assert.equal(s.focusIds.size, 0); assert.equal(s.selected, null);
+   assert.equal(s.focusedSubEntityId, null);
   });
 })();
 

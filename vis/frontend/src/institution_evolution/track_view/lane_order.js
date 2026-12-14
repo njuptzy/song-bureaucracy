@@ -106,7 +106,9 @@ export function optimizeLaneOrder({
       for (let r = lo + 1; r < hi; r += 1) {
         if (isAlive(perm[r], e.t)) score += 12;
       }
-      score += 0.15 * (hi - lo);
+      const yaPos = pa + (e.subA ?? 0.5);
+      const ybPos = pb + (e.subB ?? 0.5);
+      score += 0.15 * Math.abs(yaPos - ybPos);
       const ya1 = pa + (e.subA ?? 0.5) * 0.4;
       const yb1 = pb + (e.subB ?? 0.5) * 0.4;
       for (let j = i + 1; j < edges.length; j += 1) {
@@ -249,53 +251,84 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
       const sb = spansByKid.get(b)[0]?.start ?? Infinity;
       return sa - sb || a - b;
     });
-    const lanes = [];
-    const origSlotOf = new Map();
-    for (const k of ordered) {
-      const mySpans = spansByKid.get(k);
-      let placed = -1;
-      for (let i = 0; i < lanes.length; i += 1) {
-        const clash = lanes[i].spans.some((os) => mySpans.some((ms) => ms.start < os.end - EPS_T && os.start < ms.end - EPS_T));
-        if (!clash) { placed = i; break; }
-      }
-      if (placed < 0) { placed = lanes.length; lanes.push({ spans: [], kids: [] }); }
-      lanes[placed].spans.push(...mySpans);
-      lanes[placed].kids.push(k);
-      origSlotOf.set(k, placed);
-    }
-    const memberLists = lanes.map((ln) => {
-      const set = new Set();
-      for (const k of ln.kids) for (const id of subtreeLineages(k)) set.add(id);
-      return set;
-    });
-    const perm = optimizeLaneOrder({
-      lanes,
-      memberIdsList: memberLists,
-      subRankOf: (linId, _laneIdx, dir, tr) => {
-        const lin = lineages.get(linId);
-        if (!lin) return 0.5;
-        const tProbe = dir === "out" ? (tr.moment - 1e-4) : (tr.moment + 1e-4);
-        const seg = segAtTime(lin, tProbe) || segAtTime(lin, tr.moment);
-        if (seg?.container != null) {
-          const plan = siblingPlanByHost.get(seg.container);
-          if (plan) {
-            const r = plan.rankByKid.get(linId) ?? 0;
-            return 0.25 + 0.45 * ((r + 0.5) / Math.max(1, plan.orderedLanes.length));
-          }
-          return 0.45;
+    const groupMap = (root && hostId === root.id && tm.focusContext?.changeGroupKeyByLin?.size)
+      ? tm.focusContext.changeGroupKeyByLin
+      : null;
+
+    const packAndOptimizeGroup = (groupKids, groupKey = null) => {
+      const gLanes = [];
+      const gOrigSlot = new Map();
+      for (const k of groupKids) {
+        const mySpans = spansByKid.get(k);
+        let placed = -1;
+        for (let i = 0; i < gLanes.length; i += 1) {
+          const clash = gLanes[i].spans.some((os) => mySpans.some((ms) => ms.start < os.end - EPS_T && os.start < ms.end - EPS_T));
+          if (!clash) { placed = i; break; }
         }
-        if (dir === "out" && tr.shape === "split_out") return 0.92;
-        return 0.5;
-      },
-      transitions: tm.transitions,
-      releaseEdges,
-      reparentEdges,
-      pinFirst: lanes.length > 0 && lanes[0].kids.some((k) => containsFocus(k)),
-    });
-    const orderedLanes = perm.map((idx) => lanes[idx]);
-    const rankByOrig = new Map(perm.map((origIdx, r) => [origIdx, r]));
+        if (placed < 0) { placed = gLanes.length; gLanes.push({ spans: [], kids: [], groupKey }); }
+        gLanes[placed].spans.push(...mySpans);
+        gLanes[placed].kids.push(k);
+        gOrigSlot.set(k, placed);
+      }
+      const memberLists = gLanes.map((ln) => {
+        const set = new Set();
+        for (const k of ln.kids) for (const id of subtreeLineages(k)) set.add(id);
+        return set;
+      });
+      const perm = optimizeLaneOrder({
+        lanes: gLanes,
+        memberIdsList: memberLists,
+        subRankOf: (linId, _laneIdx, dir, tr) => {
+          const lin = lineages.get(linId);
+          if (!lin) return 0.5;
+          const tProbe = dir === "out" ? (tr.moment - 1e-4) : (tr.moment + 1e-4);
+          const seg = segAtTime(lin, tProbe) || segAtTime(lin, tr.moment);
+          if (seg?.container != null) {
+            const plan = siblingPlanByHost.get(seg.container);
+            if (plan) {
+              const r = plan.rankByKid.get(linId) ?? 0;
+              return 0.25 + 0.45 * ((r + 0.5) / Math.max(1, plan.orderedLanes.length));
+            }
+            return 0.45;
+          }
+          if (dir === "out" && tr.shape === "split_out") return 0.92;
+          return 0.5;
+        },
+        transitions: tm.transitions,
+        releaseEdges,
+        reparentEdges,
+        pinFirst: false,
+      });
+      return {
+        orderedLanes: perm.map((idx) => gLanes[idx]),
+        gOrigSlot,
+        rankByOrig: new Map(perm.map((origIdx, r) => [origIdx, r])),
+      };
+    };
+
+    const orderedLanes = [];
     const rankByKid = new Map();
-    for (const [k, origIdx] of origSlotOf) rankByKid.set(k, rankByOrig.get(origIdx));
+    if (groupMap) {
+      const byGroup = new Map();
+      for (const k of ordered) {
+        const gk = groupMap.has(k) ? groupMap.get(k) : 9999;
+        if (!byGroup.has(gk)) byGroup.set(gk, []);
+        byGroup.get(gk).push(k);
+      }
+      const sortedGKeys = [...byGroup.keys()].sort((a, b) => a - b);
+      for (const gk of sortedGKeys) {
+        const baseOffset = orderedLanes.length;
+        const res = packAndOptimizeGroup(byGroup.get(gk), gk);
+        orderedLanes.push(...res.orderedLanes);
+        for (const [k, origIdx] of res.gOrigSlot) {
+          rankByKid.set(k, baseOffset + res.rankByOrig.get(origIdx));
+        }
+      }
+    } else {
+      const res = packAndOptimizeGroup(ordered, null);
+      orderedLanes.push(...res.orderedLanes);
+      for (const [k, origIdx] of res.gOrigSlot) rankByKid.set(k, res.rankByOrig.get(origIdx));
+    }
     siblingPlanByHost.set(hostId, { orderedLanes, rankByKid, spansByKid });
   }
 
@@ -354,7 +387,8 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
       const plan = siblingPlanByHost.get(seg.container);
       const r = plan.rankByKid.get(linId) ?? 0;
       const total = Math.max(1, plan.orderedLanes.length);
-      return 0.25 + 0.45 * ((r + 0.5) / total);
+      // 容器顶栏占顶部约 35% 视觉带，内嵌子带集中在 [0.35, 0.95]，使跨框无上级汇流自然优先贴合底拱口、避免硬翻顶栏穿带
+      return 0.35 + 0.60 * ((r + 0.5) / total);
     }
     if (dir === "out" && tr.shape === "split_out") {
       return topPeelTargets.has(tr.target) ? 0.08 : 0.92;
@@ -400,12 +434,13 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     const peelInfo = topPeelHostOf.get(lin.id) || null;
     const targetBucket = peelInfo ? rawAboveLanes : rawTopLanes;
     const peelHostId = peelInfo?.hostTopId ?? null;
-    let lane = targetBucket.findIndex((ln) => ln.isFocus === isFoc
-      && (ln.peelHostId ?? null) === peelHostId
+    let lane = targetBucket.findIndex((ln) => (ln.peelHostId ?? null) === peelHostId
       && ln.items.every(([p, q]) => b < p - 10 || a > q + 10));
     if (lane < 0) {
       lane = targetBucket.length;
       targetBucket.push({ items: [], spans: [], lins: [], isFocus: isFoc, peelHostId });
+    } else if (isFoc) {
+      targetBucket[lane].isFocus = true;
     }
     targetBucket[lane].items.push([a, b]);
     targetBucket[lane].spans.push(...realSegsOf(lin));
@@ -437,7 +472,7 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     transitions: tm.transitions,
     releaseEdges,
     reparentEdges,
-    pinFirst: rawTopLanes.length > 0 && rawTopLanes[0].isFocus,
+    pinFirst: false,
   });
   const orderedMainLanes = topPerm.map((idx) => rawTopLanes[idx]);
   const orderedPureTopLanes = [...orderedMainLanes];
@@ -486,9 +521,69 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     return chain;
   };
 
-  /**
-   * 纯拓扑纵向次序比较：返回负数表示 aId 在 bId 上方，正数表示 aId 在 bId 下方。
-   */
+  // 若多下级 Focus+Context 模式下母框内同时展开了多条互不相连的焦点泳道，将对外连向母框下方（或上方）外部轨道的泳道贴靠到母框对应边缘，避免焦点间互相遮挡外部流带
+  if (tm.focusContext?.active && tm.focusContext.hasSubFocus && tm.rootLineageId != null && siblingPlanByHost.has(tm.rootLineageId)) {
+    const rId = tm.rootLineageId;
+    const rPlan = siblingPlanByHost.get(rId);
+    const rootTopRank = prelimTopRank.get(rId) ?? 0;
+    const rSubtree = subtreeLineages(rId);
+    if (rPlan && rPlan.orderedLanes.length > 1) {
+      const nLanes = rPlan.orderedLanes.length;
+      const laneSets = rPlan.orderedLanes.map((ln) => {
+        const s = new Set();
+        for (const k of ln.kids) for (const id of subtreeLineages(k)) s.add(id);
+        return s;
+      });
+      // 按内部跨泳道演变边切分为连通块，仅在不破坏内部交叉最小化的独立块之间按外部上下邻接亲和度贴边
+      const compOf = Array.from({ length: nLanes }, (_, i) => i);
+      const findC = (x) => (compOf[x] === x ? x : (compOf[x] = findC(compOf[x])));
+      const unionC = (a, b) => { compOf[findC(a)] = findC(b); };
+      for (const tr of tm.transitions) {
+        const ia = laneSets.findIndex((s) => s.has(tr.source));
+        const ib = laneSets.findIndex((s) => s.has(tr.target));
+        if (ia >= 0 && ib >= 0 && ia !== ib) unionC(ia, ib);
+      }
+      const affinityOfLane = (lIdx) => {
+        let score = 0;
+        const mySet = laneSets[lIdx];
+        for (const tr of tm.transitions) {
+          const inA = mySet.has(tr.source), inB = mySet.has(tr.target);
+          if (inA === inB) continue;
+          const outId = inA ? tr.target : tr.source;
+          if (outId === rId || rSubtree.has(outId)) continue;
+          const outTop = ancestorChainAt(outId, tr.moment)[0];
+          const outRank = prelimTopRank.get(outTop) ?? (rootTopRank + 1);
+          score += outRank < rootTopRank ? -1 : 1;
+        }
+        for (const lid of mySet) {
+          for (const seg of realSegsOf(lineages.get(lid))) {
+            if (seg.container === rId || (seg.container != null && rSubtree.has(seg.container))) continue;
+            const outTop = seg.container != null ? ancestorChainAt(seg.container, (seg.start + seg.end) / 2)[0] : lid;
+            const outRank = prelimTopRank.get(outTop) ?? (rootTopRank + 1);
+            score += outRank < rootTopRank ? -1 : 1;
+          }
+        }
+        return score < 0 ? -1 : score > 0 ? 1 : 0;
+      };
+      const groups = new Map();
+      for (let i = 0; i < nLanes; i += 1) {
+        const c = findC(i);
+        if (!groups.has(c)) groups.set(c, { indices: [], firstIdx: i, affinity: 0 });
+        const g = groups.get(c);
+        g.indices.push(i);
+        g.affinity += affinityOfLane(i);
+      }
+      if (groups.size > 1) {
+        const sortedGroups = [...groups.values()].sort((a, b) => Math.sign(a.affinity) - Math.sign(b.affinity) || a.firstIdx - b.firstIdx);
+        const reordered = sortedGroups.flatMap((g) => g.indices.map((idx) => rPlan.orderedLanes[idx]));
+        const nextRankByKid = new Map();
+        reordered.forEach((ln, rIdx) => {
+          for (const k of ln.kids) nextRankByKid.set(k, rIdx);
+        });
+        siblingPlanByHost.set(rId, { ...rPlan, orderedLanes: reordered, rankByKid: nextRankByKid });
+      }
+    }
+  }
   function compareLineageOrder(aId, bId, t) {
     if (aId === bId) return 0;
     const ca = ancestorChainAt(aId, t);

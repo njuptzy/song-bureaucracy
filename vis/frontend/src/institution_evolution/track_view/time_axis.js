@@ -109,8 +109,8 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
     }
   }
   for (const tr of tm.transitions) breakSet.add(tr.moment);
-  const showStaff = channel !== "duty";
-  const showDuty = channel !== "staff";
+  const showStaff = channel === "staff" || channel === "both";
+  const showDuty = channel === "duty" || channel === "both";
   // 同日操作共享真实坐标，按同一宿主上的标记数预留两侧空间。
   const operations = new Map();
   for (const ev of tm.ruleEvents || []) {
@@ -142,13 +142,22 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
   }
   const hasSwitchNear = (t) => switchContainerMoments.has(t.toFixed(3));
   const hasFrameStepNear = (t) => frameStepMoments.has(t.toFixed(3));
+  const flowMomentSet = new Set();
+  for (const tr of tm.transitions) {
+    if (!["merge_into", "merge_synth", "split_whole", "split_out", "reorganize"].includes(tr.shape)) continue;
+    if (tm.lineages.has(tr.source) && tm.lineages.has(tr.target)) {
+      flowMomentSet.add(tr.moment.toFixed(3));
+    }
+  }
+  const hasFlowNear = (t) => flowMomentSet.has(t.toFixed(3));
 
   const minSlicePx = Math.min(GEO.BEND_W + 18, Math.max(GEO.BEND_W + 4, (available * 0.46) / sliceCount));
   for (let i = 0; i < allBreaks.length - 1; i += 1) {
     const a = allBreaks[i], b = allBreaks[i + 1];
     const span = b - a;
     // 亚年短过渡片（如粗细粒度 1126..1126.1 仅差 1 个月）默认预留紧凑交界缝宽度；
-    // 若紧邻跨框改隶（如由三司改隶太府寺），则放宽水平过渡区，避免多条并行带被挤成竖墙。
+    // 若紧邻跨框改隶或结构分合端口流，则放宽水平过渡区，避免多条并行流带被挤成陡直竖墙。
+    const flowA = hasFlowNear(a), flowB = hasFlowNear(b);
     let desired = span < 0.45
       ? Math.min(42, minSlicePx)
       : span < 2.5
@@ -156,11 +165,21 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
         : minSlicePx;
     if (hasSwitchNear(a) || hasSwitchNear(b)) {
       desired = Math.max(desired, 76);
+    } else if (flowA && flowB) {
+      desired = Math.max(desired, 58);
     } else if (hasFrameStepNear(a) || hasFrameStepNear(b)) {
       desired = Math.max(desired, 54);
+    } else if (flowA || flowB) {
+      desired = Math.max(desired, 44);
     }
     const markerSpace = radiusAt(a) + radiusAt(b);
-    const minimum = hasSwitchNear(a) || hasSwitchNear(b) ? 32 : 18;
+    const minimum = (hasSwitchNear(a) || hasSwitchNear(b))
+      ? 32
+      : (flowA && flowB)
+        ? 44
+        : (flowA || flowB)
+          ? 30
+          : 18;
     need(a, b, Math.max(desired, markerSpace + 6), Math.max(minimum, markerSpace - 20));
   }
 
@@ -225,9 +244,45 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
     }
   }
   for (const { start, end, width } of measured) need(start, end, width);
+  // 叠卡分流总览存在右侧外部承接套框时，为母机构终局之后的时间段预留约 24–26% 舒展画幅放置汝窑青承接框与流带
+  if (tm.focusContext?.hasExternalReceivers && tm.rootLineageId != null) {
+    const rootSegs = (tm.lineages.get(tm.rootLineageId)?.segments || []).filter((s) => !s.stub);
+    const rootMaxEnd = rootSegs.length ? Math.max(...rootSegs.map((s) => s.end)) : r1;
+    if (r1 - rootMaxEnd > 2) {
+      const targetPx = Math.min(270, Math.max(195, available * 0.25));
+      need(rootMaxEnd, r1, targetPx, Math.min(targetPx, 175));
+    }
+  }
   let dist = distributeFn(needs, [r0, r1], available, d0);
   if (dist?.fits === false && dist.warp && dist.requiredWidth > available) {
     dist = fitOverlappingNeeds(needs, [r0, r1], available, dist);
+  }
+  // 即便展开高密度演替簇（如勾院链）触发压缩，仍保底右侧外部承接区宽度 >= 185px，确保右侧承接框不突然消失
+  if (tm.focusContext?.hasExternalReceivers && tm.rootLineageId != null && dist?.warp?.years?.length >= 2) {
+    const rootSegs = (tm.lineages.get(tm.rootLineageId)?.segments || []).filter((s) => !s.stub);
+    const rootMaxEnd = rootSegs.length ? Math.max(...rootSegs.map((s) => s.end)) : r1;
+    if (r1 - rootMaxEnd > 2) {
+      const curRootFrac = warpAt(dist.warp, rootMaxEnd);
+      const rightSpanPx = (1 - curRootFrac) * available;
+      const minRightPx = Math.min(195, available * 0.21);
+      if (rightSpanPx < minRightPx && minRightPx < available * 0.42 && curRootFrac > 1e-4) {
+        const targetRightFrac = minRightPx / available;
+        const leftScale = (1 - targetRightFrac) / curRootFrac;
+        const rightScale = targetRightFrac / Math.max(1e-6, 1 - curRootFrac);
+        const pts = dist.warp.years.map((t, i) => [t, dist.warp.fr[i]]);
+        if (!pts.some(([t]) => Math.abs(t - rootMaxEnd) < 1e-5)) {
+          pts.push([rootMaxEnd, curRootFrac]);
+          pts.sort((a, b) => a[0] - b[0]);
+        }
+        const years = [];
+        const fr = [];
+        for (const [t, u] of pts) {
+          years.push(t);
+          fr.push(t <= rootMaxEnd + 1e-6 ? u * leftScale : (1 - targetRightFrac) + (u - curRootFrac) * rightScale);
+        }
+        dist = { ...dist, warp: { years, fr } };
+      }
+    }
   }
   const requiredAvailable = dist?.fits === false ? Math.max(available, Math.ceil(dist.requiredWidth || 0)) : available;
   return { warp: dist?.warp || null, requiredAvailable };

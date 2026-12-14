@@ -20,7 +20,7 @@ import {
 import {
   measureLayeredView, renderBreadcrumbBar, renderLayeredView,
 } from "./layered_renderer.js";
-import { prepareTrackView } from "./track_view/pipeline.js";
+import { buildInCanvasFocusRaw, prepareTrackView } from "./track_view/pipeline.js";
 import { renderTrackView } from "./track_view/view.js";
 
 export {
@@ -46,6 +46,12 @@ function currentDirectViewState() {
     expanded: [...directState.expanded].sort((a, b) => a - b),
     collapsed: [...directState.collapsed].sort((a, b) => a - b),
     showUndated: directState.showUndated,
+    showSubordinates: Boolean(sideState.showSubordinates),
+    focusedSubEntityId: sideState.focusedSubEntityId ?? null,
+    focusedSubShowSubs: Boolean(sideState.focusedSubShowSubs),
+    focusMode: sideState.focusMode || "overview",
+    expandedDrawerIds: [...(sideState.expandedDrawerIds || [])].sort((a, b) => a - b),
+    drawerSubSeedId: sideState.drawerSubSeedId ?? null,
     expandAll: sideState.expandAll,
     focusIds: [...sideState.focusIds],
     focusedId: sideState.selected,
@@ -98,6 +104,28 @@ function restoreDirectViewState(event) {
   directState.expanded = ids(state.expanded);
   for (const id of directState.collapsed) directState.expanded.delete(id);
   directState.showUndated = state.showUndated === true;
+  if (Object.prototype.hasOwnProperty.call(state, "showSubordinates")) {
+    sideState.showSubordinates = state.showSubordinates === true;
+  }
+  sideState.focusedSubEntityId = Number.isSafeInteger(state.focusedSubEntityId) && runtime.lastModel.orgById.has(state.focusedSubEntityId)
+    ? state.focusedSubEntityId
+    : null;
+  sideState.focusedSubShowSubs = state.focusedSubShowSubs === true;
+  if (Array.isArray(state.expandedDrawerIds)) {
+    sideState.expandedDrawerIds = ids(state.expandedDrawerIds);
+  }
+  if (Object.prototype.hasOwnProperty.call(state, "drawerSubSeedId")) {
+    sideState.drawerSubSeedId = Number.isSafeInteger(state.drawerSubSeedId) && runtime.lastModel.orgById.has(state.drawerSubSeedId)
+      ? state.drawerSubSeedId
+      : null;
+  }
+  if (typeof state.focusMode === "string" && ["overview", "drawer", "peer", "self"].includes(state.focusMode)) {
+    sideState.focusMode = state.focusMode;
+  }
+  if (sideState.focusMode === "drawer" && !(sideState.expandedDrawerIds?.size > 0)) {
+    sideState.focusMode = "overview";
+    sideState.drawerSubSeedId = null;
+  }
   sideState.expandAll = state.expandAll === true;
   if (Array.isArray(state.focusIds)) {
     sideState.focusIds = ids(state.focusIds);
@@ -249,7 +277,7 @@ const warpInvert = (warp, f) => {
  * @param {{ measureOnly?: boolean, preparedContext?: object|null, viewportHeight?: number }} [options={}] 纯测量标志、共享上下文与视口高度
  * @returns {object} 渲染几何摘要与交互查找上下文
  */
-function render(raw, widthOverride = null, { measureOnly = false, preparedContext = null, viewportHeight = 0 } = {}) {
+function render(raw, widthOverride = null, { measureOnly = false, preparedContext = null, viewportHeight = 0, deferFlip = false } = {}) {
   const { START, END, config: CONFIG, PHASES, BANDS, TRUNK_TITLES, directState, sideState } = runtime;
   const model = preparedContext?.model || prepareBase(raw);
   let focusKeep = null;
@@ -560,12 +588,32 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     const detailChannel = sideState.detailChannel === "staff" || sideState.detailChannel === "both" ? sideState.detailChannel : "duty";
     const modelXray = Boolean(sideState.modelXray);
     const topTrim = runtime.EMBED ? 4 : 0;
-    const view = prepareTrackView(raw, {
+    const activeFocusMode = sideState.focusMode || "overview";
+    const seedSet = activeFocusMode === "peer" && sideState.focusClusterSeedId != null
+      ? new Set([sideState.focusClusterSeedId])
+      : activeFocusMode === "self" && sideState.selected != null
+        ? new Set([sideState.selected])
+        : sideState.focusIds;
+    const drawerSet = sideState.expandedDrawerIds instanceof Set ? sideState.expandedDrawerIds : new Set();
+    const drawerSubSeeds = sideState.drawerSubSeedId != null ? new Set([sideState.drawerSubSeedId]) : new Set();
+    const subFocusOrg = sideState.focusedSubEntityId != null ? model.orgById.get(sideState.focusedSubEntityId) : null;
+    const isInCanvasSubFocus = Boolean(subFocusOrg && !singleRootIdSet.has(subFocusOrg.id));
+    const effectiveRaw = isInCanvasSubFocus
+      ? buildInCanvasFocusRaw(raw, subFocusOrg.id, subFocusOrg.title)
+      : raw;
+    const effectiveUndated = isInCanvasSubFocus
+      ? (() => {
+        const subOrgIds = new Set((effectiveRaw.orgs || []).map((o) => Number(o.id)));
+        return singleUndated.filter((o) => Number(o.id) !== Number(subFocusOrg.id) && subOrgIds.has(Number(o.id)));
+      })()
+      : singleUndated;
+    const showSubsNow = isInCanvasSubFocus ? Boolean(sideState.focusedSubShowSubs) : Boolean(sideState.showSubordinates);
+    const view = prepareTrackView(effectiveRaw, {
       width,
       plotLeft,
       plotRightOverride: plotLeft + available,
-      channel: detailChannel,
-      undatedList: singleUndated,
+      channel: showSubsNow ? "none" : detailChannel,
+      undatedList: effectiveUndated,
       textWidth,
       range: fullView ? [Math.min(shownRange[0], caseStart), shownRange[1]] : shownRange,
       useWarp: fullView,
@@ -574,9 +622,34 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       TOP_TRIM: topTrim,
       EMBED_AXIS: runtime.EMBED_AXIS,
       viewportHeight: measureOnly ? 0 : viewportHeight,
-      selectedIds: sideState.focusIds,
+      selectedIds: seedSet,
+      expandedDrawerIds: isInCanvasSubFocus ? new Set() : drawerSet,
+      drawerSubSeedIds: isInCanvasSubFocus ? new Set() : drawerSubSeeds,
+      expandedClusterKey: isInCanvasSubFocus ? null : (sideState.expandedOverviewClusterKey || null),
+      focusMode: isInCanvasSubFocus ? "overview" : activeFocusMode,
+      showSubordinates: showSubsNow,
+      subordinateMode: "lens",
+      expandAll: isInCanvasSubFocus ? false : Boolean(sideState.expandAll),
       xray: modelXray,
+      showFooterNotes: false,
     });
+    if (!measureOnly) {
+      const visibleEnts = new Set();
+      for (const lin of view.tm.lineages.values()) {
+        for (const mid of lin.members) visibleEnts.add(Number(mid));
+      }
+      runtime.lastRenderedEntityIds = visibleEnts;
+      if (view.tm.focusContext?.hasSubFocus) {
+        const clusterEnts = new Set();
+        for (const lin of view.tm.lineages.values()) {
+          if (lin.role === "frame" || view.tm.selfTrunkIds?.has(lin.id)) continue;
+          for (const mid of lin.members) clusterEnts.add(Number(mid));
+        }
+        sideState.renderedClusterEntityIds = clusterEnts;
+      } else {
+        sideState.renderedClusterEntityIds = new Set();
+      }
+    }
     runtime.CURRENT_WARP = view.warp;
     runtime.SHOWN_START = view.range[0];
     runtime.SHOWN_END = view.range[1];
@@ -593,22 +666,78 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     if (measureOnly) {
       return { width: renderWidth, height: view.height - topTrim, selected: false, usesBreadcrumb: true };
     }
+    const fc = view.tm.focusContext;
+    const openDrawerId = drawerSet.size ? [...drawerSet][0] : null;
+    const openDrawerOrg = openDrawerId != null && openDrawerId !== subFocusOrg?.id
+      ? model.orgById.get(openDrawerId)
+      : null;
+    const inCanvasFocus = isInCanvasSubFocus
+      ? {
+        targetTitle: subFocusOrg.title,
+        parentLabel: openDrawerOrg ? openDrawerOrg.title : `${CONFIG.rootLabel}全览`,
+        trail: [
+          {
+            text: CONFIG.rootLabel,
+            title: `丝滑退回「${CONFIG.rootLabel}」辖属全览`,
+            onClick: () => runtime.actions.exitSubFocus?.("root_overview"),
+          },
+          ...(openDrawerOrg
+            ? [{
+              text: openDrawerOrg.title,
+              title: `丝滑退回「${openDrawerOrg.title}」原位抽屉`,
+              onClick: () => runtime.actions.exitSubFocus?.("prev"),
+            }]
+            : []),
+        ],
+        onExitPrev: () => runtime.actions.exitSubFocus?.("prev"),
+      }
+      : null;
     renderBreadcrumbBar({
       layer: "detail",
       rootId: singleRootOrgs[0]?.id ?? null,
-      rootTitle: CONFIG.rootLabel,
+      rootTitle: isInCanvasSubFocus ? subFocusOrg.title : CONFIG.rootLabel,
       directCount: 0,
       expandedCluster: null,
       breadcrumbTrail: runtime.layeredState.breadcrumbTrail,
+      inCanvasFocus,
       detailChannel,
-      hasStaffChannel,
+      hasStaffChannel: hasStaffChannel && !showSubsNow,
       modelXray,
+      focusContextInfo: (fc?.active || fc?.hasSubordinates)
+        ? {
+          active: Boolean(fc.active),
+          hasSubordinates: Boolean(fc.hasSubordinates),
+          subordinatesHidden: Boolean(fc.subordinatesHidden),
+          focusMode: fc.focusMode,
+          isSelfFocus: Boolean(fc.isSelfFocus),
+          hasSubFocus: Boolean(fc.hasSubFocus),
+          isCompressed: Boolean(fc.isCompressed),
+          totalSubCount: fc.totalSubCount,
+          directSubCount: fc.directSubCount ?? fc.totalSubCount,
+          undatedSubCount: fc.undatedSubCount || 0,
+          focusedSubCount: fc.focusSubIds?.size || 0,
+          hasOpenDrawer: Boolean(fc.openDrawerLinIds?.size),
+          hasClusterOverview: Boolean(fc.overviewClusters?.tracks?.length),
+          expandedClusterKey: fc.expandedClusterKey || null,
+          overviewTrackCount: fc.overviewClusters?.tracks?.length || 0,
+        }
+        : null,
       onReturnCrumb: (index, clusterKey) => runtime.actions.returnToCrumb(index, clusterKey),
       onSwitchDetailChannel: (ch) => runtime.actions.setDetailChannel?.(ch),
       onToggleModelXray: (next) => runtime.actions.toggleModelXray?.(next),
+      onToggleSubordinates: () => runtime.actions.toggleSubordinates?.(),
+      onClearSubFocus: () => runtime.actions.clearSelection?.(),
     });
     return renderTrackView({
-      svg, view, width: renderWidth, TOP_TRIM: topTrim, EMBED_AXIS: runtime.EMBED_AXIS, HISTORY_H, actions: runtime.actions,
+      svg,
+      view,
+      width: renderWidth,
+      TOP_TRIM: topTrim,
+      EMBED_AXIS: runtime.EMBED_AXIS,
+      HISTORY_H,
+      flipScopeKey: singleRootOrgs[0]?.id ?? view.tm.primaryRootId,
+      deferFlip,
+      actions: runtime.actions,
     });
   }
   runtime.FOCUS_IDS = focusKeep;

@@ -123,9 +123,9 @@ export function solvePortFlows(tm, st, { x, GEO }) {
           : maxDy > 80
             ? Math.min(42, Math.max(16, maxDy * 0.14))
             : Math.min(16, Math.max(9.5, maxDy * 0.14));
-    const baseRatio = isBundle ? 0.28 : (hasSplitOrMerge || hasCompoundDuty) ? 0.26 : (maxDy > 80 ? 0.34 : 0.23);
-    const leftRatio = !needsGapArr[i - 1] && maxDy > 80 ? 0.44 : baseRatio;
-    const rightRatio = !needsGapArr[i + 1] && maxDy > 80 ? 0.44 : baseRatio;
+    const baseRatio = isBundle ? 0.30 : (structural || hasSplitOrMerge || hasCompoundDuty) ? 0.32 : (maxDy > 80 ? 0.34 : 0.23);
+    const leftRatio = !needsGapArr[i - 1] && (structural || hasSplitOrMerge || maxDy > 80) ? 0.44 : baseRatio;
+    const rightRatio = !needsGapArr[i + 1] && (structural || hasSplitOrMerge || maxDy > 80) ? 0.44 : baseRatio;
     const hw = Math.max(3, Math.min(desiredHalf, leftPx * leftRatio, rightPx * rightRatio));
     halfWidthByBreak.set(tk.toFixed(5), hw);
   }
@@ -237,6 +237,22 @@ export function solvePortFlows(tm, st, { x, GEO }) {
           tgtContinues: true,
           fromBelow: mergeRec ? mergeRec.fromBelow : (posAt(u, tk - 1e-4).y >= posAt(v, tk - 1e-4).y),
           absorbH: mergeRec ? mergeRec.step : MERGE_RESERVE_STEP,
+          fillLineage: v.id,
+        });
+      } else if (rule.portMode === "split_join") {
+        // 源止分拆至因起年未载而先存续虚线的目标：目标不加厚，严格按真实纵坐标近侧汇入，零穿带零鼓包
+        openEndKeys.add(`${u.id}@${bk}`);
+        const pu = posAt(u, tk - 1e-4);
+        const pv = posAt(v, tk - 1e-4);
+        structuralSpecs.push({
+          type: "split_join",
+          tr,
+          source: u.id,
+          target: v.id,
+          srcContinues: false,
+          tgtContinues: true,
+          fromBelow: (pu.y + pu.h / 2) >= (pv.y + pv.h / 2),
+          absorbH: 6,
           fillLineage: v.id,
         });
       } else {
@@ -436,9 +452,9 @@ export function solvePortFlows(tm, st, { x, GEO }) {
         const topCount = sorted.filter(s => !s.fromBelow).length;
         const topIns = sorted.slice(0, topCount);
         const botIns = sorted.slice(topCount);
-        // 考虑上限 min(24, count * MERGE_RESERVE_STEP) 带来的真实顶/底扩增厚度
-        const actualTopGain = Math.max(0, Math.min(24, topIns.length * MERGE_RESERVE_STEP));
-        const actualBotGain = Math.max(0, Math.min(24, botIns.length * MERGE_RESERVE_STEP));
+        // 考虑上限 min(24, sum(absorbH)) 带来的真实顶/底扩增厚度（split_join 目标等高不鼓包，仅在既有厚度内开近侧汇口）
+        const actualTopGain = Math.max(0, Math.min(24, topIns.reduce((acc, s) => acc + (s.absorbH ?? MERGE_RESERVE_STEP), 0)));
+        const actualBotGain = Math.max(0, Math.min(24, botIns.reduce((acc, s) => acc + (s.absorbH ?? MERGE_RESERVE_STEP), 0)));
         const maxInBudget = Math.max(0, pb.h - Math.min(pa.h, Math.max(14, pb.h * 0.35)));
         const scale = (actualTopGain + actualBotGain) > maxInBudget + 1e-3 && (actualTopGain + actualBotGain) > 0
           ? (maxInBudget / (actualTopGain + actualBotGain))

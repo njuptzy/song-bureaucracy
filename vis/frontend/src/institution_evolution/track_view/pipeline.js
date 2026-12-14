@@ -3,6 +3,7 @@
  * 页面渲染与离线导出共用此入口，保证两边看到的是同一份几何。
  */
 import { buildTrackModel } from "./track_model.js";
+export { buildInCanvasFocusRaw } from "./focus_context.js";
 import { monthAnchor, projectTrackMonths } from "./month_projection.js";
 import { compileEvolutionInput } from "./rule_events.js";
 import { traceOperations } from "./operation_coverage.js";
@@ -16,17 +17,45 @@ export function prepareTrackView(raw, {
   width, plotLeft = 36, right = 24, plotRightOverride = null, channel = "duty", undatedList = [],
   textWidth = (s, size = 12) => String(s ?? "").length * size,
   range = null, footerGap = 24, HISTORY_H = 0, TOP_TRIM = 0, EMBED_AXIS = null, viewportHeight = 0,
-  selectedIds = new Set(), useWarp = true, distributeFn = distributeNeeds, xray = false,
-  fitWidth = true,
+  selectedIds = new Set(), expandedDrawerIds = new Set(), drawerSubSeedIds = new Set(),
+  expandedClusterKey = null, clusterOverview = null,
+  focusMode = "auto", showSubordinates = true, subordinateMode = "auto",
+  useWarp = true, distributeFn = distributeNeeds, xray = false,
+  fitWidth = true, includeSubtreeAuthority = false,
+  focusContextThreshold = undefined, expandAll = false, showFooterNotes = true,
 }) {
   raw = compileEvolutionInput(raw);
   const baseRange = range || raw?.meta?.range || [960, 1280];
-  let tm = buildTrackModel(raw, { range: baseRange, undatedList });
-  // 改名前身短桩需要左侧留位：前身改名时刻紧贴显示起点时，起点前移
+  const modelOpts = {
+    undatedList,
+    includeSubtreeAuthority,
+    selectedIds,
+    expandedDrawerIds,
+    drawerSubSeedIds,
+    expandedClusterKey,
+    focusMode,
+    showSubordinates,
+    subordinateMode,
+    clusterOverview,
+    expandAll,
+    ...(focusContextThreshold !== undefined ? { focusContextThreshold } : {}),
+  };
+  let tm = buildTrackModel(raw, { range: baseRange, ...modelOpts });
+  // 改名前身短桩需要左侧留位；若大型枢纽总览含外部改隶承接框且右侧时间余量不足，自然延展至元丰/改隶后承接段。
   const stubMoments = [...tm.lineages.values()].flatMap((lin) => lin.segments.filter((s) => s.stub).map((s) => s.start));
   const minStub = stubMoments.length ? Math.min(...stubMoments) : null;
-  if (minStub != null && minStub - tm.range[0] < 0.5) {
-    tm = buildTrackModel(raw, { range: [Math.floor(minStub) - 1, tm.range[1]], undatedList });
+  let adjR0 = tm.range[0];
+  let adjR1 = tm.range[1];
+  if (minStub != null && minStub - adjR0 < 0.5) adjR0 = Math.floor(minStub) - 1;
+  if (tm.focusContext?.hasExternalReceivers && tm.rootLineageId != null) {
+    const rootSegs = (tm.lineages.get(tm.rootLineageId)?.segments || []).filter((s) => !s.stub);
+    const rootMaxEnd = rootSegs.length ? Math.max(...rootSegs.map((s) => s.end)) : adjR1;
+    if (rootMaxEnd < 1265 && adjR1 - rootMaxEnd < 36) {
+      adjR1 = Math.min(1279, Math.max(adjR1, Math.ceil(rootMaxEnd + 65)));
+    }
+  }
+  if (adjR0 !== tm.range[0] || adjR1 !== tm.range[1]) {
+    tm = buildTrackModel(raw, { range: [adjR0, adjR1], ...modelOpts });
   }
   tm = projectTrackMonths(tm, raw);
   const [r0, r1] = tm.range;
@@ -45,7 +74,7 @@ export function prepareTrackView(raw, {
     const invert = warp
       ? (px) => Math.max(r0, Math.min(r1, warpInvert(warp, (px - plotLeft) / available)))
       : (px) => Math.max(r0, Math.min(r1, r0 + ((px - plotLeft) / Math.max(1e-6, available)) * (r1 - r0)));
-    const geo = layoutTrackModelV2(tm, { x, plotLeft, plotRight, channel, textWidth, xray });
+    const geo = layoutTrackModelV2(tm, { x, plotLeft, plotRight, channel, textWidth, xray, showFooterNotes });
     return { warp, plotRight, available, effectiveWidth: width + extra, x, invert, geo };
   };
   let pass = calculate();
@@ -60,8 +89,8 @@ export function prepareTrackView(raw, {
       run.labels = run.labels.filter(lab => !(lab.avail > 0 && lab.avail < 24));
     }
   }
-  const scene = buildScene(tm, geo, { plotLeft, plotRight, width: effectiveWidth, x, textWidth, selectedIds });
-  const {coverage, bottom: annotatedBottom} = traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, textWidth, materialized:raw.materialized});
+  const scene = buildScene(tm, geo, { plotLeft, plotRight, width: effectiveWidth, x, textWidth, selectedIds, showFooterNotes });
+  const {coverage, bottom: annotatedBottom} = traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, textWidth, materialized:raw.materialized, showFooterNotes});
   const legendY = annotatedBottom + 6;
   scene.layers.legend.push(...buildLegend(scene.used, { plotLeft, plotRight, y: legendY, textWidth }));
   const bottom = Math.max(legendY + GEO.LEGEND_H, GEO.RULER_TOP + 160);

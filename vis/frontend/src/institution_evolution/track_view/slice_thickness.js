@@ -11,6 +11,7 @@ import { MOMENT_EPS as EPS_T } from "./track_model.js";
 import { MERGE_RESERVE_STEP, classifyTransitionPortRule } from "./port_rules.js";
 import { realSegsOf, segAtTime, runIntervalsOf, optimizeLaneOrder } from "./lane_order.js";
 import { centerTransforms, wholeTransforms } from "./center_transforms.js";
+import { packContextLanes } from "./focus_context.js";
 
 const ROOT_DUTY_MAX = 6;
 const OTHER_DUTY_MAX = 2;
@@ -49,12 +50,36 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
   const dutyPlanByLin = new Map();
   const dutyLinkBindings = new Map();
   if (showDuty) {
+    // 收集与焦点本体主干实际发生跨带移交/月内接力的具体职事，允许对端机构仅保留该交接职事原始起止
+    const transferDutyLabelsByLin = new Map();
+    const noteTransferDuty = (linId, label) => {
+      if (linId == null || !label) return;
+      if (!transferDutyLabelsByLin.has(linId)) transferDutyLabelsByLin.set(linId, new Set());
+      transferDutyLabelsByLin.get(linId).add(label);
+    };
+    for (const tr of tm.transitions) {
+      if (tr.shape !== "duty" && tr.shape !== "duty_shared") continue;
+      const lb = String(tr.dutyName || (tr.dutyId != null ? tm.dutyNames?.[tr.dutyId] : "") || "").trim();
+      noteTransferDuty(tr.source, lb);
+      noteTransferDuty(tr.target, lb);
+    }
+    for (const chain of tm.monthTransfers || []) {
+      const first = chain[0], last = chain.at(-1);
+      const lb = String(first.dutyName || tm.dutyNames?.[first.dutyId] || "").trim();
+      noteTransferDuty(first.source, lb);
+      noteTransferDuty(last.target, lb);
+    }
     for (const lin of lineages.values()) {
       if (lin.role === "frame") continue;
-      const baseMax = lin.role === "root" ? ROOT_DUTY_MAX : OTHER_DUTY_MAX;
+      const isSelfTrunk = tm.selfTrunkIds ? tm.selfTrunkIds.has(lin.id) : lin.role === "root";
+      const rootCap = tm.focusContext?.isSelfFocus ? 12 : ROOT_DUTY_MAX;
+      const baseMax = lin.role === "root" ? rootCap : isSelfTrunk ? OTHER_DUTY_MAX : 0;
+      const allowedTransferLabels = transferDutyLabelsByLin.get(lin.id);
       const runs = runIntervalsOf(lin);
       const grouped = [];
-      const duties = [...lin.duties];
+      const duties = isSelfTrunk
+        ? [...lin.duties]
+        : (allowedTransferLabels ? lin.duties.filter((d) => allowedTransferLabels.has(d.label)) : []);
       for (const chain of tm.monthTransfers || []) {
         const first = chain[0], last = chain.at(-1), m = first.moment;
         if (first.source !== lin.id && last.target !== lin.id) continue;
@@ -92,10 +117,11 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
         }
       }
       const valid = grouped.filter((g) => g.spans.length > 0);
+      const rowCap = isSelfTrunk ? baseMax : Math.max(baseMax, allowedTransferLabels ? allowedTransferLabels.size : 0);
       dutyPlanByLin.set(lin.id, {
         baseMax,
-        rows: valid.slice(0, baseMax),
-        overflow: valid.slice(baseMax).map((g) => g.label),
+        rows: valid.slice(0, rowCap),
+        overflow: valid.slice(rowCap).map((g) => g.label),
       });
     }
     for (const tr of tm.transitions) {
@@ -170,13 +196,13 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
               existingRow.spans.push({ start: m, end: uRun.end, startDot: isMidStart, outTrs: [], inTrs: [] });
               existingRow.spans.sort((a, b) => a.start - b.start);
             }
-          } else if (isMidStart) {
+          } else if (isMidStart || !uPlan.baseMax) {
             uPlan.rows.push({
               label: dName,
-              spans: [{ start: m, end: uRun.end, startDot: true, outTrs: [], inTrs: [] }],
+              spans: [{ start: m, end: uRun.end, startDot: isMidStart, outTrs: [], inTrs: [] }],
               outTrs: [],
               inTrs: [],
-              isTransferOnly: false,
+              isTransferOnly: !uPlan.baseMax,
             });
             uPlan.overflow = uPlan.overflow.filter((lb) => lb !== dName);
           }
@@ -229,12 +255,38 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
   const jointHosts = new Set(shared.map(p => p.parents[0]));
   const sharedMembers = new Set(shared.flatMap(p => [p.child,...p.parents]));
 
+  // 多宿主原位 Context 排轨：同时支持顶层母框（如三司）与原位撑开的大型二级抽屉框（如盐铁部 16 司）
+  const contextPlanByHost = new Map();
+  if (tm.focusContext?.active && tm.focusContext.contextByHost?.size) {
+    for (const [hostId, hSpec] of tm.focusContext.contextByHost) {
+      const hostLin = lineages.get(hostId);
+      if (!hostLin || !hSpec?.items?.length) continue;
+      const hRuns = runIntervalsOf(hostLin);
+      const hSpanPx = hRuns.length
+        ? Math.max(180, ...hRuns.map((r) => (x(r.end) - x(r.start)) - 22))
+        : Math.max(180, plotRight - plotLeft - 24);
+      const hRange = hRuns.length
+        ? [Math.min(...hRuns.map((r) => r.start)), Math.max(...hRuns.map((r) => r.end))]
+        : tm.range;
+      contextPlanByHost.set(hostId, packContextLanes(hSpec.items, {
+        hasSubFocus: hSpec.hasSubFocus,
+        isSelfFocus: hSpec.isSelfFocus,
+        isCompressed: hSpec.isCompressed,
+        overviewClusters: hSpec.overviewClusters || null,
+        range: hRange,
+        availablePx: hSpanPx,
+        textWidth: tw,
+      }));
+    }
+  }
+  const contextPlan = root ? (contextPlanByHost.get(root.id) || null) : null;
+
   // 无内部内容的独立色带以双行高起步，析出后各保留一行。只从事件之后收窄，
   // 不把新机构的未来子框、员额或职事高度反向加到母体上。
   const simpleBands = new Set();
   const reducedRuns = new Map();
   for (const lin of lineages.values()) {
-    if (lin.role === "frame" || childrenOf.get(lin.id)?.size || dutyRowsOf(lin) || staffRowsOf(lin)
+    if (lin.role === "frame" || childrenOf.get(lin.id)?.size || (lin === root && contextPlan) || dutyRowsOf(lin) || staffRowsOf(lin)
       || realSegsOf(lin).some(s => s.container != null)) continue;
     simpleBands.add(lin.id);
     contentH.set(lin.id, 2 * G.TITLE_H);
@@ -388,7 +440,30 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
   };
 
   let slotPackByHost = new Map();
-  const slotOffset = (hostId, kidId) => innerTopPad(lineages.get(hostId)) + (slotPackByHost.get(hostId)?.offsetByKid.get(kidId) || 0);
+  const ctxAbovePadOf = (hostId) => {
+    const cp = contextPlanByHost.get(hostId);
+    if (!cp || !(cp.aboveH > 0)) return 0;
+    const hasFocusKids = Boolean(siblingPlanByHost.get(hostId)?.orderedLanes.length);
+    return cp.aboveH + (hasFocusKids ? G.SLOT_GAP : 0);
+  };
+  const slotOffset = (hostId, kidId) => innerTopPad(lineages.get(hostId))
+    + ctxAbovePadOf(hostId)
+    + (slotPackByHost.get(hostId)?.offsetByKid.get(kidId) || 0);
+
+  const contextOffsetsOfHost = (hostId) => {
+    const hostLin = lineages.get(hostId);
+    const cp = contextPlanByHost.get(hostId);
+    if (!hostLin || !cp) return null;
+    const baseTop = innerTopPad(hostLin);
+    const abovePad = ctxAbovePadOf(hostId);
+    const focusTotal = slotPackByHost.get(hostId)?.total || 0;
+    const aboveTopRel = baseTop;
+    const belowTopRel = baseTop + abovePad + (focusTotal > 0 ? focusTotal + G.SLOT_GAP : 0);
+    const totalInnerBottom = cp.belowH > 0
+      ? belowTopRel + cp.belowH
+      : (cp.aboveH > 0 ? Math.max(aboveTopRel + cp.aboveH, baseTop + abovePad + focusTotal) : baseTop + focusTotal);
+    return { aboveTopRel, belowTopRel, totalInnerBottom, focusTotal };
+  };
 
   const frameRimEnvelopeAt = (lin, t) => {
     const curInner = innerAt(lin, t);
@@ -402,10 +477,11 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
 
   function innerAt(lin, t, visiting = new Set()) {
     const kids = childrenOf.get(lin.id);
-    if (!kids) return 0;
+    const hasCtxHere = Boolean(contextPlanByHost.has(lin.id) && segAt(lin, t));
+    if (!kids && !hasCtxHere) return 0;
     let maxBottom = -1;
     const padTop = hostHasNonGovTopPad(lin) ? G.NON_STICK_GAP : 0;
-    for (const kid of kids) {
+    for (const kid of kids || []) {
       if (visiting.has(kid)) continue;
       const kidLin = lineages.get(kid);
       const seg = segAt(kidLin, t);
@@ -413,6 +489,12 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       const envExtra = lin.role === "frame" ? Math.max(0, frameRimEnvelopeAt(kidLin, t) - rimExtraAt(kidLin, t)) : 0;
       const bottom = padTop + slotOffset(lin.id, kid) + heightAt(kidLin, t, visiting) + envExtra;
       maxBottom = Math.max(maxBottom, bottom);
+    }
+    if (hasCtxHere) {
+      const co = contextOffsetsOfHost(lin.id);
+      if (co && co.totalInnerBottom > 0) {
+        maxBottom = Math.max(maxBottom, padTop + co.totalInnerBottom);
+      }
     }
     return maxBottom < 0 ? 0 : maxBottom + innerPadBottom(lin);
   }
@@ -442,18 +524,32 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       const lin = lineages.get(linId);
       const base = (contentH.get(linId) || 0) + peakExtraOf(linId);
       const plan = siblingPlanByHost.get(linId);
-      if (!plan || !plan.orderedLanes.length || guard > 10) {
+      const cp = contextPlanByHost.get(linId);
+      const hasHostCtx = Boolean(cp);
+      if ((!plan || !plan.orderedLanes.length) && !hasHostCtx || guard > 10) {
         maxHeightMemo.set(linId, base);
         return base;
       }
       const gap = hostGap(lin);
+      const lanesList = plan?.orderedLanes || [];
       let acc = 0;
-      for (const ln of plan.orderedLanes) {
+      for (let idx = 0; idx < lanesList.length; idx += 1) {
+        const ln = lanesList[idx];
+        if (idx > 0) {
+          const prev = lanesList[idx - 1];
+          const groupSep = (prev.groupKey != null && ln.groupKey != null && prev.groupKey !== ln.groupKey) ? 7 : 0;
+          acc += gap + groupSep;
+        }
         let lh = 0;
         for (const k of ln.kids) lh = Math.max(lh, maxHeightOf(k, guard + 1));
-        acc += lh + gap;
+        acc += lh;
       }
-      const total = base + (acc > 0 ? innerTopPad(lin) + (acc - gap) + innerPadBottom(lin) : 0);
+      const focusPart = acc;
+      const abovePad = ctxAbovePadOf(linId);
+      const ctxPart = hasHostCtx
+        ? abovePad + focusPart + (cp.belowH > 0 ? (focusPart > 0 ? G.SLOT_GAP : 0) + cp.belowH : 0)
+        : focusPart;
+      const total = base + (ctxPart > 0 ? innerTopPad(lin) + ctxPart + innerPadBottom(lin) : 0);
       maxHeightMemo.set(linId, total);
       return total;
     };
@@ -464,15 +560,22 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       const gap = hostGap(hostLin);
       const offsetByKid = new Map();
       let acc = 0;
-      for (const ln of plan.orderedLanes) {
+      const lanesList = plan.orderedLanes;
+      for (let idx = 0; idx < lanesList.length; idx += 1) {
+        const ln = lanesList[idx];
+        if (idx > 0) {
+          const prev = lanesList[idx - 1];
+          const groupSep = (prev.groupKey != null && ln.groupKey != null && prev.groupKey !== ln.groupKey) ? 7 : 0;
+          acc += gap + groupSep;
+        }
         let lh = 0;
         for (const k of ln.kids) {
           offsetByKid.set(k, acc);
           lh = Math.max(lh, maxHeightOf(k));
         }
-        acc += lh + gap;
+        acc += lh;
       }
-      nextMap.set(hostId, { offsetByKid, total: plan.orderedLanes.length ? acc - gap : 0 });
+      nextMap.set(hostId, { offsetByKid, total: acc });
     }
     slotPackByHost = nextMap;
   };
@@ -759,7 +862,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       transitions: tm.transitions,
       releaseEdges: topo.releaseEdges,
       reparentEdges: topo.reparentEdges,
-      pinFirst: combined.length > 0 && Boolean(combined[0].isFocus),
+      pinFirst: false,
     });
     compactOrderedLanes(combPerm.map((idx) => combined[idx]));
     memo.clear();
@@ -921,5 +1024,9 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     sampleTimes,
     mainBottom,
     rootInsideY,
+    contextPlan,
+    contextOffsets: root ? contextOffsetsOfHost(root.id) : null,
+    contextPlanByHost,
+    contextOffsetsByHost: new Map([...contextPlanByHost.keys()].map((hid) => [hid, contextOffsetsOfHost(hid)])),
   };
 }

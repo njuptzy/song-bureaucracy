@@ -4,6 +4,7 @@ import { cases, fixtureFor } from "../../scripts/fixtures/evolution_rule_cases.m
 import { intraYearFraction } from "../../src/domain/snapshot.js";
 import { prepareTrackView } from "../../src/institution_evolution/track_view/pipeline.js";
 import { solvePortFlows } from "../../src/institution_evolution/track_view/port_flow.js";
+import { classifyTransitionPortRule } from "../../src/institution_evolution/track_view/port_rules.js";
 import { GEO } from "../../src/institution_evolution/track_view/layout.js";
 
 test("已物化操作缺少必需端点时，不能仅凭空数组或单侧图元报可见", () => {
@@ -73,4 +74,34 @@ test("并入预排顺序与实际纵序相反时，按最终来源端口接入�
     assert.equal(bottom.tBot,94);
     assert.equal(seam.rightAudit[0].ports[1].kind,"continuation");
   }
+});
+
+test("源止分拆指向未载起年虚线续存目标时走 split_join：目标不加厚且按真实纵序近侧汇入无穿带", () => {
+  for (const shape of ["split_whole", "split_out"]) {
+    const rule = classifyTransitionPortRule({ shape }, {
+      srcAliveBefore: true, srcAliveAfter: false, tgtAliveBefore: true, tgtAliveAfter: true,
+    });
+    assert.equal(rule?.portMode, "split_join", shape);
+    assert.equal(rule?.targetReserve, "none", shape);
+  }
+  const lineages = new Map(["a", "b", "c"].map((id) => [id, { id, segments: [] }]));
+  const transitions = [
+    { key: "a->c", shape: "split_whole", source: "a", target: "c", moment: 1 },
+    { key: "b->c", shape: "split_out", source: "b", target: "c", moment: 1 },
+  ];
+  const st = {
+    breaks: [0, 1, 2],
+    activeSplits: [],
+    activeMerges: [],
+    segAt: (lin, t) => (lin.id === "c" || t < 1 ? {} : null),
+    posAt: (lin) => ({ y: { a: 10, b: 40, c: 70 }[lin.id], h: 22 }),
+  };
+  const [seam] = solvePortFlows({ lineages, transitions }, st, { x: (t) => 100 * t, GEO }).portAuditSeams;
+  assert.equal(seam.flows.length, 2);
+  const ports = seam.rightAudit[0].ports;
+  assert.equal(ports[0].kind, "split_join");
+  assert.equal(ports[1].kind, "split_join");
+  assert.equal(ports[2].kind, "continuation");
+  assert.equal(ports[0].top, 70);
+  assert.equal(ports[2].bot, 92);
 });

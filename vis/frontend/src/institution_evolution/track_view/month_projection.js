@@ -119,13 +119,16 @@ export function projectTrackMonths(tm, raw = null) {
     const recordedDutyIds = new Set();
     if (raw) for (const entityId of lin.members) {
       for (const e of orgs.get(entityId)?.events || []) trackEvent(e,entityId,null);
-      const duties = orgs.get(entityId)?.duties ?? lin.duties.filter(d => d.entityId === entityId);
-      for (const d of duties) {
-        if (!d.displayOnly && (Number.isFinite(d.start) || Number.isFinite(d.end))) {
-          recordedDutyIds.add(d.dutyId ?? d.duty_id ?? d.id ?? null);
-        }
-        if (collapsed(d) && (d.text || d.label)) {
-          detail(d, entityId, "duty", tm.titleOf(entityId) + " · 职事：" + (d.text || d.label));
+      const inDutyScope = !tm.dutyScopeIds || tm.dutyScopeIds.has(id);
+      if (inDutyScope) {
+        const duties = orgs.get(entityId)?.duties ?? lin.duties.filter(d => d.entityId === entityId);
+        for (const d of duties) {
+          if (!d.displayOnly && (Number.isFinite(d.start) || Number.isFinite(d.end))) {
+            recordedDutyIds.add(d.dutyId ?? d.duty_id ?? d.id ?? null);
+          }
+          if (collapsed(d) && (d.text || d.label)) {
+            detail(d, entityId, "duty", tm.titleOf(entityId) + " · 职事：" + (d.text || d.label));
+          }
         }
       }
     }

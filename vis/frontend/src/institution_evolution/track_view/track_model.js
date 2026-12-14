@@ -11,8 +11,10 @@
  * 3. 跨轨流转 Flow(L1@t_k^- → L2@t_k^+, shape)：仅在事件分界时刻 t_k 连接两条不同谱系，绝不篡改目标谱系后续高度。
  */
 
+import { monthAnchor } from "./month_projection.js";
 import { collectRuleEvents, hostIdsForEvent } from "./rule_events.js";
 import { resolveEvolutionRule } from "../evolution_rules.js";
+import { DEFAULT_FOCUS_CONTEXT_THRESHOLD, partitionFocusContext } from "./focus_context.js";
 
 // EPS_T 仅供旧布局兼容。快照中相邻两日仅相差 1 / (26 × 32) 年。
 export const EPS_T = 0.02;
@@ -251,7 +253,21 @@ export function classifyCalloutIcon(ev) {
 /**
  * ② 状态轨道：把载荷转换为谱系 + 稳态段落 + 跨谱系 Flow。
  */
-export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
+export function buildTrackModel(raw, {
+  range,
+  undatedList = [],
+  includeSubtreeAuthority = false,
+  selectedIds = new Set(),
+  expandedDrawerIds = new Set(),
+  drawerSubSeedIds = new Set(),
+  expandedClusterKey = null,
+  focusMode = "auto",
+  showSubordinates = true,
+  subordinateMode = "auto",
+  clusterOverview = null,
+  focusContextThreshold = DEFAULT_FOCUS_CONTEXT_THRESHOLD,
+  expandAll = false,
+} = {}) {
   const orgMap = new Map((raw?.orgs || []).map((org) => [org.id, org]));
   for (const org of raw?.allOrgs || []) orgMap.set(org.id, org);
   const orgs = [...orgMap.values()].sort((a, b) => byId(a.id, b.id));
@@ -527,64 +543,162 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   }
   const isStructuralTransition = (tr) => tr.shape !== "duty" && tr.shape !== "duty_shared";
   const trunkShapes = new Set(["reorganize", "split_whole", "merge_synth"]);
-  // 1) 焦点生命主干 T(v*)（仅沿改置/整拆/合成单向追前身与后继，严禁无向折返传染）
-  const trunkFwd = new Set(core);
-  let fwdGrew = true;
-  while (fwdGrew) {
-    fwdGrew = false;
-    for (const tr of transitions) {
-      if (!trunkShapes.has(tr.shape)) continue;
-      const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
-      if (!hasBody(src) || !hasBody(tgt) || tgt.isPureExternal) continue;
-      if (trunkFwd.has(tr.source) && !trunkFwd.has(tr.target)) {
-        trunkFwd.add(tr.target);
-        fwdGrew = true;
+  const traceTerminalTrunk = (seedSet) => {
+    const fwd = new Set(seedSet);
+    let fwdGrew = true;
+    while (fwdGrew) {
+      fwdGrew = false;
+      for (const tr of transitions) {
+        if (!trunkShapes.has(tr.shape)) continue;
+        const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
+        if (!hasBody(src) || !hasBody(tgt) || tgt.isPureExternal) continue;
+        if (fwd.has(tr.source) && !fwd.has(tr.target)) {
+          fwd.add(tr.target);
+          fwdGrew = true;
+        }
       }
     }
-  }
-  const trunkBwd = new Set(core);
-  let bwdGrew = true;
-  while (bwdGrew) {
-    bwdGrew = false;
-    for (const tr of transitions) {
-      if (!trunkShapes.has(tr.shape)) continue;
-      const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
-      if (!hasBody(src) || !hasBody(tgt) || src.isPureExternal) continue;
-      if (trunkBwd.has(tr.target) && !trunkBwd.has(tr.source)) {
-        trunkBwd.add(tr.source);
-        bwdGrew = true;
+    const bwd = new Set(seedSet);
+    let bwdGrew = true;
+    while (bwdGrew) {
+      bwdGrew = false;
+      for (const tr of transitions) {
+        if (!trunkShapes.has(tr.shape)) continue;
+        const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
+        if (!hasBody(src) || !hasBody(tgt) || src.isPureExternal) continue;
+        if (bwd.has(tr.target) && !bwd.has(tr.source)) {
+          bwd.add(tr.source);
+          bwdGrew = true;
+        }
       }
     }
-  }
-  const trunk = new Set([...core, ...trunkFwd, ...trunkBwd]);
+    return new Set([...seedSet, ...fwd, ...bwd]);
+  };
+  // 1a) 焦点本体生命主干 T_self(v*)（不含下属机构，专供职事/编制通道与外部祖先上溯定界）
+  const selfTrunk = traceTerminalTrunk(new Set(rootLin ? [rootLin.id] : []));
+  // 1b) 焦点结构树 T(v*) = T_self(v*) ∪ Desc*_{E_H}(v*)（含各级递归下属及其终结转化链）
+  const fullTrunk = traceTerminalTrunk(core);
 
-  // 2) 演变 1 跳关联机构 S_struct = T(v*) ∪ N^1_{E_T}(T(v*))
-  const trunkEvents = new Set(
-    transitions.filter((tr) => isStructuralTransition(tr) && tr.eventId != null && (trunk.has(tr.source) || trunk.has(tr.target)))
+  // 2) 演变 1 跳关联机构 S_struct 与本体演变集 S_self；多下级超阈值时执行原位 Focus + Context 划分
+  // 仅对集体改置（reorganize）按 eventId 成组补齐，避免宽泛复式诏令（如 1003 三司诸案改置）把互不相干的平行合并串入单机构焦点
+  const selfTrunkReorgEvents = new Set(
+    transitions.filter((tr) => tr.shape === "reorganize" && tr.eventId != null && (selfTrunk.has(tr.source) || selfTrunk.has(tr.target)))
       .map((tr) => tr.eventId),
   );
+  const selfStructural = new Set(selfTrunk);
+  for (const tr of transitions) {
+    if (!isStructuralTransition(tr)) continue;
+    const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
+    if (!hasBody(src) || !hasBody(tgt)) continue;
+    if (selfTrunk.has(tr.source) || selfTrunk.has(tr.target) || (tr.shape === "reorganize" && tr.eventId != null && selfTrunkReorgEvents.has(tr.eventId))) {
+      if (!src.isPureExternal) selfStructural.add(tr.source);
+      if (!tgt.isPureExternal) selfStructural.add(tr.target);
+    }
+  }
+
+  const focusContext = partitionFocusContext({
+    lineages,
+    transitions,
+    orgById,
+    rootLin,
+    core,
+    selfTrunk,
+    selfStructural,
+    selectedIds,
+    expandedDrawerIds,
+    drawerSubSeedIds,
+    expandedClusterKey,
+    focusMode,
+    showSubordinates,
+    subordinateMode,
+    clusterOverview,
+    undatedIds: new Set((undatedList || []).map((o) => Number(o.id))),
+    undatedSubCount: (undatedList || []).length,
+    threshold: focusContextThreshold,
+    expandAll,
+    titleOf,
+  });
+
+  const activeCore = focusContext.active
+    ? new Set([...selfTrunk, ...focusContext.focusSubIds])
+    : core;
+  const trunk = focusContext.active
+    ? new Set([...traceTerminalTrunk(selfTrunk), ...focusContext.focusSubIds])
+    : fullTrunk;
+  const authorityTrunk = includeSubtreeAuthority ? trunk : selfTrunk;
+
+  const trunkReorgEvents = focusContext.active
+    ? selfTrunkReorgEvents
+    : new Set(
+      transitions.filter((tr) => tr.shape === "reorganize" && tr.eventId != null && (trunk.has(tr.source) || trunk.has(tr.target)))
+        .map((tr) => tr.eventId),
+    );
+  const ovTopo = focusContext.overviewTopologyExpansion || null;
+  const ovRange = ovTopo?.hostRange || null;
   const structuralRelevant = new Set(trunk);
   for (const tr of transitions) {
     if (!isStructuralTransition(tr)) continue;
     const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
     if (!hasBody(src) || !hasBody(tgt)) continue;
-    if (trunk.has(tr.source) || trunk.has(tr.target) || (tr.eventId != null && trunkEvents.has(tr.eventId))) {
-      if (!src.isPureExternal) structuralRelevant.add(tr.source);
-      if (!tgt.isPureExternal) structuralRelevant.add(tr.target);
+    const touchesSelf = selfStructural.has(tr.source) || selfStructural.has(tr.target);
+    // 概览态原位变化群/子抽屉展开（ovTopo）：严禁借宿外 1082 后演变边把外部后继（如 1086 户部粮料院、1127 左藏东库）拉入母机构总览
+    if (ovRange && !touchesSelf && (tr.moment < ovRange[0] - 1.5 || tr.moment > ovRange[1] + 1.5)) continue;
+    const allowedInOvTopo = (id) => trunk.has(id) || focusContext.peerHostOverrideByLin?.has(id);
+    if ((ovTopo?.strictTrunkOnly || ovTopo?.isVirtualGroup) && !touchesSelf && (!allowedInOvTopo(tr.source) || !allowedInOvTopo(tr.target))) continue;
+    if (trunk.has(tr.source) || trunk.has(tr.target) || (tr.shape === "reorganize" && tr.eventId != null && trunkReorgEvents.has(tr.eventId))) {
+      if (!src.isPureExternal && (!focusContext.active || !focusContext.contextIds.has(tr.source))) {
+        structuralRelevant.add(tr.source);
+      }
+      if (!tgt.isPureExternal && (!focusContext.active || !focusContext.contextIds.has(tr.target))) {
+        structuralRelevant.add(tr.target);
+      }
     }
   }
 
-  // 3) 前景参演机构全集 V_actor = S_struct ∪ N^1_{E_D}(T(v*)) ∪ N^1_{E_S}(T(v*))（严禁被降格为外部青绿 frame）
+  // 3) 前景参演机构全集 V_actor = S_struct ∪ N^1_{E_D}(T_self(v*)) ∪ N^1_{E_S}(T_self(v*))
+  // 子机构的职事与编制变化不在母机构沿革图展开（双击进入子机构自身沿革图查看）。
   const actorSet = new Set(structuralRelevant);
+  const isCollapsedCtx = (linId) => Boolean(focusContext.active && focusContext.contextIds.has(linId));
+  const retainedDutyTransitions = new Set();
   for (const tr of transitions) {
     if (isStructuralTransition(tr)) continue;
-    if (trunk.has(tr.source) || trunk.has(tr.target)) {
-      if (!lineages.get(tr.source)?.isPureExternal) actorSet.add(tr.source);
-      if (!lineages.get(tr.target)?.isPureExternal) actorSet.add(tr.target);
+    if (isCollapsedCtx(tr.source) || isCollapsedCtx(tr.target)) continue;
+    if (authorityTrunk.has(tr.source) || authorityTrunk.has(tr.target)) {
+      retainedDutyTransitions.add(tr);
     }
   }
+  // 同月同职事连续接力移交（如 1->2->3 月内折叠链）一并纳入，保证月级投影首尾证据完整
+  let dutyChainGrew = true;
+  while (dutyChainGrew) {
+    dutyChainGrew = false;
+    for (const tr of transitions) {
+      if (isStructuralTransition(tr) || retainedDutyTransitions.has(tr) || tr.dutyId == null) continue;
+      if (isCollapsedCtx(tr.source) || isCollapsedCtx(tr.target)) continue;
+      const mAnchor = monthAnchor(tr.moment);
+      for (const prev of retainedDutyTransitions) {
+        if (prev.dutyId === tr.dutyId && monthAnchor(prev.moment) === mAnchor
+          && (prev.targetEntity === tr.sourceEntity || prev.sourceEntity === tr.targetEntity)) {
+          retainedDutyTransitions.add(tr);
+          dutyChainGrew = true;
+          break;
+        }
+      }
+    }
+  }
+  const dutyScope = new Set(authorityTrunk);
+  for (const tr of retainedDutyTransitions) {
+    if (!lineages.get(tr.source)?.isPureExternal && !isCollapsedCtx(tr.source)) { actorSet.add(tr.source); dutyScope.add(tr.source); }
+    if (!lineages.get(tr.target)?.isPureExternal && !isCollapsedCtx(tr.target)) { actorSet.add(tr.target); dutyScope.add(tr.target); }
+  }
   const controlEndpoints = new Set();
-  const inScope = event => [...hostIdsForEvent(event, raw)].some(id => trunk.has(lineageOf(id)?.id));
+  const staffScope = new Set(authorityTrunk);
+  const isAuthorityChannel = (event) => event.rule?.channel === "duty" || event.rule?.channel === "staff";
+  const inScope = (event) => {
+    const hostLinIds = [...hostIdsForEvent(event, raw)].map((id) => lineageOf(id)?.id).filter((id) => id != null);
+    if (focusContext.active && hostLinIds.some((id) => focusContext.contextIds.has(id))) return false;
+    const scopeSet = isAuthorityChannel(event) ? authorityTrunk : trunk;
+    return hostLinIds.some((id) => scopeSet.has(id));
+  };
   const undatedRules = collectRuleEvents(raw, [r0,r1], {undated:true}).filter(inScope);
   const datedRules = collectRuleEvents(raw, [r0,r1]);
   const ruleEvents = datedRules.filter((event) => {
@@ -594,9 +708,13 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       // 显式多头统属/兼管的次端点要留作连线锚点，不改变单值嵌套父指针。
       for (const lin of participants) if (hasBody(lin)) controlEndpoints.add(lin.id);
     }
-    if (event.rule?.channel === "duty" || event.rule?.channel === "staff") {
+    if (isAuthorityChannel(event)) {
       for (const lin of participants) {
-        if (!lin.isPureExternal && hasBody(lin)) actorSet.add(lin.id);
+        if (!lin.isPureExternal && hasBody(lin)) {
+          actorSet.add(lin.id);
+          if (event.rule?.channel === "duty") dutyScope.add(lin.id);
+          if (event.rule?.channel === "staff" || event.code === 16 || event.code === 17) staffScope.add(lin.id);
+        }
       }
     }
     return true;
@@ -616,11 +734,12 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   }
   for (const event of datedRules) {
     if (retained.has(event) || ![18,19].includes(event.code)) continue;
-    if (event.rows.some(row => row.sourceIds.some(id => actorSet.has(lineageOf(id)?.id)))) {
+    if (event.rows.some(row => row.sourceIds.some(id => staffScope.has(lineageOf(id)?.id)))) {
       ruleEvents.push(event);
     }
   }
-  // 4) 仅对 S_struct 全递归上溯外部祖先至 p_0（N^1_{E_D} / N^1_{E_S} 对端不上溯新外框）
+  // 4) 仅对焦点本体演变集 S_self = T_self(v*) ∪ N^1_{E_T}(T_self(v*)) 全递归上溯外部祖先至 p_0
+  // （子机构外并目标只保留 1 跳接收/来源机构本身，不再向上套出无关远房外框）
   const frameParentMap = new Map();
   const walkAncestorsToTop = (seedIds, targetSet) => {
     const queue = [...seedIds];
@@ -642,7 +761,7 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     }
   };
   const allParentSeeds = new Set();
-  for (const id of structuralRelevant) {
+  for (const id of selfStructural) {
     const lin = lineages.get(id);
     if (!lin) continue;
     for (const seg of lin.segments) {
@@ -652,11 +771,54 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       }
     }
   }
-  const relevant = new Set([...actorSet, ...controlEndpoints]);
+  // 焦点下属若跨期改隶（#12）至外部上级，仅对当前处于精画态的 activeCore 下属保留该 1 跳直属改隶上级本身；
+  // 但处于大枢纽叠卡总览的原位变化群/子抽屉展开态（ovTopo）时，不拉出宿外外部上级框以免挤窄母机构总览横轴。
+  const directReaffiliationFrames = new Set();
+  if (!ovTopo) {
+    for (const id of activeCore) {
+      if (selfStructural.has(id)) continue;
+      const lin = lineages.get(id);
+      if (!lin) continue;
+      for (const seg of lin.segments) {
+        for (const cid of seg.rawContainers || []) {
+          const pLin = lineages.get(cid);
+          if (pLin && pLin !== rootLin && !core.has(cid) && hasBody(pLin)) directReaffiliationFrames.add(cid);
+        }
+      }
+    }
+  }
+  const relevant = new Set([...actorSet, ...controlEndpoints, ...directReaffiliationFrames]);
   walkAncestorsToTop(allParentSeeds, relevant);
   for (const id of [...lineages.keys()]) {
     if (id === rootLin?.id) continue;
     if (!relevant.has(id) || !hasBody(lineages.get(id))) lineages.delete(id);
+  }
+  if (ovRange) {
+    const [ovMin, ovMax] = ovRange;
+    for (const [id, lin] of [...lineages.entries()]) {
+      if (id === rootLin?.id || selfStructural.has(id)) continue;
+      const clipped = [];
+      for (const seg of lin.segments) {
+        if (seg.stub) continue;
+        if (seg.end <= ovMin + 1e-6 || seg.start >= ovMax - 1e-6) continue;
+        const nextStart = Math.max(seg.start, ovMin);
+        const nextEnd = Math.min(seg.end, ovMax);
+        if (nextEnd <= nextStart + 1e-6) continue;
+        clipped.push({
+          ...seg,
+          start: nextStart,
+          end: nextEnd,
+          entryKind: nextStart > seg.start + 1e-6 ? null : seg.entryKind,
+          restored: nextStart > seg.start + 1e-6 ? false : seg.restored,
+          exitKind: nextEnd < seg.end - 1e-6 ? null : seg.exitKind,
+        });
+      }
+      if (!clipped.length) {
+        lineages.delete(id);
+      } else {
+        lin.segments = clipped;
+      }
+    }
   }
 
   // 严格按集合差集 V_frame = V_I \ V_actor 赋予角色：参演机构一律保持 root/peer，仅纯外部祖先为 frame
@@ -710,14 +872,31 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
         continue;
       }
       const inGraphParents = (seg.rawContainers || []).filter((cid) => cid !== lin.id && lineages.has(cid));
-      if (!inGraphParents.length) {
+      const preferredFocusHostId = focusContext.peerHostOverrideByLin?.get(lin.id) ?? rootLin?.id ?? null;
+      const canHostInFocusBay = Boolean(
+        focusContext.active
+        && focusContext.hasSubFocus
+        && preferredFocusHostId != null
+        && lineages.has(preferredFocusHostId)
+        && lin.id !== preferredFocusHostId
+        && lin.role !== "frame"
+        && !selfTrunk.has(lin.id)
+        && !(raw?.atomicOperations || []).some(
+          (op) => Number(op.subtypeCode) === 11 && op.op === "Detach" && (op.targetIds || []).includes(seg.entityId),
+        ),
+      );
+      if (!inGraphParents.length && !canHostInFocusBay) {
         sliced.push({ ...seg, containers: [], externalParentIds: [], externalParentId: null, container: null });
         prevChosen = null;
         continue;
       }
       const pts = new Set([seg.start, seg.end]);
-      // 祖先改隶也可能改变两个候选父框的相对层级。
+      // 祖先改隶也可能改变两个候选父框的相对层级；Focus Bay 原位收拢无上级关联邻轨时同步对齐目标抽屉/母框边界。
       const ancestors = new Set(inGraphParents);
+      if (canHostInFocusBay) {
+        ancestors.add(preferredFocusHostId);
+        if (rootLin) ancestors.add(rootLin.id);
+      }
       for (const cid of ancestors) {
         for (const hs of hostSpansById.get(cid) || []) {
           if (hs.end <= seg.start || hs.start >= seg.end) continue;
@@ -732,8 +911,11 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
         if (b - a <= 1e-6) continue;
         const mid = (a + b) / 2;
         const alive = inGraphParents.filter((cid) => isHostAliveAt(cid, mid) && !isAncestorCandidateOf(lin.id, cid, mid));
+        const explicitHostOverride = focusContext.peerHostOverrideByLin?.get(lin.id) ?? null;
         let chosen = null;
-        if (alive.length === 1) {
+        if (explicitHostOverride != null && alive.includes(explicitHostOverride)) {
+          chosen = explicitHostOverride;
+        } else if (alive.length === 1) {
           chosen = alive[0];
         } else if (alive.length > 1) {
           // 若两个候选本身存在上下级关系（如同时列出尚书省与尚书省户部），优先取更具体的下层直属上级
@@ -753,9 +935,20 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
           chosen = pair?.parents[0] ?? pool[0];
         }
         prevChosen = chosen;
+        let focusBayPeer = false;
+        if (chosen == null && canHostInFocusBay) {
+          if (isHostAliveAt(preferredFocusHostId, mid)) {
+            chosen = preferredFocusHostId;
+            focusBayPeer = true;
+          } else if (rootLin && isHostAliveAt(rootLin.id, mid)) {
+            chosen = rootLin.id;
+            focusBayPeer = true;
+          }
+        }
         const extIds = alive.filter((cid) => lineages.get(cid)?.role === "frame");
         const last = sliced.at(-1);
         if (last && !last.stub && last.entityId === seg.entityId && last.container === chosen
+          && Boolean(last.focusBayPeer) === focusBayPeer
           && last.rawContainers === seg.rawContainers && last.containers.length === alive.length
           && last.containers.every((id, idx) => id === alive[idx]) && sameMoment(last.end, a)) {
           last.end = b;
@@ -768,6 +961,8 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
             externalParentIds: extIds,
             externalParentId: chosen != null && lineages.get(chosen)?.role === "frame" ? chosen : (extIds[0] ?? null),
             container: chosen,
+            focusBayPeer,
+            startUncertain: seg.startUncertain || focusBayPeer,
           });
         }
       }
@@ -828,7 +1023,12 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
       lin.level = lin.frameDepth + 1;
     }
   }
-  const liveTransitions = transitions.filter((tr) => lineages.has(tr.source) && lineages.has(tr.target));
+  const liveTransitions = transitions.filter((tr) =>
+    lineages.has(tr.source)
+    && lineages.has(tr.target)
+    && (!ovRange || selfStructural.has(tr.source) || selfStructural.has(tr.target)
+      || (tr.moment >= ovRange[0] - 0.5 && tr.moment <= ovRange[1] + 0.5))
+    && (isStructuralTransition(tr) || retainedDutyTransitions.has(tr)));
   const sharedFrames = shared.filter(({event,parents,child}) => lineages.get(child)?.segments.some(s =>
     s.start <= event.moment + 1e-6 && s.end > event.moment && s.container === parents[0]
     && s.containers?.length === 2 && parents.every(id => lineages.has(id) && s.containers.includes(id))));
@@ -921,8 +1121,11 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
     }
   }
 
-  // ── 编制
-  const staff = (raw?.staff || []).filter((item) => lineages.has(lineageOf(item.org)?.id)).map((item) => ({
+  // ── 编制（仅对焦点本体生命主干及其直接兼领对端展开，不展开下属子机构自身编制）
+  const staff = (raw?.staff || []).filter((item) => {
+    const lid = lineageOf(item.org)?.id;
+    return lid != null && lineages.has(lid) && staffScope.has(lid);
+  }).map((item) => ({
     id: item.id, official: item.official, title: item.title, org: item.org,
     spans: (item.intervals || []).filter((s) => !s.displayOnly && s.end > s.start + 1e-6)
       .map((s) => ({ ...s, start: Math.max(r0, s.start), end: Math.min(r1, s.end),
@@ -935,16 +1138,21 @@ export function buildTrackModel(raw, { range, undatedList = [] } = {}) {
   return {
     range: [r0, r1],
     rootLineageId: rootLin && lineages.has(rootLin.id) ? rootLin.id : null,
+    selfTrunkIds: authorityTrunk,
+    dutyScopeIds: dutyScope,
     primaryRootId,
     lineages,
     transitions: liveTransitions,
     events,
     calloutEvents,
     undatedSuperiors,
-    undatedSubs: (undatedList || []).map((org) => ({ id: org.id, title: org.title })),
+    undatedSubs: focusContext.subordinatesHidden
+      ? []
+      : (undatedList || []).map((org) => ({ id: org.id, title: org.title })),
     staff,
     ruleEvents, sharedFrames,
     undatedRules,
+    focusContext,
     dutyNames: raw.dutyNames || {},
     frameParentMap,
     titleOf,

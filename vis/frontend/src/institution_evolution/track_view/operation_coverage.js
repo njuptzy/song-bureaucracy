@@ -6,14 +6,14 @@ const paints = node => node?.children?.some(paints) ||
   (node?.tag === "text" && Boolean(node.text)) ||
   [node?.attrs?.stroke,node?.attrs?.fill].some(c => c && c !== "none" && c !== "transparent");
 
-export function traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, textWidth, materialized}) {
+export function traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, textWidth, materialized, showFooterNotes = true}) {
   const {bands, labels, ribbons, callouts} = scene.layers;
   const marks = new Map(callouts.filter(n => n.attrs["data-rule-key"]).map(n => [n.attrs["data-rule-key"], n]));
   const anchors = new Map(geo.ruleMarks.map(m => [m.key, m.anchors]));
   const ofClass = name => labels.filter(n => n.attrs.class?.split(" ").includes(name));
   const veins = ofClass("tv-vein"), staff = ofClass("tv-staff"), renames = ofClass("tv-rename-chevron");
   const lineage = new Map([...tm.lineages.values()].flatMap(l => l.members.map(id => [id,l.id])));
-  const bandFor = (id,t) => bands.find(b => b.meta.pieces.some(p => p.entityId === id && p.t0 <= t+1e-6 && p.t1 >= t-1e-6));
+  const bandFor = (id,t) => bands.find(b => b.meta?.pieces?.some(p => p.entityId === id && p.t0 <= t+1e-6 && p.t1 >= t-1e-6));
   const evidence = new Map();
   const attach = (node, event) => {
     if (!paints(node)) return false;
@@ -101,11 +101,15 @@ export function traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, t
     callouts.push(node);
     return node;
   };
-  const annotate = ev => attach(note(describe(ev),{"data-event-id":ev.eventId}),ev);
+  const annotate = ev => (showFooterNotes ? attach(note(describe(ev),{"data-event-id":ev.eventId}),ev) : true);
   // 月内明细沿用机构详情入口；只保留该记录直接给出的证据，不沿月份或同名匹配。
   const noted = new Set();
   for (const d of details) {
     const {entityId, record:r} = d;
+    if (!showFooterNotes) {
+      if (r.rule) noted.add(r.key);
+      continue;
+    }
     const keys = [...new Set((r.rows || [r]).flatMap(row => [
       row.evidenceKey, ...(row.evidenceIds || []), ...(row.startEvidenceIds || []), ...(row.endEvidenceIds || []),
       ...(row.evidenceRelationIds || []).map(id => "R" + id),

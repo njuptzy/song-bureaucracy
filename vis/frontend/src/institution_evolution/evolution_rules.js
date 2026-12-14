@@ -50,6 +50,9 @@ for (const [label, code] of Object.entries({
   官职职事移交: 17,
   官职同期共掌: 17,
   官职兼领与兼任: 20,
+  定额方式变化: 24,
+  品级变化: 25,
+  制度性质变化: 25,
   品级与性质类别变更: 25,
 })) byLabel.set(label, code);
 
@@ -65,16 +68,25 @@ export function resolveEvolutionRule(record) {
   const op = record.op ?? record.atomicOp ?? p.op;
   const result = (kind, v) => ({ ...rule, kind, variant: v });
   if (rule.code === 13) {
-    if (variant.endsWith("a_multi_parent") || label === "多头统属" || p.is_multi_parent) return result("dual_parent", "multi_parent");
-    if (variant.endsWith("b_concurrent") || label === "机构兼管" || p.is_concurrent) return result("concurrent_control", "concurrent");
+    const detach = op === "Detach" ? "_detach" : "";
+    if (variant.endsWith("a_multi_parent") || label === "多头统属" || p.is_multi_parent) return result("dual_parent", "multi_parent" + detach);
+    if (variant.endsWith("b_concurrent") || label === "机构兼管" || p.is_concurrent) return result("concurrent_control", "concurrent" + detach);
   }
   if (rule.code === 15 || rule.code === 17) {
     const office = rule.code === 17 ? "office_" : "";
-    if (variant.endsWith("b_shared") || /同期共掌$/.test(label || "") || p.is_shared) return result(office + "duty_shared", "shared");
+    if (variant.endsWith("b_shared") || /同期共掌$/.test(label || "") || p.is_shared) return result(office + "duty_shared", op === "Revoke" ? "shared_revoke" : "shared");
     if (variant.endsWith("a_transfer") || /职事移交$/.test(label || "") || p.is_transfer) return result(office + "duty_transfer", "transfer");
   }
   if ((rule.code === 14 || rule.code === 16) && ["Assign", "Revoke"].includes(op)) {
     return result(rule.kind, op === "Assign" ? "assign" : "revoke");
+  }
+  if (rule.code === 24) {
+    if (variant.endsWith("b_regime") || label === "定额方式变化" || p.is_quota_regime) return result(rule.kind, "quota_regime");
+    if (variant.endsWith("a_numeric")) return result(rule.kind, "quota_numeric");
+  }
+  if (rule.code === 25) {
+    if (variant.endsWith("a_grade") || label === "品级变化") return result(rule.kind, "grade");
+    if (variant.endsWith("b_nature") || label === "制度性质变化") return result(rule.kind, "nature");
   }
   return rule;
 }

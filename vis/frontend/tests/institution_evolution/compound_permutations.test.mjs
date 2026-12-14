@@ -59,7 +59,7 @@ function lifetimes(bands, undo, shift) {
   return sorted(intervals);
 }
 function snapshot({raw, undo, shift}, timing) {
-  const v = prepareTrackView(raw, { width:1180, channel:"both" });
+  const v = prepareTrackView(raw, { width:1180, channel:"both", includeSubtreeAuthority:true });
   assert.deepEqual(v.issues, []);
   const evidence = new Set(Object.values(v.scene.layers).flat().flatMap(node =>
     JSON.parse(node.attrs["data-operation-keys"] ?? "[]")));

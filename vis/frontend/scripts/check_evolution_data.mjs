@@ -90,8 +90,11 @@ if (args.stdin) {
   const data = prepareEvolutionData(payload);
   const report = checkEvolutionData(data);
   const clusterTopology = summarizeClusterTopology(data);
-  process.stdout.write(JSON.stringify({ ...report, clusterTopology }));
-  process.exit(0);
+  const out = JSON.stringify({ ...report, clusterTopology });
+  process.stdout.write(out, () => {
+    process.exit(0);
+  });
+  await new Promise(() => {});
 }
 
 const base = args.base || "http://127.0.0.1:8155";

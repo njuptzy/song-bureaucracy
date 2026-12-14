@@ -420,11 +420,17 @@ test("子图编译器严格满足导出子图隶属保真 E_H|_{V_I}、多父主
   assert.deepEqual(view.tm.undatedSuperiors.map((s) => s.title), ["未载年上级司"]);
 });
 
-test("严格差集 V_frame = V_I \\ V_actor：多级焦点下属保持 peer 身份、保留职掌与跨轨并入流带", () => {
+test("严格差集与权责边界收紧：多级焦点下属保持紧凑 peer 色带与跨轨并入流带，不越级展开子机构职掌与远房外框", () => {
   const raw = {
     meta: { case: { rootIds: ["E_PROV"], label: "殿中省" }, range: [1080, 1126] },
     orgs: [
-      { id: "E_PROV", title: "殿中省", scopeRole: "root", intervals: [{ start: 1080, end: 1126, parents: [], startAttested: false }] },
+      {
+        id: "E_PROV",
+        title: "殿中省",
+        scopeRole: "root",
+        intervals: [{ start: 1080, end: 1126, parents: [], startAttested: false }],
+        duties: [{ id: "DP1", text: "总领六尚供奉", start: 1080, end: 1126 }],
+      },
       {
         id: "E_SHANGSHI",
         title: "尚食局",
@@ -464,10 +470,11 @@ test("严格差集 V_frame = V_I \\ V_actor：多级焦点下属保持 peer 身�
   assert.equal(view.issues.length, 0);
   assert.equal(view.tm.lineages.get("E_SHANGSHI")?.role, "peer", "下辖子司的直属下属尚食局必须保持 peer 而非被篡改为 frame");
   assert.equal(view.tm.lineages.get("E_TAIGUAN")?.role, "peer", "下辖三级子司的二级下属太官局必须保持 peer 而非被篡改为 frame");
-  assert.equal(view.tm.lineages.get("E_GUANGLU")?.role, "frame", "纯外部上级光禄寺应为 frame");
-  assert.ok(view.geo.veins.some((v) => v.label === "掌供御膳羞"), "尚食局应保留其职掌脉线");
-  assert.ok(view.geo.veins.some((v) => v.label === "掌膳食供造"), "太官局应保留其职掌脉线");
-  assert.ok(view.geo.ribbons.some((r) => r.tr.sourceEntity === "E_YUCHU" && r.tr.targetEntity === "E_TAIGUAN"), "御厨→太官局并入流带不得因太官局有下属而被丢弃");
+  assert.equal(view.tm.lineages.has("E_GUANGLU"), false, "子属外并来源的远房外部上级光禄寺不再向上递归套框");
+  assert.ok(view.geo.veins.some((v) => v.label === "总领六尚供奉"), "焦点母机构殿中省自身应保留其职掌脉线");
+  assert.equal(view.geo.veins.some((v) => v.label === "掌供御膳羞"), false, "子机构尚食局内部职掌不在母机构图中展开");
+  assert.equal(view.geo.veins.some((v) => v.label === "掌膳食供造"), false, "二级子机构太官局内部职掌不在母机构图中展开");
+  assert.ok(view.geo.ribbons.some((r) => r.tr.sourceEntity === "E_YUCHU" && r.tr.targetEntity === "E_TAIGUAN"), "御厨→太官局并入流带仍完整保留");
 });
 
 test("distributeNeeds 注水求解不二次暴涨亚年短缝，且 #19 机构职事增减在职事版渲染圆点起线而不误画紫色官职点", () => {

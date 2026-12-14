@@ -34,6 +34,16 @@ export const PORT_RULES_BY_SHAPE = Object.freeze({
     sourceReserve: "none",
     targetReserve: "none",
   }),
+  split_join: Object.freeze({
+    code: "05",
+    portMode: "split_join",
+    srcContinues: false,
+    tgtPreexists: true,
+    openSourcePort: true,
+    openTargetPort: true,
+    sourceReserve: "none",
+    targetReserve: "none",
+  }),
   merge_into: Object.freeze({
     code: "07",
     portMode: "merge_into",
@@ -103,6 +113,11 @@ export function classifyTransitionPortRule(tr, { srcAliveBefore, srcAliveAfter, 
   }
   if (srcEnds && tgtContinues && (tr.shape === "merge_into" || tr.shape === "merge_synth" || tr.shape === "merge_partial")) {
     return PORT_RULES_BY_SHAPE.merge_into;
+  }
+  if (srcEnds && tgtContinues && (tr.shape === "split_whole" || tr.shape === "split_out")) {
+    // 源止分拆指向起年未载而向左延展虚线的目标（如 977 八作司→东/西八作司、980.1 粮料院/在京粮料院→步军粮料院）：
+    // 绝不按 #07 并入给目标加厚鼓包，改走等高无增厚端口汇接 split_join
+    return PORT_RULES_BY_SHAPE.split_join;
   }
   if (srcContinues && tgtContinues) {
     // 源与目标均续存：不再设轴 A 部分并入，仅职事移交在轴 C 绘制脉线流

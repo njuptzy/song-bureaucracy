@@ -265,9 +265,15 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     } else {
       return false;
     }
-    // 切换根机构时同步清空旧焦点并写入目标展开簇（用于返回第 2 层）
+    // 切换根机构时同步清空旧焦点及下钻停驻状态并写入目标展开簇（用于返回第 2 层）
+    const prevTarget = { ...(state.viewStates[nextDescriptor.rootId] || {}) };
+    delete prevTarget.focusedSubEntityId;
+    delete prevTarget.focusedSubShowSubs;
+    delete prevTarget.focusMode;
+    delete prevTarget.expandedDrawerIds;
+    delete prevTarget.drawerSubSeedId;
     const targetViewState = sanitizeEvolutionViewState({
-      ...state.viewStates[nextDescriptor.rootId],
+      ...prevTarget,
       focusIds: [],
       focusedId: null,
       ...(typeof state.pendingExpandedClusterKey === 'string' ? { expandedClusterKey: state.pendingExpandedClusterKey } : {}),
@@ -533,8 +539,14 @@ function enterInstitutionEvolutionView(entityId = null, sourceView = selection.m
   // 正常进入先看全貌；详情仍显示入口机构。撤回走独立的状态恢复路径。
   if (Array.isArray(host.state.breadcrumbTrail)) host.state.breadcrumbTrail = [];
   host.state.pendingExpandedClusterKey = null;
+  const prevEntryState = { ...(host.state.viewStates[descriptor.rootId] || {}) };
+  delete prevEntryState.focusedSubEntityId;
+  delete prevEntryState.focusedSubShowSubs;
+  delete prevEntryState.focusMode;
+  delete prevEntryState.expandedDrawerIds;
+  delete prevEntryState.drawerSubSeedId;
   host.state.viewStates[descriptor.rootId] = sanitizeEvolutionViewState({
-    ...host.state.viewStates[descriptor.rootId], focusIds: [], focusedId: null,
+    ...prevEntryState, focusIds: [], focusedId: null,
   });
   selection.entity.value = descriptor.rootId;
   actions.setEntry(descriptor.rootId, sourceView);

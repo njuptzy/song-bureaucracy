@@ -239,6 +239,11 @@ const CANONICAL_MAP = new Map([
   ['官职兼领与复专', { group: '编制变化', type: '改为兼领', coarse: false }],
   ['官职兼领与兼任', { group: '编制变化', type: '改为兼领', coarse: false }],
   ['官职归属变更', { group: '编制变化', type: '官职归属变更', coarse: false }],
+  ['定额方式变化', { group: '编制变化', type: '员额增减', coarse: false }],
+  ['品级变化', { group: '编制变化', type: '官职品级与性质类别变更', coarse: false }],
+  ['制度性质变化', { group: '编制变化', type: '官职品级与性质类别变更', coarse: false }],
+  ['机构兼管变化', { group: '隶属变化', type: '多头统属／兼管', coarse: false }],
+  ['多头统属变化', { group: '隶属变化', type: '多头统属／兼管', coarse: false }],
   ['品级与性质类别变更', { group: '编制变化', type: '官职品级与性质类别变更', coarse: false }],
   ['官职品级与性质类别变更', { group: '编制变化', type: '官职品级与性质类别变更', coarse: false }],
 

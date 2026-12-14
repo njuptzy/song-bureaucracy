@@ -26,6 +26,10 @@ test("同一事件保留改名、职事移交与共掌的不同编码；只有�
   assert.deepEqual(resolveEventChangeTypes(record), ["rename", "duty_transfer", "duty_shared"]);
   assert.equal(resolveEvolutionRule({ subtypeCode: 15 }).kind, "duty_coordination");
   assert.equal(resolveEvolutionRule({ subtypeCode: 13 }).kind, "control_unspecified");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 13, subtypeLabel: "机构兼管", op: "Detach" }).variant, "concurrent_detach");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 24, subtypeLabel: "定额方式变化" }).variant, "quota_regime");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 25, subVariant: "25a_grade" }).variant, "grade");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 25, subVariant: "25b_nature" }).variant, "nature");
 });
 
 test("即使旧类型标为 rename，明确的并入既有机构仍保留独立主体", () => {
