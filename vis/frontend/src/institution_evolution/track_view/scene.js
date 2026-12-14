@@ -13,6 +13,7 @@ import { drawRuleMark } from "./rule_marks.js";
 import { drawConcurrentFrames } from "./concurrent_frames.js";
 import { GEO } from "./layout.js";
 import { sCurve as sCurveD, sCurveYAt } from "./port_flow.js";
+import { gatherUnitKeyOf } from "./hover_gather.js";
 
 /**
  * 统一宋韵语义配色表（IEEE VIS Area-Chroma Law ＋ 蓝黄拮抗 CVD-Safe：淡石青外框 × 低饱和宣纸前景 × 四轴正交功能色）：
@@ -436,9 +437,11 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     }
     if (rg.joints.some((j) => j.topChange)) used.add("bend");
 
+    const nativeGatherUnit = lin.role !== "root" && lin.role !== "frame" ? String(lin.id) : null;
     layers.bands.push(g({
       class: `band tv-band tv-role-${lin.role}${containerHostIds.has(lin.id) ? " tv-is-container" : ""}${selected ? " is-selected" : ""}`,
       "data-lineage": lin.id,
+      "data-gather-unit": nativeGatherUnit,
       "data-entity-id": first.seg.entityId,
       "data-member-ids": lin.members.join(","),
       "data-start": !run.hasStub && !run.startOpen && (run.startReorg || run.startSplitInd || first.seg.restored || (first.seg.startAttested && !run.clippedLeft)) ? "activate" : null,
@@ -447,6 +450,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     }, nodes, {
       entityId: first.seg.entityId,
       lineageId: lin.id,
+      gatherUnitKey: nativeGatherUnit,
       external: lin.role === "frame",
       pieces: rg.pieces.map((p) => ({
         x0: p.x0,
@@ -484,6 +488,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         "font-family": FONT,
         class: "tv-label",
         "data-lineage": lin.id,
+        "data-gather-unit": nativeGatherUnit,
         "data-entity-id": lab.entityId,
         "pointer-events": "none",
       }, { text });
@@ -529,6 +534,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         layers.labels.push(g({
           class: `tv-drill-pill is-focus-pill${isOpen ? " is-open" : ""}`,
           "data-lineage": linId,
+          "data-gather-unit": lin.role !== "root" && lin.role !== "frame" ? String(linId) : null,
           "data-drawer-entity-id": db.entityId,
         }, [
           el("rect", {
@@ -697,7 +703,11 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         "pointer-events": "none",
       }, { text: isCompact ? "→" : "改名" }),
     );
-    layers.labels.push(g({ class: "tv-rename-chevron norm-rename-badge" }, nodes, {
+    layers.labels.push(g({
+      class: "tv-rename-chevron norm-rename-badge",
+      "data-lineage": sm.lineageId ?? null,
+      "data-gather-unit": sm.role !== "root" && sm.role !== "frame" && sm.lineageId != null ? String(sm.lineageId) : null,
+    }, nodes, {
       tip: `${sm.label} 改名：${sm.fromTitle} → ${sm.toTitle}`,
     }));
     used.add("rename");
@@ -728,6 +738,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     layers.labels.push(g({
       class: "norm-duty-vein tv-vein",
       "data-lineage": v.lineageId,
+      "data-gather-unit": lin && lin.role !== "root" && lin.role !== "frame" ? String(v.lineageId) : null,
       mask: v.fadeRight ? "url(#tv-right-fade)" : null,
     }, nodes, { tip: `职掌：${v.label}${v.overflow.length ? `；另有 ${v.overflow.join("、")}` : ""}` }));
     used.add("duty");
@@ -776,7 +787,21 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
   }
 
   // ── 6. 跨谱系 Flow 流带（严格对齐 fig05 视觉编码：#10 上下双向实色同体并入、#05 实色敞口析出、#07/#12 实色端对端拆合、#11 部分并入）
+  const ribbonUnitsOf = (rb) => {
+    const ids = new Set();
+    if (rb.kind === "reorg_bundle" && Array.isArray(rb.group)) {
+      for (const tr of rb.group) {
+        if (tr.source != null) ids.add(String(tr.source));
+        if (tr.target != null) ids.add(String(tr.target));
+      }
+    } else {
+      if (rb.tr?.source != null) ids.add(String(rb.tr.source));
+      if (rb.tr?.target != null) ids.add(String(rb.tr.target));
+    }
+    return ids.size ? [...ids].join(",") : null;
+  };
   for (const rb of geo.ribbons) {
+    const rbUnits = ribbonUnitsOf(rb);
     if (rb.kind === "port_flow") {
       const { xs, xe, sTop, sBot, tTop, tBot, flowSubtype } = rb;
       const bodyFill = ribbonBodyFillOf(rb);
@@ -788,7 +813,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const tipText = rb.tr.text
         ? `${rb.tr.label} ${srcName && tgtName ? `${srcName} → ${tgtName}：` : ""}${rb.tr.text}`
         : `${rb.tr.label} ${srcName} → ${tgtName}`;
-      layers.ribbons.push(g({ class: `tv-ribbon tv-port-flow tv-${flowSubtype || "flow"}` }, [
+      layers.ribbons.push(g({ class: `tv-ribbon tv-port-flow tv-${flowSubtype || "flow"}`, "data-ribbon-units": rbUnits }, [
         el("path", { d: fillPath, fill: bodyFill, stroke: "none" }),
         el("path", { d: `M${xs},${sTop} ${topD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 0.96 }),
         el("path", { d: `M${xs},${sBot} ${botD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 0.96 }),
@@ -814,7 +839,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         fillPath = `M${xs - 0.8},${sTop} L${xs},${sTop} ${topD} L${xe + 0.8},${yNew} L${xe + 0.8},${coverY} L${cuspX},${coverY} L${cuspX},${yOld} ${sCurveD(cuspX, yOld, xs, sBot)} L${xs - 0.8},${sBot} Z`;
       }
       void topEnd; void botEnd;
-      layers.ribbons.push(g({ class: "tv-ribbon tv-merge_into tv-merge-fusion" }, [
+      layers.ribbons.push(g({ class: "tv-ribbon tv-merge_into tv-merge-fusion", "data-ribbon-units": rbUnits }, [
         el("path", { d: fillPath, fill: bodyFill, stroke: "none" }),
         el("path", { d: `M${xs},${sTop} ${topD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
         el("path", { d: `M${xs},${sBot} ${botD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
@@ -831,7 +856,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const fillPath = toBelow
         ? `M${botStart[0] - 0.8},${botStart[1]} L${botStart[0]},${botStart[1]} L${botStart[0]},${coverY} L${topStart[0]},${coverY} L${topStart[0]},${topStart[1]} ${topD} L${xe + 0.8},${tTop} L${xe + 0.8},${tBot} L${xe},${tBot} ${sCurveD(xe, tBot, botStart[0], botStart[1])} Z`
         : `M${topStart[0] - 0.8},${topStart[1]} L${topStart[0]},${topStart[1]} L${topStart[0]},${coverY} L${botStart[0]},${coverY} L${botStart[0]},${botStart[1]} ${botD} L${xe + 0.8},${tBot} L${xe + 0.8},${tTop} L${xe},${tTop} ${sCurveD(xe, tTop, topStart[0], topStart[1])} Z`;
-      layers.ribbons.push(g({ class: "tv-ribbon tv-split_out tv-split-fusion" }, [
+      layers.ribbons.push(g({ class: "tv-ribbon tv-split_out tv-split-fusion", "data-ribbon-units": rbUnits }, [
         el("path", { d: fillPath, fill: bodyFill, stroke: "none" }),
         el("path", { d: `M${topStart[0]},${topStart[1]} ${topD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
         el("path", { d: `M${botStart[0]},${botStart[1]} ${botD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
@@ -859,7 +884,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const fill = isPartial
         ? `M${xs},${sTop} ${topD} L${landBot},${yBot} ${sCurveD(landBot, yBot, xs, sBot)} Z`
         : `M${xs - 0.8},${sTop} L${xs},${sTop} ${topD} ${capPoly} L${landBot},${yBot} ${sCurveD(landBot, yBot, xs, sBot)} L${xs - 0.8},${sBot} Z`;
-      layers.ribbons.push(g({ class: `tv-ribbon tv-${rb.kind}` }, [
+      layers.ribbons.push(g({ class: `tv-ribbon tv-${rb.kind}`, "data-ribbon-units": rbUnits }, [
         el("path", { d: fill, fill: isPartial ? (fromBelow ? "url(#tv-flow-up)" : "url(#tv-flow-down)") : bodyFill, stroke: "none" }),
         el("path", { d: `M${xs},${sTop} ${topD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": isPartial ? 0.95 : 1.05, "stroke-dasharray": isPartial ? "3 2" : null }),
         el("path", { d: `M${xs},${sBot} ${botD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": isPartial ? 0.95 : 1.05, "stroke-dasharray": isPartial ? "3 2" : null }),
@@ -883,7 +908,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const orderedSamples = toBelow ? samples : [...samples].reverse();
       const capPoly = orderedSamples.map(([px, py], i) => `${i === 0 ? "M" : "L"}${px},${py}`).join(" ");
       const fill = `${capPoly} L${depTop},${yTop} ${topD} L${xe},${tTop} L${xe},${tBot} ${sCurveD(xe, tBot, depBot, yBot)} Z`;
-      layers.ribbons.push(g({ class: "tv-ribbon tv-split_out" }, [
+      layers.ribbons.push(g({ class: "tv-ribbon tv-split_out", "data-ribbon-units": rbUnits }, [
         el("path", { d: fill, fill: flowFill, stroke: "none" }),
         el("path", { d: `M${depTop},${yTop} ${topD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
         el("path", { d: `M${depBot},${yBot} ${botD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
@@ -894,7 +919,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const upper = sCurveD(xs, sTop, xe, tTop);
       const lower = sCurveD(xe, tBot, xs, sBot);
       const fillPath = `M${xs - 0.8},${sTop} L${xs},${sTop} ${upper} L${xe + 0.8},${tTop} L${xe + 0.8},${tBot} L${xe},${tBot} ${lower} L${xs - 0.8},${sBot} Z`;
-      layers.ribbons.push(g({ class: `tv-ribbon tv-${rb.kind}` }, [
+      layers.ribbons.push(g({ class: `tv-ribbon tv-${rb.kind}`, "data-ribbon-units": rbUnits }, [
         el("path", { d: fillPath, fill: ribbonBodyFillOf(rb), stroke: "none" }),
         el("path", { d: `M${xs},${sTop} ${upper} M${xe},${tBot} ${lower}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 1.05 }),
       ], { tip: `${rb.tr.label} ${tm.titleOf(rb.tr.sourceEntity)} → ${tm.titleOf(rb.tr.targetEntity)}` }));
@@ -921,13 +946,13 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       );
       const srcStr = (rb.tr.sourceNames || []).join("、");
       const tgtStr = (rb.tr.targetNames || []).join("、");
-      layers.ribbons.push(g({ class: "tv-ribbon tv-reorganize tv-reorg-bundle" }, nodes, {
+      layers.ribbons.push(g({ class: "tv-ribbon tv-reorganize tv-reorg-bundle", "data-ribbon-units": rbUnits }, nodes, {
         tip: `${rb.tr.label} 整体改置：${srcStr} → ${tgtStr}`,
       }));
       used.add("reorganize");
     } else if (rb.kind === "reorganize") {
       const { xs, xe, sTop, sBot, tTop, tBot } = rb;
-      layers.ribbons.push(g({ class: "tv-ribbon tv-reorganize" }, [
+      layers.ribbons.push(g({ class: "tv-ribbon tv-reorganize", "data-ribbon-units": rbUnits }, [
         el("path", { d: `M${xs},${sTop} ${sCurveD(xs, sTop, xe, tTop)} L${xe},${tBot} ${sCurveD(xe, tBot, xs, sBot)} Z`, fill: "url(#tv-reorg-grad)", stroke: "none" }),
         el("path", { d: `M${xs},${sTop} ${sCurveD(xs, sTop, xe, tTop)}`, fill: "none", stroke: PAL.reorgStroke, "stroke-width": 0.95, "stroke-dasharray": "3 2.2" }),
         el("path", { d: `M${xs},${sBot} ${sCurveD(xs, sBot, xe, tBot)}`, fill: "none", stroke: PAL.reorgStroke, "stroke-width": 0.95, "stroke-dasharray": "3 2.2" }),
@@ -963,7 +988,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         }));
       }
       const dutyTip = rb.tr.dutyName ? `（${rb.tr.dutyName}）` : "";
-      layers.ribbons.push(g({ class: `tv-connector tv-${rb.kind}` }, children, {
+      layers.ribbons.push(g({ class: `tv-connector tv-${rb.kind}`, "data-ribbon-units": rbUnits }, children, {
         tip: `${rb.tr.label} ${tm.titleOf(rb.tr.sourceEntity)} → ${tm.titleOf(rb.tr.targetEntity)}${dutyTip}${rb.tr.text ? `：${rb.tr.text}` : ""}`,
       }));
       used.add(isDuty ? "duty" : "link");
@@ -1537,6 +1562,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       }, bNodes, {
         title: vb.title,
         tip: vb.tip,
+        vbundle: vb,
       }));
       if (vb.kind === "merge") used.add("ov_merge");
       else if (vb.kind === "split") used.add("ov_split");
@@ -1798,6 +1824,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       }
 
       // Overview 全景未聚焦态：确保每一条定年下属都写出清晰机构名（改名分段各自写本段名、外流去向用石青字色呼应外框）
+      const ctxUnitKey = gatherUnitKeyOf(item.lineageId, entry.hostLinId, tm.rootLineageId);
       let fullInlineShown = false;
       if (!isThin && pieces.length) {
         const widestPc = pieces.reduce((best, cur) => ((cur.x1 - cur.x0) > (best.x1 - best.x0) ? cur : best), pieces[0]);
@@ -1823,6 +1850,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           layers.labels.push(g({
             class: "tv-drill-pill is-ctx-pill",
             "data-lineage": item.lineageId,
+            "data-gather-unit": ctxUnitKey,
             "data-drawer-entity-id": item.entityId,
           }, [
             el("rect", {
@@ -1849,7 +1877,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             layers.labels.push(el("text", {
               x: tx, y: ty, "font-size": fs, fill: PAL.ink, "font-family": FONT,
               class: `tv-label tv-ctx-inline-label${extraCls}`,
-              "data-lineage": item.lineageId, "data-entity-id": entityId, "pointer-events": "none",
+              "data-lineage": item.lineageId, "data-gather-unit": ctxUnitKey, "data-entity-id": entityId, "pointer-events": "none",
             }, { text: clipped }));
             return clipped === full;
           }
@@ -1857,13 +1885,13 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             el("text", {
               x: tx, y: ty, "font-size": fs, fill: PAL.ink, "font-family": FONT,
               class: `tv-label tv-ctx-inline-label${extraCls}`,
-              "data-lineage": item.lineageId, "data-entity-id": entityId, "pointer-events": "none",
+              "data-lineage": item.lineageId, "data-gather-unit": ctxUnitKey, "data-entity-id": entityId, "pointer-events": "none",
             }, { text: nameTxt }),
             el("text", {
               x: tx + tw(nameTxt, fs) + 2, y: ty, "font-size": fs - 0.4, "font-weight": 600,
               fill: PAL.destText, "font-family": FONT,
               class: "tv-label tv-ctx-dest-inline",
-              "data-lineage": item.lineageId, "data-entity-id": entityId, "pointer-events": "none",
+              "data-lineage": item.lineageId, "data-gather-unit": ctxUnitKey, "data-entity-id": entityId, "pointer-events": "none",
             }, { text: destTxt }),
           );
           return true;
@@ -1924,6 +1952,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
                     "font-family": FONT,
                     class: "tv-label tv-ctx-piece-label",
                     "data-lineage": item.lineageId,
+                    "data-gather-unit": ctxUnitKey,
                     "data-entity-id": pc.entityId,
                     "pointer-events": "none",
                   }, { text: segName }));
@@ -1944,6 +1973,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
               "font-family": FONT,
               class: "tv-label tv-ctx-inline-label",
               "data-lineage": item.lineageId,
+              "data-gather-unit": ctxUnitKey,
               "data-entity-id": widestPc.entityId,
               "pointer-events": "none",
             }, { text: sideTxt }));
@@ -1964,6 +1994,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
               "font-family": FONT,
               class: "tv-label tv-ctx-inline-label",
               "data-lineage": item.lineageId,
+              "data-gather-unit": ctxUnitKey,
               "data-entity-id": widestPc.entityId,
               "pointer-events": "none",
             }, { text: sideTxt }));
@@ -1987,6 +2018,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           class: "tv-ctx-hover-label",
           style: "display:none",
           "data-ctx-lineage": item.lineageId,
+          "data-gather-unit": ctxUnitKey,
           "pointer-events": "none",
         }, { text: hoverTitle }));
       }
@@ -2008,6 +2040,8 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         const fpY = focusAnchor.y + (h - fpH) / 2;
         layers.callouts.push(g({
           class: "tv-ov-focus-pill",
+          "data-lineage": item.lineageId,
+          "data-gather-unit": ctxUnitKey,
           "data-entity-id": item.entityId,
         }, [
           el("rect", {
@@ -2045,12 +2079,14 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       layers.bands.push(g({
         class: `band tv-ctx-item${isThin ? " is-thin-ctx" : " is-overview-ctx"}${isCtxSelected ? " is-selected" : ""}`,
         "data-lineage": item.lineageId,
+        "data-gather-unit": ctxUnitKey,
         "data-entity-id": item.entityId,
         "data-dest-group": item.destKey,
         "data-cluster-id": item.clusterId || null,
       }, children, {
         entityId: item.entityId,
         lineageId: item.lineageId,
+        gatherUnitKey: ctxUnitKey,
         clusterId: item.clusterId || null,
         contextHostLinId: entry.hostLinId ?? tm.rootLineageId,
         isContext: true,
@@ -2092,6 +2128,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         layers.bands.push(g({
           class: `band tv-ctx-item tv-ctx-broad-chip${blk.hasSubFocus ? " is-thin-ctx" : " is-overview-ctx"}`,
           "data-lineage": item.lineageId,
+          "data-gather-unit": String(item.lineageId),
           "data-entity-id": item.entityId,
         }, [
           el("rect", {
@@ -2110,6 +2147,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         ], {
           entityId: item.entityId,
           lineageId: item.lineageId,
+          gatherUnitKey: String(item.lineageId),
           isContext: true,
           title: item.label,
           tip: "史料仅载泛期隶属（未载具体起止年月） ｜ 单击展开聚焦核查 · 双击进入该机构详图",
@@ -2125,6 +2163,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             "font-family": FONT,
             class: "tv-label tv-ctx-chip-label",
             "data-lineage": item.lineageId,
+            "data-gather-unit": String(item.lineageId),
             "data-entity-id": item.entityId,
             "pointer-events": "none",
           }, { text: chipLabel }));

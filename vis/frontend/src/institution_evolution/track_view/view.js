@@ -9,12 +9,16 @@ import { d3, escapeHtml, hideTooltip, runtime, showTooltip } from "../model.js";
 import { GEO } from "./layout.js";
 import { defsMarkup } from "./scene.js";
 import { warpAt } from "./time_axis.js";
+import { buildHoverGatherModel, computeHoverGather } from "./hover_gather.js";
 
 const LAYER_ORDER = ["grid", "bands", "ribbons", "labels", "callouts", "cards", "ruler", "legend"];
 const FLIP_DURATION = 620;
 const EXIT_GHOST_DURATION = 260;
 const RIBBON_DELAY = 260;
 const HERO_PULSE_DURATION = 980;
+const GATHER_ENTER_MS = 180;
+const GATHER_LEAVE_MS = 170;
+const GATHER_DURATION = 360;
 
 function appendNode(parent, node) {
   const sel = parent.append(node.tag);
@@ -572,6 +576,8 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   clearTimeout(runtime.reorderTimer);
   runtime.disposeHoverIntent?.();
   svg.classed("is-reordered", false)
+    .classed("has-vlink-gather", false)
+    .classed("is-gather-transitioning", false)
     .classed("is-selected-view", false)
     .classed("is-subfocus-active", Boolean(view.tm.focusContext?.isCompressed))
     .classed("is-layered-view", true)
@@ -584,16 +590,195 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
 
   const root = svg.append("g").attr("class", "chart-zoom single-entity-root track-view-root");
   const hoverLabelByLin = new Map();
+  const gatherModel = buildHoverGatherModel(view.tm, view.geo);
+  const vbundleEntries = [];
+  const unitNodesByKey = new Map();
+  const ribbonEntries = [];
+  let gatherEnterTimer = null;
+  let gatherLeaveTimer = null;
+  let gatherTransitionEndTimer = null;
+  let pendingGatherUnit = null;
+  let activeGatherPlan = null;
+
+  const clearGatherTimers = () => {
+    if (gatherEnterTimer) { clearTimeout(gatherEnterTimer); gatherEnterTimer = null; }
+    if (gatherLeaveTimer) { clearTimeout(gatherLeaveTimer); gatherLeaveTimer = null; }
+    if (gatherTransitionEndTimer) { clearTimeout(gatherTransitionEndTimer); gatherTransitionEndTimer = null; }
+    pendingGatherUnit = null;
+  };
+  const applyHoverGather = (plan, immediate = false) => {
+    const hadMotion = Boolean(activeGatherPlan?.hasMotion);
+    activeGatherPlan = plan || null;
+    const hasPlan = Boolean(activeGatherPlan);
+    const hasMotion = Boolean(activeGatherPlan?.hasMotion);
+    if (gatherTransitionEndTimer) { clearTimeout(gatherTransitionEndTimer); gatherTransitionEndTimer = null; }
+    if (immediate) {
+      svg.classed("is-gather-transitioning", false);
+    } else if (hasPlan || hadMotion) {
+      svg.classed("is-gather-transitioning", true);
+      if (!hasPlan) {
+        gatherTransitionEndTimer = setTimeout(() => {
+          gatherTransitionEndTimer = null;
+          if (!activeGatherPlan) svg.classed("is-gather-transitioning", false);
+        }, GATHER_DURATION + 40);
+      }
+    }
+    svg.classed("has-vlink-gather", hasPlan).classed("is-reordered", hasMotion);
+    for (const [uk, nodes] of unitNodesByKey) {
+      const isAnchor = hasPlan && uk === activeGatherPlan.hoveredUnitKey;
+      const isPeer = hasPlan && (activeGatherPlan.relatedUnits.has(uk) || activeGatherPlan.relatedContainers.has(uk));
+      const isHostOnly = hasPlan && !activeGatherPlan.relatedUnits.has(uk) && activeGatherPlan.relatedContainers.has(uk);
+      const dy = hasMotion ? (activeGatherPlan.shiftByUnit.get(uk) || 0) : 0;
+      const tr = Math.abs(dy) > 0.5 ? `translate(0px, ${dy.toFixed(2)}px)` : "";
+      for (const elNode of nodes) {
+        elNode.classList.toggle("is-gather-anchor", isAnchor);
+        elNode.classList.toggle("is-gather-peer", isPeer);
+        elNode.classList.toggle("is-gather-host", isHostOnly);
+        elNode.style.transform = tr;
+      }
+    }
+    for (const re of ribbonEntries) {
+      const dys = re.units.map((uk) => (hasMotion ? (activeGatherPlan.shiftByUnit.get(uk) || 0) : 0));
+      const sameShift = dys.length > 0 && dys.every((d) => Math.abs(d - dys[0]) <= 0.5);
+      const isPeer = hasPlan && re.units.some((uk) => activeGatherPlan.relatedUnits.has(uk)) && sameShift;
+      const isSplit = hasMotion && !sameShift;
+      const tr = sameShift && Math.abs(dys[0]) > 0.5 ? `translate(0px, ${dys[0].toFixed(2)}px)` : "";
+      re.el.classList.toggle("is-gather-peer", isPeer);
+      re.el.classList.toggle("is-gather-split-ribbon", isSplit);
+      re.el.style.transform = tr;
+    }
+    if (immediate && hadMotion) {
+      svgNode?.getBoundingClientRect?.();
+    }
+    const head = 5.4;
+    const half = 3.0;
+    const dur = immediate ? 0 : GATHER_DURATION;
+    for (const vbe of vbundleEntries) {
+      const { vb, dotUnits, arrowUnits, allUnits } = vbe;
+      const hit = hasPlan && allUnits.has(activeGatherPlan.hoveredUnitKey);
+      vbe.el.classList.toggle("is-vlink-strong", hasPlan ? hit : vbe.baseSelected);
+      vbe.el.classList.toggle("is-vlink-dim", hasPlan && !hit);
+      const dyOf = (uk) => (hasMotion && uk ? (activeGatherPlan.shiftByUnit.get(uk) || 0) : 0);
+      const shiftedDots = (vb.dots || []).map((d, i) => ({
+        y: d.y + dyOf(dotUnits[i]),
+        hasLin: d.lineageId != null,
+      }));
+      const shiftedArrows = (vb.arrows || []).map((a, i) => ({
+        y: a.y + dyOf(arrowUnits[i]),
+        dir: a.dir || 1,
+      }));
+      const anchorYs = [
+        ...shiftedDots.filter((d) => d.hasLin).map((d) => d.y),
+        ...shiftedArrows.map((a) => a.y),
+      ];
+      const minY = anchorYs.length ? Math.min(...anchorYs) : vb.minY;
+      const maxY = anchorYs.length ? Math.max(...anchorYs) : vb.maxY;
+      for (const sd of shiftedDots) {
+        if (!sd.hasLin) sd.y = (minY + maxY) / 2;
+      }
+      const firstArr = shiftedArrows[0];
+      const labelY = firstArr ? firstArr.y - firstArr.dir * 6 : (minY + maxY) / 2;
+      const applyAttr = (node, attrs) => {
+        if (!node) return;
+        const selNode = d3.select(node).interrupt("tv-vlink-gather");
+        if (dur <= 0) {
+          for (const [k, v] of Object.entries(attrs)) selNode.attr(k, v);
+        } else {
+          const tr = selNode.transition("tv-vlink-gather").duration(dur).ease(d3.easeCubicOut);
+          for (const [k, v] of Object.entries(attrs)) tr.attr(k, v);
+        }
+      };
+      applyAttr(vbe.hitRect, { y: minY - 3, height: Math.max(8, maxY - minY + 6) });
+      applyAttr(vbe.shaft, { y1: minY, y2: maxY });
+      vbe.dots.forEach((dotEl, i) => {
+        if (shiftedDots[i]) applyAttr(dotEl, { cy: shiftedDots[i].y });
+      });
+      vbe.arrows.forEach((arrEl, i) => {
+        const sa = shiftedArrows[i];
+        if (!sa) return;
+        const dPath = `M${vb.px - half},${sa.y - sa.dir * head} L${vb.px},${sa.y} L${vb.px + half},${sa.y - sa.dir * head} Z`;
+        applyAttr(arrEl, { d: dPath });
+      });
+      applyAttr(vbe.tag, { y: labelY + 3.5 });
+    }
+  };
+  const resetHoverGather = (immediate = false) => {
+    clearGatherTimers();
+    if (activeGatherPlan) applyHoverGather(null, immediate);
+  };
+  const scheduleHoverGather = (unitKey) => {
+    if (gatherLeaveTimer) { clearTimeout(gatherLeaveTimer); gatherLeaveTimer = null; }
+    if (!unitKey) return;
+    if (activeGatherPlan?.hoveredUnitKey === unitKey || pendingGatherUnit === unitKey) return;
+    if (gatherEnterTimer) { clearTimeout(gatherEnterTimer); gatherEnterTimer = null; }
+    pendingGatherUnit = unitKey;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const flipRem = Math.max(0, (runtime.flipUntil || 0) - now);
+    const delay = Math.max(GATHER_ENTER_MS, flipRem > 0 ? flipRem + 40 : 0);
+    gatherEnterTimer = setTimeout(() => {
+      gatherEnterTimer = null;
+      pendingGatherUnit = null;
+      const plan = computeHoverGather(gatherModel, unitKey);
+      if (plan) applyHoverGather(plan, false);
+      else if (activeGatherPlan) applyHoverGather(null, false);
+    }, delay);
+  };
+  const scheduleHoverClear = () => {
+    if (gatherEnterTimer) { clearTimeout(gatherEnterTimer); gatherEnterTimer = null; }
+    pendingGatherUnit = null;
+    if (!activeGatherPlan) return;
+    if (gatherLeaveTimer) clearTimeout(gatherLeaveTimer);
+    gatherLeaveTimer = setTimeout(() => {
+      gatherLeaveTimer = null;
+      applyHoverGather(null, false);
+    }, GATHER_LEAVE_MS);
+  };
+  runtime.disposeHoverIntent = () => clearGatherTimers();
 
   for (const key of LAYER_ORDER) {
     const layer = root.append("g").attr("class", `tv-layer tv-layer-${key}`);
     for (const node of scene.layers[key]) {
       const sel = appendNode(layer, node);
+      const rawDomNode = sel.node();
       if (node.attrs?.["data-ctx-lineage"] != null) {
-        hoverLabelByLin.set(String(node.attrs["data-ctx-lineage"]), sel.node());
+        hoverLabelByLin.set(String(node.attrs["data-ctx-lineage"]), rawDomNode);
+      }
+      if (node.attrs?.["data-gather-unit"] != null && rawDomNode) {
+        const uk = String(node.attrs["data-gather-unit"]);
+        rawDomNode.classList.add("tv-gather-movable");
+        if (!unitNodesByKey.has(uk)) unitNodesByKey.set(uk, []);
+        unitNodesByKey.get(uk).push(rawDomNode);
+      }
+      if (node.attrs?.["data-ribbon-units"] != null && rawDomNode) {
+        const units = String(node.attrs["data-ribbon-units"]).split(",").filter(Boolean);
+        if (units.length) {
+          rawDomNode.classList.add("tv-gather-movable");
+          ribbonEntries.push({ el: rawDomNode, units });
+        }
       }
       const meta = node.meta;
       if (!meta) continue;
+      let vbeSelf = null;
+      if (meta.vbundle && rawDomNode) {
+        const vb = meta.vbundle;
+        const dotUnits = (vb.dots || []).map((d) => (d.lineageId != null ? gatherModel.resolveUnitKey(d.lineageId, d.y) : null));
+        const arrowUnits = (vb.arrows || []).map((a) => (a.lineageId != null ? gatherModel.resolveUnitKey(a.lineageId, a.y) : null));
+        const allUnits = new Set([...dotUnits.filter(Boolean), ...arrowUnits.filter(Boolean)]);
+        vbeSelf = {
+          el: rawDomNode,
+          vb,
+          dotUnits,
+          arrowUnits,
+          allUnits,
+          baseSelected: rawDomNode.classList.contains("is-vlink-strong"),
+          hitRect: rawDomNode.querySelector("rect"),
+          shaft: rawDomNode.querySelector(".tv-ov-vlink-shaft"),
+          dots: [...rawDomNode.querySelectorAll(".tv-ov-vlink-dot")],
+          arrows: [...rawDomNode.querySelectorAll(".tv-ov-vlink-arrow")],
+          tag: rawDomNode.querySelector(".tv-ov-vlink-tag"),
+        };
+        vbundleEntries.push(vbeSelf);
+      }
       const tip = `<h3>${escapeHtml(meta.title || "")}</h3>${meta.tip ? `<div class="muted">${escapeHtml(meta.tip)}</div>` : ""}`;
       const setCtxHover = (on) => {
         if (meta.linkedTrackKeys?.length) {
@@ -629,11 +814,12 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
             peerEl.classList.toggle("is-cluster-peer-hover", on);
           }
         }
-        for (const vbEl of root.node().querySelectorAll(".tv-ov-vlink-bundle[data-link-lineages]")) {
-          const ids = (vbEl.getAttribute("data-link-lineages") || "").split(",");
-          const hit = on && ids.includes(linKey);
-          vbEl.classList.toggle("is-vlink-strong", hit);
-          vbEl.classList.toggle("is-vlink-dim", on && !hit);
+        if (!activeGatherPlan) {
+          for (const vbe of vbundleEntries) {
+            const hit = on && (meta.gatherUnitKey ? vbe.allUnits.has(meta.gatherUnitKey) : vbe.vb.lineages.includes(meta.lineageId));
+            vbe.el.classList.toggle("is-vlink-strong", on ? hit : vbe.baseSelected);
+            vbe.el.classList.toggle("is-vlink-dim", on && !hit);
+          }
         }
         const lbl = hoverLabelByLin.get(linKey);
         if (lbl) {
@@ -641,13 +827,23 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
           lbl.style.display = on ? "block" : "none";
         }
       };
+      const suppressBandTip = Boolean(meta.pieces);
       sel.on("mouseenter", (event) => {
         setCtxHover(true);
-        showTooltip(event, pieceTip(meta, event, root, tip, view.tm.boundaryLabelOf));
+        if (meta.gatherUnitKey) {
+          scheduleHoverGather(meta.gatherUnitKey);
+        } else if (vbeSelf && activeGatherPlan && vbeSelf.allUnits.has(activeGatherPlan.hoveredUnitKey)) {
+          if (gatherLeaveTimer) { clearTimeout(gatherLeaveTimer); gatherLeaveTimer = null; }
+        }
+        if (suppressBandTip) hideTooltip();
+        else showTooltip(event, tip);
       })
-        .on("mousemove", (event) => showTooltip(event, pieceTip(meta, event, root, tip, view.tm.boundaryLabelOf)))
+        .on("mousemove", (event) => {
+          if (!suppressBandTip) showTooltip(event, tip);
+        })
         .on("mouseleave", () => {
           setCtxHover(false);
+          if (meta.gatherUnitKey || vbeSelf) scheduleHoverClear();
           hideTooltip();
         });
       const entityAt = (event) => {
@@ -659,6 +855,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         sel.style("cursor", "pointer")
           .on("click", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             hideTooltip();
             actions.toggleSubordinates?.();
           });
@@ -668,6 +865,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         sel.style("cursor", "pointer")
           .on("click", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             hideTooltip();
             actions.clearDrawerSubSeed?.();
           });
@@ -677,6 +875,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         sel.style("cursor", "pointer")
           .on("click", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             hideTooltip();
             actions.toggleOverviewCluster?.(meta.toggleOverviewClusterKey);
           });
@@ -686,6 +885,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         sel.style("cursor", "pointer")
           .on("click", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             hideTooltip();
             actions.focusDrawerSubItem?.(meta.focusDrawerSubEntityId);
           });
@@ -695,6 +895,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         sel.style("cursor", "pointer")
           .on("click", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             hideTooltip();
             actions.focusSubCluster?.(meta.focusSubEntityId);
           });
@@ -704,6 +905,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         sel.style("cursor", "pointer")
           .on("click", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             hideTooltip();
             actions.toggleDrawer?.(meta.toggleDrawerEntityId);
           });
@@ -714,6 +916,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
           .on("click", (event) => {
             event.stopPropagation();
             if (event.detail >= 2) return;
+            resetHoverGather(true);
             const id = entityAt(event);
             if (meta.external && typeof actions.selectExternalEntity === "function") {
               actions.selectExternalEntity(id);
@@ -749,6 +952,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
           })
           .on("dblclick", (event) => {
             event.stopPropagation();
+            resetHoverGather(true);
             setCtxHover(false);
             hideTooltip();
             const isSelfTrunkDbl = meta.lineageId != null && view.tm.selfTrunkIds?.has(meta.lineageId);
@@ -842,7 +1046,10 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
     const tick = tickLabels.find(node => Math.abs(node.attrs.x - px) <= 4);
     cursorLabel.attr("x", px > plotRight - 64 ? -6 : 6).attr("text-anchor", px > plotRight - 64 ? "end" : "start")
       .text(tick?.text || t("evolution.chart.year", { year: Math.floor(invert(px)) }));
-  }).on("mouseleave.cursor", () => cursor.style("display", "none"));
+  }).on("mouseleave.cursor", () => {
+    cursor.style("display", "none");
+    scheduleHoverClear();
+  });
 
   const startFlip = () => runTrackFlipTransition({
     rootNode: root.node(),
