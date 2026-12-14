@@ -13,7 +13,7 @@ import { drawRuleMark } from "./rule_marks.js";
 import { drawConcurrentFrames } from "./concurrent_frames.js";
 import { GEO } from "./layout.js";
 import { sCurve as sCurveD, sCurveYAt } from "./port_flow.js";
-import { gatherUnitKeyOf } from "./hover_gather.js";
+import { gatherUnitKeyOf, ribbonUnits, verticalGeometry } from "./flow_geometry.js";
 
 /**
  * 统一宋韵语义配色表（IEEE VIS Area-Chroma Law ＋ 蓝黄拮抗 CVD-Safe：淡石青外框 × 低饱和宣纸前景 × 四轴正交功能色）：
@@ -787,21 +787,8 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
   }
 
   // ── 6. 跨谱系 Flow 流带（严格对齐 fig05 视觉编码：#10 上下双向实色同体并入、#05 实色敞口析出、#07/#12 实色端对端拆合、#11 部分并入）
-  const ribbonUnitsOf = (rb) => {
-    const ids = new Set();
-    if (rb.kind === "reorg_bundle" && Array.isArray(rb.group)) {
-      for (const tr of rb.group) {
-        if (tr.source != null) ids.add(String(tr.source));
-        if (tr.target != null) ids.add(String(tr.target));
-      }
-    } else {
-      if (rb.tr?.source != null) ids.add(String(rb.tr.source));
-      if (rb.tr?.target != null) ids.add(String(rb.tr.target));
-    }
-    return ids.size ? [...ids].join(",") : null;
-  };
   for (const rb of geo.ribbons) {
-    const rbUnits = ribbonUnitsOf(rb);
+    const rbUnits = ribbonUnits(rb).join(",") || null;
     if (rb.kind === "port_flow") {
       const { xs, xe, sTop, sBot, tTop, tBot, flowSubtype } = rb;
       const bodyFill = ribbonBodyFillOf(rb);
@@ -1510,40 +1497,38 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const isSplit = vb.kind === "split";
       const col = isReorg ? PAL.reorgStroke : isSplit ? "#1e6878" : "#9a6324";
       const dash = isReorg ? "2.6 2" : isSplit ? "3.2 2.2" : null;
-      const head = 5.4;
-      const half = 3.0;
+      const layout = verticalGeometry(vb);
       const bNodes = [
         // 透明悬停命中带（便于悬停查看演变详情并高亮整束）
         el("rect", {
-          x: vb.px - 6, y: vb.minY - 3, width: 12, height: Math.max(8, vb.maxY - vb.minY + 6),
+          x: vb.px - 6, width: 12, ...layout.hit,
           fill: "#000", "fill-opacity": 0,
         }),
         el("line", {
-          x1: vb.px, y1: vb.minY, x2: vb.px, y2: vb.maxY,
+          x1: vb.px, x2: vb.px, ...layout.shaft,
           stroke: col, "stroke-width": 1.35, "stroke-dasharray": dash,
           class: "tv-ov-vlink-shaft",
         }),
       ];
-      for (const d of vb.dots || []) {
+      for (const [i, d] of vb.dots.entries()) {
         bNodes.push(el("circle", {
-          cx: vb.px, cy: d.y, r: d.hollow ? 2.1 : 2.5,
+          cx: vb.px, cy: layout.dots[i], r: d.hollow ? 2.1 : 2.5,
           fill: d.hollow ? "#f5f2eb" : col,
           stroke: d.hollow ? col : "#f5f2eb",
           "stroke-width": d.hollow ? 1.15 : 0.85,
           class: "tv-ov-vlink-dot",
         }));
       }
-      for (const a of vb.arrows || []) {
-        const dir = a.dir || 1;
+      for (const d of layout.paths) {
         bNodes.push(el("path", {
-          d: `M${vb.px - half},${a.y - dir * head} L${vb.px},${a.y} L${vb.px + half},${a.y - dir * head} Z`,
+          d,
           fill: col,
           class: "tv-ov-vlink-arrow",
         }));
       }
       // 悬停时在竖线左侧显现单字「合 / 分 / 改」，默认不占位不压字
       bNodes.push(el("text", {
-        x: vb.px - 9, y: vb.labelY + 3.5,
+        x: vb.px - 9, y: layout.tagY,
         "text-anchor": "middle", "font-size": 10.2, "font-weight": 600,
         fill: isReorg ? PAL.frameInk : PAL.bandStroke, "font-family": FONT,
         class: "tv-ov-vlink-tag", "pointer-events": "none",

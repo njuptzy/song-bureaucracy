@@ -1,4 +1,5 @@
 // 将原子记录关联到实际描画的节点。透明热区只负责交互，不作为图形证据。
+import { ribbonEdges } from "./flow_geometry.js";
 import { dutyRole } from "./rule_events.js";
 
 const near = (a,b) => Math.abs(a-b) <= 1e-6;
@@ -61,7 +62,7 @@ export function traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, t
           : holder === (r.op === "Revoke" ? rb.tr.sourceEntity : rb.tr.targetEntity)) && record(ribbons[i])))));
     return rows.every(r => r.sourceIds.some(a => r.targetIds.some(b => a !== b))
       && r.sourceIds.every(a => r.targetIds.every(b => a === b ||
-      matches.some(({rb,i}) => (rb.kind === "reorg_bundle" ? rb.members : [rb.tr])?.some(tr =>
+      matches.some(({rb,i}) => ribbonEdges(rb).some(tr =>
         tr.sourceEntity === a && tr.targetEntity === b) && record(ribbons[i])))));
   };
   const represented = ev => {

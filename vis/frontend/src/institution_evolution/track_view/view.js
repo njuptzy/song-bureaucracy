@@ -9,6 +9,7 @@ import { d3, escapeHtml, hideTooltip, runtime, showTooltip } from "../model.js";
 import { GEO } from "./layout.js";
 import { defsMarkup } from "./scene.js";
 import { warpAt } from "./time_axis.js";
+import { verticalGeometry } from "./flow_geometry.js";
 import { buildHoverGatherModel, computeHoverGather } from "./hover_gather.js";
 
 const LAYER_ORDER = ["grid", "bands", "ribbons", "labels", "callouts", "cards", "ruler", "legend"];
@@ -589,7 +590,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   svg.append("defs").html(defsMarkup(plotRight, width, scene.extraDefs));
 
   const root = svg.append("g").attr("class", "chart-zoom single-entity-root track-view-root");
-  const hoverLabelByLin = new Map();
+  const hoverLabelByUnit = new Map();
   const gatherModel = buildHoverGatherModel(view.tm, view.geo);
   const vbundleEntries = [];
   const unitNodesByKey = new Map();
@@ -650,34 +651,15 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
     if (immediate && hadMotion) {
       svgNode?.getBoundingClientRect?.();
     }
-    const head = 5.4;
-    const half = 3.0;
-    const dur = immediate ? 0 : GATHER_DURATION;
+    const reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const dur = immediate || reducedMotion ? 0 : GATHER_DURATION;
     for (const vbe of vbundleEntries) {
       const { vb, dotUnits, arrowUnits, allUnits } = vbe;
       const hit = hasPlan && allUnits.has(activeGatherPlan.hoveredUnitKey);
       vbe.el.classList.toggle("is-vlink-strong", hasPlan ? hit : vbe.baseSelected);
       vbe.el.classList.toggle("is-vlink-dim", hasPlan && !hit);
       const dyOf = (uk) => (hasMotion && uk ? (activeGatherPlan.shiftByUnit.get(uk) || 0) : 0);
-      const shiftedDots = (vb.dots || []).map((d, i) => ({
-        y: d.y + dyOf(dotUnits[i]),
-        hasLin: d.lineageId != null,
-      }));
-      const shiftedArrows = (vb.arrows || []).map((a, i) => ({
-        y: a.y + dyOf(arrowUnits[i]),
-        dir: a.dir || 1,
-      }));
-      const anchorYs = [
-        ...shiftedDots.filter((d) => d.hasLin).map((d) => d.y),
-        ...shiftedArrows.map((a) => a.y),
-      ];
-      const minY = anchorYs.length ? Math.min(...anchorYs) : vb.minY;
-      const maxY = anchorYs.length ? Math.max(...anchorYs) : vb.maxY;
-      for (const sd of shiftedDots) {
-        if (!sd.hasLin) sd.y = (minY + maxY) / 2;
-      }
-      const firstArr = shiftedArrows[0];
-      const labelY = firstArr ? firstArr.y - firstArr.dir * 6 : (minY + maxY) / 2;
+      const layout = verticalGeometry(vb, dotUnits.map(dyOf), arrowUnits.map(dyOf));
       const applyAttr = (node, attrs) => {
         if (!node) return;
         const selNode = d3.select(node).interrupt("tv-vlink-gather");
@@ -688,18 +670,11 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
           for (const [k, v] of Object.entries(attrs)) tr.attr(k, v);
         }
       };
-      applyAttr(vbe.hitRect, { y: minY - 3, height: Math.max(8, maxY - minY + 6) });
-      applyAttr(vbe.shaft, { y1: minY, y2: maxY });
-      vbe.dots.forEach((dotEl, i) => {
-        if (shiftedDots[i]) applyAttr(dotEl, { cy: shiftedDots[i].y });
-      });
-      vbe.arrows.forEach((arrEl, i) => {
-        const sa = shiftedArrows[i];
-        if (!sa) return;
-        const dPath = `M${vb.px - half},${sa.y - sa.dir * head} L${vb.px},${sa.y} L${vb.px + half},${sa.y - sa.dir * head} Z`;
-        applyAttr(arrEl, { d: dPath });
-      });
-      applyAttr(vbe.tag, { y: labelY + 3.5 });
+      applyAttr(vbe.hitRect, layout.hit);
+      applyAttr(vbe.shaft, layout.shaft);
+      vbe.dots.forEach((node, i) => applyAttr(node, { cy: layout.dots[i] }));
+      vbe.arrows.forEach((node, i) => applyAttr(node, { d: layout.paths[i] }));
+      applyAttr(vbe.tag, { y: layout.tagY });
     }
   };
   const resetHoverGather = (immediate = false) => {
@@ -741,7 +716,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       const sel = appendNode(layer, node);
       const rawDomNode = sel.node();
       if (node.attrs?.["data-ctx-lineage"] != null) {
-        hoverLabelByLin.set(String(node.attrs["data-ctx-lineage"]), rawDomNode);
+        hoverLabelByUnit.set(String(node.attrs["data-gather-unit"] ?? node.attrs["data-ctx-lineage"]), rawDomNode);
       }
       if (node.attrs?.["data-gather-unit"] != null && rawDomNode) {
         const uk = String(node.attrs["data-gather-unit"]);
@@ -761,15 +736,10 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       let vbeSelf = null;
       if (meta.vbundle && rawDomNode) {
         const vb = meta.vbundle;
-        const dotUnits = (vb.dots || []).map((d) => (d.lineageId != null ? gatherModel.resolveUnitKey(d.lineageId, d.y) : null));
-        const arrowUnits = (vb.arrows || []).map((a) => (a.lineageId != null ? gatherModel.resolveUnitKey(a.lineageId, a.y) : null));
-        const allUnits = new Set([...dotUnits.filter(Boolean), ...arrowUnits.filter(Boolean)]);
         vbeSelf = {
           el: rawDomNode,
           vb,
-          dotUnits,
-          arrowUnits,
-          allUnits,
+          ...gatherModel.bundleUnits.get(vb),
           baseSelected: rawDomNode.classList.contains("is-vlink-strong"),
           hitRect: rawDomNode.querySelector("rect"),
           shaft: rawDomNode.querySelector(".tv-ov-vlink-shaft"),
@@ -821,13 +791,13 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
             vbe.el.classList.toggle("is-vlink-dim", on && !hit);
           }
         }
-        const lbl = hoverLabelByLin.get(linKey);
+        const lbl = hoverLabelByUnit.get(meta.gatherUnitKey ?? linKey);
         if (lbl) {
           lbl.classList.toggle("is-visible", on);
           lbl.style.display = on ? "block" : "none";
         }
       };
-      const suppressBandTip = Boolean(meta.pieces);
+      const showTip = (event) => showTooltip(event, pieceTip(meta, event, root, tip, view.tm.boundaryLabelOf));
       sel.on("mouseenter", (event) => {
         setCtxHover(true);
         if (meta.gatherUnitKey) {
@@ -835,12 +805,9 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         } else if (vbeSelf && activeGatherPlan && vbeSelf.allUnits.has(activeGatherPlan.hoveredUnitKey)) {
           if (gatherLeaveTimer) { clearTimeout(gatherLeaveTimer); gatherLeaveTimer = null; }
         }
-        if (suppressBandTip) hideTooltip();
-        else showTooltip(event, tip);
+        showTip(event);
       })
-        .on("mousemove", (event) => {
-          if (!suppressBandTip) showTooltip(event, tip);
-        })
+        .on("mousemove", showTip)
         .on("mouseleave", () => {
           setCtxHover(false);
           if (meta.gatherUnitKey || vbeSelf) scheduleHoverClear();
@@ -1081,7 +1048,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
 }
 
 function pieceTip(meta, event, root, fallback, fmt) {
-  if (!meta.pieces) return fallback;
+  if (!meta.pieces?.length) return fallback;
   const [px] = d3.pointer(event, root.node());
   const piece = meta.pieces.find((p) => px >= p.x0 - 1 && px <= p.x1 + 1) || meta.pieces[0];
   const hint = meta.isContext

@@ -13,12 +13,8 @@
  *    三司一级的「理欠司」）按 (hostLinId, lineageId) 独立编址，绝不误并跨千像素块。
  */
 
-/** 生成视觉实例唯一键：一级/原生条带为 String(linId)，二级抽屉子司为 d:<hostLinId>:<linId>。 */
-export function gatherUnitKeyOf(linId, hostLinId, rootId) {
-  if (linId == null) return null;
-  if (hostLinId != null && hostLinId !== rootId) return `d:${hostLinId}:${linId}`;
-  return String(linId);
-}
+import { gatherUnitKeyOf, ribbonEdges, ribbonUnits } from "./flow_geometry.js";
+export { gatherUnitKeyOf };
 
 /**
  * 从当前已求解的 track_view 几何构建原子纵向块与关联图。
@@ -116,54 +112,43 @@ export function buildHoverGatherModel(tm, geo) {
     map.get(b).add(a);
   };
 
+  // 模型与渲染共同消费已定位的实例，旧几何没有宿主键时才按坐标回查。
+  const bundleUnits = new Map();
+  const endpointKey = (p) => p.unitKey ?? (p.lineageId == null ? null : resolveUnitKey(p.lineageId, p.y));
   for (const vb of vbundles) {
-    const unitSet = new Set();
-    for (const d of vb.dots || []) {
-      if (d.lineageId == null) continue;
-      const uk = resolveUnitKey(d.lineageId, d.y);
-      if (uk) unitSet.add(uk);
-    }
-    for (const a of vb.arrows || []) {
-      if (a.lineageId == null) continue;
-      const uk = resolveUnitKey(a.lineageId, a.y);
-      if (uk) unitSet.add(uk);
-    }
-    // 兜底：若某些束仅记录 lineages
-    if (unitSet.size < 2) {
-      for (const lid of vb.lineages || []) {
-        const uk = resolveUnitKey(lid, vb.labelY);
-        if (uk) unitSet.add(uk);
+    const dotUnits = (vb.dots || []).map(endpointKey);
+    const arrowUnits = (vb.arrows || []).map(endpointKey);
+    const allUnits = new Set([...dotUnits, ...arrowUnits].filter(Boolean));
+    if (!allUnits.size) {
+      for (const id of vb.lineages || []) {
+        const key = resolveUnitKey(id, vb.labelY);
+        if (key) allUnits.add(key);
       }
     }
-    const arr = [...unitSet];
-    for (let i = 0; i < arr.length; i += 1) {
-      for (let j = i + 1; j < arr.length; j += 1) addAdj(vlinkAdj, arr[i], arr[j]);
+    bundleUnits.set(vb, { dotUnits, arrowUnits, allUnits });
+    if (vb.members?.length) {
+      for (const tr of vb.members) {
+        addAdj(vlinkAdj, tr.sourceUnitKey ?? resolveUnitKey(tr.source, vb.labelY),
+          tr.targetUnitKey ?? resolveUnitKey(tr.target, vb.labelY));
+      }
+    } else {
+      // 共用外部端点的合、分束没有画出主体，按同一事件的参与者关联。
+      const arr = [...allUnits];
+      for (let i = 0; i < arr.length; i += 1) {
+        for (let j = i + 1; j < arr.length; j += 1) addAdj(vlinkAdj, arr[i], arr[j]);
+      }
     }
   }
 
-  const solidRibbonPairs = [];
+  // 关系按实际承继对计算；共享轮廓的几何约束与有据关系分开。
+  const solidRibbonGroups = [];
   for (const rb of ribbons) {
-    if (rb.kind === "reorg_bundle" && Array.isArray(rb.group)) {
-      const members = new Set();
-      for (const tr of rb.group) {
-        const sk = tr.source != null ? String(tr.source) : null;
-        const tk = tr.target != null ? String(tr.target) : null;
-        if (sk && boundsByUnit.has(sk)) members.add(sk);
-        if (tk && boundsByUnit.has(tk)) members.add(tk);
-      }
-      const arr = [...members];
-      for (let i = 0; i < arr.length; i += 1) {
-        for (let j = i + 1; j < arr.length; j += 1) addAdj(ribbonAdj, arr[i], arr[j]);
-      }
-      continue;
+    for (const { source, target } of ribbonEdges(rb)) {
+      const a = String(source), b = String(target);
+      if (boundsByUnit.has(a) && boundsByUnit.has(b)) addAdj(ribbonAdj, a, b);
     }
-    const sk = rb.tr?.source != null ? String(rb.tr.source) : null;
-    const tk = rb.tr?.target != null ? String(rb.tr.target) : null;
-    if (sk && tk && sk !== tk && boundsByUnit.has(sk) && boundsByUnit.has(tk)) {
-      addAdj(ribbonAdj, sk, tk);
-      if (rb.kind === "port_flow" || rb.kind === "merge_fusion" || rb.kind === "split_fusion") {
-        solidRibbonPairs.push([sk, tk]);
-      }
+    if (["port_flow", "merge_fusion", "split_fusion", "reorg_bundle"].includes(rb.kind)) {
+      solidRibbonGroups.push(ribbonUnits(rb).filter(key => boundsByUnit.has(key)));
     }
   }
 
@@ -190,7 +175,9 @@ export function buildHoverGatherModel(tm, geo) {
     for (const kid of kids) unite(hostKey, kid);
   }
   // 3b) 同组实心 Port-Flow 流带相连的条带（如粮料院 3 行、八作司 3 行）合并为原子块
-  for (const [sk, tk] of solidRibbonPairs) unite(sk, tk);
+  for (const [first, ...rest] of solidRibbonGroups) {
+    for (const key of rest) unite(first, key);
+  }
   // 3c) 任意纵向重叠的条带（同行多段如 盐铁户部勾院/三司勾院/三司都勾院、或户部+左计司）合并为原子块
   const buildBlockList = () => {
     const byRep = new Map();
@@ -226,18 +213,10 @@ export function buildHoverGatherModel(tm, geo) {
     for (const uk of blk.units) blockIndexByUnit.set(uk, idx);
   });
 
-  // 为每个原子块记录槽步高 spanH（末块沿用前邻间距），保证任意连续区间内块重排总高度严格守恒、零碰撞
-  const lastBlockGap = blocks.length >= 2
-    ? Math.max(4, Math.min(14, blocks.at(-1).y0 - blocks.at(-2).y1))
-    : 6;
-  const spanH = blocks.map((blk, i) => (
-    i + 1 < blocks.length ? (blocks[i + 1].y0 - blk.y0) : (blk.y1 - blk.y0 + lastBlockGap)
-  ));
-
   return {
     rootId,
     blocks,
-    spanH,
+    bundleUnits,
     blockIndexByUnit,
     boundsByUnit,
     unitsByLin,
@@ -265,11 +244,35 @@ function buildDrawerRows(model, hostKey) {
       rows.push({ y0: b.y0, y1: b.y1, units: [uk] });
     }
   }
-  const lastRowGap = rows.length >= 2
-    ? Math.max(2, Math.min(12, rows.at(-1).y0 - rows.at(-2).y1))
-    : 4;
-  const dSpan = rows.map((r, i) => (i + 1 < rows.length ? (rows[i + 1].y0 - r.y0) : (r.y1 - r.y0 + lastRowGap)));
-  return { rows, dSpan };
+  return rows;
+}
+
+// 在锚点两侧分别稳定分区。空隙属于原位置，行高跟随内容，不补末行间距。
+// anchor=-1 / rows.length 分别表示来自抽屉上方 / 下方的外部锚点。
+function gatherRows(rows, anchor, peers, shifts, baseDy = 0) {
+  function pack(start, end, peersFirst) {
+    if (end - start < 2) return;
+    const hits = [], others = [];
+    for (let i = start; i < end; i++) {
+      const row = rows[i];
+      ([...row.units].some(key => peers.has(key)) ? hits : others).push(row);
+    }
+    if (!hits.length || !others.length) return;
+    const order = peersFirst ? [...hits, ...others] : [...others, ...hits];
+    let y = rows[start].y0;
+    for (let i = start; i < end; i++) {
+      const row = order[i - start];
+      const dy = baseDy + y - row.y0;
+      for (const key of row.units) {
+        if (Math.abs(dy) > 1e-6) shifts.set(key, dy);
+        else shifts.delete(key);
+      }
+      y += row.y1 - row.y0;
+      if (i + 1 < end) y += rows[i + 1].y0 - rows[i].y1;
+    }
+  }
+  pack(0, anchor, false);
+  pack(anchor + 1, rows.length, true);
 }
 
 /**
@@ -295,145 +298,21 @@ export function computeHoverGather(model, hoveredUnitOrLin) {
   const vPeers = new Set([uKey]);
   for (const nb of model.vlinkAdj.get(uKey) || []) vPeers.add(nb);
 
-  const rPeers = new Set([uKey]);
-  const q = [uKey];
-  while (q.length) {
-    const cur = q.shift();
-    for (const nb of model.ribbonAdj.get(cur) || []) {
-      if (!rPeers.has(nb)) {
-        rPeers.add(nb);
-        q.push(nb);
-      }
-    }
-  }
-
-  const allRelated = new Set([...vPeers, ...rPeers]);
+  const allRelated = new Set([...vPeers, ...(model.ribbonAdj.get(uKey) || [])]);
   if (allRelated.size < 2) return null;
 
-  const { blocks, spanH } = model;
-  const blockDy = new Map();
   const shiftByUnit = new Map();
-
-  // 1) 顶层原子块重排：仅当存在跨越至少 1 个无关中间块的竖向连线时才触发滑移
-  const relBelow = [];
-  const relAbove = [];
-  for (const peerKey of vPeers) {
-    const idx = model.blockIndexByUnit.get(peerKey);
-    if (idx == null || idx === anchorIdx) continue;
-    if (idx > anchorIdx && !relBelow.includes(idx)) relBelow.push(idx);
-    if (idx < anchorIdx && !relAbove.includes(idx)) relAbove.push(idx);
-  }
-  relBelow.sort((a, b) => a - b);
-  relAbove.sort((a, b) => a - b);
-
-  if (relBelow.length) {
-    const last = relBelow[relBelow.length - 1];
-    const relSet = new Set(relBelow);
-    const hasIntervening = relBelow.some((idx, i) => idx !== anchorIdx + 1 + i);
-    if (hasIntervening) {
-      const order = [...relBelow];
-      for (let i = anchorIdx + 1; i <= last; i += 1) {
-        if (!relSet.has(i)) order.push(i);
-      }
-      let cursorY = blocks[anchorIdx + 1].y0;
-      for (const idx of order) {
-        const dy = cursorY - blocks[idx].y0;
-        if (Math.abs(dy) > 0.5) {
-          blockDy.set(idx, dy);
-          for (const uk of blocks[idx].units) shiftByUnit.set(uk, dy);
-        }
-        cursorY += spanH[idx];
-      }
-    }
-  }
-
-  if (relAbove.length) {
-    const first = relAbove[0];
-    const relSet = new Set(relAbove);
-    const hasIntervening = relAbove.some((idx, i) => idx !== anchorIdx - relAbove.length + i);
-    if (hasIntervening) {
-      const order = [];
-      for (let i = first; i < anchorIdx; i += 1) {
-        if (!relSet.has(i)) order.push(i);
-      }
-      for (const idx of relAbove) order.push(idx);
-      let cursorY = blocks[first].y0;
-      for (const idx of order) {
-        const dy = cursorY - blocks[idx].y0;
-        if (Math.abs(dy) > 0.5) {
-          blockDy.set(idx, dy);
-          for (const uk of blocks[idx].units) shiftByUnit.set(uk, dy);
-        }
-        cursorY += spanH[idx];
-      }
-    }
-  }
-
-  // 2a) 若悬停条带在展开抽屉内部，且同抽屉内还有其他竖向关联子司，保持悬停行 dy = 0 并将同抽屉关联子司拉近贴合
-  const anchorDrawerHost = model.drawerHostOfUnit.get(uKey) || null;
-  if (anchorDrawerHost) {
-    const { rows, dSpan } = buildDrawerRows(model, anchorDrawerHost);
-    const rowIdxOf = (uk) => rows.findIndex((r) => r.units.includes(uk));
-    const dAnchor = rowIdxOf(uKey);
-    if (dAnchor >= 0 && rows.length >= 3) {
-      const dBelow = [...new Set([...vPeers].map(rowIdxOf).filter((i) => i > dAnchor))].sort((a, b) => a - b);
-      const dAbove = [...new Set([...vPeers].map(rowIdxOf).filter((i) => i >= 0 && i < dAnchor))].sort((a, b) => a - b);
-      if (dBelow.length && dBelow.some((idx, i) => idx !== dAnchor + 1 + i)) {
-        const last = dBelow[dBelow.length - 1];
-        const relSet = new Set(dBelow);
-        const order = [...dBelow];
-        for (let i = dAnchor + 1; i <= last; i += 1) if (!relSet.has(i)) order.push(i);
-        let cy = rows[dAnchor + 1].y0;
-        for (const idx of order) {
-          const dy = cy - rows[idx].y0;
-          if (Math.abs(dy) > 0.5) for (const uk of rows[idx].units) shiftByUnit.set(uk, dy);
-          cy += dSpan[idx];
-        }
-      }
-      if (dAbove.length && dAbove.some((idx, i) => idx !== dAnchor - dAbove.length + i)) {
-        const first = dAbove[0];
-        const relSet = new Set(dAbove);
-        const order = [];
-        for (let i = first; i < dAnchor; i += 1) if (!relSet.has(i)) order.push(i);
-        for (const idx of dAbove) order.push(idx);
-        let cy = rows[first].y0;
-        for (const idx of order) {
-          const dy = cy - rows[idx].y0;
-          if (Math.abs(dy) > 0.5) for (const uk of rows[idx].units) shiftByUnit.set(uk, dy);
-          cy += dSpan[idx];
-        }
-      }
-    }
-  }
-
-  // 2b) 非锚点展开抽屉（如悬停「三司都勾院」时的「户部」抽屉，或悬停「户部勾院」时的「盐铁部」抽屉）：
-  //     把该抽屉内与悬停相连的子司滑贴至面向锚点的一端（抽屉在上方则贴底，抽屉在下方则贴顶），最大限度缩短连线
-  for (const [hostKey] of model.drawerChildrenByHost) {
+  gatherRows(model.blocks, anchorIdx, vPeers, shiftByUnit);
+  for (const [hostKey, children] of model.drawerChildrenByHost) {
     const hIdx = model.blockIndexByUnit.get(hostKey);
-    if (hIdx == null || hIdx === anchorIdx) continue;
-    const { rows, dSpan } = buildDrawerRows(model, hostKey);
-    if (rows.length < 2) continue;
-    const hitRowIdxs = [];
-    rows.forEach((r, i) => {
-      if (r.units.some((uk) => vPeers.has(uk))) hitRowIdxs.push(i);
-    });
-    if (!hitRowIdxs.length || hitRowIdxs.length === rows.length) continue;
-    const hitSet = new Set(hitRowIdxs);
-    const pushToBottom = hIdx < anchorIdx;
-    const nonHits = [];
-    for (let i = 0; i < rows.length; i += 1) if (!hitSet.has(i)) nonHits.push(i);
-    const order = pushToBottom ? [...nonHits, ...hitRowIdxs] : [...hitRowIdxs, ...nonHits];
-    const baseBlockDy = blockDy.get(hIdx) || 0;
-    let cy = rows[0].y0;
-    for (const idx of order) {
-      const innerDy = cy - rows[idx].y0;
-      const totalDy = baseBlockDy + innerDy;
-      for (const uk of rows[idx].units) {
-        if (Math.abs(totalDy) > 0.5) shiftByUnit.set(uk, totalDy);
-        else shiftByUnit.delete(uk);
-      }
-      cy += dSpan[idx];
+    if (hIdx == null || ![...children].some(key => vPeers.has(key))) continue;
+    const rows = buildDrawerRows(model, hostKey);
+    let anchor = hIdx < anchorIdx ? rows.length : -1;
+    if (hIdx === anchorIdx) {
+      anchor = rows.findIndex(row => row.units.includes(uKey));
+      if (anchor < 0) continue;
     }
+    gatherRows(rows, anchor, vPeers, shiftByUnit, shiftByUnit.get(hostKey) || 0);
   }
 
   // 3) 包含在已展开抽屉中的高亮子司，其抽屉外框本身保持清晰不暗淡

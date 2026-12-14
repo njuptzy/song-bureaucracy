@@ -137,12 +137,12 @@ export function buildOverviewClusters(datedItems = [], {
   for (const tr of winTrans) addEtEdge(tr.source, tr.target);
   const sharedMidMap = new Map();
   for (const it of remAfterCoupled) {
-    for (const ev of it.structEvents || []) {
-      if (ev.partnerLinId == null || remIds.has(ev.partnerLinId) || claimed.has(ev.partnerLinId)) continue;
+    for (const partner of (it.structEvents || []).flatMap(ev => ev.partnerLinIds)) {
+      if (partner == null || remIds.has(partner) || claimed.has(partner)) continue;
       // 允许经由共同的二级伙伴把同层 L1 机构（如三司勾院与三司都勾院）归入同一 L1 变化团并排紧邻，
       // 严禁把二级子机构本身拉入 L1（collectOneHopPartners 内仍严格受 isCrossLayerChild 门禁约束）
-      if (!sharedMidMap.has(ev.partnerLinId)) sharedMidMap.set(ev.partnerLinId, []);
-      const arr = sharedMidMap.get(ev.partnerLinId);
+      if (!sharedMidMap.has(partner)) sharedMidMap.set(partner, []);
+      const arr = sharedMidMap.get(partner);
       if (!arr.includes(it.lineageId)) arr.push(it.lineageId);
     }
   }
@@ -220,7 +220,7 @@ export function buildOverviewClusters(datedItems = [], {
     if (!coreHubChildIds.size) return false;
     for (const sid of spec.focusSeedIds || []) {
       const it = byIdMap.get(sid);
-      if ((it?.structEvents || []).some((ev) => coreHubChildIds.has(ev.partnerLinId))) return true;
+      if ((it?.structEvents || []).some((ev) => ev.partnerLinIds.some(id => coreHubChildIds.has(id)))) return true;
     }
     return false;
   };

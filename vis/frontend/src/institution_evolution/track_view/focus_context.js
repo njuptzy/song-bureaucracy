@@ -90,6 +90,7 @@ function buildHostContextItems({
       direction,
       partnerLinId,
       partnerTitle,
+      edge: tr,
     });
   };
   for (const tr of transitions) {
@@ -190,21 +191,22 @@ function buildHostContextItems({
 
     const rawStructEvs = (structEventsByLin.get(id) || [])
       .filter((ev) => ev.moment >= hostMinStart - MOMENT_EPS && ev.moment <= hostMaxEnd + MOMENT_EPS)
+      // 来源取变革前，去向取变革后。不能把转出本宿主后的变化挂回旧抽屉。
+      .filter(({ moment, direction, edge }) => spans.some((s) => direction === "out"
+        ? s.entityId === edge.sourceEntity && s.start < moment - MOMENT_EPS && s.end >= moment - MOMENT_EPS
+        : s.entityId === edge.targetEntity && s.start <= moment + MOMENT_EPS && s.end > moment + MOMENT_EPS))
       .sort((a, b) => a.moment - b.moment);
     const structEvents = [];
     for (const ev of rawStructEvs) {
       const existing = structEvents.find((prev) =>
         ev.eventId != null && prev.eventId === ev.eventId && Math.abs(prev.moment - ev.moment) <= MOMENT_EPS && prev.shape === ev.shape && prev.direction === ev.direction);
-      if (existing) {
-        if (ev.partnerTitle && !existing.partners.includes(ev.partnerTitle)) {
-          existing.partners.push(ev.partnerTitle);
-        }
-      } else {
-        structEvents.push({
-          ...ev,
-          partners: ev.partnerTitle ? [ev.partnerTitle] : [],
-        });
-      }
+      // 同一事件合并标签，逐边保留身份和出处。两个同名后继仍是两个端点。
+      const { edge, partnerLinId, partnerTitle, ...info } = ev;
+      const event = existing || { ...info, members: [], partnerLinIds: [], partners: [] };
+      if (!existing) structEvents.push(event);
+      event.members.push(edge);
+      if (!event.partnerLinIds.includes(partnerLinId)) event.partnerLinIds.push(partnerLinId);
+      if (partnerTitle && !event.partners.includes(partnerTitle)) event.partners.push(partnerTitle);
     }
     const renameMoments = [];
     for (let i = 1; i < spans.length; i += 1) {

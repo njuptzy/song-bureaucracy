@@ -2,6 +2,33 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildHoverGatherModel, computeHoverGather, gatherUnitKeyOf } from "../../src/institution_evolution/track_view/hover_gather.js";
 import { prepareTrackView } from "../../src/institution_evolution/track_view/pipeline.js";
+import { verticalGeometry } from "../../src/institution_evolution/track_view/flow_geometry.js";
+
+test("多对多改置整体移动，悬停只关联有据端点，紧凑行和不等行高保持边界", () => {
+  const members = [[3, 5], [4, 6], [3, 6]].map(([source, target]) => ({ source, target }));
+  const row = (id, y, h) => ({ band: { lineage: { id, role: "peer" } }, pieces: [{ y, h }] });
+  const geo = {
+    runGeoms: [row(2, 0, 10), row(7, 11, 10), row(3, 22, 12), row(5, 22, 12), row(4, 35, 8), row(6, 35, 8)],
+    ribbons: [{ kind: "reorg_bundle", tr: members[0], members }],
+    contextLayout: { clusterVerticalBundles: [{ dots: [{ lineageId: 2, y: 10 }], arrows: [{ lineageId: 5, y: 22 }] }] },
+  };
+  const model = buildHoverGatherModel({ rootLineageId: 1 }, geo);
+  const plan = computeHoverGather(model, "2");
+  assert.deepEqual(["3", "4", "5", "6"].map(id => plan.shiftByUnit.get(id)), [-11, -11, -11, -11]);
+  assert.equal(plan.shiftByUnit.get("7") + 21, 43);
+  assertBlocksDisjoint(model, plan);
+  assert.deepEqual(computeHoverGather(model, "4").relatedUnits, new Set(["4", "6"]));
+});
+
+test("共源分拆的空心圆和标签始终居中，复位还原首帧", () => {
+  const vb = { mode: "co_split", px: 80, minY: 30, maxY: 120, labelY: 75,
+    dots: [{ lineageId: null, y: 75 }], arrows: [{ y: 30, dir: -1 }, { y: 120, dir: 1 }] };
+  const before = verticalGeometry(vb);
+  const moved = verticalGeometry(vb, [0], [0, -60]);
+  assert.equal(moved.dots[0], 45);
+  assert.equal(moved.tagY, before.tagY - 30);
+  assert.deepEqual(verticalGeometry(vb, [0], [0, 0]), before);
+});
 
 function assertBlocksDisjoint(model, plan) {
   const shifted = model.blocks.map((blk, idx) => {

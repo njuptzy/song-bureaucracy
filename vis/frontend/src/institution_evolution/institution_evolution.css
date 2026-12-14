@@ -1037,7 +1037,9 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 #chart.has-vlink-gather .tv-connector:not(.is-gather-peer) {
   opacity: 0.1;
 }
-#chart.has-vlink-gather .tv-gather-split-ribbon {
+#chart.has-vlink-gather .is-gather-split-ribbon {
+  pointer-events: none;
+  visibility: hidden;
   opacity: 0 !important;
 }
 #chart.has-vlink-gather .tv-ov-vlink-bundle.is-vlink-dim {

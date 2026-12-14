@@ -11,6 +11,7 @@ import { placeRuleMarks } from "./rule_marks.js";
 import { computeTopologicalOrder, realSegsOf } from "./lane_order.js";
 import { computeSliceThickness } from "./slice_thickness.js";
 import { solvePortFlows, sCurve, sCurveYAt } from "./port_flow.js";
+import { gatherUnitKeyOf, ribbonEdges } from "./flow_geometry.js";
 import { GEO } from "./layout.js";
 
 export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, textWidth, xray = false, showFooterNotes = true, GEO: G = GEO }) {
@@ -1032,113 +1033,134 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           : "merge"
     );
 
-    // 移植并精炼早期直属版竖向分束演变连线（sansi_ribbon.js L2412–2494）：
-    // 竖直落在演变时刻，来源圆点 ●、目标箭头 ▾/▴；合并实线、分拆虚线、改置石青虚线；默认细淡，悬停高亮并现单字「合/分/改」。
+    const unitOf = entry => gatherUnitKeyOf(entry.item.lineageId, entry.hostLinId, tm.rootLineageId);
+    // 宿主有效性已在日级筛选。月级投影只在有效切片中定位，不吸附到远处的旧实例。
+    const anchorPiece = (entry, moment, prefer, entity) => {
+      const pieces = entry.pieces.filter(p => (entity == null || (p.entityId ?? p.seg?.entityId) === entity)
+        && p.t0 <= moment + EPS_T && p.t1 >= moment - EPS_T);
+      return pieces.find(p => prefer === "end" ? p.t0 < moment - EPS_T : p.t1 > moment + EPS_T) || pieces[0];
+    };
+    const sameEvent = (a,b) => a.eventId != null && a.eventId === b.eventId
+      && (a.sourceMoment ?? a.moment) === (b.sourceMoment ?? b.moment);
+
+    const groupEdges = (edges, touches) => {
+      const used = new Set();
+      const groups = [];
+      for (const edge of edges) {
+        if (used.has(edge)) continue;
+        const group = [edge];
+        groups.push(group);
+        used.add(edge);
+        for (const current of group) {
+          for (const other of edges) {
+            if (used.has(other) || current.kind !== other.kind || !sameEvent(current, other)) continue;
+            if (!touches(current, other)) continue;
+            group.push(other);
+            used.add(other);
+          }
+        }
+      }
+      return groups;
+    };
+    // 平铺和抽屉均从原始承继边取端点，事件、关系及宿主身份不从标签和像素反推。
+    const collectFlows = (origins, visible) => {
+      const entries = new Map();
+      for (const e of visible) {
+        const id = e.item.lineageId;
+        if (!entries.has(id)) entries.set(id, []);
+        entries.get(id).push(e);
+      }
+      const flows = new Map();
+      for (const e of origins) {
+        for (const ev of e.item.structEvents || []) {
+          const out = ev.direction === "out";
+          for (const tr of ev.members) {
+            const partnerId = out ? tr.target : tr.source;
+            if (partnerId === e.item.lineageId) continue;
+            const candidates = (entries.get(partnerId) || []).filter(other => {
+              if (!other.isNativeBand && !other.item.structEvents.some(record => record.members.some(edge => edge.key === tr.key))) return false;
+              return anchorPiece(other, ev.moment, out ? "start" : "end", out ? tr.targetEntity : tr.sourceEntity);
+            });
+            const peer = candidates.find(other => other.hostLinId === e.hostLinId)
+              || candidates.find(other => other.isNativeBand || other.hostLinId === tm.rootLineageId)
+              || (candidates.length === 1 ? candidates[0] : null);
+            if (!peer) continue;
+            const sourceUnitKey = unitOf(out ? e : peer);
+            const targetUnitKey = unitOf(out ? peer : e);
+            const key = JSON.stringify([tr.key, sourceUnitKey, targetUnitKey]);
+            flows.set(key, { ...tr, sourceUnitKey, targetUnitKey, moment: ev.moment, sourceMoment: tr.moment });
+          }
+        }
+      }
+      return [...flows.values()];
+    };
     const buildTrayVerticalBundles = (trk, expandedEntries, minX, maxX) => {
       const entryByLin = new Map(expandedEntries.map((e) => [e.item.lineageId, e]));
-      const anchorPiece = (entry, moment, prefer) => {
-        const pcs = [...(entry.pieces || [])].sort((a, b) => a.x0 - b.x0);
-        if (!pcs.length) return null;
-        if (prefer === "end") {
-          const hit = pcs.find((p) => Math.abs(p.t1 - moment) <= 1.5);
-          if (hit) return hit;
-        } else if (prefer === "start") {
-          const hit = pcs.find((p) => Math.abs(p.t0 - moment) <= 1.5);
-          if (hit) return hit;
-        }
-        const spanHit = pcs.find((p) => moment >= p.t0 - 1.5 && moment <= p.t1 + 1.5);
-        if (spanHit) return spanHit;
-        return pcs.reduce((best, cur) => (
-          Math.min(Math.abs(cur.t0 - moment), Math.abs(cur.t1 - moment))
-          < Math.min(Math.abs(best.t0 - moment), Math.abs(best.t1 - moment)) ? cur : best
-        ), pcs[0]);
-      };
+      const entryByUnit = new Map(expandedEntries.map(e => [unitOf(e), e]));
       const clampX = (px) => Math.max(minX + 1, Math.min(maxX - 1, px));
 
       const directEdges = [];
       for (const tr of trk.internalFlows || []) {
-        const sE = entryByLin.get(tr.source);
-        const tE = entryByLin.get(tr.target);
-        if (!sE || !tE || Math.abs(sE.y - tE.y) < 1) continue;
-        const sPc = anchorPiece(sE, tr.moment, "end");
-        const tPc = anchorPiece(tE, tr.moment, "start");
-        if (!sPc || !tPc) continue;
+        const sE = tr.sourceUnitKey ? entryByUnit.get(tr.sourceUnitKey) : entryByLin.get(tr.source);
+        const tE = tr.targetUnitKey ? entryByUnit.get(tr.targetUnitKey) : entryByLin.get(tr.target);
+        if (!sE || !tE) continue;
+        const sPc = anchorPiece(sE, tr.moment, "end", tr.sourceEntity);
+        const tPc = anchorPiece(tE, tr.moment, "start", tr.targetEntity);
+        if (!sPc || !tPc || Math.abs(sPc.y - tPc.y) < 1) continue;
         const rawX = x(tr.moment);
         const sAtEnd = Math.abs(sPc.x1 - rawX) <= 6;
         const tAtStart = Math.abs(tPc.x0 - rawX) <= 6;
         const px = clampX((sAtEnd && tAtStart) ? (sPc.x1 + tPc.x0) / 2 : (tAtStart ? tPc.x0 : sAtEnd ? sPc.x1 : rawX));
         directEdges.push({
-          source: tr.source,
-          target: tr.target,
+          ...tr,
+          member: tr,
           sE,
           tE,
           sPc,
           tPc,
           px,
-          moment: tr.moment,
           kind: classifyLinkKind(tr.shape),
-          shape: tr.shape,
           sTitle: sE.item.shortLabel,
           tTitle: tE.item.shortLabel,
         });
       }
 
-      const usedEdge = new Set();
       const bundles = [];
-      for (let i = 0; i < directEdges.length; i += 1) {
-        if (usedEdge.has(i)) continue;
-        const group = [directEdges[i]];
-        usedEdge.add(i);
-        let grew = true;
-        while (grew) {
-          grew = false;
-          for (let j = 0; j < directEdges.length; j += 1) {
-            if (usedEdge.has(j)) continue;
-            const cand = directEdges[j];
-            const touches = group.some((g) => (
-              g.kind === cand.kind
-              && Math.abs(g.px - cand.px) <= 5.5
-              && (g.source === cand.source || g.target === cand.target || g.source === cand.target || g.target === cand.source)
-            ));
-            if (touches) {
-              group.push(cand);
-              usedEdge.add(j);
-              grew = true;
-            }
-          }
-        }
+      const directGroups = groupEdges(directEdges, (a, b) =>
+        a.sE === b.sE || a.tE === b.tE || a.sE === b.tE || a.tE === b.sE);
+      for (const group of directGroups) {
         const px = group.reduce((acc, g) => acc + g.px, 0) / group.length;
         const kind = group[0].kind;
         const moment = group[0].moment;
         const srcMap = new Map();
         const tgtMap = new Map();
         for (const ed of group) {
-          if (!srcMap.has(ed.source)) srcMap.set(ed.source, { entry: ed.sE, pc: ed.sPc, title: ed.sTitle });
-          if (!tgtMap.has(ed.target)) tgtMap.set(ed.target, { entry: ed.tE, pc: ed.tPc, title: ed.tTitle });
+          srcMap.set(unitOf(ed.sE), { entry: ed.sE, pc: ed.sPc, title: ed.sTitle });
+          tgtMap.set(unitOf(ed.tE), { entry: ed.tE, pc: ed.tPc, title: ed.tTitle });
         }
         const srcList = [...srcMap.values()];
         const tgtList = [...tgtMap.values()];
         const dots = srcList.map(({ entry, pc }) => {
-          const cy = entry.y + entry.h / 2;
+          const cy = pc.y + pc.h / 2;
           const onWall = Math.abs(px - pc.x1) <= 4.5 || Math.abs(px - pc.x0) <= 4.5;
           const nearestTgt = tgtList.reduce((best, cur) => (
-            Math.abs((cur.entry.y + cur.entry.h / 2) - cy) < Math.abs((best.entry.y + best.entry.h / 2) - cy) ? cur : best
+            Math.abs((cur.pc.y + cur.pc.h / 2) - cy) < Math.abs((best.pc.y + best.pc.h / 2) - cy) ? cur : best
           ), tgtList[0]);
-          const dir = Math.sign((nearestTgt.entry.y + nearestTgt.entry.h / 2) - cy) || 1;
+          const dir = Math.sign((nearestTgt.pc.y + nearestTgt.pc.h / 2) - cy) || 1;
           return {
-            lineageId: entry.item.lineageId,
-            y: onWall ? cy : (dir > 0 ? entry.y + entry.h : entry.y),
+            lineageId: entry.item.lineageId, unitKey: unitOf(entry),
+            y: onWall ? cy : (dir > 0 ? pc.y + pc.h : pc.y),
           };
         });
-        const arrows = tgtList.map(({ entry }) => {
-          const cy = entry.y + entry.h / 2;
+        const arrows = tgtList.map(({ entry, pc }) => {
+          const cy = pc.y + pc.h / 2;
           const nearestSrc = srcList.reduce((best, cur) => (
-            Math.abs((cur.entry.y + cur.entry.h / 2) - cy) < Math.abs((best.entry.y + best.entry.h / 2) - cy) ? cur : best
+            Math.abs((cur.pc.y + cur.pc.h / 2) - cy) < Math.abs((best.pc.y + best.pc.h / 2) - cy) ? cur : best
           ), srcList[0]);
-          const dir = Math.sign(cy - (nearestSrc.entry.y + nearestSrc.entry.h / 2)) || 1;
+          const dir = Math.sign(cy - (nearestSrc.pc.y + nearestSrc.pc.h / 2)) || 1;
           return {
-            lineageId: entry.item.lineageId,
-            y: dir > 0 ? entry.y : entry.y + entry.h,
+            lineageId: entry.item.lineageId, unitKey: unitOf(entry),
+            y: dir > 0 ? pc.y : pc.y + pc.h,
             dir,
           };
         });
@@ -1153,6 +1175,8 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         bundles.push({
           clusterKey: trk.key,
           mode: "direct",
+          moment, sourceMoment: group[0].sourceMoment, eventId: group[0].eventId,
+          members: group.map(g => g.member),
           kind,
           tag,
           px,
@@ -1161,7 +1185,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           dots,
           arrows,
           labelY: firstArr ? firstArr.y - firstArr.dir * 6 : (minY + maxY) / 2,
-          lineages: [...new Set([...srcMap.keys(), ...tgtMap.keys()])],
+          lineages: [...new Set(group.flatMap(g => [g.source, g.target]))],
           title: `${tm.labelOf(moment)} · ${srcNames} → ${tgtNames}`,
           tip: `${tm.labelOf(moment)} · ${srcNames} ${verb} ${tgtNames} ｜ 单击条带查看完整演变拓扑`,
         });
@@ -1199,7 +1223,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             const onWall = pc && (Math.abs(px - pc.x1) <= 4.5 || Math.abs(px - pc.x0) <= 4.5);
             const dir = idx === 0 ? 1 : -1;
             return {
-              lineageId: m.item.lineageId,
+              lineageId: m.item.lineageId, unitKey: unitOf(m),
               y: onWall ? (m.y + m.h / 2) : (dir > 0 ? m.y + m.h : m.y),
             };
           });
@@ -1226,7 +1250,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             const cy = m.y + m.h / 2;
             const dir = cy < yMidAll ? -1 : 1;
             return {
-              lineageId: m.item.lineageId,
+              lineageId: m.item.lineageId, unitKey: unitOf(m),
               y: dir > 0 ? m.y : m.y + m.h,
               dir,
             };
@@ -1256,31 +1280,19 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     const emitFlatVerticalBundles = (entries, keyPrefix, minX, maxX) => {
       if (entries.length < 2) return;
       const entryByLin = new Map(entries.map((e) => [e.item.lineageId, e]));
-      const flatFlows = [];
-      for (const e of entries) {
-        for (const ev of e.item.structEvents || []) {
-          if (ev.direction !== "out" || !entryByLin.has(ev.partnerLinId) || ev.partnerLinId === e.item.lineageId) continue;
-          flatFlows.push({
-            source: e.item.lineageId,
-            target: ev.partnerLinId,
-            moment: ev.moment,
-            shape: ev.shape || "merge_synth",
-            label: ev.label || "",
-          });
-        }
-      }
+      const flatFlows = collectFlows(entries, entries);
       if (!flatFlows.length) return;
       const directed = [];
       const seenMutual = new Set();
       for (const f of flatFlows) {
         const isMutual = flatFlows.some((rev) => (
-          rev !== f && rev.source === f.target && rev.target === f.source && Math.abs(rev.moment - f.moment) < 0.1
+          rev !== f && rev.source === f.target && rev.target === f.source && sameEvent(rev, f)
         ));
         if (!isMutual) {
           directed.push(f);
           continue;
         }
-        const pairKey = `${Math.min(f.source, f.target)}:${Math.max(f.source, f.target)}@${f.moment.toFixed(2)}`;
+        const pairKey = JSON.stringify([f.eventId, f.sourceMoment, Math.min(f.source, f.target), Math.max(f.source, f.target)]);
         if (seenMutual.has(pairKey)) continue;
         seenMutual.add(pairKey);
         const eA = entryByLin.get(f.source), eB = entryByLin.get(f.target);
@@ -1296,14 +1308,16 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         clusterVerticalBundles.push({
           clusterKey: `${keyPrefix}:mutual`,
           mode: "mutual",
+          eventId: f.eventId, moment: f.moment, sourceMoment: f.sourceMoment,
+          members: flatFlows.filter(e => sameEvent(e, f) && ((e.source === f.source && e.target === f.target) || (e.source === f.target && e.target === f.source))),
           kind,
           tag: kind === "reorg" ? "改" : kind === "split" ? "分" : "合",
           px,
           minY: yTop,
           maxY: yBot,
           dots: [
-            { lineageId: topE.item.lineageId, y: yTop },
-            { lineageId: botE.item.lineageId, y: yBot },
+            { lineageId: topE.item.lineageId, unitKey: unitOf(topE), y: yTop },
+            { lineageId: botE.item.lineageId, unitKey: unitOf(botE), y: yBot },
           ],
           arrows: [],
           labelY: (yTop + yBot) / 2,
@@ -1654,18 +1668,16 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const resolveCrossAnchor = (linId, trkKey, moment, prefer) => {
           const entry = expandedEntryByLin.get(linId);
           if (entry && entry.pieces?.length) {
-            const pcs = [...entry.pieces].sort((a, b) => a.x0 - b.x0);
-            const hit = prefer === "end"
-              ? pcs.find((p) => Math.abs(p.t1 - moment) <= 1.5)
-              : pcs.find((p) => Math.abs(p.t0 - moment) <= 1.5);
-            const pc = hit || pcs.find((p) => moment >= p.t0 - 1.5 && moment <= p.t1 + 1.5) || pcs[0];
+            const pc = anchorPiece(entry, moment, prefer);
+            if (!pc) return null;
             return {
               anchorKey: `lin:${linId}`,
+              unitKey: unitOf(entry),
               lineageId: linId,
               trackKey: trkKey,
               title: entry.item.shortLabel,
-              y: entry.y,
-              h: entry.h,
+              y: pc.y,
+              h: pc.h,
               x0: pc.x0,
               x1: pc.x1,
             };
@@ -1673,10 +1685,8 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const trk = geomByTrackKey.get(trkKey);
           if (!trk) return null;
           const segs = trk.cardSegs?.length ? trk.cardSegs : [{ x0: trk.x0, x1: trk.x1, start: trk.start, end: trk.end }];
-          const hit = prefer === "end"
-            ? segs.find((s) => Math.abs(s.end - moment) <= 1.8)
-            : segs.find((s) => Math.abs(s.start - moment) <= 1.8);
-          const seg = hit || segs.find((s) => moment >= s.start - 1.8 && moment <= s.end + 1.8) || segs[0];
+          const seg = segs.find(s => moment >= s.start - EPS_T && moment <= s.end + EPS_T);
+          if (!seg) return null;
           return {
             anchorKey: `trk:${trkKey}`,
             lineageId: linId,
@@ -1700,35 +1710,16 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const px = Math.max(insetL + 1, Math.min(insetR - 1, (sAtEnd && tAtStart) ? (sa.x1 + ta.x0) / 2 : (tAtStart ? ta.x0 : sAtEnd ? sa.x1 : rawX)));
           rawCross.push({
             ...cl,
+            member: { ...cl, sourceUnitKey: sa.unitKey, targetUnitKey: ta.unitKey },
             sa,
             ta,
             px,
             kind: classifyLinkKind(cl.shape),
           });
         }
-        const usedCross = new Set();
-        for (let i = 0; i < rawCross.length; i += 1) {
-          if (usedCross.has(i)) continue;
-          const grp = [rawCross[i]];
-          usedCross.add(i);
-          let grew = true;
-          while (grew) {
-            grew = false;
-            for (let j = 0; j < rawCross.length; j += 1) {
-              if (usedCross.has(j)) continue;
-              const cand = rawCross[j];
-              const touches = grp.some((g) => (
-                g.kind === cand.kind
-                && Math.abs(g.px - cand.px) <= 6
-                && (g.sa.anchorKey === cand.sa.anchorKey || g.ta.anchorKey === cand.ta.anchorKey)
-              ));
-              if (touches) {
-                grp.push(cand);
-                usedCross.add(j);
-                grew = true;
-              }
-            }
-          }
+        const crossGroups = groupEdges(rawCross, (a, b) =>
+          a.sa.anchorKey === b.sa.anchorKey || a.ta.anchorKey === b.ta.anchorKey);
+        for (const grp of crossGroups) {
           const px = grp.reduce((acc, g) => acc + g.px, 0) / grp.length;
           const kind = grp[0].kind;
           const moment = grp[0].moment;
@@ -1754,7 +1745,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             ), tgtList[0]);
             const dir = Math.sign((nearest.y + nearest.h / 2) - cy) || 1;
             return {
-              lineageId: s.lineageId,
+              lineageId: s.lineageId, unitKey: s.unitKey,
               y: onWall ? cy : (dir > 0 ? s.y + s.h : s.y),
             };
           });
@@ -1765,7 +1756,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             ), srcList[0]);
             const dir = Math.sign(cy - (nearest.y + nearest.h / 2)) || 1;
             return {
-              lineageId: t.lineageId,
+              lineageId: t.lineageId, unitKey: t.unitKey,
               y: dir > 0 ? t.y : t.y + t.h,
               dir,
             };
@@ -1782,6 +1773,8 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             clusterKey: [...allTrkKeys].join(","),
             trackKeys: [...allTrkKeys],
             mode: "cross_track",
+            moment, sourceMoment: grp[0].sourceMoment, eventId: grp[0].eventId,
+            members: grp.map(g => g.member),
             kind,
             tag,
             px,
@@ -1956,56 +1949,28 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       (e) => e.pieces.length && !e.isCompressed && (!root || e.hostLinId !== root.id),
     );
     if (openDrawerEntries.length) {
-      const visibleAnchorByLin = new Map();
+      const nativeByLin = new Map();
       for (const rg of runGeoms) {
         const lin = rg.band.lineage;
         if (!lin || lin.role === "root" || lin.role === "frame") continue;
-        const realPcs = rg.pieces.filter((p) => !p.stub);
-        if (!realPcs.length) continue;
-        const prev = visibleAnchorByLin.get(lin.id);
-        const mappedPcs = realPcs.map((p) => ({ t0: p.t0, t1: p.t1, x0: p.x0, x1: p.x1, y: p.y, h: p.h }));
-        if (prev) {
-          prev.pieces.push(...mappedPcs);
-        } else {
-          visibleAnchorByLin.set(lin.id, {
-            item: { lineageId: lin.id, shortLabel: realPcs[0].seg?.label || lin.label || "" },
-            y: realPcs[0].y,
-            h: realPcs[0].h,
-            pieces: mappedPcs,
-            isNativeBand: true,
-          });
-        }
+        const pieces = rg.pieces.filter(p => !p.stub);
+        if (!pieces.length) continue;
+        if (!nativeByLin.has(lin.id)) nativeByLin.set(lin.id, {
+          item: { lineageId: lin.id, shortLabel: pieces[0].seg?.label || lin.label || "" },
+          pieces: [], isNativeBand: true,
+        });
+        nativeByLin.get(lin.id).pieces.push(...pieces);
       }
-      for (const e of itemGeoms.values()) {
-        if (!e.pieces.length || e.isCompressed) continue;
-        visibleAnchorByLin.set(e.item.lineageId, e);
-      }
+      const visible = [...nativeByLin.values(), ...[...itemGeoms.values()].filter(e => e.pieces.length && !e.isCompressed)];
       const rootBoundsL = rootRuns.length ? Math.min(...rootRuns.map((r) => r.x0)) + 6 : plotLeft;
       const rootBoundsR = rootRuns.length ? Math.max(...rootRuns.map((r) => r.x1)) - 6 : plotRight;
-      const drawerFlows = [];
-      const seenDrawerEdge = new Set();
-      for (const e of openDrawerEntries) {
-        for (const ev of e.item.structEvents || []) {
-          if (ev.partnerLinId == null || ev.partnerLinId === e.item.lineageId) continue;
-          if (!visibleAnchorByLin.has(ev.partnerLinId)) continue;
-          const src = ev.direction === "out" ? e.item.lineageId : ev.partnerLinId;
-          const tgt = ev.direction === "out" ? ev.partnerLinId : e.item.lineageId;
-          const key = `${src}:${tgt}@${Math.round((ev.moment ?? 0) * 100)}`;
-          if (seenDrawerEdge.has(key)) continue;
-          seenDrawerEdge.add(key);
-          drawerFlows.push({
-            source: src,
-            target: tgt,
-            moment: ev.moment,
-            shape: ev.shape || (ev.direction === "out" ? "merge_synth" : "split_whole"),
-            label: ev.label || "",
-          });
-        }
-      }
+      // 同一承继边已在原生条带上完整呈现时，抽屉不重复连接它的另一个实例。
+      const nativeKeys = new Set(ribbons.flatMap(ribbonEdges).map(tr => tr.key).filter(key => key != null));
+      const drawerFlows = collectFlows(openDrawerEntries, visible).filter(tr => !nativeKeys.has(tr.key));
       if (drawerFlows.length) {
         const drawerBundles = buildTrayVerticalBundles(
           { key: "drawer:cross", internalFlows: drawerFlows, sharedPartnerLinks: [] },
-          [...visibleAnchorByLin.values()],
+          visible,
           rootBoundsL,
           rootBoundsR,
         );
