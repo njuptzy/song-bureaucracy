@@ -221,6 +221,7 @@ export const runtime = {
     focusIds: new Set(),
     focusMode: "overview",
     showSubordinates: false,
+    focusHistory: [],
     focusedSubEntityId: null,
     focusedSubShowSubs: false,
     focusClusterSeedId: null,

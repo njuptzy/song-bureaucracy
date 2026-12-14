@@ -553,6 +553,61 @@ await (async () => {
    assert.ok(!calls.some(([kind])=>kind==='parent' || kind==='state'));
   });
 
+  test('下钻后选择或打开抽屉保持主体，返回逐层恢复原先位置和展开项', () => {
+    const { context: c, state: s, runtime: r } = setup();
+    Object.assign(s, { focusHistory: [], focusMode: 'overview', showSubordinates: true,
+      focusedSubEntityId: null, focusedSubShowSubs: false, expandedDrawerIds: new Set() });
+    Object.assign(r, { viewRange: [1000, 1100], zoom: { k: 1, tx: 0, ty: 0 } });
+    for (const id of [1, 2, 3, 4]) r.lastModel.orgById.set(id, { id, title: '机构' + id });
+    c.document = { getElementById: () => null };
+    c.applySideFocus = () => {};
+    vm.runInContext(['rememberFocus', 'resetSubordinateLayout', 'syncExpandButton', 'exitSubFocus', 'focusSubCluster',
+      'toggleSubordinates', 'toggleDrawer', 'inspectDrawerSubItem', 'clearDrawerSubSeed',
+      'selectRootForDetail', 'focusBreadcrumbs'].map(extract).join('\n'), c);
+    const crumbs = () => c.focusBreadcrumbs(s.focusHistory, r.lastModel.orgById.get(s.focusedSubEntityId),
+      r.lastModel, '机构1', { exitSubFocus: c.exitSubFocus });
+    c.focusSubCluster(2);
+    c.toggleSubordinates(true);
+    c.selectRootForDetail(3);
+    c.toggleDrawer(3);
+    c.inspectDrawerSubItem(4);
+    assert.equal(s.focusedSubEntityId, 2);
+    assert.equal(s.focusedSubShowSubs, true);
+    assert.equal(s.drawerSubSeedId, 4);
+    assert.equal(crumbs().parentLabel, '机构1');
+    c.clearDrawerSubSeed();
+    assert.equal(s.focusedSubEntityId, 2);
+    c.inspectDrawerSubItem(4);
+    r.viewRange = [1010, 1050];
+    r.zoom.k = 2;
+    c.focusSubCluster(4);
+    assert.equal(s.focusedSubEntityId, 4);
+    assert.equal(s.expandedDrawerIds.size, 0);
+    assert.deepEqual(Array.from(crumbs().trail, item => item.text), ['机构1','机构2','机构3']);
+    r.viewRange = [1020, 1030];
+    r.zoom.k = 3;
+    c.clearSelection();
+    assert.equal(s.focusedSubEntityId, 2);
+    assert.equal(s.focusedSubShowSubs, true);
+    assert.equal(s.focusMode, 'drawer');
+    assert.deepEqual([...s.expandedDrawerIds], [3]);
+    assert.equal(s.drawerSubSeedId, 4);
+    assert.equal(s.selected, 4);
+    assert.equal(r.zoom.k, 2);
+    assert.deepEqual([...r.viewRange], [1010, 1050]);
+    c.focusSubCluster(4);
+    crumbs().trail[1].onClick();
+    assert.equal(s.focusedSubEntityId, 2);
+    assert.equal(s.expandedDrawerIds.size, 0);
+    assert.equal(s.focusMode, 'overview');
+    crumbs().trail[0].onClick();
+    assert.equal(s.focusedSubEntityId, null);
+    assert.equal(s.showSubordinates, true);
+    assert.equal(s.expandedDrawerIds.size, 0);
+    assert.equal(s.focusHistory.length, 0);
+    assert.deepEqual([...r.viewRange], [1000, 1100]);
+  });
+
   test('actual iframe restoration retains multiple members and an explicitly empty focus', () => {
    const { context: c, state: s, runtime: r } = setup();
    c.clearTimeout = () => {};
@@ -583,6 +638,9 @@ await (async () => {
    restore({ expanded: [], collapsed: [], focusIds: [], focusedId: null });
    assert.equal(s.focusIds.size, 0); assert.equal(s.selected, null);
    assert.equal(s.focusedSubEntityId, null);
+   assert.equal(s.focusMode, 'overview');
+   assert.equal(s.expandedDrawerIds.size, 0);
+   assert.equal(s.drawerSubSeedId, null);
   });
 })();
 

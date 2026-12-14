@@ -20,6 +20,62 @@ const hasLength = s => s.start == null || s.end == null || s.end > s.start;
 const dated = event => ({ ...event, moment:monthAnchor(event.moment), sourceMoment: event.moment });
 const withoutDay = label => label.replace(/^(\d+\.闰?\d+)\.\d+$/, "$1");
 
+// 同一成员在宿主、平铺行和同行短轨中共享一个月级副本。保留原始日级记录供核查。
+function projectContext(context, onShortSpan, note) {
+  if (!context?.contextByHost?.size) return context;
+  // allFlatTracks 还含已进入主轨的备用成员，不能据它们再次追加月内明细。
+  const active = new Set([...context.contextByHost.values()].flatMap(host => host.items));
+  const members = new Map();
+  const projectItem = item => {
+    if (members.has(item)) return members.get(item);
+    const spans = item.spans.map(s => {
+      note(s.start);
+      note(s.end);
+      const p = span(s);
+      p.existence = (s.existence || []).map(span).filter(hasLength);
+      if (p.start === p.end && s.start < s.end) {
+        p.monthOnly = true;
+        if (active.has(item)) onShortSpan(s);
+      }
+      return p;
+    });
+    const projected = {
+      ...item, spans, firstStart:monthAnchor(item.firstStart), lastEnd:monthAnchor(item.lastEnd),
+      destMoment:monthAnchor(item.destMoment),
+      structEvents:item.structEvents.map(dated), renameMoments:item.renameMoments.map(dated),
+    };
+    members.set(item,projected);
+    return projected;
+  };
+  const tracks = new Map();
+  const projectTrack = t => {
+    if (tracks.has(t)) return tracks.get(t);
+    const projected = {
+      ...span(t), members:t.members.map(projectItem),
+      packedItems:t.packedItems?.map(projectTrack),
+      internalFlows:t.internalFlows?.map(dated), sharedPartnerLinks:t.sharedPartnerLinks?.map(dated),
+    };
+    tracks.set(t,projected);
+    return projected;
+  };
+  const contextByHost = new Map();
+  for (const [id,host] of context.contextByHost) {
+    const clusters = host.overviewClusters;
+    const overviewClusters = clusters && {
+      ...clusters,
+      tracks:clusters.tracks.map(projectTrack),
+      aboveTracks:clusters.aboveTracks.map(projectTrack),
+      belowTracks:clusters.belowTracks.map(projectTrack),
+      flatTracks:clusters.flatTracks.map(projectTrack),
+      allFlatTracks:clusters.allFlatTracks.map(projectTrack),
+      crossTrackLinks:clusters.crossTrackLinks.map(dated),
+    };
+    contextByHost.set(id,{...host,items:host.items.map(projectItem),overviewClusters});
+  }
+  const root = contextByHost.get(context.rootSubToggle?.lineageId);
+  return {...context,contextByHost,contextItems:context.contextItems.map(projectItem),overviewClusters:root?.overviewClusters};
+}
+
 // 同月已结束的职事不能从月锚点一直延长到机构末期。只配对同一持有者和职事。
 function projectRules(events) {
   const rules = events.map(dated).sort((a,b) => a.sourceMoment - b.sourceMoment);
@@ -134,6 +190,11 @@ export function projectTrackMonths(tm, raw = null) {
     }
     lineages.set(id, {...lin,segments,recordedDutyIds,duties:lin.duties.map(span).filter(hasLength)});
   }
+  const focusContext = projectContext(tm.focusContext, s => {
+    if (!raw || !collapsed(s)) return;
+    const record = orgs.get(s.entityId)?.intervals?.find(i => !i.displayOnly && i.start === s.start && i.end === s.end);
+    detail(s, s.entityId, null, s.label + " · 月内起止", record ?? s);
+  }, note);
   if (raw) for (const item of tm.staff) for (const s of item.spans) if (collapsed(s)) {
     const quota = s.quota == null || s.quota === "" ? "" : " · " + s.quota + "员";
     detail(s, item.org, "staff", tm.titleOf(item.org) + " · 编制：" + item.title + quota,
@@ -179,7 +240,7 @@ export function projectTrackMonths(tm, raw = null) {
   if (range[1] <= range[0]) range[1] = Math.floor(range[0]) + 1;
   const boundaryLabelOf = t => t === range[1] && t === FULL_SONG[1] + 1 ? "宋末" : labelOf(t);
   return {
-    ...tm, range, lineages, labelOf, tickLabelOf, boundaryLabelOf, monthDetails,
+    ...tm, range, lineages, focusContext, labelOf, tickLabelOf, boundaryLabelOf, monthDetails,
     ...(raw ? foldDutyTransfers(tm.transitions.map(caption),ruleEvents) : {transitions:tm.transitions.map(caption)}),
     ruleEvents,
     sharedFrames:tm.sharedFrames.map(p => ({...p,event:dated(p.event)})),

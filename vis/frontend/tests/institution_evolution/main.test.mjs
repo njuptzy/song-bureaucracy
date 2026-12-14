@@ -337,6 +337,29 @@ await (async () => {
     vm.runInContext(fn, context);
     const metrics = context.render({ orgs: [] }, 1000, { measureOnly: true, preparedContext: { model, parentOf: () => null } });
     assert.deepEqual(JSON.parse(JSON.stringify(metrics)), { width: 1000, height: 505, selected: false });
+
+    // 使用与页面相同的单体分支，确保没有为关闭的宏观视图预计算聚类。
+    const r = context.runtime;
+    r.layeredState = { activeLayer: 'detail' };
+    r.lastModel = model;
+    model.orgById.set(2, { id: 2, title: '子司' });
+    Object.assign(r.sideState, { focusedSubEntityId: 2, focusedSubShowSubs: true, focusMode: 'drawer',
+      expandedDrawerIds: [3], drawerSubSeedId: 4 });
+    vm.runInContext('runtime.sideState.expandedDrawerIds = new Set(runtime.sideState.expandedDrawerIds)', context);
+    let options;
+    context.LAYERED_MACRO_ENABLED = false;
+    context.buildLayeredClusters = () => { throw Error('legacy clusters computed'); };
+    context.buildInCanvasFocusRaw = raw => ({ ...raw, meta: { case: { rootIds: [2] } } });
+    context.prepareTrackView = (raw, opts) => {
+      options = opts;
+      return { tm: { staff: [], monthDetails: [] }, height: 333, range: [960, 1083] };
+    };
+    const track = context.render({ orgs: [] }, 1000, { measureOnly: true, preparedContext: { model, parentOf: () => null } });
+    assert.equal(track.height, 333);
+    assert.equal(options.focusMode, 'drawer');
+    assert.equal(options.showSubordinates, true);
+    assert.deepEqual([...options.expandedDrawerIds], [3]);
+    assert.deepEqual([...options.drawerSubSeedIds], [4]);
   });
 
   test('oscillating fits keep the existing four-iteration cap with only one DOM commit', () => {

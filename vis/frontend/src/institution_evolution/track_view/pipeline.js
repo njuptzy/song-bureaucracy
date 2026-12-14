@@ -41,21 +41,11 @@ export function prepareTrackView(raw, {
     ...(focusContextThreshold !== undefined ? { focusContextThreshold } : {}),
   };
   let tm = buildTrackModel(raw, { range: baseRange, ...modelOpts });
-  // 改名前身短桩需要左侧留位；若大型枢纽总览含外部改隶承接框且右侧时间余量不足，自然延展至元丰/改隶后承接段。
+  // 改名前身短桩需要左侧留位。
   const stubMoments = [...tm.lineages.values()].flatMap((lin) => lin.segments.filter((s) => s.stub).map((s) => s.start));
   const minStub = stubMoments.length ? Math.min(...stubMoments) : null;
-  let adjR0 = tm.range[0];
-  let adjR1 = tm.range[1];
-  if (minStub != null && minStub - adjR0 < 0.5) adjR0 = Math.floor(minStub) - 1;
-  if (tm.focusContext?.hasExternalReceivers && tm.rootLineageId != null) {
-    const rootSegs = (tm.lineages.get(tm.rootLineageId)?.segments || []).filter((s) => !s.stub);
-    const rootMaxEnd = rootSegs.length ? Math.max(...rootSegs.map((s) => s.end)) : adjR1;
-    if (rootMaxEnd < 1265 && adjR1 - rootMaxEnd < 36) {
-      adjR1 = Math.min(1279, Math.max(adjR1, Math.ceil(rootMaxEnd + 65)));
-    }
-  }
-  if (adjR0 !== tm.range[0] || adjR1 !== tm.range[1]) {
-    tm = buildTrackModel(raw, { range: [adjR0, adjR1], ...modelOpts });
+  if (minStub != null && minStub - tm.range[0] < 0.5) {
+    tm = buildTrackModel(raw, { range: [Math.floor(minStub) - 1, tm.range[1]], ...modelOpts });
   }
   tm = projectTrackMonths(tm, raw);
   const [r0, r1] = tm.range;

@@ -1691,16 +1691,34 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const isThin = Boolean(entry.isCompressed ?? ctx.isCompressed ?? ctx.hasSubFocus);
       const children = [];
       for (const pc of pieces) {
-        const w = Math.max(3.5, pc.x1 - pc.x0);
+        const w = pc.x1 - pc.x0;
+        // 选择热区可加宽，实际时段保持原投影宽度。月内起止以点定位，避免画出日差。
+        const center = (pc.x0 + pc.x1) / 2;
+        const hitW = Math.max(w, 7);
         children.push(el("rect", {
-          x: pc.x0,
+          x: center - hitW / 2,
           y: pc.y - 2.2,
-          width: w,
+          width: hitW,
           height: h + 4.4,
           fill: "#000",
           "fill-opacity": 0,
           class: "tv-ctx-hit",
         }));
+        if (pc.monthOnly) {
+          children.push(el("circle", {
+            cx: center, cy: pc.y + h / 2, r: Math.min(h / 2, 3),
+            fill: PAL.nested, stroke: PAL.nestedStroke, "stroke-width": 1.2,
+            "data-month": pc.t0, class: "tv-ctx-month",
+          }));
+          continue;
+        }
+        if (w < 1) {
+          children.push(el("line", {
+            x1: center, x2: center, y1: pc.y, y2: pc.y + h,
+            stroke: PAL.nestedStroke, "stroke-width": 1, class: "tv-ctx-narrow",
+          }));
+          continue;
+        }
         children.push(el("rect", {
           x: pc.x0,
           y: pc.y,
@@ -2010,7 +2028,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         }));
       }
 
-      const spanSummary = `${tm.labelOf(item.firstStart)}—${tm.labelOf(item.lastEnd)}`;
+      const spanSummary = item.firstStart === item.lastEnd && pieces.some(p => p.monthOnly)
+        ? `${tm.labelOf(item.firstStart)}（月内起止）`
+        : `${tm.labelOf(item.firstStart)}—${tm.labelOf(item.lastEnd)}`;
       const destNote = item.destTitle ? ` · 后期改隶${item.destTitle}` : "";
       const clusterNote = item.clusterSize >= 2
         ? ` · 同簇分合关联（${item.clusterSize} 司：${item.clusterMemberLabels.slice(0, 5).join("、")}${item.clusterSize > 5 ? "等" : ""}）`

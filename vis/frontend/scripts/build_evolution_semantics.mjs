@@ -603,7 +603,7 @@ export function correctDirectData(original, core, evidence) {
     const code = row.subtype_code ?? (codes.size === 1 ? [...codes][0] : null);
     const first = actions.find(op => op.subtypeCode === code);
     relations.set(row.id, {
-      id: row.id, relationType: row.relation_type, relationSubtype: row.relation_subtype || null,
+      id: row.id, edgeAction: row.edge_action, relationType: row.relation_type, relationSubtype: row.relation_subtype || null,
       changeGroup: row.change_group || "", changeType: row.change_type || "", changeReviewStatus: row.change_review_status || "",
       source: sourcePoint.entity_id, target: targetPoint.entity_id,
       sourceTitle: out.entityTitles[sourcePoint.entity_id], targetTitle: out.entityTitles[targetPoint.entity_id],
@@ -655,6 +655,7 @@ export function correctDirectData(original, core, evidence) {
   }
   const hierarchy = [...relations.values()].filter((relation) => relation.relationType === "上下级机构");
   const affiliationRecord = (relation) => ({
+    edgeAction: relation.edgeAction, subtypeCode: relation.subtypeCode,
     relationId: relation.id, parent: relation.source, parentTitle: relation.sourceTitle, child: relation.target,
     sourceTime: relation.sourceTime, targetTime: relation.targetTime,
     sourceMoment: relation.timeBasis.sourceMoment, targetMoment: relation.timeBasis.targetMoment,

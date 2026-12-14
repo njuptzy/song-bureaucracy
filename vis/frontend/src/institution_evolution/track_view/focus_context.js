@@ -15,13 +15,13 @@
  *    - 若子级体量小且无跨部乱麻（|C_1(u)| <= 6 且结构演变边 < 4）：抽屉内直接展子级 Port-Flow；
  *    - 否则（如户部分部 8 司 33 流带、度支部 9 司、盐铁部 16 司）：抽屉内自动递归生成 15.5px 二级全览条带，单击二级条带再原位聚焦。
  */
-import { MOMENT_EPS, linkKind } from "./track_model.js";
+import { buildOverviewClusters } from "./overview_tracks.js";
+export { buildOverviewClusters };
+import { MOMENT_EPS, isStructural } from "./transition_semantics.js";
 
 export const DEFAULT_FOCUS_CONTEXT_THRESHOLD = 12;
 
 const byId = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
-
-const isStructural = (tr) => tr.shape !== "duty" && tr.shape !== "duty_shared";
 
 const isAbolishExit = (kind) => /abolish|remove|deactivate|incorporate|merge|reorganize|split_whole/.test(String(kind || ""));
 
@@ -84,6 +84,7 @@ function buildHostContextItems({
     const partnerTitle = pLin?.segments?.find((s) => !s.stub)?.label || titleOf(partnerEntityId);
     structEventsByLin.get(linId).push({
       moment: tr.moment,
+      eventId: tr.eventId,
       shape: tr.shape,
       kind: tr.kind,
       direction,
@@ -111,17 +112,10 @@ function buildHostContextItems({
     let destTitle = null;
     let destMoment = null;
 
-    const extSegs = [];
     for (const seg of realSegs) {
-      const raws = seg.rawContainers || [];
-      const inHost = !raws.length || raws.some((cid) => hostSubtreeSet.has(cid));
-      const extContainerIds = raws.filter((cid) => !destBoundarySet.has(cid) && lineages.has(cid));
-      const extRawEntityIds = (seg.parentEntityIds || [])
-        .map((pid) => Number(pid))
-        .filter((pid) => Number.isFinite(pid) && !destBoundaryEntityIds.has(pid));
-      if (inHost) {
+      if (seg.rawContainers?.some(cid => hostSubtreeSet.has(cid))) {
         const last = coreSpans.at(-1);
-        if (last && Math.abs(last.end - seg.start) < 0.02 && last.entityId === seg.entityId) {
+        if (last && Math.abs(last.end - seg.start) <= MOMENT_EPS && last.entityId === seg.entityId) {
           last.end = Math.max(last.end, seg.end);
           last.exitKind = seg.exitKind || last.exitKind;
           if (seg.existence?.length) last.existence = [...(last.existence || []), ...seg.existence];
@@ -138,25 +132,9 @@ function buildHostContextItems({
             existence: seg.existence ? [...seg.existence] : [],
           });
         }
-      } else if (extContainerIds.length || extRawEntityIds.length) {
-        extSegs.push({ seg, extContainerIds, extRawEntityIds });
       }
     }
-    const lastCoreEnd = coreSpans.length ? Math.max(...coreSpans.map((sp) => sp.end)) : -Infinity;
-    const finalExt = extSegs.find(({ seg }) => seg.start >= lastCoreEnd - 0.05) || null;
-    if (finalExt) {
-      if (finalExt.extContainerIds.length) {
-        destLinId = finalExt.extContainerIds[0];
-        const dLin = lineages.get(destLinId);
-        destEntityId = dLin?.members?.[0] ?? null;
-        destTitle = dLin ? (dLin.segments.find((s) => !s.stub)?.label || titleOf(destEntityId)) : null;
-      } else if (finalExt.extRawEntityIds.length) {
-        destEntityId = finalExt.extRawEntityIds[0];
-        destTitle = titleOf(destEntityId) || null;
-      }
-      destMoment = finalExt.seg.start;
-    }
-
+    // 无上级期间不能借用前一段的隶属。只有完全无本框区段的托管伙伴才使用其自身区间。
     const spans = coreSpans.length ? coreSpans : realSegs.map((seg) => ({
       start: seg.start,
       end: seg.end,
@@ -171,71 +149,52 @@ function buildHostContextItems({
     const firstStart = Math.min(...spans.map((s) => s.start));
     const lastEnd = Math.max(...spans.map((s) => s.end));
 
-    // 若段内未捕获到后期外部改隶（如母机构展示区间止于 1086 而改隶记录在 affiliationRecords 中），
-    // 兜底检查成员 orgs 的后期/改隶 affiliationRecords，严格排除官职名与核心内部机构。
-    const memberOrgs = lin.members.map((eid) => orgById.get(eid)).filter(Boolean);
-    if (destTitle == null) {
-      const extAffCands = [];
-      const looksLikeOfficeTitle = (t) => /(?:使|官|郎|丞|令|判|知|提举)$/.test(String(t || ""))
-        && !/(?:司|院|监|寺|省|部|府|局|署|馆|阁|仓|库|场|务|案|房|班|军|卫)$/.test(String(t || ""));
-      for (const org of memberOrgs) {
-        for (const rec of org.affiliationRecords || []) {
-          const pid = Number(rec.parent);
-          if (!Number.isFinite(pid) || destBoundaryEntityIds.has(pid)) continue;
-          const pTitle = String(rec.parentTitle || titleOf(pid) || "").trim();
-          if (!pTitle || looksLikeOfficeTitle(pTitle)) continue;
-          const m = Number.isFinite(rec.targetMoment)
-            ? rec.targetMoment
-            : (Number.isFinite(rec.sourceMoment) ? rec.sourceMoment : null);
-          const hint = String(rec.sequenceHint || "");
-          const isExplicitReaff = /后隶|改隶|拨隶|归隶|改属/.test(hint);
-          const isLateMoment = m != null && m >= Math.max(firstStart + 1, hostMaxEnd - 18);
-          if (!isExplicitReaff && !isLateMoment) continue;
-          let matchedLinId = null;
-          for (const [lid, candLin] of lineages) {
-            if (candLin.members?.includes(pid)) {
-              matchedLinId = lid;
-              break;
-            }
-          }
-          extAffCands.push({
-            parent: pid,
-            title: pTitle,
-            linId: matchedLinId,
-            moment: m ?? lastEnd,
-            isExplicitReaff,
-          });
-        }
-      }
-      if (extAffCands.length) {
-        extAffCands.sort((a, b) =>
-          Number(b.isExplicitReaff) - Number(a.isExplicitReaff)
-          || b.moment - a.moment
-          || a.title.localeCompare(b.title, "zh-Hans-CN"),
-        );
-        const bestExt = extAffCands[0];
-        destEntityId = bestExt.parent;
-        destTitle = bestExt.title;
-        destLinId = bestExt.linId;
-        destMoment = bestExt.moment;
-      }
+    const memberOrgs = lin.members.map(id => orgById.get(id)).filter(Boolean);
+    // 同一上级与同一受辖方的有据改隶才可作为去向。保留未定年，
+    // 不用母机构末年、名称后缀或最后一段的终点推断改隶。
+    const destinations = new Map();
+    const lastChild = spans.at(-1).entityId;
+    const records = [
+      ...(orgById.get(lastChild)?.affiliationRecords || []),
+      ...(lin.reaffiliations || []),
+    ];
+    for (const rec of records) {
+      const pid = Number(rec.parent);
+      if (!Number.isSafeInteger(pid) || pid <= 0 || destBoundaryEntityIds.has(pid)) continue;
+      if (rec.child != null && Number(rec.child) !== lastChild) continue;
+      if (["attest", "detach"].includes(String(rec.edgeAction || "").toLowerCase())) continue;
+      if (realSegs.some(seg => seg.entityId === lastChild && Math.abs(seg.end - lastEnd) <= MOMENT_EPS
+        && seg.parentEntityIds.includes(pid))) continue;
+      if (rec.subtypeCode !== 12 && !/后隶|改隶|拨隶|归隶|改属/.test(rec.sequenceHint || "")) continue;
+      const moment = Number.isFinite(rec.targetMoment) ? rec.targetMoment : null;
+      if (moment != null && moment < lastEnd - MOMENT_EPS) continue;
+      const previous = destinations.get(pid);
+      if (previous && (moment == null || (previous.moment != null && previous.moment <= moment))) continue;
+      destinations.set(pid, { title: rec.parentTitle || titleOf(pid), moment });
+    }
+    if (destinations.size === 1) {
+      const [[pid, rec]] = destinations;
+      destEntityId = pid;
+      destTitle = rec.title;
+      destMoment = rec.moment;
+      destLinId = [...lineages.values()].find(l => l.members.includes(pid))?.id ?? null;
     }
 
     const lastSpan = spans.at(-1);
-    const abolished = destTitle == null && isAbolishExit(lastSpan?.exitKind);
-    const destKey = destTitle ? `dest:${destTitle}` : "__self__";
+    const abolished = isAbolishExit(lastSpan?.exitKind);
+    const destKey = destTitle ? `dest:${destEntityId}` : "__self__";
     destGroupCounts.set(destKey, (destGroupCounts.get(destKey) || 0) + 1);
 
     const drillBadge = drawerBadgesByLin.get(id) || null;
     const foldedCount = drillBadge?.count || 0;
 
     const rawStructEvs = (structEventsByLin.get(id) || [])
-      .filter((ev) => ev.moment >= hostMinStart - 1.5 && ev.moment <= hostMaxEnd + 1.5)
+      .filter((ev) => ev.moment >= hostMinStart - MOMENT_EPS && ev.moment <= hostMaxEnd + MOMENT_EPS)
       .sort((a, b) => a.moment - b.moment);
     const structEvents = [];
     for (const ev of rawStructEvs) {
       const existing = structEvents.find((prev) =>
-        Math.abs(prev.moment - ev.moment) < 0.05 && prev.shape === ev.shape && prev.direction === ev.direction);
+        ev.eventId != null && prev.eventId === ev.eventId && Math.abs(prev.moment - ev.moment) <= MOMENT_EPS && prev.shape === ev.shape && prev.direction === ev.direction);
       if (existing) {
         if (ev.partnerTitle && !existing.partners.includes(ev.partnerTitle)) {
           existing.partners.push(ev.partnerTitle);
@@ -978,7 +937,7 @@ export function partitionFocusContext({
     }
   }
 
-  // 在 overview 与 drawer（点击子机构「展开N司 ▾」）两种模式下统一保持叠卡总览骨架，彻底消灭 45 条 4px 灰细线！
+  // 不以直属数量切换拓扑判定。总览与抽屉共用变化群和其余直属的平铺计划。
   const allowUnifiedOverview = Boolean(
     (clusterOverview === true || (clusterOverview !== false && subordinateMode === "lens"))
     && (effectiveMode === "overview" || effectiveMode === "drawer"),
@@ -1001,18 +960,15 @@ export function partitionFocusContext({
     })
     : [];
   const allDirectDated = allDirectContextItems.filter((it) => !it.isBroadBorrowed);
-  const useClusteredOverview = Boolean(allowUnifiedOverview && allDirectDated.length > 10);
+  const useClusteredOverview = allowUnifiedOverview && allDirectDated.length > 0;
 
   let overviewClusters = useClusteredOverview
     ? buildOverviewClusters(allDirectDated, {
       transitions,
       lineages,
       selfTrunk,
-      hostTitle: rootTitle,
       hostRange: [hostStart, hostEnd],
       hostStageBreaks,
-      expandedClusterKey: effectiveMode === "drawer" ? null : expandedClusterKey,
-      openDrawerLinIds,
     })
     : null;
 
@@ -1159,8 +1115,6 @@ export function partitionFocusContext({
       titleOf,
     });
 
-  const hasExternalReceivers = false;
-
   if (rootLin) {
     contextByHost.set(rootLin.id, {
       hostLinId: rootLin.id,
@@ -1207,593 +1161,6 @@ export function partitionFocusContext({
     overviewTopologyExpansion,
     changeGroupKeyByLin,
     expandedClusterKey: overviewClusters?.expandedClusterKey ?? null,
-    hasExternalReceivers,
-  };
-}
-
-/**
- * 纯变化群 + 真实时序保真叠卡归组（彻底去除按外部改隶去向硬分桶，全图一套逻辑，展开任意变化群或子机构均走原生 Port-Flow 不打架）：
- * 1. 每个紧密连通的单一演变变化群（如 三部↔左/右计司、东西八作司、勾院变化群、凭由理欠变化群、粮料院变化群）独立成组，
- *    标记 expandMode="topology"，单击直接推入原生 track_view Port-Flow 中槽（严格限定本群 2–7 司，绝不混装无关链或拉入无关大上级框）；
- * 2. 其余无分合的平行直属机构严格按真实时间形态分组（同步多段孪生、全期共存、陆续增置错步包络、短命紧凑水平复用），
- *    折叠卡绝不伪造满宽连续与个体始废端帽，展开采用无封闭框的轻量左括线列表；
- * 3. 单纯的外部改隶去向不再充当强行分组桶，改由展开实条上的清晰石青「→去向」注记及双击/详图后的完整外部上级框表达。
- */
-export function buildOverviewClusters(datedItems = [], {
-  transitions = [],
-  lineages = new Map(),
-  selfTrunk = new Set(),
-  hostTitle = "",
-  hostRange = null,
-  hostStageBreaks = [],
-  expandedClusterKey = null,
-} = {}) {
-  if (!datedItems.length) return null;
-
-  const byIdMap = new Map(datedItems.map((it) => [it.lineageId, it]));
-  const allIds = new Set(datedItems.map((it) => it.lineageId));
-  const hostStart = hostRange?.[0] ?? Math.min(...datedItems.map((it) => it.firstStart));
-  const hostEnd = hostRange?.[1] ?? Math.max(...datedItems.map((it) => it.lastEnd));
-  const hostSpan = Math.max(10, hostEnd - hostStart);
-
-  // 母机构时间窗内的有效结构演变边（去除同刻互指噪音如 南作坊↔北作坊@976.9）
-  const rawWinTrans = transitions.filter((tr) => (
-    isStructural(tr)
-    && Number.isFinite(tr.moment)
-    && tr.moment >= hostStart - 1.5
-    && tr.moment <= hostEnd + 1.5
-    && allIds.has(tr.source)
-    && allIds.has(tr.target)
-    && tr.source !== tr.target
-  ));
-  const winTrans = rawWinTrans.filter((tr) => !rawWinTrans.some(
-    (rev) => rev !== tr && rev.source === tr.target && rev.target === tr.source && Math.abs(rev.moment - tr.moment) < 0.1,
-  ));
-
-  // 全图（含 1 跳过渡中间机构与二级伙伴）在母机构时间窗内的真实 E_T 边，供单变化群原生 Port-Flow 精准采集 1 跳对端
-  const rawAllWinTrans = transitions.filter((tr) => (
-    isStructural(tr)
-    && Number.isFinite(tr.moment)
-    && tr.moment >= hostStart - 1.5
-    && tr.moment <= hostEnd + 1.5
-    && tr.source !== tr.target
-    && !selfTrunk.has(tr.source)
-    && !selfTrunk.has(tr.target)
-  ));
-  const allWinTrans = rawAllWinTrans.filter((tr) => !rawAllWinTrans.some(
-    (rev) => rev !== tr && rev.source === tr.target && rev.target === tr.source && Math.abs(rev.moment - tr.moment) < 0.1,
-  ));
-
-  // 严格分层判定（方案 1）：凡在母机构时间窗内隶属于其他真实中层上级（非 selfTrunk，如户部/盐铁部/度支部）的二级机构，
-  // 严禁在母机构一级总览中被当作 1 跳伙伴或桥接点拉入（跨层全貌由双击进入单体详图呈现）。
-  const isCrossLayerChild = (linId) => {
-    if (allIds.has(linId)) return false;
-    const lin = lineages.get(linId);
-    if (!lin) return true;
-    for (const seg of lin.segments || []) {
-      if (seg.stub || seg.end <= hostStart + 1e-6 || seg.start >= hostEnd - 1e-6) continue;
-      for (const cid of seg.rawContainers || []) {
-        if (cid !== linId && !selfTrunk.has(cid) && lineages.has(cid)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  };
-
-  const collectOneHopPartners = (seedIds) => {
-    const seedSet = new Set(seedIds);
-    const partners = new Set();
-    for (const tr of allWinTrans) {
-      if (seedSet.has(tr.source) && !seedSet.has(tr.target)) {
-        const lin = lineages.get(tr.target);
-        if (lin && !lin.isPureExternal && !isCrossLayerChild(tr.target)) partners.add(tr.target);
-      } else if (seedSet.has(tr.target) && !seedSet.has(tr.source)) {
-        const lin = lineages.get(tr.source);
-        if (lin && !lin.isPureExternal && !isCrossLayerChild(tr.source)) partners.add(tr.source);
-      }
-    }
-    return [...partners];
-  };
-
-  const sampleSummary = (members, maxNames = 3) => {
-    const names = members.map((m) => m.shortLabel).filter((v, i, arr) => arr.indexOf(v) === i);
-    const head = names.slice(0, maxNames).join("、");
-    return names.length > maxNames ? `${head}等` : head;
-  };
-
-  // 计算簇的真实占用时间段（保留共同断口，绝不伪造满宽连续）与错峰入场/离场包络
-  const computeCardSpans = (members, sharedPartnerLinks = [], suppressGapBridge = false) => {
-    const raw = [];
-    for (const m of members) {
-      for (const sp of m.spans || []) {
-        const a = Math.max(hostStart, sp.start);
-        const b = Math.min(hostEnd, sp.end);
-        if (b > a + 0.05) raw.push({ start: a, end: b, linId: m.lineageId });
-      }
-    }
-    if (!raw.length) {
-      return {
-        cardSpans: [{ start: hostStart, end: hostEnd, staggerStart: null, staggerEnd: null }],
-        cardGaps: [],
-      };
-    }
-    raw.sort((a, b) => a.start - b.start || a.end - b.end);
-    const merged = [{ start: raw[0].start, end: raw[0].end, parts: [raw[0]] }];
-    for (let i = 1; i < raw.length; i += 1) {
-      const cur = raw[i];
-      const last = merged[merged.length - 1];
-      if (cur.start <= last.end + 1.0) {
-        last.end = Math.max(last.end, cur.end);
-        last.parts.push(cur);
-      } else {
-        merged.push({ start: cur.start, end: cur.end, parts: [cur] });
-      }
-    }
-    const cardSpans = merged.map((seg) => {
-      const byLin = new Map();
-      for (const p of seg.parts) {
-        const cur = byLin.get(p.linId);
-        if (!cur) byLin.set(p.linId, { start: p.start, end: p.end });
-        else {
-          cur.start = Math.min(cur.start, p.start);
-          cur.end = Math.max(cur.end, p.end);
-        }
-      }
-      const spanList = [...byLin.values()];
-      let staggerStart = null;
-      let staggerEnd = null;
-      if (spanList.length >= 2) {
-        const earliestStart = Math.min(...spanList.map((s) => s.start));
-        const latestStart = Math.max(...spanList.map((s) => s.start));
-        const earliestEnd = Math.min(...spanList.map((s) => s.end));
-        const latestEnd = Math.max(...spanList.map((s) => s.end));
-        if (latestStart - earliestStart >= 7 && earliestEnd > latestStart + 4) {
-          staggerStart = { from: earliestStart, to: latestStart };
-        }
-        if (latestEnd - earliestEnd >= 7 && earliestEnd > latestStart + 4) {
-          staggerEnd = { from: earliestEnd, to: latestEnd };
-        }
-      }
-      return { start: seg.start, end: seg.end, staggerStart, staggerEnd };
-    });
-
-    const cardGaps = [];
-    if (!suppressGapBridge) {
-      for (let i = 0; i < cardSpans.length - 1; i += 1) {
-        const t0 = cardSpans[i].end;
-        const t1 = cardSpans[i + 1].start;
-        if (t1 - t0 < 0.8) continue;
-        const outCo = sharedPartnerLinks.find((c) => c.direction === "out" && Math.abs(c.moment - t0) <= 1.8);
-        const inCo = sharedPartnerLinks.find((c) => c.direction === "in" && Math.abs(c.moment - t1) <= 1.8);
-        const parts = [];
-        if (outCo?.partnerTitle) parts.push(`期间合为${outCo.partnerTitle}`);
-        if (inCo?.partnerTitle && !parts.length) parts.push(`自${inCo.partnerTitle}复分`);
-        cardGaps.push({
-          t0,
-          t1,
-          tip: parts.length ? `${parts.join("，")}（单击展开变化群拓扑）` : "此期间暂罢或改隶（单击展开明细）",
-        });
-      }
-    }
-    return { cardSpans, cardGaps };
-  };
-
-  const makeTrack = ({
-    key,
-    toggleKey = null,
-    kind,
-    title,
-    subtitle = "",
-    members,
-    preserveOrder = false,
-    suppressGapBridge = false,
-    allowPackShort = false,
-    expandMode = "tray",
-  }) => {
-    const ordered = preserveOrder
-      ? [...members]
-      : [...members].sort((a, b) => (
-        b.foldedCount - a.foldedCount
-        || a.firstStart - b.firstStart
-        || byId(a.lineageId, b.lineageId)
-      ));
-    const start = Math.min(...ordered.map((m) => m.firstStart));
-    const end = Math.max(...ordered.map((m) => m.lastEnd));
-    const memberLinSet = new Set(ordered.map((m) => m.lineageId));
-    const internalFlows = winTrans.filter((tr) => memberLinSet.has(tr.source) && memberLinSet.has(tr.target));
-
-    const coBucket = new Map();
-    for (const m of ordered) {
-      for (const ev of m.structEvents || []) {
-        if (ev.partnerLinId == null || memberLinSet.has(ev.partnerLinId)) continue;
-        if (!Number.isFinite(ev.moment) || ev.moment < hostStart - 1.5 || ev.moment > hostEnd + 1.5) continue;
-        const dir = ev.direction === "in" ? "in" : "out";
-        const bKey = `${ev.partnerLinId}:${dir}:${Math.round(ev.moment * 2)}`;
-        if (!coBucket.has(bKey)) {
-          coBucket.set(bKey, {
-            partnerLinId: ev.partnerLinId,
-            partnerTitle: ev.partnerTitle || "",
-            direction: dir,
-            moment: ev.moment,
-            shape: ev.shape || (dir === "in" ? "split_whole" : "merge_synth"),
-            memberLinIds: [],
-          });
-        }
-        const b = coBucket.get(bKey);
-        if (!b.memberLinIds.includes(m.lineageId)) b.memberLinIds.push(m.lineageId);
-      }
-    }
-    const sharedPartnerLinks = [...coBucket.values()]
-      .filter((b) => b.memberLinIds.length >= 2)
-      .sort((a, b) => a.moment - b.moment);
-
-    const { cardSpans, cardGaps } = computeCardSpans(ordered, sharedPartnerLinks, suppressGapBridge);
-    const effToggleKey = toggleKey || key;
-    const isCluster = ordered.length >= 2;
-    const isExpanded = Boolean(isCluster && expandedClusterKey && expandedClusterKey === effToggleKey && expandMode === "tray");
-    // 12 方案 §2 & §3.2：折叠叠卡是聚合容器，严禁继承个别成员的始置双线与朱砂罢废红帽
-    const abolished = !isCluster && Boolean(ordered[0]?.abolished);
-    const startAttested = !isCluster && Boolean(ordered[0]?.startAttested);
-    const uncertainStart = ordered.every((m) => !m.startAttested);
-    const totalSubChildren = ordered.reduce((acc, m) => acc + (m.foldedCount || 0), 0);
-
-    return {
-      key,
-      toggleKey: effToggleKey,
-      kind,
-      title,
-      subtitle,
-      members: ordered,
-      count: ordered.length,
-      totalSubChildren,
-      isCluster,
-      isExpanded,
-      expandMode,
-      start,
-      end,
-      cardSpans,
-      cardGaps,
-      startAttested,
-      uncertainStart,
-      abolished,
-      destTitle: null,
-      destEntityId: null,
-      destLinId: null,
-      destMoment: null,
-      overflowExternal: false,
-      allowPackShort,
-      topoBadges: [],
-      internalFlows,
-      sharedPartnerLinks,
-    };
-  };
-
-  // ── 阶段 1：母子阶段耦合变化群（如三司总计司 993.8–995.0 对应的「户部/盐铁/度支 ↔ 左/右计司」5 司）
-  const claimed = new Set();
-  const coupledTracks = [];
-  const topologyGroupSpecs = new Map();
-  if (hostStageBreaks.length) {
-    const gapSigOf = (it) => (it.spans || [])
-      .map((s) => `${Math.round(Math.max(hostStart, s.start))}-${Math.round(Math.min(hostEnd, s.end))}`)
-      .join("|");
-    const touchesHostBreak = (it) => (it.spans || []).some((s) => hostStageBreaks.some((bk) => (
-      (s.start > hostStart + 1 && Math.abs(s.start - bk) <= 1.2)
-      || (s.end < hostEnd - 1 && Math.abs(s.end - bk) <= 1.2)
-    )));
-    const bySig = new Map();
-    for (const it of datedItems) {
-      if (!touchesHostBreak(it)) continue;
-      const sig = gapSigOf(it);
-      if (!bySig.has(sig)) bySig.set(sig, []);
-      bySig.get(sig).push(it);
-    }
-    const coupledGroups = [...bySig.values()]
-      .filter((arr) => arr.length >= 2)
-      .sort((a, b) => {
-        const spanA = Math.max(...a.map((m) => m.lastEnd)) - Math.min(...a.map((m) => m.firstStart));
-        const spanB = Math.max(...b.map((m) => m.lastEnd)) - Math.min(...b.map((m) => m.firstStart));
-        return spanB - spanA || b.reduce((s, m) => s + m.foldedCount, 0) - a.reduce((s, m) => s + m.foldedCount, 0);
-      });
-    if (coupledGroups.length >= 2) {
-      const coupledToggleKey = `cl:chg:coupled:${coupledGroups[0][0].lineageId}`;
-      const allCoupledMembers = coupledGroups.flat();
-      for (const m of allCoupledMembers) claimed.add(m.lineageId);
-      const coupledSeeds = allCoupledMembers.map((m) => m.lineageId);
-      const coupledPartners = collectOneHopPartners(coupledSeeds);
-      const useTopoCoupled = coupledSeeds.length + coupledPartners.length <= 10;
-      const coupledTitle = coupledGroups.map((g) => sampleSummary(g, 3)).join(" ↔ ");
-      if (useTopoCoupled) {
-        topologyGroupSpecs.set(coupledToggleKey, {
-          toggleKey: coupledToggleKey,
-          title: coupledTitle,
-          directCount: coupledSeeds.length,
-          focusSeedIds: coupledSeeds,
-          focusSeedSet: new Set(coupledSeeds),
-          oneHopPartnerIds: coupledPartners,
-        });
-      }
-      coupledGroups.forEach((grp, idx) => {
-        const hasMultiSeg = grp.every((m) => (m.spans?.length || 0) >= 2);
-        const grpSpan = Math.max(...grp.map((m) => m.lastEnd)) - Math.min(...grp.map((m) => m.firstStart));
-        const isShortFill = !hasMultiSeg && grpSpan < hostSpan * 0.35;
-        coupledTracks.push(makeTrack({
-          key: `cl:coupled:${idx}:${grp[0].lineageId}`,
-          toggleKey: useTopoCoupled ? coupledToggleKey : undefined,
-          kind: isShortFill ? "cluster_coupled_short" : "cluster_divisions",
-          title: sampleSummary(grp, 3),
-          members: grp,
-          suppressGapBridge: hasMultiSeg,
-          expandMode: useTopoCoupled ? "topology" : "tray",
-        }));
-      });
-    }
-  }
-
-  // ── 阶段 2：按纯 E_T 连通分量划分全部独立变化群（不再受外部改隶桶干扰，每组 = 1 个独立清晰的变化拓扑！）
-  const remAfterCoupled = datedItems.filter((it) => !claimed.has(it.lineageId));
-  const remIds = new Set(remAfterCoupled.map((it) => it.lineageId));
-  const etAdj = new Map();
-  const addEtEdge = (a, b) => {
-    if (!remIds.has(a) || !remIds.has(b) || a === b) return;
-    if (!etAdj.has(a)) etAdj.set(a, new Set());
-    if (!etAdj.has(b)) etAdj.set(b, new Set());
-    etAdj.get(a).add(b);
-    etAdj.get(b).add(a);
-  };
-  for (const tr of winTrans) addEtEdge(tr.source, tr.target);
-  const sharedMidMap = new Map();
-  for (const it of remAfterCoupled) {
-    for (const ev of it.structEvents || []) {
-      if (ev.partnerLinId == null || remIds.has(ev.partnerLinId) || claimed.has(ev.partnerLinId)) continue;
-      // 允许经由共同的二级伙伴把同层 L1 机构（如三司勾院与三司都勾院）归入同一 L1 变化团并排紧邻，
-      // 严禁把二级子机构本身拉入 L1（collectOneHopPartners 内仍严格受 isCrossLayerChild 门禁约束）
-      if (!sharedMidMap.has(ev.partnerLinId)) sharedMidMap.set(ev.partnerLinId, []);
-      const arr = sharedMidMap.get(ev.partnerLinId);
-      if (!arr.includes(it.lineageId)) arr.push(it.lineageId);
-    }
-  }
-  for (const list of sharedMidMap.values()) {
-    if (list.length >= 2 && list.length <= 6) {
-      for (let i = 1; i < list.length; i += 1) addEtEdge(list[0], list[i]);
-    }
-  }
-
-  const seenComp = new Set();
-  const changeGroupTracks = [];
-  const unlinkedItems = [];
-  for (const it of remAfterCoupled) {
-    if (seenComp.has(it.lineageId)) continue;
-    const hasLink = (etAdj.get(it.lineageId)?.size || 0) > 0;
-    if (hasLink) {
-      const comp = [];
-      const q = [it.lineageId];
-      seenComp.add(it.lineageId);
-      while (q.length) {
-        const cur = q.shift();
-        comp.push(byIdMap.get(cur));
-        for (const nb of etAdj.get(cur) || []) {
-          if (!seenComp.has(nb)) {
-            seenComp.add(nb);
-            q.push(nb);
-          }
-        }
-      }
-      comp.sort((a, b) => a.firstStart - b.firstStart || byId(a.lineageId, b.lineageId));
-      const seeds = comp.map((m) => m.lineageId);
-      const partners = collectOneHopPartners(seeds);
-      const canUseNativeTopo = comp.length >= 2 && comp.length <= 8 && (seeds.length + partners.length) <= 10;
-      const gKey = `cl:chg:${comp[0].lineageId}`;
-      const gTitle = `变化群 · ${sampleSummary(comp, 3)}`;
-      if (canUseNativeTopo) {
-        topologyGroupSpecs.set(gKey, {
-          toggleKey: gKey,
-          title: gTitle,
-          directCount: comp.length,
-          focusSeedIds: seeds,
-          focusSeedSet: new Set(seeds),
-          oneHopPartnerIds: partners,
-        });
-      }
-      changeGroupTracks.push(makeTrack({
-        key: gKey,
-        kind: "cluster_change_group",
-        title: gTitle,
-        members: comp,
-        preserveOrder: true,
-        expandMode: canUseNativeTopo ? "topology" : "tray",
-      }));
-    } else {
-      seenComp.add(it.lineageId);
-      unlinkedItems.push(it);
-    }
-  }
-  changeGroupTracks.sort((a, b) => a.start - b.start || b.count - a.count);
-
-  // ── 阶段 3：不叠卡聚合！将全部非原生拓扑直属下属直接平铺展开，仅将不重叠的短命条带紧凑同行排布
-  const makeSingleFlatTrack = (it, allowPack = false) => makeTrack({
-    key: `cl:flat:${it.lineageId}`,
-    kind: it.foldedCount > 0 ? "single_division" : "single_item",
-    title: it.shortLabel,
-    members: [it],
-    allowPackShort: allowPack,
-  });
-
-  // 收集全部原生拓扑变化团（数据驱动紧邻排布：核心分署耦合团 → 与其二级抽屉子司存在跨层分合的直属团 → 其余独立变化团）
-  // 这样展开户部/盐铁/度支抽屉时，户部勾院/凭由司的竖向分合连线直接短距落到紧邻下方的三司勾院/都勾院/都凭由司，绝不横穿粮料院与八作司
-  const rawTopoSpecs = [...topologyGroupSpecs.values()];
-  const isCoreCoupledSpec = (spec) => String(spec.toggleKey || "").startsWith("cl:chg:coupled:");
-  const coreHubIds = new Set();
-  for (const spec of rawTopoSpecs) {
-    if (!isCoreCoupledSpec(spec)) continue;
-    for (const sid of spec.focusSeedIds || []) coreHubIds.add(sid);
-  }
-  const coreHubChildIds = new Set();
-  if (coreHubIds.size) {
-    for (const lin of lineages.values()) {
-      if ((lin.segments || []).some((s) => !s.stub && (s.rawContainers || []).some((cid) => coreHubIds.has(cid)))) {
-        coreHubChildIds.add(lin.id);
-      }
-    }
-  }
-  const linksToCoreHubChildren = (spec) => {
-    if (!coreHubChildIds.size) return false;
-    for (const sid of spec.focusSeedIds || []) {
-      const it = byIdMap.get(sid);
-      if ((it?.structEvents || []).some((ev) => coreHubChildIds.has(ev.partnerLinId))) return true;
-    }
-    return false;
-  };
-  const earliestStartOfSpec = (spec) => {
-    let mn = Infinity;
-    for (const sid of spec.focusSeedIds || []) {
-      const it = byIdMap.get(sid);
-      if (it && Number.isFinite(it.firstStart)) mn = Math.min(mn, it.firstStart);
-    }
-    return mn;
-  };
-  const topologyGroups = [...rawTopoSpecs].sort((a, b) => {
-    const tierA = isCoreCoupledSpec(a) ? 0 : linksToCoreHubChildren(a) ? 1 : 2;
-    const tierB = isCoreCoupledSpec(b) ? 0 : linksToCoreHubChildren(b) ? 1 : 2;
-    return tierA - tierB || earliestStartOfSpec(a) - earliestStartOfSpec(b);
-  });
-  const topologyDirectIds = new Set();
-  const oversizedChangeFlatItems = [];
-  for (const spec of topologyGroups) {
-    for (const sid of spec.focusSeedIds) topologyDirectIds.add(sid);
-  }
-  for (const tr of [...coupledTracks, ...changeGroupTracks]) {
-    if (tr.expandMode === "topology") continue;
-    // 超过单团上限（>10 司，如枢密院 22 房）的变化团不叠卡隐藏，直接连续平铺放一起
-    for (const m of tr.members || []) oversizedChangeFlatItems.push(m);
-  }
-
-  // 把无直连分合的剩余直属按「含二级下辖核心司 → 全期/长程专署 → 同步孪生对（成对紧邻不叠卡） → 短命可同行复用」清晰排序平铺
-  const twinBySig = new Map();
-  for (const it of unlinkedItems) {
-    if ((it.spans?.length || 0) < 2) continue;
-    const sig = it.spans.map((s) => `${Math.round(s.start)}-${Math.round(s.end)}`).join("|");
-    if (!twinBySig.has(sig)) twinBySig.set(sig, []);
-    twinBySig.get(sig).push(it);
-  }
-  const twinItemsOrdered = [];
-  const twinClaimed = new Set();
-  for (const grp of twinBySig.values()) {
-    if (grp.length < 2) continue;
-    grp.sort((a, b) => a.shortLabel.localeCompare(b.shortLabel, "zh"));
-    for (const m of grp) {
-      twinClaimed.add(m.lineageId);
-      twinItemsOrdered.push(m);
-    }
-  }
-
-  const restUnlinked = unlinkedItems.filter((it) => !twinClaimed.has(it.lineageId));
-  const subDrawerHubs = restUnlinked
-    .filter((it) => it.foldedCount > 0)
-    .sort((a, b) => b.foldedCount - a.foldedCount || a.firstStart - b.firstStart || byId(a.lineageId, b.lineageId));
-  const plainItems = restUnlinked.filter((it) => it.foldedCount === 0);
-
-  const longPlain = [];
-  const shortPlain = [];
-  for (const it of plainItems) {
-    const spanLen = Math.max(0, Math.min(hostEnd, it.lastEnd) - Math.max(hostStart, it.firstStart));
-    const hasRealGap = (it.spans?.length || 0) >= 2 && (it.spans[1].start - it.spans[0].end >= 2);
-    if (spanLen < hostSpan * 0.48 && !hasRealGap) shortPlain.push(it);
-    else longPlain.push(it);
-  }
-  longPlain.sort((a, b) => a.firstStart - b.firstStart || (b.lastEnd - b.firstStart) - (a.lastEnd - a.firstStart) || byId(a.lineageId, b.lineageId));
-  shortPlain.sort((a, b) => a.firstStart - b.firstStart || byId(a.lineageId, b.lineageId));
-
-  const packShortTracks = (list, keyPrefix) => {
-    const rows = [];
-    const unpacked = [];
-    const packable = [];
-    for (const t of list) {
-      if (!t.allowPackShort) unpacked.push(t);
-      else packable.push(t);
-    }
-    packable.sort((a, b) => a.start - b.start || a.end - b.end);
-    const minYearGap = Math.max(6, Math.min(18, hostSpan * 0.06));
-    const placedRows = [];
-    for (const item of packable) {
-      const spanLen = Math.max(0, item.end - item.start);
-      const padSpan = Math.min(34, Math.max(16, hostSpan * 0.14));
-      const effEnd = Math.min(hostEnd, Math.max(item.end, item.start + Math.max(spanLen, padSpan)));
-      let slot = placedRows.find((r) => r.lastEnd + minYearGap <= item.start);
-      if (!slot) {
-        slot = { items: [], lastEnd: -Infinity };
-        placedRows.push(slot);
-      }
-      slot.items.push(item);
-      slot.lastEnd = Math.max(slot.lastEnd, effEnd);
-    }
-    placedRows.forEach((slot, idx) => {
-      if (slot.items.length === 1) {
-        rows.push(slot.items[0]);
-      } else {
-        rows.push({
-          key: `${keyPrefix}:${idx}`,
-          toggleKey: `${keyPrefix}:${idx}`,
-          kind: "packed_row",
-          title: slot.items.map((x) => x.title).join(" / "),
-          members: slot.items.flatMap((x) => x.members),
-          packedItems: slot.items,
-          count: slot.items.reduce((s, x) => s + x.count, 0),
-          isCluster: false,
-          isExpanded: false,
-          isPackedRow: true,
-          start: Math.min(...slot.items.map((x) => x.start)),
-          end: Math.max(...slot.items.map((x) => x.end)),
-          destTitle: null,
-          internalFlows: [],
-          sharedPartnerLinks: [],
-        });
-      }
-    });
-    return [...unpacked, ...rows];
-  };
-
-  const buildFlatList = (itemsToInclude) => {
-    const out = [];
-    for (const it of itemsToInclude) out.push(makeSingleFlatTrack(it, false));
-    return out;
-  };
-
-  const shortPackedRows = packShortTracks(
-    shortPlain.map((it) => makeSingleFlatTrack(it, true)),
-    "cl:packed:short",
-  );
-
-  // 非拓扑组的全部直接平铺轨（含大变化团如枢密院22房、含下辖专署、长程专署、成对孪生、紧凑短命行）
-  const flatTracks = [
-    ...buildFlatList(oversizedChangeFlatItems),
-    ...buildFlatList(subDrawerHubs),
-    ...buildFlatList(longPlain),
-    ...buildFlatList(twinItemsOrdered),
-    ...shortPackedRows,
-  ];
-  // 供「效果 A（如点击户部勾院）」时使用的全量平铺备份（确保未被当前抽屉跨部流带涵盖的其他变化团成员也不会丢失）
-  const topoMembersForFallback = [...coupledTracks, ...changeGroupTracks]
-    .filter((t) => t.expandMode === "topology")
-    .flatMap((t) => t.members || []);
-  const allFlatTracks = [
-    ...buildFlatList(topoMembersForFallback),
-    ...flatTracks,
-  ];
-
-  return {
-    tracks: flatTracks,
-    flatTracks,
-    allFlatTracks,
-    topologyGroups,
-    aboveTracks: [],
-    belowTracks: flatTracks,
-    activeTopologyGroup: null,
-    crossTrackLinks: [],
-    expandedClusterKey: null,
-    topologyExpansion: null,
-    totalMembers: datedItems.length,
-    hasExternalReceivers: false,
   };
 }
 
@@ -2016,7 +1383,7 @@ export function packContextLanes(contextItems = [], {
     for (const item of items) {
       const iStart = Math.max(r0, item.firstStart);
       const iEnd = Math.min(r1, item.lastEnd);
-      if (iEnd <= iStart + MOMENT_EPS) continue;
+      if (iEnd < iStart || (iEnd === iStart && !item.spans.some(s => s.monthOnly && s.start === iStart))) continue;
       const badgeExtraPx = !isCompressed && item.foldedCount > 0
         ? textWidth(`展开${item.foldedCount}司▾`, 9.5) + 18
         : 0;
@@ -2206,143 +1573,25 @@ function computeMacroSummary(items, [r0, r1]) {
   return { series, startCount, endCount, maxCount, peakT, bursts };
 }
 
-const FOCUS_TRUNK_KINDS = new Set(["rename", "reorganize", "split_whole", "merge_synth"]);
-const FOCUS_PARTNER_KINDS = new Set([
-  "rename", "reorganize", "split_whole", "merge_synth", "split", "merge",
-  "duty_transfer", "duty_shared", "office_duty_transfer", "office_duty_shared",
-]);
-
-/**
- * 同画布原位聚焦切换数据包重投影：
- * 当用户在母机构画布（如「三司」）内单击某下属（如「户部(三司分部)」或「户部勾院」）切换为新焦点 v* 时，
- * 严格按单体聚焦集合语义重新切分前景候选集（orgs）与纯外部上级集（externalParents）：
- * - 保留在 orgs：v* 自身改名链、v* 的递归下属 Desc*_{E_H}(v*)（供按需展开辖属），以及与 v* 演替主干直接相连的
- *   E_T / E_D 演变伙伴（含伙伴的改名链）；
- * - 其余原母机构画布成员（尤其是 v* 的严格上级如「三司」以及无关平级部门如「盐铁部/度支部」）一律降格入 externalParents，
- *   保证它们在 track_model 中满足 isPureExternal = true，永远以宋韵青绿外部上级框（V_frame）呈现，绝不被官职合并事件误拉成棕/白参演带。
- */
+// 原位聚焦只切换观察主体。保留完整载荷和物化标志，统一由 buildTrackModel
+// 在编译原子操作、改名谱系及在编区间后决定哪些机构参演、哪些仅作外框。
 export function buildInCanvasFocusRaw(raw, subFocusId, subFocusTitle = "") {
   if (!raw || subFocusId == null) return raw;
-  const targetId = Number(subFocusId);
-  const pool = new Map();
-  for (const org of raw.orgs || []) if (org?.id != null) pool.set(Number(org.id), org);
-  for (const org of raw.allOrgs || []) if (org?.id != null) pool.set(Number(org.id), org);
-  if (!pool.has(targetId)) return raw;
-
-  const links = [...(raw.allLinks || raw.links || [])];
-  const extPool = new Map();
-  for (const ext of raw.externalParents || []) if (ext?.id != null) extPool.set(Number(ext.id), ext);
-
-  // 1) v* 自身改名链
-  const focusGroup = new Set([targetId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const link of links) {
-      if (linkKind(link) !== "rename") continue;
-      const s = Number(link.source), t = Number(link.target);
-      if (focusGroup.has(s) && pool.has(t) && !focusGroup.has(t)) { focusGroup.add(t); grew = true; }
-      if (focusGroup.has(t) && pool.has(s) && !focusGroup.has(s)) { focusGroup.add(s); grew = true; }
-    }
-  }
-
-  // 2) v* 的递归下属 Desc*_{E_H}(v*)（确保点「展开辖属」时仍可原位展开其直属子司）
-  const descIds = new Set();
-  grew = true;
-  while (grew) {
-    grew = false;
-    for (const [id, org] of pool) {
-      if (focusGroup.has(id) || descIds.has(id)) continue;
-      const isChild = (org.intervals || []).some((sp) =>
-        !sp.displayOnly && (sp.parents || []).some((pid) => {
-          const p = Number(pid);
-          return focusGroup.has(p) || descIds.has(p);
-        }),
-      );
-      if (isChild) {
-        descIds.add(id);
-        grew = true;
-      }
-    }
-  }
-
-  // 3) v* 终结演替主干（rename / reorganize / split_whole / merge_synth）+ 1 跳 E_T / E_D 演变伙伴
-  const trunk = new Set(focusGroup);
-  grew = true;
-  while (grew) {
-    grew = false;
-    for (const link of links) {
-      const k = linkKind(link);
-      if (!FOCUS_TRUNK_KINDS.has(k)) continue;
-      const s = Number(link.source), t = Number(link.target);
-      if (!pool.has(s) || !pool.has(t)) continue;
-      if (trunk.has(s) && !trunk.has(t)) { trunk.add(t); grew = true; }
-      if (trunk.has(t) && !trunk.has(s)) { trunk.add(s); grew = true; }
-    }
-  }
-  const trunkReorgEvents = new Set(
-    links
-      .filter((l) => linkKind(l) === "reorganize" && l.eventId != null && (trunk.has(Number(l.source)) || trunk.has(Number(l.target))))
-      .map((l) => l.eventId),
-  );
-  const partnerIds = new Set(trunk);
-  for (const link of links) {
-    const k = linkKind(link);
-    if (!FOCUS_PARTNER_KINDS.has(k)) continue;
-    const s = Number(link.source), t = Number(link.target);
-    if (!pool.has(s) || !pool.has(t)) continue;
-    const touchesTrunk = trunk.has(s) || trunk.has(t)
-      || (k === "reorganize" && link.eventId != null && trunkReorgEvents.has(link.eventId));
-    if (touchesTrunk) {
-      partnerIds.add(s);
-      partnerIds.add(t);
-    }
-  }
-  // 补齐伙伴的改名链
-  grew = true;
-  while (grew) {
-    grew = false;
-    for (const link of links) {
-      if (linkKind(link) !== "rename") continue;
-      const s = Number(link.source), t = Number(link.target);
-      if (partnerIds.has(s) && pool.has(t) && !partnerIds.has(t)) { partnerIds.add(t); grew = true; }
-      if (partnerIds.has(t) && pool.has(s) && !partnerIds.has(s)) { partnerIds.add(s); grew = true; }
-    }
-  }
-
-  const keepInOrgs = new Set([...focusGroup, ...descIds, ...partnerIds]);
-  const nextOrgs = [];
-  const nextExternalMap = new Map(extPool);
-  for (const [id, org] of pool) {
-    if (keepInOrgs.has(id)) {
-      nextExternalMap.delete(id);
-      nextOrgs.push({
-        ...org,
-        scopeRole: focusGroup.has(id) ? "root" : descIds.has(id) ? "descendant" : "related",
-      });
-    } else if (!nextExternalMap.has(id)) {
-      nextExternalMap.set(id, {
-        ...org,
-        scopeRole: "external_parent",
-      });
-    }
-  }
-
-  const rootIds = [targetId, ...[...focusGroup].filter((id) => id !== targetId)];
-  const title = subFocusTitle || pool.get(targetId)?.title || String(targetId);
+  const id = Number(subFocusId);
+  const match = (org) => org?.id === id;
+  const target = raw.allOrgs?.find(match) ?? raw.orgs?.find(match);
+  if (!target) return raw;
   return {
     ...raw,
-    orgs: nextOrgs,
-    allOrgs: nextOrgs,
-    externalParents: [...nextExternalMap.values()],
-    roots: [targetId],
+    roots: [id],
     meta: {
       ...raw.meta,
       case: {
-        ...(raw.meta?.case || {}),
-        rootIds,
-        rootIdentityIds: rootIds,
-        rootTitle: title,
+        ...raw.meta?.case,
+        inCanvasFocus: true,
+        rootIds: [id],
+        rootIdentityIds: [id],
+        rootTitle: subFocusTitle || target.title || String(id),
       },
     },
   };

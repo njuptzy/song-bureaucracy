@@ -37,12 +37,12 @@ Object.assign(runtime.actions, {
   exitSubFocus,
   enterSelfFocus,
   focusSubCluster,
-  selectOverviewMember,
+  selectOverviewMember: selectRootForDetail,
   toggleOverviewCluster,
   toggleDrawer,
   inspectDrawerSubItem,
   clearDrawerSubSeed,
-  focusDrawerSubItem,
+  focusDrawerSubItem: focusSubCluster,
   clickInFocusCluster,
   clearSelection,
   draw,
@@ -493,85 +493,102 @@ function clearSelection() {
   notifyDirectViewState();
 }
 
-/**
- * 从同画布原位单体聚焦态（如「户部勾院」完整聚焦视图）平滑 420ms FLIP 退回上层抽屉或辖属全览。
- * @param {"prev"|"root_overview"} [target="prev"] 返回层级
- */
-function exitSubFocus(target = "prev") {
+/** 同一主体下的选择、展开与下钻彼此独立。仅在切换主体时保存返回位置。 */
+function rememberFocus() {
+  const { sideState: s } = runtime;
+  s.focusHistory.push({
+    state: {
+      focusedSubEntityId: s.focusedSubEntityId,
+      focusedSubShowSubs: s.focusedSubShowSubs,
+      showSubordinates: s.showSubordinates,
+      expandAll: s.expandAll,
+      selected: s.selected,
+      selectedExternalId: s.selectedExternalId,
+      focusIds: new Set(s.focusIds),
+      focusMode: s.focusMode,
+      focusClusterSeedId: s.focusClusterSeedId,
+      expandedOverviewClusterKey: s.expandedOverviewClusterKey,
+      expandedDrawerIds: new Set(s.expandedDrawerIds),
+      drawerSubSeedId: s.drawerSubSeedId,
+    },
+    viewRange: [...runtime.viewRange],
+    zoom: { ...runtime.zoom },
+  });
+}
+
+function resetSubordinateLayout() {
+  Object.assign(runtime.sideState, {
+    expandAll: false,
+    focusMode: "overview",
+    focusClusterSeedId: null,
+    expandedOverviewClusterKey: null,
+    expandedDrawerIds: new Set(),
+    drawerSubSeedId: null,
+    renderedClusterEntityIds: new Set(),
+    selectedExternalId: null,
+    autoSelfFromChannel: false,
+  });
+}
+
+function syncExpandButton() {
+  const button = document.getElementById("side-expand");
+  if (!button) return;
+  const expanded = runtime.sideState.expandAll;
+  button.classList.toggle("is-on", expanded);
+  button.textContent = t(expanded ? "evolution.control.collapse" : "evolution.control.expand");
+}
+
+/** Esc 回到上一次下钻前的位置，路径栏也可以直接回到指定祖先。 */
+function exitSubFocus(target = "prev", collapseDrawer = false) {
   const { sideState } = runtime;
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
-  sideState.selectedExternalId = null;
-  sideState.autoSelfFromChannel = false;
-  if (target === "root_overview") {
-    sideState.expandedOverviewClusterKey = null;
-    sideState.expandedDrawerIds = new Set();
-    sideState.drawerSubSeedId = null;
-    sideState.focusMode = "overview";
-    sideState.focusClusterSeedId = null;
-    sideState.selected = null;
-    sideState.focusIds.clear();
-    tellParent(null);
-  } else if (sideState.expandedDrawerIds?.size > 0) {
-    const drawerId = [...sideState.expandedDrawerIds][0];
-    sideState.drawerSubSeedId = null;
-    sideState.focusMode = "drawer";
-    sideState.focusClusterSeedId = drawerId;
-    sideState.selected = drawerId;
-    sideState.focusIds = new Set([drawerId]);
-    const dOrg = runtime.lastModel?.orgById.get(drawerId);
-    if (dOrg) openDrawer(runtime.lastModel, dOrg);
-    tellParent(drawerId);
+  const history = sideState.focusHistory;
+  const index = target === "root_overview" ? history.findIndex(entry => entry.state.focusedSubEntityId == null)
+    : target === "prev" ? history.length - 1 : target;
+  const snapshot = history[index];
+  resetSubordinateLayout();
+  if (snapshot) {
+    history.splice(index);
+    Object.assign(sideState, snapshot.state);
+    if (collapseDrawer) {
+      resetSubordinateLayout();
+      sideState.selected = null;
+      sideState.focusIds.clear();
+    }
+    runtime.viewRange = snapshot.viewRange;
+    Object.assign(runtime.zoom, snapshot.zoom);
   } else {
-    sideState.focusMode = "overview";
-    sideState.focusClusterSeedId = null;
+    // 旧版宿主快照只保存当前主体。缺少来路时仍可退回根机构。
+    history.length = 0;
+    sideState.focusedSubEntityId = null;
+    sideState.focusedSubShowSubs = false;
     sideState.selected = null;
     sideState.focusIds.clear();
-    tellParent(null);
+    resetZoom(false);
   }
-  resetZoom(false);
+  syncExpandButton();
   runtime.animateNext = true;
   if (runtime.lastData) draw(runtime.lastData);
+  const org = runtime.lastModel?.orgById.get(sideState.selected);
+  if (org) openDrawer(runtime.lastModel, org);
+  tellParent(sideState.selectedExternalId ?? sideState.selected);
   notifyDirectViewState();
 }
 
-/**
- * B1 · 显隐辖属机构开关：默认纯本体沿革（false）；点击「展开辖属 · N 司 ▾」平滑切入直属一层全览，点「收起辖属 ▴」丝滑回到纯本体。
- * @param {boolean} [next] 可选目标开关态，省略则取反
- */
+/** 仅切换当前主体的直属一层，保持此前主体的辖属展开状态。 */
 function toggleSubordinates(next) {
   const { sideState } = runtime;
-  if (sideState.focusedSubEntityId != null) {
-    sideState.focusedSubShowSubs = typeof next === "boolean" ? next : !sideState.focusedSubShowSubs;
-    resetZoom(false);
-    runtime.animateNext = true;
-    if (runtime.lastData) draw(runtime.lastData);
-    notifyDirectViewState();
-    return;
-  }
-  const target = typeof next === "boolean" ? next : !sideState.showSubordinates;
-  sideState.showSubordinates = target;
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
-  sideState.expandAll = false;
-  sideState.focusMode = "overview";
-  sideState.focusClusterSeedId = null;
-  sideState.expandedOverviewClusterKey = null;
-  sideState.expandedDrawerIds = new Set();
-  sideState.drawerSubSeedId = null;
-  sideState.renderedClusterEntityIds = new Set();
-  sideState.selectedExternalId = null;
-  sideState.autoSelfFromChannel = false;
-  if (!target && sideState.selected != null && !runtime.ROOT_BAND_IDS?.has(sideState.selected)) {
+  const subject = sideState.focusedSubEntityId;
+  const field = subject == null ? "showSubordinates" : "focusedSubShowSubs";
+  const target = typeof next === "boolean" ? next : !sideState[field];
+  sideState[field] = target;
+  resetSubordinateLayout();
+  const selectedRoot = subject == null ? runtime.ROOT_BAND_IDS?.has(sideState.selected) : subject === sideState.selected;
+  if (!target && sideState.selected != null && !selectedRoot) {
     sideState.selected = null;
     sideState.focusIds.clear();
     tellParent(null);
   }
-  const expandButton = document.getElementById("side-expand");
-  if (expandButton) {
-    expandButton.classList.remove("is-on");
-    expandButton.textContent = t("evolution.control.expand");
-  }
+  syncExpandButton();
   resetZoom(false);
   runtime.animateNext = true;
   if (runtime.lastData) draw(runtime.lastData);
@@ -620,58 +637,24 @@ function enterSelfFocus(id) {
   notifyDirectViewState();
 }
 
-/**
- * 同画布原位单体聚焦：单击任意下属条带时，不留无意义的同级灰线、不重载页面，
- * 直接通过 420ms 二维 FLIP 平滑变形为该下属的纯正单体聚焦视图（青绿上级外框 + 暖宣纸米褐主带与流带）。
- * @param {number} id 点击的直属下属实体 ID
- */
-function focusSubCluster(id) {
+/** 详图入口共用同一个主体切换。单击查看详情不改变主体。 */
+function focusSubCluster(id, { restoring = false } = {}) {
   const { sideState } = runtime;
   id = runtime.lastModel?.orgById.get(id)?.displayOf ?? id;
   const org = runtime.lastModel?.orgById.get(id);
-  if (!org) return;
-  sideState.selectedExternalId = null;
+  if (!org || id === sideState.focusedSubEntityId) return;
+  rememberFocus();
+  resetSubordinateLayout();
+  syncExpandButton();
   sideState.focusedSubEntityId = id;
   sideState.focusedSubShowSubs = false;
-  sideState.expandedDrawerIds = new Set();
-  sideState.drawerSubSeedId = null;
-  sideState.autoSelfFromChannel = false;
   sideState.selected = id;
   sideState.focusIds = new Set([id]);
   resetZoom(false);
   runtime.animateNext = true;
   if (runtime.lastData) draw(runtime.lastData);
   openDrawer(runtime.lastModel, org);
-  tellParent(id);
-  notifyDirectViewState();
-}
-
-/**
- * 12 方案 §5.2「一个动作只改一种状态」：总览态单击具体机构条带时，停留在当前总览画布内（不跳走、不重置缩放），
- * 仅选中该机构、同步左栏详情与右栏原文并锁定其关联竖向连线高亮；双击或点「详图 ↗」才进入单体聚焦。
- * @param {number} id 点击的机构实体 ID
- */
-function selectOverviewMember(id) {
-  const { sideState } = runtime;
-  id = runtime.lastModel?.orgById.get(id)?.displayOf ?? id;
-  const org = runtime.lastModel?.orgById.get(id);
-  if (!org) return;
-  const alreadyOverview = sideState.focusMode === "overview" && sideState.focusedSubEntityId == null;
-  sideState.selectedExternalId = null;
-  sideState.selected = id;
-  sideState.focusIds = new Set([id]);
-  sideState.focusMode = "overview";
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
-  if (alreadyOverview) {
-    applySideFocus();
-  } else {
-    runtime.animateNext = false;
-    if (runtime.lastData) draw(runtime.lastData);
-  }
-  openDrawer(runtime.lastModel, org);
-  tellParent(id);
-  notifyDirectViewState();
+  if (!restoring) { tellParent(id); notifyDirectViewState(); }
 }
 
 /**
@@ -684,8 +667,6 @@ function toggleOverviewCluster(clusterKey) {
   if (!clusterKey) return;
   const isClosing = sideState.expandedOverviewClusterKey === clusterKey;
   sideState.expandedOverviewClusterKey = isClosing ? null : clusterKey;
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
   sideState.expandedDrawerIds = new Set();
   sideState.drawerSubSeedId = null;
   sideState.selectedExternalId = null;
@@ -705,8 +686,6 @@ function toggleDrawer(id) {
   const org = runtime.lastModel?.orgById.get(id);
   if (!org) return;
   sideState.selectedExternalId = null;
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
   sideState.autoSelfFromChannel = false;
   const nextDrawers = new Set(sideState.expandedDrawerIds || []);
   if (nextDrawers.has(id)) {
@@ -751,8 +730,6 @@ function inspectDrawerSubItem(id) {
   const org = runtime.lastModel?.orgById.get(id);
   if (!org) return;
   sideState.selectedExternalId = null;
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
   sideState.autoSelfFromChannel = false;
   sideState.focusMode = "drawer";
   if (sideState.drawerSubSeedId === id) {
@@ -779,8 +756,6 @@ function inspectDrawerSubItem(id) {
 function clearDrawerSubSeed() {
   const { sideState } = runtime;
   sideState.drawerSubSeedId = null;
-  sideState.focusedSubEntityId = null;
-  sideState.focusedSubShowSubs = false;
   const hostId = [...(sideState.expandedDrawerIds || [])][0] ?? null;
   sideState.focusMode = hostId != null ? "drawer" : "overview";
   sideState.selected = hostId;
@@ -790,29 +765,6 @@ function clearDrawerSubSeed() {
   const hostOrg = hostId != null ? runtime.lastModel?.orgById.get(hostId) : null;
   if (hostOrg) openDrawer(runtime.lastModel, hostOrg);
   tellParent(hostId);
-  notifyDirectViewState();
-}
-
-/**
- * 抽屉内双击进入独立聚焦详图：保留抽屉返回锚点，500ms 二维 FLIP 平滑切入该子机构自身的完整蓝色外框独立聚焦视图。
- * @param {number} id 抽屉内部的二级子机构实体 ID
- */
-function focusDrawerSubItem(id) {
-  const { sideState } = runtime;
-  id = runtime.lastModel?.orgById.get(id)?.displayOf ?? id;
-  const org = runtime.lastModel?.orgById.get(id);
-  if (!org) return;
-  sideState.selectedExternalId = null;
-  sideState.focusedSubEntityId = id;
-  sideState.focusedSubShowSubs = false;
-  sideState.drawerSubSeedId = id;
-  sideState.selected = id;
-  sideState.focusIds = new Set([id]);
-  resetZoom(false);
-  runtime.animateNext = true;
-  if (runtime.lastData) draw(runtime.lastData);
-  openDrawer(runtime.lastModel, org);
-  tellParent(id);
   notifyDirectViewState();
 }
 
@@ -884,15 +836,7 @@ function selectOrg(id, { restoring = false, toggle = false, preserve = false } =
         selectRootForDetail(id);
         return;
       }
-      sideState.focusedSubEntityId = id;
-      sideState.focusedSubShowSubs = false;
-      sideState.selected = id;
-      sideState.focusIds = new Set([id]);
-      resetZoom(false);
-      runtime.animateNext = true;
-      draw(runtime.lastData);
-      openDrawer(runtime.lastModel, org);
-      if (!restoring) { tellParent(id); notifyDirectViewState(); }
+      focusSubCluster(id, { restoring });
       return;
     }
     const isRootHit = runtime.ROOT_BAND_IDS?.has(id) || CONFIG.root.includes(org.title);
@@ -905,7 +849,7 @@ function selectOrg(id, { restoring = false, toggle = false, preserve = false } =
       return;
     }
     sideState.showSubordinates = true;
-    focusSubCluster(id);
+    focusSubCluster(id, { restoring });
     return;
   }
   const next = updateFocusSelection({ ids: [...sideState.focusIds], activeId: sideState.selected }, id, { toggle, preserve });
@@ -954,7 +898,7 @@ function collapseCluster() {
 function drillToDetail(entityId, fromClusterKey = null, fromClusterLabel = null) {
   const id = Number(entityId);
   if (!Number.isSafeInteger(id) || id <= 0) return;
-  const directCount = runtime.layeredState?.clusterModel?.directCount ?? null;
+  const directCount = runtime.layeredState?.clusterModel?.directCount ?? runtime.layeredState?.rootDirectCount ?? null;
   if (runtime.EMBED) {
     window.parent.postMessage({
       type: "evolution:navigate-root",
@@ -1107,9 +1051,11 @@ if (document.getElementById("side-panel")) {
   const expandButton = document.getElementById("side-expand");
   expandButton.addEventListener("click", () => {
     sideState.expandAll = !sideState.expandAll;
-    if (sideState.expandAll) sideState.showSubordinates = true;
-    expandButton.classList.toggle("is-on", sideState.expandAll);
-    expandButton.textContent = sideState.expandAll ? t("evolution.control.collapse") : t("evolution.control.expand");
+    if (sideState.expandAll) {
+      if (sideState.focusedSubEntityId != null) sideState.focusedSubShowSubs = true;
+      else sideState.showSubordinates = true;
+    }
+    syncExpandButton();
     if (sideState.expandAll) for (const org of runtime.lastData?.orgs || []) revealDirectExpansion(directState, org.id);
     else {
       directState.expanded.clear();
@@ -1134,6 +1080,7 @@ if (document.getElementById("side-panel")) {
     sideState.query = "";
     sideState.matches.clear();
     sideState.showSubordinates = false;
+    sideState.focusHistory.length = 0;
     sideState.focusedSubEntityId = null;
     sideState.focusedSubShowSubs = false;
     sideState.expandAll = false;
@@ -1653,8 +1600,7 @@ onLocaleChange(() => {
   refreshPageLanguage(CONFIG);
   renderLegend();
   if (standaloneChangeRecords) showInstitutionChanges(standaloneChangeRecords, standaloneChangeData);
-  const expand = document.getElementById("side-expand");
-  if (expand) expand.textContent = runtime.sideState.expandAll ? t("evolution.control.collapse") : t("evolution.control.expand");
+  syncExpandButton();
   const search = document.getElementById("side-search");
   if (search?.value) search.dispatchEvent(new Event("input"));
   if (runtime.lastData) draw(runtime.lastData);

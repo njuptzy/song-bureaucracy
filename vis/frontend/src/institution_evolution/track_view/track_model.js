@@ -11,6 +11,7 @@
  * 3. 跨轨流转 Flow(L1@t_k^- → L2@t_k^+, shape)：仅在事件分界时刻 t_k 连接两条不同谱系，绝不篡改目标谱系后续高度。
  */
 
+import { MOMENT_EPS, isStructural as isStructuralTransition } from "./transition_semantics.js";
 import { monthAnchor } from "./month_projection.js";
 import { collectRuleEvents, hostIdsForEvent } from "./rule_events.js";
 import { resolveEvolutionRule } from "../evolution_rules.js";
@@ -18,7 +19,7 @@ import { DEFAULT_FOCUS_CONTEXT_THRESHOLD, partitionFocusContext } from "./focus_
 
 // EPS_T 仅供旧布局兼容。快照中相邻两日仅相差 1 / (26 × 32) 年。
 export const EPS_T = 0.02;
-export const MOMENT_EPS = 1e-6;
+export { MOMENT_EPS };
 const sameMoment = (a, b) => Math.abs(a - b) <= MOMENT_EPS;
 const byId = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
 const uncertainTime = (status) => ["anchored", "bounded", "inferred", "unattested", "undated", "unresolved", "range"].includes(status);
@@ -313,7 +314,6 @@ export function buildTrackModel(raw, {
   }
 
   const rootKey = primaryRootId != null ? find(primaryRootId) : null;
-  const externalKeys = new Set(externals.map((ext) => find(ext.id)));
   const lineages = new Map();
   for (const id of parent.keys()) {
     const key = find(id);
@@ -541,7 +541,6 @@ export function buildTrackModel(raw, {
       }
     }
   }
-  const isStructuralTransition = (tr) => tr.shape !== "duty" && tr.shape !== "duty_shared";
   const trunkShapes = new Set(["reorganize", "split_whole", "merge_synth"]);
   const traceTerminalTrunk = (seedSet) => {
     const fwd = new Set(seedSet);
@@ -577,7 +576,7 @@ export function buildTrackModel(raw, {
   // 1a) 焦点本体生命主干 T_self(v*)（不含下属机构，专供职事/编制通道与外部祖先上溯定界）
   const selfTrunk = traceTerminalTrunk(new Set(rootLin ? [rootLin.id] : []));
   // 1b) 焦点结构树 T(v*) = T_self(v*) ∪ Desc*_{E_H}(v*)（含各级递归下属及其终结转化链）
-  const fullTrunk = traceTerminalTrunk(core);
+
 
   // 2) 演变 1 跳关联机构 S_struct 与本体演变集 S_self；多下级超阈值时执行原位 Focus + Context 划分
   // 仅对集体改置（reorganize）按 eventId 成组补齐，避免宽泛复式诏令（如 1003 三司诸案改置）把互不相干的平行合并串入单机构焦点
@@ -596,6 +595,35 @@ export function buildTrackModel(raw, {
     }
   }
 
+  // 原位聚焦沿用母图的输入。未定年名录只接受当前主体的隶属证据，
+  // 不用名录本身扩充历史上的在位机构。
+  if (caseMeta.inCanvasFocus && undatedList?.length) {
+    const isParent = id => selfTrunk.has(lineageOf(Number(id))?.id);
+    undatedList = undatedList.filter(org => {
+      const item = orgById.get(org.id) ?? org;
+      return !isParent(item.id) && (
+        item.intervals?.some(span => span.parents?.some(isParent))
+        || item.affiliationRecords?.some(rec => isParent(rec.parent))
+      );
+    });
+  }
+  const datedRules = collectRuleEvents(raw, [r0,r1]);
+  // 跨机构改隶的来源和接收方属于同一次变化。只索引明确的接收操作，
+  // 供辖属摘要使用；相邻区间或见存记录本身不产生新的改隶断言。
+  for (const event of datedRules) {
+    if (event.rule.kind !== "reparent") continue;
+    for (const row of event.rows) {
+      if (row.op !== "Attach") continue;
+      for (const child of row.targetIds) {
+        const lin = lineageOf(child);
+        if (!lin) continue;
+        lin.reaffiliations ??= [];
+        for (const parent of row.sourceIds) {
+          lin.reaffiliations.push({ child, parent, subtypeCode: event.code, targetMoment: event.moment });
+        }
+      }
+    }
+  }
   const focusContext = partitionFocusContext({
     lineages,
     transitions,
@@ -623,8 +651,8 @@ export function buildTrackModel(raw, {
     ? new Set([...selfTrunk, ...focusContext.focusSubIds])
     : core;
   const trunk = focusContext.active
-    ? new Set([...traceTerminalTrunk(selfTrunk), ...focusContext.focusSubIds])
-    : fullTrunk;
+    ? activeCore
+    : traceTerminalTrunk(core);
   const authorityTrunk = includeSubtreeAuthority ? trunk : selfTrunk;
 
   const trunkReorgEvents = focusContext.active
@@ -658,7 +686,10 @@ export function buildTrackModel(raw, {
   // 3) 前景参演机构全集 V_actor = S_struct ∪ N^1_{E_D}(T_self(v*)) ∪ N^1_{E_S}(T_self(v*))
   // 子机构的职事与编制变化不在母机构沿革图展开（双击进入子机构自身沿革图查看）。
   const actorSet = new Set(structuralRelevant);
-  const isCollapsedCtx = (linId) => Boolean(focusContext.active && focusContext.contextIds.has(linId));
+  // 收起辖属只隐藏纯下属。本体直接参与的职事、编制仍需要另一端。
+  // 展开总览时则避免把已作为上下文绘制的机构再画一次。
+  const isCollapsedCtx = (linId) => Boolean(focusContext.active && !focusContext.subordinatesHidden
+    && focusContext.contextIds.has(linId));
   const retainedDutyTransitions = new Set();
   for (const tr of transitions) {
     if (isStructuralTransition(tr)) continue;
@@ -695,12 +726,12 @@ export function buildTrackModel(raw, {
   const isAuthorityChannel = (event) => event.rule?.channel === "duty" || event.rule?.channel === "staff";
   const inScope = (event) => {
     const hostLinIds = [...hostIdsForEvent(event, raw)].map((id) => lineageOf(id)?.id).filter((id) => id != null);
-    if (focusContext.active && hostLinIds.some((id) => focusContext.contextIds.has(id))) return false;
+    if (focusContext.active && !(focusContext.subordinatesHidden && isAuthorityChannel(event))
+      && hostLinIds.some((id) => focusContext.contextIds.has(id))) return false;
     const scopeSet = isAuthorityChannel(event) ? authorityTrunk : trunk;
     return hostLinIds.some((id) => scopeSet.has(id));
   };
   const undatedRules = collectRuleEvents(raw, [r0,r1], {undated:true}).filter(inScope);
-  const datedRules = collectRuleEvents(raw, [r0,r1]);
   const ruleEvents = datedRules.filter((event) => {
     const participants = [...hostIdsForEvent(event, raw)].map(lineageOf).filter(Boolean);
     if (!inScope(event)) return false;
@@ -786,6 +817,9 @@ export function buildTrackModel(raw, {
         }
       }
     }
+  }
+  if (focusContext.subordinatesHidden) {
+    for (const id of actorSet) focusContext.contextIds.delete(id);
   }
   const relevant = new Set([...actorSet, ...controlEndpoints, ...directReaffiliationFrames]);
   walkAncestorsToTop(allParentSeeds, relevant);

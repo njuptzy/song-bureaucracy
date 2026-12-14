@@ -36,6 +36,24 @@ const WARP_FLOOR_MIN = 0.1;
 const PHASE_MIN = 48;
 const WARP_MAX = 60;
 
+/** 路径由进入各主体时保存的来路组成，当前展开的抽屉不属于其祖先。 */
+function focusBreadcrumbs(history, subject, model, rootTitle, actions) {
+  const trail = [];
+  const add = (text, target, collapseDrawer = false) => trail.push({
+    text,
+    title: `返回「${text}」`,
+    onClick: () => actions.exitSubFocus?.(target, collapseDrawer),
+  });
+  if (!history?.length || history[0].state.focusedSubEntityId != null) add(rootTitle, "root_overview");
+  for (const [index, { state }] of (history || []).entries()) {
+    const parent = model.orgById.get(state.focusedSubEntityId);
+    add(parent?.title || rootTitle, index, state.expandedDrawerIds.size > 0);
+    const drawer = model.orgById.get(state.expandedDrawerIds.values().next().value);
+    if (drawer && drawer.id !== (history[index + 1]?.state.focusedSubEntityId ?? subject.id)) add(drawer.title, index);
+  }
+  return { targetTitle: subject.title, parentLabel: trail.at(-1).text, trail, onExitPrev: () => actions.exitSubFocus?.("prev") };
+}
+
 /**
  * 快照提取当前沿革子页面的展开/收起集合、多选聚焦、时间范围与编制开关状态。
  * @returns {object} 可持久化的沿革视图状态对象
@@ -107,25 +125,21 @@ function restoreDirectViewState(event) {
   if (Object.prototype.hasOwnProperty.call(state, "showSubordinates")) {
     sideState.showSubordinates = state.showSubordinates === true;
   }
+  const previousSubject = sideState.focusedSubEntityId;
   sideState.focusedSubEntityId = Number.isSafeInteger(state.focusedSubEntityId) && runtime.lastModel.orgById.has(state.focusedSubEntityId)
     ? state.focusedSubEntityId
     : null;
-  sideState.focusedSubShowSubs = state.focusedSubShowSubs === true;
-  if (Array.isArray(state.expandedDrawerIds)) {
-    sideState.expandedDrawerIds = ids(state.expandedDrawerIds);
-  }
-  if (Object.prototype.hasOwnProperty.call(state, "drawerSubSeedId")) {
-    sideState.drawerSubSeedId = Number.isSafeInteger(state.drawerSubSeedId) && runtime.lastModel.orgById.has(state.drawerSubSeedId)
-      ? state.drawerSubSeedId
-      : null;
-  }
-  if (typeof state.focusMode === "string" && ["overview", "drawer", "peer", "self"].includes(state.focusMode)) {
-    sideState.focusMode = state.focusMode;
-  }
-  if (sideState.focusMode === "drawer" && !(sideState.expandedDrawerIds?.size > 0)) {
-    sideState.focusMode = "overview";
-    sideState.drawerSubSeedId = null;
-  }
+  if (previousSubject !== sideState.focusedSubEntityId) sideState.focusHistory = [];
+  sideState.focusedSubShowSubs = sideState.focusedSubEntityId != null && state.focusedSubShowSubs === true;
+  sideState.expandedDrawerIds = ids(state.expandedDrawerIds);
+  sideState.focusMode = ["overview", "drawer", "peer", "self"].includes(state.focusMode)
+    ? state.focusMode : "overview";
+  if (sideState.focusMode === "drawer" && !sideState.expandedDrawerIds.size) sideState.focusMode = "overview";
+  sideState.drawerSubSeedId = sideState.focusMode === "drawer"
+    && Number.isSafeInteger(state.drawerSubSeedId) && runtime.lastModel.orgById.has(state.drawerSubSeedId)
+    ? state.drawerSubSeedId : null;
+  sideState.focusClusterSeedId = null;
+  sideState.expandedOverviewClusterKey = null;
   sideState.expandAll = state.expandAll === true;
   if (Array.isArray(state.focusIds)) {
     sideState.focusIds = ids(state.focusIds);
@@ -438,35 +452,27 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
   const footerGap = runtime.EMBED_AXIS ? (14 / Math.max(0.1, runtime.EMBED_SCALE)) : Math.max(38, 22 * summaryRows + 16);
   const HISTORY_H = runtime.EMBED_AXIS ? 0 : 156;
   // ── 三层聚合与分层展开判定（第 1 层宏观 / 第 2 层原地展开 / 第 3 层单机构详图）
-  if (typeof buildLayeredClusters === "function" && runtime.layeredState) {
-    const rootIdentityList = (model.meta?.case?.rootIdentityIds?.length
+  if (runtime.layeredState) {
+    // 旧宏观布局按需构建。单体画布从自身的 focusContext 读取直属数。
+    const useMacro = LAYERED_MACRO_ENABLED && !runtime.layeredState.forceDetail && !sideState.expandAll;
+    const rootIdentityList = model.meta?.case?.rootIdentityIds?.length
       ? model.meta.case.rootIdentityIds
-      : CONFIG.root.map((title) => model.orgByTitle.get(title)?.id).filter((id) => id != null));
-    const rootOrgsForHeader = rootIdentityList.map((id) => model.orgById.get(id)).filter(Boolean);
-    const parentResolver = preparedContext?.parentOf || runtime.directParentOf;
-    const clusterModel = preparedContext?.clusterModel || buildLayeredClusters(model, {
+      : CONFIG.root.map((title) => model.orgByTitle.get(title)?.id).filter((id) => id != null);
+    const clusterModel = useMacro ? (preparedContext?.clusterModel || buildLayeredClusters(model, {
       rootIds: rootIdentityList,
-      parentOf: parentResolver,
+      parentOf: preparedContext?.parentOf || runtime.directParentOf,
       range: [START, END],
       rootTitle: CONFIG.rootLabel,
-    });
+    })) : null;
     if (preparedContext) preparedContext.clusterModel = clusterModel;
     runtime.layeredState.clusterModel = clusterModel;
-
-    // 校验已记住的展开簇仍有效；无效时安全退回宏观
-    let expandedKey = runtime.layeredState.expandedClusterKey;
-    if (expandedKey && (!clusterModel.trackByKey.has(expandedKey) || clusterModel.trackByKey.get(expandedKey)?.kind !== "stacked_cluster")) {
-      expandedKey = null;
-      runtime.layeredState.expandedClusterKey = null;
-    }
-
-    // 多层宏观聚合视图暂行禁用，全部机构统一进入单体沿革详图引擎渲染
-    const useLayeredCanvas = LAYERED_MACRO_ENABLED
-      && clusterModel.defaultLayer === "macro"
-      && !runtime.layeredState.forceDetail
-      && !sideState.expandAll;
-
-    if (useLayeredCanvas) {
+    if (clusterModel?.defaultLayer === "macro") {
+      const rootOrgsForHeader = rootIdentityList.map((id) => model.orgById.get(id)).filter(Boolean);
+      let expandedKey = runtime.layeredState.expandedClusterKey;
+      if (expandedKey && clusterModel.trackByKey.get(expandedKey)?.kind !== "stacked_cluster") {
+        expandedKey = null;
+        runtime.layeredState.expandedClusterKey = null;
+      }
       const activeLayer = expandedKey ? "expanded" : "macro";
       runtime.layeredState.activeLayer = activeLayer;
       runtime.layeredScrollOverflow = activeLayer === "expanded";
@@ -602,10 +608,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       ? buildInCanvasFocusRaw(raw, subFocusOrg.id, subFocusOrg.title)
       : raw;
     const effectiveUndated = isInCanvasSubFocus
-      ? (() => {
-        const subOrgIds = new Set((effectiveRaw.orgs || []).map((o) => Number(o.id)));
-        return singleUndated.filter((o) => Number(o.id) !== Number(subFocusOrg.id) && subOrgIds.has(Number(o.id)));
-      })()
+      ? singleUndated.filter(o => Number(o.id) !== Number(subFocusOrg.id))
       : singleUndated;
     const showSubsNow = isInCanvasSubFocus ? Boolean(sideState.focusedSubShowSubs) : Boolean(sideState.showSubordinates);
     const view = prepareTrackView(effectiveRaw, {
@@ -623,13 +626,13 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       EMBED_AXIS: runtime.EMBED_AXIS,
       viewportHeight: measureOnly ? 0 : viewportHeight,
       selectedIds: seedSet,
-      expandedDrawerIds: isInCanvasSubFocus ? new Set() : drawerSet,
-      drawerSubSeedIds: isInCanvasSubFocus ? new Set() : drawerSubSeeds,
-      expandedClusterKey: isInCanvasSubFocus ? null : (sideState.expandedOverviewClusterKey || null),
-      focusMode: isInCanvasSubFocus ? "overview" : activeFocusMode,
+      expandedDrawerIds: drawerSet,
+      drawerSubSeedIds: drawerSubSeeds,
+      expandedClusterKey: sideState.expandedOverviewClusterKey || null,
+      focusMode: activeFocusMode,
       showSubordinates: showSubsNow,
       subordinateMode: "lens",
-      expandAll: isInCanvasSubFocus ? false : Boolean(sideState.expandAll),
+      expandAll: Boolean(sideState.expandAll),
       xray: modelXray,
       showFooterNotes: false,
     });
@@ -655,7 +658,7 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
     runtime.SHOWN_END = view.range[1];
     directState.undatedHidden = [];
     directState.undatedShown = false;
-    runtime.ROOT_BAND_IDS = singleRootIdSet;
+    runtime.ROOT_BAND_IDS = isInCanvasSubFocus ? new Set(effectiveRaw.meta.case.rootIds) : singleRootIdSet;
     runtime.FOCUS_IDS = null;
     runtime.FOCUS_ROW_COUNT = 0;
     runtime.FOCUS_NAT = 0;
@@ -667,30 +670,9 @@ function render(raw, widthOverride = null, { measureOnly = false, preparedContex
       return { width: renderWidth, height: view.height - topTrim, selected: false, usesBreadcrumb: true };
     }
     const fc = view.tm.focusContext;
-    const openDrawerId = drawerSet.size ? [...drawerSet][0] : null;
-    const openDrawerOrg = openDrawerId != null && openDrawerId !== subFocusOrg?.id
-      ? model.orgById.get(openDrawerId)
-      : null;
+    if (!isInCanvasSubFocus) runtime.layeredState.rootDirectCount = fc?.directSubCount ?? null;
     const inCanvasFocus = isInCanvasSubFocus
-      ? {
-        targetTitle: subFocusOrg.title,
-        parentLabel: openDrawerOrg ? openDrawerOrg.title : `${CONFIG.rootLabel}全览`,
-        trail: [
-          {
-            text: CONFIG.rootLabel,
-            title: `丝滑退回「${CONFIG.rootLabel}」辖属全览`,
-            onClick: () => runtime.actions.exitSubFocus?.("root_overview"),
-          },
-          ...(openDrawerOrg
-            ? [{
-              text: openDrawerOrg.title,
-              title: `丝滑退回「${openDrawerOrg.title}」原位抽屉`,
-              onClick: () => runtime.actions.exitSubFocus?.("prev"),
-            }]
-            : []),
-        ],
-        onExitPrev: () => runtime.actions.exitSubFocus?.("prev"),
-      }
+      ? focusBreadcrumbs(sideState.focusHistory, subFocusOrg, model, CONFIG.rootLabel, runtime.actions)
       : null;
     renderBreadcrumbBar({
       layer: "detail",

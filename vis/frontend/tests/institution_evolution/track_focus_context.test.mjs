@@ -453,22 +453,22 @@ test("统一语义配色与同画布原位聚焦降格（buildInCanvasFocusRaw�
       { id: 3, eventId: 11, source: 1873, target: 1758, moment: 991, kind: "split_whole", subtypeCode: 5 },
       { id: 4, eventId: 11, source: 1873, target: 1752, moment: 991, kind: "split_whole", subtypeCode: 5 },
     ],
-    // 模拟 1003 三司使官职合并事件（code=9，横跨三司/户部/盐铁部/度支部）：绝不能把外部上级三司或无关同级拉回棕/白前景
-    operations: [
-      {
-        id: "op-staff-merge",
-        eventId: 900,
-        code: 9,
-        op: "Transform",
-        moment: 1003,
-        sourceIds: [184, 1691, 1692],
-        targetIds: [912],
-        hostIds: [912, 184, 1691, 1692],
-      },
-    ],
+    // 同一母图内，另一分署的官职合并不应把该分署拉入当前焦点。
+    staff: [81, 82, 83].map(official => ({
+      id: String(official), official, org: 1691, title: "官" + official,
+      intervals: [official === 83 ? { start: 1003, end: 1082 } : { start: 960, end: 1003 }],
+    })),
+    atomicOperations: [{
+      id: "op-staff-merge", eventId: 900, subtypeCode: 9, op: "Transform", edgeKind: "E_T",
+      moment: 1003, sourceIds: [81, 82], targetIds: [83], entityId: 81,
+    }],
   };
 
   // 1) 在三司画布内原位聚焦户部(三司分部)：三司必须严格降格为青绿外部上级框（frame），绝不拖入盐铁部/度支部
+  const staffView = prepareTrackView(buildInCanvasFocusRaw(raw, 1691), {
+    width: 1200, showSubordinates: false, channel: "staff", subordinateMode: "lens",
+  });
+  assert.ok(staffView.tm.ruleEvents.some(ev => ev.code === 9 && ev.eventId === 900));
   const effHubu = buildInCanvasFocusRaw(raw, 184, "户部(三司分部)");
   const vHubu = prepareTrackView(effHubu, { width: 1200, showSubordinates: false, subordinateMode: "lens", showFooterNotes: false });
   assert.deepEqual([...vHubu.tm.lineages.keys()].sort((a, b) => a - b), [184, 912]);
@@ -632,7 +632,3 @@ test("严格分层 + 抽屉内单击原位跨部流带（总览不越层拉入�
   });
   assert.match(svgDrawerSub, /返回盐铁分部/, "must provide one-click return pill back to open department drawer");
 });
-
-
-
-

@@ -735,7 +735,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
                 if (isInsideSubDrawer) {
                   if (typeof actions.inspectDrawerSubItem === "function") actions.inspectDrawerSubItem(id);
                   else actions.focusDrawerSubItem?.(id);
-                } else if (meta.isOverviewCardMember && typeof actions.selectOverviewMember === "function") {
+                } else if (typeof actions.selectOverviewMember === "function") {
                   actions.selectOverviewMember(id);
                 } else {
                   actions.focusSubCluster?.(id);

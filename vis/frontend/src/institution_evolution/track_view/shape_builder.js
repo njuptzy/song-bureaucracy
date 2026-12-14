@@ -1331,6 +1331,44 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       if (!hostRuns.length) continue;
       const { laneH, laneGap, isCompressed, aboveLanes, belowLanes, aboveSections = [], belowSections = [] } = hostPlan;
 
+      // 平铺、同行、抽屉共用月级片段裁切。窄时段先退让内边距，命中宽度由场景另算。
+      const hostWindows = hostRuns.flatMap(run => {
+        const pieces = run.pieces.filter(p => !p.stub);
+        if (!pieces.length || run.x1 <= run.x0) return [];
+        return [{ start: pieces[0].t0, end: pieces.at(-1).t1, left: run.x0, right: run.x1 }];
+      });
+      const projectMember = (entry, yAt, boundL = -Infinity, boundR = Infinity) => {
+        const { item, h } = entry;
+        for (const sp of item.spans) {
+          for (const win of hostWindows) {
+            const t0 = Math.max(win.start, sp.start);
+            const t1 = Math.min(win.end, sp.end);
+            if (t1 < t0 || (!sp.monthOnly && t1 <= t0 + EPS_T)) continue;
+            const pad = Math.min(6, (win.right - win.left) / 4);
+            const left = Math.max(win.left + pad, boundL);
+            const right = Math.min(win.right - pad, boundR);
+            const hostLeft = right > left ? left : win.left + pad;
+            const hostRight = right > left ? right : win.right - pad;
+            const clampX = t => Math.max(hostLeft, Math.min(hostRight, x(t)));
+            const x0 = clampX(t0);
+            const x1 = clampX(t1);
+            const y = yAt((t0 + t1) / 2);
+            const hasState = state => sp.existence.some(ex => ex.state === state && ex.start < t1 && ex.end > t0);
+            const uncertain = !hasState("certain") && (sp.startUncertain || hasState("possible"));
+            entry.pieces.push({
+              t0, t1, x0, x1, y, h, hostLeft, hostRight,
+              label: sp.label, entityId: sp.entityId, uncertain, monthOnly: Boolean(sp.monthOnly),
+              startAttested: sp === item.spans[0] && t0 === sp.start && Boolean(sp.startAttested && !uncertain),
+              abolished: sp === item.spans.at(-1) && t1 === sp.end && item.abolished,
+            });
+            entry.x0 = Math.min(entry.x0, x0);
+            entry.x1 = Math.max(entry.x1, x1);
+            entry.y = y;
+            if (sp.monthOnly) break;
+          }
+        }
+      };
+
       // ── 分支 A：纯拓扑叠卡总览与原位 Port-Flow 拓扑展开（仅顶层大枢纽非压缩态）
       if (root && hostId === root.id && hostPlan.clusterPlan && !isCompressed) {
         const widestRootRun = hostRuns.reduce((best, cur) => ((cur.x1 - cur.x0) > (best.x1 - best.x0) ? cur : best), hostRuns[0]);
@@ -1340,8 +1378,9 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const rootBodyY = rp.y + (rp.topExtra || 0) + (contentH.get(root.id) || 0) + (bodyExtraAt ? bodyExtraAt(root, midRootT) : 0);
         const rootLeftX = Math.min(...hostRuns.map((r) => r.x0));
         const rootRightX = Math.max(...hostRuns.map((r) => r.x1));
-        const insetL = rootLeftX + 10;
-        const insetR = rootRightX - 10;
+        const rootPadding = Math.min(10, (rootRightX - rootLeftX) / 4);
+        const insetL = rootLeftX + rootPadding;
+        const insetR = rootRightX - rootPadding;
         const rightRoomTotal = plotRight - rootRightX;
         const canDrawReceivers = rightRoomTotal >= 120;
         const corridorW = canDrawReceivers ? Math.min(46, Math.max(28, rightRoomTotal * 0.2)) : 0;
@@ -1361,44 +1400,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             h: memberH,
             placement: "below",
           };
-          item.spans.forEach((sp, spIdx) => {
-            for (const rrg of hostRuns) {
-              const realHostPieces = rrg.pieces.filter((p) => !p.stub);
-              if (!realHostPieces.length) continue;
-              const rStart = realHostPieces[0].t0;
-              const rEnd = realHostPieces.at(-1).t1;
-              const a = Math.max(rStart, sp.start);
-              const b = Math.min(rEnd, sp.end);
-              if (b <= a + 1e-6) continue;
-              const il = Math.max(hostLeftPx, rrg.x0 + 8);
-              const ir = Math.min(hostRightPx, rrg.x1 - 8);
-              if (ir - il < 6) continue;
-              const sx0 = Math.max(il, Math.min(ir - 3, x(a)));
-              const sx1 = Math.max(sx0 + 4, Math.min(ir, x(b)));
-              const hasCertain = (sp.existence || []).some((ex) => ex.state === "certain" && ex.start < b && ex.end > a);
-              const uncertain = !hasCertain && (sp.startUncertain || (sp.existence || []).some((ex) => ex.state === "possible" && ex.start < b && ex.end > a));
-              const isFirst = spIdx === 0 && a <= sp.start + 0.05;
-              const isTerminal = sp === item.spans.at(-1) && b >= sp.end - 0.05;
-              const pc = {
-                t0: a,
-                t1: b,
-                x0: sx0,
-                x1: sx1,
-                y: laneY,
-                h: memberH,
-                label: sp.label,
-                entityId: sp.entityId,
-                uncertain,
-                startAttested: isFirst && Boolean(sp.startAttested && !uncertain),
-                abolished: isTerminal && item.abolished,
-                hostLeft: il,
-                hostRight: ir,
-              };
-              entry.pieces.push(pc);
-              entry.x0 = Math.min(entry.x0, sx0);
-              entry.x1 = Math.max(entry.x1, sx1);
-            }
-          });
+          projectMember(entry, () => laneY, hostLeftPx, hostRightPx);
           if (entry.pieces.length) itemGeoms.set(geomKey, entry);
           return entry;
         };
@@ -1868,50 +1870,12 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
                 itemGeoms.set(geomKey, entry);
               }
               laneEntries.push(entry);
-              item.spans.forEach((sp, spIdx) => {
-                for (const rrg of hostRuns) {
-                  const realHostPieces = rrg.pieces.filter((p) => !p.stub);
-                  if (!realHostPieces.length) continue;
-                  const rStart = realHostPieces[0].t0;
-                  const rEnd = realHostPieces.at(-1).t1;
-                  const a = Math.max(rStart, sp.start);
-                  const b = Math.min(rEnd, sp.end);
-                  if (b <= a + 1e-6) continue;
-                  const insetL = rrg.x0 + 6;
-                  const insetR = rrg.x1 - 6;
-                  if (insetR - insetL < 6) continue;
-                  const sx0 = Math.max(insetL, Math.min(insetR - 3, x(a)));
-                  const sx1 = Math.max(sx0 + 3.5, Math.min(insetR, x(b)));
-                  const mid = (a + b) / 2;
-                  const hp = posAt(hostLin, mid);
-                  const hostBodyY = hp.y + (hp.topExtra || 0) + (contentH.get(hostLin.id) || 0) + (bodyExtraAt ? bodyExtraAt(hostLin, mid) : 0);
-                  const y = hostBodyY + relY;
-                  const hasCertain = (sp.existence || []).some((ex) => ex.state === "certain" && ex.start < b && ex.end > a);
-                  const uncertain = !hasCertain && (sp.startUncertain || (sp.existence || []).some((ex) => ex.state === "possible" && ex.start < b && ex.end > a));
-                  const isFirst = spIdx === 0 && a <= sp.start + 0.05;
-                  const isTerminal = sp === item.spans.at(-1) && b >= sp.end - 0.05;
-                  const pc = {
-                    t0: a,
-                    t1: b,
-                    x0: sx0,
-                    x1: sx1,
-                    y,
-                    h: laneH,
-                    label: sp.label,
-                    entityId: sp.entityId,
-                    uncertain,
-                    startAttested: isFirst && Boolean(sp.startAttested && !uncertain),
-                    abolished: isTerminal && item.abolished,
-                    hostLeft: insetL,
-                    hostRight: insetR,
-                  };
-                  entry.pieces.push(pc);
-                  entry.x0 = Math.min(entry.x0, sx0);
-                  entry.x1 = Math.max(entry.x1, sx1);
-                  entry.y = y;
-                  laneBoxes.push(pc);
-                }
+              projectMember(entry, mid => {
+                const hp = posAt(hostLin, mid);
+                const hostBodyY = hp.y + (hp.topExtra || 0) + (contentH.get(hostLin.id) || 0) + (bodyExtraAt ? bodyExtraAt(hostLin, mid) : 0);
+                return hostBodyY + relY;
               });
+              laneBoxes.push(...entry.pieces);
             }
             const sortedEntries = laneEntries.filter((e) => e.pieces.length > 0).sort((a, b) => a.x0 - b.x0);
             sortedEntries.forEach((entry, eIdx) => {

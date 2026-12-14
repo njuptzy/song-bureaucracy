@@ -244,45 +244,9 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
     }
   }
   for (const { start, end, width } of measured) need(start, end, width);
-  // 叠卡分流总览存在右侧外部承接套框时，为母机构终局之后的时间段预留约 24–26% 舒展画幅放置汝窑青承接框与流带
-  if (tm.focusContext?.hasExternalReceivers && tm.rootLineageId != null) {
-    const rootSegs = (tm.lineages.get(tm.rootLineageId)?.segments || []).filter((s) => !s.stub);
-    const rootMaxEnd = rootSegs.length ? Math.max(...rootSegs.map((s) => s.end)) : r1;
-    if (r1 - rootMaxEnd > 2) {
-      const targetPx = Math.min(270, Math.max(195, available * 0.25));
-      need(rootMaxEnd, r1, targetPx, Math.min(targetPx, 175));
-    }
-  }
   let dist = distributeFn(needs, [r0, r1], available, d0);
   if (dist?.fits === false && dist.warp && dist.requiredWidth > available) {
     dist = fitOverlappingNeeds(needs, [r0, r1], available, dist);
-  }
-  // 即便展开高密度演替簇（如勾院链）触发压缩，仍保底右侧外部承接区宽度 >= 185px，确保右侧承接框不突然消失
-  if (tm.focusContext?.hasExternalReceivers && tm.rootLineageId != null && dist?.warp?.years?.length >= 2) {
-    const rootSegs = (tm.lineages.get(tm.rootLineageId)?.segments || []).filter((s) => !s.stub);
-    const rootMaxEnd = rootSegs.length ? Math.max(...rootSegs.map((s) => s.end)) : r1;
-    if (r1 - rootMaxEnd > 2) {
-      const curRootFrac = warpAt(dist.warp, rootMaxEnd);
-      const rightSpanPx = (1 - curRootFrac) * available;
-      const minRightPx = Math.min(195, available * 0.21);
-      if (rightSpanPx < minRightPx && minRightPx < available * 0.42 && curRootFrac > 1e-4) {
-        const targetRightFrac = minRightPx / available;
-        const leftScale = (1 - targetRightFrac) / curRootFrac;
-        const rightScale = targetRightFrac / Math.max(1e-6, 1 - curRootFrac);
-        const pts = dist.warp.years.map((t, i) => [t, dist.warp.fr[i]]);
-        if (!pts.some(([t]) => Math.abs(t - rootMaxEnd) < 1e-5)) {
-          pts.push([rootMaxEnd, curRootFrac]);
-          pts.sort((a, b) => a[0] - b[0]);
-        }
-        const years = [];
-        const fr = [];
-        for (const [t, u] of pts) {
-          years.push(t);
-          fr.push(t <= rootMaxEnd + 1e-6 ? u * leftScale : (1 - targetRightFrac) + (u - curRootFrac) * rightScale);
-        }
-        dist = { ...dist, warp: { years, fr } };
-      }
-    }
   }
   const requiredAvailable = dist?.fits === false ? Math.max(available, Math.ceil(dist.requiredWidth || 0)) : available;
   return { warp: dist?.warp || null, requiredAvailable };
