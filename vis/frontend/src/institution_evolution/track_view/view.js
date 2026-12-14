@@ -284,13 +284,27 @@ function runTrackFlipTransition({
     }
   }
 
-  runtime.flipUntil = (typeof performance !== "undefined" ? performance.now() : Date.now()) + FLIP_DURATION + 60;
+  // 先写入旧帧位置，等浏览器能画出首帧再计时。所有图层共用同一帧进度，
+  // 避免首次展开或切换聚焦时一次长任务耗尽整个过渡。
   const hostSvg = rootNode.ownerSVGElement;
-  if (hostSvg) {
-    clearTimeout(runtime.flipOverflowTimer);
-    hostSvg.style.overflow = "visible";
-    runtime.flipOverflowTimer = setTimeout(() => { hostSvg.style.overflow = ""; }, FLIP_DURATION + 80);
-  }
+  if (hostSvg) hostSvg.style.overflow = "visible";
+  const tracks = [];
+  const animate = (draw, duration = FLIP_DURATION, delay = 0, ease = d3.easeCubicInOut) => {
+    draw(0);
+    tracks.push({ draw, duration, delay, ease });
+  };
+  const fadeIn = (node, delay, start = 0, end = FLIP_DURATION) => {
+    const opacity = node.style.opacity;
+    animate(t => {
+      node.style.opacity = t === 1 ? opacity : String(start + (1 - start) * t);
+    }, end - delay, delay, d3.easeCubicOut);
+  };
+  const translate = (node, dx, dy, delay = 0) => {
+    animate(t => {
+      if (t === 1) node.removeAttribute("transform");
+      else node.setAttribute("transform", `translate(${dx * (1 - t)},${dy * (1 - t)})`);
+    }, FLIP_DURATION - delay, delay, delay ? d3.easeCubicOut : d3.easeCubicInOut);
+  };
 
   // ── 阶段 0（0–220ms）：退场残影层——让无关同级条带在原屏幕坐标柔和淡出，消除 0ms 瞬灭断层
   const departingGhosts = (prevSnap.ghosts || []).filter((g) => !newLineageKeys.has(g.key));
@@ -314,16 +328,13 @@ function runTrackFlipTransition({
         .attr("stroke-width", isSolidColor(gRec.stroke) ? 0.8 : null)
         .attr("stroke-dasharray", gRec.strokeDash || null);
     }
-    ghostLayer
-      .style("opacity", 0.9)
-      .transition("tv-ghost-exit")
-      .duration(EXIT_GHOST_DURATION)
-      .ease(d3.easeCubicOut)
-      .style("opacity", 0)
-      .on("end interrupt", () => ghostLayer.remove());
+    animate(t => {
+      if (t === 1) ghostLayer.remove();
+      else ghostLayer.style("opacity", 0.9 * (1 - t));
+    }, EXIT_GHOST_DURATION, 0, d3.easeCubicOut);
   }
 
-  // ── 阶段 1（0–500ms）：逐段屏幕空间二维 FLIP 形变 + 底色平滑渐变（如 浅米 #f2ebe0 ⇄ 青绿 #d4e0d5）
+  // ── 阶段 1：逐段形变与颜色过渡
   const rootKey = view.tm.rootLineageId != null ? String(view.tm.rootLineageId) : null;
   const rootOld = rootKey ? primaryOldByLineage.get(rootKey) : null;
   const rootNew = rootKey ? primaryBoxByLineage.get(rootKey) : null;
@@ -340,55 +351,24 @@ function runTrackFlipTransition({
       const ty = old.y - sy * box.y;
       if (Math.abs(sx - 1) > 0.003 || Math.abs(sy - 1) > 0.003 || Math.abs(tx) > 0.4 || Math.abs(ty) > 0.4) {
         node.classList.add("is-flip-morphing");
-        d3.select(node)
-          .interrupt("tv-flip")
-          .attr("transform", `matrix(${sx.toFixed(5)},0,0,${sy.toFixed(5)},${tx.toFixed(2)},${ty.toFixed(2)})`)
-          .transition("tv-flip")
-          .duration(FLIP_DURATION)
-          .ease(d3.easeCubicInOut)
-          .attr("transform", "matrix(1,0,0,1,0,0)")
-          .on("end interrupt", () => {
+        animate(t => {
+          if (t === 1) {
             node.removeAttribute("transform");
             node.classList.remove("is-flip-morphing");
-          });
+          } else {
+            const u = 1 - t;
+            node.setAttribute("transform", `matrix(${t + sx*u},0,0,${t + sy*u},${tx*u},${ty*u})`);
+          }
+        });
       }
-      // 关键感知桥梁：色带角色切换（如米褐/浅米容器 → 青绿外框、纯白条带 → 暖米主角）时平滑渐变底色，绝不 0ms 闪变！
       if (box.fillEl && isSolidColor(old.fill) && isSolidColor(box.fill) && old.fill !== box.fill) {
         const interp = d3.interpolateRgb(old.fill, box.fill);
-        d3.select(box.fillEl)
-          .interrupt("tv-color")
-          .attr("fill", old.fill)
-          .transition("tv-color")
-          .duration(FLIP_DURATION)
-          .ease(d3.easeCubicInOut)
-          .attrTween("fill", () => (tNorm) => interp(tNorm))
-          .on("end interrupt", () => box.fillEl.setAttribute("fill", box.fill));
+        animate(t => box.fillEl.setAttribute("fill", t === 1 ? box.fill : interp(t)));
       }
-      if (old.isCtx !== box.isCtx) {
-        d3.select(node)
-          .interrupt("tv-fade")
-          .style("opacity", 0.68)
-          .transition("tv-fade")
-          .duration(FLIP_DURATION * 0.75)
-          .ease(d3.easeCubicOut)
-          .style("opacity", null);
-      }
+      if (old.isCtx !== box.isCtx) fadeIn(node, 0, 0.68, FLIP_DURATION * 0.75);
     } else {
-      // 新入场的关联伙伴（如跨部勾院）：延后 150ms 柔顺滑入，避免与主角抢焦点
-      d3.select(node)
-        .interrupt("tv-flip")
-        .attr("transform", `translate(0,${(fallbackDy * 0.45).toFixed(1)})`)
-        .style("opacity", 0)
-        .transition("tv-flip")
-        .delay(150)
-        .duration(FLIP_DURATION - 150)
-        .ease(d3.easeCubicOut)
-        .attr("transform", "translate(0,0)")
-        .style("opacity", null)
-        .on("end interrupt", () => {
-          node.removeAttribute("transform");
-          node.style.opacity = "";
-        });
+      translate(node, 0, fallbackDy * 0.45, 150);
+      fadeIn(node, 150);
     }
 
     // 聚焦确认微光脉冲：当刚切入新主角（如点击户部勾院）时，给主角色带一圈克制的朱砂暖晕提示“你点的就是这条”
@@ -404,16 +384,11 @@ function runTrackFlipTransition({
           .attr("stroke-width", 2.4)
           .attr("stroke-opacity", 0)
           .style("pointer-events", "none");
-        halo.transition("tv-hero-in")
-          .delay(200)
-          .duration(240)
-          .ease(d3.easeCubicOut)
-          .attr("stroke-opacity", 0.65)
-          .transition("tv-hero-out")
-          .duration(HERO_PULSE_DURATION - 440)
-          .ease(d3.easeCubicIn)
-          .attr("stroke-opacity", 0)
-          .on("end interrupt", () => halo.remove());
+        animate(t => halo.attr("stroke-opacity", 0.65 * t), 240, 200, d3.easeCubicOut);
+        animate(t => {
+          if (t === 1) halo.remove();
+          else if (t > 0) halo.attr("stroke-opacity", 0.65 * (1 - t));
+        }, HERO_PULSE_DURATION - 440, 440, d3.easeCubicIn);
       }
     }
   }
@@ -443,59 +418,18 @@ function runTrackFlipTransition({
     if (old && cur) {
       const dx = Math.max(-280, Math.min(280, (old.x + old.w / 2) - (cur.x + cur.w / 2)));
       const dy = Math.max(-280, Math.min(280, (old.y + old.h / 2) - (cur.y + cur.h / 2)));
-      const sel = d3.select(labelNode).interrupt("tv-flip");
-      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        sel.attr("transform", `translate(${dx.toFixed(1)},${dy.toFixed(1)})`)
-          .transition("tv-flip")
-          .duration(FLIP_DURATION)
-          .ease(d3.easeCubicInOut)
-          .attr("transform", "translate(0,0)")
-          .on("end interrupt", () => labelNode.removeAttribute("transform"));
-      }
-      if (old.isCtx) {
-        sel.interrupt("tv-fade")
-          .style("opacity", 0)
-          .transition("tv-fade")
-          .delay(180)
-          .duration(FLIP_DURATION - 180)
-          .ease(d3.easeCubicOut)
-          .style("opacity", null);
-      }
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) translate(labelNode, dx, dy);
+      if (old.isCtx) fadeIn(labelNode, 180);
     } else {
-      d3.select(labelNode)
-        .interrupt("tv-fade")
-        .style("opacity", 0)
-        .transition("tv-fade")
-        .delay(200)
-        .duration(FLIP_DURATION - 200)
-        .ease(d3.easeCubicOut)
-        .style("opacity", null);
+      fadeIn(labelNode, 200);
     }
   }
 
-  // ── 阶段 2（260–660ms）：分阶段展流带——待色带基本到位后，Port-Flow 流带柔顺显影串联全局
-  for (const extraNode of rootNode.querySelectorAll(".tv-layer-ribbons > *, .tv-layer-callouts > *:not(.tv-ctx-hover-label)")) {
-    d3.select(extraNode)
-      .interrupt("tv-fade")
-      .style("opacity", 0)
-      .transition("tv-fade")
-      .delay(RIBBON_DELAY)
-      .duration(FLIP_DURATION - RIBBON_DELAY + 40)
-      .ease(d3.easeCubicOut)
-      .style("opacity", null);
+  // ── 阶段 2：条带接近就位时显现跨轨流带。
+  for (const node of rootNode.querySelectorAll(".tv-layer-ribbons > *, .tv-layer-callouts > *:not(.tv-ctx-hover-label)")) {
+    fadeIn(node, RIBBON_DELAY, 0, FLIP_DURATION + 40);
   }
-
-  // 顶部标尺刻度与纵向网格虚线横向平滑滑动
-  for (const { node, dx } of tickMoves) {
-    d3.select(node)
-      .interrupt("tv-flip")
-      .attr("transform", `translate(${dx.toFixed(2)},0)`)
-      .transition("tv-flip")
-      .duration(FLIP_DURATION)
-      .ease(d3.easeCubicInOut)
-      .attr("transform", "translate(0,0)")
-      .on("end interrupt", () => node.removeAttribute("transform"));
-  }
+  for (const { node, dx } of tickMoves) translate(node, dx, 0);
 
   // ── 阶段 3：连续插值横向鱼眼 warp，驱动底部帝号时间轴与独立页时间轴同步丝滑伸缩
   const [r0, r1] = view.range;
@@ -511,14 +445,10 @@ function runTrackFlipTransition({
     const fr1 = years.map((y) => evalWarp(nextWarp, y));
     const maxDiff = years.reduce((mx, _, i) => Math.max(mx, Math.abs(fr1[i] - fr0[i])), 0);
     if (maxDiff > 0.002) {
-      if (runtime.trackWarpRaf) cancelAnimationFrame(runtime.trackWarpRaf);
       runtime.trackWarpTweenActive = true;
       const avail = Math.max(1, view.plotRight - view.plotLeft);
-      const tStart = typeof performance !== "undefined" ? performance.now() : Date.now();
-      const step = (now) => {
-        const rawT = Math.min(1, Math.max(0, ((now || Date.now()) - tStart) / FLIP_DURATION));
-        const e = d3.easeCubicInOut(rawT);
-        const blended = rawT >= 1
+      animate(e => {
+        const blended = e === 1
           ? nextWarp
           : { years, fr: fr0.map((a, i) => a + (fr1[i] - a) * e) };
         runtime.liveInterpolatedWarp = blended;
@@ -531,18 +461,33 @@ function runTrackFlipTransition({
         if (runtime.EMBED && typeof window !== "undefined") {
           window.parent.postMessage({ type: "evolution:warp", warp: blended }, "*");
         }
-        if (rawT < 1) {
-          runtime.trackWarpRaf = requestAnimationFrame(step);
-        } else {
-          runtime.trackWarpRaf = 0;
+        if (e === 1) {
           runtime.trackWarpTweenActive = false;
           runtime.liveInterpolatedWarp = undefined;
           runtime.lastWarpKey = JSON.stringify(nextWarp);
         }
-      };
-      runtime.trackWarpRaf = requestAnimationFrame(step);
+      });
     }
   }
+
+  let lastFrame, elapsed = 0;
+  const step = now => {
+    // 低于 20fps 时限制单帧进度，正常刷新率仍按原始时长播放。
+    if (lastFrame != null) elapsed += Math.min(50, Math.max(0, now - lastFrame));
+    lastFrame = now;
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      const { draw, duration, delay, ease } = tracks[i];
+      if (elapsed <= delay) continue;
+      const t = Math.min(1, (elapsed - delay) / duration);
+      draw(ease(t));
+      if (t === 1) tracks.splice(i, 1);
+    }
+    if (elapsed < FLIP_DURATION + 60) runtime.flipUntil = performance.now() + FLIP_DURATION + 60 - elapsed;
+    if (hostSvg && (!tracks.length || elapsed >= FLIP_DURATION)) hostSvg.style.overflow = "";
+    runtime.trackFlipRaf = tracks.length ? requestAnimationFrame(step) : 0;
+  };
+  runtime.flipUntil = performance.now() + FLIP_DURATION + 60;
+  runtime.trackFlipRaf = requestAnimationFrame(step);
 }
 
 /**
@@ -567,10 +512,14 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   runtime.pendingLiveTrackSnap = null;
   const prevSnap = preCaptured || (runtime.lastTrackPrimaryRootId === effectiveScopeKey ? capturePendingTrackSnapshot(svgNode) : null);
   runtime.pendingLiveTrackSnap = null;
-  if (runtime.trackWarpRaf) {
-    cancelAnimationFrame(runtime.trackWarpRaf);
-    runtime.trackWarpRaf = 0;
+  if (runtime.trackFlipRaf) {
+    cancelAnimationFrame(runtime.trackFlipRaf);
+    runtime.trackFlipRaf = 0;
+    runtime.flipUntil = 0;
+    if (runtime.trackWarpTweenActive) runtime.lastWarpKey = "";
     runtime.trackWarpTweenActive = false;
+    runtime.liveInterpolatedWarp = undefined;
+    if (svgNode) svgNode.style.overflow = "";
   }
 
   hideTooltip();
@@ -690,13 +639,18 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const flipRem = Math.max(0, (runtime.flipUntil || 0) - now);
     const delay = Math.max(GATHER_ENTER_MS, flipRem > 0 ? flipRem + 40 : 0);
-    gatherEnterTimer = setTimeout(() => {
+    const enterAfterFlip = () => {
+      if (runtime.trackFlipRaf) {
+        gatherEnterTimer = setTimeout(enterAfterFlip, 50);
+        return;
+      }
       gatherEnterTimer = null;
       pendingGatherUnit = null;
       const plan = computeHoverGather(gatherModel, unitKey);
       if (plan) applyHoverGather(plan, false);
       else if (activeGatherPlan) applyHoverGather(null, false);
-    }, delay);
+    };
+    gatherEnterTimer = setTimeout(enterAfterFlip, delay);
   };
   const scheduleHoverClear = () => {
     if (gatherEnterTimer) { clearTimeout(gatherEnterTimer); gatherEnterTimer = null; }
