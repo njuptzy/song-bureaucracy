@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720">
+  <defs>
+    <marker id="eA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#9A958E"/>
+    </marker>
+    <marker id="eAO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#B86535"/>
+    </marker>
+  </defs>
+  <rect width="960" height="720" fill="#FFFFFF"/>
+
+  <!-- Layer 1 -->
+  <text x="24" y="28" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" font-weight="bold" fill="#3E6B89">① 实体层</text>
+  <rect x="24" y="40" width="420" height="74" rx="3" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.4"/>
+  <rect x="24" y="40" width="420" height="30" rx="3" fill="#EEF4F8"/>
+  <text x="42" y="61" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">Entities（规范实体）</text>
+  <text x="42" y="96" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">机构与官职两类主体统一建模</text>
+
+  <line x1="444" y1="77" x2="508" y2="77" stroke="#9A958E" stroke-width="1.4" marker-end="url(#eA)"/>
+  <text x="476" y="69" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">1:N</text>
+
+  <rect x="514" y="40" width="422" height="74" rx="3" fill="#FFFFFF" stroke="#9A958E" stroke-width="1.2"/>
+  <rect x="514" y="40" width="422" height="30" rx="3" fill="#F7F5F1"/>
+  <text x="532" y="61" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">EntityAliases（实体别称）</text>
+  <text x="532" y="96" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">简称、别称与历史异名归一化</text>
+
+  <!-- Layer 2 -->
+  <text x="24" y="156" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" font-weight="bold" fill="#222222">② 一等事件与时序层</text>
+  <rect x="24" y="168" width="276" height="76" rx="3" fill="#FFFFFF" stroke="#222222" stroke-width="1.3"/>
+  <rect x="24" y="168" width="276" height="30" rx="3" fill="#F7F5F1"/>
+  <text x="40" y="189" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">Events（一等事件）</text>
+  <text x="40" y="226" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">封装同刻多轴复合变革</text>
+
+  <rect x="330" y="168" width="274" height="76" rx="3" fill="#FFFFFF" stroke="#9A958E" stroke-width="1.2"/>
+  <rect x="330" y="168" width="274" height="30" rx="3" fill="#F7F5F1"/>
+  <text x="346" y="189" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">Timepoints（时间点）</text>
+  <text x="346" y="226" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">实体时态切片与原始纪年</text>
+
+  <line x1="604" y1="206" x2="652" y2="206" stroke="#9A958E" stroke-width="1.4" marker-end="url(#eA)"/>
+  <text x="628" y="198" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">1:1</text>
+
+  <rect x="658" y="168" width="278" height="76" rx="3" fill="#FFFFFF" stroke="#9A958E" stroke-width="1.2"/>
+  <rect x="658" y="168" width="278" height="30" rx="3" fill="#F7F5F1"/>
+  <text x="674" y="189" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15.5" font-weight="bold" fill="#222222">NormalizedTimes（历法）</text>
+  <text x="674" y="226" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">精确 / 区间 / 未载精度标注</text>
+
+  <line x1="382" y1="114" x2="382" y2="164" stroke="#9A958E" stroke-width="1.3" marker-end="url(#eA)"/>
+
+  <!-- Layer 3 -->
+  <text x="24" y="286" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" font-weight="bold" fill="#4D775F">③ 结构关系与职事层</text>
+  <rect x="24" y="298" width="326" height="76" rx="3" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.4"/>
+  <rect x="24" y="298" width="326" height="30" rx="3" fill="#EEF4F0"/>
+  <text x="40" y="319" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">Relationships（结构边）</text>
+  <text x="40" y="356" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">隶属 · 编制 · 前后演变 · 兼管</text>
+
+  <rect x="380" y="298" width="254" height="76" rx="3" fill="#FFFFFF" stroke="#9A958E" stroke-width="1.2"/>
+  <rect x="380" y="298" width="254" height="30" rx="3" fill="#EEF4F0"/>
+  <text x="396" y="319" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">Duties（职事）</text>
+  <text x="396" y="356" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">独立行政事务单元</text>
+
+  <rect x="664" y="298" width="272" height="76" rx="3" fill="#FFFFFF" stroke="#9A958E" stroke-width="1.2"/>
+  <rect x="664" y="298" width="272" height="30" rx="3" fill="#EEF4F0"/>
+  <text x="680" y="319" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15.5" font-weight="bold" fill="#222222">DutyAssign / Evol</text>
+  <text x="680" y="356" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">职事归属与跨体移交共掌</text>
+
+  <line x1="466" y1="244" x2="466" y2="266" stroke="#9A958E" stroke-width="1.2"/>
+  <line x1="330" y1="266" x2="736" y2="266" stroke="#9A958E" stroke-width="1.2"/>
+  <line x1="330" y1="266" x2="330" y2="294" stroke="#9A958E" stroke-width="1.2" marker-end="url(#eA)"/>
+  <line x1="736" y1="266" x2="736" y2="294" stroke="#9A958E" stroke-width="1.2" marker-end="url(#eA)"/>
+
+  <!-- Layer 4: AtomicOperations -->
+  <text x="24" y="418" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" font-weight="bold" fill="#B86535">④ 演变分类权威真源</text>
+  <rect x="24" y="432" width="912" height="96" rx="4" fill="#F9F1EB" fill-opacity="0.55" stroke="#B86535" stroke-width="1.8"/>
+  <text x="44" y="468" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="18" font-weight="bold" fill="#222222">AtomicOperations（四轴 · 五类原子操作 · 30 项细分体系）</text>
+  <text x="44" y="502" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14" fill="#484542">按关系边精确绑定，零翻译层直连层级、编制与机构沿革三视图</text>
+
+  <path d="M 24 206 L 8 206 L 8 480 L 20 480" fill="none" stroke="#B86535" stroke-width="1.4" marker-end="url(#eAO)"/>
+  <line x1="336" y1="374" x2="336" y2="428" stroke="#B86535" stroke-width="1.4" marker-end="url(#eAO)"/>
+  <line x1="800" y1="374" x2="800" y2="428" stroke="#B86535" stroke-width="1.4" marker-end="url(#eAO)"/>
+
+  <!-- Layer 5: Provenance & Conflicts -->
+  <text x="24" y="576" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" font-weight="bold" fill="#7D4E6D">⑤ 溯源与文献冲突层</text>
+  <rect x="24" y="588" width="442" height="76" rx="3" fill="#FFFFFF" stroke="#7D4E6D" stroke-width="1.3"/>
+  <rect x="24" y="588" width="442" height="30" rx="3" fill="#F5EEF3"/>
+  <text x="42" y="609" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">Citations（逐字原文引文）</text>
+  <text x="42" y="646" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">全库实体与边直连辞典原句及页码</text>
+
+  <rect x="494" y="588" width="442" height="76" rx="3" fill="#FFFFFF" stroke="#9A958E" stroke-width="1.2"/>
+  <rect x="494" y="588" width="442" height="30" rx="3" fill="#FAECEB"/>
+  <text x="512" y="609" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#222222">DataConflicts（文献冲突台账）</text>
+  <text x="512" y="646" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" fill="#484542">并存记录古籍日期与存废抵牾，不静默覆盖</text>
+</svg>

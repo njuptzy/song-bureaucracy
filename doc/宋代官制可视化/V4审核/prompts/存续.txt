@@ -1,0 +1,4 @@
+本次只写实体状态和前后演变。
+实体状态只填主体。event_type 和 effect 必填。初设用 establish 与 activate。明确复设才用 restore 与 activate。罢废用 abolish 与 deactivate。改名、品级和性质变化分别用 rename、grade_change、nature_change，配 preserve，保留同一编号。一般记载用 record，当时见载配 attest，明确持续配 preserve，仅作背景配 ignore。不要把始隶、复隶、合署和置使当成机构设复。
+静态官职品级或性质也用 record 与 attest。名称、品级或性质变化用 before、after 分别写有据的原值和新值。品级填 grade。官职性质填 nature，限职事官、差遣、寄禄官、职名、勋爵、吏役，不能对应时留原话于简述。
+前后演变只连有承继依据的同类对象，原对象在前，后继在后。action 填 evolve。a_effect 和 b_effect 必填，按原文分别判断来源终止 deactivate 或延续 preserve，后继新设 activate 或延续 preserve，未明的一方填 attest。分拆、并入和合成均逐对记录。不以职责转出代替建制撤销。

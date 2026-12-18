@@ -1,0 +1,427 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1460" height="635" viewBox="0 0 1460 635">
+  <defs>
+    <marker id="pA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#222222"/>
+    </marker>
+    <marker id="pAG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#76726D"/>
+    </marker>
+    <marker id="pAS" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#3E6B89"/>
+    </marker>
+    <marker id="pAO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#B86535"/>
+    </marker>
+    <marker id="pASg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#4D775F"/>
+    </marker>
+  </defs>
+  <rect width="1460" height="635" fill="#FFFFFF"/>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT COLUMN: INPUTS                                                   -->
+  <!-- ===================================================================== -->
+  <rect x="12" y="72" width="164" height="492" rx="8" fill="#FFFFFF" stroke="#8C8780" stroke-width="1.5"/>
+  <text x="94" y="100" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16.5" font-weight="bold" fill="#222222">输入 (Inputs)</text>
+
+  <!-- Input Sub-card 1: Dictionary Entries -->
+  <rect x="24" y="116" width="140" height="206" rx="6" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.3"/>
+  <text x="94" y="140" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14" font-weight="bold" fill="#3E6B89">辞典词条原文</text>
+  <!-- Stacked document icons + cross-reference -->
+  <g transform="translate(36,154)">
+    <rect x="0" y="0" width="38" height="48" rx="2.5" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.3"/>
+    <line x1="7" y1="12" x2="31" y2="12" stroke="#B7C8D4" stroke-width="2"/>
+    <line x1="7" y1="21" x2="28" y2="21" stroke="#B7C8D4" stroke-width="2"/>
+    <line x1="7" y1="30" x2="24" y2="30" stroke="#B7C8D4" stroke-width="2"/>
+    <rect x="14" y="12" width="38" height="48" rx="2.5" fill="#EEF4F8" stroke="#3E6B89" stroke-width="1.4"/>
+    <line x1="21" y1="24" x2="45" y2="24" stroke="#3E6B89" stroke-width="1.8" stroke-opacity="0.7"/>
+    <line x1="21" y1="33" x2="43" y2="33" stroke="#3E6B89" stroke-width="1.8" stroke-opacity="0.7"/>
+    <line x1="21" y1="42" x2="38" y2="42" stroke="#3E6B89" stroke-width="1.8" stroke-opacity="0.7"/>
+    <!-- Cross-ref doc -->
+    <rect x="76" y="42" width="36" height="44" rx="2.5" fill="#EEF4F0" stroke="#4D775F" stroke-width="1.2" stroke-dasharray="3.5,2"/>
+    <line x1="82" y1="54" x2="106" y2="54" stroke="#4D775F" stroke-width="1.6" stroke-opacity="0.7"/>
+    <line x1="82" y1="63" x2="102" y2="63" stroke="#4D775F" stroke-width="1.6" stroke-opacity="0.7"/>
+    <line x1="82" y1="72" x2="98" y2="72" stroke="#4D775F" stroke-width="1.6" stroke-opacity="0.7"/>
+    <path d="M 52 38 Q 94 24 94 40" fill="none" stroke="#4D775F" stroke-width="1.2" stroke-dasharray="3,2" marker-end="url(#pASg)"/>
+    <text x="86" y="23" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="bold" fill="#4D775F">互见</text>
+  </g>
+  <text x="94" y="274" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" fill="#484542">按编卷与条目切分</text>
+  <text x="94" y="294" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">保留原始出处与互见</text>
+
+  <!-- Input Sub-card 2: Formal Model Contract -->
+  <rect x="24" y="336" width="140" height="214" rx="6" fill="#FFFFFF" stroke="#7C5D41" stroke-width="1.3"/>
+  <text x="94" y="360" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14" font-weight="bold" fill="#7C5D41">形式化模型契约</text>
+  <!-- 3-layer stack + A1-D1 badge -->
+  <rect x="38" y="376" width="112" height="25" rx="3" fill="#EEF4F8" stroke="#3E6B89" stroke-width="1.1"/>
+  <text x="94" y="393" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="bold" fill="#3E6B89">机构层 V<tspan dy="3" font-size="8.5">I</tspan><tspan dy="-3"> / E</tspan><tspan dy="3" font-size="8.5">H</tspan></text>
+  <rect x="38" y="407" width="112" height="25" rx="3" fill="#EEF4F0" stroke="#4D775F" stroke-width="1.1"/>
+  <text x="94" y="424" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="bold" fill="#4D775F">官职层 V<tspan dy="3" font-size="8.5">O</tspan><tspan dy="-3"> / E</tspan><tspan dy="3" font-size="8.5">S</tspan></text>
+  <rect x="38" y="438" width="112" height="25" rx="3" fill="#F5EEF3" stroke="#7D4E6D" stroke-width="1.1"/>
+  <text x="94" y="455" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="bold" fill="#7D4E6D">职掌层 V<tspan dy="3" font-size="8.5">D</tspan><tspan dy="-3"> / E</tspan><tspan dy="3" font-size="8.5">D</tspan></text>
+  <line x1="38" y1="474" x2="150" y2="474" stroke="#D8D4CD" stroke-width="1"/>
+  <rect x="38" y="484" width="112" height="28" rx="3" fill="#F9F1EB" stroke="#B86535" stroke-width="1.2"/>
+  <text x="94" y="503" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="bold" fill="#B86535">A1–D1 算子约束</text>
+  <text x="94" y="534" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">约束抽取目标边界</text>
+
+  <!-- Arrow: Inputs -> Main System Box -->
+  <line x1="176" y1="318" x2="206" y2="318" stroke="#222222" stroke-width="1.8" marker-end="url(#pA)"/>
+
+  <!-- ===================================================================== -->
+  <!-- CENTER DASHED SYSTEM BOUNDARY                                         -->
+  <!-- ===================================================================== -->
+  <rect x="212" y="12" width="1032" height="610" rx="12" fill="#FFFFFF" stroke="#6E6A65" stroke-width="1.6" stroke-dasharray="7,4"/>
+
+  <!-- --------------------------------------------------------------------- -->
+  <!-- UPPER PLANE: Multi-stage Extraction & Verification Pipeline           -->
+  <!-- --------------------------------------------------------------------- -->
+  <rect x="228" y="26" width="1000" height="302" rx="8" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.5"/>
+  <text x="728" y="52" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="17.5" font-weight="bold" fill="#3E6B89">多阶段抽取与校验流水线（SongKG-v2 Pipeline）</text>
+
+  <!-- STAGE 1: Map (x=244..420, w=176, y=68..312, h=244) -->
+  <rect x="244" y="68" width="176" height="244" rx="6" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.4"/>
+  <text x="332" y="90" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14.5" font-weight="bold" fill="#222222">1. 自适应抽取</text>
+  <text x="332" y="109" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#3E6B89">(Map)</text>
+  <line x1="258" y1="120" x2="406" y2="120" stroke="#E8E4DD" stroke-width="1"/>
+  <!-- Micro-diagram 1: Docs + Cross-ref -> Event nodes -->
+  <text x="282" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="bold" fill="#3E6B89">词条</text>
+  <text x="384" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="bold" fill="#4D775F">事件动作</text>
+  <!-- Mini docs -->
+  <rect x="258" y="148" width="32" height="40" rx="2" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.2"/>
+  <line x1="264" y1="158" x2="284" y2="158" stroke="#B7C8D4" stroke-width="1.8"/>
+  <line x1="264" y1="166" x2="282" y2="166" stroke="#B7C8D4" stroke-width="1.8"/>
+  <line x1="264" y1="174" x2="278" y2="174" stroke="#B7C8D4" stroke-width="1.8"/>
+  <rect x="270" y="160" width="32" height="40" rx="2" fill="#EEF4F8" stroke="#3E6B89" stroke-width="1.3"/>
+  <line x1="276" y1="170" x2="296" y2="170" stroke="#3E6B89" stroke-width="1.6" stroke-opacity="0.7"/>
+  <line x1="276" y1="178" x2="294" y2="178" stroke="#3E6B89" stroke-width="1.6" stroke-opacity="0.7"/>
+  <line x1="276" y1="186" x2="290" y2="186" stroke="#3E6B89" stroke-width="1.6" stroke-opacity="0.7"/>
+  <!-- Cross-ref pill -->
+  <rect x="256" y="216" width="54" height="22" rx="3" fill="#EEF4F0" stroke="#4D775F" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="283" y="231" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" fill="#4D775F">跨条互见</text>
+  <path d="M 283 215 L 283 203" fill="none" stroke="#4D775F" stroke-width="1.1" stroke-dasharray="2.5,2"/>
+  <!-- 3 arrows -->
+  <line x1="312" y1="164" x2="356" y2="164" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <line x1="312" y1="194" x2="356" y2="194" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <line x1="312" y1="224" x2="356" y2="224" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <!-- Event circles -->
+  <circle cx="384" cy="164" r="11" fill="#EEF4F8" stroke="#3E6B89" stroke-width="1.5"/>
+  <text x="384" y="168" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="11" font-style="italic" font-weight="bold" fill="#3E6B89">e₁</text>
+  <circle cx="384" cy="194" r="11" fill="#EEF4F0" stroke="#4D775F" stroke-width="1.5"/>
+  <text x="384" y="198" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="11" font-style="italic" font-weight="bold" fill="#4D775F">e₂</text>
+  <circle cx="384" cy="224" r="11" fill="#F9F1EB" stroke="#B86535" stroke-width="1.5"/>
+  <text x="384" y="228" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="11" font-style="italic" font-weight="bold" fill="#B86535">e₃</text>
+  <text x="332" y="264" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">抽取纪年、主体与逐字引文</text>
+  <!-- Engine badge -->
+  <rect x="266" y="278" width="132" height="22" rx="11" fill="#EEF4F8" stroke="#3E6B89" stroke-width="0.9"/>
+  <text x="332" y="293" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#3E6B89">调用 LLM 语义解析</text>
+
+  <!-- Connector 1->2 -->
+  <line x1="421" y1="190" x2="438" y2="190" stroke="#222222" stroke-width="1.5" marker-end="url(#pA)"/>
+
+  <!-- STAGE 2: Reduce (x=442..618, w=176, y=68..312, h=244) -->
+  <rect x="442" y="68" width="176" height="244" rx="6" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.4"/>
+  <text x="530" y="90" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14.5" font-weight="bold" fill="#222222">2. 全局消歧</text>
+  <text x="530" y="109" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#4D775F">(Reduce)</text>
+  <line x1="456" y1="120" x2="604" y2="120" stroke="#E8E4DD" stroke-width="1"/>
+  <!-- Micro-diagram 2: Alias clustering + Homonym split + Conflict -->
+  <text x="478" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="bold" fill="#484542">异名提及</text>
+  <text x="572" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="bold" fill="#4D775F">规范归并</text>
+  <!-- Scattered circles -->
+  <circle cx="465" cy="158" r="7.5" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.6"/>
+  <circle cx="491" cy="158" r="7.5" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.6"/>
+  <circle cx="465" cy="184" r="7.5" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.6"/>
+  <circle cx="491" cy="184" r="7.5" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.6"/>
+  <!-- Arrow -->
+  <line x1="506" y1="171" x2="531" y2="171" stroke="#76726D" stroke-width="1.3" marker-end="url(#pAG)"/>
+  <!-- Clustered dashed boxes -->
+  <rect x="538" y="147" width="66" height="22" rx="3" fill="#EEF4F8" stroke="#3E6B89" stroke-width="1.1" stroke-dasharray="3,2"/>
+  <circle cx="556" cy="158" r="6.5" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.5"/>
+  <circle cx="586" cy="158" r="6.5" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.5"/>
+  <rect x="538" y="174" width="66" height="22" rx="3" fill="#EEF4F0" stroke="#4D775F" stroke-width="1.1" stroke-dasharray="3,2"/>
+  <circle cx="556" cy="185" r="6.5" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.5"/>
+  <circle cx="586" cy="185" r="6.5" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.5"/>
+  <!-- Lower micro-row: Homonym split & Conflict retention -->
+  <rect x="454" y="208" width="84" height="32" rx="4" fill="#FAECEB" stroke="#DFBBB8" stroke-width="1"/>
+  <circle cx="471" cy="224" r="6" fill="#FFFFFF" stroke="#B5433B" stroke-width="1.4"/>
+  <text x="496" y="229" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13.5" font-weight="bold" fill="#B5433B">≠</text>
+  <circle cx="521" cy="224" r="6" fill="#FFFFFF" stroke="#B5433B" stroke-width="1.4"/>
+  <rect x="546" y="208" width="60" height="32" rx="4" fill="#F9F1EB" stroke="#DFC0A8" stroke-width="1"/>
+  <polygon points="576,213 586,233 566,233" fill="none" stroke="#B86535" stroke-width="1.4"/>
+  <text x="576" y="231" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="bold" fill="#B86535">!</text>
+  <text x="530" y="264" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">同名异代拆分 · 冲突留存</text>
+  <!-- Engine badge -->
+  <rect x="464" y="278" width="132" height="22" rx="11" fill="#EEF4F8" stroke="#3E6B89" stroke-width="0.9"/>
+  <text x="530" y="293" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#3E6B89">调用 LLM 语义解析</text>
+
+  <!-- Connector 2->3 -->
+  <line x1="619" y1="190" x2="636" y2="190" stroke="#222222" stroke-width="1.5" marker-end="url(#pA)"/>
+
+  <!-- STAGE 3: Engine 2 Calendar & Operator Derivation (x=640..816, w=176, y=68..312, h=244) -->
+  <rect x="640" y="68" width="176" height="244" rx="6" fill="#FFFBF8" stroke="#B86535" stroke-width="1.6"/>
+  <text x="728" y="90" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14.5" font-weight="bold" fill="#B86535">3. 历法与算子物化</text>
+  <text x="728" y="109" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#B86535">(Engine 2)</text>
+  <line x1="654" y1="120" x2="802" y2="120" stroke="#EAD5C4" stroke-width="1"/>
+  <!-- Micro-diagram 3: TimelineAgent-style temporal anchoring + A1-D1 badge -->
+  <!-- Row 1: Exact -->
+  <circle cx="662" cy="144" r="7" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.6"/>
+  <line x1="672" y1="144" x2="695" y2="144" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <rect x="700" y="136" width="16" height="15" rx="2" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.3"/>
+  <line x1="700" y1="141" x2="716" y2="141" stroke="#3E6B89" stroke-width="1.4"/>
+  <line x1="705" y1="134" x2="705" y2="138" stroke="#3E6B89" stroke-width="1.3"/>
+  <line x1="711" y1="134" x2="711" y2="138" stroke="#3E6B89" stroke-width="1.3"/>
+  <text x="724" y="149" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="bold" fill="#3E6B89">精确纪年</text>
+  <!-- Row 2: Bounded -->
+  <circle cx="662" cy="174" r="7" fill="#FFFFFF" stroke="#B86535" stroke-width="1.6"/>
+  <line x1="672" y1="174" x2="695" y2="174" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <rect x="700" y="166" width="16" height="15" rx="2" fill="#FFFFFF" stroke="#B86535" stroke-width="1.3"/>
+  <line x1="700" y1="171" x2="716" y2="171" stroke="#B86535" stroke-width="1.4"/>
+  <line x1="705" y1="164" x2="705" y2="168" stroke="#B86535" stroke-width="1.3"/>
+  <line x1="711" y1="164" x2="711" y2="168" stroke="#B86535" stroke-width="1.3"/>
+  <text x="724" y="179" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="bold" fill="#B86535">区间边界</text>
+  <!-- Row 3: Undated -->
+  <circle cx="662" cy="204" r="7" fill="#FFFFFF" stroke="#76726D" stroke-width="1.5" stroke-dasharray="2.5,2"/>
+  <line x1="672" y1="204" x2="695" y2="204" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <rect x="700" y="196" width="16" height="15" rx="2" fill="#FFFFFF" stroke="#76726D" stroke-width="1.2" stroke-dasharray="2.5,1.5"/>
+  <line x1="700" y1="201" x2="716" y2="201" stroke="#76726D" stroke-width="1.2"/>
+  <text x="724" y="209" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" fill="#76726D">原文未载</text>
+  <!-- A1-D1 Deterministic pill -->
+  <rect x="654" y="228" width="148" height="34" rx="4" fill="#FFFFFF" stroke="#B86535" stroke-width="1.3"/>
+  <text x="728" y="250" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#B86535">严格推导 A1–D1</text>
+  <!-- Engine badge -->
+  <rect x="656" y="278" width="144" height="22" rx="11" fill="#F9F1EB" stroke="#B86535" stroke-width="1"/>
+  <text x="728" y="293" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#B86535">零 LLM · 确定性引擎</text>
+
+  <!-- Connector 3->4 -->
+  <line x1="817" y1="190" x2="834" y2="190" stroke="#222222" stroke-width="1.5" marker-end="url(#pA)"/>
+
+  <!-- STAGE 4: Verbatim Provenance Verification (x=838..1014, w=176, y=68..312, h=244) -->
+  <rect x="838" y="68" width="176" height="244" rx="6" fill="#FFFBF8" stroke="#7C5D41" stroke-width="1.5"/>
+  <text x="926" y="90" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14.5" font-weight="bold" fill="#222222">4. 原文回锚校验</text>
+  <text x="926" y="109" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#7C5D41">(Verify)</text>
+  <line x1="852" y1="120" x2="1000" y2="120" stroke="#E8DFD5" stroke-width="1"/>
+  <!-- Micro-diagram 4: TimelineAgent-style eligibility/alignment check -->
+  <text x="866" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="bold" fill="#76726D">记录</text>
+  <text x="924" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="bold" fill="#76726D">辞典原句</text>
+  <text x="984" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="bold" fill="#76726D">校验</text>
+  <!-- Row 1: Pass -->
+  <circle cx="862" cy="162" r="7" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.5"/>
+  <line x1="872" y1="162" x2="892" y2="162" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <line x1="898" y1="158" x2="950" y2="158" stroke="#D5D0C8" stroke-width="2.5"/>
+  <line x1="908" y1="158" x2="938" y2="158" stroke="#4D775F" stroke-width="3.2"/>
+  <line x1="898" y1="167" x2="942" y2="167" stroke="#D5D0C8" stroke-width="2.2"/>
+  <line x1="955" y1="162" x2="972" y2="162" stroke="#76726D" stroke-width="1.1"/>
+  <path d="M 976 162 L 982 168 L 994 154" fill="none" stroke="#4D775F" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Row 2: Pass -->
+  <circle cx="862" cy="196" r="7" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.5"/>
+  <line x1="872" y1="196" x2="892" y2="196" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <line x1="898" y1="192" x2="950" y2="192" stroke="#D5D0C8" stroke-width="2.5"/>
+  <line x1="902" y1="192" x2="934" y2="192" stroke="#4D775F" stroke-width="3.2"/>
+  <line x1="898" y1="201" x2="946" y2="201" stroke="#D5D0C8" stroke-width="2.2"/>
+  <line x1="955" y1="196" x2="972" y2="196" stroke="#76726D" stroke-width="1.1"/>
+  <path d="M 976 196 L 982 202 L 994 188" fill="none" stroke="#4D775F" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Row 3: Fail / Flag -->
+  <circle cx="862" cy="230" r="7" fill="#FFFFFF" stroke="#B5433B" stroke-width="1.5"/>
+  <line x1="872" y1="230" x2="892" y2="230" stroke="#76726D" stroke-width="1.2" marker-end="url(#pAG)"/>
+  <line x1="898" y1="226" x2="950" y2="226" stroke="#D5D0C8" stroke-width="2.5"/>
+  <line x1="912" y1="226" x2="936" y2="226" stroke="#B5433B" stroke-width="2.8" stroke-dasharray="3,2"/>
+  <line x1="898" y1="235" x2="938" y2="235" stroke="#D5D0C8" stroke-width="2.2"/>
+  <line x1="955" y1="230" x2="972" y2="230" stroke="#76726D" stroke-width="1.1"/>
+  <path d="M 978 224 L 991 237 M 991 224 L 978 237" fill="none" stroke="#B5433B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="926" y="264" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">原文字串逐字对齐零改写</text>
+  <!-- Engine badge -->
+  <rect x="854" y="278" width="144" height="22" rx="11" fill="#F9F1EB" stroke="#B86535" stroke-width="1"/>
+  <text x="926" y="293" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#B86535">零 LLM · 确定性引擎</text>
+
+  <!-- Connector 4->5 -->
+  <line x1="1015" y1="190" x2="1032" y2="190" stroke="#222222" stroke-width="1.5" marker-end="url(#pA)"/>
+
+  <!-- STAGE 5: Sparse Risk Adjudication (x=1036..1212, w=176, y=68..312, h=244) -->
+  <rect x="1036" y="68" width="176" height="244" rx="6" fill="#FFFFFF" stroke="#7D4E6D" stroke-width="1.4"/>
+  <text x="1124" y="90" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14.5" font-weight="bold" fill="#222222">5. 高风险稀疏复核</text>
+  <text x="1124" y="109" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#7D4E6D">(Judge)</text>
+  <line x1="1050" y1="120" x2="1198" y2="120" stroke="#EAE2E7" stroke-width="1"/>
+  <!-- Micro-diagram 5: Sparse candidate edges -> Keep / Correct -->
+  <text x="1124" y="138" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#7D4E6D">仅抽检疑难高风险边</text>
+  <!-- Candidate 1 -->
+  <rect x="1050" y="150" width="98" height="24" rx="4" fill="#F5EEF3" stroke="#7D4E6D" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="1099" y="166" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#7D4E6D">改名 vs 改置</text>
+  <line x1="1150" y1="162" x2="1170" y2="162" stroke="#76726D" stroke-width="1.1" marker-end="url(#pAG)"/>
+  <path d="M 1177 162 L 1183 168 L 1195 154" fill="none" stroke="#4D775F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Candidate 2 -->
+  <rect x="1050" y="185" width="98" height="24" rx="4" fill="#F5EEF3" stroke="#7D4E6D" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="1099" y="201" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#7D4E6D">见存 vs 隶属</text>
+  <line x1="1150" y1="197" x2="1170" y2="197" stroke="#76726D" stroke-width="1.1" marker-end="url(#pAG)"/>
+  <path d="M 1177 197 L 1183 203 L 1195 189" fill="none" stroke="#4D775F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Candidate 3 -->
+  <rect x="1050" y="220" width="98" height="24" rx="4" fill="#FAECEB" stroke="#B5433B" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="1099" y="236" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#B5433B">异常提前终止</text>
+  <line x1="1150" y1="232" x2="1170" y2="232" stroke="#76726D" stroke-width="1.1" marker-end="url(#pAG)"/>
+  <path d="M 1179 226 L 1192 238 M 1192 226 L 1179 238" fill="none" stroke="#B5433B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1124" y="264" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#76726D">保留正确边 · 事务修正误边</text>
+  <!-- Engine badge -->
+  <rect x="1058" y="278" width="132" height="22" rx="11" fill="#EEF4F8" stroke="#3E6B89" stroke-width="0.9"/>
+  <text x="1124" y="293" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.2" font-weight="bold" fill="#3E6B89">调用 LLM 稀疏裁决</text>
+
+  <!-- --------------------------------------------------------------------- -->
+  <!-- BIDIRECTIONAL VERTICAL INTERACTION ARROWS (y = 328..378)              -->
+  <!-- --------------------------------------------------------------------- -->
+  <!-- Left Pair: Workflow <-> LLM Semantic Modules -->
+  <line x1="454" y1="329" x2="454" y2="371" stroke="#3E6B89" stroke-width="1.6" marker-end="url(#pAS)"/>
+  <text x="444" y="355" text-anchor="end" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#3E6B89">语义调用（词条 / 疑难边）</text>
+  <line x1="492" y1="375" x2="492" y2="333" stroke="#3E6B89" stroke-width="1.6" marker-end="url(#pAS)"/>
+  <text x="502" y="355" text-anchor="start" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#3E6B89">返回候选动作与裁决</text>
+
+  <!-- Right Pair: Workflow <-> Zero-LLM Deterministic Engine 2 -->
+  <line x1="964" y1="329" x2="964" y2="371" stroke="#B86535" stroke-width="1.6" marker-end="url(#pAO)"/>
+  <text x="954" y="355" text-anchor="end" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#B86535">规则物化与校验输入</text>
+  <line x1="1002" y1="375" x2="1002" y2="333" stroke="#B86535" stroke-width="1.6" marker-end="url(#pAO)"/>
+  <text x="1012" y="355" text-anchor="start" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.5" font-weight="bold" fill="#B86535">标准化历法 / A1–D1 / 回锚</text>
+
+  <!-- --------------------------------------------------------------------- -->
+  <!-- LOWER PLANE: Dual-Track Decoupled Capability Layer (y = 378..606)     -->
+  <!-- --------------------------------------------------------------------- -->
+  <!-- LEFT TRACK: LLM Semantic Parsing Modules -->
+  <rect x="228" y="378" width="490" height="228" rx="8" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.5"/>
+  <text x="473" y="405" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#3E6B89">LLM 语义解析模块（Map / Reduce / Judge）</text>
+
+  <!-- Sub-card L1: Cross-entry Context Routing -->
+  <rect x="242" y="422" width="146" height="168" rx="6" fill="#FFFFFF" stroke="#3E6B89" stroke-width="1.2"/>
+  <g transform="translate(250,435)">
+    <!-- Routing fork icon -->
+    <circle cx="4" cy="10" r="2.6" fill="#3E6B89"/>
+    <circle cx="16" cy="4" r="2.4" fill="none" stroke="#3E6B89" stroke-width="1.6"/>
+    <circle cx="16" cy="16" r="2.4" fill="none" stroke="#3E6B89" stroke-width="1.6"/>
+    <path d="M 6.5 10 L 10 10 L 13.5 5 M 10 10 L 13.5 15" fill="none" stroke="#3E6B89" stroke-width="1.5"/>
+  </g>
+  <text x="274" y="450" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#3E6B89">跨条上下文路由</text>
+  <line x1="254" y1="464" x2="376" y2="464" stroke="#E8EDF1" stroke-width="1"/>
+  <text x="254" y="492" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">依词条长度与互见，</text>
+  <text x="254" y="515" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">按需加载关联词条</text>
+  <text x="254" y="538" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">只读上下文，避免</text>
+  <text x="254" y="561" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">跨条语义断层</text>
+
+  <!-- Sub-card L2: Classical Event Semantic Parsing -->
+  <rect x="400" y="422" width="146" height="168" rx="6" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.2"/>
+  <g transform="translate(412,435)">
+    <!-- Semantic triangle graph icon -->
+    <line x1="10" y1="3" x2="3" y2="16" stroke="#4D775F" stroke-width="1.5"/>
+    <line x1="10" y1="3" x2="17" y2="16" stroke="#4D775F" stroke-width="1.5"/>
+    <line x1="3" y1="16" x2="17" y2="16" stroke="#4D775F" stroke-width="1.5"/>
+    <circle cx="10" cy="3" r="2.6" fill="#4D775F"/>
+    <circle cx="3" cy="16" r="2.6" fill="#4D775F"/>
+    <circle cx="17" cy="16" r="2.6" fill="#4D775F"/>
+  </g>
+  <text x="437" y="450" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#4D775F">古文事件解析</text>
+  <line x1="412" y1="464" x2="534" y2="464" stroke="#E5EFE9" stroke-width="1"/>
+  <text x="412" y="492" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">解析文言官制叙事，</text>
+  <text x="412" y="515" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">抽取原始纪年、</text>
+  <text x="412" y="538" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">参与实体提及与</text>
+  <text x="412" y="561" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">源目标原子动作</text>
+
+  <!-- Sub-card L3: High-Risk Sparse Adjudication -->
+  <rect x="558" y="422" width="146" height="168" rx="6" fill="#FFFFFF" stroke="#7D4E6D" stroke-width="1.2"/>
+  <g transform="translate(570,435)">
+    <!-- Balance scale / judge icon -->
+    <line x1="10" y1="2" x2="10" y2="18" stroke="#7D4E6D" stroke-width="1.6"/>
+    <line x1="3" y1="6" x2="17" y2="6" stroke="#7D4E6D" stroke-width="1.6"/>
+    <path d="M 3 6 L 1 12 L 5 12 Z M 17 6 L 15 12 L 19 12 Z" fill="none" stroke="#7D4E6D" stroke-width="1.2"/>
+    <line x1="6" y1="18" x2="14" y2="18" stroke="#7D4E6D" stroke-width="1.6"/>
+  </g>
+  <text x="595" y="450" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#7D4E6D">高风险边裁决</text>
+  <line x1="570" y1="464" x2="692" y2="464" stroke="#EFE6EC" stroke-width="1"/>
+  <text x="570" y="492" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">稀疏复核易混边界：</text>
+  <text x="570" y="515" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">改名与改置区分、</text>
+  <text x="570" y="538" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">静态见存与隶属</text>
+  <text x="570" y="561" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">及异常提前终止</text>
+
+  <!-- RIGHT TRACK: Zero-LLM Deterministic Rule Engine (Engine 2) -->
+  <rect x="738" y="378" width="490" height="228" rx="8" fill="#FFFBF8" stroke="#B86535" stroke-width="1.6"/>
+  <text x="983" y="405" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16" font-weight="bold" fill="#B86535">确定性规则引擎 · 零 LLM（Engine 2）</text>
+
+  <!-- Sub-card R1: Song Calendar Normalization -->
+  <rect x="752" y="422" width="146" height="168" rx="6" fill="#FFFFFF" stroke="#B86535" stroke-width="1.2"/>
+  <g transform="translate(764,435)">
+    <!-- Clock icon -->
+    <circle cx="10" cy="10" r="8" fill="none" stroke="#B86535" stroke-width="1.6"/>
+    <path d="M 10 5.5 L 10 10 L 13.5 12" fill="none" stroke="#B86535" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
+  <text x="789" y="450" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#B86535">宋代历法换算</text>
+  <line x1="764" y1="464" x2="886" y2="464" stroke="#F0E3D8" stroke-width="1"/>
+  <text x="764" y="492" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">年号、干支与闰月</text>
+  <text x="764" y="515" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">严格对照换算，</text>
+  <text x="764" y="538" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">显式区分精确、</text>
+  <text x="764" y="561" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">区间与原文未载</text>
+
+  <!-- Sub-card R2: Deterministic A1-D1 Operator Derivation -->
+  <rect x="910" y="422" width="146" height="168" rx="6" fill="#FFFFFF" stroke="#7C5D41" stroke-width="1.2"/>
+  <g transform="translate(918,435)">
+    <!-- 2x2 operator matrix icon -->
+    <rect x="2" y="2" width="6.5" height="6.5" rx="1" fill="#7C5D41"/>
+    <rect x="11.5" y="2" width="6.5" height="6.5" rx="1" fill="none" stroke="#7C5D41" stroke-width="1.5"/>
+    <rect x="2" y="11.5" width="6.5" height="6.5" rx="1" fill="none" stroke="#7C5D41" stroke-width="1.5"/>
+    <rect x="11.5" y="11.5" width="6.5" height="6.5" rx="1" fill="#7C5D41" fill-opacity="0.5"/>
+  </g>
+  <text x="942" y="450" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#7C5D41">算子确定性推导</text>
+  <line x1="922" y1="464" x2="1044" y2="464" stroke="#EBE3DA" stroke-width="1"/>
+  <text x="922" y="492" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">按源目标集合规模、</text>
+  <text x="922" y="515" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">交集关系与边类，</text>
+  <text x="922" y="538" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">确定性无歧义推导</text>
+  <text x="922" y="561" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">A1–D1 五类操作</text>
+
+  <!-- Sub-card R3: Verbatim Substring Anchoring -->
+  <rect x="1068" y="422" width="146" height="168" rx="6" fill="#FFFFFF" stroke="#4D775F" stroke-width="1.2"/>
+  <g transform="translate(1080,435)">
+    <!-- Shield check icon -->
+    <path d="M 10 2 L 17 5 L 17 11 C 17 15 13.5 17.8 10 19 C 6.5 17.8 3 15 3 11 L 3 5 Z" fill="none" stroke="#4D775F" stroke-width="1.5"/>
+    <path d="M 6.5 10.5 L 9 13 L 13.8 8" fill="none" stroke="#4D775F" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="1105" y="450" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#4D775F">逐字原文回锚</text>
+  <line x1="1080" y1="464" x2="1202" y2="464" stroke="#E5EFE9" stroke-width="1"/>
+  <text x="1080" y="492" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">强校验每条记录的</text>
+  <text x="1080" y="515" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">引文子串精确落回</text>
+  <text x="1080" y="538" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">辞典原句，杜绝</text>
+  <text x="1080" y="561" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" fill="#484542">润色改写与幻觉</text>
+
+  <!-- ===================================================================== -->
+  <!-- ARROW: Main System Box -> Output                                      -->
+  <!-- ===================================================================== -->
+  <line x1="1244" y1="318" x2="1274" y2="318" stroke="#222222" stroke-width="1.8" marker-end="url(#pA)"/>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT COLUMN: OUTPUT                                                  -->
+  <!-- ===================================================================== -->
+  <rect x="1280" y="72" width="168" height="492" rx="8" fill="#FFFFFF" stroke="#8C8780" stroke-width="1.5"/>
+  <text x="1364" y="100" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="16.5" font-weight="bold" fill="#222222">输出 (Output)</text>
+  <text x="1364" y="122" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#3E6B89">V2 结构化官制图谱</text>
+
+  <!-- Vertical timeline/schema rail -->
+  <line x1="1296" y1="154" x2="1296" y2="460" stroke="#9A958E" stroke-width="1.5"/>
+
+  <!-- Node 1 -->
+  <circle cx="1296" cy="184" r="5" fill="#FFFFFF" stroke="#3E6B89" stroke-width="2"/>
+  <rect x="1309" y="152" width="127" height="64" rx="5" fill="#EEF4F8" stroke="#3E6B89" stroke-width="1.2"/>
+  <text x="1372" y="177" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#3E6B89">规范实体与别称</text>
+  <text x="1372" y="200" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#484542">机构 / 官职统一建模</text>
+
+  <!-- Node 2 -->
+  <circle cx="1296" cy="264" r="5" fill="#FFFFFF" stroke="#B86535" stroke-width="2"/>
+  <rect x="1309" y="232" width="127" height="64" rx="5" fill="#F9F1EB" stroke="#B86535" stroke-width="1.2"/>
+  <text x="1372" y="257" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#B86535">一等事件与历法</text>
+  <text x="1372" y="280" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#484542">精确 / 区间 / 未载</text>
+
+  <!-- Node 3 -->
+  <circle cx="1296" cy="344" r="5" fill="#FFFFFF" stroke="#4D775F" stroke-width="2"/>
+  <rect x="1309" y="312" width="127" height="64" rx="5" fill="#EEF4F0" stroke="#4D775F" stroke-width="1.2"/>
+  <text x="1372" y="337" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#4D775F">关系与原子操作</text>
+  <text x="1372" y="360" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#484542">A1–D1 四轴无损落盘</text>
+
+  <!-- Node 4 -->
+  <circle cx="1296" cy="424" r="5" fill="#FFFFFF" stroke="#7D4E6D" stroke-width="2"/>
+  <rect x="1309" y="392" width="127" height="64" rx="5" fill="#F5EEF3" stroke="#7D4E6D" stroke-width="1.2"/>
+  <text x="1372" y="417" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#7D4E6D">引文与冲突台账</text>
+  <text x="1372" y="440" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" fill="#484542">逐字回锚 · 异文留存</text>
+
+  <!-- Footer badge -->
+  <rect x="1294" y="482" width="140" height="64" rx="5" fill="#F7F5F1" stroke="#7C5D41" stroke-width="1.2"/>
+  <text x="1364" y="508" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="bold" fill="#7C5D41">零翻译层直连</text>
+  <text x="1364" y="530" text-anchor="middle" font-family="Helvetica, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.8" fill="#484542">支撑三视图协同探索</text>
+</svg>

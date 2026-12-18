@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 840 492" width="840" height="492">
+  <defs>
+    <marker id="f1-eh" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0.8 L7.5,4 L0,7.2 Z" fill="#1f1f1f"/>
+    </marker>
+    <marker id="f1-es" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0.8 L7.5,4 L0,7.2 Z" fill="#873c66"/>
+    </marker>
+    <marker id="f1-ed" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0.8 L7.5,4 L0,7.2 Z" fill="#15687a"/>
+    </marker>
+    <marker id="f1-et" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0.8 L7.5,4 L0,7.2 Z" fill="#555555"/>
+    </marker>
+    <marker id="f1-et-l" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M7.5,0.8 L0,4 L7.5,7.2 Z" fill="#555555"/>
+    </marker>
+  </defs>
+
+  <rect width="840" height="492" fill="#ffffff"/>
+
+  <!-- Clean Minimal Top Legend -->
+  <g transform="translate(20, 11)" id="legend">
+    <line x1="6" y1="10" x2="32" y2="10" stroke="#1f1f1f" stroke-width="1.65" marker-end="url(#f1-eh)"/>
+    <text x="38" y="14" font-family="Songti SC" font-size="11.2" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.6">H</tspan><tspan dy="-1.8"> 层级边</tspan></text>
+
+    <line x1="146" y1="10" x2="172" y2="10" stroke="#873c66" stroke-width="1.65" marker-end="url(#f1-es)"/>
+    <text x="178" y="14" font-family="Songti SC" font-size="11.2" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.6">S</tspan><tspan dy="-1.8"> 编制边</tspan></text>
+
+    <line x1="286" y1="10" x2="312" y2="10" stroke="#15687a" stroke-width="1.65" marker-end="url(#f1-ed)"/>
+    <text x="318" y="14" font-family="Songti SC" font-size="11.2" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.6">D</tspan><tspan dy="-1.8"> 职事边</tspan></text>
+
+    <line x1="426" y1="10" x2="454" y2="10" stroke="#555555" stroke-width="1.65" stroke-dasharray="4.5 2.8" marker-end="url(#f1-et)"/>
+    <text x="460" y="14" font-family="Songti SC" font-size="11.2" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.8" font-size="7.6">T</tspan><tspan dy="-1.8"> 演变边（跨刻）</tspan></text>
+
+    <rect x="614" y="2" width="24" height="15" rx="3" fill="#f3f9fb" stroke="#15687a" stroke-width="1.35" stroke-dasharray="3.5 2.2"/>
+    <text x="646" y="14" font-family="Songti SC" font-size="11.2" fill="#3a4a58">1 跳外联（不上溯 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.4">H</tspan><tspan dy="-1.6">）</tspan></text>
+
+    <line x1="0" y1="25" x2="800" y2="25" stroke="#e4e0d8" stroke-width="1"/>
+  </g>
+
+  <!-- Layer 1: Institutions V_I -->
+  <g id="layer-vi">
+    <rect x="20" y="46" width="800" height="252" rx="6" fill="#faf9f6" stroke="#d5cfc4" stroke-width="1.05"/>
+    <rect x="20" y="46" width="800" height="26" rx="6" fill="#f1eee7" stroke="#d5cfc4" stroke-width="1.05"/>
+    <text x="34" y="63.5" font-family="Songti SC" font-size="12.2" font-weight="700" fill="#1f1f1f">1. 机构层 <tspan font-family="Times New Roman" font-style="italic">V</tspan><tspan dy="1.8" font-size="7.8">I</tspan></text>
+    <text x="806" y="63" text-anchor="end" font-family="Songti SC" font-size="10.2" fill="#5e574d">主干与演变关联机构沿 <tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.5" font-size="7.2">H</tspan><tspan dy="-1.5"> 溯至 </tspan><tspan font-family="Times New Roman" font-style="italic">p</tspan><tspan dy="1.5" font-size="7.2">0</tspan><tspan dy="-1.5"> · 外部关联 1 跳封顶</tspan></text>
+
+    <!-- Row 1: Top ancestor p_0 (Ru-ware slate-blue) -->
+    <rect x="306" y="82" width="228" height="32" rx="4" fill="#dfe9f1" stroke="#587185" stroke-width="1.45"/>
+    <text x="420" y="102.5" text-anchor="middle" font-family="Songti SC" font-size="12.2" font-weight="700" fill="#1f3446">顶级祖先 <tspan font-family="Times New Roman" font-style="italic">p</tspan><tspan dy="1.8" font-size="8.0">0</tspan></text>
+
+    <!-- E_H edges from p_0 to p_1, p_2, p_3 (clean downward hierarchy arrows!) -->
+    <line x1="348" y1="114" x2="196" y2="138" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="258" y="124" text-anchor="end" font-family="Times New Roman" font-style="italic" font-size="10.0" font-weight="700" fill="#1f1f1f">E<tspan dy="1.6" font-size="7.2" font-style="normal">H</tspan></text>
+
+    <line x1="414" y1="114" x2="394" y2="138" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="415" y="130" font-family="Times New Roman" font-style="italic" font-size="10.0" font-weight="700" fill="#1f1f1f">E<tspan dy="1.6" font-size="7.2" font-style="normal">H</tspan></text>
+
+    <line x1="494" y1="114" x2="664" y2="138" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="588" y="124" font-family="Times New Roman" font-style="italic" font-size="10.0" font-weight="700" fill="#1f1f1f">E<tspan dy="1.6" font-size="7.2" font-style="normal">H</tspan></text>
+
+    <!-- Row 2: Parents p_1, p_2, p_3 -->
+    <rect x="82" y="140" width="168" height="32" rx="4" fill="#ffffff" stroke="#333333" stroke-width="1.35"/>
+    <text x="166" y="160.5" text-anchor="middle" font-family="Songti SC" font-size="11.8" font-weight="700" fill="#1f1f1f">主上级 <tspan font-family="Times New Roman" font-style="italic">p</tspan><tspan dy="1.8" font-size="7.8">1</tspan></text>
+
+    <rect x="306" y="140" width="168" height="32" rx="4" fill="#ffffff" stroke="#333333" stroke-width="1.35"/>
+    <text x="390" y="160.5" text-anchor="middle" font-family="Songti SC" font-size="11.8" font-weight="700" fill="#1f1f1f">兼管上级 <tspan font-family="Times New Roman" font-style="italic">p</tspan><tspan dy="1.8" font-size="7.8">2</tspan></text>
+
+    <rect x="606" y="140" width="174" height="32" rx="4" fill="#ffffff" stroke="#333333" stroke-width="1.35"/>
+    <text x="693" y="160.5" text-anchor="middle" font-family="Songti SC" font-size="11.8" font-weight="700" fill="#1f1f1f">关联机构上级 <tspan font-family="Times New Roman" font-style="italic">p</tspan><tspan dy="1.8" font-size="7.8">3</tspan></text>
+
+    <!-- E_H edges from Row 2 to Row 3 -->
+    <line x1="186" y1="172" x2="232" y2="198" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="200" y="191" text-anchor="end" font-family="Songti SC" font-size="9.8" font-weight="700" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.0">H</tspan><tspan dy="-1.6"> 主隶属</tspan></text>
+
+    <line x1="368" y1="172" x2="322" y2="198" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="356" y="191" font-family="Songti SC" font-size="9.8" font-weight="700" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.0">H</tspan><tspan dy="-1.6"> 兼管</tspan></text>
+
+    <line x1="693" y1="172" x2="693" y2="198" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="703" y="189" font-family="Times New Roman" font-style="italic" font-size="10.0" font-weight="700" fill="#1f1f1f">E<tspan dy="1.6" font-size="7.2" font-style="normal">H</tspan></text>
+
+    <!-- Row 3: Focal Backbone T(v*) (v_1) <-> Evolution Peer v_2 -->
+    <rect x="166" y="200" width="222" height="38" rx="4.5" fill="#efe2cc" stroke="#7a5329" stroke-width="1.85"/>
+    <text x="277" y="223.5" text-anchor="middle" font-family="Songti SC" font-size="12.4" font-weight="700" fill="#2c1604">焦点主干 <tspan font-family="Times New Roman" font-style="italic">T</tspan>(<tspan font-family="Times New Roman" font-style="italic">v</tspan>*)（<tspan font-family="Times New Roman" font-style="italic">v</tspan><tspan dy="1.8" font-size="8.0">1</tspan><tspan dy="-1.8">）</tspan></text>
+
+    <line x1="392" y1="219" x2="602" y2="219" stroke="#555555" stroke-width="1.65" stroke-dasharray="5 3.2" marker-start="url(#f1-et-l)" marker-end="url(#f1-et)"/>
+    <rect x="444" y="209" width="106" height="20" rx="3" fill="#faf9f6"/>
+    <text x="497" y="222.8" text-anchor="middle" font-family="Songti SC" font-size="10.2" font-weight="700" fill="#444444"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.2">T</tspan><tspan dy="-1.6">（1 跳演变）</tspan></text>
+
+    <rect x="606" y="200" width="174" height="38" rx="4" fill="#ffffff" stroke="#333333" stroke-width="1.45"/>
+    <text x="693" y="223.5" text-anchor="middle" font-family="Songti SC" font-size="12.0" font-weight="700" fill="#1f1f1f">演变关联机构 <tspan font-family="Times New Roman" font-style="italic">v</tspan><tspan dy="1.8" font-size="8.0">2</tspan></text>
+
+    <!-- Row 4: Child c_1 (left) & External Duty Institution v_3 (right, dashed = 1-hop no ascent) -->
+    <line x1="204" y1="238" x2="152" y2="253" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="166" y="244" text-anchor="end" font-family="Songti SC" font-size="9.6" font-weight="700" fill="#1f1f1f"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.5" font-size="7.0">H</tspan><tspan dy="-1.5"> 下属</tspan></text>
+
+    <rect x="44" y="254" width="144" height="32" rx="4" fill="#ffffff" stroke="#333333" stroke-width="1.35"/>
+    <text x="116" y="274.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#1f1f1f">下属机构 <tspan font-family="Times New Roman" font-style="italic">c</tspan><tspan dy="1.8" font-size="7.8">1</tspan></text>
+
+    <rect x="606" y="254" width="174" height="32" rx="4" fill="#f3f9fb" stroke="#15687a" stroke-width="1.45" stroke-dasharray="5 3.2"/>
+    <text x="693" y="274.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#0f4e5c">职事外联机构 <tspan font-family="Times New Roman" font-style="italic">v</tspan><tspan dy="1.8" font-size="7.8">3</tspan></text>
+  </g>
+
+  <!-- Layer 2: Officials V_O -->
+  <g id="layer-vo">
+    <rect x="20" y="354" width="442" height="100" rx="6" fill="#fbf5f8" stroke="#dfcad6" stroke-width="1.05"/>
+    <rect x="20" y="354" width="442" height="25" rx="6" fill="#f4e7ef" stroke="#dfcad6" stroke-width="1.05"/>
+    <text x="34" y="371" font-family="Songti SC" font-size="12.0" font-weight="700" fill="#52203c">2. 官职层 <tspan font-family="Times New Roman" font-style="italic">V</tspan><tspan dy="1.8" font-size="7.6">O</tspan></text>
+
+    <rect x="36" y="396" width="104" height="40" rx="20" fill="#ffffff" stroke="#873c66" stroke-width="1.45"/>
+    <text x="88" y="420.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#52203c">本司属官 <tspan font-family="Times New Roman" font-style="italic">o</tspan><tspan dy="1.8" font-size="7.6">2</tspan></text>
+
+    <rect x="188" y="396" width="104" height="40" rx="20" fill="#f4e7ef" stroke="#873c66" stroke-width="1.45"/>
+    <text x="240" y="420.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#52203c">本司官职 <tspan font-family="Times New Roman" font-style="italic">o</tspan><tspan dy="1.8" font-size="7.6">1</tspan></text>
+
+    <rect x="342" y="396" width="104" height="40" rx="20" fill="#fcf8fa" stroke="#873c66" stroke-width="1.45" stroke-dasharray="5 3.2"/>
+    <text x="394" y="420.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#6b2e50">跨司官职 <tspan font-family="Times New Roman" font-style="italic">o</tspan><tspan dy="1.8" font-size="7.6">3</tspan></text>
+
+    <!-- Intra-layer V_O edges -->
+    <line x1="188" y1="416" x2="143" y2="416" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#f1-eh)"/>
+    <text x="165" y="409" text-anchor="middle" font-family="Times New Roman" font-style="italic" font-size="9.8" font-weight="700" fill="#1f1f1f">E<tspan dy="1.6" font-size="7.0" font-style="normal">H</tspan></text>
+
+    <line x1="342" y1="416" x2="295" y2="416" stroke="#873c66" stroke-width="1.55" marker-end="url(#f1-es)"/>
+    <text x="318" y="409" text-anchor="middle" font-family="Times New Roman" font-style="italic" font-size="9.8" font-weight="700" fill="#873c66">E<tspan dy="1.6" font-size="7.0" font-style="normal">S</tspan></text>
+    <text x="318" y="430" text-anchor="middle" font-family="Songti SC" font-size="9.2" fill="#6b2e50">兼任</text>
+  </g>
+
+  <!-- Layer 3: Duties V_D -->
+  <g id="layer-vd">
+    <rect x="486" y="354" width="334" height="100" rx="6" fill="#f3f9fb" stroke="#b6d3dc" stroke-width="1.05"/>
+    <rect x="486" y="354" width="334" height="25" rx="6" fill="#e5f2f6" stroke="#b6d3dc" stroke-width="1.05"/>
+    <text x="806" y="371" text-anchor="end" font-family="Songti SC" font-size="12.0" font-weight="700" fill="#0f4e5c">3. 职事层 <tspan font-family="Times New Roman" font-style="italic">V</tspan><tspan dy="1.8" font-size="7.6">D</tspan></text>
+
+    <rect x="504" y="396" width="136" height="40" rx="4" fill="#ffffff" stroke="#15687a" stroke-width="1.45"/>
+    <text x="572" y="420.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#0f4e5c">机构职事 <tspan font-family="Times New Roman" font-style="italic">d</tspan><tspan dy="1.8" font-size="7.6">1</tspan></text>
+
+    <rect x="668" y="396" width="136" height="40" rx="4" fill="#e9f4f7" stroke="#7eb0be" stroke-width="1.45"/>
+    <text x="736" y="420.5" text-anchor="middle" font-family="Songti SC" font-size="11.6" font-weight="700" fill="#0f4e5c">官职职事 <tspan font-family="Times New Roman" font-style="italic">d</tspan><tspan dy="1.8" font-size="7.6">2</tspan></text>
+  </g>
+
+  <!-- Cross-layer edges (zero crossings, zero label collisions!) -->
+  <g id="cross-layer-edges">
+    <!-- E_S: T(v*) -> o_1 -->
+    <path d="M 232 238 C 228 292, 236 338, 240 393" fill="none" stroke="#873c66" stroke-width="1.65" marker-end="url(#f1-es)"/>
+    <rect x="150" y="316" width="82" height="19" rx="3" fill="#ffffff"/>
+    <text x="191" y="329.5" text-anchor="middle" font-family="Songti SC" font-size="10.0" font-weight="700" fill="#873c66"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.2">S</tspan><tspan dy="-1.6"> 编制归属</tspan></text>
+
+    <!-- E_S: o_3 -> T(v*) -->
+    <path d="M 392 396 C 382 332, 344 282, 294 240" fill="none" stroke="#873c66" stroke-width="1.65" marker-end="url(#f1-es)"/>
+    <rect x="316" y="316" width="84" height="19" rx="3" fill="#ffffff"/>
+    <text x="358" y="329.5" text-anchor="middle" font-family="Songti SC" font-size="10.0" font-weight="700" fill="#873c66"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.2">S</tspan><tspan dy="-1.6"> 官职兼领</tspan></text>
+
+    <!-- E_D: T(v*) -> d_1 -->
+    <path d="M 332 238 C 428 276, 496 318, 542 393" fill="none" stroke="#15687a" stroke-width="1.65" marker-end="url(#f1-ed)"/>
+    <rect x="444" y="316" width="84" height="19" rx="3" fill="#ffffff"/>
+    <text x="486" y="329.5" text-anchor="middle" font-family="Songti SC" font-size="10.0" font-weight="700" fill="#15687a"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.2">D</tspan><tspan dy="-1.6"> 机构职事</tspan></text>
+
+    <!-- E_D: v_3 -> d_1 (passes cleanly left of right-aligned 3. 职事层 V_D!) -->
+    <path d="M 678 286 C 652 318, 622 346, 598 393" fill="none" stroke="#15687a" stroke-width="1.65" marker-end="url(#f1-ed)"/>
+    <rect x="602" y="316" width="94" height="19" rx="3" fill="#ffffff"/>
+    <text x="649" y="329.5" text-anchor="middle" font-family="Songti SC" font-size="10.0" font-weight="700" fill="#15687a"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.2">D</tspan><tspan dy="-1.6"> 共掌 / 移交</tspan></text>
+
+    <!-- E_D: o_1 -> d_2 -->
+    <path d="M 240 436 C 292 484, 668 484, 732 439" fill="none" stroke="#15687a" stroke-width="1.6" marker-end="url(#f1-ed)"/>
+    <rect x="444" y="465" width="84" height="19" rx="3" fill="#ffffff"/>
+    <text x="486" y="478.5" text-anchor="middle" font-family="Songti SC" font-size="10.0" font-weight="700" fill="#15687a"><tspan font-family="Times New Roman" font-style="italic">E</tspan><tspan dy="1.6" font-size="7.2">D</tspan><tspan dy="-1.6"> 官职职事</tspan></text>
+  </g>
+</svg>

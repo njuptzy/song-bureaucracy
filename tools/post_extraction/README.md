@@ -62,8 +62,20 @@ python3 tools/post_extraction/relation_review.py \
 时间冲突另列待审提示：不同下界可以相容；即使月份不同，也须先核对是否同一事件。多段关系可在每个 episode 内保存 alternatives。编制单职定额与多职共享合计分开；官职上下级的副贰含义放关系子型候选。没有自动校正模型原回答或正式写回。
 
 
-## 独立存废重判与应用
+## 独立存废重判
 
-`rejudge_event_types.py` 按实体完整时间线重判事件类型和存废影响，结果写旁路候选库；`apply_event_type_rejudge.py` 是独立应用入口。应用前须备份目标库。这两个脚本不由两阶段抽取调用；两阶段已融合判断规则。
+`rejudge_event_types.py` 按实体完整时间线重判事件类型和存废影响，结果写旁路候选库。可用 `--entries-db`、`--dictionary-db`、`--result-db` 指定路径。默认使用正式结果库和辞典作为只读输入，续跑逐时间点检查已有有效判定。旧版写回脚本已归档到 `archive/db_scripts/post_extraction/apply_event_type_rejudge.py`，仅供核查历史批次。
 
-共享的纪年、沿革规范化与证据服务仍在 `vis/`，本目录按需引用。数据、候选缓存及历史运行记录均保留原位置。
+## 机构变化判定
+
+`batch_judge_institution_changes.py` 批量复核已有机构时间点和前后演变关系，结果输出为 JSON。每条新结果记录输入、证据、提示词和模型的指纹，用于续跑。使用默认输入和模型时，可沿用字段仍匹配的旧结果。使用 `--redo` 可复核这些记录。缺失、错页或改写的引文会标待核。
+
+早期事实决策树和标准答案集已归档，可用以下命令核对决策树与原文。
+
+```bash
+python3 archive/db_scripts/legacy_change_facts/change_facts.py \
+  --gold archive/db_scripts/legacy_change_facts/change_facts_gold.json \
+  --dictionary-db /absolute/path/song_bureaucracy_dictionary_ch1t12.db
+```
+
+同目录的 `change_facts_trial.py` 可向模型发送标准答案集的题目，用统一规则比较回答与预期类别，结果写入 `--output` 指定的 JSON。

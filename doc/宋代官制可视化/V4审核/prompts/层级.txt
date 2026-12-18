@@ -1,0 +1,3 @@
+本次只写上下级机构、机构兼管、官职上下级和统称与实例。上下级机构先写上级，后写下级。关系静态见载用 action 为 attest，建立用 attach，解除用 detach。同一机构改隶，分开记录旧关系解除和新关系建立，共用相应依据。明确独立时才填 independent 为 true。去向不明不能写独立，也不自动挂到原上级的上级。control_mode 仅有据时填 actual 实际、nominal 名义或 dual 同期多头。先后改隶不能判为多头。
+机构兼管用类别“兼管”，两方必须为机构，兼管方在前，开始用 assign，结束用 revoke，静态用 attest。官职上下级只允许两个官职，上级在前，仅记静态 attest。
+原文明示统称及成员时，kind 填统称与实例，subject 是标有 member_type 的合称，object 是具体成员，action 填 attest。只用于分组。泛称、没有明确成员的合称均不能建边。

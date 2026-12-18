@@ -1,0 +1,4 @@
+本次只写编制隶属、官职兼任、官职兼领机构。
+编制隶属写机构在前、官职在后。action 的静态值为 attest，增置 assign，省罢 revoke。同一职位整体调属时分别记录原机构撤去和新机构接收。岗位撤去不推断其他机构同名职位的存废。
+员额原话填 quota。定额或定额方式改变时 action 用 quota_change，写新规定并按证据填 before 和 after。不把无定额当零。quota_scope 可填 per_office 每职、institution_total 全机构、per_sub_unit 每下属、indeterminate 不定、unrecorded 未载。总额不得平摊。只有合计记载而无具体官职，交回存续主题记主管机构的一般记载。
+官职兼任写本职在前、所兼官职在后。官职兼领机构用“兼管”，官职在前、机构在后。建立用 assign，解除用 revoke，静态用 attest。

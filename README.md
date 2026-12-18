@@ -1,13 +1,13 @@
 # 宋代官制：抽取与可视化
 
-维护基线：2026-11-09。当前代码统一维护在本仓库主目录的 `main` 分支；其他工作区和旧分支只用于历史对照、恢复，不再作为并行功能入口。
+维护基线：2026-12-18。当前代码统一维护在主目录的 `main` 分支；旧工作区保留对照数据及恢复用途。
 
 ## 保留的系统
 
 - `tools/post_extraction/`：后处理工具（增量补取、存废重判、关系复核及候选应用），不接入两阶段主流程。
-- `extraction_agent/`：两阶段辞典抽取及测试；`agent_framework/` 保留其客户端必要依赖。
-- `vis/frontend/`：当前层级、编制、机构沿革及人工校订前端系统。
-- `vis/backend/`、`vis/shared/`、`vis/tests/`：当前可视化 Python 服务端（数据构建、人工修订、证据核验）、共享存废语义与全部 Python 测试。
+- [抽取管线](extraction_agent/README.md) 与 `.agents/skills/song-historiography-extract/`：V1/V2 抽取入口与最新纯 V3 解耦多智能体抽取工作流（三阶段史官子代理 + 确定性编译校验脚本，Schema 规范见 `doc/宋代官制可视化/03_数据库字段_V3.md` 与 `13_全库抽取契约与多智能体闭环规范.md`）。
+- `vis/frontend/`：当前层级、编制、单机构稳态沿革（`track_view` 含紧凑合行、B2 托屉、官/吏双色双环起徽、员额方案 A 与四层同构时间不确定性语法）及 `ScribeAgent` 人工校订前端系统。
+- `vis/backend/`、`vis/shared/`、`vis/tests/`：当前可视化 Python 服务端（支持 V2 与纯 V3 解耦栈自动分派、原子修订、古籍 RAG、引文核验）、共享存废语义与全部 Python 测试。
 - `source_linking/`：原文关联与证据服务。
 - `data/`、史料、设计资源、报告及运行记录继续保留。移除旧代码不等于删除历史数据。
 
@@ -17,11 +17,13 @@
 
 从主目录运行 `./start_vis_server.sh`。该入口显式使用现有正式数据路径；端口、构建及可覆盖参数以脚本和 `--help` 为准。启动前确认端口与现有服务，不能并行抢占端口或未经安排替换运行中的服务。
 
-**代码整合不迁移数据库。** 唯一正式结果库暂仍在：
+当前常用启动实例与数据选择规则（详见 [启动脚本](start_vis_server.sh) 与 [项目指南](AGENTS.md)）：
 
-```text
-/Users/zhanyi/.codex/worktrees/e77f/song-bureaucracy/data/database/song_bureaucracy_entries_ch1t12.db
-```
+- **V2 正式全量工作区（`SONG_PORT=8155`）**：加载 `output/v2_clean/full_ch1t12_v2_final/song_bureaucracy_v2.db`；
+- **纯 V3 试点实时预览（`SONG_PORT=8160`）**：显式传入 `SONG_ENTRIES_DB=output/v7_full_extract/pilot/ch03_04_sansi_v3_pro_clean/cluster.db`，加载最新构建的 `vis/frontend/dist/`，由后端按 `SchemaMeta.schema_version = 3` 自动分派至 V3 解耦读写栈；
+- **V1 历史对照入口（`SONG_PORT=8150`）**：加载 `SONG_DATA_ROOT`（默认 `~/.codex/worktrees/e77f/song-bureaucracy`）下的 `data/database/song_bureaucracy_entries_ch1t12.db`；
+- 显式指定的 `SONG_ENTRIES_DB` 优先。缺库时停止启动，不跨版本回退。草稿、会话、核验记录及回滚副本随工作库独立保存。
+- V3 试点或分批产物不会自动取代正式工作库。恢复与写入边界见 [项目指南](AGENTS.md)。
 
 原文关联库暂仍使用：
 
