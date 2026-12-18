@@ -306,6 +306,7 @@ const SPECS = {
   collapse: { className: 'space-aware-expansion-control', index: 0, layoutX: 'spaceControlX', icon: 'pages', label: 'host.top.controls.expand_layout', compactLabel: 'host.top.controls.fold', syncKey: '__syncSpaceAwareExpansionControl' },
   animation: { className: 'hierarchy-animation-control', index: 1, layoutX: 'animationControlX', icon: 'switch', label: 'host.top.controls.hierarchy_motion', compactLabel: 'host.top.controls.motion', syncKey: '__syncHierarchyAnimationControl' },
   virtual: { className: 'virtual-node-visibility-control', index: 2, layoutX: 'virtualNodeControlX', icon: 'switch', label: 'host.top.controls.virtual_nodes', compactLabel: 'host.top.controls.virtual_nodes', syncKey: '__syncVirtualNodeVisibilityControl' },
+  undated: { className: 'undated-node-visibility-control', index: 3, layoutX: 'reparentControlX', icon: 'switch', label: 'host.top.controls.hide_undated', compactLabel: 'host.top.controls.hide_undated', syncKey: '__syncUndatedNodeVisibilityControl' },
 };
 
 /** Accessibility and tooltip copy share the same state computation. */
@@ -318,6 +319,9 @@ export function settingsControlState(kind, state) {
   if (kind === 'animation') return { enabled, disabled,
     aria: disabled ? t('host.top.controls.your_system_s_reduce_motion_setting_disables_hierarchy_animation') : enabled ? t('host.top.controls.turn_off_hierarchy_motion_to_switch_years_instantly') : t('host.top.controls.animate_institutions_leaving_moving_and_entering'),
     title: disabled ? t('host.top.controls.reduce_motion_is_on_the_year_changes_instantly') : enabled ? t('host.top.controls.hierarchy_motion_is_on_nodes_exit_shift_and_enter_in_sequence') : t('host.top.controls.hierarchy_motion_is_off_the_year_changes_instantly') };
+  if (kind === 'undated') return { enabled, disabled,
+    aria: enabled ? t('host.top.controls.show_undated_nodes') : t('host.top.controls.hide_undated_nodes'),
+    title: enabled ? t('host.top.controls.undated_nodes_are_hidden') : t('host.top.controls.undated_nodes_are_visible') };
   return { enabled, disabled,
     aria: enabled ? t('host.top.controls.hide_virtual_nodes_and_keep_institutions_and_their_hierarchy') : t('host.top.controls.show_virtual_nodes'),
     title: enabled ? t('host.top.controls.virtual_nodes_are_visible_including_categories_and_groups') : t('host.top.controls.virtual_nodes_are_hidden_only_historical_institutions_and_their_hierarchy_are_visible') };
@@ -406,6 +410,7 @@ export function createSettingsControls({ getLayout, getState, geometry, actions 
     bindSpaceAwareExpansionControl: svg => bind(svg, 'collapse'),
     bindHierarchyAnimationControl: svg => bind(svg, 'animation'),
     bindVirtualNodeVisibilityControl: svg => bind(svg, 'virtual'),
+    bindUndatedNodeVisibilityControl: svg => bind(svg, 'undated'),
   };
 }
 

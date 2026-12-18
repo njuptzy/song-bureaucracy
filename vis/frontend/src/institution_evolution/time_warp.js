@@ -70,10 +70,13 @@ function currentDirectViewState() {
     focusMode: sideState.focusMode || "overview",
     expandedDrawerIds: [...(sideState.expandedDrawerIds || [])].sort((a, b) => a - b),
     drawerSubSeedId: sideState.drawerSubSeedId ?? null,
+    detailChannel: sideState.detailChannel === "staff" || sideState.detailChannel === "both" ? sideState.detailChannel : "duty",
+    staffOpen: Boolean(sideState.staffOpen),
     expandAll: sideState.expandAll,
     focusIds: [...sideState.focusIds],
     focusedId: sideState.selected,
   };
+  if (sideState.expandedOverviewClusterKey) state.expandedOverviewClusterKey = sideState.expandedOverviewClusterKey;
   if (layeredState?.expandedClusterKey) state.expandedClusterKey = layeredState.expandedClusterKey;
   return state;
 }
@@ -139,7 +142,21 @@ function restoreDirectViewState(event) {
     && Number.isSafeInteger(state.drawerSubSeedId) && runtime.lastModel.orgById.has(state.drawerSubSeedId)
     ? state.drawerSubSeedId : null;
   sideState.focusClusterSeedId = null;
-  sideState.expandedOverviewClusterKey = null;
+  sideState.expandedOverviewClusterKey = typeof state.expandedOverviewClusterKey === "string" && state.expandedOverviewClusterKey
+    ? state.expandedOverviewClusterKey
+    : null;
+  if (["duty", "staff", "both"].includes(state.detailChannel)) {
+    sideState.detailChannel = state.detailChannel;
+    sideState.autoSelfFromChannel = false;
+  }
+  if (Object.prototype.hasOwnProperty.call(state, "staffOpen")) {
+    sideState.staffOpen = state.staffOpen === true;
+  }
+  document.getElementById("side-staff")?.classList.toggle(
+    "is-on",
+    sideState.detailChannel === "staff" || sideState.detailChannel === "both" || sideState.staffOpen,
+  );
+  runtime.actions.renderLegend?.();
   sideState.expandAll = state.expandAll === true;
   if (Array.isArray(state.focusIds)) {
     sideState.focusIds = ids(state.focusIds);

@@ -225,13 +225,26 @@ function dutyItemsOf(org) {
     const start = Number.isFinite(d?.start) ? Number(d.start) : null;
     const end = Number.isFinite(d?.end) ? Number(d.end) : null;
     if (!items.some((it) => it.label === txt && it.start === start && it.end === end)) {
-      items.push({ label: txt, start, end });
+      items.push({
+        label: txt,
+        dutyId: d?.dutyId ?? null,
+        dutyAssignmentId: d?.dutyAssignmentId ?? null,
+        eventId: d?.eventId ?? null,
+        summary: d?.summary || "",
+        citations: Array.isArray(d?.citations) ? d.citations : [],
+        start,
+        end,
+        rawTime: d?.rawTime || "",
+        timeType: d?.timeType || "",
+        yearStart: Number.isFinite(d?.yearStart) ? Number(d.yearStart) : null,
+        yearEnd: Number.isFinite(d?.yearEnd) ? Number(d.yearEnd) : null,
+      });
     }
   }
   for (const ev of [...(org?.events || []), ...(org?.undatedEvents || []), ...(org?.outsideRangeEvents || [])]) {
     const match = String(ev?.event || "").match(/^职掌见存[：:]\s*(.+)$/);
     const txt = match ? match[1].trim() : "";
-    if (txt && !items.some((it) => it.label === txt)) items.push({ label: txt, start: null, end: null });
+    if (txt && !items.some((it) => it.label === txt)) items.push({ label: txt, start: null, end: null, rawTime: ev?.time || "", timeType: "undated", yearStart: null, yearEnd: null });
   }
   return items;
 }
@@ -354,6 +367,8 @@ export function buildTrackModel(raw, {
           endAttested: !clippedEnd && span.endAttested === true,
           startTemporalStatus: span.startTemporalStatus,
           endTemporalStatus: span.endTemporalStatus,
+          startBounded: span.startBounded || null,
+          endBounded: !clippedEnd ? (span.endBounded || null) : null,
           startUncertain: uncertainTime(span.startTemporalStatus) || unattestedExtStart,
           endUncertain: !clippedEnd && uncertainTime(span.endTemporalStatus),
           restored: sameMoment(a, span.start) && (span.restored === true || Boolean(startEvent)),
@@ -364,7 +379,21 @@ export function buildTrackModel(raw, {
       }
       for (const item of dutyItemsOf(org)) {
         if (!lin.duties.some((d) => d.label === item.label && d.entityId === id && d.start === item.start && d.end === item.end)) {
-          lin.duties.push({ label: item.label, entityId: id, start: item.start, end: item.end });
+          lin.duties.push({
+            label: item.label,
+            entityId: id,
+            dutyId: item.dutyId ?? null,
+            dutyAssignmentId: item.dutyAssignmentId ?? null,
+            eventId: item.eventId ?? null,
+            summary: item.summary || "",
+            citations: Array.isArray(item.citations) ? item.citations : [],
+            start: item.start,
+            end: item.end,
+            rawTime: item.rawTime || "",
+            timeType: item.timeType || "",
+            yearStart: item.yearStart ?? null,
+            yearEnd: item.yearEnd ?? null,
+          });
         }
       }
     }
@@ -395,6 +424,7 @@ export function buildTrackModel(raw, {
         last.endAttested = seg.endAttested;
         last.endUncertain = seg.endUncertain;
         last.endTemporalStatus = seg.endTemporalStatus;
+        last.endBounded = seg.endBounded;
       } else {
         merged.push({ ...seg });
       }
@@ -542,7 +572,7 @@ export function buildTrackModel(raw, {
     }
   }
   const trunkShapes = new Set(["reorganize", "split_whole", "merge_synth"]);
-  const traceTerminalTrunk = (seedSet) => {
+  const traceTerminalTrunk = (seedSet, { excludeSet = null } = {}) => {
     const fwd = new Set(seedSet);
     let fwdGrew = true;
     while (fwdGrew) {
@@ -551,6 +581,7 @@ export function buildTrackModel(raw, {
         if (!trunkShapes.has(tr.shape)) continue;
         const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
         if (!hasBody(src) || !hasBody(tgt) || tgt.isPureExternal) continue;
+        if (excludeSet?.has(tr.target)) continue;
         if (fwd.has(tr.source) && !fwd.has(tr.target)) {
           fwd.add(tr.target);
           fwdGrew = true;
@@ -565,6 +596,7 @@ export function buildTrackModel(raw, {
         if (!trunkShapes.has(tr.shape)) continue;
         const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
         if (!hasBody(src) || !hasBody(tgt) || src.isPureExternal) continue;
+        if (excludeSet?.has(tr.source)) continue;
         if (bwd.has(tr.target) && !bwd.has(tr.source)) {
           bwd.add(tr.source);
           bwdGrew = true;
@@ -573,8 +605,10 @@ export function buildTrackModel(raw, {
     }
     return new Set([...seedSet, ...fwd, ...bwd]);
   };
-  // 1a) 焦点本体生命主干 T_self(v*)（不含下属机构，专供职事/编制通道与外部祖先上溯定界）
-  const selfTrunk = traceTerminalTrunk(new Set(rootLin ? [rootLin.id] : []));
+  // 1a) 焦点本体生命主干 T_self(v*)（不含下属机构，专供职事/编制通道与外部祖先上溯定界；
+  //     即使焦点与自身下属之间存在拆分/改置边，也不把下属吸进本体主干，避免破坏下属抽屉与职事边界）
+  const coreSubordinates = new Set([...core].filter((id) => !rootLin || id !== rootLin.id));
+  const selfTrunk = traceTerminalTrunk(new Set(rootLin ? [rootLin.id] : []), { excludeSet: coreSubordinates });
   // 1b) 焦点结构树 T(v*) = T_self(v*) ∪ Desc*_{E_H}(v*)（含各级递归下属及其终结转化链）
 
 
@@ -598,7 +632,7 @@ export function buildTrackModel(raw, {
   // 原位聚焦沿用母图的输入。未定年名录只接受当前主体的隶属证据，
   // 不用名录本身扩充历史上的在位机构。
   if (caseMeta.inCanvasFocus && undatedList?.length) {
-    const isParent = id => selfTrunk.has(lineageOf(Number(id))?.id);
+    const isParent = id => rootLin != null && lineageOf(Number(id))?.id === rootLin.id;
     undatedList = undatedList.filter(org => {
       const item = orgById.get(org.id) ?? org;
       return !isParent(item.id) && (
@@ -648,7 +682,10 @@ export function buildTrackModel(raw, {
   });
 
   const activeCore = focusContext.active
-    ? new Set([...selfTrunk, ...focusContext.focusSubIds])
+    ? new Set([
+      ...[...selfTrunk].filter((id) => !focusContext.contextIds.has(id)),
+      ...focusContext.focusSubIds,
+    ])
     : core;
   const trunk = focusContext.active
     ? activeCore
@@ -1155,19 +1192,74 @@ export function buildTrackModel(raw, {
     }
   }
 
-  // ── 编制（仅对焦点本体生命主干及其直接兼领对端展开，不展开下属子机构自身编制）
-  const staff = (raw?.staff || []).filter((item) => {
+  // ── 编制（仅对焦点本体生命主干及其直接兼领对端展开，不展开下属子机构自身编制；无年官职归入 undatedStaff 托盘绝不静默丢弃）
+  const inScopeStaff = (raw?.staff || []).filter((item) => {
     const lid = lineageOf(item.org)?.id;
     return lid != null && lineages.has(lid) && staffScope.has(lid);
-  }).map((item) => ({
-    id: item.id, official: item.official, title: item.title, org: item.org,
-    spans: (item.intervals || []).filter((s) => !s.displayOnly && s.end > s.start + 1e-6)
-      .map((s) => ({ ...s, start: Math.max(r0, s.start), end: Math.min(r1, s.end),
-        startLabel: s.start < r0 ? undefined : s.startLabel,
-        endLabel: s.end > r1 ? undefined : s.endLabel }))
+  });
+  const staff = [];
+  const undatedStaff = [];
+  const assign18ByPair = new Map();
+  for (const ev of ruleEvents) {
+    if (ev.code !== 18) continue;
+    for (const row of ev.rows || []) {
+      const isExact = row.timeType !== "bounded";
+      for (const orgId of row.sourceIds || []) {
+        for (const offId of row.targetIds || []) {
+          const k = `${orgId}:${offId}`;
+          if (!assign18ByPair.has(k)) assign18ByPair.set(k, []);
+          assign18ByPair.get(k).push({ moment: ev.moment, isExact, time: row.time || "" });
+        }
+      }
+    }
+  }
+  for (const item of inScopeStaff) {
+    const existence = Array.isArray(item.existence) ? item.existence : [];
+    const addEvents = (assign18ByPair.get(`${item.org}:${item.official}`) || [])
+      .filter((e) => e.isExact)
+      .sort((a, b) => a.moment - b.moment);
+    const spans = (item.intervals || []).filter((s) => !s.displayOnly && s.end > s.start + 1e-6)
+      .map((s) => {
+        let start = Math.max(r0, s.start);
+        const end = Math.min(r1, s.end);
+        let startLabel = s.start < r0 ? undefined : s.startLabel;
+        // 若某段在显式 #18 增置/复置时刻 m 之前仅存在未确证的 possible 模糊前导（零 certain 实证），
+        // 裁去虚悬前导使 #18 双环「官」严格落于胶囊真实起始位置，而非漂浮在胶囊中段。
+        const midAdd = addEvents.find((e) => e.moment > start + 1e-3 && e.moment < end - 1e-3);
+        if (midAdd && existence.length) {
+          const preEx = existence.filter((ex) => ex.start < midAdd.moment - 1e-4 && ex.end > start + 1e-4);
+          if (preEx.length && preEx.every((ex) => ex.state === "possible")) {
+            start = midAdd.moment;
+            startLabel = midAdd.time || undefined;
+          }
+        }
+        return { ...s, start, end, startLabel, endLabel: s.end > r1 ? undefined : s.endLabel };
+      })
       .filter((s) => s.end > s.start + MOMENT_EPS)
-      .sort((a, b) => a.start - b.start || a.end - b.end),
-  })).filter((item) => item.spans.length);
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    if (spans.length) {
+      staff.push({
+        id: item.id,
+        official: item.official,
+        title: item.title,
+        org: item.org,
+        evidenceRelationIds: Array.isArray(item.evidenceRelationIds) ? item.evidenceRelationIds : [],
+        existence,
+        spans,
+      });
+    } else if (item.undated || (item.intervals || []).some((s) => s.displayOnly)) {
+      const displayIv = (item.intervals || []).find((s) => s.displayOnly) || {};
+      undatedStaff.push({
+        id: item.official,
+        staffId: item.id,
+        org: item.org,
+        orgTitle: titleOf(item.org),
+        title: item.title,
+        quota: displayIv.quota ?? "",
+        type: displayIv.type || "",
+      });
+    }
+  }
 
   return {
     range: [r0, r1],
@@ -1183,11 +1275,18 @@ export function buildTrackModel(raw, {
     undatedSubs: focusContext.subordinatesHidden
       ? []
       : (undatedList || []).map((org) => ({ id: org.id, title: org.title })),
+    undatedStaff,
     staff,
     ruleEvents, sharedFrames,
     undatedRules,
     focusContext,
     dutyNames: raw.dutyNames || {},
+    evidence: {
+      relationEvidence: raw?.relationEvidence || {},
+      citations: raw?.citations || {},
+      atomicOperations: raw?.atomicOperations || [],
+      entityTitles: raw?.entityTitles || {},
+    },
     frameParentMap,
     titleOf,
     labelOf,

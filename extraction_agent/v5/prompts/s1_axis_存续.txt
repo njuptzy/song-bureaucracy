@@ -1,0 +1,19 @@
+这一次只整理“存续与承继”方面的内容，只允许写两类：实体状态、前后演变。
+
+一、实体状态（记录单个机构或官职本身的存废、名称、品级、性质或见存情况）
+只填主体 a，不填 b，不写 action；但 event_type 和 effect 两项都必须填，而且要相互对应：
+- 初次设立：event_type 填 "establish"，effect 填 "activate"。注意：开始隶属某处、合署办公、派官兼领，或者“祖宗外置某司、内置某使”这种泛泛追述制度格局的话，都不能当成明确初设事件（泛述一律记 `record` / `attest`）。
+- 明确恢复设置（此前曾停罢、后又重设）：event_type 填 "restore"，effect 填 "activate"。
+- 明确撤销建制：event_type 填 "abolish"，effect 填 "deactivate"。只是划走一部分职责或不再隶属某个上级，不能算罢废。
+- 改名或官职改称（同一个对象，继续沿用原编号，不要另建前后演变）：event_type 填 "rename"，effect 填 "preserve"，原文写明旧名、新名的分别填进 before、after。
+- 官职品级变动（沿用原编号）：event_type 填 "grade_change"，effect 填 "preserve"，新品级填 grade，原值新值有据时也可填 before、after。
+- 官职性质变动（沿用原编号）：event_type 填 "nature_change"，effect 填 "preserve"，新性质填 nature（只选这六个标准词：职事官、差遣、寄禄官、职名、勋爵、吏役；原文无法对应时留空，把原话写在 summary 里）。
+- 一般记载（包括首次见载、静态说明品级或性质）：event_type 填 "record"。只能证明当时存在时 effect 填 "attest"；原文明确说明前后持续存在时填 "preserve"；仅仅作为背景顺带提起时填 "ignore"。如果原文只笼统说了全机构或各子司的合计吏额、总人数而没点出具体官名（如“三司吏额一千多人”“景德元年裁定897人”），也记为主管机构的 record / attest，并把原文人数与裁定情况完整写进 summary。
+
+二、前后演变（记录两个不同对象之间的改置、分拆、并入或合成）
+必须同时填 a（原来的对象）、b（后继对象），且必须是同类具体对象（机构对机构，官职对官职），action 固定填 "evolve"，并分别写明双方当时的存续结果：
+- a_effect（来源方）：原对象随之终止填 "deactivate"；原对象继续存在（比如分出一个独立机构）填 "preserve"；原文没说清原对象后来怎样填 "attest"。
+- b_effect（后继方）：这次新设填 "activate"；此前就已存在并继续存在（比如并入既有机构）填 "preserve"；原文没说清它此前是否存在填 "attest"。注意：当原母机构被撤销并整体拆分为各分部独立治事时（例如“分三司为三部治事”），哪怕这些分部此前曾是母机构的内设分支，此次作为独立官署分立仍属整体拆分，b_effect 请填 "activate"，不要标成并入既有（"preserve"）。
+- 一拆多（整体拆分、职位分拆）或多合一（合成新机构、职位合并），按原文有据的对应关系逐对来写，并给同一次变革里的这几对填上相同的 local_event_key。
+- 如果原文明确说“罢甲归乙”（原机构撤销，建制与职掌并入此前已经存在的乙机构，例如“罢三司归户部”），除了记录甲的罢废，还要记一条 `前后演变`（a 填甲，b 填乙，action 填 "evolve"，a_effect 填 "deactivate"，b_effect 填 "preserve"），并用同一个 local_event_key 绑在一起。
+- 只是移交一部分职责、原机构还在的，不算机构并入，留给“职事”方面去记。

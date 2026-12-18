@@ -247,7 +247,7 @@ const cbdbPick = ref(null);
 watch(() => [props.request, props.cbdbEntityIds], () => { cbdbPick.value = null; });
 </script>
 <style scoped>
-.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: var(--paper) url('../assets/timeline/paper.png') center/cover; color: var(--ink-2); border: 1px solid #563905; border-left-color: rgb(86 57 5 / 30%); border-right-color: rgb(86 57 5 / 30%); box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
+.source-sidebar { position: relative; width: 100%; height: 100%; min-width: 0; background: #f7f5ef; color: var(--ink-2); border: 1px solid #d5cbb9; border-left-color: rgb(86 57 5 / 26%); border-right-color: rgb(86 57 5 / 26%); box-sizing: border-box; font-family: FZQINGKBYSS-M--GB1-0, "Songti SC", serif; }
 .sidebar-resizer { position: absolute; z-index: 2; left: 0; top: 0; width: 7px; height: 100%; cursor: col-resize; touch-action: none; }
 .sidebar-resizer:focus-visible { outline: 1px solid #896137; outline-offset: -1px; }
 .source-sidebar.folded { border: 0; background: transparent; }

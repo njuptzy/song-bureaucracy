@@ -55,6 +55,12 @@ from normalize_times import (  # noqa: E402
     SONG_EMPEROR_REIGNS,
     normalize_time,
 )
+from v3_schema import detect_schema_version  # noqa: E402
+from v3_payload_builder import (  # noqa: E402
+    build_v3_entity_details_from_dbs,
+    build_v3_payload_from_connections,
+    build_v3_relation_details_from_dbs,
+)
 
 
 CITATION_PREFIX_BY_TABLE = {
@@ -79,7 +85,7 @@ CHANGE_RELATION_OPTIONAL_COLUMNS = (
 )
 
 # 每次改变首屏数据契约或底层 Schema 版本时递增此版本，确保浏览器立即失效旧缓存。
-PAYLOAD_SCHEMA_VERSION = "20261207-v2.2-10-sansi-stage5"
+PAYLOAD_SCHEMA_VERSION = "20261215-v2.2-12-duty-and-attributes"
 
 SUPPLEMENT_TIMEPOINT_COLUMNS = (
     "attr_nature",
@@ -477,7 +483,12 @@ def build_entity_details_from_dbs(
     dict_db: Path,
     dict_table: str = "chapter1t12",
 ) -> dict:
-    """从指定 V2 结果库与辞典库构建单个机构或官职实体的完整详情负载。"""
+    """从指定结果库与辞典库构建单个机构或官职实体的完整详情负载（自动识别 V3/V2）。"""
+    with closing(_connect(entries_db)) as _probe:
+        if detect_schema_version(_probe) == 3:
+            return build_v3_entity_details_from_dbs(
+                entity_id, entries_db=entries_db, dict_db=dict_db, dict_table=dict_table
+            )
     with closing(_connect(entries_db)) as entries, closing(_connect(dict_db)) as dictionary:
         entity = _entity_for_details(entries, entity_id)
 
@@ -603,7 +614,12 @@ def build_relation_details_from_dbs(
     dict_db: Path,
     dict_table: str = "chapter1t12",
 ) -> dict:
-    """从指定 V2 结果库与辞典库构建单条关系的辞典来源词条详情。"""
+    """从指定结果库与辞典库构建单条关系的辞典来源词条详情（自动识别 V3/V2）。"""
+    with closing(_connect(entries_db)) as _probe:
+        if detect_schema_version(_probe) == 3:
+            return build_v3_relation_details_from_dbs(
+                relation_id, entries_db=entries_db, dict_db=dict_db, dict_table=dict_table
+            )
     with closing(_connect(entries_db)) as entries, closing(_connect(dict_db)) as dictionary:
         exists = entries.execute(
             "SELECT 1 FROM Relationships WHERE id = ?", (relation_id,)
@@ -913,7 +929,15 @@ def _build_payload_from_connections(
     dict_table: str = "chapter1t12",
     include_details: bool = True,
 ) -> dict:
-    """在已打开的 V2 结果库与辞典库只读连接上组装前端全量或首屏核心数据负载。"""
+    """在已打开的结果库与辞典库只读连接上组装前端全量或首屏核心数据负载（V3/V2 自动分流）。"""
+    if detect_schema_version(entries) == 3:
+        return build_v3_payload_from_connections(
+            entries,
+            dictionary,
+            entries_db_name=entries_db_name,
+            dict_table=dict_table,
+            include_details=include_details,
+        )
     retracted_rel_ids, retracted_tp_ids = _load_adjudicated_retractions(entries)
     deleted_rel_ids = set(soft_deleted_relationship_ids(entries)) | retracted_rel_ids
     all_aos = [
@@ -1004,6 +1028,7 @@ def _build_payload_from_connections(
         office_role = r["office_role"] or ""
         timepoint = {
             "id": tp_id,
+            "event_id": ev_id,
             "prev_id": None,
             "succ_id": None,
             "time": raw_time,

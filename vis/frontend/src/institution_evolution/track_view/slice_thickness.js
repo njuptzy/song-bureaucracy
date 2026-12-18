@@ -12,6 +12,7 @@ import { MERGE_RESERVE_STEP, classifyTransitionPortRule } from "./port_rules.js"
 import { realSegsOf, segAtTime, runIntervalsOf, optimizeLaneOrder } from "./lane_order.js";
 import { centerTransforms, wholeTransforms } from "./center_transforms.js";
 import { packContextLanes } from "./focus_context.js";
+import { packDutyInternalRows, packStaffLanes } from "./row_packing.js";
 
 const ROOT_DUTY_MAX = 6;
 const OTHER_DUTY_MAX = 2;
@@ -101,19 +102,27 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
           entry = { label: d.label, spans: [], outTrs: [], inTrs: [], isTransferOnly: false };
           grouped.push(entry);
         }
-        if (d.start != null && d.end != null) {
-          for (const r of runs) {
-            const a = Math.max(r.start, d.start), b = Math.min(r.end, d.end);
-            if (b > a + 1e-6) entry.spans.push({ start: a, end: b, outTrs: [], inTrs: [] });
-          }
-        } else if (d.entityId != null) {
+        const minT = d.start != null ? d.start : -Infinity;
+        const maxT = d.end != null ? d.end : Infinity;
+        const dutyMeta = {
+          timeType: d.timeType || "",
+          rawTime: d.rawTime || "",
+          yearStart: d.yearStart ?? null,
+          yearEnd: d.yearEnd ?? null,
+        };
+        if (d.entityId != null) {
           for (const s of realSegsOf(lin).filter((sg) => sg.entityId === d.entityId)) {
+            const a = Math.max(s.start, minT), b = Math.min(s.end, maxT);
+            if (!(b > a + 1e-6)) continue;
             const last = entry.spans.at(-1);
-            if (last && Math.abs(last.end - s.start) < EPS_T) last.end = Math.max(last.end, s.end);
-            else entry.spans.push({ start: s.start, end: s.end, outTrs: [], inTrs: [] });
+            if (last && last.entityId === d.entityId && Math.abs(last.end - a) < EPS_T) last.end = Math.max(last.end, b);
+            else entry.spans.push({ start: a, end: b, entityId: d.entityId, outTrs: [], inTrs: [], ...dutyMeta });
           }
         } else {
-          for (const r of runs) entry.spans.push({ start: r.start, end: r.end, outTrs: [], inTrs: [] });
+          for (const r of runs) {
+            const a = Math.max(r.start, minT), b = Math.min(r.end, maxT);
+            if (b > a + 1e-6) entry.spans.push({ start: a, end: b, entityId: null, outTrs: [], inTrs: [], ...dutyMeta });
+          }
         }
       }
       const valid = grouped.filter((g) => g.spans.length > 0);
@@ -227,24 +236,83 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
         if (span) {
           span[start ? "startDot" : "endStop"] = true;
           (span[start ? "startKeys" : "endKeys"] ??= []).push(ev.key);
+          if (row.timeType === "bounded" && Number.isFinite(row.yearStart)) {
+            const y0 = Number(row.yearStart);
+            const y1 = Number.isFinite(row.yearEnd) ? Number(row.yearEnd) : y0;
+            span[start ? "startBounded" : "endBounded"] = {
+              t0: y0, t1: y1, rawTime: String(row.time || ""), oneSided: y1 <= y0,
+            };
+          }
         }
       }
     }
   }
 
-  const dutyRowsOf = (lin) => (!showDuty || lin.role === "frame" ? 0 : (dutyPlanByLin.get(lin.id)?.rows.length || 0));
+  // 为尚未合入常规职事脉线、需由 rule_marks 呈现的机构职事事件（#14/#15）预留独立底行，
+  // 杜绝兜底青线及其文字压在机构标题或常设职事脉线上。
+  const extraRuleDutyRow = new Set();
+  const extraRuleDutyMoments = new Map();
+  if (showDuty) {
+    for (const ev of tm.ruleEvents || []) {
+      if ((ev.code !== 14 && ev.code !== 15) || ev.monthOnly) continue;
+      for (const row of ev.rows || []) {
+        const holderId = row.sourceIds?.[0] ?? row.entityId;
+        const u = [...lineages.values()].find((l) => l.members.includes(holderId));
+        if (!u || u.role === "frame") continue;
+        const uPlan = dutyPlanByLin.get(u.id);
+        const alreadyCovered = uPlan?.rows?.some((r) => r.spans?.some((sp) => (
+          sp.startKeys?.includes(ev.key) || sp.endKeys?.includes(ev.key)
+          || sp.outTrs?.some((tr) => tr.eventId != null && tr.eventId === ev.eventId)
+          || sp.inTrs?.some((tr) => tr.eventId != null && tr.eventId === ev.eventId)
+        )));
+        if (!alreadyCovered) {
+          extraRuleDutyRow.add(u.id);
+          if (!extraRuleDutyMoments.has(u.id)) extraRuleDutyMoments.set(u.id, []);
+          extraRuleDutyMoments.get(u.id).push(ev.moment);
+        }
+      }
+    }
+  }
+
+  if (showDuty) {
+    for (const [linId, plan] of dutyPlanByLin) {
+      const lin = lineages.get(linId);
+      const isTransfer = (r) => r.outTrs.length > 0 || r.inTrs.length > 0;
+      const transferRows = plan.rows.filter(isTransfer);
+      const internalRows = plan.rows.filter((r) => !isTransfer(r));
+      const packed = packDutyInternalRows(internalRows, lin ? realSegsOf(lin) : [], x);
+      plan.internalLaneCount = packed.laneCount;
+      plan.laneCount = transferRows.length + packed.laneCount;
+    }
+  }
+
+  const dutyRowsOf = (lin) => {
+    if (!showDuty || lin.role === "frame") return 0;
+    const plan = dutyPlanByLin.get(lin.id);
+    const planRows = plan ? (plan.laneCount ?? plan.rows.length) : 0;
+    return planRows + (extraRuleDutyRow.has(lin.id) ? 1 : 0);
+  };
   // 职事版仅为 #16、#17 的参与官职预留定位行，不显示整套编制。
   const dutyOffices = new Set((tm.ruleEvents || []).filter(ev => ev.code === 16 || ev.code === 17)
     .flatMap(ev => ev.rows.flatMap(row => row.sourceIds || [])));
   const staffOf = (lin) => lin.role === "frame" ? [] : tm.staff.filter(s =>
     lin.members.includes(s.org) && (showStaff || (showDuty && dutyOffices.has(s.official))));
-  const staffRowsOf = (lin) => staffOf(lin).length;
+  const staffLayoutByLin = new Map();
+  for (const lin of lineages.values()) {
+    if (lin.role === "frame") continue;
+    const items = staffOf(lin);
+    if (items.length) {
+      staffLayoutByLin.set(lin.id, packStaffLanes(items, realSegsOf(lin), x, { tm, showDuty, showStaff, G }));
+    }
+  }
+  const staffRowsOf = (lin) => staffLayoutByLin.get(lin.id)?.laneCount || 0;
+  const staffHeightOf = (lin) => staffLayoutByLin.get(lin.id)?.totalH || 0;
   const titleHOf = (lin) => (lin.role === "root" ? G.ROOT_TITLE_H : lin.role === "frame" ? G.HEAD_H : G.TITLE_H);
   const contentH = new Map();
   for (const lin of lineages.values()) {
     if (lin.role === "frame") { contentH.set(lin.id, G.HEAD_H); continue; }
-    const dr = dutyRowsOf(lin), sr = staffRowsOf(lin);
-    const body = (dr ? dr * G.DUTY_ROW + 6 : 0) + (sr ? sr * G.STAFF_ROW + 6 : 0);
+    const dr = dutyRowsOf(lin), sh = staffHeightOf(lin);
+    const body = (dr ? dr * G.DUTY_ROW + 6 : 0) + (sh ? sh + 6 : 0);
     contentH.set(lin.id, Math.max(lin.role === "root" ? 30 : 22, titleHOf(lin) + body + 4));
   }
 
@@ -322,6 +390,111 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     }
   }
 
+  // 方案 2 · 合并阶梯保底加厚：沿时间序传播实存全量分合/改置的拓扑支数权重（基尔霍夫流守恒），
+  // 对汇入 >= 2 支且净合流权重 >= 2 的叶子参演段施加温和封顶的阶梯最小厚度，避免合并后反而比单支前身更窄。
+  const mergeBoostRuns = new Map();
+  const branchWeightRuns = new Map();
+  {
+    const runKey = (linId, run) => `${linId}@${run.start.toFixed(4)}:${run.end.toFixed(4)}`;
+    const weightByRun = new Map();
+    const baseHByRun = new Map();
+    const actualHByRun = new Map();
+    const runLookup = new Map();
+    const runsOfLin = (lin) => {
+      if (!runLookup.has(lin.id)) runLookup.set(lin.id, runIntervalsOf(lin));
+      return runLookup.get(lin.id);
+    };
+    const canBoostLin = (lin) => Boolean(
+      lin
+      && lin.role !== "frame"
+      && !childrenOf.get(lin.id)?.size
+      && !(lin === root && contextPlan)
+      && !contextPlanByHost.has(lin.id),
+    );
+    const momentsMap = new Map();
+    for (const tr of tm.transitions) {
+      if (!["merge_synth", "split_whole", "reorganize"].includes(tr.shape)) continue;
+      if (tr.source === tr.target) continue;
+      const mk = Math.round(tr.moment * 10000);
+      if (!momentsMap.has(mk)) momentsMap.set(mk, { moment: tr.moment, trs: [] });
+      momentsMap.get(mk).trs.push(tr);
+    }
+    const sortedMoments = [...momentsMap.values()].sort((a, b) => a.moment - b.moment);
+    for (const { moment, trs } of sortedMoments) {
+      const seenPairs = new Set();
+      const activeEdges = [];
+      for (const tr of trs) {
+        const u = lineages.get(tr.source), v = lineages.get(tr.target);
+        if (!u || !v || u.role === "frame" || v.role === "frame") continue;
+        if (segAt(u, moment + 1e-4) || segAt(v, moment - 1e-4)) continue;
+        const uRun = runsOfLin(u).find((r) => Math.abs(r.end - moment) < EPS_T);
+        const vRun = runsOfLin(v).find((r) => Math.abs(r.start - moment) < EPS_T);
+        if (!uRun || !vRun) continue;
+        const pk = `${u.id}->${v.id}`;
+        if (seenPairs.has(pk)) continue;
+        seenPairs.add(pk);
+        activeEdges.push({ u, v, uRun, vRun });
+      }
+      if (!activeEdges.length) continue;
+      const outDeg = new Map();
+      const inByTarget = new Map();
+      for (const e of activeEdges) {
+        const uk = runKey(e.u.id, e.uRun);
+        outDeg.set(uk, (outDeg.get(uk) || 0) + 1);
+        const vk = runKey(e.v.id, e.vRun);
+        if (!inByTarget.has(vk)) inByTarget.set(vk, { v: e.v, vRun: e.vRun, edges: [] });
+        inByTarget.get(vk).edges.push(e);
+      }
+      for (const { v, vRun, edges } of inByTarget.values()) {
+        const vk = runKey(v.id, vRun);
+        let wSum = 0;
+        let maxSrcBase = 0;
+        let maxSrcActual = 0;
+        for (const e of edges) {
+          const uk = runKey(e.u.id, e.uRun);
+          const uWhole = wholeRuns.get(e.u.id)?.find((r) => Math.abs(r.start - e.uRun.start) < EPS_T && Math.abs(r.end - e.uRun.end) < EPS_T);
+          const uBase = baseHByRun.get(uk) ?? (uWhole ? G.TITLE_H : (contentH.get(e.u.id) || G.TITLE_H));
+          const uActual = actualHByRun.get(uk) ?? (uWhole?.h ?? (contentH.get(e.u.id) || G.TITLE_H));
+          const uWeight = weightByRun.get(uk) ?? 1;
+          wSum += uWeight / Math.max(1, outDeg.get(uk) || 1);
+          maxSrcBase = Math.max(maxSrcBase, uBase);
+          maxSrcActual = Math.max(maxSrcActual, uActual);
+        }
+        weightByRun.set(vk, wSum);
+        const vWhole = wholeRuns.get(v.id)?.find((r) => Math.abs(r.start - vRun.start) < EPS_T && Math.abs(r.end - vRun.end) < EPS_T);
+        if (edges.length >= 2 && wSum >= 2 - 1e-3 && canBoostLin(v) && !vWhole) {
+          baseHByRun.set(vk, Math.max(maxSrcBase, G.TITLE_H));
+          const ownBase = contentH.get(v.id) || G.TITLE_H;
+          const refBase = Math.max(maxSrcBase, G.TITLE_H);
+          const step = Math.round(Math.min(16, Math.max(10, refBase * 0.28)));
+          const extraSteps = Math.min(wSum - 1, 4);
+          const steppedFloor = Math.round(refBase + extraSteps * step);
+          // 兼顾某前身因自身编制/职事极高而高于 refBase 的情形：保证合并结果不低于单支前身并温和加厚，且受封顶约束。
+          const monotonicFloor = Math.min(refBase + 4 * step, maxSrcActual + step);
+          const boostedH = Math.max(ownBase, steppedFloor, monotonicFloor);
+          actualHByRun.set(vk, boostedH);
+          if (boostedH > ownBase + 0.5) {
+            if (!mergeBoostRuns.has(v.id)) mergeBoostRuns.set(v.id, []);
+            mergeBoostRuns.get(v.id).push({ start: vRun.start, end: vRun.end, h: boostedH, weight: wSum });
+          }
+        } else {
+          // 单支或非合并延续回归自身基础内容高度，不把上游合并节点的自有编制/职事高反向传染给拆出的单支。
+          const ownBase = vWhole ? G.TITLE_H : (contentH.get(v.id) || G.TITLE_H);
+          baseHByRun.set(vk, ownBase);
+          actualHByRun.set(vk, vWhole?.h ?? ownBase);
+        }
+        if (wSum > 1 + 1e-3) {
+          if (!branchWeightRuns.has(v.id)) branchWeightRuns.set(v.id, []);
+          branchWeightRuns.get(v.id).push({ start: vRun.start, end: vRun.end, weight: wSum });
+        }
+      }
+    }
+  }
+  const branchWeightAt = (lin, t) => {
+    const hit = branchWeightRuns.get(lin?.id)?.find((r) => t >= r.start && t < r.end);
+    return hit ? hit.weight : 1;
+  };
+
   for (const id of sharedMembers) {
     const l = lineages.get(id);
     if (!dutyRowsOf(l) && !staffRowsOf(l)) contentH.set(id, G.HEAD_H);
@@ -372,6 +545,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
   // 方案 A · 顶侧等宽析出：仅对排在母体无子框顶侧（!toBelow）的 #04 分出独立机构保留顶侧等高预备条，
   // 绝不向内嵌子框底边叠加未来分出空气层（底侧保持严格因果局部性）。
   const topSplitCandidates = [];
+  const botSplitCandidates = [];
   for (const tr of tm.transitions) {
     if (tr.source === tr.target) continue;
     const u = lineages.get(tr.source), v = lineages.get(tr.target);
@@ -387,16 +561,39 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     if (rule?.portMode !== "split_out") continue;
     if (vAfter.container === u.id || (uBefore.container != null && lineages.get(uBefore.container)?.role !== "frame")) continue;
     const toBelow = compareLineageOrder(v.id, u.id, tr.moment + 1e-4) >= 0;
-    if (toBelow) continue;
     const segs = realSegsOf(u);
-    let idx = segs.findIndex((s) => s.start <= tr.moment - 1e-6 && s.end >= tr.moment + 1e-6);
-    if (idx < 0) idx = segs.findIndex((s) => s.start <= tr.moment + 1e-4 && s.end >= tr.moment - 1e-4);
+    const idx = segs.findIndex((s) => s.start <= tr.moment - 1e-4 && s.end >= tr.moment - 1e-4);
     if (idx < 0) continue;
     let runStart = segs[idx].start;
     const baseContainer = segs[idx].container ?? null;
-    while (idx > 0 && Math.abs(segs[idx - 1].end - segs[idx].start) < EPS_T && (segs[idx - 1].container ?? null) === baseContainer) {
-      idx -= 1;
-      runStart = segs[idx].start;
+    if (toBelow) {
+      // 纯无内容双行简带（simpleBands）已由 reducedRuns 在 tr.moment 处从 2*TITLE_H 自然收窄为 1*TITLE_H
+      // 并由 port_flow 按 freed 敞口等宽分出，绝不重复加厚。
+      const alreadyReduced = Boolean(reducedRuns.get(u.id)?.some((r) => Math.abs(r.start - tr.moment) < EPS_T));
+      if (alreadyReduced) continue;
+      // 非简带底侧析出（含改名续存同刻分出）：若当前段在 [runStart, tr.moment] 内不含内嵌子框，
+      // 则为该段底缘预留等高析出条，使左截面延续底边与右截面平齐衔接（零锯齿凹口、零悬空描边）。
+      const hasEmbeddedKidsInSeg = [...(childrenOf.get(u.id) || [])].some((kidId) => {
+        const kl = lineages.get(kidId);
+        return Boolean(kl && realSegsOf(kl).some((ks) => ks.container === u.id && ks.start < tr.moment - EPS_T && ks.end > runStart + EPS_T));
+      });
+      if (!hasEmbeddedKidsInSeg) {
+        botSplitCandidates.push({
+          tr,
+          source: u.id,
+          target: v.id,
+          start: runStart,
+          end: tr.moment,
+          toBelow: true,
+          reserveH: MERGE_RESERVE_STEP,
+        });
+      }
+      continue;
+    }
+    let topIdx = idx;
+    while (topIdx > 0 && Math.abs(segs[topIdx - 1].end - segs[topIdx].start) < EPS_T && (segs[topIdx - 1].container ?? null) === baseContainer) {
+      topIdx -= 1;
+      runStart = segs[topIdx].start;
     }
     topSplitCandidates.push({
       tr,
@@ -423,7 +620,10 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     activeMerges.filter((m) => m.target === lin.id && m.fromBelow && !m.inRim && t > m.start + 1e-6 && t < m.end - 1e-6)
       .reduce((acc, m) => acc + m.step, 0),
   );
-  const bodyExtraAt = (lin, t) => bodyMergeExtraAt(lin, t);
+  const botSplitExtraAt = (lin, t) => activeSplits
+    .filter((s) => s.source === lin.id && s.toBelow && t > s.start + 1e-6 && t < s.end - 1e-6)
+    .reduce((acc, s) => acc + s.reserveH, 0);
+  const bodyExtraAt = (lin, t) => bodyMergeExtraAt(lin, t) + botSplitExtraAt(lin, t);
 
   const rimMergeExtraAt = (lin, t) => Math.min(24,
     activeMerges.filter((m) => m.target === lin.id && m.fromBelow && m.inRim && t > m.start + 1e-6 && t < m.end - 1e-6)
@@ -461,7 +661,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     const belowTopRel = baseTop + abovePad + (focusTotal > 0 ? focusTotal + G.SLOT_GAP : 0);
     const totalInnerBottom = cp.belowH > 0
       ? belowTopRel + cp.belowH
-      : (cp.aboveH > 0 ? Math.max(aboveTopRel + cp.aboveH, baseTop + abovePad + focusTotal) : baseTop + focusTotal);
+      : (cp.aboveH > 0 ? aboveTopRel + cp.aboveH : 0);
     return { aboveTopRel, belowTopRel, totalInnerBottom, focusTotal };
   };
 
@@ -473,6 +673,32 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       || (Number.isFinite(m.end) && Math.abs(innerAt(lin, (m.start + m.end) / 2) - curInner) < 0.5)
     ));
     return Math.min(24, matchingM.reduce((a, m) => a + m.step, 0));
+  };
+
+  const runsCache = new Map();
+  const runsOfLin = (lin) => {
+    if (!runsCache.has(lin.id)) runsCache.set(lin.id, runIntervalsOf(lin));
+    return runsCache.get(lin.id);
+  };
+  const isPureLeafLin = (lin) => Boolean(
+    lin
+    && lin.role !== "frame"
+    && !childrenOf.get(lin.id)?.size
+    && !(lin === root && contextPlan)
+    && !contextPlanByHost.has(lin.id),
+  );
+  const runHasDynamicExtra = (lin, run) => (
+    activeMerges.some((m) => m.target === lin.id && m.start < run.end - EPS_T && m.end > run.start + EPS_T)
+    || activeSplits.some((s) => s.source === lin.id && s.start < run.end - EPS_T && s.end > run.start + EPS_T)
+  );
+  const laneCenterShiftOf = (hostId, kidId, kidH, t) => {
+    const laneH = slotPackByHost.get(hostId)?.laneHeightByKid?.get(kidId);
+    if (!(laneH > kidH + 0.5)) return 0;
+    const kid = lineages.get(kidId);
+    if (!isPureLeafLin(kid)) return 0;
+    const run = runsOfLin(kid).find((r) => t >= r.start - EPS_T && t <= r.end + EPS_T);
+    if (!run || runHasDynamicExtra(kid, run)) return 0;
+    return Math.round((laneH - kidH) / 2);
   };
 
   function innerAt(lin, t, visiting = new Set()) {
@@ -487,7 +713,9 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       const seg = segAt(kidLin, t);
       if (!seg || seg.container !== lin.id) continue;
       const envExtra = lin.role === "frame" ? Math.max(0, frameRimEnvelopeAt(kidLin, t) - rimExtraAt(kidLin, t)) : 0;
-      const bottom = padTop + slotOffset(lin.id, kid) + heightAt(kidLin, t, visiting) + envExtra;
+      const kidH = heightAt(kidLin, t, visiting);
+      const laneShift = laneCenterShiftOf(lin.id, kid, kidH, t);
+      const bottom = padTop + slotOffset(lin.id, kid) + laneShift + kidH + envExtra;
       maxBottom = Math.max(maxBottom, bottom);
     }
     if (hasCtxHere) {
@@ -503,8 +731,10 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     if (visiting.has(lin.id)) return contentH.get(lin.id) || G.HEAD_H;
     visiting.add(lin.id);
     const whole = wholeRuns.get(lin.id)?.find(r => t >= r.start && t < r.end);
-    const ownH = whole?.h ?? (reducedRuns.get(lin.id)?.some(r => t >= r.start && t < r.end)
+    const mergeBoost = mergeBoostRuns.get(lin.id)?.find(r => t >= r.start && t < r.end);
+    const baseOwnH = whole?.h ?? (reducedRuns.get(lin.id)?.some(r => t >= r.start && t < r.end)
       ? G.TITLE_H : (contentH.get(lin.id) || 0));
+    const ownH = Math.max(baseOwnH, mergeBoost?.h ?? 0);
     const res = ownH + topExtraAt(lin, t) + bodyExtraAt(lin, t) + innerAt(lin, t, visiting) + rimExtraAt(lin, t);
     visiting.delete(lin.id);
     return res;
@@ -514,7 +744,24 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     const mineM = activeMerges.filter((m) => m.target === linId);
     const mExtra = Math.min(24, mineM.filter((m) => !m.inRim).length * MERGE_RESERVE_STEP)
       + Math.min(24, mineM.filter((m) => m.inRim).length * MERGE_RESERVE_STEP);
-    return mExtra;
+    const sExtra = activeSplits.filter((s) => s.source === linId && s.toBelow).reduce((acc, s) => acc + s.reserveH, 0);
+    return mExtra + sExtra;
+  };
+
+  const frameMixedIdSet = new Set((topo.topMixed || []).filter((l) => l.role === "frame").map((l) => l.id));
+  const laneStepBetween = (hostLin, prevLn, curLn, baseGap) => {
+    const groupSep = (prevLn.groupKey != null && curLn.groupKey != null && prevLn.groupKey !== curLn.groupKey) ? 7 : 0;
+    let step = baseGap + groupSep;
+    // 外框宿主（如三司）内，纯常驻内层与底侧进出子外框（如度支/盐铁/户部）之间预留「宿主底边内距 + 外部槽距」，
+    // 使子外框脱离/归隶时纵坐标零上下抖动，内部机构及官职/职事全程保持笔直水平线。
+    if (
+      hostLin?.role === "frame"
+      && curLn.kids.some((k) => frameMixedIdSet.has(k))
+      && !prevLn.kids.some((k) => frameMixedIdSet.has(k))
+    ) {
+      step = Math.max(step, innerPadBottom(hostLin) + G.OUT_SLOT_GAP);
+    }
+    return step;
   };
 
   const rebuildSlotOffsets = () => {
@@ -522,7 +769,8 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     const maxHeightOf = (linId, guard = 0) => {
       if (maxHeightMemo.has(linId)) return maxHeightMemo.get(linId);
       const lin = lineages.get(linId);
-      const base = (contentH.get(linId) || 0) + peakExtraOf(linId);
+      const peakMerge = mergeBoostRuns.get(linId)?.reduce((mx, r) => Math.max(mx, r.h), 0) || 0;
+      const base = Math.max(contentH.get(linId) || 0, peakMerge) + peakExtraOf(linId);
       const plan = siblingPlanByHost.get(linId);
       const cp = contextPlanByHost.get(linId);
       const hasHostCtx = Boolean(cp);
@@ -535,11 +783,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       let acc = 0;
       for (let idx = 0; idx < lanesList.length; idx += 1) {
         const ln = lanesList[idx];
-        if (idx > 0) {
-          const prev = lanesList[idx - 1];
-          const groupSep = (prev.groupKey != null && ln.groupKey != null && prev.groupKey !== ln.groupKey) ? 7 : 0;
-          acc += gap + groupSep;
-        }
+        if (idx > 0) acc += laneStepBetween(lin, lanesList[idx - 1], ln, gap);
         let lh = 0;
         for (const k of ln.kids) lh = Math.max(lh, maxHeightOf(k, guard + 1));
         acc += lh;
@@ -559,31 +803,35 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
       const hostLin = lineages.get(hostId);
       const gap = hostGap(hostLin);
       const offsetByKid = new Map();
+      const laneHeightByKid = new Map();
       let acc = 0;
       const lanesList = plan.orderedLanes;
       for (let idx = 0; idx < lanesList.length; idx += 1) {
         const ln = lanesList[idx];
-        if (idx > 0) {
-          const prev = lanesList[idx - 1];
-          const groupSep = (prev.groupKey != null && ln.groupKey != null && prev.groupKey !== ln.groupKey) ? 7 : 0;
-          acc += gap + groupSep;
-        }
+        if (idx > 0) acc += laneStepBetween(hostLin, lanesList[idx - 1], ln, gap);
         let lh = 0;
         for (const k of ln.kids) {
           offsetByKid.set(k, acc);
           lh = Math.max(lh, maxHeightOf(k));
         }
+        for (const k of ln.kids) laneHeightByKid.set(k, lh);
         acc += lh;
       }
-      nextMap.set(hostId, { offsetByKid, total: acc });
+      nextMap.set(hostId, { offsetByKid, laneHeightByKid, total: acc });
     }
     slotPackByHost = nextMap;
   };
 
   rebuildSlotOffsets();
-  if (topSplitCandidates.length) {
+  if (topSplitCandidates.length || botSplitCandidates.length) {
     topSplitCandidates.sort((a, b) => b.end - a.end);
     for (const sc of topSplitCandidates) {
+      const tgtLin = lineages.get(sc.target);
+      sc.reserveH = heightAt(tgtLin, sc.end + 1e-4);
+      activeSplits.push(sc);
+    }
+    botSplitCandidates.sort((a, b) => b.end - a.end);
+    for (const sc of botSplitCandidates) {
       const tgtLin = lineages.get(sc.target);
       sc.reserveH = heightAt(tgtLin, sc.end + 1e-4);
       activeSplits.push(sc);
@@ -722,35 +970,86 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     }
   }
 
+  const opticalContentLayout = (lin, t, bandY, ownH, te) => {
+    if (!isPureLeafLin(lin) || te > 0 || bodyExtraAt(lin, t) > 0 || rimExtraAt(lin, t) > 0) {
+      return { contentPadTop: 0, ruleDutyY: null };
+    }
+    const run = runsOfLin(lin).find((r) => t >= r.start - EPS_T && t <= r.end + EPS_T);
+    if (!run || runHasDynamicExtra(lin, run)) return { contentPadTop: 0, ruleDutyY: null };
+    const titleH = titleHOf(lin);
+    const planObj = showDuty ? dutyPlanByLin.get(lin.id) : null;
+    const planRows = planObj?.rows || [];
+    const runDutyRows = planRows.some((r) => r.spans?.some((sp) => sp.start < run.end - EPS_T && sp.end > run.start + EPS_T))
+      ? (planObj?.laneCount ?? planRows.length)
+      : 0;
+    const runHasRuleDuty = showDuty && Boolean(
+      extraRuleDutyMoments.get(lin.id)?.some((m) => m >= run.start - EPS_T && m <= run.end + EPS_T),
+    );
+    const runStaffH = staffOf(lin).some((s) => s.spans.some((sp) => sp.start < run.end - EPS_T && sp.end > run.start + EPS_T))
+      ? staffHeightOf(lin)
+      : 0;
+    const halfGlyph = lin.role === "root" ? 6 : 5.2;
+    const topVis = titleH / 2 - halfGlyph;
+    let botVis;
+    if (runStaffH > 0) {
+      const dutyH = dutyRowsOf(lin) ? dutyRowsOf(lin) * G.DUTY_ROW + 3 : 0;
+      botVis = titleH + dutyH + 4 + runStaffH - 1.5;
+    } else if (runHasRuleDuty) {
+      botVis = titleH + 4 + (runDutyRows + 1) * G.DUTY_ROW - 2;
+    } else if (runDutyRows > 0) {
+      botVis = titleH + 4 + runDutyRows * G.DUTY_ROW - 2;
+    } else {
+      botVis = titleH / 2 + halfGlyph;
+    }
+    const maxPad = Math.max(0, ownH - botVis - 2);
+    const contentPadTop = Math.max(0, Math.min(maxPad, Math.round((ownH / 2 - (topVis + botVis) / 2) * 2) / 2));
+    const ruleDutyY = runHasRuleDuty
+      ? Math.min(bandY + ownH - 5, Math.max(bandY + titleH + 11, bandY + contentPadTop + titleH + 4 + runDutyRows * G.DUTY_ROW + (G.DUTY_ROW - 3)))
+      : null;
+    return { contentPadTop, ruleDutyY };
+  };
+
   const memo = new Map();
   const edgeRows = new Map();
   const posAt = (lin, t, visiting = new Set()) => {
     const key = `${lin.id}@${t.toFixed(5)}`;
     if (memo.has(key)) return memo.get(key);
-    if (visiting.has(lin.id)) return { y: topSlotY.get(lin.id) ?? topY, h: contentH.get(lin.id) || G.HEAD_H, topExtra: 0 };
+    if (visiting.has(lin.id)) return { y: topSlotY.get(lin.id) ?? topY, h: contentH.get(lin.id) || G.HEAD_H, topExtra: 0, contentPadTop: 0, ruleDutyY: null };
     visiting.add(lin.id);
     const seg = segAt(lin, t);
     const host = seg?.container != null ? lineages.get(seg.container) : null;
     const te = topExtraAt(lin, t);
+    const h = heightAt(lin, t);
     let y;
     if (host && host !== lin && segAt(host, t)) {
       const hp = posAt(host, t, visiting);
       const padTop = hostHasNonGovTopPad(host) ? G.NON_STICK_GAP : 0;
-      y = hp.y + (hp.topExtra || 0) + (contentH.get(host.id) || 0) + bodyExtraAt(host, t) + padTop + slotOffset(host.id, lin.id);
+      const laneShift = laneCenterShiftOf(host.id, lin.id, h, t);
+      y = hp.y + (hp.topExtra || 0) + (contentH.get(host.id) || 0) + bodyExtraAt(host, t) + padTop + slotOffset(host.id, lin.id) + laneShift;
     } else {
       y = (topSlotY.get(lin.id) ?? topY) - te;
     }
-    const h = heightAt(lin, t);
+    const finalY = edgeRows.has(seg) ? edgeRows.get(seg) : y;
+    const { contentPadTop, ruleDutyY } = opticalContentLayout(lin, t, finalY, h, te);
     visiting.delete(lin.id);
     const result = edgeRows.has(seg)
-      ? { y: edgeRows.get(seg), h, topExtra: te, unframed: true }
-      : { y, h, topExtra: te };
+      ? { y: finalY, h, topExtra: te, contentPadTop, ruleDutyY, unframed: true }
+      : { y: finalY, h, topExtra: te, contentPadTop, ruleDutyY };
     memo.set(key, result);
     return result;
   };
 
   const extraLanes = [];
-  for (const lin of topo.topMixed) {
+  // 同宿主多个混合子框（如度支/户部/盐铁）按嵌入态纵坐标自上而下依次顺势微移对齐，
+  // 避免下方含焦点的兄弟先锁死原位，把上方兄弟弹飞到它下面造成交错翻转。
+  const orderedTopMixed = [...topo.topMixed].sort((a, b) => {
+    const embY = (l) => {
+      const ns = realSegsOf(l).find((s) => s.container != null && lineages.has(s.container));
+      return ns ? posAt(l, (ns.start + ns.end) / 2).y : Infinity;
+    };
+    return embY(a) - embY(b);
+  });
+  for (const lin of orderedTopMixed) {
     const [a, b] = topo.topExtent(lin);
     const h = topMaxH(lin);
     const topSegs = realSegsOf(lin).filter((s) => s.container == null);
@@ -763,7 +1062,14 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     let aligned = false;
     for (const nestedSeg of nestedSegs) {
       const host = lineages.get(nestedSeg.container);
-      if (!host || (host.role !== "frame" && !jointChildren.has(lin.id))) continue;
+      // 若宿主为母机构 (root) 且在本机构自由段期间母机构并未存续（如三司 983–993 罢废空档期内的马步军粮料院、
+      // 三司都凭由司、马/步军专勾司），同样沿用本机构在母机构内的原行高度水平延续，消除 800px 跨屏竖向长拉线。
+      const hostSegs = host ? realSegsOf(host) : [];
+      const hostAbsentDuringTop = Boolean(
+        host && host.role === "root" && topSegs.length > 0
+        && topSegs.every((ts) => !hostSegs.some((hs) => hs.start < ts.end - EPS_T && ts.start < hs.end - EPS_T)),
+      );
+      if (!host || (host.role !== "frame" && !jointChildren.has(lin.id) && !hostAbsentDuringTop)) continue;
       const targetMid = (nestedSeg.start + nestedSeg.end) / 2;
       const candBaseY = posAt(lin, targetMid).y + topExtraAt(lin, targetMid);
       const buildPiecesAt = (baseY) => topSegs.flatMap((s) => {
@@ -905,37 +1211,129 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     }
   }
 
-  // 划入/脱离时，让独立段与嵌入段错开一行。若会跨越别的顶层轨，保留原位。
-  for (const lin of topo.topMixed) {
-    const base = topSlotY.get(lin.id);
-    if (base == null || jointChildren.has(lin.id)) continue;
-    const free = sampleTimes.filter(t => segAt(lin, t)?.container === null);
-    if (!free.length) continue;
-    let target = base;
-    for (const t of sampleTimes) {
-      const parent = segAt(lin, t)?.container;
-      if (parent == null) continue;
-      const host = lineages.get(parent);
-      if (!host || !free.some(s => segAt(host, s))) continue;
-      const p = posAt(lin, t);
-      target = Math.max(target, p.y + p.h + G.OUT_SLOT_GAP);
+  // 划入/脱离时（#10 / #11 编码规则），让独立段整体相对母框内嵌顶部顺势平缓微沉一个清晰步距，
+  // 既保留「迈出母框」的清晰动势，又复用紧凑排布紧贴回缩后的母框底边，彻底避免多兄弟或展开抽屉脱离时砸出百像素白洞。
+  // 同宿主一组兄弟同时脱离/划入时成组联动微移；若子谱系本身为外部多层容器框（role === "frame"）且已由 alignedChildrenOf
+  // 水平对齐在回缩后的母框底边下方，不再二次下推。
+  {
+    const alignedMixedIds = new Set();
+    for (const arr of alignedChildrenOf.values()) for (const id of arr) alignedMixedIds.add(id);
+    const freeByLin = new Map();
+    const groupsByHost = new Map();
+    for (const lin of topo.topMixed) {
+      const base = topSlotY.get(lin.id);
+      if (base == null || jointChildren.has(lin.id)) continue;
+      if (lin.role === "frame" && alignedMixedIds.has(lin.id)) continue;
+      const free = sampleTimes.filter(t => segAt(lin, t)?.container === null);
+      if (!free.length) continue;
+      freeByLin.set(lin.id, free);
+      let primaryHost = null;
+      let minEmbTop = Infinity;
+      let maxEmbBot = -Infinity;
+      for (const t of sampleTimes) {
+        const parent = segAt(lin, t)?.container;
+        if (parent == null) continue;
+        const host = lineages.get(parent);
+        if (!host || !free.some(s => segAt(host, s))) continue;
+        const p = posAt(lin, t);
+        if (p.y < minEmbTop) minEmbTop = p.y;
+        if (p.y + p.h > maxEmbBot) {
+          maxEmbBot = p.y + p.h;
+          primaryHost = parent;
+        }
+      }
+      if (primaryHost != null) {
+        if (!groupsByHost.has(primaryHost)) groupsByHost.set(primaryHost, []);
+        groupsByHost.get(primaryHost).push({ lin, base, minEmbTop, maxEmbBot });
+      }
     }
-    if (target === base) continue;
-    const blocked = free.some(t => {
-      const p = posAt(lin, t);
-      return [...lineages.values()].some(other => {
-        const s = segAt(other, t);
-        if (other === lin || !s || s.container != null) return false;
-        const q = posAt(other, t);
-        return q.y >= p.y && q.y < p.y + p.h + target - base + G.OUT_SLOT_GAP;
+    const STEP_OUT = G.OUT_SLOT_GAP + 2;
+    for (const [hostId, grp] of groupsByHost) {
+      grp.sort((a, b) => a.base - b.base);
+      const groupTopBase = grp[0].base;
+      const firstEmbTop = grp[0].minEmbTop;
+      const host = lineages.get(hostId);
+      const placedAboveHost = Boolean(
+        host && freeByLin.get(grp[0].lin.id)?.some((t) => {
+          const hs = segAt(host, t);
+          return hs && groupTopBase + topMaxH(grp[0].lin) <= posAt(host, t).y + 0.5;
+        }),
+      );
+      if (placedAboveHost) continue;
+      const desiredTop = Math.max(groupTopBase, firstEmbTop + STEP_OUT);
+      const delta = Math.max(0, desiredTop - groupTopBase);
+      if (delta <= 0.5) continue;
+      const grpIds = new Set(grp.map(item => item.lin.id));
+      const blocked = grp.some(({ lin }) => {
+        const free = freeByLin.get(lin.id);
+        return free.some(t => {
+          const p = posAt(lin, t);
+          return [...lineages.values()].some(other => {
+            if (grpIds.has(other.id)) return false;
+            const s = segAt(other, t);
+            if (!s || s.container != null) return false;
+            const q = posAt(other, t);
+            return q.y >= p.y && q.y < p.y + p.h + delta + G.OUT_SLOT_GAP;
+          });
+        });
       });
-    });
-    if (!blocked) {
-      topSlotY.set(lin.id, target);
-      memo.clear();
+      if (!blocked) {
+        for (const item of grp) topSlotY.set(item.lin.id, item.base + delta);
+        memo.clear();
+      }
     }
   }
   centerTransforms({ tm, topSlotY, sampleTimes, posAt, segAt, memo, topY, gap: G.OUT_SLOT_GAP });
+
+  // 对于仅在母机构罢废空档期独立存续且与母机构内部某变化伙伴直连的纯顶层短期机构（如 992–993 与左藏库分合的右藏库），
+  // 在不与任何同刻机构碰撞的前提下，就近贴齐其关联伙伴在母机构内的纵坐标，避免孤悬画布最顶端拉出跨屏竖线。
+  if (root) {
+    const rootSegs = realSegsOf(root);
+    const rootChildren = childrenOf.get(root.id) || new Set();
+    for (const lin of topo.topPureContainers) {
+      if (lin === root || lin.role === "frame" || childrenOf.get(lin.id)?.size) continue;
+      const mySegs = realSegsOf(lin);
+      if (!mySegs.length) continue;
+      const outsideRootActive = mySegs.every((ms) => !rootSegs.some((rs) => rs.start < ms.end - EPS_T && ms.start < rs.end - EPS_T));
+      if (!outsideRootActive) continue;
+      const linkedInnerYs = [];
+      for (const tr of tm.transitions) {
+        if (tr.shape === "duty" || tr.shape === "duty_shared") continue;
+        const partnerId = tr.source === lin.id ? tr.target : tr.target === lin.id ? tr.source : null;
+        if (partnerId == null || !rootChildren.has(partnerId)) continue;
+        const partnerLin = lineages.get(partnerId);
+        const pSeg = partnerLin ? realSegsOf(partnerLin).find((s) => s.container === root.id) : null;
+        if (!pSeg) continue;
+        const pPos = posAt(partnerLin, (pSeg.start + pSeg.end) / 2);
+        if (pPos && Number.isFinite(pPos.y)) linkedInnerYs.push(pPos.y);
+      }
+      if (!linkedInnerYs.length) continue;
+      const desiredY = linkedInnerYs.reduce((a, b) => a + b, 0) / linkedInnerYs.length;
+      const myH = topMaxH(lin);
+      const myTe = Math.max(0, ...mySegs.map((s) => topExtraAt(lin, (s.start + s.end) / 2)));
+      const fitsAt = (candY) => candY - myTe >= topY - 0.5 && mySegs.every((ms) => {
+        const y0 = candY - myTe;
+        const y1 = y0 + myH;
+        for (const other of lineages.values()) {
+          if (other === lin) continue;
+          for (const os of realSegsOf(other)) {
+            if (os.start >= ms.end - EPS_T || ms.start >= os.end - EPS_T) continue;
+            const mid = (Math.max(os.start, ms.start) + Math.min(os.end, ms.end)) / 2;
+            const op = posAt(other, mid);
+            if (y0 < op.y + op.h + G.OUT_SLOT_GAP - 0.5 && op.y < y1 + G.OUT_SLOT_GAP - 0.5) return false;
+          }
+        }
+        return true;
+      });
+      const step = myH + G.OUT_SLOT_GAP;
+      const candidates = [desiredY, desiredY + step, desiredY - step, desiredY + 2 * step, desiredY - 2 * step];
+      const chosen = candidates.find(fitsAt);
+      if (chosen != null) {
+        topSlotY.set(lin.id, chosen);
+        memo.clear();
+      }
+    }
+  }
 
   // 改置的纪年和父框的记载边界可能不齐。未载隶属的端段沿用相邻行，
   // 但保持 container 为空；明确划入、脱离或改隶不能按此处理。
@@ -1008,7 +1406,9 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     dutyLinkBindings,
     dutyRowsOf,
     staffOf,
+    staffLayoutByLin,
     staffRowsOf,
+    staffHeightOf,
     titleHOf,
     contentH,
     activeMerges,
@@ -1020,6 +1420,8 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     heightAt,
     posAt,
     segAt,
+    branchWeightAt,
+    mergeBoostRuns,
     breaks,
     sampleTimes,
     mainBottom,

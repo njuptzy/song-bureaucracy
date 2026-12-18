@@ -112,11 +112,11 @@ Relationships、Citations 四张表。目标是用尽可能少的工具往返完
 create_fact(entity_id,fact_type,content,quotation,timepoint_id=null,context_org=null,raw_time=null,citation=null,note=null)：fact_type=duty/appointment/staffing_total。content保存完整事实及必要结构，不要求新造泛称实体。时间明确且点属于本实体才可传timepoint_id；未载时间为null，raw_time保留原始措辞，范围不可丢。任职保留充任者、被任官职、兼摄原词，不猜多人配对。
 create_alias(entity_id,alias,quotation,alias_kind="别称",raw_time=null,context_org=null,time_role="unknown",scope="unknown",citation=null,note=null)：别称类别可简称/省称/全称/旧称/别称/雅称/俗称/其他；time_role=usage_witness/explicit_period/unknown，scope=song/historical_origin/unknown。见证非始置，不造新实体。引用逐字，出处按实际来源；重复工具幂等并保留新增证据。
 官职上下级方向为上级官职→下级官职；兼管方向为兼管者→被兼管机构，本职统辖非兼管。旧属性沿用，新增attr_nature任用性质与attr_system人员系统分开；不能判断就保留原文和不确定说明，不强填其他。
-event_type可establish/restore/abolish/rename/reorganize/merge/split/incorporate/duty_transfer/affiliation_change/staffing_change/record；lifecycle_effect可activate/preserve/deactivate/ignore，分别依据原文，不由事件名机械推存废。未知事实不要编造精确年月。
+event_type可establish/restore/abolish/rename/reorganize/merge/split/incorporate/duty_transfer/affiliation_change/staffing_change/record；lifecycle_effect可activate/attest/preserve/deactivate/ignore（attest见存：此时存在但不表示起止；preserve不改变存废且不证明存在），分别依据原文，不由事件名机械推存废。未知事实不要编造精确年月。
 
 [事件判断的落库]
 第一阶段已在原子事实中给出事件类型与存废影响；写入每个新制度时间点时，将 event_type、lifecycle_effect 一并显式传给原有 create_timepoint 或 upsert_entity_timepoint，保留对应逐字引文。不要省略字段而依赖数据库 record / preserve 默认值，也不要按事件类型机械重算存废影响。
-按当前实体保存判断：他机构罢废或并入当前机构不使当前机构罢废；职掌中的“废置增减”不是罢废；首次见载不等于始置；沿置为 record + preserve；拟议未行为 record + ignore；改名须区分当前名是新名、旧名还是仅被追述。换阶不单独提取，也不据换阶推断仍以其他身份存在的名称被废止。
+按当前实体保存判断：他机构罢废或并入当前机构不使当前机构罢废；职掌中的“废置增减”不是罢废；首次见载不等于始置，记 attest；沿置为 record + attest；拟议未行为 record + ignore；改名须区分当前名是新名、旧名还是仅被追述。换阶不单独提取，也不据换阶推断仍以其他身份存在的名称被废止。
 若事实未给出标签，在本次写入中依据已有原文和上下文直接判断；依据不足使用 record + preserve 并保留不确定说明，不另建核对任务或重判阶段。已有非空标签冲突沿用现有冲突证据处理，不静默覆盖。
 
 [合并内容的落库位置]

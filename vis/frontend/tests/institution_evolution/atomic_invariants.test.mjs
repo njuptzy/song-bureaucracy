@@ -29,7 +29,7 @@ test("缺少端点、纪年或可见图元时，不得以交互热区冒充完�
   assert.equal(draw(noValue).coverage[0].status,"annotated");
 });
 
-test("存在证据分段只改变笔画，不能制造新事件或断开轨道", () => {
+test("存在证据分段只改变墨韵笔画，不能制造新事件或断开轨道", () => {
   const raw = sample("10");
   raw.orgs[1].existence = [
     {start:1000,end:1010,state:"possible"},{start:1010,end:1020,state:"certain"},
@@ -38,11 +38,18 @@ test("存在证据分段只改变笔画，不能制造新事件或断开轨道",
   const v = draw(raw);
   const bands = v.scene.layers.bands.filter(n=>n.attrs["data-entity-id"] === 2);
   assert.equal(bands.length,1);
-  const pen = state => bands[0].children.find(n=>n.attrs["data-existence"] === state);
-  assert.ok(dashed(pen("possible")));
-  assert.ok(!dashed(pen("certain")));
-  assert.equal(pen("presumed").attrs.opacity,0.55);
-  assert.equal(pen("weak").attrs.opacity,0.2);
+  const edge = bands[0].children.find(n => n.attrs["data-existence"] && n.attrs.class?.includes("tv-edge"));
+  assert.ok(edge, "存在证据分段应通过单条连续渐变边线表达");
+  assert.ok(!dashed(edge), "墨韵语法下 possible/presumed/weak 不再使用蚂蚁虚线外框");
+  assert.ok(!edge.attrs["clip-path"], "连续渐变表达存在证据，不再用硬切 clipPath 制造竖向断层");
+  const gradMatch = String(edge.attrs.stroke || "").match(/^url\(#([^)]+)\)$/);
+  assert.ok(gradMatch, "存在证据分段应生成 userSpaceOnUse 水平渐变边线");
+  const gradDef = v.scene.extraDefs.match(new RegExp(`<linearGradient id="${gradMatch[1]}"[^>]*>([\\s\\S]*?)</linearGradient>`));
+  assert.ok(gradDef, "extraDefs 中应包含对应渐变定义");
+  const ops = [...gradDef[1].matchAll(/stop-opacity="([\d.]+)"/g)].map(m => Number(m[1]));
+  assert.ok(ops.some(op => op >= 0.65 && op <= 0.8), "possible 前段应呈柔和次浓墨色");
+  assert.ok(ops.some(op => op === 1), "certain 中段应呈满墨 1.0");
+  assert.ok(ops.some(op => op < 0.3), "weak 末段应平滑衰减至极淡墨色 (<0.3)");
   assert.deepEqual(v.coverage.map(e=>e.code),[10]);
 });
 
@@ -80,13 +87,13 @@ test("25 类所有焦点：合并通道完整可见，单通道仅过滤对应�
   }
 });
 
-test("设置与罢废：色带在实际时刻启闭，起端双竖与终止朱砂杠分别出现", () => {
+test("设置与罢废：色带在实际时刻启闭，起端封口实边与终止朱砂杠分别出现", () => {
   const start = draw(sample("01")), stop = draw(sample("02"));
   const lines = view => children(view.scene.layers.bands).filter(n => n.tag === "line");
   assert.equal(start.geo.runGeoms[0].x0, start.x(1020));
   assert.equal(stop.geo.runGeoms[0].x1, stop.x(1020));
-  assert.ok(lines(start).some(n => n.attrs.stroke === PAL.startOuter));
-  assert.ok(lines(start).some(n => n.attrs.stroke === PAL.startInner));
+  assert.ok(lines(start).some(n => Math.abs(Number(n.attrs.x1) - start.geo.runGeoms[0].x0) < 1 && !n.attrs["stroke-dasharray"]));
+  assert.ok(!lines(start).some(n => n.attrs.stroke === PAL.startInner));
   assert.ok(lines(stop).some(n => n.attrs.stroke === PAL.stop));
 });
 
@@ -169,7 +176,7 @@ test("改名保持单轨，改称有接缝标记，员额与品级保留前后�
   assert.equal(v.geo.ribbons.length, 0);
   assert.ok(children(v.scene.layers.labels).some(n => n.text === "改名"));
   assert.ok(marks(draw(sample("23"))).some(n => ["改称","→"].includes(n.text)));
-  for (const [key, values] of [["24",["一员","三员"]],["25",["正七品","从六品"]]]) {
+  for (const [key, values] of [["24",["1↗3"]],["25",["正七品","从六品"]]]) {
     const labels = marks(draw(sample(key))).map(n => n.text).filter(Boolean);
     assert.deepEqual(labels, values);
   }

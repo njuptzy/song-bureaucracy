@@ -29,6 +29,10 @@ from evolution_atomic import (
     read_atomic_operations,
 )
 from formal_model_api import entity_atomic_operations_from_conn
+from v3_dictionary_verify import (
+    build_v3_entity_change_judgments,
+    collect_v3_verify_claims,
+)
 
 # 引文出处字符串解析，如：《宋代官制辞典》第135页"勾院"条（职源与沿革字段）
 _CITATION_ENTRY_RE = re.compile(
@@ -420,6 +424,43 @@ def build_dictionary_verify_payload(
                         "kind": str(ar["kind"] or "").strip(),
                     })
 
+        is_v3 = "EntityStates" in existing_tables and "Timepoints" not in existing_tables
+        if is_v3:
+            (
+                tp_rows,
+                rel_rows,
+                claims,
+                entity_source_dids,
+                claim_dict_ids,
+                claim_doc_hints,
+                claim_norm_quotes,
+            ) = collect_v3_verify_claims(
+                entries,
+                entity_id,
+                entity_title=entity_title,
+                existing_tables=existing_tables,
+                normalize_match_text=_normalize_match_text,
+                parse_citation_refs=_parse_citation_refs,
+            )
+            return _finalize_dictionary_verify_payload(
+                dictionary=dictionary,
+                dict_table=dict_table,
+                dict_id_col=dict_id_col,
+                ent_row=ent_row,
+                entity_title=entity_title,
+                entity_quotation=entity_quotation,
+                aliases=aliases,
+                tp_rows=tp_rows,
+                rel_rows=rel_rows,
+                claims=claims,
+                entity_source_dids=entity_source_dids,
+                claim_dict_ids=claim_dict_ids,
+                claim_doc_hints=claim_doc_hints,
+                claim_norm_quotes=claim_norm_quotes,
+                include_mentions=include_mentions,
+                max_mentions=max_mentions,
+            )
+
         all_aos = read_atomic_operations(entries) if "AtomicOperations" in existing_tables else []
         aos_by_rel, aos_by_tp, aos_by_ev = index_atomic_operations(all_aos)
 
@@ -695,6 +736,49 @@ def build_dictionary_verify_payload(
                 nq for nq in (_normalize_match_text(c["quotation"]) for c in cits) if len(nq) >= 6
             ]
 
+        return _finalize_dictionary_verify_payload(
+            dictionary=dictionary,
+            dict_table=dict_table,
+            dict_id_col=dict_id_col,
+            ent_row=ent_row,
+            entity_title=entity_title,
+            entity_quotation=entity_quotation,
+            aliases=aliases,
+            tp_rows=tp_rows,
+            rel_rows=rel_rows,
+            claims=claims,
+            entity_source_dids=entity_source_dids,
+            claim_dict_ids=claim_dict_ids,
+            claim_doc_hints=claim_doc_hints,
+            claim_norm_quotes=claim_norm_quotes,
+            include_mentions=include_mentions,
+            max_mentions=max_mentions,
+        )
+    finally:
+        entries.close()
+        dictionary.close()
+
+
+def _finalize_dictionary_verify_payload(
+    *,
+    dictionary: sqlite3.Connection,
+    dict_table: str,
+    dict_id_col: str,
+    ent_row: sqlite3.Row,
+    entity_title: str,
+    entity_quotation: str,
+    aliases: list[dict],
+    tp_rows: list[sqlite3.Row],
+    rel_rows: list[sqlite3.Row],
+    claims: list[dict],
+    entity_source_dids: list[int],
+    claim_dict_ids: dict[str, list[int]],
+    claim_doc_hints: dict[str, list[tuple[str, str]]],
+    claim_norm_quotes: dict[str, list[str]],
+    include_mentions: bool,
+    max_mentions: int,
+) -> dict:
+    if True:
         # 4. Recall Dictionary Documents across 4 tiers (deduped by dict row id, keeping strongest tier)
         recalled: OrderedDict[int, dict] = OrderedDict()
 
@@ -930,9 +1014,6 @@ def build_dictionary_verify_payload(
             "claims": claims,
             "documents": documents_payload,
         }
-    finally:
-        entries.close()
-        dictionary.close()
 
 
 def build_entity_change_judgments(
@@ -951,6 +1032,9 @@ def build_entity_change_judgments(
         }
         ent_row = entries.execute("SELECT title FROM Entities WHERE id = ?", (entity_id,)).fetchone()
         entity_title = (ent_row[0] or "").strip() if ent_row else ""
+
+        if "EntityStates" in existing_tables and "Timepoints" not in existing_tables:
+            return build_v3_entity_change_judgments(entries, entity_id, existing_tables)
 
         has_ev = "Events" in existing_tables
         tp_cols = {r[1] for r in entries.execute("PRAGMA table_info(Timepoints)")}

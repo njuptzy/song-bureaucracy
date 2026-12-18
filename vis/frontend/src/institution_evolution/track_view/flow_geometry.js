@@ -19,7 +19,7 @@ export function ribbonUnits(rb) {
   return [...ids];
 }
 
-/** 初绘、悬停与复位共用相同的箭头、标签和命中区。 */
+/** 初绘、悬停与复位共用相同的箭头、标签和命中区（支持跨交界缝时的水平短脚精确贴边）。 */
 export function verticalGeometry(vb, dotShifts = [], arrowShifts = []) {
   const dots = vb.dots.map((d, i) => d.y + (dotShifts[i] || 0));
   const arrows = vb.arrows.map((a, i) => a.y + (arrowShifts[i] || 0));
@@ -30,11 +30,31 @@ export function verticalGeometry(vb, dotShifts = [], arrowShifts = []) {
   vb.dots.forEach((dot, i) => { if (dot.lineageId == null) dots[i] = mid; });
   const labelShift = arrows.length && vb.mode !== "co_split"
     ? (arrowShifts[0] || 0) : mid - (vb.minY + vb.maxY) / 2;
+  const dotXs = vb.dots.map((d) => (Number.isFinite(d.x) ? d.x : vb.px));
+  const arrowXs = vb.arrows.map((a) => (Number.isFinite(a.x) ? a.x : vb.px));
+  const parts = [`M${vb.px},${minY} V${maxY}`];
+  dots.forEach((y, i) => {
+    const dx = dotXs[i];
+    if (Math.abs(dx - vb.px) > 0.5) parts.push(`M${dx},${y} H${vb.px}`);
+  });
+  arrows.forEach((y, i) => {
+    const ax = arrowXs[i];
+    if (Math.abs(ax - vb.px) > 0.5) parts.push(`M${vb.px},${y} H${ax}`);
+  });
+  const shaftPath = parts.join(" ");
   return {
     hit: { y: minY - 3, height: Math.max(8, maxY - minY + 6) },
     shaft: { y1: minY, y2: maxY },
+    shaftPath,
     dots,
+    dotXs,
     paths: arrows.map((y, i) => {
+      const ax = arrowXs[i];
+      if (Math.abs(ax - vb.px) > 0.5) {
+        const dirX = Math.sign(ax - vb.px) || 1;
+        const baseX = ax - dirX * 5.4;
+        return `M${baseX},${y - 3} L${ax},${y} L${baseX},${y + 3} Z`;
+      }
       const base = y - (vb.arrows[i].dir || 1) * 5.4;
       return `M${vb.px - 3},${base} L${vb.px},${y} L${vb.px + 3},${base} Z`;
     }),

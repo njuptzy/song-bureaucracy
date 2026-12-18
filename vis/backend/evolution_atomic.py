@@ -327,8 +327,18 @@ def derive_event_type(ops: list[dict[str, Any]], lifecycle_effect: str | None) -
     if op == "UpdateAttr":
         if code in (22, 23) or pl.get("attr_key") == "name" or "改名" in lbl or "改称" in lbl:
             return "rename"
+        if code == 25:
+            if pl.get("role_after") or pl.get("sub_variant") == "25b_nature":
+                return "nature_change"
+            if pl.get("grade_after") or pl.get("sub_variant") == "25a_grade":
+                return "grade_change"
+            return "attribute_change"
         return "staffing_change"
     if op in ("Assign", "Revoke") and (ek == "E_D" or "职事" in lbl or "职掌" in lbl):
+        if pl.get("is_shared") or "共掌" in lbl or pl.get("sub_variant") in ("15b_shared", "17b_shared"):
+            return "duty_shared"
+        if code in (14, 16):
+            return "duty_change"
         return "duty_transfer"
     return OP_TO_EVENT_TYPE.get(op, "record")
 

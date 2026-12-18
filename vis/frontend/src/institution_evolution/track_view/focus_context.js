@@ -392,7 +392,10 @@ export function partitionFocusContext({
   expandAll = false,
   titleOf = (id) => String(id),
 }) {
-  const subCoreIds = [...core].filter((id) => !selfTrunk.has(id) && lineages.has(id));
+  // 辖属展开与一级/二级抽屉边界严格只认当前主角自身（含一对一改名，即 rootLin），
+  // 绝不拿演变主干 selfTrunk 代替主角本体，避免把关联演变机构自己的下属越权默认展开。
+  const rootHostIds = new Set(rootLin ? [rootLin.id] : []);
+  const subCoreIds = [...core].filter((id) => !rootHostIds.has(id) && lineages.has(id));
   const subCoreSet = new Set(subCoreIds);
 
   // 1) 始终先统计直属/深层父子树，确保任意模式都能精准给出「展开辖属 · N 司 ▾」计数
@@ -416,7 +419,7 @@ export function partitionFocusContext({
   for (const id of subCoreIds) {
     const lin = lineages.get(id);
     const hasDirectRootSeg = (lin?.segments || []).some(
-      (seg) => !seg.stub && (seg.rawContainers || []).some((cid) => selfTrunk.has(cid)),
+      (seg) => !seg.stub && (seg.rawContainers || []).some((cid) => rootHostIds.has(cid)),
     );
     if (hasDirectRootSeg || !subParentsOf.has(id)) {
       directSubSet.add(id);
@@ -604,7 +607,7 @@ export function partitionFocusContext({
     if (!seedArr.length) return out;
 
     const isEligibleNeighbor = (nb, isDirectFromSeed) => {
-      if (selfTrunk.has(nb)) return false;
+      if (rootHostIds.has(nb)) return false;
       const nbLin = lineages.get(nb);
       if (!nbLin || nbLin.isPureExternal) return false;
       if (subCoreSet.has(nb) && !allowedSet.has(nb)) {
@@ -795,7 +798,7 @@ export function partitionFocusContext({
   };
 
   let hasSelfSeed = false;
-  for (const sid of selfTrunk) {
+  for (const sid of rootHostIds) {
     const lin = lineages.get(sid);
     if (lin?.members.some((eid) => matchesSeedKeys(eid, selectedKeySet))) {
       hasSelfSeed = true;
@@ -933,8 +936,13 @@ export function partitionFocusContext({
   const hostEnd = rootRealSegs.length ? rootRealSegs.at(-1).end : 1280;
   const hostStageBreaks = [];
   for (let i = 1; i < rootRealSegs.length; i += 1) {
-    const b = rootRealSegs[i].start;
-    if (b > hostStart + 1 && b < hostEnd - 1 && !hostStageBreaks.some((x) => Math.abs(x - b) < 0.8)) {
+    const prev = rootRealSegs[i - 1];
+    const cur = rootRealSegs[i];
+    const b = cur.start;
+    // 仅采纳母机构连续存续内部的阶段更替缝（如三司→总计司改名缝），不把长期罢废复设的空档边界当内部阶段缝，
+    // 避免所有随母机构一起启停的常设无变化下属被误吸入“阶段耦合变化群”。
+    const isInternalSeam = Math.abs(cur.start - prev.end) <= 0.15;
+    if (isInternalSeam && b > hostStart + 1 && b < hostEnd - 1 && !hostStageBreaks.some((x) => Math.abs(x - b) < 0.2)) {
       hostStageBreaks.push(b);
     }
   }
@@ -968,7 +976,7 @@ export function partitionFocusContext({
     ? buildOverviewClusters(allDirectDated, {
       transitions,
       lineages,
-      selfTrunk,
+      selfTrunk: rootHostIds,
       hostRange: [hostStart, hostEnd],
       hostStageBreaks,
     })
@@ -991,22 +999,65 @@ export function partitionFocusContext({
       return out;
     };
 
+    const isDrawerPrimaryChild = (id) => {
+      if (drillBadgesByLin.has(id)) return false;
+      const parents = [...(subParentsOf.get(id) || [])];
+      const drawerParents = parents.filter((pid) => drillBadgesByLin.has(pid));
+      if (!drawerParents.length) return false;
+      const l = lineages.get(id);
+      const segs = (l?.segments || []).filter((s) => !s.stub && s.end > s.start + MOMENT_EPS);
+      const drawerSpan = segs
+        .filter((s) => drawerParents.includes(s.container))
+        .reduce((acc, s) => acc + (s.end - s.start), 0);
+      const directSpan = segs
+        .filter((s) => rootLin && s.container === rootLin.id)
+        .reduce((acc, s) => acc + (s.end - s.start), 0);
+      return drawerSpan > directSpan;
+    };
+
+    const lineageExitsRootBottom = (id) => {
+      if (!rootLin) return false;
+      const l = lineages.get(id);
+      if (!l) return false;
+      const segs = (l.segments || []).filter((s) => !s.stub && s.end > s.start + MOMENT_EPS);
+      const hasInRoot = segs.some((s) => s.container === rootLin.id || core.has(s.container));
+      const hasOutsideRoot = segs.some((s) => s.container == null && s.start < hostEnd - MOMENT_EPS && s.end > hostStart + MOMENT_EPS);
+      return hasInRoot && hasOutsideRoot;
+    };
+
     const addAllTopologyGroups = () => {
       const groups = overviewClusters.topologyGroups || [];
+      const coreExitsBottom = groups.some((grp) => (grp.tier ?? 0) === 0 && (grp.focusSeedIds || []).some((id) => !isDrawerPrimaryChild(id) && lineageExitsRootBottom(id)));
       groups.forEach((grp, gIdx) => {
+        const tier = grp.tier ?? 2;
+        // 当核心分署（tier 0，如三部）因脱离底边而沉至母框最底时，将其余变化团按 tier 2 → tier 1 排在上方，
+        // 使与核心分署子司有跨层竖向连线的变化团（tier 1，如开拆司/勾院）紧贴在核心分署正上方、彻底不穿不相关变化团（粮料院）。
+        const gk = coreExitsBottom ? ((2 - tier) * 1000 + gIdx) : gIdx;
         for (const sid of grp.focusSeedIds) {
+          if (isDrawerPrimaryChild(sid)) continue;
           focusSubIds.add(sid);
-          changeGroupKeyByLin.set(sid, gIdx);
+          changeGroupKeyByLin.set(sid, gk);
         }
         for (const pid of grp.oneHopPartnerIds) {
+          if (isDrawerPrimaryChild(pid)) continue;
           focusSubIds.add(pid);
-          if (!changeGroupKeyByLin.has(pid)) changeGroupKeyByLin.set(pid, gIdx);
+          if (!changeGroupKeyByLin.has(pid)) changeGroupKeyByLin.set(pid, gk);
           if (rootLin && !grp.focusSeedSet.has(pid)) {
             peerHostOverrideByLin.set(pid, rootLin.id);
           }
         }
       });
       return groups.length;
+    };
+
+    const hasBottomExitingFocus = () => Boolean(rootLin) && [...focusSubIds].some(lineageExitsRootBottom);
+
+    const excludeFromFlat = () => {
+      const ex = new Set(focusSubIds);
+      for (const id of directSubIds) {
+        if (isDrawerPrimaryChild(id)) ex.add(id);
+      }
+      return ex;
     };
 
     if (effectiveMode === "drawer" && openDrawerLinIds.size > 0) {
@@ -1044,7 +1095,8 @@ export function partitionFocusContext({
           focusSubIds.add(dId);
           if (!changeGroupKeyByLin.has(dId)) changeGroupKeyByLin.set(dId, nextGroupIdx);
         }
-        const belowTracks = filterFlatTracks(overviewClusters.flatTracks || overviewClusters.tracks, focusSubIds);
+        const flatRest = filterFlatTracks(overviewClusters.flatTracks || overviewClusters.tracks, excludeFromFlat());
+        const sinkFocusBottom = hasBottomExitingFocus();
         overviewTopologyExpansion = {
           clusterKey: `drawer:${anchorDrawerId}`,
           title: titleOf(anchorDrawerId),
@@ -1058,16 +1110,20 @@ export function partitionFocusContext({
         };
         overviewClusters = {
           ...overviewClusters,
-          aboveTracks: [],
-          belowTracks,
+          aboveTracks: sinkFocusBottom ? flatRest : [],
+          belowTracks: sinkFocusBottom ? [] : flatRest,
+          broadInAbove: sinkFocusBottom,
           crossTrackLinks: [],
           topologyExpansion: overviewTopologyExpansion,
         };
       }
     } else {
-      // 默认全展开总览（不叠卡聚合！）：全部同层变化团并排原位 Port-Flow 置顶 + 其余全部直属下属直接平铺展开
+      // 默认全展开总览（不叠卡聚合！）：全部同层变化团并排原位 Port-Flow + 其余全部直属下属平铺展开；
+      // 若变化团中存在向母框底边脱离/分出的边界子司，则把纯内驻平铺下属与未载起止条整体置于中上部（aboveTracks），
+      // 让边界子司沉底贴边迈出，彻底消除瀑布拦腰穿带。
       addAllTopologyGroups();
-      const belowTracks = filterFlatTracks(overviewClusters.flatTracks || overviewClusters.tracks, focusSubIds);
+      const flatRest = filterFlatTracks(overviewClusters.flatTracks || overviewClusters.tracks, excludeFromFlat());
+      const sinkFocusBottom = hasBottomExitingFocus();
       overviewTopologyExpansion = {
         clusterKey: "overview:all_expanded",
         title: rootTitle,
@@ -1081,8 +1137,9 @@ export function partitionFocusContext({
       };
       overviewClusters = {
         ...overviewClusters,
-        aboveTracks: [],
-        belowTracks,
+        aboveTracks: sinkFocusBottom ? flatRest : [],
+        belowTracks: sinkFocusBottom ? [] : flatRest,
+        broadInAbove: sinkFocusBottom,
         crossTrackLinks: [],
         topologyExpansion: overviewTopologyExpansion,
       };
@@ -1332,8 +1389,11 @@ export function packContextLanes(contextItems = [], {
     const abovePlaced = placeSlice(aboveList);
     const belowPlaced = placeSlice(belowList);
     const topoHeaderH = topoExp?.isVirtualGroup ? TOPO_HEAD_H : 0;
-    const aboveH = abovePlaced.height + topoHeaderH;
+    const broadInAbove = Boolean(overviewClusters.broadInAbove && broadH > 0);
+    const datedAboveH = abovePlaced.height;
     const datedBelowH = belowPlaced.height;
+    const aboveH = datedAboveH + (broadInAbove && datedAboveH > 0 ? 6 : 0) + (broadInAbove ? broadH : 0) + topoHeaderH;
+    const belowH = datedBelowH + (!broadInAbove && datedBelowH > 0 && broadH > 0 ? 6 : 0) + (broadInAbove ? 0 : broadH);
 
     const clusterPlan = {
       tracks: [...abovePlaced.placed, ...belowPlaced.placed],
@@ -1341,7 +1401,7 @@ export function packContextLanes(contextItems = [], {
       aboveTracks: abovePlaced.placed,
       belowTracks: belowPlaced.placed,
       topologyExpansion: topoExp,
-      topologyHeaderRelY: topoExp?.isVirtualGroup ? abovePlaced.height : null,
+      topologyHeaderRelY: topoExp?.isVirtualGroup ? (datedAboveH + (broadInAbove && datedAboveH > 0 ? 6 : 0) + (broadInAbove ? broadH : 0)) : null,
       topologyHeaderH: topoHeaderH,
       expandedClusterKey: overviewClusters.expandedClusterKey,
       hasExternalReceivers: false,
@@ -1357,12 +1417,14 @@ export function packContextLanes(contextItems = [], {
       broadRows,
       broadItems,
       broadHeaderH,
+      broadInAbove,
       chipH,
       chipGapY,
       chipFont,
+      datedAboveH,
       datedBelowH,
       aboveH,
-      belowH: datedBelowH + (datedBelowH > 0 && broadH > 0 ? 6 : 0) + broadH,
+      belowH,
       broadH,
       laneH: CARD_H,
       laneGap: TRACK_GAP,

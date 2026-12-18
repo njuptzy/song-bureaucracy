@@ -374,9 +374,13 @@ function applyQuoteFocus(sections, focus, pending, shownTitles) {
   let located = locateIn(sections);
   let opened = null;
   const sources = quotationSources(data.get(), focus.keys, focus.extraQuotes);
-  if (quotations.length && !located.found.length) {
-    // 同名词条按页码区分：已显示的是另一页的同名词条时，仍要打开出处所指的那一页
-    const refs = [...new Map(located.missing.flatMap(quote => sources.get(quotations[quote]) || [])
+  const substantiveHit = located.found.some((idx) => String(quotations[idx] || "").replace(/\s+/g, "").length >= 4);
+  const hasLongerQuotes = quotations.some((q) => String(q || "").replace(/\s+/g, "").length >= 4);
+  const needsCrossEntry = quotations.length && (!located.found.length || (hasLongerQuotes && !substantiveHit));
+  if (needsCrossEntry) {
+    // 若仅偶然命中“一人”等短于 4 字的片段，优先打开引文真正出处词条并定位长句
+    const missingIdx = located.missing.length ? located.missing : quotations.map((_, idx) => idx);
+    const refs = [...new Map(missingIdx.flatMap(quote => sources.get(quotations[quote]) || [])
       .map(ref => [dictionarySourceKey(ref.title, ref.page), ref])).values()]
       .filter(ref => !shownTitles.has(dictionarySourceKey(ref.title, ref.page)));
     for (const { title, page } of refs) {
@@ -493,9 +497,11 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     }
   }
   const quoteFocus = selection.quoteFocus?.();
-  if (!selection.institutionEvolutionActive() && actions.openScribeAgent && sections.length && !multiDetail) {
+  if (actions.openScribeAgent && sections.length && !multiDetail) {
     const first = sections[0];
-    const modeLabel = selection.mode() === "composition" ? "编制与原文" : "词条原文";
+    const modeLabel = selection.institutionEvolutionActive()
+      ? "词条原文"
+      : (selection.mode() === "composition" ? "编制与原文" : "词条原文");
     sections[0] = {
       ...first,
       label: first.label || modeLabel,
@@ -504,14 +510,17 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
         {
           key: "ask-scribe-entity",
           label: "史官核查",
-          title: selection.mode() === "composition"
-            ? "打开右侧 ScribeAgent 提问或核查当前年份的设官编制与员额"
-            : "打开右侧 ScribeAgent 提问或核查当前年份的上下级层级与存续",
+          title: selection.institutionEvolutionActive()
+            ? "打开右侧 ScribeAgent 核查当前机构沿革、编制、职事与出处"
+            : selection.mode() === "composition"
+              ? "打开右侧 ScribeAgent 提问或核查当前年份的设官编制与员额"
+              : "打开右侧 ScribeAgent 提问或核查当前年份的上下级层级与存续",
           run: () => actions.openScribeAgent({ kind: "entity", entity }),
         },
       ],
     };
   }
+  const factFocus = selection.institutionEvolutionActive() ? selection.factFocus?.() : null;
   const relatedPending = Boolean(
     quoteFocus?.relatedEntityIds?.length
     && data.get().entityDetailStatus
@@ -520,8 +529,94 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
       return st !== "loaded" && st !== "error";
     }),
   );
-  const opened = quoteFocus && detailEntities.some(item => item.id === quoteFocus.entityId)
+  const opened = quoteFocus && (quoteFocus.fromFactInspect || detailEntities.some(item => item.id === quoteFocus.entityId))
     ? applyQuoteFocus(sections, quoteFocus, originalPending || relatedPending, shownTitles) : null;
+  if (factFocus) {
+    const shortCite = (raw, dictEntryId) => {
+      const s = String(raw || "").trim();
+      const m = /#\d+\s*《([^》\n]{1,40})》(?:\s*\(p\.(\d+)\))?/u.exec(s);
+      if (m) return `《${m[1]}》${m[2] ? ` p.${m[2]}` : ""}`;
+      const m2 = /[“"「]([^”"」\n]{1,40})[”"」]\s*条/u.exec(s);
+      const pg = /第\s*(\d+)\s*页/u.exec(s)?.[1] || /\(p\.(\d+)\)/i.exec(s)?.[1] || "";
+      if (m2) return `《${m2[1]}》${pg ? ` p.${pg}` : ""}`;
+      if (s) return s.replace(/^《中国历代官制大辞典[·・]宋代卷》\s*/, "");
+      return dictEntryId != null ? `辞典 #${dictEntryId}` : "";
+    };
+    const codeTag = factFocus.subtypeCode ? `#${factFocus.subtypeCode} ` : "";
+    const badge = `${codeTag}${factFocus.subtypeLabel || "溯源事实"}`;
+    const tone = factFocus.factKind === "duty" || factFocus.subtypeCode === "14" || factFocus.subtypeCode === "15" || factFocus.subtypeCode === "16" || factFocus.subtypeCode === "17"
+      ? "duty"
+      : factFocus.factKind === "rename" || factFocus.subtypeCode === "22" || factFocus.timeType === "bounded"
+        ? "rename"
+        : factFocus.factKind === "ribbon"
+          ? "flow"
+          : "staff";
+    const entityChips = (factFocus.entities || []).slice(0, 3).map((chip) => ({
+      id: chip.id,
+      title: chip.title,
+      isCurrent: Number(chip.id) === Number(entity.id),
+      run: Number(chip.id) !== Number(entity.id) && actions.selectEntity ? () => actions.selectEntity(chip.id) : null,
+    }));
+    const rawTitle = String(factFocus.title || "").trim();
+    const rawSummary = String(factFocus.summary || "").trim();
+    const normStr = (v) => v.replace(/[\s→：:（()）·]/g, "");
+    const extraSummary = rawSummary && !normStr(rawSummary).includes(normStr(rawTitle)) && normStr(rawSummary) !== normStr(factFocus.subtypeLabel || "")
+      ? rawSummary
+      : "";
+    const parseCitePage = (raw) => {
+      const s = String(raw || "").trim();
+      const pg = /\(p\.(\d+)\)/i.exec(s)?.[1] || /第\s*(\d+)\s*页/u.exec(s)?.[1] || "";
+      const title = /#\d+\s*《([^》\n]{1,40})》/u.exec(s)?.[1] || /[“"「]([^”"」\n]{1,40})[”"」]\s*条/u.exec(s)?.[1] || "";
+      return { page: pg ? Number(pg) : null, title };
+    };
+    const activeQuoteIdx = selection.factQuoteIdx?.() || 0;
+    const quotes = (factFocus.citations || []).slice(0, 4).map((c, idx) => {
+      const parsed = parseCitePage(c.citation);
+      return {
+        quotation: String(c.quotation || "").trim(),
+        shortSource: shortCite(c.citation, c.dictEntryId),
+        fullSource: String(c.citation || "").trim(),
+        page: parsed.page,
+        entryTitle: parsed.title,
+        isActive: idx === activeQuoteIdx,
+        onSelect: actions.selectFactQuote ? () => actions.selectFactQuote(idx) : null,
+      };
+    }).filter((q) => q.quotation || q.shortSource);
+    const activeQ = quotes[activeQuoteIdx] || quotes[0] || null;
+    const scanPages = [...new Set(quotes.map((q) => q.page).filter(Number.isFinite))];
+    const onOpenScan = actions.openScan && scanPages.length
+      ? () => actions.openScan({
+        title: activeQ?.entryTitle || factFocus.title || entity.title,
+        imagePages: activeQ?.page ? [activeQ.page, ...scanPages.filter((p) => p !== activeQ.page)] : scanPages,
+      })
+      : null;
+    const recordIds = Array.isArray(factFocus.recordIds) ? factFocus.recordIds : [];
+    const metaTags = Array.isArray(factFocus.metaTags) ? factFocus.metaTags : [];
+
+    sections.unshift({
+      key: `fact-focus-${factFocus.factKey || "active"}`,
+      locatable: false,
+      factCard: {
+        tone,
+        badge,
+        time: factFocus.rawTime || "",
+        eraTime: factFocus.eraTime && factFocus.eraTime !== factFocus.rawTime ? factFocus.eraTime : "",
+        isBounded: factFocus.timeType === "bounded",
+        quotaText: factFocus.quotaText || "",
+        title: rawTitle,
+        summary: extraSummary,
+        entities: entityChips,
+        metaTags,
+        officeDutyNames: Array.isArray(factFocus.officeDutyNames) ? factFocus.officeDutyNames : [],
+        recordIds,
+        quotes,
+        totalCitations: (factFocus.citations || []).length,
+        onOpenScan,
+        onAskScribe: actions.openScribeAgent ? () => actions.openScribeAgent({ kind: "entity", entity }) : null,
+        onClear: actions.clearFactFocus ? () => actions.clearFactFocus() : null,
+      },
+    });
+  }
   if (opened) {
     // 打开引文出处词条：标题即该词条名，图版也换成该词条的
     const owner = [...data.entityMap.values()].find(item => item.title === opened.title);

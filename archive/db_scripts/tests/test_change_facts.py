@@ -6,7 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 
-LEGACY_DIR = Path(__file__).resolve().parents[1] / "legacy"
+LEGACY_DIR = Path(__file__).resolve().parents[1] / "legacy_change_facts"
 if str(LEGACY_DIR) not in sys.path:
     sys.path.insert(0, str(LEGACY_DIR))
 

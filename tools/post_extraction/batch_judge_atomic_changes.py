@@ -384,12 +384,69 @@ def verify_quotes(quotes: list[Any], haystacks: list[str]) -> tuple[list[dict[st
     return details, any_ok
 
 
+_RENAME_EVENT_CUE_RE = re.compile(
+    r"(改名|改称|改作|改为|改号|改曰|改以|改回|改置|改定|改充|易名|易为|易作|易称|"
+    r"复名|复旧名|复称|复为|复用|更名|赐名|正名|改[\u4e00-\u9fff]{1,14}为|"
+    r"去[「“\"']?[\u4e00-\u9fff]{1,4}[」”\"']?字|降爵为|"
+    r"称[「\"“]?[\u4e00-\u9fff]|号[「\"“]?[\u4e00-\u9fff]|旧名|旧称|新称|"
+    r"避[\u4e00-\u9fff]{0,4}讳|恢复.{0,8}二字|系衔|本官阶|寄禄|阶名|承接.{0,12}阶|为宰相)"
+)
+_NEG_RENAME_EVENT_RE = re.compile(r"(未改名|不改名|未更名)")
+
+
+def _relation_rename_matches_edge(
+    op: dict[str, Any],
+    all_renames: list[dict[str, Any]],
+    *,
+    source_title: str,
+    target_title: str,
+    et_want: str,
+    has_other_ops: bool,
+    axis_a_targets: list[str] | None = None,
+) -> bool:
+    """判定关系边 axis_d 中的 Rename 算子是否真正描述 source_title → target_title 的改名/改称，防止伴随他司改名或官职改称误覆盖。"""
+    op_et = str(op.get("entity_type") or "").strip()
+    # 机构间关系边绝不因官职改称（如判礼院事→判太常寺事）被判为机构改名（R14478）
+    if et_want == "institution" and op_et == "office":
+        return False
+    fv = str(op.get("from_val") or op.get("old_name") or "").strip()
+    tv = str(op.get("to_val") or op.get("new_name") or "").strip()
+    if not fv or not tv:
+        return True
+    ns, nt = norm_name(source_title), norm_name(target_title)
+    nf, nv = norm_name(fv), norm_name(tv)
+    s_strict = strict_matches_focal(fv, source_title)
+    t_strict = strict_matches_focal(tv, target_title)
+    s_loose = s_strict or bool(nf and (nf in ns or ns in nf))
+    t_loose = t_strict or bool(nv and (nv in nt or nt in nv))
+    chain_reaches_t = any(
+        strict_matches_focal(str(o.get("to_val") or o.get("new_name") or ""), target_title)
+        for o in all_renames
+    )
+    chain_starts_s = any(
+        strict_matches_focal(str(o.get("from_val") or o.get("old_name") or ""), source_title)
+        for o in all_renames
+    )
+    # 连锁并入/分拆后更名：如 source 并入中间实体 X（axis_a_targets 含 X），随后 X 更名为 target
+    chained_from_axis_a = any(strict_matches_focal(fv, mid) for mid in (axis_a_targets or []))
+    # 仅在存在其他可解释该边的算子（E_D/E_S/axis_a/axis_b）时严格拦截伴随他司改名，避免将合法简称/并阶改称误降级为待核
+    if has_other_ops:
+        if s_strict and not t_loose and not chain_reaches_t:
+            return False
+        if t_strict and not s_loose and not chain_starts_s and not chained_from_axis_a:
+            return False
+        if not s_loose and not t_loose and not chained_from_axis_a and ns != nt:
+            return False
+    return True
+
+
 def derive_event_type(
     subtypes: list[str],
     *,
     status: str,
     non_change_reason: str | None,
     old_event_type: str | None = None,
+    focal_type: str | None = None,
 ) -> str | None:
     """确定性推导兼容的 Timepoints.event_type（宋前始置/沿革保留原 event_type，待核返回 None 保持原值）。"""
     if status == "uncertain" or "待核" in subtypes:
@@ -400,11 +457,15 @@ def derive_event_type(
         return "record"
     if status == "nominal_state" and subtypes == ["名存实废"]:
         return "record"
-    ranked = [
-        SUBTYPE_TO_EVENT_TYPE_33[s]
-        for s in subtypes
-        if s in SUBTYPE_TO_EVENT_TYPE_33
-    ]
+    ranked: list[tuple[str, int]] = []
+    for s in subtypes:
+        if s not in SUBTYPE_TO_EVENT_TYPE_33:
+            continue
+        # 机构时间点上的“官职改称”是下属官职编制变化，而非本机构自身改名
+        if focal_type == "机构" and s == "官职改称":
+            ranked.append(("staffing_change", 60))
+        else:
+            ranked.append(SUBTYPE_TO_EVENT_TYPE_33[s])
     if not ranked:
         return None
     ranked.sort(key=lambda pair: pair[1])
@@ -505,6 +566,7 @@ def derive_subtypes_for_timepoint(
     haystacks: list[str],
     old_event_type: str | None = None,
     old_lifecycle_effect: str | None = None,
+    event_text: str = "",
 ) -> dict[str, Any]:
     """将四轴原子 JSON 确定性推导为聚焦时间点的 33 细类 + event_type / lifecycle_effect / duty_state，并隔离伴随他实体操作。"""
     status = str(parsed.get("status") or "uncertain").strip()
@@ -899,6 +961,12 @@ def derive_subtypes_for_timepoint(
                         companion_ops.append(f"他司职事:{x.get('op')}({x.get('holder')}:{x.get('duty')})")
 
     # ── Axis D ───────────────────────────────────────────────────────────────
+    ev_clean = (event_text or "").strip()
+    ev_neg_rename = bool(ev_clean and _NEG_RENAME_EVENT_RE.search(ev_clean))
+    ev_has_rename_cue = bool(not ev_clean or _RENAME_EVENT_CUE_RE.search(ev_clean)) and not ev_neg_rename
+    office_rename_on_inst = False
+    deferred_renames: list[tuple[str, str]] = []
+
     for op in axis_d:
         kind = op.get("op")
         et = op.get("entity_type")
@@ -916,13 +984,31 @@ def derive_subtypes_for_timepoint(
             or (attr == "quota" and focal_type == "机构")
         )
         if not matches:
-            companion_ops.append(f"他方属性:{kind}({tgt}.{attr}:{op.get('from_val')}→{op.get('to_val')})")
+            if (
+                focal_type == "机构"
+                and et == "office"
+                and (kind == "Rename" or attr == "name")
+                and norm_name(focal_title)
+                and (norm_name(focal_title) in norm_name(tgt) or norm_name(focal_title) in norm_name(str(op.get("to_val") or "")))
+            ):
+                office_rename_on_inst = True
+                companion_ops.append(f"下属官职改称:{tgt}:{op.get('from_val')}→{op.get('to_val')}")
+            else:
+                companion_ops.append(f"他方属性:{kind}({tgt}.{attr}:{op.get('from_val')}→{op.get('to_val')})")
             continue
         if kind == "Rename" or attr == "name":
-            if et == "office" or (et != "institution" and focal_type == "官职"):
-                add_st("官职改称")
+            if ev_neg_rename:
+                companion_ops.append(f"否定改名忽略:{tgt}:{op.get('from_val')}→{op.get('to_val')}")
+                continue
+            if focal_type == "机构" and et == "office":
+                office_rename_on_inst = True
+                companion_ops.append(f"下属官职改称:{tgt}:{op.get('from_val')}→{op.get('to_val')}")
+                continue
+            lbl = "官职改称" if (et == "office" or (et != "institution" and focal_type == "官职")) else "机构改名"
+            if ev_clean and not ev_has_rename_cue:
+                deferred_renames.append((lbl, f"伴随改名:{tgt}:{op.get('from_val')}→{op.get('to_val')}"))
             else:
-                add_st("机构改名")
+                add_st(lbl)
         elif attr == "quota":
             add_st("员额增减")
         elif attr in ("grade", "officer_class", "type", "nature"):
@@ -1020,6 +1106,16 @@ def derive_subtypes_for_timepoint(
                 elif k0 == "Split":
                     add_st("分出独立机构" if op0.get("mother_continues") is True else "整体拆分为新机构", "别名/关联主机构分拆")
 
+    if not subtypes and deferred_renames:
+        for lbl, _ in deferred_renames:
+            add_st(lbl)
+    elif deferred_renames:
+        for _, comp_note in deferred_renames:
+            companion_ops.append(comp_note)
+
+    if not subtypes and office_rename_on_inst:
+        add_st("官职改称", "本机构下属官职改称")
+
     if not subtypes:
         subtypes.append("待核")
         warnings.append("EMPTY_FOCAL_SUBTYPES")
@@ -1031,7 +1127,10 @@ def derive_subtypes_for_timepoint(
             groups.append(grp)
     review_status = "待核" if ("待核" in subtypes or not any_quote_ok) else "已归类"
 
-    sug_et = derive_event_type(subtypes, status=status, non_change_reason=nc_reason, old_event_type=old_event_type)
+    sug_et = derive_event_type(
+        subtypes, status=status, non_change_reason=nc_reason,
+        old_event_type=old_event_type, focal_type=focal_type,
+    )
     sug_life = derive_lifecycle_effect(
         parsed, focal_title=focal_title, focal_type=focal_type, subtypes=subtypes,
         old_lifecycle_effect=old_lifecycle_effect, warnings=warnings,
@@ -1129,17 +1228,34 @@ def derive_subtypes_for_relation(
                 else:
                     add_st("合成新机构")
 
+    all_renames = [op for op in axis_d if op.get("op") == "Rename" or op.get("attr") == "name"]
+    axis_a_chain_targets = [
+        str(t)
+        for op in axis_a
+        if op.get("op") in ("Merge", "Split", "Convert")
+        for t in (op.get("targets") or [])
+    ]
+    has_structural_rel_ops = bool(
+        axis_a or axis_b or [x for x in axis_c if x.get("edge_type") in ("E_D", "E_S")]
+    )
+    deferred_rel_renames: list[str] = []
     for op in axis_d:
         if op.get("op") == "Rename" or op.get("attr") == "name":
-            fv = str(op.get("from_val") or op.get("old_name") or "").strip()
-            tv = str(op.get("to_val") or op.get("new_name") or "").strip()
-            # 纯改名无连锁合并/分拆时，要求改名两端不与本关系的 source→target 错配（如 R8959、R12440）
-            if not axis_a and fv and tv:
-                if strict_matches_focal(fv, source_title) and not strict_matches_focal(tv, target_title):
-                    continue
-                if strict_matches_focal(tv, target_title) and not strict_matches_focal(fv, source_title):
-                    continue
-            add_st("官职改称" if et_want == "office" else "机构改名")
+            if et_want == "institution" and str(op.get("entity_type") or "").strip() == "office":
+                continue
+            ren_lbl = "官职改称" if et_want == "office" else "机构改名"
+            if _relation_rename_matches_edge(
+                op,
+                all_renames,
+                source_title=source_title,
+                target_title=target_title,
+                et_want=et_want,
+                has_other_ops=has_structural_rel_ops,
+                axis_a_targets=axis_a_chain_targets,
+            ):
+                add_st(ren_lbl)
+            else:
+                deferred_rel_renames.append(ren_lbl)
         elif et_want == "office" and op.get("attr") in ("grade", "officer_class", "type", "nature", "appointee_qualification", "other"):
             add_st("官职品级与性质类别变更")
         elif op.get("attr") == "staffing_mode":
@@ -1196,6 +1312,10 @@ def derive_subtypes_for_relation(
                 add_st("职位分拆")
             elif any(op.get("op") == "Convert" for op in inst_ops):
                 add_st("职位改置")
+
+    if not subtypes and deferred_rel_renames:
+        for lbl in deferred_rel_renames:
+            add_st(lbl)
 
     if not subtypes:
         subtypes.append("待核")
@@ -1778,8 +1898,9 @@ def recompute_existing_judgments(entries_db: Path, dictionary_db: Path, output_d
             focal_title=tp["title"],
             focal_type=tp["entity_type"],
             haystacks=hays,
-            old_event_type=tp["event_type"],
-            old_lifecycle_effect=tp["lifecycle_effect"],
+            old_event_type=row["old_event_type"] or tp["event_type"],
+            old_lifecycle_effect=row["old_lifecycle_effect"] or tp["lifecycle_effect"],
+            event_text=tp["event"],
         )
         out_conn.execute(
             """UPDATE TimepointJudgments
@@ -1998,6 +2119,7 @@ def main(argv: list[str] | None = None) -> int:
                     haystacks=hays,
                     old_event_type=item["event_type"],
                     old_lifecycle_effect=item["lifecycle_effect"],
+                    event_text=item["event"],
                 )
             else:
                 derived = derive_subtypes_for_relation(

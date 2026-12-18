@@ -154,6 +154,9 @@ export function sanitizeCanvasState(value) {
   if (typeof value.showVirtualNodes === "boolean") {
     state.showVirtualNodes = value.showVirtualNodes;
   }
+  if (typeof value.hideUndatedNodes === "boolean") {
+    state.hideUndatedNodes = value.hideUndatedNodes;
+  }
   const hierarchyExpansion = sanitizeHierarchyExpansion(value.hierarchyExpansion);
   if (hierarchyExpansion) state.hierarchyExpansion = hierarchyExpansion;
   return Object.keys(state).length ? state : null;
@@ -209,6 +212,7 @@ const inlineDetailOfficialId = ref(null);
 const persistedHierarchyExpansion = ref(null);
 const rowCollapseEnabled = ref(initialState.rowCollapseEnabled !== false);
 const showVirtualNodes = ref(initialState.showVirtualNodes !== false);
+const hideUndatedNodes = ref(initialState.hideUndatedNodes === true);
 const hierarchyAnimationEnabled = ref(false);
 const intraYearMoment = ref(initialState.intraYearMoment ?? null);
 const intraYearAnchorId = ref(initialState.observedId ?? null);
@@ -245,6 +249,7 @@ return {
   persistedHierarchyExpansion,
   rowCollapseEnabled,
   showVirtualNodes,
+  hideUndatedNodes,
   hierarchyAnimationEnabled,
   intraYearMoment,
   intraYearAnchorId,
@@ -293,6 +298,38 @@ export function sanitizeEvolutionViewState(value) {
     const key = typeof value.expandedClusterKey === 'string' ? value.expandedClusterKey.trim() : '';
     if (key && key.length <= 200) state.expandedClusterKey = key;
   }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'showSubordinates')) {
+    state.showSubordinates = value.showSubordinates === true;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'focusedSubEntityId')) {
+    const id = Number(value.focusedSubEntityId);
+    state.focusedSubEntityId = Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'focusedSubShowSubs')) {
+    state.focusedSubShowSubs = value.focusedSubShowSubs === true;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'focusMode')) {
+    const mode = typeof value.focusMode === 'string' ? value.focusMode.trim() : '';
+    if (['overview', 'drawer', 'peer', 'self'].includes(mode)) state.focusMode = mode;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'expandedDrawerIds')) {
+    state.expandedDrawerIds = ids(value.expandedDrawerIds);
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'drawerSubSeedId')) {
+    const id = Number(value.drawerSubSeedId);
+    state.drawerSubSeedId = Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'expandedOverviewClusterKey')) {
+    const key = typeof value.expandedOverviewClusterKey === 'string' ? value.expandedOverviewClusterKey.trim() : '';
+    if (key && key.length <= 200) state.expandedOverviewClusterKey = key;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'detailChannel')) {
+    const ch = typeof value.detailChannel === 'string' ? value.detailChannel.trim() : '';
+    if (['duty', 'staff', 'both'].includes(ch)) state.detailChannel = ch;
+  }
+  if (Object.prototype.hasOwnProperty.call(value || {}, 'staffOpen')) {
+    state.staffOpen = value.staffOpen === true;
+  }
   return state;
 }
 
@@ -302,7 +339,7 @@ export function createCanvasSession({selection, hierarchy, evolution, compositio
   renderTemplate, flushTimelineRefresh, onStateChange, onDetailEntityChange}) {
   const {viewMode, viewModeLocked, selectedRange, pendingRange, timelineSelectionActive,
     selectedId, intraYearAnchorId, intraYearMoment, observationCleared, selectedCategory} = selection;
-  const {rowCollapseEnabled, showVirtualNodes, persistedHierarchyExpansion, hierarchyExpansion,
+  const {rowCollapseEnabled, showVirtualNodes, hideUndatedNodes, persistedHierarchyExpansion, hierarchyExpansion,
     expandedDetailId, inlineDetailOfficialId, applyHierarchyExpansion, hierarchyReturnNotice,
     hierarchySelectedLink, stripSelectedRelation, jumpHighlightId, jumpHighlightOfficialId} = hierarchy;
   const {evolutionEntryNotice, changeTrackEntityId, changeTrackGroup, focusedTransition} = evolution;
@@ -325,6 +362,7 @@ export function createCanvasSession({selection, hierarchy, evolution, compositio
     selectedCategory: selectedCategory.value,
     rowCollapseEnabled: rowCollapseEnabled.value,
     showVirtualNodes: showVirtualNodes.value,
+    hideUndatedNodes: Boolean(hideUndatedNodes?.value),
     hierarchyExpansion: persistedHierarchyExpansion.value,
   }));
 
@@ -377,6 +415,7 @@ export function createCanvasSession({selection, hierarchy, evolution, compositio
     }
     rowCollapseEnabled.value = state.rowCollapseEnabled !== false;
     showVirtualNodes.value = state.showVirtualNodes !== false;
+    if (hideUndatedNodes) hideUndatedNodes.value = state.hideUndatedNodes === true;
 
     // 这些是当前点击产生的临时高亮，不属于上一个画布状态。
     hierarchyReturnNotice.value = null;
@@ -445,10 +484,13 @@ export function createCanvasSession({selection, hierarchy, evolution, compositio
 /** Owns data indexes and bounded snapshot/stage caches for one canvas. */
 export function createCanvasData({getData,selection,getObservedId,yearMin}) {
   let index=buildDataIndexes(getData());
-  const years=createYearSnapshotCache({build:(data,year)=>augmentSnapshotWithUndated(data,buildYearSnapshot(data,year))});
+  const datedYears=createYearSnapshotCache({build:(data,year)=>buildYearSnapshot(data,year)});
+  const augmentedYears=createYearSnapshotCache({build:(data,year)=>augmentSnapshotWithUndated(data,datedYears.get(data,year))});
   const stages=new Map();
   function rebuild(data) {index=buildDataIndexes(data);}
-  function yearSnapshot(year) {return years.get(getData(),year);}
+  function yearSnapshot(year) {
+    return selection.hideUndated?.value ? datedYears.get(getData(),year) : augmentedYears.get(getData(),year);
+  }
   function singleSelectedYear() {
     return selection.active.value && selection.range.value[0]===selection.range.value[1]
       ? selection.range.value[0] : null;
@@ -460,7 +502,11 @@ export function createCanvasData({getData,selection,getObservedId,yearMin}) {
   const currentSnapshot=computed(()=>{
     if (!selection.active.value) return null;
     const moment=activeIntraYearMoment();
-    return moment!=null ? augmentSnapshotWithUndated(getData(),buildMomentSnapshot(getData(),moment)) : yearSnapshot(selection.range.value[0]);
+    if (moment!=null) {
+      const snap=buildMomentSnapshot(getData(),moment);
+      return selection.hideUndated?.value ? snap : augmentSnapshotWithUndated(getData(),snap);
+    }
+    return yearSnapshot(selection.range.value[0]);
   });
   function intraYearStagesFor(year) {
     const anchor=index.entityMap.get(getObservedId());
@@ -482,8 +528,12 @@ export function createCanvasData({getData,selection,getObservedId,yearMin}) {
   function invalidate(data) {
     stages.clear();
     const affectedYears=data?.revisionPreview?.affectedYears || [];
-    if (!data?.revisionPreview) years.clear();
-    else if (affectedYears.length) years.invalidateFrom(Math.min(...affectedYears));
+    if (!data?.revisionPreview) { datedYears.clear(); augmentedYears.clear(); }
+    else if (affectedYears.length) {
+      const minYear=Math.min(...affectedYears);
+      datedYears.invalidateFrom(minYear);
+      augmentedYears.invalidateFrom(minYear);
+    }
   }
   return {get index(){return index;},rebuild,invalidate,currentSnapshot,yearSnapshot,
     singleSelectedYear,activeIntraYearMoment,intraYearStagesFor,currentIntraYearStages,currentCanvasYear};

@@ -600,31 +600,47 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       foldToggle: sectionFoldToggle },
     actions: { selectEntity: selectLinkedEntity, selectRelation: selectStripRelation, postEventLink: postEvolutionEventLink,
       focusEvent(entity, event, year, { skipUpdate = false } = {}) {
-        // fromTimeline：详情栏仍显示原文，只高亮这条记载的引文（沿革图上点事件图标仍显示事件详情）
-        // relationIds 仍供右栏「关系」筛出挂接在本时间点的关系；辞典对读只核验本时间点自身（evidenceRelationIds: []），
-        // 不把仅仅借用本时间点作锚点的无关编制隶属关系（如判太常寺、同判太常寺）混进本条记载的依据。
         const clampedYear = clampTimelineYear(year);
+        const isV3Rel = Boolean(event?.isV3Relation && event?.relationId != null);
+        const isV3Duty = Boolean(event?.isV3Duty && event?.dutyAssignmentId != null);
+        const tpIds = (isV3Rel || isV3Duty) ? [] : [Number(event.id)].filter(Number.isSafeInteger);
+        const relIds = isV3Rel ? [Number(event.relationId)] : (isV3Duty ? [] : relationIdsAtTimepoint(event.id));
+        const daIds = isV3Duty ? [Number(event.dutyAssignmentId)] : [];
+        evolutionHost.state.factFocus = null;
         evolutionHost.state.eventFocus = {
           entityId: entity.id,
-          ids: [Number(event.id)],
-          relationIds: relationIdsAtTimepoint(event.id),
-          evidenceRelationIds: [],
+          ids: tpIds,
+          relationIds: relIds,
+          dutyAssignmentIds: daIds,
+          evidenceRelationIds: isV3Rel ? relIds : [],
           fromTimeline: true,
+          focusStamp: Date.now(),
         };
         state.quoteFocus = timelineQuoteFocus(entity, event, clampedYear);
         requestEvolutionEventDetails(evolutionHost.state.eventFocus);
         stripSelectedRelation.value = null; state.scrollOffset = 0;
         onSelection?.(null);
-        postEvolutionEventLink('evolution:event-focus', [Number(event.id)], year);
+        postEvolutionEventLink('evolution:event-focus', tpIds, year, isV3Rel ? relIds : [], daIds);
         if (!skipUpdate) {
-          onTimelineContext?.(buildTimepointTimelineSeed({
-            entity,
-            event,
-            year: clampedYear,
-            data: data.get(),
-            entityMap: dataModel.index.entityMap,
-            timepointOwner,
-          }));
+          if (isV3Rel && event.relation) {
+            onTimelineContext?.(buildRelationTimelineSeed({
+              relation: event.relation,
+              year: clampedYear,
+              selectedEntity: entity,
+              data: data.get(),
+              entityMap: dataModel.index.entityMap,
+              timepointOwner,
+            }));
+          } else {
+            onTimelineContext?.(buildTimepointTimelineSeed({
+              entity,
+              event,
+              year: clampedYear,
+              data: data.get(),
+              entityMap: dataModel.index.entityMap,
+              timepointOwner,
+            }));
+          }
           const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
           if (svg) updateDetails(svg);
         }
@@ -787,9 +803,129 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
    */
   function timelineQuoteFocus(entity, event, year) {
     const item = event.item || {};
-    return { entityId: entity.id, year, timepointId: event.id, keys: [`T${event.id}`],
-      fallback: '', label: `${String(item.raw_time || item.time || '').trim() || translateLabel('年月未载')}　${String(item.event || '').trim() || translateLabel('未载事件')}`,
-      index: 0, scroll: true };
+    const isV3Rel = Boolean(event?.isV3Relation && event?.relationId != null);
+    const isV3Duty = Boolean(event?.isV3Duty && event?.dutyAssignmentId != null);
+    return {
+      entityId: entity.id,
+      year,
+      timepointId: (isV3Rel || isV3Duty) ? null : event.id,
+      keys: [isV3Duty ? `DA${event.dutyAssignmentId}` : (isV3Rel ? `R${event.relationId}` : `T${event.id}`)],
+      fallback: '',
+      label: `${String(item.raw_time || item.time || '').trim() || translateLabel('年月未载')}　${String(item.event || '').trim() || translateLabel('未载事件')}`,
+      index: 0,
+      scroll: true,
+    };
+  }
+
+  function selectFactQuote(index = 0) {
+    const fact = evolutionHost.state.factFocus;
+    if (!fact) return;
+    const cits = fact.citations || [];
+    const safeIdx = Math.max(0, Math.min(cits.length - 1, Number(index) || 0));
+    state.factQuoteIdx = safeIdx;
+    const ordered = safeIdx > 0 ? [cits[safeIdx], ...cits.filter((_, i) => i !== safeIdx)] : cits;
+    if (state.quoteFocus) {
+      state.quoteFocus = {
+        ...state.quoteFocus,
+        keys: [],
+        fallback: ordered[0]?.quotation || '',
+        extraQuotes: ordered.map((c) => ({
+          text: c.quotation || '',
+          quotation: c.quotation || '',
+          citation: c.citation || '',
+          source: c.citation || '',
+          dict_entry_id: c.dictEntryId ?? null,
+        })),
+        index: 0,
+        scroll: true,
+      };
+    }
+    const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+    if (svg) updateDetails(svg, { refreshTimeline: false });
+  }
+
+  function clearFactFocus() {
+    evolutionHost.state.factFocus = null;
+    state.factQuoteIdx = 0;
+    if (evolutionHost.state.eventFocus?.fromFactInspect) {
+      evolutionHost.state.eventFocus = null;
+    }
+    state.quoteFocus = null;
+    state.pendingQuote = null;
+    state.scrollOffset = 0;
+    evolutionHost.post({ type: 'evolution:clear-fact' });
+    const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+    if (svg) updateDetails(svg, { refreshTimeline: true });
+  }
+
+  function inspectEvolutionFact(fact) {
+    if (!fact) {
+      clearFactFocus();
+      return;
+    }
+    const currentEntityId = Number.isSafeInteger(Number(selectedId.value))
+      ? Number(selectedId.value)
+      : (fact.primaryEntityId ?? evolutionCase.value?.rootId ?? null);
+    const stateIds = (fact.stateIds || []).map(Number).filter(Number.isSafeInteger);
+    const relIds = (fact.relationIds || []).map(Number).filter(Number.isSafeInteger);
+    const daIds = (fact.dutyAssignmentIds || []).map(Number).filter(Number.isSafeInteger);
+    const dictEntryIds = [...new Set((fact.citations || []).map((c) => Number(c.dictEntryId)).filter(Number.isSafeInteger))];
+    const quotes = (fact.citations || []).map((c) => String(c.quotation || '').trim()).filter(Boolean);
+    const label = [fact.rawTime, fact.subtypeLabel, fact.title].filter(Boolean).join(' · ');
+
+    evolutionHost.state.factFocus = fact;
+    state.factQuoteIdx = 0;
+    evolutionHost.state.eventFocus = {
+      entityId: currentEntityId ?? fact.primaryEntityId ?? null,
+      ids: stateIds,
+      relationIds: relIds,
+      evidenceRelationIds: relIds,
+      dutyAssignmentIds: daIds,
+      atomicOpIds: (fact.atomicOpIds || []).map(Number).filter(Number.isSafeInteger),
+      dictEntryIds,
+      fromTimeline: true,
+      fromFactInspect: true,
+      focusStamp: Date.now(),
+      label,
+      quotes,
+      fact,
+    };
+    const keys = [
+      ...daIds.map((id) => `DA${id}`),
+      ...relIds.map((id) => `R${id}`),
+      ...stateIds.map((id) => `T${id}`),
+    ];
+    const relatedEntityIds = [...new Set([
+      currentEntityId,
+      fact.primaryEntityId,
+      fact.focusEntityId,
+      ...(fact.entities || []).map((e) => Number(e.id)),
+    ].filter(Number.isSafeInteger))];
+    state.quoteFocus = {
+      entityId: currentEntityId,
+      year: null,
+      fromFactInspect: true,
+      timepointId: stateIds[0] ?? null,
+      keys,
+      fallback: quotes[0] || '',
+      extraQuotes: (fact.citations || []).map((c) => ({
+        text: c.quotation || '',
+        quotation: c.quotation || '',
+        citation: c.citation || '',
+        source: c.citation || '',
+        dict_entry_id: c.dictEntryId ?? null,
+      })),
+      relatedEntityIds,
+      label,
+      index: 0,
+      scroll: true,
+    };
+    requestEvolutionEventDetails(evolutionHost.state.eventFocus);
+    stripSelectedRelation.value = null;
+    state.scrollOffset = 0;
+    onSelection?.(null);
+    const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
+    if (svg) updateDetails(svg, { refreshTimeline: true });
   }
 
   function evolutionEventDetailPayload() {
@@ -872,14 +1008,17 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       eventFocus: () => evolutionHost.state.eventFocus, stripRelation: () => stripSelectedRelation.value,
       hierarchyLink: () => hierarchySelectedLink.value, returnNotice: () => hierarchyReturnNotice.value,
       category: () => selectedCategory.value, rootEntities: hierarchyRootEntities,
+      factFocus: () => evolutionHost.state.factFocus || null,
+      factQuoteIdx: () => state.factQuoteIdx || 0,
       quoteFocus: () => {
         const focus = state.quoteFocus;
         if (!focus) return null;
+        if (focus.fromFactInspect) return focus;
         // 改选了别的机构即作废，回到原机构时不再残留旧高亮
         if (selectedId.value !== focus.entityId) { state.quoteFocus = null; return null; }
         const [start, end] = selectedRange.value;
         // 年份已移出所选范围（用户改选了别的年份）时不再沿用旧记载的引文定位
-        return focus.year == null || (start <= focus.year && focus.year <= end) ? focus : null;
+        return focus.year == null || institutionEvolutionActive.value || (start <= focus.year && focus.year <= end) ? focus : null;
       },
       focusIds: () => evolutionViewStates.value[evolutionCase.value.rootId]?.focusIds },
     dictionary: dictionaryReader,
@@ -918,7 +1057,7 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       },
     },
     chrome: { layoutDetailHeader, appendDetailCancelAction, appendDictionaryScanAction, headingBaseline: DETAIL_HEADING_BASE },
-    actions: { commitTimelineRange, updateInlineOfficialPage, renderTimeline: renderEntityTimelineStrip, renderResizers: renderLeftSectionResizers, openScribeAgent: openScribeAgentFromDetail },
+    actions: { commitTimelineRange, updateInlineOfficialPage, renderTimeline: renderEntityTimelineStrip, renderResizers: renderLeftSectionResizers, openScribeAgent: openScribeAgentFromDetail, selectEntity: selectLinkedEntity, clearFactFocus, selectFactQuote, openScan: openDictionaryScan },
   });
   function updateDetails(...args){return detailCoordinator.updateDetails(...args);}
   function onDetailScroll(top){state.scrollOffset=top;}
@@ -928,5 +1067,6 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     entityTimelinePanel,renderEntityTimelineStrip,relationSelection,appendLinkHitArea,
     hierarchyLinkDetailPayload,stripRelationDetailPayload,selectStripRelation,evolutionEventDetailPayload,
     openScribeAgentFromDetail,currentViewSnapshotSummary,
+    inspectEvolutionFact,clearFactFocus,
     detailCoordinator,updateDetails};
 }

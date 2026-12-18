@@ -412,7 +412,9 @@ export function renderCaseChangesList({
         || (item.relationIds || []).some((id) => focusedRelationIds.has(Number(id))));
     const row = html(
       'div',
-      `position:relative;padding:3px 6px 7px;cursor:pointer;${isFocused ? 'background:#91806914;box-shadow:inset 1px 0 #91806980;' : ''}`,
+      `position:relative;padding:4px 7px 7px;border-radius:3px;cursor:pointer;${
+        isFocused ? 'background:#efe8d8;box-shadow:inset 2.5px 0 #563905,0 0 0 1px rgba(86,57,5,0.18);' : ''
+      }`,
     );
     if (!(first && last)) {
       row.appendChild(html(
@@ -422,10 +424,11 @@ export function renderCaseChangesList({
       ));
     }
     const dotColor = isFocused ? INK : item.reviewState === '待核' ? WARN : MUTED;
+    const dotHalo = isFocused ? 'box-shadow:0 0 0 2.5px rgba(86,57,5,0.18);' : '';
     row.appendChild(html(
       'span',
       `position:absolute;left:${LINE_X - ROW_INDENT - DOT / 2}px;top:${DOT_CENTER_Y - DOT / 2}px;`
-      + `width:${DOT}px;height:${DOT}px;border-radius:50%;box-sizing:border-box;background:${dotColor};`,
+      + `width:${DOT}px;height:${DOT}px;border-radius:50%;box-sizing:border-box;background:${dotColor};${dotHalo}`,
     ));
 
     // 首行：年份 + 原纪年 + 主体标注（母体/下级/关联）

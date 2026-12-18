@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import gzip
 import json
 import os
@@ -103,6 +104,8 @@ from payload_builder import (  # noqa: E402
 from phase_summary import PhaseSummaryError, PhaseSummaryService, build_phase_evidence_package  # noqa: E402
 from query_planner import QueryPlannerError, QueryPlannerService  # noqa: E402
 from revision_store import RevisionError, RevisionStore  # noqa: E402
+from v3_revision_store import V3RevisionStore  # noqa: E402
+from v3_schema import detect_schema_version  # noqa: E402
 
 DEFAULT_HOST = os.environ.get("SONG_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("SONG_PORT", "8150"))
@@ -908,9 +911,16 @@ def main():
         else ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.evidence-reviews.db")
     )
     revisions_db = args.revisions_db.expanduser().resolve() if args.revisions_db else None
-    _revision_store = RevisionStore(
-        ENTRIES_DB, _normalized_time_payload, revisions_db, dict_db=DICT_DB, dict_table=DICT_TABLE
-    )
+    with closing(sqlite3.connect(f"file:{ENTRIES_DB}?mode=ro", uri=True)) as _probe_conn:
+        _entries_schema_version = detect_schema_version(_probe_conn)
+    if _entries_schema_version == 3:
+        _revision_store = V3RevisionStore(
+            ENTRIES_DB, revisions_db, dict_db=DICT_DB, dict_table=DICT_TABLE
+        )
+    else:
+        _revision_store = RevisionStore(
+            ENTRIES_DB, _normalized_time_payload, revisions_db, dict_db=DICT_DB, dict_table=DICT_TABLE
+        )
     _agent_memory_store = AgentMemoryStore(ENTRIES_DB.with_name(f"{ENTRIES_DB.stem}.agent-memory.db"))
     DEFAULT_SESSION_STORE.attach_memory_store(_agent_memory_store)
     _evidence_review_service = EvidenceReviewService(

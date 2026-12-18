@@ -38,6 +38,7 @@ export function optimizeLaneOrder({
   transitions = [],
   releaseEdges = [],
   reparentEdges = [],
+  exitBottomEdges = [],
   pinFirst = true,
 }) {
   const n = lanes.length;
@@ -81,10 +82,18 @@ export function optimizeLaneOrder({
   for (const rep of reparentEdges) {
     const a = resolveLane(rep.from, rep.t - 1e-4), b = resolveLane(rep.to, rep.t + 1e-4);
     if (a != null && b != null && a !== b) {
-      edges.push({ a, b, t: rep.t, subA: 0.5, subB: 0.5 });
+      edges.push({
+        a,
+        b,
+        t: rep.t,
+        subA: rep.childId != null && rep.fromHost ? subRankOf(rep.childId, a, "out", { moment: rep.t }) : 0.5,
+        subB: rep.childId != null && rep.toHost ? subRankOf(rep.childId, b, "in", { moment: rep.t }) : 0.5,
+        pierceUpA: Boolean(rep.fromHost),
+        pierceUpB: Boolean(rep.toHost),
+      });
     }
   }
-  if (!edges.length && extInEdges.length < 2 && extOutEdges.length < 2) return lanes.map((_, i) => i);
+  if (!edges.length && !exitBottomEdges.length && extInEdges.length < 2 && extOutEdges.length < 2) return lanes.map((_, i) => i);
 
   const aliveCache = new Map();
   const isAlive = (laneIdx, t) => {
@@ -106,6 +115,10 @@ export function optimizeLaneOrder({
       for (let r = lo + 1; r < hi; r += 1) {
         if (isAlive(perm[r], e.t)) score += 12;
       }
+      // 内嵌子机构位于宿主框底侧（顶栏与职事脉线之下）：若脱离/归入时向上翻越仍在位的宿主本体，
+      // 既违背上下级层级（把下属塞到上级头顶）又直接贯穿宿主顶栏与职事脉线，施加压倒性惩罚严格禁止。
+      if (e.pierceUpA && pb < pa) score += isAlive(perm[pa], e.t) ? 240 : 120;
+      if (e.pierceUpB && pa < pb) score += isAlive(perm[pb], e.t) ? 240 : 120;
       const yaPos = pa + (e.subA ?? 0.5);
       const ybPos = pb + (e.subB ?? 0.5);
       score += 0.15 * Math.abs(yaPos - ybPos);
@@ -133,6 +146,17 @@ export function optimizeLaneOrder({
         const e2 = extOutEdges[j];
         if (Math.abs(e1.t - e2.t) >= EPS_T) continue;
         if ((pos[e1.a] - pos[e2.a]) * (e1.extRank - e2.extRank) < -1e-6) score += 4;
+      }
+    }
+    // 宿主内部底边脱离惩罚：若某子泳道在时刻 t 需向下脱离宿主底边，每有一条在位纯内驻子泳道压在其下方即产生穿带/空腔惩罚，
+    // 自然将脱离边界的子框沉到底缘、纯内驻子框留在上方。
+    for (let i = 0; i < exitBottomEdges.length; i += 1) {
+      const ex = exitBottomEdges[i];
+      const px = pos[ex.lane];
+      for (let r = px + 1; r < n; r += 1) {
+        if (ex.exitingSet && ex.exitingSet.has(perm[r])) continue;
+        if (isAlive(perm[r], ex.t)) score += 80;
+        else score += 20;
       }
     }
     for (let r = 0; r < n; r += 1) score += 0.001 * Math.abs(r - perm[r]);
@@ -235,7 +259,14 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     for (let i = 0; i < segs.length - 1; i += 1) {
       const s1 = segs[i], s2 = segs[i + 1];
       if (Math.abs(s2.start - s1.end) > EPS_T || s1.container === s2.container) continue;
-      reparentEdges.push({ from: s1.container ?? lin.id, to: s2.container ?? lin.id, t: s2.start });
+      reparentEdges.push({
+        childId: lin.id,
+        from: s1.container ?? lin.id,
+        to: s2.container ?? lin.id,
+        fromHost: s1.container != null,
+        toHost: s2.container != null,
+        t: s2.start,
+      });
     }
   }
 
@@ -255,14 +286,49 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
       ? tm.focusContext.changeGroupKeyByLin
       : null;
 
+    // 方案 A：同一父容器内，若两不同谱系之间存在可见 1 对 1 实流衔接（如 盐铁、户部勾院 → 三司勾院、
+    // 三司都凭由司 → 三司都理欠、凭由司），禁止排在同一行，避免流带被压成水平直杠而看起来像同一个机构；
+    // 多分支合分叉（如马军+步军→马步军、粮料院一分三）与虚线改置（户部→左计司）仍可紧凑复行。
+    const STRUCT_FLOW_SHAPES = new Set(["merge_synth", "merge_into", "merge_partial", "split_whole", "split_out"]);
+    const visStructTr = tm.transitions.filter((tr) => (
+      tr.source !== tr.target
+      && STRUCT_FLOW_SHAPES.has(tr.shape)
+      && lineages.has(tr.source)
+      && lineages.has(tr.target)
+    ));
+    const separatePairs = new Set();
+    const pairKey = (a, b) => (String(a) < String(b) ? `${a}|${b}` : `${b}|${a}`);
+    for (const tr of visStructTr) {
+      const outTargets = new Set();
+      const inSources = new Set();
+      for (const other of visStructTr) {
+        if (Math.abs(other.moment - tr.moment) > EPS_T) continue;
+        if (other.source === tr.source) outTargets.add(other.target);
+        if (other.target === tr.target) inSources.add(other.source);
+      }
+      if (outTargets.size === 1 && inSources.size === 1) {
+        separatePairs.add(pairKey(tr.source, tr.target));
+      }
+    }
+
+    const openDrawerIds = tm.focusContext?.openDrawerLinIds;
+    const isOpenDrawer = (id) => Boolean(openDrawerIds?.has(id));
+    const spansOverlap = (aSpans, bSpans) => aSpans.some((as) => bSpans.some((bs) => as.start < bs.end - EPS_T && bs.start < as.end - EPS_T));
+
     const packAndOptimizeGroup = (groupKids, groupKey = null) => {
       const gLanes = [];
       const gOrigSlot = new Map();
+      const laneHasOpenDrawer = (ln) => ln.kids.some((ok) => isOpenDrawer(ok));
       for (const k of groupKids) {
         const mySpans = spansByKid.get(k);
+        const kIsOpen = isOpenDrawer(k);
         let placed = -1;
         for (let i = 0; i < gLanes.length; i += 1) {
-          const clash = gLanes[i].spans.some((os) => mySpans.some((ms) => ms.start < os.end - EPS_T && os.start < ms.end - EPS_T));
+          // 已展开原位抽屉的高行独占泳道，不与普通单行兄弟复行（否则单行兄弟会被居中在百像素抽屉槽中，与同期伙伴劈开）
+          if (kIsOpen || laneHasOpenDrawer(gLanes[i])) continue;
+          const hasSepPair = gLanes[i].kids.some((ok) => separatePairs.has(pairKey(k, ok)));
+          if (hasSepPair) continue;
+          const clash = spansOverlap(mySpans, gLanes[i].spans);
           if (!clash) { placed = i; break; }
         }
         if (placed < 0) { placed = gLanes.length; gLanes.push({ spans: [], kids: [], groupKey }); }
@@ -275,6 +341,17 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
         for (const k of ln.kids) for (const id of subtreeLineages(k)) set.add(id);
         return set;
       });
+      const exitBottomEdges = [];
+      const exitingLaneSet = new Set();
+      for (const rep of reparentEdges) {
+        const isExitFromThisHost = rep.fromHost && rep.from === hostId && !rep.toHost;
+        const isEnterThisHost = rep.toHost && rep.to === hostId && !rep.fromHost;
+        if (!isExitFromThisHost && !isEnterThisHost) continue;
+        const lIdx = memberLists.findIndex((s) => s.has(rep.childId));
+        if (lIdx < 0) continue;
+        exitingLaneSet.add(lIdx);
+        exitBottomEdges.push({ lane: lIdx, t: rep.t, exitingSet: exitingLaneSet });
+      }
       const perm = optimizeLaneOrder({
         lanes: gLanes,
         memberIdsList: memberLists,
@@ -297,6 +374,7 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
         transitions: tm.transitions,
         releaseEdges,
         reparentEdges,
+        exitBottomEdges,
         pinFirst: false,
       });
       return {
@@ -541,6 +619,13 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
       for (const tr of tm.transitions) {
         const ia = laneSets.findIndex((s) => s.has(tr.source));
         const ib = laneSets.findIndex((s) => s.has(tr.target));
+        if (ia >= 0 && ib >= 0 && ia !== ib) unionC(ia, ib);
+      }
+      for (const rep of reparentEdges) {
+        const ia = laneSets.findIndex((s) => s.has(rep.childId));
+        const ib = rep.toHost
+          ? laneSets.findIndex((s) => s.has(rep.to))
+          : (rep.fromHost ? laneSets.findIndex((s) => s.has(rep.from)) : -1);
         if (ia >= 0 && ib >= 0 && ia !== ib) unionC(ia, ib);
       }
       const affinityOfLane = (lIdx) => {

@@ -117,8 +117,8 @@ html, body {
 .tooltip {
   position: fixed;
   z-index: 20;
-  max-width: 280px;
-  max-height: 240px;
+  max-width: 340px;
+  max-height: 260px;
   overflow: hidden;
   padding: 6px 9px;
   /* 策展级素宣悬停卡：轻巧紧贴、不遮挡主画布 */
@@ -1066,7 +1066,7 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 #chart.has-vlink-gather .tv-ribbon.is-gather-peer:not(.tv-reorganize):not(.tv-merge_partial) path:first-child {
   fill: #f5eee1;
 }
-#chart.has-vlink-gather .tv-ribbon.is-gather-peer:not(.tv-reorganize) path:not(:first-child) {
+#chart.has-vlink-gather .tv-ribbon.is-gather-peer:not(.tv-reorganize) path:not(:first-child):not(.tv-ribbon-inner-edge) {
   stroke: #3f6f7c;
 }
 #chart.has-vlink-gather .tv-band.is-gather-anchor .tv-fill {
@@ -1106,6 +1106,275 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 }
 #chart .tv-drill-pill {
   cursor: pointer;
+}
+
+/* ── 职事脉线独立悬停交互（花青高亮同职事全生命周期 + 虚线续连 + 跨带移交/共掌 + 柔和弱化无关元素）── */
+#chart .tv-vein,
+#chart .tv-vein-bridge,
+#chart .tv-connector.tv-duty,
+#chart .tv-connector.tv-duty_shared,
+#chart .tv-staff,
+#chart .tv-staff-bridge {
+  transition: opacity 0.15s ease, filter 0.15s ease;
+}
+#chart .tv-vein .tv-vein-line,
+#chart .tv-vein-bridge .tv-vein-line,
+#chart .tv-connector.tv-duty .tv-duty-line,
+#chart .tv-connector.tv-duty_shared .tv-duty-line,
+#chart .tv-staff .tv-staff-border,
+#chart .tv-staff .tv-staff-fill,
+#chart .tv-staff-bridge .tv-staff-bridge-line {
+  transition: stroke 0.15s ease, stroke-width 0.15s ease, stroke-opacity 0.15s ease, fill 0.15s ease;
+}
+#chart.has-duty-hover .tv-vein:not(.is-duty-match),
+#chart.has-duty-hover .tv-vein-bridge:not(.is-duty-match),
+#chart.has-duty-hover .tv-connector.tv-duty:not(.is-duty-match),
+#chart.has-duty-hover .tv-connector.tv-duty_shared:not(.is-duty-match),
+#chart.has-duty-hover .tv-rule:not(.is-duty-match) {
+  opacity: 0.16;
+}
+#chart.has-duty-hover .tv-staff,
+#chart.has-duty-hover .tv-staff-bridge-same {
+  opacity: 0.24;
+}
+#chart.has-duty-hover .tv-band:not(.is-duty-host):not(.tv-role-frame) {
+  opacity: 0.56;
+}
+#chart.has-duty-hover .tv-band.tv-role-frame:not(.is-duty-host) {
+  opacity: 0.78;
+}
+#chart.has-duty-hover .tv-ribbon {
+  opacity: 0.42;
+}
+#chart.has-duty-hover .tv-band.is-duty-host path:not(.tv-fill) {
+  stroke: #1f6f7f;
+}
+#chart.has-duty-hover .tv-vein.is-duty-match {
+  opacity: 1;
+  filter: drop-shadow(0 0 2.5px rgba(21, 104, 122, 0.42));
+}
+#chart.has-duty-hover .tv-vein.is-duty-match .tv-vein-line {
+  stroke: #0d5868;
+  stroke-width: 2.55px;
+}
+#chart.has-duty-hover .tv-vein.is-duty-anchor .tv-vein-line {
+  stroke: #084452;
+  stroke-width: 2.95px;
+}
+#chart.has-duty-hover .tv-vein.is-duty-match .tv-vein-label {
+  fill: #083e4b;
+  font-weight: 600;
+}
+#chart.has-duty-hover .tv-vein-bridge.is-duty-match {
+  opacity: 1;
+  filter: drop-shadow(0 0 2px rgba(21, 104, 122, 0.35));
+}
+#chart.has-duty-hover .tv-vein-bridge.is-duty-match .tv-vein-line {
+  stroke: #0d5868;
+  stroke-width: 2.05px;
+  stroke-opacity: 1;
+}
+#chart.has-duty-hover .tv-connector.is-duty-match {
+  opacity: 1;
+  filter: drop-shadow(0 0 2.5px rgba(21, 104, 122, 0.42));
+}
+#chart.has-duty-hover .tv-connector.is-duty-match .tv-duty-line {
+  stroke: #0d5868;
+  stroke-width: 2.4px;
+}
+#chart.has-duty-hover .tv-connector.is-duty-match .tv-duty-arrow {
+  fill: #0d5868;
+}
+
+/* ── 编制胶囊独立悬停交互（雅梅紫高亮同官职全图轨迹 + 同职横虚线 + 跨机构动态虚桥 + 关联微标）── */
+#chart.has-staff-hover .tv-staff:not(.is-staff-match),
+#chart.has-staff-hover .tv-staff-bridge-same:not(.is-staff-match) {
+  opacity: 0.18;
+}
+#chart.has-staff-hover .tv-staff-bridge-same.is-staff-match {
+  opacity: 1;
+  filter: drop-shadow(0 0 2px rgba(135, 60, 102, 0.36));
+}
+#chart.has-staff-hover .tv-staff-bridge-same.is-staff-match .tv-staff-bridge-line {
+  stroke: #5c1f42;
+  stroke-width: 2.05px;
+  stroke-opacity: 1;
+}
+#chart.has-staff-hover .tv-rule:not(.is-staff-match) {
+  opacity: 0.22;
+}
+#chart.has-staff-hover .tv-vein,
+#chart.has-staff-hover .tv-vein-bridge,
+#chart.has-staff-hover .tv-connector.tv-duty,
+#chart.has-staff-hover .tv-connector.tv-duty_shared {
+  opacity: 0.24;
+}
+#chart.has-staff-hover .tv-band:not(.is-staff-host):not(.tv-role-frame) {
+  opacity: 0.56;
+}
+#chart.has-staff-hover .tv-band.tv-role-frame:not(.is-staff-host) {
+  opacity: 0.78;
+}
+#chart.has-staff-hover .tv-ribbon {
+  opacity: 0.42;
+}
+#chart.has-staff-hover .tv-band.is-staff-host path:not(.tv-fill) {
+  stroke: #873c66;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match {
+  opacity: 1;
+  filter: drop-shadow(0 0 3px rgba(135, 60, 102, 0.44));
+}
+#chart.has-staff-hover .tv-staff.is-staff-match .tv-staff-border {
+  stroke: #5c1f42;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match .tv-staff-fill {
+  stroke: #fcf0f7;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match .tv-staff-body-fill {
+  fill: #fcf0f7;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match .tv-bounded-window-start {
+  stroke: #5c1f42;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match circle.tv-staff-border {
+  fill: #5c1f42;
+  stroke: none;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match circle.tv-staff-fill {
+  fill: #fcf0f7;
+  stroke: none;
+}
+#chart.has-staff-hover .tv-staff.is-staff-anchor {
+  filter: drop-shadow(0 0 4.5px rgba(92, 31, 66, 0.58));
+}
+#chart.has-staff-hover .tv-staff.is-staff-anchor .tv-staff-border {
+  stroke: #42122e;
+}
+#chart.has-staff-hover .tv-staff.is-staff-anchor circle.tv-staff-border {
+  fill: #42122e;
+  stroke: none;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match .tv-staff-label {
+  fill: #3c122a;
+  font-weight: 600;
+}
+#chart.has-staff-hover .tv-rule.is-staff-match {
+  opacity: 1;
+  filter: drop-shadow(0 0 2.5px rgba(135, 60, 102, 0.42));
+}
+#chart.has-staff-hover .tv-rule.is-staff-match .tv-quota-join-fill {
+  fill: #fcf0f7;
+}
+#chart.has-staff-hover .tv-rule.is-staff-match .tv-duty-shelf-fill,
+#chart.has-staff-hover .tv-rule.is-staff-match .tv-duty-inline-bg,
+#chart.has-duty-hover .tv-rule.is-duty-match .tv-duty-shelf-fill,
+#chart.has-duty-hover .tv-rule.is-duty-match .tv-duty-inline-bg {
+  fill: #dff1f5;
+}
+#chart.has-staff-hover .tv-rule.is-staff-match .tv-duty-shelf-border,
+#chart.has-duty-hover .tv-rule.is-duty-match .tv-duty-shelf-border {
+  stroke: #15687a;
+}
+#chart.has-staff-hover .tv-staff.is-staff-match .tv-staff-border.tv-staff-faded {
+  stroke: #5c1f42;
+  stroke-opacity: 1;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match {
+  filter: drop-shadow(0 0 3px rgba(67, 86, 100, 0.42));
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match .tv-staff-border {
+  stroke: #354b5c;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match .tv-staff-fill {
+  stroke: #f3f7fa;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match .tv-staff-body-fill {
+  fill: #f3f7fa;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match .tv-bounded-window-start {
+  stroke: #354b5c;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match circle.tv-staff-border {
+  fill: #354b5c;
+  stroke: none;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match circle.tv-staff-fill {
+  fill: #f3f7fa;
+  stroke: none;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-anchor .tv-staff-border {
+  stroke: #223442;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-anchor circle.tv-staff-border {
+  fill: #223442;
+  stroke: none;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match .tv-staff-label {
+  fill: #1f313f;
+}
+#chart.has-staff-hover .tv-staff.is-clerk.is-staff-match .tv-staff-border.tv-staff-faded {
+  stroke: #354b5c;
+  stroke-opacity: 1;
+}
+#chart.has-staff-hover .tv-staff-bridge-same.is-clerk.is-staff-match {
+  filter: drop-shadow(0 0 2px rgba(67, 86, 100, 0.36));
+}
+#chart.has-staff-hover .tv-rule.is-clerk.is-staff-match .tv-quota-join-fill {
+  fill: #f3f7fa;
+}
+.tv-undated-popover {
+  position: fixed;
+  z-index: 90;
+  width: min(460px, calc(100vw - 24px));
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+  background: #fcfaf5;
+  border: 1px solid #c7b5a1;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(43, 28, 14, 0.16);
+  font-family: FZQingKeBenYueSongS, "Songti SC", serif;
+}
+.tv-undated-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid #ebe2d2;
+  font-size: 12px;
+  font-weight: 600;
+  color: #52203c;
+}
+.tv-undated-pop-close {
+  border: none;
+  background: transparent;
+  color: #64594d;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.tv-undated-pop-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+.tv-undated-pop-chip {
+  border: 1px solid #c3a1b5;
+  background: #f9f3f6;
+  color: #52203c;
+  border-radius: 99px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.tv-undated-pop-chip:hover {
+  background: #f2e2ec;
+  border-style: solid;
 }
 #chart .tv-drill-pill:not(.is-open):hover rect {
   fill: #d9ebf2;
@@ -1171,4 +1440,51 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
   fill: #d3e2ec;
   stroke: #3f596e;
   stroke-width: 1.3px;
+}
+
+/* ── 全图元溯源点击锁定态（is-fact-pinned）与左栏反向悬停态（is-fact-remote-hover）── */
+#chart .is-fact-pinned {
+  filter: drop-shadow(0 0 2.5px rgba(192, 57, 43, 0.42));
+}
+#chart .is-fact-remote-hover {
+  filter: drop-shadow(0 0 3px rgba(184, 59, 44, 0.48));
+}
+#chart .tv-staff.is-fact-pinned .tv-staff-body-fill,
+#chart .tv-staff.is-fact-remote-hover .tv-staff-body-fill {
+  fill: #fbeae7;
+  fill-opacity: 0.96;
+}
+#chart .tv-staff.is-fact-pinned .tv-staff-border,
+#chart .tv-staff.is-fact-remote-hover .tv-staff-border,
+#chart .tv-rule.is-fact-pinned .tv-quota-join-fill,
+#chart .tv-rule.is-fact-remote-hover .tv-quota-join-fill {
+  stroke: #c0392b;
+  stroke-width: 1.7px;
+}
+#chart .tv-vein.is-fact-pinned .tv-vein-line,
+#chart .tv-vein.is-fact-remote-hover .tv-vein-line {
+  stroke: #c0392b;
+  stroke-width: 2.9px;
+}
+#chart .tv-rename-chevron.is-fact-pinned rect,
+#chart .tv-rename-chevron.is-fact-remote-hover rect {
+  stroke: #c0392b;
+  stroke-width: 1.8px;
+}
+#chart .tv-ribbon.is-fact-pinned path,
+#chart .tv-ribbon.is-fact-remote-hover path {
+  stroke: #c0392b;
+}
+#chart .tv-hier-ramp:hover .tv-hier-ramp-hit {
+  fill: #6a4c1d;
+  fill-opacity: 0.14;
+  stroke: #6a4c1d;
+  stroke-width: 1.4px;
+}
+#chart .tv-hier-ramp.is-fact-pinned .tv-hier-ramp-hit,
+#chart .tv-hier-ramp.is-fact-remote-hover .tv-hier-ramp-hit {
+  fill: #c0392b;
+  fill-opacity: 0.16;
+  stroke: #c0392b;
+  stroke-width: 2px;
 }

@@ -56,6 +56,14 @@ from evidence_review import (  # noqa: E402
     resolve_llm_config,
 )
 from formal_model_api import resolve_data_conflicts_from_conn  # noqa: E402
+from v3_agent_adapter import (  # noqa: E402
+    V3_SYSTEM_PROMPT_ADDENDUM,
+    v3_compile_atomic_step,
+    v3_get_entity_record,
+    v3_openai_tools_payload,
+    v3_propose_revision,
+)
+from v3_schema import detect_schema_version  # noqa: E402
 
 DEFAULT_MAX_STEPS = 8
 MAX_ALLOWED_STEPS = 12
@@ -705,6 +713,20 @@ class AgentToolbox:
         self._preflight_warned_sigs: set[tuple[str, ...]] = set()
         self._draft_cache_key: str | None = None
         self._draft_cache_path: Path | None = None
+        self._schema_version_cache: int | None = None
+
+    def _is_v3_db(self) -> bool:
+        if self._schema_version_cache is not None:
+            return self._schema_version_cache == 3
+        if self.revision_store is not None and getattr(self.revision_store, "schema_version", None) == 3:
+            self._schema_version_cache = 3
+            return True
+        try:
+            with closing(_connect_ro(self.entries_db)) as conn:
+                self._schema_version_cache = detect_schema_version(conn)
+        except sqlite3.Error:
+            self._schema_version_cache = 2
+        return self._schema_version_cache == 3
 
     def _effective_entries_db(self) -> Path:
         """若修订工作区存在生效草稿，返回物化后的只读草稿预览库，确保 WRITE 后 READ 能观察到最新状态。"""
@@ -973,6 +995,8 @@ class AgentToolbox:
             return []
 
     def _tool_get_entity_record(self, args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        if self._is_v3_db():
+            return v3_get_entity_record(self, args)
         try:
             entity_id = int(args["entity_id"])
         except (KeyError, TypeError, ValueError):
@@ -2083,6 +2107,8 @@ class AgentToolbox:
         return not rag_verify_quote_in_texts(quotation, texts, verbatim=True)
 
     def _tool_propose_revision(self, args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        if self._is_v3_db():
+            return v3_propose_revision(self, args)
         version = self.revision_store.preview_version() if self.revision_store is not None else None
         title = str(args.get("title") or "").strip()
         reason = str(args.get("reason") or "").strip()
@@ -2124,6 +2150,8 @@ class AgentToolbox:
                 if _table_exists(conn, "Citations")
                 else {}
             )
+
+            provenance_errors: list[str] = []
 
             for idx, item in enumerate(raw_ops, start=1):
                 if not isinstance(item, dict):
@@ -2216,10 +2244,9 @@ class AgentToolbox:
                             if c.get("target_table") == "Entities" and str(c.get("target_id")) == id_tok
                         ]
                         if rem_cs:
-                            return {
-                                "ok": False,
-                                "error": f"PROVENANCE_REMAINING：第 {idx} 步删除实体 #{op_id} 前，名下仍挂有引文 {rem_cs}，请先用 Citations.update 迁移或显式 Citations.delete",
-                            }, []
+                            provenance_errors.append(
+                                f"第 {idx} 步删除实体 #{op_id} 前，名下仍挂有引文 {rem_cs}，请先用 Citations.update 迁移或显式 Citations.delete"
+                            )
                         before_snap = {"title": cur.get("title"), "type": cur.get("type"), "inst_category": cur.get("inst_category")}
                         step_summary = f"删除已腾空实体 #{op_id}「{cur.get('title') or ''}」"
                         sim_entities.pop(id_tok, None)
@@ -2311,10 +2338,9 @@ class AgentToolbox:
                             if c.get("target_table") == "Timepoints" and str(c.get("target_id")) == id_tok
                         ]
                         if rem_cs:
-                            return {
-                                "ok": False,
-                                "error": f"PROVENANCE_REMAINING：第 {idx} 步删除时间点 T{op_id} 前，名下仍挂有引文 {rem_cs}，请先用 Citations.update 迁移或显式 Citations.delete",
-                            }, []
+                            provenance_errors.append(
+                                f"第 {idx} 步删除时间点 T{op_id} 前，名下仍挂有引文 {rem_cs}，请先用 Citations.update 迁移或显式 Citations.delete"
+                            )
                         before_snap = {
                             "entity_id": cur.get("entity_id"),
                             "time": cur.get(time_col) or cur.get("time"),
@@ -2371,10 +2397,9 @@ class AgentToolbox:
                             if c.get("target_table") == "Relationships" and str(c.get("target_id")) == id_tok
                         ]
                         if rem_cs:
-                            return {
-                                "ok": False,
-                                "error": f"PROVENANCE_REMAINING：第 {idx} 步删除关系 R{op_id} 前，名下仍挂有引文 {rem_cs}，请先通过 Citations.update 无损迁移至保留边或显式执行 Citations.delete",
-                            }, []
+                            provenance_errors.append(
+                                f"第 {idx} 步删除关系 R{op_id} 前，名下仍挂有引文 {rem_cs}，请先通过 Citations.update 无损迁移至保留边或显式执行 Citations.delete"
+                            )
                         snap = self._fetch_relationship_snapshot(conn, op_id) if isinstance(op_id, int) else None
                         before_snap = {
                             "relation_type": cur.get("relation_type"),
@@ -2476,6 +2501,18 @@ class AgentToolbox:
                 if cascaded_relations:
                     step_dict["cascaded_relations"] = cascaded_relations
                 compiled_steps.append(step_dict)
+
+            if provenance_errors:
+                if len(provenance_errors) == 1:
+                    return {"ok": False, "error": f"PROVENANCE_REMAINING：{provenance_errors[0]}"}, []
+                joined = "\n".join(f"- {err}" for err in provenance_errors)
+                return {
+                    "ok": False,
+                    "error": (
+                        f"PROVENANCE_REMAINING：本批提案共有 {len(provenance_errors)} 处删除前未迁移或未清理引文，"
+                        f"请一次性全部补齐 Citations.update（或显式 Citations.delete）后再提交：\n{joined}"
+                    ),
+                }, []
 
         # 若已挂载 RevisionStore，对其物化状态副本执行零副作用完整引擎预检（含层级无环、端点契约、重名校验）
         if self.revision_store is not None and hasattr(self.revision_store, "_revision_connection"):
@@ -2651,7 +2688,10 @@ SONG_SYSTEM_ARCHITECTURE_GUIDE = r"""【本系统完整架构蓝图（所有校�
    - **层级视图**：单年截面机构 `上下级机构 / 兼管` DAG 树状结构（仅含 `机构 → 机构`）。
    - **编制视图**：单年截面 `机构 → 官职` 的 `编制隶属` 设官与员额体系。
    - **机构沿革视图**：以稳态时间片 $S_k$ 与膨胀交界缝 $\Delta_k$ 交替呈现单机构历时全貌：
-     - **谱系轨道（`前后演变·机构改名` 与 `canonical_entity_id`）**：由改名边归并为连续水平色带（顶边「改名」微徽 + 竖虚接缝）。**硬前提**：同一改名链内各名称实体的实存期必须首尾相接互不重叠，否则触发 R16 无法合并；若两实体实为同期并存（如总务与分界、母体与分出分支），必须令 `canonical_entity_id` 各自指向自身且改用分立/合并关系，不能绑成互斥改名链。
+     - **谱系轨道（`前后演变·机构改名` 与 R16 存续期重叠排障）**：由改名边归并为连续水平色带（顶边「改名」微徽 + 竖虚接缝）。**硬前提**：同一改名链内新旧实体的 `Timepoints` 实存期必须首尾相接互不重叠，否则触发 R16 无法合轨（若该机构辖有下属，无法合轨还会导致下属子带在改名期跨轨深 V 俯冲跳变！）。**R16 真实成因与三类标准修法（注意：R16 由 `Timepoints` 存续段与 `Relationships` 决定，仅改 `Entities.canonical_entity_id` 完全无效！）**：
+       - **成因 ① 同名异体消歧混并（最常见，特征是改名两端同时存在 `上下级机构` 隶属边或目标实体混有异期同名子机构记录，如「国子学」既作 989–994 国子监临时改名、又混装了庆历后下属子学及宋初合一期自指隶属边）**：必须用 `Entities.insert` 新建独立实体（如区分改名期本体与下属子机构），将非改名期的时间点（通过 `Timepoints.update` 改 `entity_id`）剥离至新实体、清理合一期自己隶属自己的错挂 `上下级机构` 边，并配平改名期起止状态；
+       - **成因 ② 改名旧端漏标 `deactivate`（旧名在改名时刻时间点仍为 `preserve/attest`，导致旧名存续段越过改名时刻与新名重叠）**：将改名时刻旧端时间点 `lifecycle_effect` 设为 `deactivate`、新端设为 `activate`（若后来复归旧名，在复名时刻将新名设 `deactivate`、原名设 `activate`）；
+       - **成因 ③ 实为同期并存机构发生合并/改置而非单纯改名（或前代源流时间点未标 `ignore`）**：前代源流时间点设 `lifecycle_effect='ignore'`；若两机构在宋代确属同期并存实体发生并入或改置，则将关系 `change_type` 从 `机构改名` 改为 `并入既有机构` 或 `机构改置`（必要时再解除 `canonical_entity_id`）。
      - **青绿上级容器套框（`上下级机构`）**：外层青绿套框按时间片包络在位下级机构，要求无自环/有向环（R14）、父框存续覆盖子段（含不跨唐五代与宋代错挂，R3）、未定年下属归属唯一（R10）。
      - **交界缝跨轨流带（`前后演变` 非改名类）**：
        - `分出独立机构`：母体 `preserve` 续存、新体 `activate` 敞口析出，平级无隶属边（严禁同刻再建 `上下级机构`，否则报 R2 纵横双重编码冲突）；
@@ -2894,6 +2934,14 @@ def _summarize_observation(tool_name: str, obs: dict[str, Any]) -> str:
         return f"命中 {obs.get('count', 0)} 个实体：" + ("、".join(names) if names else "无")
     if tool_name == "get_entity_record":
         ent = obs.get("entity") or {}
+        if obs.get("schema_version") == 3:
+            return (
+                f"读取 {ent.get('title')}(#{ent.get('id')})："
+                f"{len(obs.get('entity_states') or [])} 状态、"
+                f"{len(obs.get('relations') or [])} 关系、"
+                f"{len(obs.get('duty_assignments') or [])} 职事、"
+                f"{len(obs.get('related_dict_entries') or [])} 关联词条索引"
+            )
         return (
             f"读取 {ent.get('title')}(#{ent.get('id')})："
             f"{len(obs.get('timepoints') or [])} 时间点、"
@@ -2986,11 +3034,6 @@ def run_revision_agent(
             user_prompt += "上一轮提案：\n" + "\n".join(prior_brief) + "\n"
         user_prompt += f"专家反馈：{fb}"
 
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt},
-    ]
-    tools_payload = _openai_tools_payload(ancient_access)
     ctx_eid = ctx.get("entity_id")
     try:
         ctx_eid_int = int(ctx_eid) if ctx_eid is not None else None
@@ -3006,6 +3049,14 @@ def run_revision_agent(
         context_entity_id=ctx_eid_int,
         ancient_access=ancient_access,
     )
+    is_v3 = toolbox._is_v3_db()
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT + (V3_SYSTEM_PROMPT_ADDENDUM if is_v3 else "")},
+        {"role": "user", "content": user_prompt},
+    ]
+    tools_payload = _openai_tools_payload(ancient_access)
+    if is_v3:
+        tools_payload = v3_openai_tools_payload(tools_payload)
     caller = completion_fn or _default_chat_completion
 
     trace: list[dict[str, Any]] = []
@@ -3134,15 +3185,20 @@ def _compile_atomic_step(step_item: dict[str, Any]) -> dict[str, Any]:
     return op
 
 
-def _normalize_reviewed_proposal_ops(item: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+def _normalize_reviewed_proposal_ops(
+    item: dict[str, Any],
+    *,
+    is_v3: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
     """将一条审核提案（新版 `propose_revision` 多步原子事务或历史会话兼容单步提案）编译为 `RevisionStore` 操作序列。"""
+    use_v3 = is_v3 or item.get("schema_version") == 3
     if isinstance(item.get("ops"), list) and item["ops"]:
         compiled_ops: list[dict[str, Any]] = []
         traces: list[dict[str, Any]] = []
         for s_idx, step_obj in enumerate(item["ops"], start=1):
             if not isinstance(step_obj, dict):
                 continue
-            op = _compile_atomic_step(step_obj)
+            op = v3_compile_atomic_step(step_obj, RevisionAgentError) if use_v3 else _compile_atomic_step(step_obj)
             compiled_ops.append(op)
             traces.append({
                 "proposal_id": item.get("proposal_id") or "",
@@ -3266,12 +3322,13 @@ def execute_approved_proposals(
     reasons: list[str] = []
     use_strict_atomic = True
     first_title = ""
+    use_v3_store = getattr(revision_store, "schema_version", None) == 3
     for item in proposals:
         if not isinstance(item, dict):
             continue
         if not first_title and item.get("title"):
             first_title = str(item["title"]).strip()
-        item_ops, item_traces, item_strict = _normalize_reviewed_proposal_ops(item)
+        item_ops, item_traces, item_strict = _normalize_reviewed_proposal_ops(item, is_v3=use_v3_store)
         if not item_strict:
             use_strict_atomic = False
         for tr in item_traces:
@@ -3361,7 +3418,7 @@ PROV_SESSION_SYSTEM_PROMPT = f"""你是「宋代职官制度可视分析系统�
    - **当附带「用户在左栏时间线点选的待核查记录」时**：直接复用附带的 `T<id>` / `R<id>`、实体 ID 与逐字引文，结合 `read_dictionary_entry` / `get_entity_record` 核查：(a) 原文纪年与规范起止年/`time_type` 是否准确；(b) 事件摘要与逐字引文是否忠实原文；(c) `lifecycle_effect` 是否准确；(d) 挂接关系的 `relation_type`、方向（`subject_tp_id → object_tp_id`）、两端实体类型（`机构` vs `官职`）及 `edge_action` 是否符合上方系统架构与视图呈现规则（若用户追问某条记载/关系为何未在沿革图画出，需据此说明视图语义原因）。
      - 若经核查**完全准确、无需修改**：明确给出依据并清楚结论「**准确，无需修改**」，严禁臆造改动或强弹方案卡片；
      - 若查明**存在错误或遗漏**（如关系类型误标、方向颠倒、端点错连、`lifecycle_effect` 有误、重复边等）：简明指出问题所在后，必须在**当轮直接调用 `propose_revision`** 呈递待确认修改卡片。
-   - **用户提问、索要解释或质疑方案时**（如问“为什么某关系在沿革图没画出来”、“关系里是不是已经有了不需要补”、“你这样删关系是不是就没了”）：**必须先正面、清晰地直接回答用户的问题与依据**！
+   - **用户提问、索要解释或质疑方案时**（如问“为什么某关系在沿革图没画出来”、“关系里是不是已经有了不需要补”、“你这样删关系是不是就没了”；注意识别用户口语同音字或拼音缩写，如 `xiao qi`=消歧、`zhishi`=职事、`daihe`=待核，优先结合当前检核冲突与图谱建模语境理解，勿盲目附会为生僻机构名）：**必须先正面、清晰地直接回答用户的问题与依据**！
      - 若用户只是询问原理或确认事实、未要求改库且未要求出方案，答清楚即可，不要一言不发强甩修改卡片；
      - 若用户指出上一轮方案漏改/错改（或同时要求出方案），先正面承认并讲明按照系统四类关系与三视图架构的正确改法，再调用 `propose_revision` 给出修正卡片。
    - **情况 1 — 可修的数据或结构问题（终态 A · `propose_revision`）**：`propose_revision` 绝不直接改库，待审核卡片本身就是呈递给用户确认的「修改方案」。除非用户明确要求“只解释、不要生成卡片”，否则**凡用户询问“怎么修 / 能改吗 / 提出方案 / 给我方案 / 修复”或挂载检核项发起校订，只要查明存在可修问题，应在当轮直接调用 `propose_revision(title, reason, ops=[...])`** 经写前沙盒检验弹卡；若被沙盒拦截（`PREFLIGHT_*`），须依据冲突详情与 `after_cluster_intervals` 配平关联边/时间点或纠正关系类型后重试，若确实无法在不编造史料的前提下配平则向用户如实说明。
@@ -3435,6 +3492,12 @@ def _serialize_tool_observation_for_llm(
         compact["timepoints"] = [_slim_record(tp) for tp in obs["timepoints"] if isinstance(tp, dict)]
     if isinstance(obs.get("relationships"), list):
         compact["relationships"] = [_slim_record(rel) for rel in obs["relationships"] if isinstance(rel, dict)]
+    if isinstance(obs.get("entity_states"), list):
+        compact["entity_states"] = [_slim_record(st) for st in obs["entity_states"] if isinstance(st, dict)]
+    if isinstance(obs.get("relations"), list):
+        compact["relations"] = [_slim_record(rel) for rel in obs["relations"] if isinstance(rel, dict)]
+    if isinstance(obs.get("duty_assignments"), list):
+        compact["duty_assignments"] = [_slim_record(d) for d in obs["duty_assignments"] if isinstance(d, dict)]
     if isinstance(obs.get("duties"), list):
         compact["duties"] = [_slim_record(d) for d in obs["duties"] if isinstance(d, dict)]
     if isinstance(obs.get("text"), str) and len(obs["text"]) > max_chars // 2:
@@ -3906,7 +3969,10 @@ def _advance_prov_session(
         retrieved_ancient_texts=_extract_ancient_texts_from_messages(session.messages),
         ancient_access=ancient_access,
     )
+    is_v3 = toolbox._is_v3_db()
     tools_payload = _openai_tools_payload(ancient_access)
+    if is_v3:
+        tools_payload = v3_openai_tools_payload(tools_payload)
 
     def _emit(ev: dict[str, Any]) -> None:
         if on_event is not None:
@@ -3936,6 +4002,8 @@ def _advance_prov_session(
             _emit({"type": "text_delta", "id": msg_id, "delta": chunk})
 
         messages = _messages_for_ancient_access(session.messages, ancient_access)
+        if is_v3 and messages and messages[0].get("role") == "system":
+            messages = [{**messages[0], "content": f"{messages[0]['content']}{V3_SYSTEM_PROMPT_ADDENDUM}"}, *messages[1:]]
         if completion_fn is not None:
             reply = completion_fn(messages, tools_payload)
             thought = str(reply.get("content") or "").strip()

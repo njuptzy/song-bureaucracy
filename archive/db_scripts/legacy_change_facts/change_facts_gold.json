@@ -1,0 +1,3398 @@
+{
+ "description": "机构变化判定标准答案集（事实答案＋预期类别）。人工对照《宋代官制辞典》页图核实，对应 doc/变化判定标准答案集.md 的 G01–G61。",
+ "events": [
+  {
+   "id": "G01",
+   "time": "隆兴元年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "工部司郎中",
+     "page": 256,
+     "kind": "原始出处",
+     "text": "隆兴元年，诏工部、屯田郎官一员兼领"
+    },
+    {
+     "entry": "屯田司",
+     "page": 256,
+     "kind": "编者转述",
+     "text": "淳熙九年(1182)复置屯田员外郎一员，此后不罢"
+    }
+   ],
+   "participants": [
+    {
+     "name": "屯田司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "改为兼领",
+       "detail": "由工部郎官兼领"
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "虞部司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "改为兼领",
+       "detail": ""
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "水部司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "改为兼领",
+       "detail": ""
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "工部司",
+     "role": "兼领方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "屯田司",
+     "编制·改为兼领"
+    ],
+    [
+     "虞部司",
+     "编制·改为兼领"
+    ],
+    [
+     "水部司",
+     "编制·改为兼领"
+    ]
+   ],
+   "timepoints": [
+    3214,
+    3262,
+    3225
+   ]
+  },
+  {
+   "id": "G02",
+   "time": "淳化四年二月二十八日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "磨勘幕职州县官院",
+     "page": 101,
+     "kind": "编者转述",
+     "text": "淳化四年二月二十八日改名考课院"
+    }
+   ],
+   "participants": [
+    {
+     "name": "磨勘幕职州县官院",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "磨勘幕职州县官院",
+      "考课院"
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "磨勘幕职州县官院",
+     "改名"
+    ]
+   ],
+   "timepoints": [
+    267
+   ]
+  },
+  {
+   "id": "G03",
+   "time": "宣和三年十一月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "秘书省",
+     "page": 260,
+     "kind": "编者转述",
+     "text": "宣和三年十一月立定秘书省官员为十八员"
+    }
+   ],
+   "participants": [
+    {
+     "name": "秘书省",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "定为十八员"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "秘书省",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": [
+    3305
+   ]
+  },
+  {
+   "id": "G04",
+   "time": "靖康元年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "尚酝局",
+     "page": 290,
+     "kind": "编者转述",
+     "text": "靖康元年罢"
+    }
+   ],
+   "participants": [
+    {
+     "name": "尚酝局",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "尚酝局",
+     "罢废"
+    ]
+   ],
+   "abolish_target": "机构",
+   "timepoints": [
+    3828
+   ]
+  },
+  {
+   "id": "G05",
+   "time": "建炎三年四月十三日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "太府寺",
+     "page": 364,
+     "kind": "编者转述",
+     "text": "南宋建炎三年四月十三日罢，并于户部金部司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "太府寺",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "金部司",
+     "role": "接收方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "太府寺",
+     "合并·并入既有·送出"
+    ],
+    [
+     "金部司",
+     "合并·并入既有·接收"
+    ]
+   ],
+   "abolish_target": "机构",
+   "timepoints": [
+    6348
+   ]
+  },
+  {
+   "id": "G06",
+   "time": "景德四年四月二十六日后",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "内藏库",
+     "page": 368,
+     "kind": "编者转述",
+     "text": "以景福殿库归隶内藏西库"
+    }
+   ],
+   "participants": [
+    {
+     "name": "景福殿库",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": null,
+      "to": [
+       "内藏西库"
+      ]
+     },
+     "certainty": "推断"
+    },
+    {
+     "name": "内藏西库",
+     "role": "新上级",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "景福殿库",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": [
+    6507
+   ]
+  },
+  {
+   "id": "G07",
+   "time": "绍兴四年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "杂买务",
+     "page": 371,
+     "kind": "编者转述",
+     "text": "至南宋绍兴四年与杂卖场合并为一局，称“杂买务杂卖场”"
+    }
+   ],
+   "participants": [
+    {
+     "name": "杂买务",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "杂卖场",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "杂买务杂卖场",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "杂买务",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "杂卖场",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "杂买务杂卖场",
+     "合并·合成新机构·新生"
+    ]
+   ],
+   "timepoints": [
+    6631
+   ]
+  },
+  {
+   "id": "G08",
+   "time": "元祐六年",
+   "nature": "拟议未行",
+   "quotes": [
+    {
+     "entry": "宗子学",
+     "page": 395,
+     "kind": "编者转述",
+     "text": "元祐六年始建造专门宗学，及竣工，赐蔡确家"
+    }
+   ],
+   "participants": [
+    {
+     "name": "宗子学",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "宗子学",
+     "不是变化·拟议未行"
+    ]
+   ],
+   "timepoints": [
+    7540
+   ]
+  },
+  {
+   "id": "G09",
+   "time": "开宝九年七月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "西染院",
+     "page": 401,
+     "kind": "编者转述",
+     "text": "九年七月分为东、西染院"
+    }
+   ],
+   "participants": [
+    {
+     "name": "染院",
+     "role": "母体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "东染院",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "西染院",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "染院",
+     "分拆·一分为几·母体"
+    ],
+    [
+     "东染院",
+     "分拆·一分为几·新生"
+    ],
+    [
+     "西染院",
+     "分拆·一分为几·新生"
+    ]
+   ],
+   "conflict": "《宋会要》作太平兴国三年",
+   "timepoints": [
+    7826
+   ]
+  },
+  {
+   "id": "G10",
+   "time": "建炎元年十二月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "引进司",
+     "page": 469,
+     "kind": "编者转述",
+     "text": "南宋建炎元年十二月，西上阁门、四方馆、引进司并入东上阁门、客省"
+    }
+   ],
+   "participants": [
+    {
+     "name": "西上阁门",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "四方馆",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "冲突"
+    },
+    {
+     "name": "引进司",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "东上阁门",
+     "role": "接收方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "客省",
+     "role": "接收方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "西上阁门",
+     "合并·并入既有·送出"
+    ],
+    [
+     "四方馆",
+     "合并·并入既有·送出"
+    ],
+    [
+     "引进司",
+     "合并·并入既有·送出"
+    ],
+    [
+     "东上阁门",
+     "合并·并入既有·接收"
+    ],
+    [
+     "客省",
+     "合并·并入既有·接收"
+    ]
+   ],
+   "conflict": "同页另说四方馆只罢官、由知阁兼（见 G30）",
+   "timepoints": [
+    9599
+   ]
+  },
+  {
+   "id": "G11",
+   "time": "未载",
+   "nature": "见存",
+   "quotes": [
+    {
+     "entry": "入内内侍省",
+     "page": 52,
+     "kind": "编者转述",
+     "text": "其所属官司有：御药院、内东门司、合同凭由司、管勾往来国信所"
+    }
+   ],
+   "participants": [
+    {
+     "name": "管勾往来国信所",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "管勾往来国信所",
+     "不是变化·见存"
+    ]
+   ],
+   "timepoints": [
+    10882
+   ]
+  },
+  {
+   "id": "G12",
+   "time": "元祐二年十月六日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "市舶司",
+     "page": 547,
+     "kind": "原始出处",
+     "text": "哲宗元祐二年十月六日，诏泉州增置市舶"
+    }
+   ],
+   "participants": [
+    {
+     "name": "泉州市舶司",
+     "role": "本体",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "泉州市舶司",
+     "始置"
+    ]
+   ],
+   "timepoints": [
+    13119
+   ]
+  },
+  {
+   "id": "G13",
+   "time": "建炎四年春",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "广南东路提举市舶司",
+     "page": 548,
+     "kind": "原始出处",
+     "text": "（建炎）四年春，复置广司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "广南东路提举市舶司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "广南东路提举市舶司",
+     "复置"
+    ]
+   ],
+   "timepoints": [
+    17520
+   ]
+  },
+  {
+   "id": "G14",
+   "time": "绍兴元年四月八日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "日历所",
+     "page": 283,
+     "kind": "编者转述",
+     "text": "南宋绍兴元年四月八日，设“修日历所”"
+    }
+   ],
+   "participants": [
+    {
+     "name": "日历所",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "name_change": [
+      "日历所",
+      "修日历所"
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "日历所",
+     "复置"
+    ]
+   ],
+   "timepoints": [
+    3723
+   ]
+  },
+  {
+   "id": "G15",
+   "time": "至道二年闰七月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "三司都理欠、凭由司",
+     "page": 139,
+     "kind": "编者转述",
+     "text": "北宋太宗至道二年闰七月，并都理欠司、凭由司为一司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "都理欠司",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "凭由司",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "三司都理欠、凭由司",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "主判官一人总领"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "都理欠司",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "凭由司",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "三司都理欠、凭由司",
+     "合并·合成新机构·新生"
+    ]
+   ],
+   "timepoints": [
+    1178
+   ]
+  },
+  {
+   "id": "G16",
+   "time": "雍熙三年八月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "勾院",
+     "page": 135,
+     "kind": "编者转述",
+     "text": "雍熙三年（986）八月，又分为盐铁勾院、度支勾院、户部勾院"
+    }
+   ],
+   "participants": [
+    {
+     "name": "三司勾院",
+     "role": "母体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "盐铁勾院",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "度支勾院",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "户部勾院",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "三司勾院",
+     "分拆·一分为几·母体"
+    ],
+    [
+     "盐铁勾院",
+     "分拆·一分为几·新生"
+    ],
+    [
+     "度支勾院",
+     "分拆·一分为几·新生"
+    ],
+    [
+     "户部勾院",
+     "分拆·一分为几·新生"
+    ]
+   ],
+   "timepoints": [
+    1091
+   ]
+  },
+  {
+   "id": "G17",
+   "time": "嘉祐三年闰十二月二十五日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "在京估马司",
+     "page": 145,
+     "kind": "编者转述",
+     "text": "仁宗嘉祐三年(1058)闰十二月二十五日罢，归群牧司兼领"
+    }
+   ],
+   "participants": [
+    {
+     "name": "在京估马司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "duty": {
+      "out_to": [
+       "群牧司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "群牧司",
+     "role": "接手方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "在京估马司"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "在京估马司",
+     "罢废"
+    ],
+    [
+     "群牧司",
+     "职事·转入"
+    ]
+   ],
+   "abolish_target": "机构",
+   "timepoints": [
+    1332,
+    1333
+   ]
+  },
+  {
+   "id": "G18",
+   "time": "大中祥符四年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "宰杀务",
+     "page": 331,
+     "kind": "原始出处",
+     "text": "牛羊司旧有宰杀务，大中祥符四年析出，改曰供庖务"
+    }
+   ],
+   "participants": [
+    {
+     "name": "宰杀务",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "宰杀务",
+      "供庖务"
+     ],
+     "superior_change": {
+      "from": [
+       "牛羊司"
+      ],
+      "to": []
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "牛羊司",
+     "role": "原上级",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "宰杀务",
+     "隶属·独立"
+    ],
+    [
+     "宰杀务",
+     "改名"
+    ]
+   ],
+   "timepoints": [
+    5241
+   ]
+  },
+  {
+   "id": "G19",
+   "time": "南宋中后期",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "将作监",
+     "page": 405,
+     "kind": "编者转述",
+     "text": "南宋中后期，营造事由临安府与京畿转运司分管，职事较少"
+    }
+   ],
+   "participants": [
+    {
+     "name": "将作监",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "out_to": [
+       "临安府",
+       "京畿转运司"
+      ]
+     },
+     "certainty": "推断"
+    },
+    {
+     "name": "临安府",
+     "role": "接手方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "将作监"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "京畿转运司",
+     "role": "接手方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "将作监"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "将作监",
+     "职事·转出"
+    ],
+    [
+     "临安府",
+     "职事·转入"
+    ],
+    [
+     "京畿转运司",
+     "职事·转入"
+    ]
+   ],
+   "timepoints": [
+    8020
+   ]
+  },
+  {
+   "id": "G20",
+   "time": "天禧元年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "御史台",
+     "page": 416,
+     "kind": "编者转述",
+     "text": "天禧元年置言事御史，台谏合一"
+    }
+   ],
+   "participants": [
+    {
+     "name": "御史台",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "expand": true
+     },
+     "staffing": [
+      {
+       "kind": "增置职位",
+       "detail": "言事御史"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "御史台",
+     "编制·增置职位"
+    ],
+    [
+     "御史台",
+     "职事·职掌扩大"
+    ]
+   ],
+   "timepoints": [
+    8323
+   ]
+  },
+  {
+   "id": "G21",
+   "time": "元祐元年五月一日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "提举河北籴便粮草司",
+     "page": 565,
+     "kind": "原始出处",
+     "text": "其措置司职事令提举籴便司与转运司通管"
+    }
+   ],
+   "participants": [
+    {
+     "name": "措置河北籴便粮草司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": null,
+     "duty": {
+      "out_to": [
+       "提举河北籴便粮草司",
+       "河北路转运司"
+      ]
+     },
+     "certainty": "冲突"
+    },
+    {
+     "name": "提举河北籴便粮草司",
+     "role": "接手方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "措置河北籴便粮草司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "河北路转运司",
+     "role": "接手方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "措置河北籴便粮草司"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "措置河北籴便粮草司",
+     "职事·转出"
+    ],
+    [
+     "提举河北籴便粮草司",
+     "职事·转入"
+    ],
+    [
+     "河北路转运司",
+     "职事·转入"
+    ]
+   ],
+   "conflict": "提举司条说措置司同日即罢，则措置司记罢废",
+   "timepoints": [
+    13266
+   ]
+  },
+  {
+   "id": "G22",
+   "time": "太平兴国六年九月十二日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "吏部尚书铨",
+     "page": 100,
+     "kind": "编者转述",
+     "text": "太平兴国六年九月十二日，为差遣院所代"
+    }
+   ],
+   "participants": [
+    {
+     "name": "吏部尚书铨",
+     "role": "被取代方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "推断"
+    },
+    {
+     "name": "差遣院",
+     "role": "取代方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "吏部尚书铨"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "吏部尚书铨",
+     "罢废"
+    ],
+    [
+     "差遣院",
+     "始置"
+    ],
+    [
+     "差遣院",
+     "职事·转入"
+    ]
+   ],
+   "timepoints": [
+    250
+   ]
+  },
+  {
+   "id": "G23",
+   "time": "绍兴五年十二月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "枢密院北面房",
+     "page": 117,
+     "kind": "编者转述",
+     "text": "绍兴五年十二月改为河北房"
+    }
+   ],
+   "participants": [
+    {
+     "name": "枢密院北面房",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "北面房",
+      "河北房"
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "枢密院北面房",
+     "改名"
+    ]
+   ],
+   "timepoints": [
+    565
+   ]
+  },
+  {
+   "id": "G24",
+   "time": "元丰五年四月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "三馆秘阁",
+     "page": 158,
+     "kind": "编者转述",
+     "text": "元丰五年四月行新官制，以崇文院为秘书省"
+    }
+   ],
+   "participants": [
+    {
+     "name": "昭文馆",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "史馆",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "集贤院",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "秘阁",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "秘书省",
+     "role": "接收方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "empty_shell_before": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "昭文馆",
+     "合并·并入既有·送出"
+    ],
+    [
+     "史馆",
+     "合并·并入既有·送出"
+    ],
+    [
+     "集贤院",
+     "合并·并入既有·送出"
+    ],
+    [
+     "秘阁",
+     "合并·并入既有·送出"
+    ],
+    [
+     "秘书省",
+     "合并·并入既有·接收"
+    ]
+   ],
+   "conflict": "秘书省条作元丰五年五月",
+   "timepoints": [
+    1562
+   ]
+  },
+  {
+   "id": "G25",
+   "time": "宋初",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "通进司",
+     "page": 179,
+     "kind": "编者转述",
+     "text": "宋初，隶枢密院；后与银台司合在一处置局，属中书门下"
+    }
+   ],
+   "participants": [
+    {
+     "name": "通进司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "枢密院"
+      ],
+      "to": [
+       "中书门下"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "通进司",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": [
+    2000
+   ]
+  },
+  {
+   "id": "G26",
+   "time": "绍兴三年四月九日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "制造御前军器所",
+     "page": 259,
+     "kind": "编者转述",
+     "text": "南宋绍兴三年四月九日，东、西作坊并入，人员定为一千六百人"
+    }
+   ],
+   "participants": [
+    {
+     "name": "东、西作坊",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": null,
+     "certainty": "推断"
+    },
+    {
+     "name": "制造御前军器所",
+     "role": "接收方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "东、西作坊",
+     "待核·合并或改隶"
+    ],
+    [
+     "制造御前军器所",
+     "待核·合并或改隶"
+    ]
+   ],
+   "timepoints": [
+    3270
+   ]
+  },
+  {
+   "id": "G27",
+   "time": "天圣八年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "仪鸾司营",
+     "page": 336,
+     "kind": "编者转述",
+     "text": "两营又分为四都"
+    }
+   ],
+   "participants": [
+    {
+     "name": "仪鸾司北营",
+     "role": "母体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "省罢职位",
+       "detail": "都虞候"
+      },
+      {
+       "kind": "员额增减",
+       "detail": "指挥使、副指挥使各一人"
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "仪鸾司南营",
+     "role": "母体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "省罢职位",
+       "detail": "都虞候"
+      },
+      {
+       "kind": "员额增减",
+       "detail": "指挥使、副指挥使各一人"
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "仪鸾司第一、二都",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "superior_change": {
+      "from": null,
+      "to": [
+       "仪鸾司北营"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "仪鸾司第三、四都",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "superior_change": {
+      "from": null,
+      "to": [
+       "仪鸾司南营"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "仪鸾司北营",
+     "分拆·分设下属·母体"
+    ],
+    [
+     "仪鸾司南营",
+     "分拆·分设下属·母体"
+    ],
+    [
+     "仪鸾司北营",
+     "编制·省罢职位"
+    ],
+    [
+     "仪鸾司南营",
+     "编制·省罢职位"
+    ],
+    [
+     "仪鸾司北营",
+     "编制·员额增减"
+    ],
+    [
+     "仪鸾司南营",
+     "编制·员额增减"
+    ],
+    [
+     "仪鸾司第一、二都",
+     "分拆·分设下属·新生"
+    ],
+    [
+     "仪鸾司第三、四都",
+     "分拆·分设下属·新生"
+    ]
+   ],
+   "timepoints": [
+    5436
+   ]
+  },
+  {
+   "id": "G28",
+   "time": "未载",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "布库",
+     "page": 369,
+     "kind": "编者转述",
+     "text": "先后隶三司、太府寺"
+    }
+   ],
+   "participants": [
+    {
+     "name": "布库",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "三司"
+      ],
+      "to": [
+       "太府寺"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "三司",
+     "role": "原上级",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "太府寺",
+     "role": "新上级",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "布库",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": [
+    6548
+   ]
+  },
+  {
+   "id": "G29",
+   "time": "淳化三年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "提点修造司",
+     "page": 408,
+     "kind": "编者转述",
+     "text": "淳化三年分左、右厢。五年仍合为一所"
+    }
+   ],
+   "participants": [
+    {
+     "name": "提点修造司",
+     "role": "母体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": null,
+     "certainty": "明说"
+    },
+    {
+     "name": "左厢",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "右厢",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "提点修造司",
+     "分拆·待核·母体"
+    ],
+    [
+     "左厢",
+     "分拆·待核·新生"
+    ],
+    [
+     "右厢",
+     "分拆·待核·新生"
+    ]
+   ],
+   "timepoints": [
+    8145
+   ]
+  },
+  {
+   "id": "G30",
+   "time": "建炎初",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "知阁门事兼客省、四方馆事",
+     "page": 469,
+     "kind": "编者转述",
+     "text": "南宋建炎初，废罢四方馆官，四方馆事由知阁官兼"
+    }
+   ],
+   "participants": [
+    {
+     "name": "四方馆",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "改为兼领",
+       "detail": "由知阁门事兼"
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "阁门",
+     "role": "兼领方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "四方馆",
+     "编制·改为兼领"
+    ]
+   ],
+   "abolish_target": "官",
+   "timepoints": [
+    9585
+   ]
+  },
+  {
+   "id": "G31",
+   "time": "崇宁二年二月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "尚辇局",
+     "page": 290,
+     "kind": "编者转述",
+     "text": "崇宁二年二月始举其职事"
+    }
+   ],
+   "participants": [
+    {
+     "name": "尚辇局",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "empty_shell_before": true,
+     "duty": {
+      "in_from": [
+       "御辇院"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "御辇院",
+     "role": "移出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": null,
+     "duty": {
+      "out_to": [
+       "尚辇局"
+      ]
+     },
+     "certainty": "推断"
+    }
+   ],
+   "expected": [
+    [
+     "尚辇局",
+     "职事·转入"
+    ],
+    [
+     "御辇院",
+     "职事·转出"
+    ]
+   ],
+   "timepoints": [
+    3808
+   ]
+  },
+  {
+   "id": "G32",
+   "time": "淳化四年十月十六日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "总计司",
+     "page": 126,
+     "kind": "编者转述",
+     "text": "三司改名为总计司"
+    },
+    {
+     "entry": "左计司",
+     "page": 126,
+     "kind": "原始出处",
+     "text": "（淳化四年）十月置左、右计司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "三司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "三司",
+      "总计司"
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "左计司",
+     "role": "本体",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "superior_change": {
+      "from": null,
+      "to": [
+       "总计司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "右计司",
+     "role": "本体",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "superior_change": {
+      "from": null,
+      "to": [
+       "总计司"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "三司",
+     "改名"
+    ],
+    [
+     "左计司",
+     "始置"
+    ],
+    [
+     "右计司",
+     "始置"
+    ]
+   ],
+   "timepoints": [
+    827,
+    15877
+   ]
+  },
+  {
+   "id": "G33",
+   "time": "淳化四年五月二十一日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "三司",
+     "page": 125,
+     "kind": "编者转述",
+     "text": "淳化四年五月二十一日，三部又合并为三司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "盐铁",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "度支",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "户部",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "三司",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": null,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "盐铁",
+     "合并·待核·送出"
+    ],
+    [
+     "度支",
+     "合并·待核·送出"
+    ],
+    [
+     "户部",
+     "合并·待核·送出"
+    ],
+    [
+     "三司",
+     "合并·待核·新生"
+    ]
+   ],
+   "merge_sub": "待核",
+   "timepoints": [
+    803
+   ]
+  },
+  {
+   "id": "G34",
+   "time": "景德二年正月十九日",
+   "nature": "无变化",
+   "quotes": [
+    {
+     "entry": "三衙",
+     "page": 438,
+     "kind": "编者转述",
+     "text": "侍卫司不复单独置司，殿前司、侍卫司完成了向“三衙”的演变"
+    }
+   ],
+   "participants": [
+    {
+     "name": "殿前司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "殿前司",
+     "不是变化·无变化"
+    ]
+   ],
+   "timepoints": [
+    8755
+   ]
+  },
+  {
+   "id": "G35",
+   "time": "元丰四年七月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "都大提举成都府、利州、陕西等路茶事司兼提举陕西买马、监牧司",
+     "page": 541,
+     "kind": "编者转述",
+     "text": "茶场司与买马司合为一司通管"
+    }
+   ],
+   "participants": [
+    {
+     "name": "茶场司",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "买马司",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "提举陕西买马监牧司兼同提举成都府利州秦凤熙河等路茶场司",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "茶场司",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "买马司",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "提举陕西买马监牧司兼同提举成都府利州秦凤熙河等路茶场司",
+     "合并·合成新机构·新生"
+    ]
+   ],
+   "timepoints": [
+    13037
+   ]
+  },
+  {
+   "id": "G36",
+   "time": "元丰五年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "三省",
+     "page": 170,
+     "kind": "原始出处",
+     "text": "神宗厘定官制，分一中书为三省"
+    }
+   ],
+   "participants": [
+    {
+     "name": "中书门下",
+     "role": "母体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "中书省",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "empty_shell_before": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "门下省",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "empty_shell_before": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "尚书省",
+     "role": "新生方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "empty_shell_before": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "中书门下",
+     "分拆·一分为几·母体"
+    ],
+    [
+     "中书省",
+     "分拆·一分为几·新生"
+    ],
+    [
+     "门下省",
+     "分拆·一分为几·新生"
+    ],
+    [
+     "尚书省",
+     "分拆·一分为几·新生"
+    ]
+   ],
+   "timepoints": [
+    7330
+   ]
+  },
+  {
+   "id": "G37",
+   "time": "南宋",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "知杂封袭朝贡案",
+     "page": 239,
+     "kind": "编者转述",
+     "text": "元丰新制，主客司分四案，南宋时合并为一案"
+    }
+   ],
+   "participants": [
+    {
+     "name": "知杂案",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "封爵案",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "承袭案",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "朝贡案",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "知杂封袭朝贡案",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "疑"
+    }
+   ],
+   "expected": [
+    [
+     "知杂案",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "封爵案",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "承袭案",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "朝贡案",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "知杂封袭朝贡案",
+     "合并·合成新机构·新生"
+    ]
+   ],
+   "timepoints": [
+    2945
+   ]
+  },
+  {
+   "id": "G38",
+   "time": "未载",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "提点左厢诸监司",
+     "page": 145,
+     "kind": "编者转述",
+     "text": "先后隶群牧司、驾部"
+    }
+   ],
+   "participants": [
+    {
+     "name": "提点左厢诸监司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "群牧司"
+      ],
+      "to": [
+       "驾部司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "群牧司",
+     "role": "原上级",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    },
+    {
+     "name": "驾部司",
+     "role": "新上级",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "提点左厢诸监司",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": [
+    1324
+   ]
+  },
+  {
+   "id": "G39",
+   "time": "乾道二年六月三日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "两浙路提举市舶司",
+     "page": 549,
+     "kind": "原始出处",
+     "text": "乾道二年六月三日，诏罢两浙路提举市舶司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "两浙路提举市舶司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "duty": {
+      "out_to": [
+       "两浙路转运司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "两浙路转运司",
+     "role": "接手方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "duty": {
+      "in_from": [
+       "两浙路提举市舶司"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "两浙路提举市舶司",
+     "罢废"
+    ],
+    [
+     "两浙路转运司",
+     "职事·转入"
+    ]
+   ],
+   "abolish_target": "机构",
+   "conflict": "提督两浙路市舶事务条作“罢专职……司官”，则为改为兼领",
+   "timepoints": [
+    13141
+   ]
+  },
+  {
+   "id": "G40",
+   "time": "乾道七年四月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "临安府",
+     "page": 576,
+     "kind": "编者转述",
+     "text": "置少尹一员、判官二员、推官三员，罢知府、通判"
+    }
+   ],
+   "participants": [
+    {
+     "name": "临安府",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "增置职位",
+       "detail": "府尹、少尹"
+      },
+      {
+       "kind": "省罢职位",
+       "detail": "知府、通判、签判"
+      },
+      {
+       "kind": "员额增减",
+       "detail": "判官二员、推官三员"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "临安府",
+     "编制·增置职位"
+    ],
+    [
+     "临安府",
+     "编制·省罢职位"
+    ],
+    [
+     "临安府",
+     "编制·员额增减"
+    ]
+   ],
+   "note": "原书第576页作“罢知府、通判、签判”，辞典库识别为“裁判”，引文截在“通判”以免误比",
+   "timepoints": [
+    17619
+   ]
+  },
+  {
+   "id": "G41",
+   "time": "熙宁二年十二月二十四日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "三京国子监",
+     "page": 385,
+     "kind": "编者转述",
+     "text": "熙宁二年十二月二十四日，各增置同判监官一员"
+    }
+   ],
+   "participants": [
+    {
+     "name": "西京国子监",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "增置职位",
+       "detail": "同判监官"
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "南京国子监",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "增置职位",
+       "detail": "同判监官"
+      }
+     ],
+     "certainty": "明说"
+    },
+    {
+     "name": "北京国子监",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "增置职位",
+       "detail": "同判监官"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "西京国子监",
+     "编制·增置职位"
+    ],
+    [
+     "南京国子监",
+     "编制·增置职位"
+    ],
+    [
+     "北京国子监",
+     "编制·增置职位"
+    ]
+   ],
+   "timepoints": [
+    7192
+   ]
+  },
+  {
+   "id": "G42",
+   "time": "绍兴五年闰二月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "提举常平茶盐司",
+     "page": 541,
+     "kind": "编者转述",
+     "text": "南宋绍兴五年闰二月十二日，诸路提举常平并入茶盐司，通置提举常平茶盐司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "提举常平司",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "提举茶盐司",
+     "role": "接收方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "提举茶盐司",
+      "提举常平茶盐司"
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "提举常平司",
+     "合并·并入既有·送出"
+    ],
+    [
+     "提举茶盐司",
+     "合并·并入既有·接收"
+    ],
+    [
+     "提举茶盐司",
+     "改名"
+    ]
+   ],
+   "conflict": "提举常平茶盐公事条作闰二月二十二日",
+   "timepoints": [
+    12064
+   ]
+  },
+  {
+   "id": "G43",
+   "time": "绍兴二年闰四月九日",
+   "nature": "迁址",
+   "quotes": [
+    {
+     "entry": "榷货务都茶场",
+     "page": 205,
+     "kind": "原始出处",
+     "text": "绍兴二年闰四月九日，诏绍兴府榷货务都茶场移于建康府置局"
+    }
+   ],
+   "participants": [
+    {
+     "name": "榷货务都茶场",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "榷货务都茶场",
+     "不是变化·迁址"
+    ]
+   ],
+   "timepoints": [
+    2387
+   ]
+  },
+  {
+   "id": "G44",
+   "time": "绍兴三年二月四日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "同文馆",
+     "page": 352,
+     "kind": "编者转述",
+     "text": "绍兴三年二月四日复置行在同文馆"
+    }
+   ],
+   "participants": [
+    {
+     "name": "同文馆",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "同文馆",
+     "复置"
+    ]
+   ],
+   "timepoints": [
+    5987
+   ]
+  },
+  {
+   "id": "G45",
+   "time": "大中祥符二年冬",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "左藏库",
+     "page": 366,
+     "kind": "编者转述",
+     "text": "大中祥符二年冬，并左藏库钱库、金银库、丝绵库三库为一库"
+    }
+   ],
+   "participants": [
+    {
+     "name": "左藏钱库",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "左藏金银库",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "左藏丝绵库",
+     "role": "送出方",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    },
+    {
+     "name": "左藏库合并后一库",
+     "role": "新生方",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "左藏钱库",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "左藏金银库",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "左藏丝绵库",
+     "合并·合成新机构·送出"
+    ],
+    [
+     "左藏库合并后一库",
+     "合并·合成新机构·新生"
+    ]
+   ],
+   "timepoints": [
+    15874
+   ]
+  },
+  {
+   "id": "G46",
+   "time": "未载",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "四园苑",
+     "page": 362,
+     "kind": "原始出处",
+     "text": "诏四园苑近已选差官提举，更不隶三司"
+    }
+   ],
+   "participants": [
+    {
+     "name": "玉津园",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "三司"
+      ],
+      "to": [
+       "提举司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "瑞圣苑",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "三司"
+      ],
+      "to": [
+       "提举司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "宜春苑",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "三司"
+      ],
+      "to": [
+       "提举司"
+      ]
+     },
+     "certainty": "明说"
+    },
+    {
+     "name": "琼林苑",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "三司"
+      ],
+      "to": [
+       "提举司"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "玉津园",
+     "隶属·改隶"
+    ],
+    [
+     "瑞圣苑",
+     "隶属·改隶"
+    ],
+    [
+     "宜春苑",
+     "隶属·改隶"
+    ],
+    [
+     "琼林苑",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": [
+    6291
+   ]
+  },
+  {
+   "id": "G47",
+   "time": "乾道六年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "尚书省兵部",
+     "page": 241,
+     "kind": "编者转述",
+     "text": "分案十，吏额五十三，至乾道六年裁减为三十人"
+    }
+   ],
+   "participants": [
+    {
+     "name": "尚书省兵部",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "吏额五十三减为三十"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "尚书省兵部",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": [
+    16547
+   ]
+  },
+  {
+   "id": "G48",
+   "time": "熙宁",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "殿前司",
+     "page": 438,
+     "kind": "编者转述",
+     "text": "捧日诸军总共有三十五指挥（京师三十三，雍丘、郑州各一，熙宁并为二十三）"
+    }
+   ],
+   "participants": [
+    {
+     "name": "捧日诸军",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "三十五指挥并为二十三"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "捧日诸军",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": [
+    17237
+   ]
+  },
+  {
+   "id": "G49",
+   "time": "熙宁三年四月二十一日",
+   "nature": "首次见载",
+   "quotes": [
+    {
+     "entry": "都大管勾催遣辇运",
+     "page": 564,
+     "kind": "编者转述",
+     "text": "北宋熙宁三年四月二十一日见置，为辇运司长官"
+    }
+   ],
+   "participants": [
+    {
+     "name": "辇运司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "辇运司",
+     "不是变化·首次见载"
+    ]
+   ],
+   "timepoints": [
+    17565
+   ]
+  },
+  {
+   "id": "G50",
+   "time": "元丰新制",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "都官司",
+     "page": 250,
+     "kind": "编者转述",
+     "text": "列四案：军大将案、吏籍案、配隶案、知杂案"
+    }
+   ],
+   "participants": [
+    {
+     "name": "都官司吏籍案",
+     "role": "本体",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "推断"
+    }
+   ],
+   "expected": [
+    [
+     "都官司吏籍案",
+     "始置"
+    ]
+   ],
+   "timepoints": [
+    3150
+   ]
+  },
+  {
+   "id": "G51",
+   "time": "未载",
+   "nature": "一般记载",
+   "quotes": [
+    {
+     "entry": "实录院",
+     "page": 282,
+     "kind": "编者转述",
+     "text": "元丰改制后，修史机构有国史案、国史院，遇修实录，即开实录院"
+    }
+   ],
+   "participants": [
+    {
+     "name": "实录院",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "实录院",
+     "不是变化·一般记载"
+    ]
+   ],
+   "timepoints": [
+    3695
+   ]
+  },
+  {
+   "id": "G52",
+   "time": "绍兴十四年六月五日",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "国子监",
+     "page": 380,
+     "kind": "编者转述",
+     "text": "绍兴十四年六月五日建国子监小学"
+    }
+   ],
+   "participants": [
+    {
+     "name": "在京小学",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "推断"
+    }
+   ],
+   "expected": [
+    [
+     "在京小学",
+     "复置"
+    ]
+   ],
+   "timepoints": [
+    7042
+   ]
+  },
+  {
+   "id": "G53-1",
+   "time": "绍兴三十一年十月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "枢密行府",
+     "page": 112,
+     "kind": "编者转述",
+     "text": "④绍兴三十一年十月至三十二年五月，以知枢密院事叶义问督视江淮荆襄军马，至镇江开行府"
+    }
+   ],
+   "participants": [
+    {
+     "name": "枢密行府",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "枢密行府",
+     "复置"
+    ]
+   ],
+   "timepoints": [
+    486
+   ]
+  },
+  {
+   "id": "G53-2",
+   "time": "绍兴三十二年五月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "枢密行府",
+     "page": 112,
+     "kind": "编者转述",
+     "text": "④绍兴三十一年十月至三十二年五月"
+    }
+   ],
+   "participants": [
+    {
+     "name": "枢密行府",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": false,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "枢密行府",
+     "罢废"
+    ]
+   ],
+   "abolish_target": "机构",
+   "timepoints": []
+  },
+  {
+   "id": "G54-1",
+   "time": "元祐间",
+   "nature": "内部分工",
+   "quotes": [
+    {
+     "entry": "户部右曹",
+     "page": 229,
+     "kind": "编者转述",
+     "text": "元祐间，曾许尚书通治"
+    }
+   ],
+   "participants": [
+    {
+     "name": "户部右曹",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "户部右曹",
+     "不是变化·内部分工"
+    ]
+   ],
+   "timepoints": []
+  },
+  {
+   "id": "G54-2",
+   "time": "绍圣间",
+   "nature": "内部分工",
+   "quotes": [
+    {
+     "entry": "户部右曹",
+     "page": 229,
+     "kind": "编者转述",
+     "text": "绍圣间复元丰新制，右曹侍郎专领"
+    }
+   ],
+   "participants": [
+    {
+     "name": "户部右曹",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "户部右曹",
+     "不是变化·内部分工"
+    ]
+   ],
+   "timepoints": [
+    16514
+   ]
+  },
+  {
+   "id": "G54-3",
+   "time": "绍兴四年后",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "户部右曹",
+     "page": 229,
+     "kind": "编者转述",
+     "text": "南宋绍兴四年后，户部右曹不特置右曹侍郎"
+    }
+   ],
+   "participants": [
+    {
+     "name": "户部右曹",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "省罢职位",
+       "detail": "右曹侍郎"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "户部右曹",
+     "编制·省罢职位"
+    ]
+   ],
+   "timepoints": []
+  },
+  {
+   "id": "G55-1",
+   "time": "未载",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "抵当所",
+     "page": 372,
+     "kind": "编者转述",
+     "text": "先后隶开封府、都提举市易司、太府寺"
+    }
+   ],
+   "participants": [
+    {
+     "name": "抵当所",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "开封府"
+      ],
+      "to": [
+       "都提举市易司"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "抵当所",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": []
+  },
+  {
+   "id": "G55-2",
+   "time": "未载",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "抵当所",
+     "page": 372,
+     "kind": "编者转述",
+     "text": "先后隶开封府、都提举市易司、太府寺"
+    }
+   ],
+   "participants": [
+    {
+     "name": "抵当所",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "superior_change": {
+      "from": [
+       "都提举市易司"
+      ],
+      "to": [
+       "太府寺"
+      ]
+     },
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "抵当所",
+     "隶属·改隶"
+    ]
+   ],
+   "timepoints": [
+    6670
+   ]
+  },
+  {
+   "id": "G56",
+   "time": "绍兴五年",
+   "nature": "迁址",
+   "quotes": [
+    {
+     "entry": "西京外宗正司",
+     "page": 321,
+     "kind": "编者转述",
+     "text": "绍兴元年移司湖州。绍兴五年置司福州"
+    }
+   ],
+   "participants": [
+    {
+     "name": "西京外宗正司",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "西京外宗正司",
+     "不是变化·迁址"
+    ]
+   ],
+   "timepoints": [
+    16870
+   ]
+  },
+  {
+   "id": "G57",
+   "time": "未载",
+   "nature": "见存",
+   "quotes": [
+    {
+     "entry": "学谕",
+     "page": 396,
+     "kind": "编者转述",
+     "text": "除太学置学谕外，辟雍、算学、书画学、州县学均置"
+    }
+   ],
+   "participants": [
+    {
+     "name": "书学",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "书学",
+     "不是变化·见存"
+    ]
+   ],
+   "timepoints": [
+    7643
+   ]
+  },
+  {
+   "id": "G58-1",
+   "time": "太平兴国八年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "骑御马左、右直",
+     "page": 343,
+     "kind": "编者转述",
+     "text": "北宋太平兴国二年始置，八年分为左、右，共二直"
+    }
+   ],
+   "participants": [
+    {
+     "name": "骑御马直",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "一直分为二直"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "骑御马直",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": []
+  },
+  {
+   "id": "G58-2",
+   "time": "未载",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "骑御马左、右直",
+     "page": 343,
+     "kind": "编者转述",
+     "text": "后增置八直"
+    }
+   ],
+   "participants": [
+    {
+     "name": "骑御马直",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "增置八直"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "骑御马直",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": [
+    5711
+   ]
+  },
+  {
+   "id": "G58-3",
+   "time": "南宋",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "骑御马左、右直",
+     "page": 343,
+     "kind": "编者转述",
+     "text": "南宋时减作左、右二直"
+    }
+   ],
+   "participants": [
+    {
+     "name": "骑御马直",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "减作二直"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "骑御马直",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": []
+  },
+  {
+   "id": "G58-4",
+   "time": "绍熙二年六月",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "骑御马左、右直",
+     "page": 343,
+     "kind": "编者转述",
+     "text": "元额为一百三十一人，绍熙二年六月裁减为一百十一人"
+    }
+   ],
+   "participants": [
+    {
+     "name": "骑御马直",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "staffing": [
+      {
+       "kind": "员额增减",
+       "detail": "一百三十一人减为一百十一人"
+      }
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "骑御马直",
+     "编制·员额增减"
+    ]
+   ],
+   "timepoints": []
+  },
+  {
+   "id": "G59",
+   "time": "淳化五年至景德三年",
+   "nature": "见存",
+   "quotes": [
+    {
+     "entry": "内侍省内侍班院左班押班",
+     "page": 63,
+     "kind": "编者转述",
+     "text": "淳化五年九月十日至景德三年五月间置"
+    }
+   ],
+   "participants": [
+    {
+     "name": "内侍省内侍班院",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "内侍省内侍班院",
+     "不是变化·见存"
+    ]
+   ],
+   "timepoints": [
+    16008
+   ]
+  },
+  {
+   "id": "G60-1",
+   "time": "天圣间",
+   "nature": "统称",
+   "quotes": [
+    {
+     "entry": "军器库",
+     "page": 333,
+     "kind": "编者转述",
+     "text": "至仁宗天圣间已分为军器四库"
+    }
+   ],
+   "participants": [
+    {
+     "name": "军器四库",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "军器四库",
+     "不是变化·统称"
+    ]
+   ],
+   "timepoints": [
+    5320
+   ]
+  },
+  {
+   "id": "G60-2",
+   "time": "淳化二年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "军器五库",
+     "page": 333,
+     "kind": "原始出处",
+     "text": "淳化二年又置拣选衣甲器械库"
+    }
+   ],
+   "participants": [
+    {
+     "name": "拣选衣甲器械库",
+     "role": "本体",
+     "existed_before": false,
+     "active_before": false,
+     "exists_after": true,
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "拣选衣甲器械库",
+     "始置"
+    ]
+   ],
+   "conflict": "军器库条作熙宁间增为五库",
+   "timepoints": []
+  },
+  {
+   "id": "G61-1",
+   "time": "宣和元年",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "左、右街道录院",
+     "page": 354,
+     "kind": "原始出处",
+     "text": "左右街道录院可改作道德院"
+    }
+   ],
+   "participants": [
+    {
+     "name": "左、右街道录院",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "左、右街道录院",
+      "道德院"
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "左、右街道录院",
+     "改名"
+    ]
+   ],
+   "conflict": "道德院条作“改名德士司”，系编者笔误",
+   "timepoints": [
+    6055
+   ]
+  },
+  {
+   "id": "G61-2",
+   "time": "宣和五年以前",
+   "nature": "变化",
+   "quotes": [
+    {
+     "entry": "左、右街道录院",
+     "page": 354,
+     "kind": "编者转述",
+     "text": "宣和五年已见改回"
+    }
+   ],
+   "participants": [
+    {
+     "name": "左、右街道录院",
+     "role": "本体",
+     "existed_before": true,
+     "active_before": true,
+     "exists_after": true,
+     "name_change": [
+      "道德院",
+      "左、右街道录院"
+     ],
+     "certainty": "明说"
+    }
+   ],
+   "expected": [
+    [
+     "左、右街道录院",
+     "改名"
+    ]
+   ],
+   "timepoints": []
+  }
+ ]
+}

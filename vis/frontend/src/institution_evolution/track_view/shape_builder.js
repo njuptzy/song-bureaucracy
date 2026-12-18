@@ -12,6 +12,7 @@ import { computeTopologicalOrder, realSegsOf } from "./lane_order.js";
 import { computeSliceThickness } from "./slice_thickness.js";
 import { solvePortFlows, sCurve, sCurveYAt } from "./port_flow.js";
 import { gatherUnitKeyOf, ribbonEdges } from "./flow_geometry.js";
+import { isClerkStaff } from "./row_packing.js";
 import { GEO } from "./layout.js";
 
 export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, textWidth, xray = false, showFooterNotes = true, GEO: G = GEO }) {
@@ -20,12 +21,12 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
   const lineages = tm.lineages;
   const {
     root, frames, D, showDuty, showStaff, xrayBarY, topY, supCards,
-    dutyPlanByLin, dutyLinkBindings, dutyRowsOf, staffOf, titleHOf, contentH,
+    dutyPlanByLin, dutyLinkBindings, dutyRowsOf, staffOf, staffLayoutByLin, titleHOf, contentH,
     activeMerges, bodyExtraAt, posAt, segAt, breaks, mainBottom, rootInsideY,
     contextPlan, contextOffsets, contextPlanByHost, contextOffsetsByHost,
   } = st;
   const {
-    gapHalfAt, continuationPorts, portFlowsByBreak, specialFlows, portAuditSeams,
+    gapHalfAt, seamLeftAt, seamRightAt, seamAnchorAt, continuationPorts, portFlowsByBreak, specialFlows, portAuditSeams,
     openStartKeys, openEndKeys, reorgStartKeys, reorgEndKeys,
   } = pf;
 
@@ -45,7 +46,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       for (let i = 0; i < bounds.length - 1; i += 1) {
         const t0 = bounds[i], t1 = bounds[i + 1];
         const mid = (t0 + t1) / 2;
-        const { y, h, topExtra = 0, unframed = false } = posAt(lin, mid);
+        const { y, h, topExtra = 0, contentPadTop = 0, unframed = false } = posAt(lin, mid);
         const sharedFrame = jointRelations.find(({event, parents, child}) => {
           if (mid < event.moment) return false;
           const s = segAt(lineages.get(child), mid);
@@ -59,12 +60,13 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           && Math.abs(last.y - y) < 0.01
           && Math.abs(last.h - h) < 0.01
           && Math.abs((last.topExtra || 0) - topExtra) < 0.01
+          && Math.abs((last.contentPadTop || 0) - contentPadTop) < 0.01
           && Math.abs(last.t1 - t0) < 1e-9
           && !continuationPorts.has(`${lin.id}@${t0.toFixed(3)}`)
         ) {
           last.t1 = t1;
         } else {
-          pieces.push({ seg, t0, t1, y, h, topExtra, sharedFrame, unframed });
+          pieces.push({ seg, t0, t1, y, h, topExtra, contentPadTop, sharedFrame, unframed });
         }
       }
     }
@@ -120,24 +122,24 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
 
       if (!run.hasStub) {
         if (run.startOpen || run.startReorg) {
-          x0 = Math.min(x1 - 6, x(firstReal.t0) + gapHalfAt(firstReal.t0));
+          x0 = Math.min(x1 - 6, x(firstReal.t0) + seamRightAt(firstReal.t0));
         } else if (firstReal.seg.container != null && firstReal.t0 > r0 + 1e-6) {
           const host = lineages.get(firstReal.seg.container);
           const hostBefore = host ? segAt(host, firstReal.t0 - 1e-4) : null;
           const hostAfter = host ? segAt(host, firstReal.t0 + 1e-4) : null;
           if (hostBefore && hostAfter) {
-            x0 = Math.min(x1 - 6, x(firstReal.t0) + gapHalfAt(firstReal.t0));
+            x0 = Math.min(x1 - 6, x(firstReal.t0) + seamRightAt(firstReal.t0));
           } else if (host && host.role !== "frame" && hostAfter && Math.abs(hostAfter.start - firstReal.t0) < EPS_T) {
             x0 = Math.min(x1 - 6, x0 + G.COSTART_INDENT);
           }
         }
       }
       if (run.endOpen || run.endReorg) {
-        x1 = Math.max(x0 + 6, x(lastPiece.t1) - gapHalfAt(lastPiece.t1));
+        x1 = Math.max(x0 + 6, x(lastPiece.t1) - seamLeftAt(lastPiece.t1));
       } else if (lastPiece.seg.container != null && lastPiece.t1 < r1 - 0.5) {
         const host = lineages.get(lastPiece.seg.container);
         if (host && segAt(host, lastPiece.t1 + 1e-4)) {
-          x1 = Math.max(x0 + 6, x(lastPiece.t1) - gapHalfAt(lastPiece.t1));
+          x1 = Math.max(x0 + 6, x(lastPiece.t1) - seamLeftAt(lastPiece.t1));
         }
       }
 
@@ -155,14 +157,25 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const xm = x(b.t0);
         const bk = b.t0.toFixed(3);
         const cp = a.stub ? null : continuationPorts.get(`${lin.id}@${bk}`);
+        const anchor = a.stub ? "center" : seamAnchorAt(b.t0);
         const baseHw = gapHalfAt(b.t0);
-        const hw = a.stub
-          ? Math.max(3, Math.min(10, (b.x1 - b.x0) * 0.35))
-          : cp
+        let hw, wa, wb;
+        if (a.stub) {
+          hw = Math.max(3, Math.min(10, (b.x1 - b.x0) * 0.35));
+          wa = a.x1;
+          wb = a.x1 + hw;
+        } else if (anchor === "left") {
+          const rightW = cp ? seamRightAt(b.t0) : Math.max(0, Math.min(seamRightAt(b.t0), (b.x1 - b.x0) * 0.45));
+          hw = rightW / 2;
+          wa = xm;
+          wb = xm + rightW;
+        } else {
+          hw = cp
             ? baseHw
             : Math.max(0, Math.min(baseHw, (a.x1 - a.x0) * 0.45, (b.x1 - b.x0) * 0.45));
-        const wa = a.stub ? a.x1 : xm - hw;
-        const wb = a.stub ? a.x1 + hw : xm + hw;
+          wa = xm - hw;
+          wb = xm + hw;
+        }
 
         const yaTop = a.y, ybTop = b.y;
         const yaBot = a.y + a.h, ybBot = b.y + b.h;
@@ -176,14 +189,15 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const rename = a.seg.entityId !== b.seg.entityId;
 
         joints.push({
-          xm, half: hw, wa, wb, topChange, botChange, rename, a, b,
+          xm, half: hw, wa, wb, anchor, topChange, botChange, rename, a, b,
           yaTop, ybTop, yaBot, ybBot,
           leftContTop, leftContBot, rightContTop, rightContBot,
         });
 
         if (rename) {
           const onHeader = lin.role === "frame";
-          const ownH = onHeader ? G.HEAD_H : Math.min(b.h, band.contentH || b.h);
+          const isLeafBand = !onHeader && !topo.childrenOf.get(lin.id)?.size && !(lin === root && contextPlan) && !contextPlanByHost?.has(lin.id);
+          const ownH = onHeader ? G.HEAD_H : (isLeafBand ? b.h : Math.min(b.h, band.contentH || b.h));
           const flatW = topChange ? Math.max(0, b.x1 - wb) : (b.x1 - b.x0);
           const compact = ownH < 18 || (topChange && flatW < 28);
           const halfBadge = compact ? 7 : 12.5;
@@ -312,13 +326,14 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const badge = t => renameSeams.find(s => s.lineageId === lin.id && Math.abs(s.t - t) < 1e-4);
         const lead = before?.rename && badge(p.t0);
         const tail = after?.rename && badge(pieces[i].t1);
-        const x0 = Math.max(p.x0, before?.wb ?? -Infinity, lead ? lead.x + lead.halfBadge + 3 : -Infinity);
+        const beforeStart = before && before.anchor === "left" && !before.topChange ? before.wa : (before?.wb ?? -Infinity);
+        const x0 = Math.max(p.x0, beforeStart, lead ? lead.x + lead.halfBadge + 3 : -Infinity);
         const x1 = Math.min(pieces[i].x1, after?.wa ?? Infinity, tail ? tail.x - tail.halfBadge - 3 : Infinity);
         const rawSpan = x1 - x0;
         const avail = rawSpan - (rawSpan < 72 ? Math.max(3, rawSpan * 0.07) : 10);
         if (avail > 0 && !p.unframed) candidates.push({
           text: p.seg.label, entityId: p.seg.entityId, cx: (x0 + x1) / 2,
-          y: bare ? p.y : p.y + (p.topExtra || 0),
+          y: bare ? p.y : p.y + (p.topExtra || 0) + (p.contentPadTop || 0),
           headerH: bare ? p.h : titleHOf(lin), avail, seg: p.seg, x0, x1, rawSpan,
           sharedRole: p.sharedFrame ? (p.sharedFrame.child === lin.id ? "共辖机构" : "上级") : null,
         });
@@ -331,7 +346,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         if (!prev || c.avail > prev.avail) widestByEntity.set(c.entityId, c);
       }
       for (const c of candidates) {
-        if (widestByEntity.get(c.entityId) === c || c.avail >= Math.max(40, tw(c.text, 13) + 8)) labels.push(c);
+        if (widestByEntity.get(c.entityId) === c || c.avail >= Math.max(40, Math.min(tw(c.text, 13) + 8, 56))) labels.push(c);
       }
 
       runGeoms.push({ band, run, pieces, joints, top, bottom, fillD, labels, x0: pieces[0].x0, x1: pieces.at(-1).x1 });
@@ -359,6 +374,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
   };
   for (const [linId, plan] of dutyPlanByLin) {
     const annotated = plan.rows.map((row, origIdx) => {
+      const isTransfer = row.outTrs.length > 0 || row.inTrs.length > 0;
       let bucket = 2, key = origIdx;
       if (row.outTrs.length) {
         const tr = row.outTrs[0];
@@ -379,18 +395,31 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       }
       const tr = row.outTrs[0] || row.inTrs[0];
       const order = tr ? JSON.stringify([tr.moment, tr.source, tr.target, tr.dutyId ?? tr.dutyName, tr.eventId]) : "";
-      return { row, bucket, key, order, origIdx };
+      return { row, isTransfer, bucket, key, order, origIdx };
     });
-    // 同一对机构的多条脉线须按同一职事顺序切分两端，不能继承两端各自的输入顺序。
-    annotated.sort((a, b) => a.bucket - b.bucket || a.key - b.key
-      || (a.order < b.order ? -1 : a.order > b.order ? 1 : 0) || a.origIdx - b.origIdx);
-    plan.rows = annotated.map((item, idx) => {
-      item.row.rowIdx = idx;
-      return item.row;
-    });
+    const cmpTransfer = (a, b) => a.bucket - b.bucket || a.key - b.key
+      || (a.order < b.order ? -1 : a.order > b.order ? 1 : 0) || a.origIdx - b.origIdx;
+    const topTransfers = annotated.filter((it) => it.isTransfer && it.bucket < 2).sort(cmpTransfer);
+    const midTransfers = annotated.filter((it) => it.isTransfer && it.bucket === 2).sort(cmpTransfer);
+    const botTransfers = annotated.filter((it) => it.isTransfer && it.bucket > 2).sort(cmpTransfer);
+    const internals = annotated.filter((it) => !it.isTransfer);
+    const internalLanes = plan.internalLaneCount ?? internals.length;
+
+    let cursor = 0;
+    for (const it of topTransfers) { it.row.rowIdx = cursor; cursor += 1; }
+    for (const it of midTransfers) { it.row.rowIdx = cursor; cursor += 1; }
+    const internalBase = cursor;
+    for (let i = 0; i < internals.length; i += 1) {
+      const it = internals[i];
+      it.row.rowIdx = internalBase + (it.row.packedInternalLane ?? i);
+    }
+    cursor = internalBase + internalLanes;
+    for (const it of botTransfers) { it.row.rowIdx = cursor; cursor += 1; }
+
+    plan.rows = [...topTransfers, ...midTransfers, ...internals, ...botTransfers].map((it) => it.row);
   }
 
-  const dutyRowY = (lin, piece, rowIdx) => (piece.y + (piece.topExtra || 0)) + titleHOf(lin) + 4 + rowIdx * G.DUTY_ROW + G.DUTY_ROW / 2;
+  const dutyRowY = (lin, piece, rowIdx) => (piece.y + (piece.topExtra || 0) + (piece.contentPadTop || 0)) + titleHOf(lin) + 4 + rowIdx * G.DUTY_ROW + (G.DUTY_ROW - 3);
   const dutyJointX = (g, piece, t, side) => {
     const jt = g.joints?.find((j) => Math.abs(j.b.t0 - t) < 1e-3);
     if (jt && jt.half > 0) return side === "out" ? jt.wa : jt.wb;
@@ -554,7 +583,8 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     if (lin.role !== "frame") continue;
     for (const lab of rg.labels) {
       const ly0 = lab.y + 2, ly1 = lab.y + (lab.headerH ?? G.HEAD_H) - 2;
-      const size = lab.seg?.stub ? 11 : 11.5;
+      const narrow = (lab.rawSpan ?? (lab.x1 - lab.x0)) < 52;
+      const size = lab.seg?.stub ? 11 : (narrow ? 10.2 : 11.5);
       const textW = tw(lab.text, size);
       const textHalf = textW / 2 + 4;
       const blocked = ribbonBoxes
@@ -588,18 +618,84 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         }
         return (cur[1] - cur[0]) > (bestSpan[1] - bestSpan[0]) ? cur : bestSpan;
       });
+      const nextAvail = Math.max(16, (best[1] - best[0]) - 6);
+      // 严禁因流带避让把原本可读的外部上级窄框（avail >= 24）压到 < 24px 进而被 pipeline 误删
+      if (lab.avail >= 24 && nextAvail < 24) continue;
       lab.cx = (best[0] + best[1]) / 2;
-      lab.avail = Math.max(16, (best[1] - best[0]) - 6);
+      lab.avail = nextAvail;
     }
   }
 
-  // ── 5. 职事脉线 veins
+  // ── 5. 职事脉线 veins 与同构复置虚线续连（复用于职事脉线与编制胶囊）
+  const ancestorIdsOf = (linId) => {
+    const anc = new Set();
+    const queue = [linId];
+    while (queue.length) {
+      const cur = lineages.get(queue.pop());
+      if (!cur) continue;
+      for (const s of cur.segments || []) {
+        if (s.container != null && !anc.has(s.container)) {
+          anc.add(s.container);
+          queue.push(s.container);
+        }
+      }
+    }
+    return anc;
+  };
+  const buildBridgePaths = (linId, xA, yA, xB, yB) => {
+    if (!(xB > xA + 6)) return [];
+    const anc = ancestorIdsOf(linId);
+    const yMin = Math.min(yA, yB), yMax = Math.max(yA, yB);
+    const blocked = [];
+    for (const rg of runGeoms) {
+      const oid = rg.band.lineage.id;
+      if (anc.has(oid)) continue;
+      for (const p of rg.pieces) {
+        if (p.stub) continue;
+        // 同谱系首尾自身段不遮挡，但若中间跳过一段未设该职的同谱系独立运行段，同样避让不穿过其箱体内部
+        if (oid === linId && !(p.x0 > xA + 4 && p.x1 < xB - 4)) continue;
+        if (p.x1 <= xA + 2 || p.x0 >= xB - 2) continue;
+        if (yMax < p.y - 2 || yMin > p.y + p.h + 2) continue;
+        blocked.push([Math.max(xA, p.x0 - 5), Math.min(xB, p.x1 + 5)]);
+      }
+    }
+    if (!blocked.length) {
+      const d = Math.abs(yA - yB) > 0.5
+        ? `M${xA},${yA} ${sCurve(xA, yA, xB, yB)}`
+        : `M${xA},${yA} H${xB}`;
+      return [d];
+    }
+    blocked.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [a, b] of blocked) {
+      const last = merged.at(-1);
+      if (last && a <= last[1] + 2) last[1] = Math.max(last[1], b);
+      else merged.push([a, b]);
+    }
+    const evalY = (xq) => (Math.abs(yA - yB) > 0.5 ? sCurveYAt(xA, yA, xB, yB, xq) : yA);
+    const parts = [];
+    let curX = xA;
+    for (const [ox0, ox1] of merged) {
+      if (ox0 - curX >= 6) {
+        const ya = evalY(curX), yb = evalY(ox0);
+        parts.push(Math.abs(ya - yb) > 0.5 ? `M${curX},${ya} ${sCurve(curX, ya, ox0, yb)}` : `M${curX},${ya} H${ox0}`);
+      }
+      curX = Math.max(curX, ox1);
+    }
+    if (xB - curX >= 6) {
+      const ya = evalY(curX), yb = evalY(xB);
+      parts.push(Math.abs(ya - yb) > 0.5 ? `M${curX},${ya} ${sCurve(curX, ya, xB, yb)}` : `M${curX},${ya} H${xB}`);
+    }
+    return parts;
+  };
   const veins = [];
+  const geoVeinBridges = [];
   if (showDuty) {
     const placeVeinLabelOnSpan = (label, wx0, wx1, labelY, linId) => {
-      if (!label || wx1 - wx0 < 20) return null;
+      const spanW = wx1 - wx0;
+      if (!label || spanW < 14) return null;
       let cx = (wx0 + wx1) / 2;
-      let avail = Math.max(0, wx1 - wx0 - 12);
+      let avail = Math.max(0, spanW - (spanW < 72 ? 4 : 10));
       const vTextW = tw(label, 9.4);
       const vTextHalf = vTextW / 2 + 5;
       const seamBoxes = renameSeams
@@ -647,11 +743,11 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       const plan = dutyPlanByLin.get(lin.id);
       if (!plan || !plan.rows.length) continue;
       const titleH = titleHOf(lin);
-      const cY = (p) => p.y + (p.topExtra || 0);
+      const cY = (p) => p.y + (p.topExtra || 0) + (p.contentPadTop || 0);
       for (const rowObj of plan.rows) {
         const row = rowObj.rowIdx ?? 0;
-        const off = titleH + 4 + row * G.DUTY_ROW + G.DUTY_ROW / 2;
-        const isLastRow = row === plan.rows.length - 1;
+        const off = titleH + 4 + row * G.DUTY_ROW + (G.DUTY_ROW - 3);
+        const isLastRow = row === (plan.laneCount ?? plan.rows.length) - 1;
         for (const span of rowObj.spans) {
           const sub = g.pieces.filter((p) => !p.stub && p.t1 > span.start + 1e-6 && p.t0 < span.end - 1e-6);
           if (!sub.length) continue;
@@ -671,7 +767,15 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           if (hasIn) gx0 = dutyJointX(g, sub[0], span.start, "in");
           else if (span.start > sub[0].t0 + 1e-4) gx0 = Math.max(sub[0].x0 + 6.5, x(span.start));
           else {
-            const flatStart = prevJt && (prevJt.topChange || prevJt.botChange) ? prevJt.wb : sub[0].x0;
+            const flatBodyAfterPrev = Boolean(
+              prevJt && prevJt.anchor === "left" && !prevJt.topChange
+              && Math.abs(prevJt.leftContTop - prevJt.rightContTop) < 0.05
+              && Math.abs(prevJt.leftContBot - prevJt.rightContBot) < 0.05
+              && Math.abs(prevJt.rightContBot - prevJt.ybBot) < 0.05,
+            );
+            const flatStart = prevJt && (prevJt.topChange || prevJt.botChange)
+              ? (flatBodyAfterPrev ? prevJt.wa : prevJt.wb)
+              : sub[0].x0;
             gx0 = flatStart + (span.startDot ? 5.5 : (hasStartCap ? 8.5 : 6.5));
           }
 
@@ -683,7 +787,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             gx1 = flatEnd - (span.endStop ? 5.5 : (fadeRight ? 4 : 6.5));
           }
 
-          const minVeinW = (hasIn || hasOut) ? 4 : 28;
+          const minVeinW = (hasIn || hasOut) ? 4 : 12;
           if (gx1 - gx0 < minVeinW) continue;
 
           let d = `M${gx0},${cY(sub[0]) + off}`;
@@ -730,17 +834,34 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             }
           }
           const primary = labels[0] || { x: (gx0 + gx1) / 2, y: cY(sub[0]) + off, avail: Math.max(0, gx1 - gx0 - 16), isNested: Boolean(sub[0].isNested), entityId: sub[0].seg.entityId };
+          const hasEventEdge = Boolean(hasIn || hasOut || span.startDot || span.endStop);
+          const veinBoundedRange = !hasEventEdge && span.timeType === "bounded" && Number.isFinite(span.yearStart)
+            ? { t0: Number(span.yearStart), t1: Number.isFinite(span.yearEnd) ? Number(span.yearEnd) : Number(span.yearStart), rawTime: span.rawTime || "", oneSided: (span.yearEnd ?? span.yearStart) <= span.yearStart }
+            : null;
+          const matchedDuty = (lin.duties || []).find((d) => d.label === rowObj.label && (d.entityId === primary.entityId || d.entityId == null))
+            || (lin.duties || []).find((d) => d.label === rowObj.label)
+            || null;
           veins.push({
             d,
+            duty: matchedDuty,
             ruleKeys: [...(hasIn ? [] : span.startKeys || []), ...(hasOut ? [] : span.endKeys || [])],
             label: rowObj.label,
             overflow: isLastRow ? plan.overflow : [],
             lineageId: lin.id,
             entityId: primary.entityId,
+            t0: Math.max(span.start, sub[0].t0),
+            t1: Math.min(span.end, sub.at(-1).t1),
             isNested: primary.isNested,
             fadeRight,
             startDot: Boolean(span.startDot && !hasIn),
             endStop: Boolean(span.endStop && !hasOut),
+            startBounded: span.startBounded || null,
+            endBounded: span.endBounded || null,
+            broadAttest: Boolean(veinBoundedRange),
+            boundedRange: veinBoundedRange,
+            isUndated: Boolean(!hasEventEdge && span.timeType === "undated"),
+            rawTime: span.rawTime || "",
+            hasEventEdge,
             x0: gx0,
             y0: cY(sub[0]) + off,
             x1: gx1,
@@ -753,36 +874,68 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         }
       }
     }
+
+    // 方案 3 · 同构复置常设职事去重 + 段间虚线续连：
+    // 同一机构谱系与实体名在多次复置中延续同一条未变更常设职事时，
+    // 每段机构内部均保持实线，仅在首次、事件端点、全称可容或显著更宽段标字；
+    // 其余复置窄段省去重复省略号文字，并在两段实线之间以花青虚线直连（自动避让途中无关机构框），一目了然表达“同前延续”。
+    const veinGroups = new Map();
+    for (const v of veins) {
+      if (!v.label) continue;
+      const gk = `${v.lineageId}|${v.entityId}|${v.label}`;
+      if (!veinGroups.has(gk)) veinGroups.set(gk, []);
+      veinGroups.get(gk).push(v);
+    }
+    for (const grp of veinGroups.values()) {
+      if (grp.length < 2) continue;
+      grp.sort((a, b) => a.x0 - b.x0);
+      const fullW = tw(grp[0].label, 8.8);
+      let maxLabeledAvail = 0;
+      for (let idx = 0; idx < grp.length; idx += 1) {
+        const v = grp[idx];
+        const maxAvail = Math.max(v.labelAvail || 0, ...(v.labels || []).map((lp) => lp.avail || 0));
+        const mustLabel = idx === 0
+          || v.hasEventEdge
+          || maxAvail >= fullW
+          || maxAvail >= maxLabeledAvail + 18;
+        if (mustLabel) {
+          v.labelSuppressed = false;
+          maxLabeledAvail = Math.max(maxLabeledAvail, maxAvail);
+        } else {
+          v.labelSuppressed = true;
+          const prev = grp[idx - 1];
+          const paths = buildBridgePaths(v.lineageId, prev.x1, prev.y1, v.x0, v.y0);
+          if (paths.length) {
+            geoVeinBridges.push({
+              lineageId: v.lineageId,
+              entityId: v.entityId,
+              label: v.label,
+              t0: prev.t1,
+              t1: v.t0,
+              paths,
+            });
+          }
+        }
+      }
+    }
   }
 
-  // ── 6. 编制胶囊 capsules
+  // ── 6. 编制胶囊 capsules（复用 slice_thickness.js 同一紧凑合行与 #16/#17 附属子行坐标）
   const capsules = [];
   for (const host of lineages.values()) {
     const rootGeoms = runGeoms.filter((g) => g.band.lineage === host);
     const dutyH = dutyRowsOf(host) ? dutyRowsOf(host) * G.DUTY_ROW + 3 : 0;
     const staff = staffOf(host);
-    const staffLanes = new Map(staff.map((item, row) => [item, row]));
-    // 改称保持同一行，职位拆合的单端对准分支中心。仅复用无并存冲突的行。
-    for (const ev of tm.ruleEvents || []) {
-      if (![6,9,23].includes(ev.code)) continue;
-      const old = staff.filter(item => ev.rows.some(r => r.sourceIds.includes(item.official))
-        && item.spans.some(s => s.end === ev.moment));
-      const fresh = staff.filter(item => ev.rows.some(r => r.targetIds.includes(item.official))
-        && item.spans.some(s => s.start === ev.moment));
-      const [one, many] = ev.code === 6 ? [old, fresh] : [fresh, old];
-      if (one.length !== 1 || !many.length) continue;
-      const indexes = many.map(item => staffLanes.get(item));
-      const center = (Math.min(...indexes) + Math.max(...indexes)) / 2;
-      if (!staff.some(item => item !== one[0] && Math.abs(staffLanes.get(item) - center) < 1
-        && item.spans.some(s => one[0].spans.some(t => s.start < t.end && t.start < s.end)))) {
-        staffLanes.set(one[0], center);
-      }
-    }
-    const lanes = [...new Set(staffLanes.values())];
-    const firstLane = lanes.length ? Math.min(...lanes) : 0;
-    staff.forEach(item => {
-      const row = staffLanes.get(item) - firstLane;
-      const off = titleHOf(host) + dutyH + 4 + row * G.STAFF_ROW + G.STAFF_ROW / 2;
+    const staffLayout = staffLayoutByLin?.get(host.id);
+    const staffBaseY = titleHOf(host) + dutyH + 4;
+    staff.forEach((item, idx) => {
+      const relY = staffLayout?.itemOffsetY?.get(item) ?? (idx * G.STAFF_ROW + G.STAFF_ROW / 2);
+      const off = staffBaseY + relY;
+      const rawSubMap = staffLayout?.itemDutySubOffsets?.get(item);
+      const dutySubOffs = rawSubMap
+        ? new Map([...rawSubMap.entries()].map(([k, v]) => [k, staffBaseY + v]))
+        : null;
+      const dutySubRows = staffLayout?.itemDutySubRows?.get(item) || null;
       for (const span of item.spans) {
         for (const g of rootGeoms) {
           const sub = g.pieces.filter((p) => !p.stub && p.t1 > span.start + 1e-6 && p.t0 < span.end - 1e-6);
@@ -804,7 +957,8 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const fadeRight = !endAbolished && bandFadeRight && span.end >= r1 - 1e-6;
           const leftBound = prevJt && (prevJt.topChange || prevJt.botChange) ? prevJt.wb : (sub[0].x0 + (hasStartCap ? 4.8 : 1.5));
           const rightBound = nextJt && (nextJt.topChange || nextJt.botChange) ? nextJt.wa : (sub.at(-1).x1 - (fadeRight ? 0 : 2.0));
-          const capR = 6.6;
+          const subSpanW = Math.max(0, rightBound - leftBound);
+          const capR = subSpanW < 84 ? 5.2 : 6.6;
           let cx0 = Math.max(leftBound + capR, x(span.start) + (x(span.start) <= sub[0].x0 + 2 ? capR : 4));
           let cx1 = fadeRight
             ? (rightBound - capR)
@@ -814,21 +968,57 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             const mid = (Math.max(sub[0].x0, x(span.start)) + Math.min(sub.at(-1).x1, x(span.end))) / 2;
             cx0 = cx1 = mid;
           }
-          const cY = (p) => p.y + (p.topExtra || 0);
+          const cY = (p) => p.y + (p.topExtra || 0) + (p.contentPadTop || 0);
           let bends = "";
           for (let k = 0; k < sub.length - 1; k += 1) {
             const a = sub[k], b = sub[k + 1];
             const jt = g.joints[g.pieces.indexOf(a)];
             if (jt && Math.abs(cY(a) - cY(b)) > 0.01) bends += ` H${jt.wa} ${sCurve(jt.wa, cY(a) + off, jt.wb, cY(b) + off)}`;
           }
-          const widest = sub.reduce((a, b) => ((Math.min(cx1, b.x1) - Math.max(cx0, b.x0)) > (Math.min(cx1, a.x1) - Math.max(cx0, a.x0)) ? b : a));
-          const lx0 = Math.max(cx0 + 12, widest.x0), lx1 = Math.min(cx1 - (fadeRight ? 26 : 4), widest.x1);
+          const flatSpans = [];
+          for (const p of sub) {
+            const py = cY(p);
+            const prevFlat = flatSpans.at(-1);
+            if (prevFlat && Math.abs(prevFlat.y - py) <= 0.01) {
+              prevFlat.x1 = Math.max(prevFlat.x1, p.x1);
+            } else {
+              flatSpans.push({ x0: p.x0, x1: p.x1, y: py });
+            }
+          }
+          const widest = flatSpans.reduce((a, b) => ((Math.min(cx1, b.x1) - Math.max(cx0, b.x0)) > (Math.min(cx1, a.x1) - Math.max(cx0, a.x0)) ? b : a));
+          const leftIconClear = startAttested ? 7.4 : 5.6;
+          const rightCapClear = fadeRight ? 22 : (endAbolished ? 7.0 : -1.5);
+          const lx0 = Math.max(cx0 + leftIconClear, widest.x0 + 1.5);
+          const lx1 = Math.min(cx1 - rightCapClear, widest.x1 - (fadeRight ? 2 : 0.5));
+          const boundedFromEvents = (evs) => {
+            for (const ev of evs || []) {
+              for (const row of ev.rows || []) {
+                if (row.timeType === "bounded" && Number.isFinite(row.yearStart)) {
+                  const y0 = Number(row.yearStart);
+                  const y1 = Number.isFinite(row.yearEnd) ? Number(row.yearEnd) : y0;
+                  return { t0: y0, t1: y1, rawTime: String(row.time || ""), oneSided: y1 <= y0 };
+                }
+              }
+            }
+            return null;
+          };
+          const capT0 = Math.max(span.start, sub[0].t0);
+          const capT1 = Math.min(span.end, sub.at(-1).t1);
+          const capExistence = (item.existence || [])
+            .map((ex) => ({ state: ex.state, start: Math.max(capT0, ex.start), end: Math.min(capT1, ex.end) }))
+            .filter((ex) => ex.end > ex.start + 1e-4);
           capsules.push({
-            bends, item, span, off, host, x0: cx0, x1: cx1, y: cY(sub[0]) + off, yEnd: cY(sub.at(-1)) + off, fadeRight,
-            labelX: (lx0 + lx1) / 2, labelY: cY(widest) + off, labelAvail: Math.max(0, lx1 - lx0 - 8),
+            bends, item, span, off, dutySubOffs, dutySubRows, isClerk: isClerkStaff(item), host, x0: cx0, x1: cx1, y: cY(sub[0]) + off, yEnd: cY(sub.at(-1)) + off, fadeRight,
+            t0: capT0,
+            t1: capT1,
+            labelX: (lx0 + lx1) / 2, labelY: widest.y + off, labelAvail: Math.max(0, lx1 - lx0 - 1),
+            flatSpanX0: widest.x0, flatSpanX1: widest.x1,
             startAttested: startAttested && cx1 > cx0,
             endAbolished,
-            ruleKeys: [...(startAttested && cx1 > cx0 ? starts : []), ...(endAbolished && cx1 - cx0 >= 22 ? stops : [])].map(ev => ev.key),
+            startBounded: startAttested && cx1 > cx0 ? boundedFromEvents(starts) : null,
+            endBounded: endAbolished ? boundedFromEvents(stops) : null,
+            existence: capExistence,
+            ruleKeys: [...(startAttested && cx1 > cx0 ? starts : []), ...(endAbolished ? stops : [])].map(ev => ev.key),
           });
         }
       }
@@ -882,6 +1072,35 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
   const subCards = tm.undatedSubs.length ? cardRow(tm.undatedSubs, cursorY + 6, `下属机构（时间未载，${tm.undatedSubs.length} 个）：`) : null;
   if (subCards) cursorY = subCards.bottom + 8;
 
+  // 编制通道「时间未载官职」单行紧凑托盘（最多预览前数项 + 展开全部 N 职交互胶囊，避免 90 职把画布拉成超长列表）
+  const staffCards = showStaff && (tm.undatedStaff || []).length ? (() => {
+    const items = tm.undatedStaff;
+    const y = cursorY + 6;
+    const prefix = `时间未载官职（${items.length} 职）：`;
+    const cells = [];
+    let cx = plotLeft + 6 + tw(prefix, 10.5) + 8;
+    const moreText = `查看全部 ${items.length} 职 ▾`;
+    const moreW = Math.max(88, tw(moreText, 10) + 18);
+    const maxRight = plotRight - 6;
+    let hiddenCount = 0;
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      const lbl = `${it.title}${it.quota ? ` ${it.quota}员` : ""}`;
+      const w = Math.max(54, tw(lbl, 10) + 18);
+      const remaining = items.length - i;
+      const reserve = remaining > 1 ? moreW + 8 : 0;
+      if (cx + w + reserve > maxRight) {
+        hiddenCount = remaining;
+        break;
+      }
+      cells.push({ item: it, label: lbl, x: cx, y, w, h: G.CARD_H });
+      cx += w + 8;
+    }
+    const morePill = hiddenCount > 0 ? { text: moreText, x: cx, y, w: moreW, h: G.CARD_H, total: items.length } : null;
+    return { prefix, top: y, bottom: y + G.CARD_H, cells, morePill, allItems: items };
+  })() : null;
+  if (staffCards) cursorY = staffCards.bottom + 8;
+
   let xraySpec = null;
   if (xray) {
     const slices = [];
@@ -916,8 +1135,8 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     for (let i = 0; i < m; i += 1) {
       const t0 = breaks[i], t1 = breaks[i + 1];
       const tMid = (t0 + t1) / 2;
-      const sx0 = i === 0 ? x(t0) : x(t0) + gapHalfAt(t0);
-      const sx1 = i === m - 1 ? x(t1) : x(t1) - gapHalfAt(t1);
+      const sx0 = i === 0 ? x(t0) : x(t0) + seamRightAt(t0);
+      const sx1 = i === m - 1 ? x(t1) : x(t1) - seamLeftAt(t1);
       const activeDesc = [];
       for (const lin of lineages.values()) {
         const seg = segAt(lin, tMid);
@@ -943,7 +1162,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         continue;
       }
       gapSeq += 1;
-      const gx0 = x(tk) - hw, gx1 = x(tk) + hw;
+      const gx0 = x(tk) - seamLeftAt(tk), gx1 = x(tk) + seamRightAt(tk);
       const ops = [];
       for (const rg of runGeoms) {
         for (const j of rg.joints) {
@@ -978,7 +1197,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     };
   }
 
-  const ruleMarks = placeRuleMarks(tm, { x, segAt, posAt, capsules, showDuty, showStaff, titleHOf, plotLeft, plotRight });
+  const ruleMarks = placeRuleMarks(tm, { x, segAt, posAt, capsules, runGeoms, showDuty, showStaff, titleHOf, plotLeft, plotRight });
 
   // 最后统一以实际交接曲线与事件微标避让文字，避免横跨多行的线条划过官名和机构标题。
   const obstacles = [...ribbonBoxes, ...ruleMarks.map(m => m.bounds).filter(Boolean)];
@@ -1003,9 +1222,99 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
     lab.cx = placeName(lab.cx, lab.y+lab.headerH/2, tw(lab.text,13)+12, lab.x0+5, lab.x1-5);
   }
   for (const c of capsules) {
+    if (c.openStart || c.openEnd) {
+      const leftClear = c.openStart ? 1.5 : (c.startAttested ? 7.4 : 5.6);
+      const rightClear = c.openEnd ? 1.5 : (c.fadeRight ? 22 : (c.endAbolished ? 7.0 : -1.5));
+      const lx0 = Math.max(c.x0 + leftClear, (c.flatSpanX0 ?? c.x0) + 1.5);
+      const lx1 = Math.min(c.x1 - rightClear, (c.flatSpanX1 ?? c.x1) - (c.fadeRight ? 2 : 0.5));
+      c.labelX = (lx0 + lx1) / 2;
+      c.labelAvail = Math.max(0, lx1 - lx0 - 1);
+    }
     const name = c.item.title + (c.span.quota ? " " + c.span.quota + "员" : "");
     c.labelX = placeName(c.labelX, c.labelY, tw(name,9)+12, c.x0+12, c.x1-6);
     c.d = `M${c.x0},${c.y}${c.bends} H${c.x1}`;
+  }
+
+  // 方案 C · 编制同机构复置横虚线续连 + 复置窄段瘦身去省略号（严禁跨机构拉斜虚线）：
+  // 同机构多次复置的同一官职以水平雅梅紫虚线直连（自动避让途中无关机构框及未设该职的中间段），放不下全名的后续窄复置段仅保留员额；
+  // 跨机构同官职仅通过悬停高亮所有对应胶囊联动展示，不画跨机构连线。
+  const geoStaffBridges = [];
+  if (showStaff && capsules.length) {
+    const sameOrgGroups = new Map();
+    for (const c of capsules) {
+      const sk = String(c.item.official);
+      const gk = `${c.host.id}|${c.item.org}|${sk}`;
+      if (!sameOrgGroups.has(gk)) sameOrgGroups.set(gk, []);
+      sameOrgGroups.get(gk).push(c);
+    }
+    for (const grp of sameOrgGroups.values()) {
+      if (grp.length < 2) continue;
+      grp.sort((a, b) => (a.x0 - b.x0) || ((a.t0 ?? a.span.start) - (b.t0 ?? b.span.start)));
+      const linkedPrev = new Set();
+      for (let idx = 1; idx < grp.length; idx += 1) {
+        const c = grp[idx];
+        const prev = grp[idx - 1];
+        const prevEndT = prev.t1 ?? prev.span.end;
+        const curStartT = c.t0 ?? c.span.start;
+        const isDirectJoin = Boolean(prev.openEnd && c.openStart && Math.abs(prevEndT - curStartT) < 1e-3);
+        if (isDirectJoin) {
+          linkedPrev.add(idx);
+          continue;
+        }
+        // 仅连接相邻复置段：若中间本机构曾独立存续且并未设置该官职（如 986–992 三部勾院未设勾覆官），
+        // 绝不拉虚线跨越该中间段，避免虚线撞上中间段内其他官职胶囊造成「二合一」误读。
+        const hasIntermediateHostRun = runGeoms.some((rg) => (
+          rg.band.lineage.id === c.host.id
+          && rg.pieces.some((p) => !p.stub && p.t0 >= prevEndT - 1e-4 && p.t1 <= curStartT + 1e-4 && p.t1 - p.t0 > 1e-4)
+        ));
+        if (!hasIntermediateHostRun && c.x0 > prev.x1 + 6) {
+          const paths = buildBridgePaths(c.host.id, prev.x1, prev.yEnd ?? prev.y, c.x0, c.y);
+          if (paths.length) {
+            linkedPrev.add(idx);
+            geoStaffBridges.push({
+              kind: "same_org",
+              lineageId: c.host.id,
+              org: c.item.org,
+              official: c.item.official,
+              title: c.item.title,
+              isClerk: Boolean(c.isClerk),
+              t0: prevEndT,
+              t1: curStartT,
+              paths,
+            });
+          }
+        }
+      }
+      // 按“虚线续连或同职调额直连”拆成视觉连通链：每条连通链至少保证一个最宽段完整/优先展示官名，其余窄段紧致展示员额。
+      const components = [];
+      for (let idx = 0; idx < grp.length; idx += 1) {
+        if (idx === 0 || !linkedPrev.has(idx)) components.push([idx]);
+        else components.at(-1).push(idx);
+      }
+      for (const comp of components) {
+        if (comp.length < 2) {
+          grp[comp[0]].labelCompact = false;
+          continue;
+        }
+        const fitFull = new Set();
+        let bestIdx = comp[0];
+        let bestAvail = -1;
+        for (const i of comp) {
+          const c = grp[i];
+          const quotaSuffix = c.span.quota ? ` ${c.span.quota}员` : "";
+          const fullW = tw(`${c.item.title}${quotaSuffix}`, 9);
+          const capAvail = Math.max(0, c.labelAvail ?? (c.x1 - c.x0 - 12));
+          if (capAvail >= fullW) fitFull.add(i);
+          if (capAvail > bestAvail + 0.5) {
+            bestAvail = capAvail;
+            bestIdx = i;
+          }
+        }
+        for (const i of comp) {
+          grp[i].labelCompact = !(fitFull.has(i) || (!fitFull.size && i === bestIdx));
+        }
+      }
+    }
   }
 
   // ── 多宿主原位 Context 细带几何、叠卡分流总览与去向束流派生（同时支持顶层母框与原位打开的大型二级抽屉框）
@@ -1142,25 +1451,31 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const tgtList = [...tgtMap.values()];
         const dots = srcList.map(({ entry, pc }) => {
           const cy = pc.y + pc.h / 2;
-          const onWall = Math.abs(px - pc.x1) <= 4.5 || Math.abs(px - pc.x0) <= 4.5;
+          const outOfSpan = px < pc.x0 - 0.5 || px > pc.x1 + 0.5;
+          const ax = outOfSpan ? (px > pc.x1 ? pc.x1 : pc.x0) : px;
+          const onWall = outOfSpan || Math.abs(px - pc.x1) <= 4.5 || Math.abs(px - pc.x0) <= 4.5;
           const nearestTgt = tgtList.reduce((best, cur) => (
             Math.abs((cur.pc.y + cur.pc.h / 2) - cy) < Math.abs((best.pc.y + best.pc.h / 2) - cy) ? cur : best
           ), tgtList[0]);
           const dir = Math.sign((nearestTgt.pc.y + nearestTgt.pc.h / 2) - cy) || 1;
           return {
             lineageId: entry.item.lineageId, unitKey: unitOf(entry),
+            x: ax,
             y: onWall ? cy : (dir > 0 ? pc.y + pc.h : pc.y),
           };
         });
         const arrows = tgtList.map(({ entry, pc }) => {
           const cy = pc.y + pc.h / 2;
+          const outOfSpan = px < pc.x0 - 0.5 || px > pc.x1 + 0.5;
+          const ax = outOfSpan ? (px < pc.x0 ? pc.x0 : pc.x1) : px;
           const nearestSrc = srcList.reduce((best, cur) => (
             Math.abs((cur.pc.y + cur.pc.h / 2) - cy) < Math.abs((best.pc.y + best.pc.h / 2) - cy) ? cur : best
           ), srcList[0]);
           const dir = Math.sign(cy - (nearestSrc.pc.y + nearestSrc.pc.h / 2)) || 1;
           return {
             lineageId: entry.item.lineageId, unitKey: unitOf(entry),
-            y: dir > 0 ? pc.y : pc.y + pc.h,
+            x: ax,
+            y: outOfSpan ? cy : (dir > 0 ? pc.y : pc.y + pc.h),
             dir,
           };
         });
@@ -1345,11 +1660,32 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       if (!hostRuns.length) continue;
       const { laneH, laneGap, isCompressed, aboveLanes, belowLanes, aboveSections = [], belowSections = [] } = hostPlan;
 
-      // 平铺、同行、抽屉共用月级片段裁切。窄时段先退让内边距，命中宽度由场景另算。
-      const hostWindows = hostRuns.flatMap(run => {
-        const pieces = run.pieces.filter(p => !p.stub);
-        if (!pieces.length || run.x1 <= run.x0) return [];
-        return [{ start: pieces[0].t0, end: pieces.at(-1).t1, left: run.x0, right: run.x1 }];
+      // 平铺、同行、抽屉共用月级片段裁切；若宿主色带跨时段存在纵坐标跃迁（如展开后的盐铁部在 983–993 脱离三司下移），
+      // 必须按同高度稳态平台（plateau）分段切窗，确保抽屉内子条带始终紧贴宿主所在平台而不悬空横穿外部白洞。
+      const hostWindows = hostRuns.flatMap((run) => {
+        const realIndices = [];
+        run.pieces.forEach((p, idx) => { if (!p.stub) realIndices.push(idx); });
+        if (!realIndices.length || run.x1 <= run.x0) return [];
+        const out = [];
+        let grpStart = 0;
+        for (let i = 0; i < realIndices.length; i += 1) {
+          const curIdx = realIndices[i];
+          const nextIdx = i + 1 < realIndices.length ? realIndices[i + 1] : -1;
+          const jt = nextIdx >= 0 ? run.joints?.[curIdx] : null;
+          const yChanged = nextIdx >= 0 && Math.abs(run.pieces[nextIdx].y - run.pieces[curIdx].y) > 0.5;
+          if (nextIdx < 0 || yChanged) {
+            const firstIdx = realIndices[grpStart];
+            const prevJt = firstIdx > 0 ? run.joints?.[firstIdx - 1] : null;
+            const firstP = run.pieces[firstIdx], lastP = run.pieces[curIdx];
+            const left = prevJt && Math.abs(firstP.y - run.pieces[firstIdx - 1].y) > 0.5 ? prevJt.wb : firstP.x0;
+            const right = yChanged && jt ? jt.wa : lastP.x1;
+            if (right > left + 1) {
+              out.push({ start: firstP.t0, end: lastP.t1, left, right });
+            }
+            grpStart = i + 1;
+          }
+        }
+        return out;
       });
       const projectMember = (entry, yAt, boundL = -Infinity, boundR = Infinity) => {
         const { item, h } = entry;
@@ -1739,25 +2075,31 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const tgtList = [...tgtByKey.values()];
           const dots = srcList.map((s) => {
             const cy = s.y + s.h / 2;
-            const onWall = Math.abs(px - s.x1) <= 5 || Math.abs(px - s.x0) <= 5;
+            const outOfSpan = px < s.x0 - 0.5 || px > s.x1 + 0.5;
+            const ax = outOfSpan ? (px > s.x1 ? s.x1 : s.x0) : px;
+            const onWall = outOfSpan || Math.abs(px - s.x1) <= 5 || Math.abs(px - s.x0) <= 5;
             const nearest = tgtList.reduce((best, cur) => (
               Math.abs((cur.y + cur.h / 2) - cy) < Math.abs((best.y + best.h / 2) - cy) ? cur : best
             ), tgtList[0]);
             const dir = Math.sign((nearest.y + nearest.h / 2) - cy) || 1;
             return {
               lineageId: s.lineageId, unitKey: s.unitKey,
+              x: ax,
               y: onWall ? cy : (dir > 0 ? s.y + s.h : s.y),
             };
           });
           const arrows = tgtList.map((t) => {
             const cy = t.y + t.h / 2;
+            const outOfSpan = px < t.x0 - 0.5 || px > t.x1 + 0.5;
+            const ax = outOfSpan ? (px < t.x0 ? t.x0 : t.x1) : px;
             const nearest = srcList.reduce((best, cur) => (
               Math.abs((cur.y + cur.h / 2) - cy) < Math.abs((best.y + best.h / 2) - cy) ? cur : best
             ), srcList[0]);
             const dir = Math.sign(cy - (nearest.y + nearest.h / 2)) || 1;
             return {
               lineageId: t.lineageId, unitKey: t.unitKey,
-              y: dir > 0 ? t.y : t.y + t.h,
+              x: ax,
+              y: outOfSpan ? cy : (dir > 0 ? t.y : t.y + t.h),
               dir,
             };
           });
@@ -1907,8 +2249,11 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const midT = realPcs.length ? (realPcs[0].t0 + realPcs.at(-1).t1) / 2 : tm.range[0];
         const rp = posAt(root, midT);
         const rootBodyY = rp.y + (rp.topExtra || 0) + (contentH.get(root.id) || 0) + (bodyExtraAt ? bodyExtraAt(root, midT) : 0);
+        const datedAboveH = hostPlan.datedAboveH || 0;
         const datedBelowH = hostPlan.datedBelowH || 0;
-        const blockTopY = rootBodyY + hostOffsets.belowTopRel + datedBelowH + (datedBelowH > 0 ? 6 : 0);
+        const blockTopY = hostPlan.broadInAbove
+          ? rootBodyY + hostOffsets.aboveTopRel + datedAboveH + (datedAboveH > 0 ? 6 : 0)
+          : rootBodyY + hostOffsets.belowTopRel + datedBelowH + (datedBelowH > 0 ? 6 : 0);
         const baseX = widestRootRun.x0 + 10;
         const maxRight = widestRootRun.x1 - 8;
         const cells = [];
@@ -2048,8 +2393,9 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
 
   return {
     root, frames, D, topY, rootInsideY, mainBottom, contentBottom, bottom: cursorY,
-    runGeoms, renameSeams, restoreBridges, ribbons, veins, capsules: showStaff ? capsules : [],
-    callouts, supCards, subCards, ruleMarks, xray: xraySpec,
+    runGeoms, renameSeams, restoreBridges, ribbons, veins, veinBridges: geoVeinBridges,
+    capsules: showStaff ? capsules : [], staffBridges: showStaff ? geoStaffBridges : [],
+    callouts, supCards, subCards, staffCards, ruleMarks, xray: xraySpec,
     contextLayout,
     breaks, posAt, segAt, contentH, titleHOf,
     layoutMode: "v2",

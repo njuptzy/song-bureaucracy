@@ -8,7 +8,7 @@
 - 每个时间点的依据、理由、把握、模型与是否采用写入 EventTypeJudgments 追溯表；
 - 最后用 timeline_contract.migrate 同步 TimelineEvents（类型、泳道、E: 状态记录）。
 
-用法：python3 tools/post_extraction/apply_event_type_rejudge.py [--db 路径] [--dry-run]
+用法：python3 archive/db_scripts/post_extraction/apply_event_type_rejudge.py [--db 路径] [--dry-run]
 补抽新时间点（2026-11-08）：--prompt-version rejudge-v3-supp --min-timepoint-id 15877
   只写回 id 大于下限、有该版本判断的时间点，全部采用模型判断；
   已在 EventTypeJudgments 里人工核定（reviewed/kept）的不动；
@@ -21,7 +21,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "vis/backend"))
 from timeline_contract import migrate  # noqa: E402
 

@@ -237,6 +237,29 @@ export function compareTimelineEvents(a, b, positions) {
   return (a.item?.sort_order ?? 0) - (b.item?.sort_order ?? 0);
 }
 
+/** 仅对当前主体已筛选的记载分组。相同引文下的静态名单只折叠显示，不生成历史事件。 */
+export function groupTimelineRecords(events, citations = {}) {
+  const groups = new Map();
+  for (const event of events) {
+    const { item, id } = event;
+    const owner = item.inheritedFrom?.collectiveId ?? item.entity_id ?? null;
+    let key = ['point', id];
+    if (item.event_id != null && item.event_id !== '') {
+      key = ['event', owner, item.event_id];
+    } else if (item.lifecycle_effect === 'attest' && item.event_type === 'record') {
+      const rows = citations[`T${id}`] || [];
+      if (rows.length && rows.every(row => row.dict_entry_id != null && row.quotation?.trim() && !row.conflict_flag)) {
+        const evidence = rows.map(row => JSON.stringify([row.dict_entry_id, row.citation, row.quotation])).sort();
+        key = ['source', owner, item.raw_time, item.time_type, item.year_start, item.year_end, item.sort_order, evidence];
+      }
+    }
+    const signature = JSON.stringify(key);
+    if (!groups.has(signature)) groups.set(signature, []);
+    groups.get(signature).push(event);
+  }
+  return [...groups.values()];
+}
+
 /** Cache derived records by dataset identity, preserving draft identifiers. */
 export function createEntityTimelineCache(getData) {
 let stripInheritedCache = { data: null, map: new Map() };
@@ -561,7 +584,7 @@ export function layoutTimelineEmperorLabels(reigns, xOf, options = {}) {
 }
 
 /** Canonical events drive all four lanes. No source-text or lifecycle guessing. */
-export const CONTRACT_EVENT_LABELS = {establish:'设置',restore:'复置',abolish:'结束',rename:'改名',reorganize:'改制',merge:'合入',incorporate:'并入',split:'分出',affiliation_start:'隶属开始',affiliation_end:'隶属结束',affiliation_change:'隶属变化',staffing_change:'员额变化',duty_change:'职责变化',duty_transfer:'职责转移',observed:'见存',unclassified:'待归类'};
+export const CONTRACT_EVENT_LABELS = {establish:'设置',restore:'复置',abolish:'结束',rename:'改名',reorganize:'改制',merge:'合入',incorporate:'并入',split:'分出',affiliation_start:'隶属开始',affiliation_end:'隶属结束',affiliation_change:'隶属变化',staffing_change:'员额变化',duty_change:'职责变化',duty_shared:'共同掌管',grade_change:'品级变化',nature_change:'性质变化',attribute_change:'属性变化',duty_transfer:'职责转移',observed:'见存',unclassified:'待归类'};
 export const CONTRACT_LANES = [{id:'evolution',title:'机构演变'},{id:'affiliation',title:'隶属关系'},{id:'staff',title:'官吏编制'},{id:'duty',title:'职责变化'}];
 /**
  * 将可能为 JSON 字符串或数组的字段安全解析为数组。

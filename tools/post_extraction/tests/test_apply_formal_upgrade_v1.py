@@ -277,6 +277,167 @@ class TestApplyFormalUpgradeV1(unittest.TestCase):
             # comp_1:D1 与 comp_1:D2 绝不可被传递合并，最终至少保留 2 项规范职事
             self.assertEqual(res["verification"]["table_counts"]["Duties"], 2)
 
+    def test_recompute_canonical_entities_handles_composite_taboo_jilu_and_homonym_bridges(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        conn.executescript("""
+            CREATE TABLE Entities (
+                id INTEGER PRIMARY KEY, title TEXT, type TEXT, quotation TEXT,
+                canonical_entity_id INTEGER, identity_note TEXT
+            );
+            CREATE TABLE Timepoints (
+                id INTEGER PRIMARY KEY, entity_id INTEGER, time TEXT, event TEXT,
+                event_type TEXT, attr_officer_class TEXT
+            );
+            CREATE TABLE Relationships (
+                id INTEGER PRIMARY KEY, subject_id INTEGER, object_id INTEGER,
+                relation_type TEXT, relation_subtype TEXT, change_type TEXT
+            );
+            CREATE TABLE NormalizedTimes (
+                timepoint_id INTEGER PRIMARY KEY, time_type TEXT, year_start INTEGER,
+                month INTEGER, day INTEGER
+            );
+
+            -- 1. 复合标签 1:1 机构改名：御药院 <-> 内药局（应合并）
+            INSERT INTO Entities VALUES (1, '御药院', '机构', '', NULL, NULL);
+            INSERT INTO Entities VALUES (2, '内药局', '机构', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (101, 1, '北宋崇宁二年五月九日', '改名内药局', 'rename', NULL);
+            INSERT INTO Timepoints VALUES (102, 2, '北宋崇宁二年五月九日', '由御药院改名', 'rename', NULL);
+            INSERT INTO NormalizedTimes VALUES (101, 'exact', 1103, 5, 9);
+            INSERT INTO NormalizedTimes VALUES (102, 'exact', 1103, 5, 9);
+            INSERT INTO Relationships VALUES (1001, 101, 102, '前后演变', '演变·改称', '改名、机构职事移交与共掌');
+
+            -- 2. 避讳冠词同词干 1->2 改称（应合并）vs 真 1->2 分拆（不得合并）
+            INSERT INTO Entities VALUES (10, '勾当御药院', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (11, '干办御药院', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (12, '主管御药院', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (110, 10, '北宋元丰改制后', '四员', 'record', 'chaiqian');
+            INSERT INTO Timepoints VALUES (111, 11, '南宋', '避高宗讳改称', 'rename', 'chaiqian');
+            INSERT INTO Timepoints VALUES (112, 12, '南宋', '改称主管御药院', 'rename', 'zhishi');
+            INSERT INTO Relationships VALUES (1010, 110, 111, '前后演变', '演变·改称', '官职改称');
+            INSERT INTO Relationships VALUES (1011, 110, 112, '前后演变', '演变·改称', '官职改称');
+
+            INSERT INTO Entities VALUES (13, '枢密院编修文字', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (14, '书令史', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (15, '守当官', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (113, 13, '南宋嘉定五年', '分改', 'rename', 'clerk');
+            INSERT INTO Timepoints VALUES (114, 14, '南宋嘉定五年', '改称', 'rename', 'clerk');
+            INSERT INTO Timepoints VALUES (115, 15, '南宋嘉定五年', '改称', 'rename', 'clerk');
+            INSERT INTO Relationships VALUES (1012, 113, 114, '前后演变', '演变·改称', '官职改称');
+            INSERT INTO Relationships VALUES (1013, 113, 115, '前后演变', '演变·改称', '官职改称');
+
+            -- 3. 职事官 <-> 纯寄禄阶官（给事中 vs 通议大夫）与跨机构职事移交（判太常礼院 vs 判太常寺）不得合并
+            INSERT INTO Entities VALUES (20, '给事中', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (21, '通议大夫', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (120, 20, '北宋元丰三年九月', '本官阶易为通议大夫', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (121, 20, '北宋元丰五年', '掌门下省封驳', 'record', 'zhishi');
+            INSERT INTO Timepoints VALUES (122, 21, '北宋元丰三年九月', '换给事中', 'rename', 'jilu');
+            INSERT INTO Relationships VALUES (1020, 120, 122, '前后演变', '演变·改称', '官职改称');
+
+            INSERT INTO Entities VALUES (22, '判太常礼院', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (23, '判太常寺', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (123, 22, '北宋康定元年十一月', '改判寺', 'rename', 'chaiqian');
+            INSERT INTO Timepoints VALUES (124, 23, '北宋康定元年十一月', '兼礼仪事', 'rename', 'chaiqian');
+            INSERT INTO Relationships VALUES (1021, 123, 124, '前后演变', '演变·改称', '官职改称、官职职事移交与共掌');
+
+            -- 4. 跨期同名复用桥节点：左藏南库（北宋->左藏东库；南宋 御前桩管激赏库->左藏南库->左藏西上库->封桩下库）
+            INSERT INTO Entities VALUES (30, '左藏南库', '机构', '', NULL, NULL);
+            INSERT INTO Entities VALUES (31, '左藏东库', '机构', '', NULL, NULL);
+            INSERT INTO Entities VALUES (32, '御前桩管激赏库', '机构', '', NULL, NULL);
+            INSERT INTO Entities VALUES (33, '左藏西上库', '机构', '', NULL, NULL);
+            INSERT INTO Entities VALUES (34, '封桩下库', '机构', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (130, 30, '北宋大中祥符八年', '分置', 'split', NULL);
+            INSERT INTO Timepoints VALUES (131, 31, '北宋政和六年', '改名左藏东库', 'rename', NULL);
+            INSERT INTO Timepoints VALUES (132, 32, '南宋绍兴三十二年', '激赏库', 'record', NULL);
+            INSERT INTO Timepoints VALUES (133, 30, '南宋隆兴元年', '由激赏库改名', 'rename', NULL);
+            INSERT INTO Timepoints VALUES (134, 30, '南宋淳熙十年', '改隶户部', 'affiliation_change', NULL);
+            INSERT INTO Timepoints VALUES (135, 33, '南宋淳熙十二年', '由左藏南库改名', 'rename', NULL);
+            INSERT INTO Timepoints VALUES (136, 34, '南宋绍熙元年', '由左藏西上库改名', 'rename', NULL);
+            INSERT INTO NormalizedTimes VALUES (130, 'exact', 1015, NULL, NULL);
+            INSERT INTO NormalizedTimes VALUES (131, 'exact', 1116, NULL, NULL);
+            INSERT INTO NormalizedTimes VALUES (132, 'exact', 1162, NULL, NULL);
+            INSERT INTO NormalizedTimes VALUES (133, 'exact', 1163, NULL, NULL);
+            INSERT INTO NormalizedTimes VALUES (134, 'exact', 1183, NULL, NULL);
+            INSERT INTO NormalizedTimes VALUES (135, 'exact', 1185, NULL, NULL);
+            INSERT INTO NormalizedTimes VALUES (136, 'exact', 1190, NULL, NULL);
+            INSERT INTO Relationships VALUES (1030, 130, 131, '前后演变', '演变·改称', '改名');
+            INSERT INTO Relationships VALUES (1031, 132, 133, '前后演变', '演变·改称', '改名');
+            INSERT INTO Relationships VALUES (1032, 134, 135, '前后演变', '演变·改称', '改名');
+            INSERT INTO Relationships VALUES (1033, 135, 136, '前后演变', '演变·改称', '改名');
+
+            -- 5. 纯寄禄阶官同日名号递补：政和六年 假承务郎->登仕郎->修职郎（三者不可串并）
+            --    与政和二年内侍借名：西头供奉官->秉义郎、西头供奉官->左侍禁->忠训郎（两组必须各自保持独立）
+            INSERT INTO Entities VALUES (40, '假承务郎', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (41, '登仕郎', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (42, '修职郎', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (140, 40, '北宋政和六年十一月', '改登仕郎', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (141, 41, '北宋政和六年十一月', '登仕郎阶', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (142, 42, '北宋政和六年十一月', '由登仕郎改', 'rename', 'jilu');
+            INSERT INTO NormalizedTimes VALUES (140, 'exact', 1116, 11, NULL);
+            INSERT INTO NormalizedTimes VALUES (141, 'exact', 1116, 11, NULL);
+            INSERT INTO NormalizedTimes VALUES (142, 'exact', 1116, 11, NULL);
+            INSERT INTO Relationships VALUES (1040, 140, 141, '前后演变', '演变·改称', '官职改称');
+            INSERT INTO Relationships VALUES (1041, 141, 142, '前后演变', '演变·改称', '官职改称');
+
+            INSERT INTO Entities VALUES (50, '西头供奉官', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (51, '秉义郎', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (52, '左侍禁', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (53, '忠训郎', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (150, 50, '北宋政和二年九月二十五日', '武阶易秉义郎', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (151, 51, '北宋政和二年九月二十五日', '由西头供奉官改', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (152, 50, '北宋政和二年九月', '内侍借名左侍禁', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (153, 52, '北宋政和二年九月', '承接内侍名', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (154, 52, '北宋政和二年九月二十五日', '武阶易忠训郎', 'rename', 'jilu');
+            INSERT INTO Timepoints VALUES (155, 53, '北宋政和二年九月二十五日', '由左侍禁改', 'rename', 'jilu');
+            INSERT INTO NormalizedTimes VALUES (150, 'exact', 1112, 9, 25);
+            INSERT INTO NormalizedTimes VALUES (151, 'exact', 1112, 9, 25);
+            INSERT INTO NormalizedTimes VALUES (152, 'exact', 1112, 9, NULL);
+            INSERT INTO NormalizedTimes VALUES (153, 'exact', 1112, 9, NULL);
+            INSERT INTO NormalizedTimes VALUES (154, 'exact', 1112, 9, 25);
+            INSERT INTO NormalizedTimes VALUES (155, 'exact', 1112, 9, 25);
+            INSERT INTO Relationships VALUES (1050, 150, 151, '前后演变', '演变·改称', '官职改称');
+            INSERT INTO Relationships VALUES (1051, 152, 153, '前后演变', '演变·改称', '官职改称');
+            INSERT INTO Relationships VALUES (1052, 154, 155, '前后演变', '演变·改称', '官职改称');
+
+            -- 6. 非主体演变边去噪：同 TP 另有 职掌·移交 边，不应阻止纯 1:1 改称归并
+            INSERT INTO Entities VALUES (60, '守阙进奏官', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (61, '拣中副知', '官职', '', NULL, NULL);
+            INSERT INTO Entities VALUES (62, '无关官职', '官职', '', NULL, NULL);
+            INSERT INTO Timepoints VALUES (160, 60, '北宋咸平四年九月', '改名拣中副知', 'rename', 'clerk');
+            INSERT INTO Timepoints VALUES (161, 61, '北宋咸平四年九月', '由守阙进奏官改', 'rename', 'clerk');
+            INSERT INTO Timepoints VALUES (162, 62, '北宋咸平四年九月', '职事移交', 'duty_transfer', 'clerk');
+            INSERT INTO Relationships VALUES (1060, 160, 161, '前后演变', '演变·改称', '官职改称');
+            INSERT INTO Relationships VALUES (1061, 160, 162, '前后演变', '职掌·移交', '官职职事移交与共掌');
+        """)
+
+        P4.recompute_canonical_entities(conn)
+        canons = dict(conn.execute("SELECT id, canonical_entity_id FROM Entities").fetchall())
+        notes = dict(conn.execute("SELECT id, identity_note FROM Entities").fetchall())
+
+        # 1. 御药院 <-> 内药局 归并
+        self.assertEqual(canons[1], canons[2])
+        # 2. 勾当/干办/主管御药院 归并；枢密院编修文字 1->2 分拆不归并
+        self.assertEqual(canons[10], canons[11])
+        self.assertEqual(canons[10], canons[12])
+        self.assertEqual(len({canons[13], canons[14], canons[15]}), 3)
+        # 3. 给事中 != 通议大夫；判太常礼院 != 判太常寺
+        self.assertNotEqual(canons[20], canons[21])
+        self.assertNotEqual(canons[22], canons[23])
+        # 4. 左藏南库跨期桥断开：左藏东库不与南宋三库串并；左藏西上库 <-> 封桩下库保持归并；E30 获注 identity_note
+        self.assertNotEqual(canons[31], canons[30])
+        self.assertNotEqual(canons[31], canons[32])
+        self.assertNotEqual(canons[31], canons[33])
+        self.assertEqual(canons[33], canons[34])
+        self.assertIn("跨期同名异体", notes[30] or "")
+        # 5. 登仕郎递补三者分开；西头供奉官=秉义郎、左侍禁=忠训郎且两组不串并
+        self.assertEqual(len({canons[40], canons[41], canons[42]}), 3)
+        self.assertEqual(canons[50], canons[51])
+        self.assertEqual(canons[52], canons[53])
+        self.assertNotEqual(canons[50], canons[52])
+        # 6. 非主体边去噪：守阙进奏官 <-> 拣中副知 归并
+        self.assertEqual(canons[60], canons[61])
+        self.assertNotEqual(canons[60], canons[62])
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -306,6 +306,132 @@ class TestAtomicDerivation(unittest.TestCase):
                 self.assertIn(col, tp_cols)
             self.assertIn("suggested_relation_subtype", rel_cols)
 
+    def test_prevent_companion_rename_bleed_on_relations_and_timepoints(self) -> None:
+        # 1. R14456: 御药院 -> 尚药局 伴随 Rename(御药院->内药局) 不得误标为 演变·改称
+        p_r14456 = {
+            "status": "song_change",
+            "axis_a": [], "axis_b": [],
+            "axis_c": [
+                {"op": "Revoke", "edge_type": "E_D", "holder": "御药院", "duty": "供御汤药事", "duty_scope_change": "transfer"},
+                {"op": "Assign", "edge_type": "E_D", "holder": "尚药局", "duty": "供御汤药事", "duty_scope_change": "transfer"},
+            ],
+            "axis_d": [{"op": "Rename", "entity_type": "institution", "target": "御药院", "attr": "name", "from_val": "御药院", "to_val": "内药局"}],
+            "quotes": ["御药院供御汤药事划归尚药局"],
+        }
+        res_r14456 = A.derive_subtypes_for_relation(
+            p_r14456, source_title="御药院", target_title="尚药局",
+            haystacks=["崇宁二年五月九日，诏改御药院为内药局，因御药院供御汤药事划归尚药局"],
+            entity_type="机构",
+        )
+        self.assertEqual(res_r14456["focal_subtypes"], ["机构职事移交与共掌"])
+        self.assertEqual(res_r14456["suggested_relation_subtype"], "职掌·移交")
+
+        # 2. R14478: 太常礼院 -> 太常寺 不得因官职改称(判礼院事->判太常寺事)被判为 机构改名/演变·改称
+        p_r14478 = {
+            "status": "song_change",
+            "axis_a": [], "axis_b": [],
+            "axis_c": [
+                {"op": "Revoke", "edge_type": "E_D", "holder": "太常礼院", "duty": "礼仪事", "duty_scope_change": "transfer"},
+                {"op": "Assign", "edge_type": "E_D", "holder": "太常寺", "duty": "礼仪事", "duty_scope_change": "transfer"},
+            ],
+            "axis_d": [{"op": "Rename", "entity_type": "office", "target": "判太常寺事", "attr": "name", "from_val": "判礼院事", "to_val": "判太常寺事"}],
+            "quotes": ["判太常寺事兼礼仪事"],
+        }
+        res_r14478 = A.derive_subtypes_for_relation(
+            p_r14478, source_title="太常礼院", target_title="太常寺",
+            haystacks=["康定元年十一月改判太常寺事兼礼仪事"], entity_type="机构",
+        )
+        self.assertEqual(res_r14478["focal_subtypes"], ["机构职事移交与共掌"])
+        self.assertEqual(res_r14478["suggested_relation_subtype"], "职掌·移交")
+
+        # 3. R12928: 盐铁 -> 左计司 不得因他司改名(三司->总计司)被判为 演变·改称
+        p_r12928 = {
+            "status": "song_change",
+            "axis_a": [{"op": "Add", "entity_type": "institution", "sources": [], "targets": ["左计司"]}],
+            "axis_b": [{"op": "Attach", "edge_scope": "inst_to_inst", "parent": "总计司", "child": "左计司", "is_sub_creation": True}],
+            "axis_c": [],
+            "axis_d": [{"op": "Rename", "entity_type": "institution", "target": "三司", "attr": "name", "from_val": "三司", "to_val": "总计司"}],
+            "quotes": ["十月置左、右计司"],
+        }
+        res_r12928 = A.derive_subtypes_for_relation(
+            p_r12928, source_title="盐铁", target_title="左计司",
+            haystacks=["淳化四年十月置左、右计司，三司改名为总计司"], entity_type="机构",
+        )
+        self.assertNotIn("机构改名", res_r12928["focal_subtypes"])
+        self.assertNotEqual(res_r12928["suggested_relation_subtype"], "演变·改称")
+
+        # 4. 正向对照 R9249: 勾当御药院 -> 主管御药院 须保持 官职改称 / 演变·改称
+        p_r9249 = {
+            "status": "song_change",
+            "axis_a": [], "axis_b": [], "axis_c": [],
+            "axis_d": [{"op": "Rename", "entity_type": "office", "target": "管勾御药院", "attr": "name", "from_val": "管勾御药院", "to_val": "主管御药院"}],
+            "quotes": ["南宋时，改管勾御药院为主管御药院"],
+        }
+        res_r9249 = A.derive_subtypes_for_relation(
+            p_r9249, source_title="勾当御药院", target_title="主管御药院",
+            haystacks=["南宋时，改管勾御药院为主管御药院"], entity_type="官职",
+        )
+        self.assertEqual(res_r9249["suggested_relation_subtype"], "演变·改称")
+
+        # 5. TP3931: 改隶殿中省（大部职事归隶殿中省）不得因段落伴随改名覆盖成 rename
+        p_tp3931 = {
+            "status": "song_change",
+            "focal_lifecycle_effect": "attest",
+            "focal_duty_state": "residual",
+            "axis_a": [],
+            "axis_b": [
+                {"op": "Detach", "edge_scope": "inst_to_inst", "parent": "入内内侍省", "child": "御药院"},
+                {"op": "Attach", "edge_scope": "inst_to_inst", "parent": "殿中省", "child": "御药院"},
+            ],
+            "axis_c": [
+                {"op": "Revoke", "edge_type": "E_D", "holder": "御药院", "duty": "大部职事", "duty_scope_change": "transfer"},
+                {"op": "Assign", "edge_type": "E_D", "holder": "殿中省", "duty": "大部职事", "duty_scope_change": "transfer"},
+            ],
+            "axis_d": [{"op": "Rename", "entity_type": "institution", "target": "御药院", "attr": "name", "from_val": "御药院", "to_val": "内药局"}],
+            "quotes": ["崇宁二年二月其大部职事归隶殿中省"],
+        }
+        res_tp3931 = A.derive_subtypes_for_timepoint(
+            p_tp3931, focal_title="御药院", focal_type="机构",
+            haystacks=["崇宁二年二月其大部职事归隶殿中省"],
+            old_event_type="affiliation_change",
+            event_text="改隶殿中省（大部职事归隶殿中省）",
+        )
+        self.assertEqual(res_tp3931["suggested_event_type"], "affiliation_change")
+        self.assertNotIn("机构改名", res_tp3931["focal_subtypes"])
+
+        # 6. 机构时间点上的下属官职改称（如 TP2088 判院官改称监院官）不得把机构本身标为 rename
+        p_inst_off_ren = {
+            "status": "song_change",
+            "focal_lifecycle_effect": "attest",
+            "axis_a": [], "axis_b": [], "axis_c": [],
+            "axis_d": [{"op": "Rename", "entity_type": "office", "target": "登闻鼓院判院官", "attr": "name", "from_val": "判院官", "to_val": "监院官"}],
+            "quotes": ["南宋初判院官改称监院官"],
+        }
+        res_inst_off = A.derive_subtypes_for_timepoint(
+            p_inst_off_ren, focal_title="登闻鼓院", focal_type="机构",
+            haystacks=["南宋初判院官改称监院官"],
+            old_event_type="staffing_change",
+            event_text="判院官改称监院官",
+        )
+        self.assertEqual(res_inst_off["suggested_event_type"], "staffing_change")
+
+        # 7. 正向对照 TP3934: 明确写“改名内药局”必须保持 rename
+        p_tp3934 = {
+            "status": "song_change",
+            "focal_lifecycle_effect": "attest",
+            "axis_a": [], "axis_b": [], "axis_c": [],
+            "axis_d": [{"op": "Rename", "entity_type": "institution", "target": "御药院", "attr": "name", "from_val": "御药院", "to_val": "内药局"}],
+            "quotes": ["诏改御药院为内药局"],
+        }
+        res_tp3934 = A.derive_subtypes_for_timepoint(
+            p_tp3934, focal_title="御药院", focal_type="机构",
+            haystacks=["诏改御药院为内药局"],
+            old_event_type="rename",
+            event_text="改名内药局",
+        )
+        self.assertEqual(res_tp3934["suggested_event_type"], "rename")
+        self.assertEqual(res_tp3934["focal_subtypes"], ["机构改名"])
+
 
 if __name__ == "__main__":
     unittest.main()

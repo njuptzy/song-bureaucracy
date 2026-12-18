@@ -31,14 +31,24 @@ export function sCurveYAt(xa, ya, xb, yb, xq) {
 export function solvePortFlows(tm, st, { x, GEO }) {
   const G = GEO;
   const lineages = tm.lineages;
-  const { breaks, posAt, segAt, contentH, activeMerges, activeSplits, showDuty } = st;
+  const { breaks, posAt, segAt, contentH, activeMerges, activeSplits, showDuty, branchWeightAt } = st;
 
   const bundles = reorganizationBundles(tm.transitions);
   const reorgBundleMoments = new Set(bundles.map(group => group[0].moment.toFixed(3)));
   const bundled = new Set(bundles.flat());
 
   const needsTransitionGap = (tk) => {
-    if (tm.transitions.some((tr) => Math.abs(tr.moment - tk) < 1e-3)) return true;
+    const hasVisibleTr = tm.transitions.some((tr) => {
+      if (Math.abs(tr.moment - tk) >= 1e-3) return false;
+      const u = lineages.get(tr.source), v = lineages.get(tr.target);
+      if (!u || !v) return false;
+      if (tr.shape === "duty" || tr.shape === "duty_shared") {
+        return Boolean(showDuty && (segAt(u, tk - 1e-4) || segAt(u, tk + 1e-4)) && (segAt(v, tk - 1e-4) || segAt(v, tk + 1e-4)));
+      }
+      if (u.id === v.id) return false;
+      return Boolean((segAt(u, tk - 1e-4) || segAt(u, tk + 1e-4)) && (segAt(v, tk - 1e-4) || segAt(v, tk + 1e-4)));
+    });
+    if (hasVisibleTr) return true;
     if (activeMerges.some((m) => Number.isFinite(m.end) && Math.abs(m.end - tk) < 1e-3)) return true;
     for (const lin of lineages.values()) {
       if (lin.segments.some((s) => s.stub && Math.abs(s.start - tk) < 1e-3)) {
@@ -87,32 +97,78 @@ export function solvePortFlows(tm, st, { x, GEO }) {
 
   // 1) 计算每个结构断点 tk 的全局统一交界缝半宽 hw(tk)
   const needsGapArr = breaks.map((tk, idx) => (idx > 0 && idx < breaks.length - 1 ? needsTransitionGap(tk) : false));
+  const activeGapCount = needsGapArr.filter(Boolean).length;
+  const totalPlotSpan = breaks.length >= 2 ? Math.max(1, x(breaks.at(-1)) - x(breaks[0])) : 0;
+  // 当高频分合导致一屏内交界缝 >= 6 条时，按平均切片槽宽收紧弯道占比，把横向空间还给稳态条带文字（编制与职事）
+  const isDenseTransitions = activeGapCount >= 6 && totalPlotSpan > 0;
+  const avgSlotPx = isDenseTransitions ? totalPlotSpan / (activeGapCount + 1) : Infinity;
+  const denseHalfCap = isDenseTransitions ? Math.max(9.5, Math.min(42, avgSlotPx * 0.165)) : Infinity;
+  const denseRatioCap = isDenseTransitions ? Math.max(0.16, Math.min(0.32, avgSlotPx / 360)) : 1;
   const halfWidthByBreak = new Map();
+  const seamLeftByBreak = new Map();
+  const seamRightByBreak = new Map();
+  const seamAnchorByBreak = new Map();
   for (let i = 1; i < breaks.length - 1; i += 1) {
     const tk = breaks[i];
+    const key = tk.toFixed(5);
     if (!needsGapArr[i]) {
-      halfWidthByBreak.set(tk.toFixed(5), 0);
+      halfWidthByBreak.set(key, 0);
+      seamLeftByBreak.set(key, 0);
+      seamRightByBreak.set(key, 0);
+      seamAnchorByBreak.set(key, "center");
       continue;
     }
     const leftPx = x(tk) - x(breaks[i - 1]);
     const rightPx = x(breaks[i + 1]) - x(tk);
     const maxDy = maxTransitionDropAt(tk);
     const isBundle = reorgBundleMoments.has(tk.toFixed(3));
+    const trsAtTk = tm.transitions.filter((tr) => Math.abs(tr.moment - tk) < 1e-3);
     const hasCompoundDuty = showDuty
-      && tm.transitions.some((tr) => (tr.shape === "duty" || tr.shape === "duty_shared") && Math.abs(tr.moment - tk) < 1e-3)
+      && trsAtTk.some((tr) => tr.shape === "duty" || tr.shape === "duty_shared")
       && [...lineages.values()].some((lin) => {
         const sa = segAt(lin, tk - 1e-4), sb = segAt(lin, tk + 1e-4);
         return sa && sb && Math.abs(posAt(lin, tk - 1e-4).y - posAt(lin, tk + 1e-4).y) > 8;
       });
-    const hasSplitOrMerge = tm.transitions.some((tr) => tr.shape === "split_out" && Math.abs(tr.moment - tk) < 1e-3)
+    const hasSplitOrMerge = trsAtTk.some((tr) => tr.shape === "split_out")
       || activeMerges.some((m) => Math.abs(m.start - tk) < 1e-3 || Math.abs(m.end - tk) < 1e-3);
     const changesParent = [...lineages.values()].some(lin => {
       const sa = segAt(lin, tk - 1e-4), sb = segAt(lin, tk + 1e-4);
       return sa && sb && sa.container !== sb.container;
     });
-    const structural = tm.transitions.some(tr => ["reorganize", "split_whole", "merge_synth"].includes(tr.shape)
-      && Math.abs(tr.moment - tk) < 1e-3);
-    const desiredHalf = isBundle
+    const structural = trsAtTk.some(tr => ["reorganize", "split_whole", "merge_synth"].includes(tr.shape));
+    const hasRenamedSplitSource = trsAtTk.some((tr) => {
+      const u = lineages.get(tr.source), v = lineages.get(tr.target);
+      if (!u || !v || u.id === v.id) return false;
+      const uBefore = segAt(u, tk - 1e-4), uAfter = segAt(u, tk + 1e-4);
+      const vBefore = segAt(v, tk - 1e-4), vAfter = segAt(v, tk + 1e-4);
+      if (!uBefore || !uAfter || uBefore.entityId === uAfter.entityId) return false;
+      const rule = classifyTransitionPortRule(tr, {
+        srcAliveBefore: true,
+        srcAliveAfter: true,
+        tgtAliveBefore: Boolean(vBefore),
+        tgtAliveAfter: Boolean(vAfter),
+      });
+      return rule?.portMode === "split_out";
+    });
+    const hasOnlyOutwardAtTk = !isBundle && !changesParent
+      && !activeMerges.some((m) => Math.abs(m.start - tk) < 1e-3)
+      && trsAtTk.every((tr) => {
+        if (tr.shape === "duty" || tr.shape === "duty_shared") return true;
+        const u = lineages.get(tr.source), v = lineages.get(tr.target);
+        if (!u || !v || u.id === v.id) return true;
+        const uBefore = segAt(u, tk - 1e-4), uAfter = segAt(u, tk + 1e-4);
+        const vBefore = segAt(v, tk - 1e-4), vAfter = segAt(v, tk + 1e-4);
+        const rule = classifyTransitionPortRule(tr, {
+          srcAliveBefore: Boolean(uBefore),
+          srcAliveAfter: Boolean(uAfter),
+          tgtAliveBefore: Boolean(vBefore),
+          tgtAliveAfter: Boolean(vAfter),
+        });
+        return !rule || rule.portMode === "split_out";
+      });
+    const isLeftAnchored = hasRenamedSplitSource && hasOnlyOutwardAtTk;
+
+    const rawDesiredHalf = isBundle
       ? Math.min(28, Math.max(16, maxDy * 0.16))
       : (changesParent || structural)
         ? Math.min(42, Math.max(G.TITLE_H, maxDy * 0.45))
@@ -123,13 +179,40 @@ export function solvePortFlows(tm, st, { x, GEO }) {
           : maxDy > 80
             ? Math.min(42, Math.max(16, maxDy * 0.14))
             : Math.min(16, Math.max(9.5, maxDy * 0.14));
-    const baseRatio = isBundle ? 0.30 : (structural || hasSplitOrMerge || hasCompoundDuty) ? 0.32 : (maxDy > 80 ? 0.34 : 0.23);
-    const leftRatio = !needsGapArr[i - 1] && (structural || hasSplitOrMerge || maxDy > 80) ? 0.44 : baseRatio;
-    const rightRatio = !needsGapArr[i + 1] && (structural || hasSplitOrMerge || maxDy > 80) ? 0.44 : baseRatio;
-    const hw = Math.max(3, Math.min(desiredHalf, leftPx * leftRatio, rightPx * rightRatio));
-    halfWidthByBreak.set(tk.toFixed(5), hw);
+    const tallStructFlow = (structural || changesParent) && maxDy > 140;
+    const effDenseHalfCap = tallStructFlow ? Math.max(denseHalfCap, Math.min(31, avgSlotPx * 0.28)) : denseHalfCap;
+    const effDenseRatioCap = tallStructFlow ? Math.max(denseRatioCap, 0.33) : denseRatioCap;
+    const desiredHalf = Math.min(rawDesiredHalf, effDenseHalfCap);
+    const rawBaseRatio = isBundle ? 0.30 : (structural || hasSplitOrMerge || hasCompoundDuty) ? 0.34 : (changesParent && maxDy > 140 ? 0.33 : maxDy > 80 ? 0.34 : 0.23);
+    const baseRatio = Math.min(rawBaseRatio, effDenseRatioCap);
+    const edgeRatio = Math.min(0.44, effDenseRatioCap * 1.35);
+    const leftSubYear = tallStructFlow && (tk - breaks[i - 1]) < 0.45;
+    const rightSubYear = tallStructFlow && (breaks[i + 1] - tk) < 0.45;
+    const subYearRatio = Math.min(0.41, Math.max(baseRatio, 0.40));
+    const leftRatio = !needsGapArr[i - 1] && (structural || hasSplitOrMerge || maxDy > 80)
+      ? edgeRatio : (leftSubYear ? subYearRatio : baseRatio);
+    const rightRatio = !needsGapArr[i + 1] && (structural || hasSplitOrMerge || maxDy > 80)
+      ? edgeRatio : (rightSubYear ? subYearRatio : baseRatio);
+    if (isLeftAnchored) {
+      // 改名续存与分出独立同刻发生时：全部触发起口钉死在 x(tk)（改名竖虚线），分出流带从 x(tk) 向右平滑展开至 wb，
+      // 彻底消除 wa / xm / wb 三处错位。
+      const rightSpan = Math.max(6, Math.min(56, 2 * desiredHalf, rightPx * Math.min(0.32, rightRatio * 1.15)));
+      seamLeftByBreak.set(key, 0);
+      seamRightByBreak.set(key, rightSpan);
+      seamAnchorByBreak.set(key, "left");
+      halfWidthByBreak.set(key, rightSpan / 2);
+    } else {
+      const hw = Math.max(3, Math.min(desiredHalf, leftPx * leftRatio, rightPx * rightRatio));
+      seamLeftByBreak.set(key, hw);
+      seamRightByBreak.set(key, hw);
+      seamAnchorByBreak.set(key, "center");
+      halfWidthByBreak.set(key, hw);
+    }
   }
   const gapHalfAt = (t) => halfWidthByBreak.get((+t).toFixed(5)) ?? 0;
+  const seamLeftAt = (t) => seamLeftByBreak.get((+t).toFixed(5)) ?? 0;
+  const seamRightAt = (t) => seamRightByBreak.get((+t).toFixed(5)) ?? 0;
+  const seamAnchorAt = (t) => seamAnchorByBreak.get((+t).toFixed(5)) ?? "center";
 
   // 2) 在每个有跨轨结构流或复置释放的断点 tk 上，统一收集结构流请求并对左右截面执行竖向端口切分
   const breakKey = (t) => (+t).toFixed(3);
@@ -144,10 +227,12 @@ export function solvePortFlows(tm, st, { x, GEO }) {
 
   for (let i = 1; i < breaks.length - 1; i += 1) {
     const tk = breaks[i];
-    const hw = gapHalfAt(tk);
+    const lg = seamLeftAt(tk), rg = seamRightAt(tk);
+    const hw = (lg + rg) / 2;
     if (hw <= 0) continue;
+    const anchor = seamAnchorAt(tk);
     const xm = x(tk);
-    const wa = xm - hw, wb = xm + hw;
+    const wa = xm - lg, wb = xm + rg;
     const bk = breakKey(tk);
 
     // 收集此断点上的全部原子跨轨流操作
@@ -362,12 +447,14 @@ export function solvePortFlows(tm, st, { x, GEO }) {
           if (sum > 0) botOuts.forEach((s, i) => { s.reserveH = freed * heights[i] / sum; });
         }
         const rawBotSum = botOuts.reduce((acc, s) => acc + (s.reserveH ?? MERGE_RESERVE_STEP), 0);
-        // 几何边界不变量：若母体在 tk^- 含有活跃内嵌子框，下方出向端口群严格限制在母体底边留白区 [maxChildBot + 1, yaBot] 内，绝不侵入子框
+        // 几何边界不变量：若母体在 tk 处含有跨缝续存的内嵌子框，下方出向端口群严格限制在续存子框下方的留白区 [maxContChildBot + 1, yaBot] 内，
+        // 绝不侵入在位子框；仅在 tk^- 终止于左截面的子框已随该缝释放空间，不再把同刻析出流压扁成细针。
         let activeChildMaxBot = null;
         for (const kid of lineages.values()) {
           if (kid.id === uId) continue;
           const ks = segAt(kid, tk - 1e-4);
-          if (ks && ks.container === uId) {
+          const ksAfter = segAt(kid, tk + 1e-4);
+          if (ks && ks.container === uId && ksAfter && ksAfter.container === uId) {
             const kp = posAt(kid, tk - 1e-4);
             if (kp) activeChildMaxBot = activeChildMaxBot == null ? (kp.y + kp.h) : Math.max(activeChildMaxBot, kp.y + kp.h);
           }
@@ -429,9 +516,14 @@ export function solvePortFlows(tm, st, { x, GEO }) {
       const sorted = inSpecs.sort((a,b) => leftCenter(a) - leftCenter(b));
 
       if (!vPreexisted) {
-        // 新生目标：整个 [ybTop, ybBot] 按源纵坐标由上至下分配给所有入向流（若含 #05 已定好 reserveH 则严格匹配该高度）
+        // 新生目标：整个 [ybTop, ybBot] 按源纵坐标由上至下分配给所有入向流（若含 #05 已定好 reserveH 则严格匹配该高度；
+        // 若为合并且各前身携带不同拓扑支数权重，如 2 支 + 1 支，则按支数权重比例切分端口以忠实反映合流来源占比）。
+        const hasWeightedSrc = Boolean(branchWeightAt) && sorted.length >= 2
+          && sorted.every((sp) => sp.reserveH == null && (sp.type === "merge_synth" || sp.type === "split_whole"))
+          && sorted.some((sp) => branchWeightAt(lineages.get(sp.source), tk - 1e-4) > 1 + 1e-3);
         const weights = sorted.map((sp) => {
           if (sp.reserveH != null && sp.reserveH > 0) return sp.reserveH;
+          if (hasWeightedSrc) return Math.max(1, branchWeightAt(lineages.get(sp.source), tk - 1e-4));
           const lp = leftPortsOfSpec.get(sp);
           return lp ? Math.max(8, lp[1] - lp[0]) : 22;
         });
@@ -492,11 +584,15 @@ export function solvePortFlows(tm, st, { x, GEO }) {
       }
     }
 
+    const leftBoundsByLin = new Map(leftAudit.map((s) => [s.lineageId, { y0: s.y0, y1: s.y1 }]));
+    const rightBoundsByLin = new Map(rightAudit.map((s) => [s.lineageId, { y0: s.y0, y1: s.y1 }]));
     const solvedFlows = [];
     for (const sp of structuralSpecs) {
       const lp = leftPortsOfSpec.get(sp);
       const rp = rightPortsOfSpec.get(sp);
       if (!lp || !rp) continue;
+      const lb = leftBoundsByLin.get(sp.source);
+      const rb = rightBoundsByLin.get(sp.target);
       solvedFlows.push({
         kind: sp.type === "reorganize" ? "reorganize" : "port_flow",
         flowSubtype: sp.type,
@@ -510,17 +606,24 @@ export function solvePortFlows(tm, st, { x, GEO }) {
         sBot: lp[1],
         tTop: rp[0],
         tBot: rp[1],
+        sTopInternal: Boolean(lb && lp[0] > lb.y0 + 0.5),
+        sBotInternal: Boolean(lb && lp[1] < lb.y1 - 0.5),
+        tTopInternal: Boolean(rb && rp[0] > rb.y0 + 0.5),
+        tBotInternal: Boolean(rb && rp[1] < rb.y1 - 0.5),
         fillLineage: sp.fillLineage,
       });
     }
     portFlowsByBreak.set(bk, solvedFlows);
-    portAuditSeams.push({ tk, xm, wa, wb, hw, leftAudit, rightAudit, flows: solvedFlows });
+    portAuditSeams.push({ tk, xm, wa, wb, hw, anchor, leftAudit, rightAudit, flows: solvedFlows });
   }
 
   return {
     reorgBundleMoments,
     halfWidthByBreak,
     gapHalfAt,
+    seamLeftAt,
+    seamRightAt,
+    seamAnchorAt,
     continuationPorts,
     portFlowsByBreak,
     specialFlows,

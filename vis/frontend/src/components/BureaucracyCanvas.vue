@@ -123,7 +123,7 @@ function proposeHierarchyReparent(parentId, relationId, childId = selectedId.val
 }
 function onSvgMountPointerDown(event) { startHierarchyReparent(event); }
 
-const { evidenceReviewAnnouncement, hierarchySelectedLink, stripSelectedRelation, selectedRange, pendingRange, timelineSelectionActive, selectedId, jumpHighlightId, jumpHighlightOfficialId, evolutionEntryContext, hierarchyReturnNotice, changeTrackEntityId, changeTrackGroup, focusedTransition, compositionFocusId, selectedCategory, expandedDetailId, inlineDetailField, inlineDetailOfficialId, persistedHierarchyExpansion, rowCollapseEnabled, showVirtualNodes, hierarchyAnimationEnabled, intraYearMoment, intraYearAnchorId, observationCleared, comparePicker, monthPicker, compareYearInput, pinnedNodeChange, navigationStep, nodeChangeGroupFocus, stepReveal, ghostDetailSelection, stepDetailsOpen } = canvasStore;
+const { evidenceReviewAnnouncement, hierarchySelectedLink, stripSelectedRelation, selectedRange, pendingRange, timelineSelectionActive, selectedId, jumpHighlightId, jumpHighlightOfficialId, evolutionEntryContext, hierarchyReturnNotice, changeTrackEntityId, changeTrackGroup, focusedTransition, compositionFocusId, selectedCategory, expandedDetailId, inlineDetailField, inlineDetailOfficialId, persistedHierarchyExpansion, rowCollapseEnabled, showVirtualNodes, hideUndatedNodes, hierarchyAnimationEnabled, intraYearMoment, intraYearAnchorId, observationCleared, comparePicker, monthPicker, compareYearInput, pinnedNodeChange, navigationStep, nodeChangeGroupFocus, stepReveal, ghostDetailSelection, stepDetailsOpen } = canvasStore;
 
 let jumpHighlightStartedAt = 0;
 const JUMP_HIGHLIGHT_PULSE_MS = 2400;
@@ -247,6 +247,7 @@ const evolutionHost = useEvolutionHost({
     width: timelineGeometry.state.frameRight - mainAreaLeft(), height: EVOLUTION_FRAME_BOTTOM - LEFT_FRAME_TOP }) },
   timeline: { yearX: year => yearScale(year), refreshWarp: () => evolutionTimeline.refresh() },
   details: { onEvent: message => evolutionNavigation.onEvolutionEventMessage(message), onExternalRelation: message => evolutionNavigation.onEvolutionExternalRelation(message),
+    onInspectFact: fact => detailFeature.inspectEvolutionFact(fact),
     onInspectIssue: message => {
       if (Number.isSafeInteger(Number(message.relationId)) && Number(message.relationId) > 0) {
         inspectRelation(message.relationId, {
@@ -367,7 +368,7 @@ function setEvolutionEntryContext(entityId, sourceView) {
 const canvasSession = createCanvasSession({
   selection: { viewMode, viewModeLocked, selectedRange, pendingRange, timelineSelectionActive,
     selectedId, intraYearAnchorId, intraYearMoment, observationCleared, selectedCategory },
-  hierarchy: { rowCollapseEnabled, showVirtualNodes, persistedHierarchyExpansion, hierarchyExpansion,
+  hierarchy: { rowCollapseEnabled, showVirtualNodes, hideUndatedNodes, persistedHierarchyExpansion, hierarchyExpansion,
     expandedDetailId, inlineDetailOfficialId, applyHierarchyExpansion, hierarchyReturnNotice,
     hierarchySelectedLink, stripSelectedRelation, jumpHighlightId, jumpHighlightOfficialId },
   evolution: { evolutionEntryNotice, changeTrackEntityId, changeTrackGroup, focusedTransition },
@@ -428,12 +429,16 @@ watch(() => evolutionHost.state.eventFocus, (focus) => emit("event-focus-change"
   ? {
       entityId: focus.entityId,
       fromCaseChange: Boolean(focus.fromCaseChange),
+      fromFactInspect: Boolean(focus.fromFactInspect),
       label: focus.label || "",
       timepointIds: [...(focus.ids || [])],
       relationIds: [...(focus.relationIds || [])],
+      dutyAssignmentIds: [...(focus.dutyAssignmentIds || [])],
+      dictEntryIds: [...(focus.dictEntryIds || [])],
       evidenceTimepointIds: Array.isArray(focus.evidenceTimepointIds) ? [...focus.evidenceTimepointIds] : null,
       evidenceRelationIds: Array.isArray(focus.evidenceRelationIds) ? [...focus.evidenceRelationIds] : null,
       quotes: Array.isArray(focus.quotes) ? [...focus.quotes] : [],
+      fact: focus.fact || null,
     }
   : null), { flush: "sync" });
 
@@ -442,8 +447,8 @@ const relationIdsAtTimepoint = timepointId => evolutionEvidence.relationIdsAtTim
 const evolutionEventEntityIds = focus => evolutionEvidence.evolutionEventEntityIds(props.data, focus);
 const requestEvolutionEventDetails = focus => emit("details-request", { entityIds: evolutionEventEntityIds(focus) });
 // 严格按调用方提供的 timepointIds / relationIds 联动沿革图高亮，不再自动把时间点扩散为所有挂接其上的无关编制隶属关系
-const postEvolutionEventLink = (type, timepointIds, year = null, relationIds = []) =>
-  evolutionHost.post({ type, timepointIds, year, relationIds });
+const postEvolutionEventLink = (type, timepointIds, year = null, relationIds = [], dutyAssignmentIds = []) =>
+  evolutionHost.post({ type, timepointIds, year, relationIds, dutyAssignmentIds });
 
 const evolutionNavigation = createEvolutionNavigation({
   host: evolutionHost,
@@ -565,7 +570,7 @@ const timelineLayers = createTimelineLayers({
 const canvasControls = createCanvasControls({
   view: { mode: viewMode, locked: viewModeLocked, institutionEvolutionActive, compositionFocusId },
   selection: { id: selectedId, category: selectedCategory, expandedDetail: expandedDetailId, inlineOfficial: inlineDetailOfficialId },
-  settings: { collapse: rowCollapseEnabled, animation: hierarchyAnimationEnabled, virtual: showVirtualNodes },
+  settings: { collapse: rowCollapseEnabled, animation: hierarchyAnimationEnabled, virtual: showVirtualNodes, undated: hideUndatedNodes },
   expansion: hierarchyExpansion, pan: hierarchyPan, getOpenRuns: () => hierarchyRows.state.openRuns,
   getEntity: id => dataModel.index.entityMap.get(id), categoryFocus, headerLayout,
   sidebarGeometry: () => ({ shift: LEFT_PANEL_SHIFT + contentShift(), compact: headerLayout().compact,

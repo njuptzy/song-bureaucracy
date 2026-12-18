@@ -25,6 +25,20 @@ def duty_action(aid, event, op, holder, duty, *, code=20, tp=None):
 
 
 class EvolutionAtomicTests(unittest.TestCase):
+    def test_duty_and_attribute_events_preserve_the_distinction(self):
+        for code, payload, expected in [
+            (14, {}, "duty_change"), (16, {}, "duty_change"),
+            (15, {"is_shared": True}, "duty_shared"),
+            (17, {"sub_variant": "17b_shared"}, "duty_shared"),
+            (15, {"sub_variant": "15a_transfer"}, "duty_transfer"),
+            (25, {"grade_after": "正五品"}, "grade_change"),
+            (25, {"role_after": "职事官"}, "nature_change"),
+            (24, {"quota_after": "二员"}, "staffing_change"),
+        ]:
+            row = dict(subtypeCode=code, op="Assign" if code < 18 else "UpdateAttr",
+                       edgeKind="E_D" if code < 18 else None, payload=payload)
+            self.assertEqual(derive_timepoint_classification([row], "preserve")[0], expected)
+
     def test_different_events_are_not_paired_and_distinct_duties_survive(self):
         actions = [duty_action(1, 5, "Revoke", 10, 1), duty_action(2, 5, "Assign", 11, 1),
                    duty_action(3, 5, "Revoke", 10, 2), duty_action(4, 5, "Assign", 11, 2),

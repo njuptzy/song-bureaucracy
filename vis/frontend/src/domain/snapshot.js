@@ -34,11 +34,16 @@ export function filterSongData(data) {
     visible.forEach((item) => visibleTimepointIds.add(item.id));
   }
 
+  const stateTouchesSong = (state) => {
+    if (state?.time && typeof state.time === "object") {
+      return state.time.time_type !== "pre_song";
+    }
+    return visibleTimepointIds.has(state.subject_timepoint_id)
+      || visibleTimepointIds.has(state.object_timepoint_id);
+  };
+
   const filterEdges = (edges, endpointIds) => (edges || []).flatMap((edge) => {
-    const states = (edge.states || []).filter((state) => (
-      visibleTimepointIds.has(state.subject_timepoint_id)
-      || visibleTimepointIds.has(state.object_timepoint_id)
-    ));
+    const states = (edge.states || []).filter(stateTouchesSong);
     if (!states.length && !(edge.periods || []).some(periodTouchesSong)) return [];
     endpointIds(edge).forEach((id) => visibleEntityIds.add(id));
     return [{ ...edge, states }];
@@ -48,8 +53,10 @@ export function filterSongData(data) {
   const staffEdges = filterEdges(data.staffEdges, (edge) => [edge.org, edge.official]);
   const evolutionEdges = filterEdges(data.evolutionEdges, (edge) => [edge.source, edge.target]);
   const changeRelations = (data.changeRelations || []).flatMap((relation) => {
-    const sourceVisible = visibleTimepointIds.has(relation.source_timepoint_id);
-    const targetVisible = visibleTimepointIds.has(relation.target_timepoint_id);
+    const hasInlineTime = relation?.time && typeof relation.time === "object";
+    const inlineOk = hasInlineTime && relation.time.time_type !== "pre_song";
+    const sourceVisible = inlineOk || visibleTimepointIds.has(relation.source_timepoint_id);
+    const targetVisible = inlineOk || visibleTimepointIds.has(relation.target_timepoint_id);
     if (!sourceVisible && !targetVisible) return [];
     if (relation.source != null) visibleEntityIds.add(relation.source);
     if (relation.target != null) visibleEntityIds.add(relation.target);
@@ -370,6 +377,7 @@ export function historicalOrder(items, byId, pointOf = item => item) {
  */
 export function relationEffectiveYear(state, timepointById) {
   if (state.effective_year != null) return state.effective_year;
+  if (state.time && isDated(state.time)) return effectiveYear(state.time);
   const endpointYears = [state.subject_timepoint_id, state.object_timepoint_id]
     .map((id) => timepointById.get(id))
     .filter(isDated)
@@ -390,15 +398,21 @@ export function affiliationMoment(timepoint) {
 }
 
 /**
- * 推算上下级或编制隶属状态开始进入截面的最早可见时刻。
+ * 推算上下级或编制隶属状态开始进入或退出截面的生效时刻。
+ * 正向状态（attach/assign/attest）对 `bounded` 取区间下界以展示可能存续态；
+ * 负向解除状态（detach/revoke）与实体 `deactivate` 及原子操作口径一致，对 `bounded` 取区间上界，避免提前在区间起点罢废。
  * @param {object} state 关系状态记录
  * @param {Map<number, object>} timepointById 时间点索引
  * @returns {number|null} 隶属生效时刻
  */
 export function affiliationEffectiveYear(state, timepointById) {
   if (state.effective_year != null) return state.effective_year;
+  const resolve = (state.edge_action === "revoke" || state.edge_action === "detach")
+    ? effectiveYear
+    : affiliationMoment;
+  if (state.time && isDated(state.time)) return resolve(state.time);
   const years = [state.subject_timepoint_id, state.object_timepoint_id]
-    .map((id) => timepointById.get(id)).filter(isDated).map(affiliationMoment);
+    .map((id) => timepointById.get(id)).filter(isDated).map(resolve);
   return years.length ? Math.max(...years) : null;
 }
 
@@ -411,6 +425,11 @@ export function affiliationEffectiveYear(state, timepointById) {
  */
 export function affiliationCertainYear(state, timepointById) {
   if (state.effective_year != null) return state.effective_year;
+  if (state.time && isDated(state.time)) {
+    const point = state.time;
+    return point.time_type !== "bounded" ? effectiveYear(point)
+      : (point.year_end ?? point.year_start) > point.year_start ? point.year_end : Infinity;
+  }
   const years = [state.subject_timepoint_id, state.object_timepoint_id]
     .map((id) => timepointById.get(id)).filter(isDated)
     .map((point) => point.time_type !== "bounded" ? effectiveYear(point)
@@ -474,7 +493,10 @@ export function renameTransitions(evolutionEdges, timepointById, entityById = ne
         target: edge.target,
         relationId: state.id ?? edge.id,
         moment,
-        renamed: timepointById.get(state.object_timepoint_id)?.event_type === "rename",
+        renamed: state.evolve_kind === "rename"
+          || Number(state.subtype_code) === 22
+          || Number(state.subtype_code) === 23
+          || timepointById.get(state.object_timepoint_id)?.event_type === "rename",
       });
     }
   }
@@ -800,6 +822,7 @@ export function hierarchyEdgesThroughCollectives(edges, collectiveEntityIds = []
   };
   const stateYear = (state) => {
     if (state?.effective_year != null) return state.effective_year;
+    if (state?.time?.year_start != null) return state.time.year_start;
     const years = [state?.subject_timepoint_id, state?.object_timepoint_id].map(yearOf).filter((year) => year != null);
     return years.length ? Math.max(...years) : null;
   };
@@ -929,8 +952,15 @@ export function relationPresenceEvidence(data, year, timepointById) {
     const objectEntityId = edge.child ?? edge.official;
     if (edge.states?.length) {
       for (const state of edge.states) {
+        // V3 解除隶属/撤编（detach / revoke）绝不反推两端实体继续存续。
+        if (state.edge_action === "detach" || state.edge_action === "revoke") continue;
         const evidenceYear = affiliationEffectiveYear(state, timepointById);
         const certainYear = affiliationCertainYear(state, timepointById);
+        if (state.time && isDated(state.time) && state.subject_timepoint_id == null && state.object_timepoint_id == null) {
+          add(subjectEntityId, evidenceYear, null, true, false, certainYear);
+          add(objectEntityId, evidenceYear, null, true, false, certainYear);
+          continue;
+        }
         // 本端时间点没有可用年份时，年份全部借自对端事件（如对端的设立、合并），
         // 只能说明到该年可能已存在，按“可能”处理，不确认存在。
         const ownDated = (timepointId) => isDated(timepointById.get(timepointId));
@@ -968,13 +998,16 @@ export function indexRelationStates(edges, timepointById, keyForEdge) {
       const effectiveYear = affiliationEffectiveYear(state, timepointById);
       if (effectiveYear == null) continue;
       const childEvent = edge.parent != null
-        ? String(timepointById.get(state.object_timepoint_id)?.event || "")
+        ? String(timepointById.get(state.object_timepoint_id)?.event || state.summary || "")
         : "";
-      // “附属机构”只说明新增一层附属或临时统领；没有“改隶、转隶”等
-      // 替代性措辞时，不应覆盖已有的基本隶属关系。
+      const edgeAction = state.edge_action || edge.edge_action || null;
+      const controlMode = state.control_mode || edge.control_mode || null;
+      // “附属机构”或 V3 显式 dual 多头统属：新增一层并列上级，不覆盖既有主上级。
       const additiveHierarchy = edge.parent != null
-        && childEvent.includes("附属机构")
-        && !/(?:改隶|转隶|改归)/.test(childEvent);
+        && (
+          controlMode === "dual"
+          || (childEvent.includes("附属机构") && !/(?:改隶|转隶|改归)/.test(childEvent))
+        );
       const key = additiveHierarchy
         ? `${keyForEdge(edge)}:additive:${edge.parent}`
         : keyForEdge(edge);
@@ -984,6 +1017,9 @@ export function indexRelationStates(edges, timepointById, keyForEdge) {
       const edgeItem = {
         ...edge, id: state.id,
         effective_year: Math.floor(effectiveYear), effective_moment: effectiveYear,
+        ...(edgeAction ? { edge_action: edgeAction } : {}),
+        ...(controlMode ? { control_mode: controlMode } : {}),
+        ...(state.time ? { time: state.time } : {}),
         ...(state.sourceRelationIds ? { sourceRelationIds: state.sourceRelationIds } : {}),
         subject_timepoint_id: state.subject_timepoint_id ?? null,
         object_timepoint_id: state.object_timepoint_id ?? null,
@@ -991,7 +1027,10 @@ export function indexRelationStates(edges, timepointById, keyForEdge) {
       const dedupeKey = edge.parent != null
         ? `${edge.parent}:${edge.child}`
         : `${edge.org}:${edge.official}:${edge.staff_quota || ""}:${edge.staff_type || ""}`;
-      moments.get(effectiveYear).items.push({ edge: edgeItem, dedupeKey });
+      const pairKey = edge.parent != null
+        ? `${edge.parent}:${edge.child}`
+        : `${edge.org}:${edge.official}`;
+      moments.get(effectiveYear).items.push({ edge: edgeItem, dedupeKey, pairKey, edgeAction });
       order += 1;
     }
   }
@@ -1003,7 +1042,7 @@ export function indexRelationStates(edges, timepointById, keyForEdge) {
       firstOrder = Math.min(firstOrder, bucket.order);
       // Preserve the original traversal's insertion order, including when a
       // later-listed state becomes eligible before an earlier-listed state.
-      return { items: bucket.items, order: firstOrder };
+      return { moment, items: bucket.items, order: firstOrder };
     });
     return { moments, buckets };
   });
@@ -1011,6 +1050,7 @@ export function indexRelationStates(edges, timepointById, keyForEdge) {
 
 /**
  * 通过二分上界在预索引关系组中检索指定时刻当前生效的关系状态集合。
+ * 原生支持 V3 显式状态机：`attach/assign/attest` 建立边，`detach/revoke` 解除边。
  * @param {Array<object>} groups 预索引关系组列表
  * @param {number} year 目标浮点时刻
  * @param {Set<number>} entityIds 当前存续实体 ID 集合
@@ -1019,13 +1059,30 @@ export function indexRelationStates(edges, timepointById, keyForEdge) {
  */
 export function selectRelationStates(groups, year, entityIds, { includeInactiveEndpoints = false } = {}) {
   const eligible = [];
+  const latestNegativeByPair = new Map();
   for (const group of groups) {
     const index = upperBound(group.moments, year) - 1;
-    if (index >= 0) eligible.push(group.buckets[index]);
+    if (index >= 0) {
+      eligible.push(group.buckets[index]);
+      for (let i = 0; i <= index; i += 1) {
+        const b = group.buckets[i];
+        for (const it of b.items) {
+          if (it.edgeAction === "detach" || it.edgeAction === "revoke") {
+            const prevM = latestNegativeByPair.get(it.pairKey);
+            if (prevM == null || b.moment > prevM) latestNegativeByPair.set(it.pairKey, b.moment);
+          }
+        }
+      }
+    }
   }
   eligible.sort((a, b) => a.order - b.order);
   const deduped = new Map();
-  for (const bucket of eligible) for (const { edge, dedupeKey } of bucket.items) {
+  for (const bucket of eligible) for (const { edge, dedupeKey, pairKey, edgeAction } of bucket.items) {
+    // 显式解除（detach / revoke）本身绝不作为生效关系输出
+    if (edgeAction === "detach" || edgeAction === "revoke") continue;
+    // 若同对 (parent, child) 或 (org, official) 在不早于当前正边时刻已被显式 detach/revoke，则不再保留旧正边
+    const negM = latestNegativeByPair.get(pairKey);
+    if (negM != null && negM >= bucket.moment) continue;
     const present = includeInactiveEndpoints
       ? true
     // 先按关系对象选出当年最新状态，再检查端点是否仍存在。新上级退出后，
@@ -1083,11 +1140,14 @@ export function evolutionTransitions(data, timepointById, memberships) {
     return states.map((state) => {
       const source = timepointById.get(state.subject_timepoint_id);
       const subtype = state.relation_subtype ?? subtypeById.get(Number(state.id ?? edge.id));
-      const sourceContinues = source?.lifecycle_effect === "preserve" || source?.lifecycle_effect === "attest";
+      const sourceContinues = source?.lifecycle_effect === "preserve"
+        || source?.lifecycle_effect === "attest"
+        || state.evolve_kind === "split_sub"
+        || Number(state.subtype_code) === 4;
       const continuingSplit = sourceContinues
-        && (subtype === "演变·分拆" || (!subtype && source?.event_type === "split"));
+        && (state.evolve_kind === "split_sub" || Number(state.subtype_code) === 4 || subtype === "演变·分拆" || (!subtype && source?.event_type === "split"));
       const continuingDutyTransfer = source?.lifecycle_effect !== "deactivate"
-        && (subtype === "职掌·移交" || (!subtype && source?.event_type === "duty_transfer"));
+        && (subtype === "职掌·移交" || Number(state.subtype_code) === 15 || Number(state.subtype_code) === 17 || (!subtype && source?.event_type === "duty_transfer"));
       const continuingAffiliation = sourceContinues && source?.event_type === "affiliation_change";
       const keepsSourceAlive = continuingSplit || continuingDutyTransfer || continuingAffiliation;
       return {

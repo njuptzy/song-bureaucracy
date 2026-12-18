@@ -155,9 +155,9 @@ class EntryWriter:
         if row:
             return row[0]
         return self._insert(
-            "INSERT INTO Timepoints (entity_id, time, event, quotation)"
-            " VALUES (?,?,?,?)",
-            (entity_id, "未知", "占位", "（无时间信息的承载节点）"),
+            "INSERT INTO Timepoints (entity_id, time, event)"
+            " VALUES (?,?,?)",
+            (entity_id, "未知", "占位"),
             "Timepoints",
             decision,
         )
@@ -168,7 +168,7 @@ class EntryWriter:
         time: str,
         event: str,
         decision: str,
-        quotation: str,
+        quotation: str | None = None,
         attr_category: str | None = None,
         attr_officer_type: str | None = None,
         attr_grade: str | None = None,
@@ -183,7 +183,7 @@ class EntryWriter:
             time: 原始纪年文本。
             event: 事件描述文本。
             decision: 构建审计说明。
-            quotation: 必填的辞典原文逐字引文。
+            quotation: 兼容保留参数（时间点逐字引文统一写入 Citations，不再写 Timepoints）。
             attr_category: 可选机构类别属性。
             attr_officer_type: 可选官员类别属性。
             attr_grade: 可选官品属性。
@@ -194,8 +194,7 @@ class EntryWriter:
         Returns:
             复用或新建的时间点主键 ID。
         """
-        if not quotation:
-            raise ValueError(f"时间点 {time} {event[:20]} 必须提供 quotation（辞典原文）")
+        _ = quotation
 
         # 相同 time 复用
         row = self.conn.execute(
@@ -241,9 +240,9 @@ class EntryWriter:
         if only_ph:
             tp_id = ph[0]
             self.conn.execute(
-                "UPDATE Timepoints SET time=?, event=?, event_type=?, lifecycle_effect=?, quotation=?,"
+                "UPDATE Timepoints SET time=?, event=?, event_type=?, lifecycle_effect=?,"
                 " attr_category=?, attr_officer_type=?, attr_grade=? WHERE id=?",
-                (time, event, event_type or "record", lifecycle_effect or "preserve", quotation,
+                (time, event, event_type or "record", lifecycle_effect or "preserve",
                  attr_category, attr_officer_type, attr_grade, tp_id),
             )
             self._br("Timepoints", tp_id,
@@ -268,10 +267,10 @@ class EntryWriter:
             succ_id = row2[0] if row2 else None
         tp_id = self._insert(
             "INSERT INTO Timepoints (entity_id, time, event, event_type, lifecycle_effect, prev_id, succ_id,"
-            " attr_category, attr_officer_type, attr_grade, quotation)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " attr_category, attr_officer_type, attr_grade)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (entity_id, time, event, event_type or "record", lifecycle_effect or "preserve", prev_id, succ_id,
-             attr_category, attr_officer_type, attr_grade, quotation),
+             attr_category, attr_officer_type, attr_grade),
             "Timepoints",
             decision,
         )
@@ -316,26 +315,25 @@ class EntryWriter:
         object_tp: int,
         relation_type: str,
         decision: str,
-        quotation: str,
+        quotation: str | None = None,
         staff_quota=None,
         staff_type=None,
     ) -> int:
-        """创建或复用两个时间点间的关系记录：同两端同关系类型已存在时直接复用，新建时强制要求逐字引文。
+        """创建或复用两个时间点间的关系记录：同两端同关系类型已存在时直接复用。
 
         Args:
             subject_tp: 主体时间点 ID。
             object_tp: 客体时间点 ID。
             relation_type: 关系类型名称。
             decision: 构建审计说明。
-            quotation: 必填的辞典原文逐字引文。
+            quotation: 兼容保留参数（关系逐字引文统一写入 Citations，不再写 Relationships）。
             staff_quota: 可选整数编制员额。
             staff_type: 可选编制类型说明。
 
         Returns:
             复用或新建的关系主键 ID。
         """
-        if not quotation:
-            raise ValueError(f"关系 {relation_type} 必须提供 quotation（辞典原文）")
+        _ = quotation
         row = self.conn.execute(
             "SELECT id FROM Relationships WHERE subject_id=? AND object_id=?"
             " AND relation_type=?",
@@ -345,9 +343,9 @@ class EntryWriter:
             return row[0]
         return self._insert(
             "INSERT INTO Relationships (subject_id, object_id, relation_type,"
-            " staff_quota, staff_type, quotation)"
-            " VALUES (?,?,?,?,?,?)",
-            (subject_tp, object_tp, relation_type, staff_quota, staff_type, quotation),
+            " staff_quota, staff_type)"
+            " VALUES (?,?,?,?,?)",
+            (subject_tp, object_tp, relation_type, staff_quota, staff_type),
             "Relationships",
             decision,
         )

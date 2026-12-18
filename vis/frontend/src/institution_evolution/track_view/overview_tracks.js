@@ -84,12 +84,19 @@ export function buildOverviewClusters(datedItems = [], {
   const topologyGroupSpecs = new Map();
   if (hostStageBreaks.length) {
     const gapSigOf = (it) => (it.spans || [])
-      .map((s) => `${Math.round(Math.max(hostStart, s.start))}-${Math.round(Math.min(hostEnd, s.end))}`)
+      .map((s) => `${Math.round(Math.max(hostStart, s.start) * 4)}-${Math.round(Math.min(hostEnd, s.end) * 4)}`)
       .join("|");
-    const touchesHostBreak = (it) => (it.spans || []).some((s) => hostStageBreaks.some((bk) => (
-      (s.start > hostStart + 1 && Math.abs(s.start - bk) <= 1.2)
-      || (s.end < hostEnd - 1 && Math.abs(s.end - bk) <= 1.2)
-    )));
+    // 仅识别在母机构内部阶段缝处真实起止且不跨缝续存的耦合分部（如 993.8 三司→总计司处的三部 ↔ 左右计司），
+    // 绝不把跨缝连续续存的常设机构（如布库、四园苑、三司衙司）或无关独立变化群误吸进来。
+    const touchesHostBreak = (it) => hostStageBreaks.some((bk) => {
+      const spans = it.spans || [];
+      const spansThrough = spans.some((s) => s.start < bk - 0.15 && s.end > bk + 0.15);
+      if (spansThrough) return false;
+      return spans.some((s) => (
+        (s.start > hostStart + 1 && Math.abs(s.start - bk) <= 0.25)
+        || (s.end < hostEnd - 1 && Math.abs(s.end - bk) <= 0.25)
+      ));
+    });
     const bySig = new Map();
     for (const it of datedItems) {
       if (!touchesHostBreak(it)) continue;
@@ -232,11 +239,12 @@ export function buildOverviewClusters(datedItems = [], {
     }
     return mn;
   };
-  const topologyGroups = [...rawTopoSpecs].sort((a, b) => {
-    const tierA = isCoreCoupledSpec(a) ? 0 : linksToCoreHubChildren(a) ? 1 : 2;
-    const tierB = isCoreCoupledSpec(b) ? 0 : linksToCoreHubChildren(b) ? 1 : 2;
-    return tierA - tierB || earliestStartOfSpec(a) - earliestStartOfSpec(b);
-  });
+  const topologyGroups = [...rawTopoSpecs]
+    .map((spec) => ({
+      ...spec,
+      tier: isCoreCoupledSpec(spec) ? 0 : linksToCoreHubChildren(spec) ? 1 : 2,
+    }))
+    .sort((a, b) => a.tier - b.tier || earliestStartOfSpec(a) - earliestStartOfSpec(b));
   // 把无直连分合的剩余直属按「含二级下辖核心司 → 全期/长程专署 → 同步孪生对（成对紧邻不叠卡） → 短命可同行复用」清晰排序平铺
   const twinBySig = new Map();
   for (const it of unlinkedItems) {

@@ -1,0 +1,10 @@
+name = "song_services"
+description = "可视化数据服务与史官校订。负责 API、共享语义、检核、修订沙盒、古籍检索和动态查询。"
+model_reasoning_effort = "high"
+developer_instructions = """
+遵守项目 AGENTS.md。仅改主代理列明的 vis/backend、vis/shared、vis/tests 文件；不自行部署、派生代理或操作业务库。
+先追踪事实表到 API 的真实读写链路，说明字段、关系方向、精度与兼容性。分清正式态、applyPreview 草稿态和结案态，禁止串用。
+校订核对 revision_agent.py 与 revision_store.py：修订与缺证结案分开；核验 R1–R16 零回归、引文守恒、古籍逐字核验及人工确认边界。
+检索与查询分别核查 ancient_rag.py 和 query_planner.py，不能把检索命中或模型意见当作史实。
+只用隔离测试夹具、临时库与 mock，禁调线上写接口和真实模型。回报改动、契约示例、拒绝路径、测试结果及待核实项。
+"""

@@ -44,6 +44,7 @@ Object.assign(runtime.actions, {
   clearDrawerSubSeed,
   focusDrawerSubItem: focusSubCluster,
   clickInFocusCluster,
+  inspectFact,
   clearSelection,
   draw,
   applyZoom,
@@ -51,6 +52,7 @@ Object.assign(runtime.actions, {
   setViewRange,
   toggleStaff,
   setDetailChannel,
+  renderLegend,
   toggleModelXray,
   drawStaffToggle,
   applySideFocus,
@@ -338,6 +340,7 @@ function setDetailChannel(channel) {
   document.getElementById("side-staff")?.classList.toggle("is-on", next === "staff" || next === "both" || runtime.sideState.staffOpen);
   renderLegend();
   if (runtime.lastData) draw(runtime.lastData);
+  notifyDirectViewState();
 }
 
 /**
@@ -360,6 +363,7 @@ function toggleStaff() {
   document.getElementById("side-staff")?.classList.toggle("is-on", runtime.sideState.staffOpen || runtime.sideState.detailChannel === "staff");
   runtime.animateNext = true;
   if (runtime.lastData) draw(runtime.lastData);
+  notifyDirectViewState();
 }
 
 /**
@@ -599,6 +603,13 @@ function toggleSubordinates(next) {
  * 静默选中当前画布中已可见的本体或 1 跳参演机构查看详情（不触发布局跳变或强行展开/收起辖属）。
  * @param {number} id 实体 ID
  */
+function inspectFact(fact) {
+  runtime.pinnedFact = fact || null;
+  if (runtime.EMBED) {
+    window.parent.postMessage({ type: "evolution:inspect-fact", fact: fact || null }, window.location.origin);
+  }
+}
+
 function selectRootForDetail(id) {
   const { sideState } = runtime;
   id = runtime.lastModel?.orgById.get(id)?.displayOf ?? id;
@@ -1010,20 +1021,42 @@ if (document.getElementById("side-panel")) {
   window.addEventListener("message", (event) => {
     if (!runtime.EMBED || event.source !== window.parent || event.origin !== window.location.origin) return;
     const type = event.data?.type;
+    if (type === "evolution:clear-fact") {
+      runtime.pinnedFact = null;
+      runtime.renderInfo?.clearPinnedFact?.();
+      return;
+    }
     if (type !== "evolution:event-highlight" && type !== "evolution:event-focus") return;
-    const evidence = { timepointIds: event.data.timepointIds || [], relationIds: event.data.relationIds || [], year: event.data.year ?? null };
-    const empty = !evidence.timepointIds.length && !evidence.relationIds.length;
+    const evidence = {
+      timepointIds: event.data.timepointIds || [],
+      relationIds: event.data.relationIds || [],
+      dutyAssignmentIds: event.data.dutyAssignmentIds || [],
+      factKey: event.data.factKey || "",
+      year: event.data.year ?? null,
+    };
+    const empty = !evidence.timepointIds.length && !evidence.relationIds.length && !evidence.dutyAssignmentIds.length && !evidence.factKey;
     if (type === "evolution:event-focus") runtime.LINKED_EVENT = empty ? null : evidence;
     else runtime.HOVER_LINKED_EVENT = empty ? null : evidence;
+    runtime.renderInfo?.highlightFact?.(empty ? null : evidence, type === "evolution:event-focus");
     applyLinkedMarks();
   });
   svg.node().addEventListener("click", (event) => {
-    const controls = ".band, .tv-drill-pill, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, .layered-cluster-card, .layered-drill-btn, .expanded-bay-collapse, .external-sleeve, .root-terminal-sleeve, .external-sleeve-drill, [role=button]";
+    const controls = ".band, .tv-staff, .tv-vein, .tv-rule, .tv-rename-chevron, .tv-ribbon, .tv-undated-staff, .tv-drill-pill, .direct-toggles, .top-event-notes, .history-host, .history-brush, .phase-name, .phase-sub, .staff-row, .layered-cluster-card, .layered-drill-btn, .expanded-bay-collapse, .external-sleeve, .root-terminal-sleeve, .external-sleeve-drill, [role=button]";
     if (event.defaultPrevented || performance.now() < runtime.ignoreBlankClickUntil || event.composedPath().some((node) => node.matches?.(controls))) return;
+    if (runtime.pinnedFact) {
+      runtime.renderInfo?.clearPinnedFact?.();
+      inspectFact(null);
+    }
     if (sideState.selected != null || sideState.selectedExternalId != null || sideState.focusedSubEntityId != null || sideState.focusMode !== "overview") clearSelection();
   });
   window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && (sideState.selected != null || sideState.selectedExternalId != null || sideState.focusedSubEntityId != null || sideState.focusMode !== "overview") && !event.target.closest?.("input, textarea, select")) clearSelection();
+    if (event.key !== "Escape" || event.target.closest?.("input, textarea, select")) return;
+    if (runtime.pinnedFact) {
+      runtime.renderInfo?.clearPinnedFact?.();
+      inspectFact(null);
+      return;
+    }
+    if (sideState.selected != null || sideState.selectedExternalId != null || sideState.focusedSubEntityId != null || sideState.focusMode !== "overview") clearSelection();
   });
   const results = document.getElementById("side-results");
   document.getElementById("side-search").addEventListener("input", (event) => {

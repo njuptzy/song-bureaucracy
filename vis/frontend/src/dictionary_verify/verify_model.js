@@ -87,6 +87,11 @@ export function extractFocusClaimIds(focus = null) {
     if (!raw) continue;
     push(raw.startsWith("R") ? raw : `R${raw}`);
   }
+  for (const daid of focus.dutyAssignmentIds || []) {
+    const raw = String(daid ?? "").trim();
+    if (!raw) continue;
+    push(raw.startsWith("DA") ? raw : `DA${raw}`);
+  }
   return ids;
 }
 
@@ -96,17 +101,23 @@ export function extractFocusClaimIds(focus = null) {
  * @param {{ timepointIds?: Array<number|string>, relationIds?: Array<number|string>, claimIds?: Array<string> }|null} focus
  * @returns {{ activeClaimIds: Set<string>, activeDocIds: Set<string>, matchedClaims: Array<object> }}
  */
-export function matchActiveContext(claims = [], focus = null) {
+export function matchActiveContext(claims = [], focus = null, documents = []) {
   const focusIds = new Set(extractFocusClaimIds(focus));
-  if (!focusIds.size) {
+  const focusDictIds = new Set((focus?.dictEntryIds || []).map(Number).filter(Number.isSafeInteger));
+  if (!focusIds.size && !focusDictIds.size) {
     return { activeClaimIds: new Set(), activeDocIds: new Set(), matchedClaims: [] };
   }
-  const matchedClaims = claims.filter((claim) => focusIds.has(claim.claimId));
+  const matchedClaims = focusIds.size ? claims.filter((claim) => focusIds.has(claim.claimId)) : [];
   const activeClaimIds = new Set(matchedClaims.map((claim) => claim.claimId));
   const activeDocIds = new Set();
   for (const claim of matchedClaims) {
     for (const docId of claim.linkedDocIds || []) {
       activeDocIds.add(docId);
+    }
+  }
+  if (focusDictIds.size && Array.isArray(documents)) {
+    for (const doc of documents) {
+      if (focusDictIds.has(Number(doc.dictId))) activeDocIds.add(doc.docId);
     }
   }
   return { activeClaimIds, activeDocIds, matchedClaims };

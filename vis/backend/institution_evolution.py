@@ -80,9 +80,13 @@ class InstitutionEvolutionService:
         """
         local_import = re.compile(r"(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)([\"'])(\.[^\"']+)\1")
         with self._code_lock:
-            # The Node adapter also runs the shared Python atomic evidence reader.
-            query_helper = Path(__file__).with_name('evolution_atomic.py').resolve()
-            pending, versions = [self.script.resolve(), query_helper], {}
+            # The Node adapter also runs the shared Python atomic/V3 evidence readers.
+            extra_helpers = [
+                Path(__file__).with_name(name).resolve()
+                for name in ("evolution_atomic.py", "v3_evolution_evidence.py", "v3_schema.py")
+                if Path(__file__).with_name(name).is_file()
+            ]
+            pending, versions = [self.script.resolve(), *extra_helpers], {}
             while pending:
                 module = pending.pop()
                 if module in versions:

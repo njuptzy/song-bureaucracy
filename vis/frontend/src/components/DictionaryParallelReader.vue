@@ -268,12 +268,15 @@ const hasActiveFocus = computed(() =>
     props.activeFocus &&
       ((props.activeFocus.timepointIds || []).length ||
         (props.activeFocus.relationIds || []).length ||
+        (props.activeFocus.dutyAssignmentIds || []).length ||
+        (props.activeFocus.dictEntryIds || []).length ||
+        props.activeFocus.fromFactInspect ||
         props.activeFocus.fromCaseChange),
   ),
 );
 
 const matchedContext = computed(() =>
-  matchActiveContext(payload.value?.claims || [], props.activeFocus),
+  matchActiveContext(payload.value?.claims || [], props.activeFocus, payload.value?.documents || []),
 );
 
 const coreDocCount = computed(() =>

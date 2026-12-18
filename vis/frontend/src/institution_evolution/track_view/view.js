@@ -17,8 +17,8 @@ const FLIP_DURATION = 620;
 const EXIT_GHOST_DURATION = 260;
 const RIBBON_DELAY = 260;
 const HERO_PULSE_DURATION = 980;
-const GATHER_ENTER_MS = 180;
-const GATHER_LEAVE_MS = 170;
+const GATHER_ENTER_MS = 140;
+const GATHER_LEAVE_MS = 150;
 const GATHER_DURATION = 360;
 
 function appendNode(parent, node) {
@@ -527,6 +527,8 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   runtime.disposeHoverIntent?.();
   svg.classed("is-reordered", false)
     .classed("has-vlink-gather", false)
+    .classed("has-duty-hover", false)
+    .classed("has-staff-hover", false)
     .classed("is-gather-transitioning", false)
     .classed("is-selected-view", false)
     .classed("is-subfocus-active", Boolean(view.tm.focusContext?.isCompressed))
@@ -544,6 +546,196 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   const vbundleEntries = [];
   const unitNodesByKey = new Map();
   const ribbonEntries = [];
+  const bandNodesByLineage = new Map();
+  const dutyNodesByKey = new Map();
+  const dutyHostLineagesByKey = new Map();
+  const staffNodesByKey = new Map();
+  const staffHostLineagesByKey = new Map();
+  let activeDutyHover = null;
+  let activeStaffHover = null;
+  let pinnedFactNode = null;
+  let pinnedFactMeta = null;
+  const factEntries = [];
+  let boundedSpotlightLayer = null;
+  const tickLabels = scene.layers.ruler.filter(node => node.tag === "text");
+  const applyExactMomentPin = (snap) => {
+    if (!boundedSpotlightLayer) return;
+    boundedSpotlightLayer.selectAll("*").remove();
+    if (!snap || !Number.isFinite(snap.x)) return;
+    const rulerY = GEO.RULER_TOP + 12;
+    const bodyBottom = view.geo?.contentBottom ?? (axisY - 24);
+    const cx = Math.max(plotLeft, Math.min(plotRight, snap.x));
+    const col = "#873c66";
+    boundedSpotlightLayer.append("line")
+      .attr("x1", cx).attr("y1", rulerY + 3).attr("x2", cx).attr("y2", bodyBottom)
+      .attr("stroke", col).attr("stroke-width", 0.9).attr("stroke-opacity", 0.42).attr("stroke-dasharray", "2 2.4");
+    boundedSpotlightLayer.append("circle")
+      .attr("cx", cx).attr("cy", rulerY).attr("r", 3.2)
+      .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 1.35);
+    const pillTxt = String(snap.label || "").trim();
+    if (pillTxt) {
+      const pillW = Math.max(44, pillTxt.length * 7.2 + 14);
+      const px = Math.max(plotLeft + pillW / 2, Math.min(plotRight - pillW / 2, cx));
+      boundedSpotlightLayer.append("rect")
+        .attr("x", px - pillW / 2).attr("y", rulerY - 17)
+        .attr("width", pillW).attr("height", 13).attr("rx", 6.5)
+        .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 0.95);
+      boundedSpotlightLayer.append("text")
+        .attr("x", px).attr("y", rulerY - 7.8)
+        .attr("text-anchor", "middle").attr("font-size", 8.8).attr("font-weight", 600)
+        .attr("fill", col).text(pillTxt);
+    }
+  };
+  const closeUndatedStaffPopover = () => {
+    if (typeof document === "undefined") return;
+    for (const elNode of document.querySelectorAll(".tv-undated-popover")) elNode.remove();
+  };
+  closeUndatedStaffPopover();
+  const applyBoundedRulerSpotlight = (ranges) => {
+    if (!boundedSpotlightLayer) return;
+    boundedSpotlightLayer.selectAll("*").remove();
+    const list = Array.isArray(ranges) ? ranges : (ranges ? [ranges] : []);
+    if (!list.length) return;
+    const rulerY = GEO.RULER_TOP + 12;
+    const bodyBottom = view.geo?.contentBottom ?? (axisY - 24);
+    for (const r of list) {
+      if (!Number.isFinite(r?.t0)) continue;
+      const t0 = r.t0;
+      const t1 = Number.isFinite(r.t1) ? r.t1 : t0;
+      const col = r.kind === "stop" ? "#c0392b" : r.kind === "start" ? "#7c4e14" : r.kind === "attest" ? "#15687a" : "#873c66";
+      const x0 = Math.max(plotLeft, Math.min(plotRight, x(t0)));
+      const x1 = Math.max(plotLeft, Math.min(plotRight, x(t1)));
+      const left = Math.min(x0, x1);
+      const right = Math.max(x0, x1);
+      const spanW = Math.max(6, right - left);
+      const cx = (left + right) / 2;
+      if (!r.oneSided && right - left >= 3) {
+        boundedSpotlightLayer.append("rect")
+          .attr("x", left).attr("y", rulerY + 3)
+          .attr("width", right - left).attr("height", Math.max(20, bodyBottom - rulerY))
+          .attr("fill", col).attr("fill-opacity", 0.055);
+        boundedSpotlightLayer.append("line")
+          .attr("x1", left).attr("y1", rulerY + 3).attr("x2", left).attr("y2", bodyBottom)
+          .attr("stroke", col).attr("stroke-width", 0.8).attr("stroke-opacity", 0.45).attr("stroke-dasharray", "2.4 2.2");
+        boundedSpotlightLayer.append("line")
+          .attr("x1", right).attr("y1", rulerY + 3).attr("x2", right).attr("y2", bodyBottom)
+          .attr("stroke", col).attr("stroke-width", 0.8).attr("stroke-opacity", 0.45).attr("stroke-dasharray", "2.4 2.2");
+      } else {
+        boundedSpotlightLayer.append("line")
+          .attr("x1", cx).attr("y1", rulerY + 3).attr("x2", cx).attr("y2", bodyBottom)
+          .attr("stroke", col).attr("stroke-width", 0.9).attr("stroke-opacity", 0.5).attr("stroke-dasharray", "2.4 2.2");
+      }
+      boundedSpotlightLayer.append("rect")
+        .attr("x", r.oneSided ? cx - 3 : left).attr("y", rulerY - 3)
+        .attr("width", r.oneSided ? 6 : spanW).attr("height", 6).attr("rx", 2.5)
+        .attr("fill", col).attr("fill-opacity", 0.28).attr("stroke", col).attr("stroke-width", 1.0);
+      const rangeStr = r.oneSided ? `约 ${t0}` : `${t0}–${t1}`;
+      const pillTxt = r.label && r.label !== rangeStr ? `${r.label} (${rangeStr})` : rangeStr;
+      const pillW = Math.max(48, pillTxt.length * 6.8 + 14);
+      const px = Math.max(plotLeft + pillW / 2, Math.min(plotRight - pillW / 2, cx));
+      boundedSpotlightLayer.append("rect")
+        .attr("x", px - pillW / 2).attr("y", rulerY - 17)
+        .attr("width", pillW).attr("height", 13).attr("rx", 6.5)
+        .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 0.95);
+      boundedSpotlightLayer.append("text")
+        .attr("x", px).attr("y", rulerY - 7.8)
+        .attr("text-anchor", "middle").attr("font-size", 8.8).attr("font-weight", 600)
+        .attr("fill", col).text(pillTxt);
+    }
+  };
+  const addIndexedNode = (map, key, elNode) => {
+    if (!key || !elNode) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(elNode);
+  };
+  const addIndexedSet = (map, key, val) => {
+    if (!key || val == null || val === "") return;
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key).add(String(val));
+  };
+  const applyDutyHover = (keys, anchorEl = null) => {
+    const prev = activeDutyHover;
+    if (prev) {
+      for (const elNode of prev.nodes) elNode.classList.remove("is-duty-match", "is-duty-anchor");
+      for (const bNode of prev.hosts) bNode.classList.remove("is-duty-host");
+      activeDutyHover = null;
+    }
+    const cleanKeys = (keys || []).map((k) => String(k || "").trim()).filter(Boolean);
+    if (!cleanKeys.length) {
+      svg.classed("has-duty-hover", false);
+      return;
+    }
+    if (activeStaffHover) applyStaffHover(null);
+    const matchedNodes = new Set();
+    const matchedHosts = new Set();
+    for (const k of cleanKeys) {
+      for (const n of dutyNodesByKey.get(k) || []) matchedNodes.add(n);
+      for (const lid of dutyHostLineagesByKey.get(k) || []) {
+        for (const b of bandNodesByLineage.get(lid) || []) matchedHosts.add(b);
+      }
+    }
+    if (anchorEl) matchedNodes.add(anchorEl);
+    for (const elNode of matchedNodes) {
+      elNode.classList.add("is-duty-match");
+      if (elNode === anchorEl) elNode.classList.add("is-duty-anchor");
+    }
+    for (const bNode of matchedHosts) bNode.classList.add("is-duty-host");
+    activeDutyHover = { keys: cleanKeys, nodes: matchedNodes, hosts: matchedHosts };
+    svg.classed("has-duty-hover", true);
+  };
+  const applyStaffHover = (keys, anchorEl = null) => {
+    const prev = activeStaffHover;
+    if (prev) {
+      for (const elNode of prev.nodes) elNode.classList.remove("is-staff-match", "is-staff-anchor");
+      for (const bNode of prev.hosts) bNode.classList.remove("is-staff-host");
+      activeStaffHover = null;
+    }
+    const cleanKeys = (keys || []).map((k) => String(k || "").trim()).filter(Boolean);
+    if (!cleanKeys.length) {
+      svg.classed("has-staff-hover", false);
+      return;
+    }
+    if (activeDutyHover) applyDutyHover(null);
+    const matchedNodes = new Set();
+    const matchedHosts = new Set();
+    for (const k of cleanKeys) {
+      for (const n of staffNodesByKey.get(k) || []) matchedNodes.add(n);
+      for (const lid of staffHostLineagesByKey.get(k) || []) {
+        for (const b of bandNodesByLineage.get(lid) || []) matchedHosts.add(b);
+      }
+    }
+    if (anchorEl) matchedNodes.add(anchorEl);
+    for (const elNode of matchedNodes) {
+      elNode.classList.add("is-staff-match");
+      if (elNode === anchorEl) elNode.classList.add("is-staff-anchor");
+    }
+    for (const bNode of matchedHosts) bNode.classList.add("is-staff-host");
+    activeStaffHover = { keys: cleanKeys, nodes: matchedNodes, hosts: matchedHosts };
+    svg.classed("has-staff-hover", true);
+  };
+  const restorePinnedSpotlight = () => {
+    if (pinnedFactMeta?.boundedHover) applyBoundedRulerSpotlight(pinnedFactMeta.boundedHover);
+    else if (pinnedFactMeta?.snapMoment && Number.isFinite(pinnedFactMeta.snapMoment.x)) applyExactMomentPin(pinnedFactMeta.snapMoment);
+    else applyBoundedRulerSpotlight(null);
+  };
+  const clearPinnedFact = () => {
+    if (pinnedFactNode) pinnedFactNode.classList.remove("is-fact-pinned");
+    pinnedFactNode = null;
+    pinnedFactMeta = null;
+    applyBoundedRulerSpotlight(null);
+  };
+  const pinFactNode = (domNode, meta) => {
+    if (pinnedFactNode && pinnedFactNode !== domNode) pinnedFactNode.classList.remove("is-fact-pinned");
+    pinnedFactNode = domNode || null;
+    pinnedFactMeta = meta || null;
+    if (pinnedFactNode) pinnedFactNode.classList.add("is-fact-pinned");
+    restorePinnedSpotlight();
+  };
+  const clearChannelHover = () => {
+    if (activeDutyHover) applyDutyHover(null);
+    if (activeStaffHover) applyStaffHover(null);
+    restorePinnedSpotlight();
+  };
   let gatherEnterTimer = null;
   let gatherLeaveTimer = null;
   let gatherTransitionEndTimer = null;
@@ -590,7 +782,12 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
     for (const re of ribbonEntries) {
       const dys = re.units.map((uk) => (hasMotion ? (activeGatherPlan.shiftByUnit.get(uk) || 0) : 0));
       const sameShift = dys.length > 0 && dys.every((d) => Math.abs(d - dys[0]) <= 0.5);
-      const isPeer = hasPlan && re.units.some((uk) => activeGatherPlan.relatedUnits.has(uk)) && sameShift;
+      const isBundle = re.units.length > 2;
+      const isPeer = hasPlan && sameShift && (
+        isBundle
+          ? re.units.includes(activeGatherPlan.hoveredUnitKey)
+          : re.units.every((uk) => activeGatherPlan.relatedUnits.has(uk))
+      );
       const isSplit = hasMotion && !sameShift;
       const tr = sameShift && Math.abs(dys[0]) > 0.5 ? `translate(0px, ${dys[0].toFixed(2)}px)` : "";
       re.el.classList.toggle("is-gather-peer", isPeer);
@@ -620,8 +817,8 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         }
       };
       applyAttr(vbe.hitRect, layout.hit);
-      applyAttr(vbe.shaft, layout.shaft);
-      vbe.dots.forEach((node, i) => applyAttr(node, { cy: layout.dots[i] }));
+      applyAttr(vbe.shaft, { d: layout.shaftPath });
+      vbe.dots.forEach((node, i) => applyAttr(node, { cx: layout.dotXs[i], cy: layout.dots[i] }));
       vbe.arrows.forEach((node, i) => applyAttr(node, { d: layout.paths[i] }));
       applyAttr(vbe.tag, { y: layout.tagY });
     }
@@ -685,6 +882,37 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
           ribbonEntries.push({ el: rawDomNode, units });
         }
       }
+      if (rawDomNode) {
+        if (rawDomNode.classList.contains("tv-band") && node.attrs?.["data-lineage"] != null) {
+          addIndexedNode(bandNodesByLineage, String(node.attrs["data-lineage"]), rawDomNode);
+        }
+        const dutyKeyAttr = node.attrs?.["data-duty-key"];
+        const dutyKeysAttr = node.attrs?.["data-duty-keys"];
+        const hostLinAttr = node.attrs?.["data-host-lineage"] ?? node.attrs?.["data-lineage"];
+        const allDutyKeys = [
+          ...(dutyKeyAttr ? [String(dutyKeyAttr).trim()] : []),
+          ...(dutyKeysAttr ? String(dutyKeysAttr).split("|").map((s) => s.trim()) : []),
+        ].filter(Boolean);
+        for (const dk of allDutyKeys) {
+          addIndexedNode(dutyNodesByKey, dk, rawDomNode);
+          if (hostLinAttr != null) addIndexedSet(dutyHostLineagesByKey, dk, hostLinAttr);
+          if (node.attrs?.["data-ribbon-units"]) {
+            for (const u of String(node.attrs["data-ribbon-units"]).split(",").filter(Boolean)) {
+              addIndexedSet(dutyHostLineagesByKey, dk, u);
+            }
+          }
+        }
+        const staffKeyAttr = node.attrs?.["data-staff-key"];
+        const staffKeysAttr = node.attrs?.["data-staff-keys"];
+        const allStaffKeys = [
+          ...(staffKeyAttr ? [String(staffKeyAttr).trim()] : []),
+          ...(staffKeysAttr ? String(staffKeysAttr).split(",").map((s) => s.trim()) : []),
+        ].filter(Boolean);
+        for (const sk of allStaffKeys) {
+          addIndexedNode(staffNodesByKey, sk, rawDomNode);
+          if (hostLinAttr != null) addIndexedSet(staffHostLineagesByKey, sk, hostLinAttr);
+        }
+      }
       const meta = node.meta;
       if (!meta) continue;
       let vbeSelf = null;
@@ -703,7 +931,11 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         };
         vbundleEntries.push(vbeSelf);
       }
-      const tip = `<h3>${escapeHtml(meta.title || "")}</h3>${meta.tip ? `<div class="muted">${escapeHtml(meta.tip)}</div>` : ""}`;
+      const tipLinesHtml = (meta.tipLines || [])
+        .filter(Boolean)
+        .map((line) => `<div class="tip-note">${escapeHtml(line)}</div>`)
+        .join("");
+      const tip = `${meta.title ? `<h3>${escapeHtml(meta.title)}</h3>` : ""}${meta.tip ? `<div class="muted">${escapeHtml(meta.tip)}</div>` : ""}${tipLinesHtml}`;
       const setCtxHover = (on) => {
         if (meta.linkedTrackKeys?.length) {
           const linked = new Set(meta.linkedTrackKeys);
@@ -732,12 +964,6 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         if (!meta.isContext || meta.lineageId == null) return;
         const linKey = String(meta.lineageId);
         sel.classed("is-ctx-hover", on);
-        if (meta.clusterId) {
-          svg.classed("has-cluster-hover", on);
-          for (const peerEl of root.node().querySelectorAll(`.tv-ctx-item[data-cluster-id="${meta.clusterId}"]`)) {
-            peerEl.classList.toggle("is-cluster-peer-hover", on);
-          }
-        }
         if (!activeGatherPlan) {
           for (const vbe of vbundleEntries) {
             const hit = on && (meta.gatherUnitKey ? vbe.allUnits.has(meta.gatherUnitKey) : vbe.vb.lineages.includes(meta.lineageId));
@@ -751,18 +977,50 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
           lbl.style.display = on ? "block" : "none";
         }
       };
-      const showTip = (event) => showTooltip(event, pieceTip(meta, event, root, tip, view.tm.boundaryLabelOf));
+      // 机构条带一律不弹遮挡浮窗（悬停靠高亮/虚化/拉近呈现，点击看左栏详情）；职事、编制、微标、连线与按钮保留结构化轻提示
+      const suppressBandTip = Boolean(meta.pieces);
+      if (meta.factInspect && rawDomNode) {
+        factEntries.push({ node: rawDomNode, meta });
+        if (runtime.pinnedFact?.factKey && meta.factInspect.factKey === runtime.pinnedFact.factKey) {
+          pinFactNode(rawDomNode, meta);
+        }
+      }
+      if (meta.dutyHover?.keys?.length || meta.staffHover?.keys?.length || meta.factInspect) {
+        sel.style("cursor", "pointer");
+      }
       sel.on("mouseenter", (event) => {
+        if (meta.dutyHover?.keys?.length) {
+          resetHoverGather(false);
+          applyDutyHover(meta.dutyHover.keys, rawDomNode);
+        } else if (meta.staffHover?.keys?.length) {
+          resetHoverGather(false);
+          applyStaffHover(meta.staffHover.keys, rawDomNode);
+        } else {
+          clearChannelHover();
+        }
+        if (meta.boundedHover) {
+          applyBoundedRulerSpotlight(meta.boundedHover);
+        } else if (meta.snapMoment && Number.isFinite(meta.snapMoment.x)) {
+          applyExactMomentPin(meta.snapMoment);
+        } else {
+          applyBoundedRulerSpotlight(null);
+        }
         setCtxHover(true);
         if (meta.gatherUnitKey) {
           scheduleHoverGather(meta.gatherUnitKey);
         } else if (vbeSelf && activeGatherPlan && vbeSelf.allUnits.has(activeGatherPlan.hoveredUnitKey)) {
           if (gatherLeaveTimer) { clearTimeout(gatherLeaveTimer); gatherLeaveTimer = null; }
         }
-        showTip(event);
+        if (suppressBandTip) hideTooltip();
+        else showTooltip(event, tip);
       })
-        .on("mousemove", showTip)
+        .on("mousemove", (event) => {
+          if (!suppressBandTip) showTooltip(event, tip);
+        })
         .on("mouseleave", () => {
+          if (meta.dutyHover?.keys?.length && activeDutyHover) applyDutyHover(null);
+          if (meta.staffHover?.keys?.length && activeStaffHover) applyStaffHover(null);
+          if (meta.boundedHover || meta.snapMoment) restorePinnedSpotlight();
           setCtxHover(false);
           if (meta.gatherUnitKey || vbeSelf) scheduleHoverClear();
           hideTooltip();
@@ -772,6 +1030,57 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         const [px] = d3.pointer(event, root.node());
         return (meta.pieces.find((p) => px >= p.x0 - 1 && px <= p.x1 + 1) || meta.pieces[0]).entityId;
       };
+      if (meta.undatedStaffTray) {
+        sel.style("cursor", "pointer")
+          .on("click", (event) => {
+            event.stopPropagation();
+            hideTooltip();
+            if (typeof document === "undefined") return;
+            const existing = document.querySelector(".tv-undated-popover");
+            if (existing) { existing.remove(); return; }
+            const pop = document.createElement("div");
+            pop.className = "tv-undated-popover";
+            const items = meta.undatedStaffTray || [];
+            pop.innerHTML = `<div class="tv-undated-pop-head"><span>时间未载官职（共 ${items.length} 职）</span><button type="button" class="tv-undated-pop-close" aria-label="关闭">×</button></div>`
+              + `<div class="tv-undated-pop-list">${items.map((it, idx) => {
+                const lbl = `${it.title}${it.quota ? ` ${it.quota}员` : ""}`;
+                return `<button type="button" class="tv-undated-pop-chip" data-item-idx="${idx}" data-entity-id="${escapeHtml(String(it.id ?? ""))}" title="${escapeHtml(`${it.orgTitle || "本司"} · ${lbl}（起止年份未载，点击溯源）`)}">${escapeHtml(lbl)}</button>`;
+              }).join("")}</div>`;
+            document.body.appendChild(pop);
+            const vw = window.innerWidth || 1280;
+            const vh = window.innerHeight || 800;
+            const popRect = pop.getBoundingClientRect();
+            const left = Math.max(12, Math.min(vw - popRect.width - 12, event.clientX - popRect.width / 2));
+            const top = Math.max(12, Math.min(vh - popRect.height - 12, event.clientY - popRect.height - 12));
+            pop.style.left = `${left}px`;
+            pop.style.top = `${top}px`;
+            pop.querySelector(".tv-undated-pop-close")?.addEventListener("click", () => pop.remove());
+            pop.addEventListener("click", (ev) => {
+              const btn = ev.target?.closest?.(".tv-undated-pop-chip");
+              if (!btn) return;
+              const idx = Number(btn.getAttribute("data-item-idx"));
+              const item = Number.isInteger(idx) ? items[idx] : null;
+              if (item?.factInspect && typeof actions.inspectFact === "function") {
+                actions.inspectFact(item.factInspect);
+                pop.remove();
+                return;
+              }
+              const eid = Number(btn.getAttribute("data-entity-id"));
+              if (Number.isFinite(eid)) {
+                if (typeof actions.selectExternalEntity === "function") actions.selectExternalEntity(eid);
+                else actions.selectOrg?.(eid);
+              }
+            });
+            const dismiss = (ev) => {
+              if (!pop.contains(ev.target)) {
+                pop.remove();
+                document.removeEventListener("mousedown", dismiss);
+              }
+            };
+            setTimeout(() => document.addEventListener("mousedown", dismiss), 0);
+          });
+        continue;
+      }
       if (meta.toggleRootSubordinates) {
         sel.style("cursor", "pointer")
           .on("click", (event) => {
@@ -829,6 +1138,17 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
             resetHoverGather(true);
             hideTooltip();
             actions.toggleDrawer?.(meta.toggleDrawerEntityId);
+          });
+        continue;
+      }
+      if (meta.factInspect && (meta.staff || meta.entityId == null)) {
+        sel.style("cursor", "pointer")
+          .on("click", (event) => {
+            event.stopPropagation();
+            resetHoverGather(true);
+            hideTooltip();
+            pinFactNode(rawDomNode, meta);
+            actions.inspectFact?.(meta.factInspect);
           });
         continue;
       }
@@ -911,6 +1231,8 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       }
     }
   }
+  boundedSpotlightLayer = root.append("g").attr("class", "tv-bounded-ruler-spotlight").attr("pointer-events", "none");
+  restorePinnedSpotlight();
 
   // ── 底部历史时间轴（独立页）+ 游标
   const historyHost = svg.append("g").attr("class", "history-host");
@@ -959,7 +1281,6 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   const cursor = overlay.append("g").style("display", "none");
   cursor.append("line").attr("class", "cursor-line").attr("y1", GEO.RULER_TOP + 10).attr("y2", axisY);
   const cursorLabel = cursor.append("text").attr("class", "cursor-label").attr("font-size", 11).attr("y", GEO.RULER_TOP + 24);
-  const tickLabels = scene.layers.ruler.filter(node => node.tag === "text");
   svg.on("mousemove.cursor", (event) => {
     const [px, py] = d3.pointer(event, root.node());
     if (px < plotLeft || px > plotRight || py < GEO.RULER_TOP || py > axisY) { cursor.style("display", "none"); return; }
@@ -969,6 +1290,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       .text(tick?.text || t("evolution.chart.year", { year: Math.floor(invert(px)) }));
   }).on("mouseleave.cursor", () => {
     cursor.style("display", "none");
+    clearChannelHover();
     scheduleHoverClear();
   });
 
@@ -993,10 +1315,43 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   runtime.prevTrackIsCompressed = Boolean(view.tm.focusContext?.isCompressed);
   runtime.prevTrackHasSubFocus = Boolean(view.tm.focusContext?.hasSubFocus);
   runtime.zoomCtx = { width, axisY, plotLeft, plotRight, x, invert, root, paintHistory, hint: svg.append("text").style("display", "none") };
+  const highlightFact = (evidence = null, pin = false) => {
+    for (const entry of factEntries) entry.node.classList.remove("is-fact-remote-hover");
+    if (!evidence) {
+      if (pin) clearPinnedFact();
+      else restorePinnedSpotlight();
+      return;
+    }
+    const relSet = new Set((evidence.relationIds || []).map(Number).filter(Number.isFinite));
+    const daSet = new Set((evidence.dutyAssignmentIds || []).map(Number).filter(Number.isFinite));
+    const stSet = new Set((evidence.timepointIds || evidence.stateIds || []).map(Number).filter(Number.isFinite));
+    const targetFactKey = evidence.factKey || "";
+    const matched = factEntries.filter(({ meta }) => {
+      const f = meta.factInspect;
+      if (!f) return false;
+      if (targetFactKey && f.factKey === targetFactKey) return true;
+      if (daSet.size && (f.dutyAssignmentIds || []).some((id) => daSet.has(Number(id)))) return true;
+      if (relSet.size && (f.relationIds || []).some((id) => relSet.has(Number(id)))) return true;
+      if (stSet.size && (f.stateIds || []).some((id) => stSet.has(Number(id)))) return true;
+      return false;
+    });
+    const kindPriority = { rule_mark: 0, hierarchy_ramp: 1, rename: 2, ribbon: 3, duty: 4, staff: 5, undated_staff: 6 };
+    matched.sort((a, b) => (kindPriority[a.meta?.factInspect?.factKind] ?? 9) - (kindPriority[b.meta?.factInspect?.factKind] ?? 9));
+    if (pin) {
+      if (matched.length) pinFactNode(matched[0].node, matched[0].meta);
+      else clearPinnedFact();
+    } else {
+      for (const m of matched) m.node.classList.add("is-fact-remote-hover");
+      if (matched[0]?.meta?.boundedHover) applyBoundedRulerSpotlight(matched[0].meta.boundedHover);
+      else if (matched[0]?.meta?.snapMoment) applyExactMomentPin(matched[0].meta.snapMoment);
+    }
+  };
   runtime.renderInfo = {
     isTrackView: true,
     root: root.node(), width, plotLeft, available: plotRight - plotLeft, axisY,
     rows: new Map(), rowOf: () => null, fans: new Map(), rootBody: null,
+    clearPinnedFact,
+    highlightFact,
   };
   return { height, axisY };
 }

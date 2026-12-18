@@ -58,9 +58,15 @@ export function quotationSources(data, keys = [], extraQuotes = []) {
   const add = (quotationText, citationText) => {
     const quotation = String(quotationText || "").trim();
     const citation = String(citationText || "");
-    const title = /[“"「]([^”"」\n]{1,40})[”"」]\s*条/u.exec(citation)?.[1]?.trim();
+    const title = (
+      /[“"「]([^”"」\n]{1,40})[”"」]\s*条/u.exec(citation)?.[1]
+      || /#\d+\s*《([^》\n]{1,40})》/u.exec(citation)?.[1]
+    )?.trim();
     if (!quotation || !title) return;
-    const page = /第\s*(\d+)\s*页/u.exec(citation)?.[1] || /(\d+)\s*页/u.exec(citation)?.[1] || "";
+    const page = /第\s*(\d+)\s*页/u.exec(citation)?.[1]
+      || /(\d+)\s*页/u.exec(citation)?.[1]
+      || /\(p\.(\d+)\)/i.exec(citation)?.[1]
+      || "";
     const sources = result.get(quotation) || [];
     if (!sources.some((source) => source.title === title && source.page === page)) sources.push({ title, page });
     result.set(quotation, sources);

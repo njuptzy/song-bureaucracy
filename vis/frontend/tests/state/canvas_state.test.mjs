@@ -4,7 +4,7 @@ import { ref, shallowReactive, toRaw, computed, effectScope, nextTick } from "vu
 import { createCanvasData, createCanvasStore, createCanvasSession, CANVAS_STATE_STORAGE_KEY, readCanvasState, sanitizeCanvasState, writeCanvasState, sanitizeEvolutionViewState , createHierarchyExpansionSession, createNavigationStore, readCanvasRoute, canvasRouteURL, initialCanvasRouteState, replaceCanvasRoute } from "../../src/state/canvas_state.js";
 import { inheritNavigationDataIdentity } from "../../src/state/persistence.js";
 import { applyRevisionPreview } from "../../src/domain/revision_patch.js";
-import { createEvolutionNavigation } from "../../src/views/evolution_host/use_evolution_host.js";
+import { createEvolutionNavigation, EVOLUTION_REFRESH_CACHE_KEY, readEvolutionRefreshCache, useEvolutionHost, writeEvolutionRefreshCache } from "../../src/views/evolution_host/use_evolution_host.js";
 import { hostFixture } from "../fixtures/host_fixture.mjs";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -368,6 +368,104 @@ await (async () => {
     send({ focusIds: [], focusedId: null });
     assert.deepEqual(context.evolutionViewStates.value[60].focusIds, []);
     assert.equal(context.evolutionViewStates.value[60].focusedId, null);
+  });
+
+  test('sanitizeEvolutionViewState preserves drawer, channel, and standalone sub-focus fields across reloads', () => {
+    const snap = sanitizeEvolutionViewState({
+      showSubordinates: true,
+      focusedSubEntityId: 1758,
+      focusedSubShowSubs: true,
+      focusMode: 'drawer',
+      expandedDrawerIds: [184, 184, -3, 'bad'],
+      drawerSubSeedId: 1758,
+      expandedOverviewClusterKey: 'cluster:salt',
+      detailChannel: 'staff',
+      staffOpen: true,
+    });
+    assert.equal(snap.showSubordinates, true);
+    assert.equal(snap.focusedSubEntityId, 1758);
+    assert.equal(snap.focusedSubShowSubs, true);
+    assert.equal(snap.focusMode, 'drawer');
+    assert.deepEqual(snap.expandedDrawerIds, [184]);
+    assert.equal(snap.drawerSubSeedId, 1758);
+    assert.equal(snap.expandedOverviewClusterKey, 'cluster:salt');
+    assert.equal(snap.detailChannel, 'staff');
+    assert.equal(snap.staffOpen, true);
+    assert.equal('focusedSubEntityId' in empty(), false);
+    assert.equal('detailChannel' in sanitizeEvolutionViewState({ detailChannel: 'invalid' }), false);
+  });
+
+  test('sessionStorage refresh cache persists focused sub-institution and channel across reload without leaking to other routes', () => {
+    const store = new Map();
+    const sessionStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); },
+    };
+    const makeBrowser = (search) => ({
+      location: { origin: 'http://127.0.0.1:8158', href: `http://127.0.0.1:8158/${search}`, search },
+      history: { state: null, replaceState() {} },
+      sessionStorage,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    const browser1 = makeBrowser('?view=institution-evolution&entity=1');
+    assert.equal(writeEvolutionRefreshCache({
+      active: true,
+      rootId: 1,
+      selectedId: 50,
+      viewState: {
+        focusedSubEntityId: 50,
+        expandedDrawerIds: [2],
+        drawerSubSeedId: 50,
+        focusMode: 'drawer',
+        detailChannel: 'staff',
+        focusIds: [50],
+        focusedId: 50,
+      },
+      breadcrumbTrail: [{ entityId: 1, title: '三司' }],
+    }, browser1), true);
+    assert.ok(store.has(EVOLUTION_REFRESH_CACHE_KEY));
+    const readBack = readEvolutionRefreshCache(browser1);
+    assert.equal(readBack.rootId, 1);
+    assert.equal(readBack.selectedId, 50);
+    assert.equal(readBack.viewState.focusedSubEntityId, 50);
+    assert.equal(readBack.viewState.detailChannel, 'staff');
+
+    const entities = new Map([[1, { id: 1, title: '三司', type: '机构' }], [99, { id: 99, title: '户部', type: '机构' }]]);
+    const mkHost = (search) => useEvolutionHost({
+      initialState: {},
+      versions: { data: () => 1, draft: () => 0, modelResult: ref(null) },
+      selection: { viewMode: ref('hierarchy'), selectedId: ref(null), selectLinked(id) { this.selectedId.value = id; } },
+      data: { getEntity: (id) => entities.get(id) || null, getSnapshot: () => ({ entityIds: new Set([1, 99]) }) },
+      frame: { getStage: () => null, getBounds: () => null },
+      timeline: { yearX: () => 0, refreshWarp() {} },
+      details: { refresh() {}, onEvent() {}, onExternalRelation() {} },
+      render() {},
+      onModelContext() {},
+      onRelationIds() {},
+      browser: makeBrowser(search),
+    });
+
+    // 同机构刷新：完整恢复 focusedSubEntityId=50、抽屉与编制通道
+    const reloaded = mkHost('?view=institution-evolution&entity=1');
+    assert.equal(reloaded.state.on, true);
+    assert.equal(reloaded.state.entity.rootId, 1);
+    assert.equal(reloaded.state.viewStates[1].focusedSubEntityId, 50);
+    assert.equal(reloaded.state.viewStates[1].detailChannel, 'staff');
+    assert.deepEqual(reloaded.state.viewStates[1].expandedDrawerIds, [2]);
+    assert.equal(reloaded.state.restoredSelection.selectedId, 50);
+    reloaded.dispose();
+
+    // 显式打开其他机构或层级视图：不串用旧缓存
+    const otherOrg = mkHost('?view=institution-evolution&entity=99');
+    assert.equal(otherOrg.state.entity.rootId, 99);
+    assert.equal(otherOrg.state.viewStates[99], undefined);
+    otherOrg.dispose();
+
+    const hier = mkHost('?view=hierarchy');
+    assert.equal(hier.state.on, false);
+    hier.dispose();
   });
 
   function selectionHarness(state) {

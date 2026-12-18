@@ -25,6 +25,10 @@ test("同一事件保留改名、职事移交与共掌的不同编码；只有�
   ] };
   assert.deepEqual(resolveEventChangeTypes(record), ["rename", "duty_transfer", "duty_shared"]);
   assert.equal(resolveEvolutionRule({ subtypeCode: 15 }).kind, "duty_coordination");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 15, payload: { is_shared: false } }).label, "机构职事移交");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 15, payload: { is_shared: true } }).label, "机构同期共掌");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 17, subtypeLabel: "官职职事移交" }).label, "官职职事移交");
+  assert.equal(resolveEvolutionRule({ subtypeCode: 17, subtypeLabel: "官职同期共掌" }).label, "官职同期共掌");
   assert.equal(resolveEvolutionRule({ subtypeCode: 13 }).kind, "control_unspecified");
   assert.equal(resolveEvolutionRule({ subtypeCode: 13, subtypeLabel: "机构兼管", op: "Detach" }).variant, "concurrent_detach");
   assert.equal(resolveEvolutionRule({ subtypeCode: 24, subtypeLabel: "定额方式变化" }).variant, "quota_regime");

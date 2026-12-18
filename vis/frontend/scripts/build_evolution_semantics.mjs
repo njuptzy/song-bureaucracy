@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { boundaryTemporalStatus, classifyRelationEvidence, relationTemporalBasis, temporalMoment } from "./lib/evolution_data_semantics.mjs";
+import { affiliationMoment } from "../src/domain/snapshot.js";
 
 
 
@@ -60,10 +61,19 @@ from evolution_atomic import (
     synthetic_undated_institution_timepoint,
 )
 from formal_model_api import resolve_data_conflicts_from_conn
+from v3_schema import detect_schema_version
+from v3_evolution_evidence import read_v3_evolution_evidence
 
 con = sqlite3.connect('file:' + db + '?mode=ro', uri=True)
 con.row_factory = sqlite3.Row
 con.execute('BEGIN')
+
+if detect_schema_version(con) == 3:
+    v3_res = read_v3_evolution_evidence(con, request)
+    con.rollback()
+    con.close()
+    print(json.dumps(v3_res, ensure_ascii=False))
+    sys.exit(0)
 
 def select_ids(table, ids, column='id', extra=''):
     out = []
@@ -501,8 +511,51 @@ if duty_ids and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND 
     numeric_duty_ids = [did for did in duty_ids if isinstance(did, int)]
     duty_names = {row['id']: row['canonical_name'] for row in select_ids('Duties', numeric_duty_ids)}
 
+org_duties = {}
+if orgs and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='DutyAssignments'").fetchone() and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Duties'").fetchone():
+    marks = ','.join('?' * len(orgs))
+    has_nt = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='NormalizedTimes'").fetchone() is not None
+    sort_expr = "COALESCE(nt.sort_order, 0)" if has_nt else "0"
+    nt_join = "LEFT JOIN NormalizedTimes nt ON nt.timepoint_id = da.timepoint_id" if has_nt else ""
+    nt_cols = ", COALESCE(nt.time_type, ''), nt.year_start, nt.year_end" if has_nt else ", '', NULL, NULL"
+    da_rows = con.execute(
+        f"""
+        SELECT da.entity_id, da.duty_id, d.canonical_name, COALESCE(d.category, ''),
+               COALESCE(da.is_shared, 0), COALESCE(da.scope_note, ''), da.timepoint_id{nt_cols}
+        FROM DutyAssignments da
+        JOIN Duties d ON d.id = da.duty_id
+        {nt_join}
+        WHERE da.entity_id IN ({marks}) AND da.action = 'attest'
+        ORDER BY COALESCE(da.is_shared, 0) ASC, {sort_expr} ASC, da.id ASC
+        """,
+        orgs,
+    ).fetchall()
+    seen_org_duty = set()
+    for ent_id, did, cname, cat, is_sh, snote, tp_id, t_type, y_s, y_e in da_rows:
+        label = (cname or '').strip()
+        if not label:
+            continue
+        k = (int(ent_id), label)
+        if k in seen_org_duty:
+            continue
+        seen_org_duty.add(k)
+        org_duties.setdefault(str(int(ent_id)), []).append({
+            'dutyId': int(did),
+            'label': label,
+            'category': cat,
+            'isShared': bool(is_sh),
+            'scopeNote': snote,
+            'timepointId': tp_id,
+            'timeType': t_type or '',
+            'yearStart': int(y_s) if y_s is not None else None,
+            'yearEnd': int(y_e) if y_e is not None else None,
+        })
+        if int(did) not in duty_names:
+            duty_names[int(did)] = label
+
 result = {
     'dutyNames': duty_names,
+    'orgDuties': org_duties,
     'unresolvedTransferIds': sorted(unresolved_legacy),
     'atomicOperations': selected,
     'timepoints': sorted(point_by_id.values(), key=lambda r: r['id']),
@@ -579,9 +632,25 @@ export function correctDirectData(original, core, evidence) {
   out.dutyNames = evidence.dutyNames || {};
   const opsByPoint = new Map();
   out.atomicOperations = (evidence.atomicOperations || []).map((op) => {
-    const point = points.get(op.timepointId) ?? corePoints.get(op.timepointId);
-    const action = { ...op, entityId: point?.entity_id ?? null, time: point?.raw_time || point?.time || "",
-      moment: temporalMoment(point), evidenceKey: `AO${op.id}` };
+    const point = op.timepointId != null ? (points.get(op.timepointId) ?? corePoints.get(op.timepointId)) : null;
+    const inlineTime = op.time && typeof op.time === "object" ? op.time : null;
+    const timeSource = point || inlineTime;
+    const entityId = point?.entity_id ?? (Array.isArray(op.sourceIds) && op.sourceIds.length === 1 ? op.sourceIds[0] : (Array.isArray(op.targetIds) && op.targetIds.length === 1 ? op.targetIds[0] : null));
+    // 正向增置职位（#18）与编制隶属区间起点统一取 affiliationMoment（bounded 取下界，如「宋初 960–963」对齐 960），
+    // 负向省罢职位（#19）统一取 temporalMoment（bounded 取上界，如「至和年间 1054–1056」对齐 1056），同时保留完整时间精度字段。
+    const opMoment = op.subtypeCode === 18 && timeSource?.time_type === "bounded"
+      ? affiliationMoment(timeSource)
+      : temporalMoment(timeSource);
+    const action = {
+      ...op,
+      entityId,
+      time: timeSource?.raw_time || timeSource?.time || "",
+      ...(timeSource?.time_type ? { timeType: timeSource.time_type } : {}),
+      ...(timeSource?.year_start != null ? { yearStart: timeSource.year_start } : {}),
+      ...(timeSource?.year_end != null ? { yearEnd: timeSource.year_end } : {}),
+      moment: opMoment,
+      evidenceKey: `AO${op.id}`,
+    };
     if (op.timepointId != null) {
       if (!opsByPoint.has(op.timepointId)) opsByPoint.set(op.timepointId, []);
       opsByPoint.get(op.timepointId).push(action);
@@ -591,10 +660,27 @@ export function correctDirectData(original, core, evidence) {
   const actionsById = new Map(out.atomicOperations.map(a => [a.id, a]));
   const unresolved = new Set(evidence.unresolvedTransferIds || []);
   out.links = out.links.filter(link => !unresolved.has(link.id));
+  const virtualRelationPoint = (row, entityId) => {
+    const t = row.time && typeof row.time === "object" ? row.time : {};
+    return {
+      id: null,
+      entity_id: entityId,
+      event_id: row.event_id ?? null,
+      time: t.raw_time || t.time || "",
+      raw_time: t.raw_time || t.time || "",
+      event: row.summary || "",
+      event_type: "",
+      lifecycle_effect: "ignore",
+      ...t,
+      citations: [],
+    };
+  };
   const relations = new Map();
   for (const row of evidence.relations) {
-    const sourcePoint = points.get(row.subject_id);
-    const targetPoint = points.get(row.object_id);
+    const sourcePoint = (row.subject_id != null ? points.get(row.subject_id) : null)
+      || (row.time && row.subject_entity_id != null ? virtualRelationPoint(row, row.subject_entity_id) : null);
+    const targetPoint = (row.object_id != null ? points.get(row.object_id) : null)
+      || (row.time && row.object_entity_id != null ? virtualRelationPoint(row, row.object_entity_id) : null);
     if (!sourcePoint || !targetPoint) throw new Error(`R${row.id} 缺少端点时间点`);
     const basis = relationTemporalBasis(sourcePoint, targetPoint);
     const actions = (row.atomic_operations || []).map(op => actionsById.get(op.id)).filter(Boolean);
@@ -607,9 +693,9 @@ export function correctDirectData(original, core, evidence) {
       changeGroup: row.change_group || "", changeType: row.change_type || "", changeReviewStatus: row.change_review_status || "",
       source: sourcePoint.entity_id, target: targetPoint.entity_id,
       sourceTitle: out.entityTitles[sourcePoint.entity_id], targetTitle: out.entityTitles[targetPoint.entity_id],
-      subjectTimepointId: row.subject_id, objectTimepointId: row.object_id,
+      subjectTimepointId: row.subject_id ?? null, objectTimepointId: row.object_id ?? null,
       sourcePoint, targetPoint, sourceTime: timeOf(sourcePoint), targetTime: timeOf(targetPoint),
-      factVersion: factVersion([row.subject_id, row.object_id, row.relation_type, row.edge_action,
+      factVersion: factVersion([row.subject_id ?? row.subject_entity_id, row.object_id ?? row.object_entity_id, row.relation_type, row.edge_action,
         row.relation_subtype, row.event_id, code, pointVersion(sourcePoint), pointVersion(targetPoint)],
         evidence.citations[`R${row.id}`] || []),
       citations: evidence.citations[`R${row.id}`] || [],
@@ -671,6 +757,7 @@ export function correctDirectData(original, core, evidence) {
     const actions = opsByPoint.get(point.id) || [];
     const ids = new Set(actions.map(op => op.eventId).filter(id => id != null));
     return { ...event, atomicOperations: actions, eventId: ids.size === 1 ? [...ids][0] : null, time: point.time, event: point.event, type: point.event_type, effect: point.lifecycle_effect,
+      timeType: point.time_type || "", yearStart: point.year_start ?? null, yearEnd: point.year_end ?? null,
       changeGroup: point.change_group || "", changeType: point.change_type || "", changeReviewStatus: point.change_review_status || "",
       factVersion: pointVersion(point),
       quotes: point.citations.map((citation) => ({ ...citation })), citations: point.citations,
@@ -699,9 +786,18 @@ export function correctDirectData(original, core, evidence) {
       span.timeBasis = { status: span.displayOnly ? "display_only" : "snapshot", affiliation: { status: allDated ? "dated" : someDated ? "one_sided" : memberships.length ? "undated" : "unattested", relationIds: span.evidenceRelationIds }, isHistoricalInterval: false };
       const starts = boundaryEvidence(entityPoints, span.start);
       const ends = boundaryEvidence(entityPoints, span.end);
+      const boundedInfoOf = (pts) => {
+        const bp = pts.find((p) => p?.time_type === "bounded" && Number.isFinite(p?.year_start));
+        if (!bp) return null;
+        const y0 = Number(bp.year_start);
+        const y1 = Number.isFinite(bp.year_end) ? Number(bp.year_end) : y0;
+        return { t0: y0, t1: y1, rawTime: String(bp.raw_time || bp.time || ""), oneSided: y1 <= y0 };
+      };
       span.startAttested = !span.displayOnly && starts.some((point) => point.lifecycle_effect !== "deactivate" && relationTemporalBasis(point, point).status !== "inferred");
       span.startTemporalStatus = boundaryTemporalStatus(starts);
       span.endTemporalStatus = boundaryTemporalStatus(ends);
+      span.startBounded = boundedInfoOf(starts);
+      span.endBounded = boundedInfoOf(ends);
       span.endAttested = !span.displayOnly && ends.length > 0 && span.endTemporalStatus !== "inferred";
       span.startEvidenceIds = starts.map((point) => `T${point.id}`);
       span.endEvidenceIds = ends.map((point) => `T${point.id}`);
@@ -711,6 +807,10 @@ export function correctDirectData(original, core, evidence) {
       const renamed = out.links.find((link) => link.source === org.id && link.semanticKind === "rename" && near(link.moment, span.end));
       const terminalRelation = out.links.find((link) => link.source === org.id && ["merge", "incorporate", "split", "duty_transfer"].includes(link.semanticKind) && near(link.moment, span.end));
       const affiliation = ends.find((point) => point.event_type === "affiliation_change");
+      const v3DetachExit = !affiliation && orgRelations.find((rel) =>
+        (rel.edgeAction === "detach" || Number(rel.subtypeCode) === 11 || Number(rel.subtypeCode) === 12)
+        && near(rel.timeBasis?.targetMoment ?? rel.timeBasis?.sourceMoment, span.end)
+      );
       if (renamed) span.exit = { ...span.exit, kind: "改名", semanticKind: "rename", to: [{ id: renamed.target, title: renamed.targetTitle }], evidenceIds: renamed.classification.evidenceIds, reason: renamed.classification.reason, timeBasis: renamed.timeBasis };
       else if (abolished.length && terminalRelation) span.exit = { ...span.exit, kind: "终止", semanticKind: terminalRelation.semanticKind, to: [{ id: terminalRelation.target, title: terminalRelation.targetTitle }], evidenceIds: [...new Set([...abolished.map((point) => `T${point.id}`), ...terminalRelation.classification.evidenceIds])], reason: "本机构自身终止记载与当次关系演变证据对应", timeBasis: terminalRelation.timeBasis };
       else if (abolished.length) {
@@ -718,6 +818,7 @@ export function correctDirectData(original, core, evidence) {
         span.exit = { ...span.exit, kind: explicitAbolition ? "撤" : "终止", semanticKind: explicitAbolition ? "abolish" : "lifecycle_end", evidenceIds: abolished.map((point) => `T${point.id}`), reason: "本机构在该时刻有 lifecycle_effect=deactivate 的自身记载；未从显示集合消失反推废止", timeBasis: relationTemporalBasis(abolished[0], abolished[0]) };
       }
       else if (affiliation && !span.displayOnly) span.exit = { ...span.exit, kind: "移出", semanticKind: "affiliation_change", evidenceIds: [`T${affiliation.id}`, ...span.evidenceRelationIds.map((id) => `R${id}`)], reason: "自身记载为改隶，不是机构废止", timeBasis: relationTemporalBasis(affiliation, affiliation) };
+      else if (v3DetachExit && !span.displayOnly) span.exit = { ...span.exit, kind: "移出", semanticKind: "affiliation_change", evidenceIds: [`R${v3DetachExit.id}`, ...span.evidenceRelationIds.map((id) => `R${id}`)], reason: "该时刻有显式脱离/改隶关系，不是机构废止", timeBasis: v3DetachExit.timeBasis };
       else span.exit = { ...span.exit, kind: span.displayOnly ? "未定" : "移出", semanticKind: span.displayOnly ? "unknown" : "scope_exit", to: [], evidenceIds: span.evidenceRelationIds.map((id) => `R${id}`), reason: "该段终点来自旧截面显示；未找到同刻自身废止证据", timeBasis: { status: "undated" } };
       span.exit.legacyKind = originalKind;
       if (originalKind !== span.exit.kind) diagnostics.correctedExits.push({ org: org.id, end: span.end, from: originalKind, to: span.exit.semanticKind });
@@ -755,6 +856,43 @@ export function correctDirectData(original, core, evidence) {
     }
     org.startAttested = Boolean(first?.startAttested);
     org.endAttested = Boolean(last?.endAttested);
+    const attestedDuties = evidence.orgDuties?.[String(org.id)] || evidence.orgDuties?.[org.id] || [];
+    if (attestedDuties.length) {
+      const mergedDuties = [...(org.duties || [])];
+      for (const item of attestedDuties) {
+        const tp = item.timepointId != null ? (points.get(item.timepointId) ?? corePoints.get(item.timepointId)) : null;
+        const rawTime = String(item.rawTime || tp?.raw_time || tp?.time || "").trim();
+        const timeType = String(item.timeType || tp?.time_type || "").trim();
+        const yearStart = item.yearStart ?? (tp?.year_start != null ? Number(tp.year_start) : null);
+        const yearEnd = item.yearEnd ?? (tp?.year_end != null ? Number(tp.year_end) : yearStart);
+        const moment = tp ? temporalMoment(tp) : null;
+        const isInitialAttest = moment == null
+          || !first
+          || moment <= first.start + 1e-4
+          || /^(宋初|国初|建隆)/.test(rawTime);
+        const dutyStart = isInitialAttest ? null : moment;
+        if (!mergedDuties.some((d) => String(d?.label || d?.text || "").trim() === item.label)) {
+          mergedDuties.push({
+            dutyId: item.dutyId,
+            ...(item.dutyAssignmentId != null ? { dutyAssignmentId: item.dutyAssignmentId } : {}),
+            ...(item.eventId != null ? { eventId: item.eventId } : {}),
+            label: item.label,
+            category: item.category || "",
+            isShared: Boolean(item.isShared),
+            scopeNote: item.scopeNote || "",
+            ...(item.summary ? { summary: item.summary } : {}),
+            ...(Array.isArray(item.citations) && item.citations.length ? { citations: item.citations } : {}),
+            start: dutyStart,
+            end: null,
+            ...(rawTime ? { rawTime } : {}),
+            ...(timeType ? { timeType } : {}),
+            ...(Number.isFinite(yearStart) ? { yearStart } : {}),
+            ...(Number.isFinite(yearEnd) ? { yearEnd } : {}),
+          });
+        }
+      }
+      org.duties = mergedDuties;
+    }
   }
   for (const staff of out.staff) {
     staff.events = (staff.events || []).map(eventOf);

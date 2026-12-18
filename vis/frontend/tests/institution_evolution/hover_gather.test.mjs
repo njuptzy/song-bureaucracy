@@ -123,8 +123,11 @@ test("hover_gather separates dual-host lineages and pulls cross-drawer vlink pee
   // Hovering open drawer background container (184) must return null (no flicker on internal gaps)
   assert.equal(computeHoverGather(model, "184"), null);
 
-  // Hovering static unrelated bar (5001) returns null
-  assert.equal(computeHoverGather(model, "5001"), null);
+  // Hovering static unrelated bar (5001) still highlights itself consistently (and dims others) without vertical motion
+  const staticPlan = computeHoverGather(model, "5001");
+  assert.ok(staticPlan, "hovering any non-container bar should uniformly highlight itself and dim unrelated bars");
+  assert.deepEqual(staticPlan.relatedUnits, new Set(["5001"]));
+  assert.equal(staticPlan.hasMotion, false);
 
   // Hovering 户部勾院 inside 户部 drawer: 户部 stays fixed (dy=0), 勾院(1872/1874) slides UP, 盐铁/度支 slide DOWN
   const hubuGouyuan = gatherUnitKeyOf(1758, 184, 912);

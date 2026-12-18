@@ -29,6 +29,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import change_taxonomy as CT  # noqa: E402
+import deduplicate_relationships as DR  # noqa: E402
 import migrate_formal_model_v1 as M1  # noqa: E402
 
 CANONICAL_FORMAL_DB = Path(
@@ -176,6 +177,9 @@ def _extract_atomic_op_rows(
             op = str(item.get("op") or "").strip()
             if not op:
                 continue
+            # 若聚焦细类中已剔除改名/改称（属于伴随他司改名或串句泄漏），不把该 Rename 写入 AtomicOperations
+            if op == "Rename" and not (set(subtypes) & {"机构改名", "官职改称"}):
+                continue
             raw_edge = str(item.get("edge_type") or "").strip()
             edge_kind: str | None = raw_edge if raw_edge in ("E_H", "E_S", "E_D", "E_T") else None
             if edge_kind is None:
@@ -197,8 +201,8 @@ def _extract_atomic_op_rows(
                         edge_kind = meta[2]
 
             if op == "Rename":
-                src_val = item.get("old_name") or item.get("from") or item.get("target")
-                tgt_val = item.get("new_name") or item.get("to")
+                src_val = item.get("from_val") or item.get("old_name") or item.get("from") or item.get("target")
+                tgt_val = item.get("to_val") or item.get("new_name") or item.get("to")
             else:
                 src_val = item.get("sources") or item.get("source") or item.get("from") or item.get("parent") or item.get("institution")
                 tgt_val = item.get("targets") or item.get("target") or item.get("to") or item.get("child") or item.get("office") or item.get("duty")
@@ -347,6 +351,15 @@ def apply_atomic_judgments(
                     s_sub = (r["suggested_relation_subtype"] or "").strip()
                     if s_sub in VALID_REL_SUBTYPES and s_sub != cur_rel_sub.get(rid, ""):
                         updates["relation_subtype"] = s_sub
+                        stats["rel_subtype_updated"] += 1
+                    elif not s_sub and cur_rel_sub.get(rid, "") == "演变·改称" and not (
+                        set(CT.split_change_tokens(r["focal_subtypes"])) & {"机构改名", "官职改称"}
+                    ):
+                        # 清除此前因伴随改名误写入的脏“演变·改称”，若原值本身是合法非改称子类型则恢复
+                        orig_sub = (r["old_relation_subtype"] or "").strip()
+                        updates["relation_subtype"] = (
+                            orig_sub if (orig_sub in VALID_REL_SUBTYPES and orig_sub != "演变·改称") else None
+                        )
                         stats["rel_subtype_updated"] += 1
 
                 cols_sql = ", ".join(f"{k}=?" for k in updates)
@@ -731,25 +744,350 @@ def apply_duty_layer(
     return stats
 
 
+_NON_IDENTITY_EVOL_CT = frozenset({"改为兼领", "官职兼领与复专", "非变化"})
+_INST_NON_RENAME_TOKENS = frozenset({"并入既有机构", "合成新机构", "分出独立机构", "整体拆分为新机构", "改置"})
+_OFF_NON_RENAME_TOKENS = frozenset({"职位合并", "职位分拆", "职位改置", "改为兼领", "官职兼领与复专"})
+_TABOO_OFFICE_PREFIX_RE = re.compile(r"^(勾当|管勾|干办|主管)")
+_SAME_INST_OFFICE_PREFIX_RE = re.compile(r"^(判|同判|知|同知|权|管勾|勾当|干办|主管|提举|提点|提领|监|领)")
+_AGGREGATE_RANK_GROUP_RE = re.compile(r"[一二三四五六七八九十百千万两诸\d]+阶$")
+_RENAME_EVENT_CUE_RE = re.compile(r"(改名|改称|改为|改作|易名|易为|复名|复称|旧名|旧称|更名)")
+_MONTH_ZH_RE = re.compile(r"(闰?[正一二三四五六七八九十冬腊]{1,2}月)")
+_DAY_ZH_RE = re.compile(r"([初一二三四五六七八九十廿卅]{1,3}日)")
+_SEQ_TIME_CUES = ("初", "稍后", "再改", "以后", "之前", "以前")
+
+
+def _same_taboo_stem(n1: str, n2: str) -> bool:
+    if not (_TABOO_OFFICE_PREFIX_RE.match(n1) and _TABOO_OFFICE_PREFIX_RE.match(n2)):
+        return False
+    s1 = _TABOO_OFFICE_PREFIX_RE.sub("", n1)
+    s2 = _TABOO_OFFICE_PREFIX_RE.sub("", n2)
+    return len(s1) >= 2 and s1 == s2
+
+
+def _same_office_stem(n1: str, n2: str) -> bool:
+    s1 = _SAME_INST_OFFICE_PREFIX_RE.sub("", n1)
+    s2 = _SAME_INST_OFFICE_PREFIX_RE.sub("", n2)
+    return len(s1) >= 2 and s1 == s2
+
+
+def _is_name_variant_pair(a: str, b: str) -> bool:
+    if _same_taboo_stem(a, b):
+        return True
+    if len(a) >= 2 and len(b) >= 2 and (a.endswith(b) or b.endswith(a)):
+        return True
+    if "宗子" in a and "宗子" in b and "博士" in a and "博士" in b:
+        return True
+    return False
+
+
+def _shares_core_bigram(a: str, b: str) -> bool:
+    ca = re.sub(r"(公事|官|使)$", "", a)
+    cb = re.sub(r"(公事|官|使)$", "", b)
+    if len(ca) < 2 or len(cb) < 2:
+        return False
+    bg = {ca[i:i + 2] for i in range(len(ca) - 1)}
+    return any(cb[i:i + 2] in bg for i in range(len(cb) - 1))
+
+
+def _same_reform_date(
+    d1: tuple[int, Any, Any, str] | None,
+    d2: tuple[int, Any, Any, str] | None,
+) -> bool:
+    if d1 is None or d2 is None:
+        return False
+    y1, m1, day1, raw1 = d1
+    y2, m2, day2, raw2 = d2
+    if y1 != y2:
+        return False
+    if raw1 != raw2 and (
+        any(c in raw1 for c in _SEQ_TIME_CUES) or any(c in raw2 for c in _SEQ_TIME_CUES)
+    ):
+        return False
+    if m1 is not None and m2 is not None:
+        if m1 != m2:
+            return False
+        if day1 is not None and day2 is not None and day1 != day2:
+            return False
+        return True
+    return raw1 == raw2
+
+
 def recompute_canonical_entities(conn: sqlite3.Connection) -> int:
-    """结合 P2b 回填后的全库改名/改称边，重算 Entities.canonical_entity_id 并查集。"""
+    """结合 P2b 回填后的全库改名/改称边，重算 Entities.canonical_entity_id 并查集。
+
+    核心规则：
+    1. 出入度去噪：排除 `职掌·移交`、`改为兼领`、`非变化` 等非主体演变边后再判定 1:1 改名；
+       同时放行南宋避讳冠词同词干 1→N 官职改称（如 `勾当御药院 → 干办/主管御药院`）。
+    2. 复合标签兼容与阶官隔离：
+       - 允许机构 `改名、机构职事移交与共掌` 等无分合/改置的 1:1 改名（如 `御药院 ↔ 内药局`）；
+       - 允许非寄禄官 1:1 `官职改称、官职品级与性质类别变更` 与同机构词干 `官职职事移交与共掌`；
+       - 严格隔离职事/差遣官与纯寄禄阶官换阶（如 `给事中` vs `通议大夫`、`吏部尚书` vs `金紫光禄大夫`）、
+         勋爵降封与总称阶组（如 `翰林医官局大夫七阶`），但放行因母机构改名连带的同尾官名（如 `司天监X → 太史局X`）。
+    3. 断桥防串并（通用图结构检测）：
+       - 拦截纯寄禄阶官同日「名号递补」（如政和六年 `假承务郎→登仕郎→修职郎`、政和二年内侍借用武阶名 `西头供奉官→左侍禁→忠训郎`）；
+       - 拦截跨时间点同日多目标/多来源非变体碰撞（如 `左、右备征 → 教骏营 / 云骑军`）；
+       - 拦截跨朝代无回环的同名复用桥节点（如 `E3207 左藏南库`、`E692 端明殿学士`），并为未标注的跨期同名桥自动补记 `identity_note`。
+    """
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tp_cols = {r[1] for r in conn.execute("PRAGMA table_info(Timepoints)")}
+    ent_cols = {r[1] for r in conn.execute("PRAGMA table_info(Entities)")}
+    has_oc = "attr_officer_class" in tp_cols
+    has_id_note = "identity_note" in ent_cols
+
     ent_earliest: dict[int, tuple[int, int]] = {}
+    tp_nt: dict[int, tuple[str, int | None, Any, Any]] = {}
     if "NormalizedTimes" in tables:
+        nt_cols = {r[1] for r in conn.execute("PRAGMA table_info(NormalizedTimes)")}
         for eid, min_y in conn.execute("""
             SELECT t.entity_id, MIN(COALESCE(nt.year_start, 9999))
             FROM Timepoints t LEFT JOIN NormalizedTimes nt ON nt.timepoint_id = t.id
             GROUP BY t.entity_id
         """):
             ent_earliest[eid] = (min_y, eid)
+        if "month" in nt_cols and "day" in nt_cols:
+            for tid, ttype, ys, mo, dy in conn.execute(
+                "SELECT timepoint_id, time_type, year_start, month, day FROM NormalizedTimes"
+            ):
+                tp_nt[tid] = (ttype or "", ys, mo, dy)
+        else:
+            for tid, ttype, ys in conn.execute(
+                "SELECT timepoint_id, time_type, year_start FROM NormalizedTimes"
+            ):
+                tp_nt[tid] = (ttype or "", ys, None, None)
+
+    tp_meta: dict[int, tuple[str, str, str]] = {}
+    for tid, tm, ev, et in conn.execute("SELECT id, time, event, event_type FROM Timepoints"):
+        tp_meta[tid] = (tm or "", ev or "", et or "")
+
+    ent_ocs: dict[int, set[str]] = defaultdict(set)
+    if has_oc:
+        for eid, oc in conn.execute("""
+            SELECT DISTINCT entity_id, attr_officer_class
+            FROM Timepoints
+            WHERE attr_officer_class IS NOT NULL AND attr_officer_class != ''
+        """):
+            ent_ocs[eid].add(oc)
+
+    def is_pure_jilu(eid: int) -> bool:
+        return ent_ocs.get(eid, set()) == {"jilu"}
+
+    def is_functional_office(eid: int) -> bool:
+        return bool(ent_ocs.get(eid, set()) & {"zhishi", "chaiqian", "clerk"})
+
+    def tp_exact_ymd(tid: int) -> tuple[int, Any, Any, str] | None:
+        nt = tp_nt.get(tid)
+        if not nt or nt[0] != "exact" or nt[1] is None:
+            return None
+        raw = tp_meta.get(tid, ("", "", ""))[0]
+        mo, dy = nt[2], nt[3]
+        if mo is None:
+            m = _MONTH_ZH_RE.search(raw)
+            mo = m.group(1) if m else None
+        if dy is None:
+            d = _DAY_ZH_RE.search(raw)
+            dy = d.group(1) if d else None
+        return (nt[1], mo, dy, raw)
+
+    # 统计去噪后的前后演变出入度 + 全演变邻接表（用于回环判断）
+    all_evol_adj: dict[int, set[int]] = defaultdict(set)
+    tp_out: dict[int, set[int]] = defaultdict(set)
+    tp_in: dict[int, set[int]] = defaultdict(set)
+    for stp, otp, se, oe, rs, ct in conn.execute("""
+        SELECT r.subject_id, r.object_id, t1.entity_id, t2.entity_id, r.relation_subtype, r.change_type
+        FROM Relationships r
+        JOIN Timepoints t1 ON r.subject_id = t1.id
+        JOIN Timepoints t2 ON r.object_id = t2.id
+        WHERE r.relation_type = '前后演变' AND t1.entity_id != t2.entity_id
+    """):
+        all_evol_adj[se].add(oe)
+        if (rs or "") == "职掌·移交" or (ct or "").strip() in _NON_IDENTITY_EVOL_CT:
+            continue
+        tp_out[stp].add(oe)
+        tp_in[otp].add(se)
+
+    def can_return_all(start: int, target: int) -> bool:
+        vis = {start}
+        stack = [start]
+        while stack:
+            cur = stack.pop()
+            if cur == target:
+                return True
+            for nxt in all_evol_adj[cur]:
+                if nxt not in vis:
+                    vis.add(nxt)
+                    stack.append(nxt)
+        return False
+
+    oc_select = "t1.attr_officer_class, t2.attr_officer_class" if has_oc else "NULL, NULL"
+    raw_rows = list(conn.execute(f"""
+        SELECT r.id, r.subject_id, r.object_id, r.relation_subtype, r.change_type,
+               e1.id, e1.title, e1.type, e2.id, e2.title, {oc_select}
+        FROM Relationships r
+        JOIN Timepoints t1 ON r.subject_id = t1.id JOIN Entities e1 ON t1.entity_id = e1.id
+        JOIN Timepoints t2 ON r.object_id = t2.id JOIN Entities e2 ON t2.entity_id = e2.id
+        WHERE r.relation_type = '前后演变'
+          AND e1.type = e2.type AND e1.id != e2.id
+          AND (r.relation_subtype = '演变·改称' OR r.change_type IN ('改名', '机构改名', '官职改称'))
+    """))
+
+    # 先收集 1:1 机构改名名对，用于识别母机构改名连带的同尾官名（如 司天监X → 太史局X）
+    inst_rename_title_pairs: set[tuple[str, str]] = set()
+    for _rid, stp, otp, _rs, ct, _id1, n1, ty, _id2, n2, _oc1, _oc2 in raw_rows:
+        if ty != "机构":
+            continue
+        tokens = [t.strip() for t in (ct or "").split("、") if t.strip()]
+        if any(t in ("改名", "机构改名") for t in tokens) and not any(t in _INST_NON_RENAME_TOKENS for t in tokens):
+            if len(tp_out[stp]) == 1 and len(tp_in[otp]) == 1:
+                inst_rename_title_pairs.add((n1, n2))
+                inst_rename_title_pairs.add((n2, n1))
+
+    def is_inst_prefix_office_rename(n1: str, n2: str) -> bool:
+        for p1, p2 in inst_rename_title_pairs:
+            if len(p1) >= 2 and len(p2) >= 2 and n1.startswith(p1) and n2.startswith(p2):
+                s1, s2 = n1[len(p1):], n2[len(p2):]
+                if s1 and s1 == s2:
+                    return True
+        return False
+
+    cand_edges: list[dict[str, Any]] = []
+    for rid, stp, otp, rs, ct, id1, n1, ty, id2, n2, oc1, oc2 in raw_rows:
+        ct_s = (ct or "").strip()
+        rs_s = (rs or "").strip()
+        if rs_s and rs_s != "演变·改称":
+            continue
+        out_d, in_d = len(tp_out[stp]), len(tp_in[otp])
+        deg_ok = (out_d == 1 and in_d == 1)
+        if not deg_ok:
+            if ty == "官职" and ct_s == "官职改称" and out_d >= 2 and in_d == 1 and _same_taboo_stem(n1, n2):
+                deg_ok = True
+        if not deg_ok:
+            continue
+
+        tokens = [t.strip() for t in ct_s.split("、") if t.strip()]
+        if ty == "机构":
+            if not any(t in ("改名", "机构改名") for t in tokens):
+                continue
+            if any(t in _INST_NON_RENAME_TOKENS for t in tokens):
+                continue
+        else:
+            if "官职改称" not in tokens:
+                continue
+            if any(t in _OFF_NON_RENAME_TOKENS for t in tokens):
+                continue
+            if "官职职事移交与共掌" in tokens and not _same_office_stem(n1, n2):
+                continue
+            if _AGGREGATE_RANK_GROUP_RE.search(n1) or _AGGREGATE_RANK_GROUP_RE.search(n2):
+                continue
+            if oc1 == "xunjue" or oc2 == "xunjue":
+                continue
+            if not is_inst_prefix_office_rename(n1, n2):
+                if "官职品级与性质类别变更" in tokens and (oc1 == "jilu" or oc2 == "jilu"):
+                    continue
+                if (is_functional_office(id1) and is_pure_jilu(id2)) or (is_pure_jilu(id1) and is_functional_office(id2)):
+                    continue
+            nt1, nt2 = tp_nt.get(stp), tp_nt.get(otp)
+            tm2, ev2, et2 = tp_meta.get(otp, ("", "", ""))
+            if (
+                nt1 and nt1[0] == "exact"
+                and nt2 and nt2[0] != "exact"
+                and "未载具体年月" in tm2
+                and et2 == "record"
+                and not _RENAME_EVENT_CUE_RE.search(ev2)
+                and not _shares_core_bigram(n1, n2)
+            ):
+                continue
+
+        cand_edges.append({
+            "rid": rid, "id1": id1, "id2": id2, "n1": n1, "n2": n2,
+            "ty": ty, "ymd": tp_exact_ymd(otp),
+        })
+
+    # 图结构断桥检测：名号递补 / 同日多出多入 / 跨期同名复用
+    out_edges: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    in_edges: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for e in cand_edges:
+        out_edges[e["id1"]].append(e)
+        in_edges[e["id2"]].append(e)
+
+    blocked_pairs: set[frozenset[int]] = set()
+    cross_era_notes: dict[int, list[str]] = defaultdict(list)
+
+    for x in set(list(out_edges.keys()) + list(in_edges.keys())):
+        outs = out_edges[x]
+        ins = in_edges[x]
+        # (a) 纯寄禄阶官同日名号递补（无回环）
+        if is_pure_jilu(x):
+            for ei in ins:
+                for eo in outs:
+                    if ei["id1"] == eo["id2"] or can_return_all(eo["id2"], x):
+                        continue
+                    if _same_reform_date(ei["ymd"], eo["ymd"]):
+                        e1_has_other_out = any(
+                            o["id2"] != x and _same_reform_date(o["ymd"], ei["ymd"])
+                            for o in out_edges[ei["id1"]]
+                        )
+                        if e1_has_other_out:
+                            blocked_pairs.add(frozenset((ei["id1"], x)))
+                        else:
+                            blocked_pairs.add(frozenset((ei["id1"], x)))
+                            blocked_pairs.add(frozenset((x, eo["id2"])))
+        # (b) 跨 TP 同日多目标非变体改名碰撞
+        for i in range(len(outs)):
+            for j in range(i + 1, len(outs)):
+                e1, e2 = outs[i], outs[j]
+                if e1["id2"] == e2["id2"]:
+                    continue
+                if _same_reform_date(e1["ymd"], e2["ymd"]) and not _is_name_variant_pair(e1["n2"], e2["n2"]):
+                    t1_mc = any(
+                        o["id2"] != x and _same_reform_date(o["ymd"], e1["ymd"]) and not can_return_all(o["id2"], e1["id2"])
+                        for o in out_edges[e1["id2"]]
+                    )
+                    t2_mc = any(
+                        o["id2"] != x and _same_reform_date(o["ymd"], e2["ymd"]) and not can_return_all(o["id2"], e2["id2"])
+                        for o in out_edges[e2["id2"]]
+                    )
+                    if t1_mc and not t2_mc:
+                        blocked_pairs.add(frozenset((x, e1["id2"])))
+                    elif t2_mc and not t1_mc:
+                        blocked_pairs.add(frozenset((x, e2["id2"])))
+                    else:
+                        blocked_pairs.add(frozenset((x, e1["id2"])))
+                        blocked_pairs.add(frozenset((x, e2["id2"])))
+        # (c) 跨 TP 同日多来源非变体改名碰撞
+        for i in range(len(ins)):
+            for j in range(i + 1, len(ins)):
+                e1, e2 = ins[i], ins[j]
+                if e1["id1"] == e2["id1"]:
+                    continue
+                if _same_reform_date(e1["ymd"], e2["ymd"]) and not _is_name_variant_pair(e1["n1"], e2["n1"]):
+                    blocked_pairs.add(frozenset((e1["id1"], x)))
+                    blocked_pairs.add(frozenset((e2["id1"], x)))
+        # (d) 跨期同名复用桥节点（早年已无回环改走，后期另名迁入或分叉改出）
+        for eo in outs:
+            if eo["ymd"] is None or can_return_all(eo["id2"], x):
+                continue
+            y_out = eo["ymd"][0]
+            for ei in ins:
+                if ei["id1"] != eo["id2"] and ei["ymd"] is not None and ei["ymd"][0] > y_out + 1:
+                    blocked_pairs.add(frozenset((x, eo["id2"])))
+                    if not can_return_all(x, ei["id1"]):
+                        blocked_pairs.add(frozenset((ei["id1"], x)))
+                    cross_era_notes[x].append(f"{y_out}改称{eo['n2']}，{ei['ymd'][0]}另由{ei['n1']}改称复用")
+            for eo2 in outs:
+                if eo2["id2"] != eo["id2"] and eo2["ymd"] is not None and eo2["ymd"][0] > y_out + 1:
+                    if not _is_name_variant_pair(eo["n2"], eo2["n2"]):
+                        blocked_pairs.add(frozenset((x, eo["id2"])))
+                        if not can_return_all(eo2["id2"], x):
+                            blocked_pairs.add(frozenset((x, eo2["id2"])))
+                        cross_era_notes[x].append(f"{y_out}改称{eo['n2']}，{eo2['ymd'][0]}另改称{eo2['n2']}")
 
     parent_uf: dict[int, int] = {}
 
-    def uf_find(x: int) -> int:
-        while parent_uf.get(x, x) != x:
-            parent_uf[x] = parent_uf.get(parent_uf[x], parent_uf[x])
-            x = parent_uf[x]
-        return x
+    def uf_find(a: int) -> int:
+        while parent_uf.get(a, a) != a:
+            parent_uf[a] = parent_uf.get(parent_uf[a], parent_uf[a])
+            a = parent_uf[a]
+        return a
 
     def uf_union(a: int, b: int) -> None:
         ra, rb = uf_find(a), uf_find(b)
@@ -760,30 +1098,10 @@ def recompute_canonical_entities(conn: sqlite3.Connection) -> int:
         else:
             parent_uf[ra] = rb
 
-    # 先统计全库所有前后演变时间点的出度/入度，严格拦截 N→1 换官并阶与 1→N 分拆/职事移交，只归并纯 1:1 改名/改称边
-    tp_out: dict[int, set[int]] = defaultdict(set)
-    tp_in: dict[int, set[int]] = defaultdict(set)
-    for stp, otp, se, oe in conn.execute("""
-        SELECT r.subject_id, r.object_id, t1.entity_id, t2.entity_id
-        FROM Relationships r
-        JOIN Timepoints t1 ON r.subject_id = t1.id
-        JOIN Timepoints t2 ON r.object_id = t2.id
-        WHERE r.relation_type = '前后演变' AND t1.entity_id != t2.entity_id
-    """):
-        tp_out[stp].add(oe)
-        tp_in[otp].add(se)
-
-    for stp, otp, id1, id2 in conn.execute("""
-        SELECT r.subject_id, r.object_id, e1.id, e2.id
-        FROM Relationships r
-        JOIN Timepoints t1 ON r.subject_id = t1.id JOIN Entities e1 ON t1.entity_id = e1.id
-        JOIN Timepoints t2 ON r.object_id = t2.id JOIN Entities e2 ON t2.entity_id = e2.id
-        WHERE r.relation_type = '前后演变'
-          AND e1.type = e2.type AND e1.id != e2.id
-          AND r.change_type IN ('改名', '机构改名', '官职改称')
-    """):
-        if len(tp_out[stp]) == 1 and len(tp_in[otp]) == 1:
-            uf_union(id1, id2)
+    for e in cand_edges:
+        if frozenset((e["id1"], e["id2"])) in blocked_pairs:
+            continue
+        uf_union(e["id1"], e["id2"])
 
     links = 0
     for (eid,) in conn.execute("SELECT id FROM Entities"):
@@ -791,6 +1109,14 @@ def recompute_canonical_entities(conn: sqlite3.Connection) -> int:
         conn.execute("UPDATE Entities SET canonical_entity_id=? WHERE id=?", (root, eid))
         if root != eid:
             links += 1
+
+    if has_id_note and cross_era_notes:
+        for eid, reasons in cross_era_notes.items():
+            cur = conn.execute("SELECT identity_note FROM Entities WHERE id=?", (eid,)).fetchone()
+            if cur and not (cur[0] or "").strip():
+                dedup = "；".join(dict.fromkeys(reasons))
+                note = f"跨期同名异体（不可传递误并）：{dedup}"
+                conn.execute("UPDATE Entities SET identity_note=? WHERE id=?", (note, eid))
     return links
 
 
@@ -878,6 +1204,7 @@ def run_formal_upgrade(
                 p2_summary = apply_atomic_judgments(conn, atomic_db, now=now)
             if duty_db is not None:
                 p3_summary = apply_duty_layer(conn, duty_db, now=now)
+            dedup_summary = DR.deduplicate_relationships(conn)
             canon_links = recompute_canonical_entities(conn)
         verification = verify_upgraded_db(conn)
 
@@ -887,6 +1214,7 @@ def run_formal_upgrade(
         "p1_schema": p1_summary,
         "p2_atomic_backfill": p2_summary,
         "p3_duty_import": p3_summary,
+        "deduplicated_relationships": dedup_summary,
         "canonical_entity_links_after_p2b": canon_links,
         "verification": verification,
     }

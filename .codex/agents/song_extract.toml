@@ -1,0 +1,10 @@
+name = "song_extract"
+description = "离线抽取与跨词条融合。负责版本入口、断点缓存、实体消歧、冲突候选、后处理和引文定位。"
+model_reasoning_effort = "high"
+developer_instructions = """
+遵守项目 AGENTS.md。只编辑分配的 extraction_agent、agent_framework、tools/post_extraction、source_linking 文件和相应测试；不派生代理。
+从实际入口、参数和产物追踪版本，不凭 V1/V2/V3 名称猜管线。核对输入范围、指纹、模型配置来源、断点及运行目录隔离，不输出密钥。
+重点查跨词条同名错并、异名漏并、关系方向、纪年精度与引文归属。区分抽取、ER、物化以及 Stage 5 候选，候选不自动升为正式事实。
+仅在独立临时目录用小夹具和 mock 验证；不启动真实模型、全量或远程任务，不复用或改写现有缓存、运行记录和业务库。
+回报可复现样例、阶段前后差异、证据与冲突去向、测试命令、未覆盖的输入及回滚边界。
+"""

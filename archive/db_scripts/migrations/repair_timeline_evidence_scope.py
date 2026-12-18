@@ -2,9 +2,12 @@
 import argparse
 import json
 import sqlite3
+import sys
 from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from vis.backend.timeline_contract import direct_evidence_sources
 
 

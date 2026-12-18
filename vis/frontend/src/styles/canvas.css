@@ -128,7 +128,7 @@
   height: 100%;
   position: relative;
   overflow: hidden;
-  background: #f5f3ec;
+  background: #f6f4ee;
 }
 
 .svg-mount {
@@ -140,6 +140,12 @@
   display: block;
   width: 100%;
   height: 100%;
+  background-color: #fcfbf8 !important;
+}
+
+/* 策展级去噪：将粗颗粒底纹降至极淡丝光，避免双栏 PDF 截屏起噪与莫尔纹 */
+.svg-mount :deep([data-slot="paper"]) {
+  opacity: 0.06;
 }
 
 .svg-mount :deep(.detail-panel-group .detail-evidence-highlight) {
@@ -403,16 +409,17 @@
   stroke-width: 0.51px;
 }
 
-.svg-mount :deep(.space-aware-expansion-control:focus) {
-  outline: none;
-}
-
-.svg-mount :deep(.hierarchy-animation-control:focus) {
+.svg-mount :deep(.space-aware-expansion-control:focus),
+.svg-mount :deep(.hierarchy-animation-control:focus),
+.svg-mount :deep(.virtual-node-visibility-control:focus),
+.svg-mount :deep(.undated-node-visibility-control:focus) {
   outline: none;
 }
 
 .svg-mount :deep(.space-aware-expansion-control:focus-visible [data-control-part="outline"]),
-.svg-mount :deep(.hierarchy-animation-control:focus-visible [data-control-part="outline"]) {
+.svg-mount :deep(.hierarchy-animation-control:focus-visible [data-control-part="outline"]),
+.svg-mount :deep(.virtual-node-visibility-control:focus-visible [data-control-part="outline"]),
+.svg-mount :deep(.undated-node-visibility-control:focus-visible [data-control-part="outline"]) {
   stroke-width: 1.35;
   stroke-dasharray: 3 2;
 }
@@ -429,7 +436,7 @@
   place-items: center;
   z-index: 5;
   color: #563905;
-  background: #f5f3ec;
+  background: #f6f4ee;
   letter-spacing: 3px;
 }
 

@@ -155,6 +155,14 @@ export function checkEvolutionData(raw) {
 
   const items = [];
   const byIssue = new Map();
+  const lifecycleConflictByEntity = new Map();
+  for (const dc of raw.dataConflicts || []) {
+    if (String(dc?.conflict_type || dc?.conflictType || "") === "lifecycle_conflict" && dc?.entity_id != null) {
+      const eid = Number(dc.entity_id);
+      if (!lifecycleConflictByEntity.has(eid)) lifecycleConflictByEntity.set(eid, []);
+      lifecycleConflictByEntity.get(eid).push(String(dc.summary || "辞典原文存废缺载"));
+    }
+  }
   const eventsById = new Map();
   for (const org of orgs) for (const ev of org.events || []) {
     const id = parseTpNum(ev.id ?? ev.evidenceKey);
@@ -173,8 +181,24 @@ export function checkEvolutionData(raw) {
     }
     const codeMatch = String(entry.rule || "").match(/^(R\d+)/);
     const ruleCode = entry.ruleCode || (codeMatch ? codeMatch[1] : "");
+    let severity = entry.severity;
+    let detail = entry.detail;
+    let documentedConflict = false;
+    if (
+      (ruleCode === "R1" || ruleCode === "R11" || ruleCode === "R12")
+      && entry.entityId != null
+      && lifecycleConflictByEntity.has(Number(entry.entityId))
+    ) {
+      const notes = lifecycleConflictByEntity.get(Number(entry.entityId));
+      if (severity === "error") severity = "warning";
+      documentedConflict = true;
+      detail = `${detail}（已登记辞典真缺口 DataConflicts/lifecycle_conflict：${notes.join("；")}，待查一手古籍补考）`;
+    }
     const item = {
       ...entry,
+      severity,
+      detail,
+      ...(documentedConflict ? { documentedConflict: true } : {}),
       ruleCode,
       entityId: entry.entityId != null ? Number(entry.entityId) : null,
       relatedEntityIds: [...new Set((entry.relatedEntityIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
@@ -208,7 +232,9 @@ export function checkEvolutionData(raw) {
       if (m < r0 - 1e-6 || m > r1 + 1e-6) continue;
       // 若后续存在复置/重新启用区间或事件，则属于「罢而复置」，不构成矛盾
       const hasLaterRestoreSpan = spans.some((s) => s.start >= m - EPS_T && (s.restored || spans.some((prev) => prev.end <= m + 0.5)));
-      const laterPreserve = evs.filter((e) => (e.effect === "preserve" || e.effect === "attest") && e.moment > m + 0.15);
+      // 模糊区间 [y0, y1] 只要最早可能年 y0 <= 终止年 m，就存在早于终止年的合法时刻（如「宋初 960–976」与 972 合并并无矛盾）
+      const earliestMomentOf = (e) => (e.timeType === "bounded" && Number.isFinite(Number(e.yearStart)) ? Number(e.yearStart) : e.moment);
+      const laterPreserve = evs.filter((e) => (e.effect === "preserve" || e.effect === "attest") && earliestMomentOf(e) > m + 0.15);
       const sameMomentPreserve = evs.filter((e) => e.effect === "preserve" && Math.abs(e.moment - m) <= EPS_T && normKind(link) === "merge");
       if (hasLaterRestoreSpan) continue;
       const maxPres = laterPreserve.length ? Math.max(...laterPreserve.map((e) => e.moment)) : m;
@@ -632,9 +658,10 @@ export function checkEvolutionData(raw) {
       .sort((a, b) => a.moment - b.moment);
     const deacts = evs.filter((e) => e.effect === "deactivate");
     for (const dEv of deacts) {
+      const earliestMomentOf = (e) => (e.timeType === "bounded" && Number.isFinite(Number(e.yearStart)) ? Number(e.yearStart) : e.moment);
       const laterAlive = evs.filter((e) =>
         (e.effect === "preserve" || e.effect === "attest")
-        && e.moment > dEv.moment + 0.5,
+        && earliestMomentOf(e) > dEv.moment + 0.5,
       );
       if (!laterAlive.length) continue;
       const maxAlive = Math.max(...laterAlive.map((e) => e.moment));

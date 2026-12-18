@@ -12,7 +12,7 @@ export const GEO = {
   COSTART_INDENT: 8, // 方案 B 共起点左缩进 8px
   ROOT_TITLE_H: 22,
   TITLE_H: 18,
-  DUTY_ROW: 13,
+  DUTY_ROW: 16,
   STAFF_ROW: 15,
   INNER_TOP: 3,
   SLOT_GAP: 6,

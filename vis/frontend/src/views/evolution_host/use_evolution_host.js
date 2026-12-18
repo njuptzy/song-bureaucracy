@@ -1,8 +1,64 @@
 import { computed, reactive, ref, shallowRef, toRef, watch, nextTick } from "vue";
 import { readCanvasRoute, replaceCanvasRoute, sanitizeEvolutionViewState } from "../../state/canvas_state.js";
+import { browserStorage, readJSON, writeJSON } from "../../state/persistence.js";
 import { searchNavigationYear } from "../../domain/entity_detail.js";
 import { svgElement } from "../../design/tokens.js";
 import { t } from "../../text/dict.js";
+
+/** 同标签页刷新缓存键（写入 sessionStorage，刷新后无损恢复当前聚焦机构、下钻抽屉与职事/编制通道，关闭标签页自动清理）。 */
+export const EVOLUTION_REFRESH_CACHE_KEY = 'song-bureaucracy:evolution-refresh-cache:v1';
+const EVOLUTION_REFRESH_CACHE_VERSION = 1;
+
+function sanitizeBreadcrumbTrail(trail) {
+  if (!Array.isArray(trail)) return [];
+  return trail
+    .map((item) => {
+      const entityId = Number(item?.entityId);
+      const title = typeof item?.title === 'string' ? item.title.trim() : '';
+      if (!Number.isSafeInteger(entityId) || entityId <= 0 || !title) return null;
+      return {
+        entityId,
+        title,
+        directCount: Number.isSafeInteger(Number(item?.directCount)) ? Number(item.directCount) : null,
+        expandedClusterKey: typeof item?.expandedClusterKey === 'string' && item.expandedClusterKey ? item.expandedClusterKey : null,
+        expandedClusterLabel: typeof item?.expandedClusterLabel === 'string' && item.expandedClusterLabel ? item.expandedClusterLabel : null,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
+export function readEvolutionRefreshCache(browser = globalThis.window) {
+  const storage = browserStorage('session', browser);
+  if (!storage) return null;
+  const payload = readJSON(EVOLUTION_REFRESH_CACHE_KEY, null, storage);
+  if (payload?.version !== EVOLUTION_REFRESH_CACHE_VERSION || !payload.state || typeof payload.state !== 'object') return null;
+  const raw = payload.state;
+  const rootId = Number(raw.rootId);
+  const selectedId = Number(raw.selectedId);
+  return {
+    active: raw.active === true,
+    rootId: Number.isSafeInteger(rootId) && rootId > 0 ? rootId : null,
+    selectedId: Number.isSafeInteger(selectedId) && selectedId > 0 ? selectedId : null,
+    viewState: raw.viewState && typeof raw.viewState === 'object' ? sanitizeEvolutionViewState(raw.viewState) : null,
+    breadcrumbTrail: sanitizeBreadcrumbTrail(raw.breadcrumbTrail),
+  };
+}
+
+export function writeEvolutionRefreshCache(state, browser = globalThis.window) {
+  const storage = browserStorage('session', browser);
+  if (!storage || !state || typeof state !== 'object') return false;
+  const rootId = Number(state.rootId);
+  const selectedId = Number(state.selectedId);
+  const sanitized = {
+    active: state.active === true,
+    rootId: Number.isSafeInteger(rootId) && rootId > 0 ? rootId : null,
+    selectedId: Number.isSafeInteger(selectedId) && selectedId > 0 ? selectedId : null,
+    viewState: state.viewState && typeof state.viewState === 'object' ? sanitizeEvolutionViewState(state.viewState) : null,
+    breadcrumbTrail: sanitizeBreadcrumbTrail(state.breadcrumbTrail),
+  };
+  return writeJSON(EVOLUTION_REFRESH_CACHE_KEY, { version: EVOLUTION_REFRESH_CACHE_VERSION, state: sanitized }, storage);
+}
 
 /** The iframe remains the owner of institution evolution geometry.
  * Messages carry evidence IDs and UI state, never database mutation commands.
@@ -31,6 +87,8 @@ export const EVOLUTION_MESSAGES = Object.freeze({
   'evolution:selected': { direction: 'frame-to-host', fields: 'id:number|null', meaning: '动画后的详情目标；null 取消待执行选择' },
   'evolution:navigate-root': { direction: 'frame-to-host', fields: 'action:drill|return,entityId:number,crumbIndex?:number,expandedClusterKey?:string|null,fromClusterKey?:string|null,fromClusterLabel?:string|null,fromDirectCount?:number|null', meaning: '三层视图钻取进入下级机构第 3 层详图或经面包屑返回上游机构第 1/2 层' },
   'evolution:inspect-issue': { direction: 'frame-to-host', fields: 'entityId:number,issueId?:string,relatedEntityIds?:number[],relationId?:number|null,relationIds?:number[],timepointIds?:number[],year?:number|null', meaning: '绘前数据检核项一键定位并打开右侧关系或辞典人工校订面板' },
+  'evolution:inspect-fact': { direction: 'frame-to-host', fields: 'fact:object|null', meaning: '纯 V3 沿革图全图元点击溯源载荷（联动左栏时间线/详情与右栏静默同步）' },
+  'evolution:clear-fact': { direction: 'host-to-frame', fields: '', meaning: '宿主左栏取消当前图元选中，同步清除画布锁定框与标尺高亮' },
   'evolution:breadcrumb': { direction: 'host-to-frame', fields: 'trail:object[],initialExpandedClusterKey?:string|null', meaning: '向子页面同步当前面包屑祖先路径与返回后应恢复展开的簇' },
 });
 
@@ -156,20 +214,50 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
   const savedEntityId = initialState.institutionEvolutionEntityId ?? initialState.sansiEntityId;
   const savedViewState = initialState.evolutionViewState ?? initialState.sansiViewState;
   const savedActive = initialState.institutionEvolutionView ?? initialState.sansiView;
-  const initialEntity = descriptorFor(route.entityId || savedEntityId);
+  const refreshCache = readEvolutionRefreshCache(browser);
+  const routeTargetsEvolution = isInstitutionEvolutionRoute(route.view);
+  const routeExplicitOtherView = Boolean(route.view && !routeTargetsEvolution);
+  const cacheMatchesRoute = Boolean(
+    refreshCache?.rootId
+    && !routeExplicitOtherView
+    && (
+      (routeTargetsEvolution && (!route.entityId || route.entityId === refreshCache.rootId))
+      || (!route.view && !route.entityId && refreshCache.active)
+    ),
+  );
+  const resolvedRootId = route.entityId || savedEntityId || (cacheMatchesRoute ? refreshCache.rootId : null);
+  const initialEntity = descriptorFor(resolvedRootId);
+  const initialActive = routeTargetsEvolution || savedActive === true || (cacheMatchesRoute && refreshCache.active);
   const state = reactive({
-    entity:initialEntity, caseKey:initialEntity?.key || '', on:isInstitutionEvolutionRoute(route.view) || savedActive===true,
+    entity:initialEntity, caseKey:initialEntity?.key || '', on:initialActive,
     prewarm:null, range:[initialEntity?.start ?? yearMin,initialEntity?.end ?? 1280], modelStatus:null,
     warp:null, ready:false, pendingCase:null, lastSent:undefined, lastReceived:undefined,
-    viewStates:{}, restoredSelection:null, replaceInitialState:false, replaceDetailState:false, eventFocus:null,
+    viewStates:{},
+    restoredSelection: (cacheMatchesRoute && initialEntity && refreshCache.selectedId)
+      ? { rootId: initialEntity.rootId, selectedId: refreshCache.selectedId }
+      : null,
+    replaceInitialState:false, replaceDetailState:false, eventFocus:null,
     undated:{rootId:null,available:false,shown:false},
     changesByRoot:{},
-    breadcrumbTrail:[],
+    breadcrumbTrail: cacheMatchesRoute ? refreshCache.breadcrumbTrail : [],
     pendingExpandedClusterKey:null,
   });
   if(savedViewState && Number.isSafeInteger(Number(savedEntityId))) {
     state.viewStates[Number(savedEntityId)] = sanitizeEvolutionViewState(savedViewState);
+  } else if (cacheMatchesRoute && refreshCache?.viewState && initialEntity) {
+    state.viewStates[initialEntity.rootId] = sanitizeEvolutionViewState(refreshCache.viewState);
   }
+  const persistRefreshCache = (overrideActive = null) => {
+    const isAct = overrideActive !== null ? overrideActive : active.value;
+    const rid = currentCase.value.rootId;
+    writeEvolutionRefreshCache({
+      active: isAct,
+      rootId: isAct ? rid : null,
+      selectedId: isAct ? (selection.selectedId.value ?? rid) : null,
+      viewState: isAct && rid != null ? (state.viewStates[rid] || null) : null,
+      breadcrumbTrail: isAct ? state.breadcrumbTrail : [],
+    }, browser);
+  };
   const currentCase = computed(() => (state.entity?.key === state.caseKey ? state.entity : null) || emptyCase);
   const active = computed(() => state.on && selection.viewMode.value === 'hierarchy' && currentCase.value.rootId != null);
   const frameCase = computed(() => active.value ? currentCase.value : state.prewarm);
@@ -286,6 +374,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     state.entity = nextDescriptor;
     state.caseKey = nextDescriptor.key;
     syncRoute(true);
+    persistRefreshCache(true);
     return true;
   }
   function postSelection(force=false,restoring=false) {
@@ -309,8 +398,16 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     state.range=[start,end];if(rangeChanged || firstReady)state.warp=null;
     state.ready=true;state.modelStatus={entityId:Number(rootId),version:versions.data(),configured:message.hasConfiguredPhases===true};
     if(firstReady){
+      const hasSavedViewState = Boolean(state.viewStates[Number(rootId)]);
       if(state.restoredSelection?.rootId===Number(rootId)){
-        selection.selectedId.value=state.restoredSelection.selectedId;state.restoredSelection=null;postSelection(true,true);details.refresh();
+        const restoredId = state.restoredSelection.selectedId;
+        state.restoredSelection=null;
+        selection.selectedId.value=restoredId;
+        if (hasSavedViewState) {
+          state.lastSent=restoredId;state.lastReceived=restoredId;details.refresh();
+        } else {
+          postSelection(true,true);details.refresh();
+        }
       }else{state.lastSent=Number(rootId);state.lastReceived=Number(rootId);selection.selectLinked(Number(rootId));}
       postViewState();
       postBreadcrumb();
@@ -342,17 +439,27 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
       const rootId=currentCase.value.rootId;
       if(message.initial===true && state.viewStates[rootId]){postViewState();return;}
       const next=sanitizeEvolutionViewState(message.state),previous=state.viewStates[rootId]||sanitizeEvolutionViewState(null);
-      if(JSON.stringify(next)===JSON.stringify(previous)){if(!state.viewStates[rootId])state.viewStates[rootId]=next;return;}
-      state.replaceInitialState=message.initial===true;state.viewStates[rootId]=next;details.refresh({refreshTimeline:false});return;
+      if(JSON.stringify(next)===JSON.stringify(previous)){if(!state.viewStates[rootId])state.viewStates[rootId]=next;persistRefreshCache(true);return;}
+      state.replaceInitialState=message.initial===true;state.viewStates[rootId]=next;persistRefreshCache(true);details.refresh({refreshTimeline:false});return;
     }
     if(message.type==='evolution:case'){applyCase(message);return;}
     if(!state.ready)return;
     if(message.type==='evolution:warp'){state.warp=message.warp||null;if(active.value)timeline.refreshWarp();return;}
     if(message.type==='evolution:external-relation'){details.onExternalRelation(message);return;}
     if(message.type==='evolution:inspect-issue'){details.onInspectIssue?.(message);return;}
+    if(message.type==='evolution:inspect-fact'){details.onInspectFact?.(message.fact || null);return;}
     if(message.type==='evolution:navigate-root'){navigateToRoot(message);return;}
     if(message.type==='evolution:selected'){
       const id=message.id??null;state.lastReceived=id;state.lastSent=id;selectionScheduler.schedule(id);
+      if (active.value && currentCase.value.rootId != null) {
+        writeEvolutionRefreshCache({
+          active: true,
+          rootId: currentCase.value.rootId,
+          selectedId: id ?? currentCase.value.rootId,
+          viewState: state.viewStates[currentCase.value.rootId] || null,
+          breadcrumbTrail: state.breadcrumbTrail,
+        }, browser);
+      }
     }
   }
   function connect() {
@@ -369,6 +476,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     },{flush:'sync'}));
     stops.push(watch(active,value=>{
       onRelationIds(value?(Number(state.pendingCase?.rootId)===currentCase.value.rootId?(state.pendingCase?.relationEntityIds||[]):[]):[...(data.getSnapshot()?.entityIds||[])]);
+      persistRefreshCache(value);
       prewarmScheduler.cancel();if(value)return;
       state.prewarm=currentCase.value;selectionScheduler.cancel();state.ready=false;state.lastSent=undefined;state.lastReceived=undefined;
     }));
@@ -392,7 +500,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
   function dispose(){disposed=true;stops.forEach(stop=>stop());channel.dispose();selectionScheduler.dispose();prewarmScheduler.dispose();}
   return {state,descriptorFor,currentCase,active,frameCase,frameKey,frameSrc,frameRef,frameStyle,
     refs:Object.fromEntries(['entity','caseKey','on','range','viewStates','undated'].map(key=>[key,toRef(state,key)])),
-    bindFrame:element=>{frameRef.value=element;},isConnected:()=>connected,connect,start:channel.start,dispose,position,post,postAxis,postViewState,postBreadcrumb,postSelection,
+    bindFrame:element=>{frameRef.value=element;},isConnected:()=>connected,connect,start:channel.start,dispose,position,post,postAxis,postViewState,postBreadcrumb,postSelection,persistRefreshCache,
     focusEntity,applyCase,navigateToRoot,receiveEvent:channel.receive,syncRoute,
     cancelSelection:selectionScheduler.cancel,scheduleSelection:selectionScheduler.schedule,
     toggleUndated:()=>post({type:'evolution:toggle-undated'}),
@@ -555,6 +663,7 @@ function enterInstitutionEvolutionView(entityId = null, sourceView = selection.m
   host.state.caseKey = descriptor.key;
   host.state.on = true;
   host.syncRoute(true);
+  host.persistRefreshCache?.(true);
   if (selection.mode.value !== "hierarchy") selection.mode.value = "hierarchy";
   else if (!host.isConnected?.() || host.frameKey?.value === previousKey) actions.render();
 }
@@ -566,6 +675,7 @@ function leaveInstitutionEvolutionView() {
   if (Array.isArray(host.state.breadcrumbTrail)) host.state.breadcrumbTrail = [];
   host.state.pendingExpandedClusterKey = null;
   host.syncRoute(false);
+  host.persistRefreshCache?.(false);
   if (target) actions.returnHierarchy({ ...target, reason: "evolution-entry" });
   actions.render();
 }

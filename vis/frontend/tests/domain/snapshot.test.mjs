@@ -3,7 +3,7 @@ import test_1, { test } from "node:test";
 import { collectiveLifecycleTimepoints } from "../../../shared/collective_lifecycle.js";
 import { yearEndEntityExistence } from "../../src/domain/snapshot.js";
 import { classifyExistenceEffect } from "../../../shared/entity_lifecycle.js";
-import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats, buildYearSnapshot, buildMomentSnapshot, augmentSnapshotWithUndated, existenceStateOf, classifyExistenceEffect as classifyExistenceEffect_4, hierarchyEdgesWithoutCollectives, intraYearFraction, filterSongData, splitOutChildIds } from "../../src/domain/snapshot.js";
+import { governanceSeatEntityIds, hierarchyEdgesWithoutSeats, buildYearSnapshot, buildMomentSnapshot, augmentSnapshotWithUndated, existenceStateOf, classifyExistenceEffect as classifyExistenceEffect_4, hierarchyEdgesWithoutCollectives, intraYearFraction, filterSongData, splitOutChildIds, affiliationEffectiveYear } from "../../src/domain/snapshot.js";
 import { computed, shallowReactive, toRaw } from "vue";
 import { applyRevisionPreview } from "../../src/domain/revision_patch.js";
 import { inheritNavigationDataIdentity } from "../../src/state/persistence.js";
@@ -1869,5 +1869,14 @@ await (async () => {
     assert.equal(aug1085.hierarchyEdges.some((e) => e.parent === 4 && e.child === 3 && !e.undated), true);
     assert.equal(aug1085.hierarchyEdges.some((e) => e.parent === 1 && e.child === 3), false);
     assert.equal(aug1085.entityIds.has(6), true, "全库无任何上级的纯无年机构仍可见");
+  });
+
+  test("bounded 解除关系（revoke/detach）按区间上界生效，与 deactivate / 原子操作对齐而不提前在起点罢废", () => {
+    const bounded = { time_type: "bounded", year_start: 1054, year_end: 1056, raw_time: "至和年间" };
+    const tpMap = new Map();
+    assert.equal(affiliationEffectiveYear({ edge_action: "assign", time: bounded }, tpMap), 1054);
+    assert.equal(affiliationEffectiveYear({ edge_action: "attach", time: bounded }, tpMap), 1054);
+    assert.equal(affiliationEffectiveYear({ edge_action: "revoke", time: bounded }, tpMap), 1056);
+    assert.equal(affiliationEffectiveYear({ edge_action: "detach", time: bounded }, tpMap), 1056);
   });
 })();

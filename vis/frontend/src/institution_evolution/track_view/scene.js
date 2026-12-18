@@ -14,6 +14,14 @@ import { drawConcurrentFrames } from "./concurrent_frames.js";
 import { GEO } from "./layout.js";
 import { sCurve as sCurveD, sCurveYAt } from "./port_flow.js";
 import { gatherUnitKeyOf, ribbonUnits, verticalGeometry } from "./flow_geometry.js";
+import {
+  buildDutyVeinFact,
+  buildHierarchyRampFact,
+  buildRenameSeamFact,
+  buildRibbonFact,
+  buildStaffCapsuleFact,
+  buildUndatedStaffFact,
+} from "./fact_provenance.js";
 
 /**
  * 统一宋韵语义配色表（IEEE VIS Area-Chroma Law ＋ 蓝黄拮抗 CVD-Safe：淡石青外框 × 低饱和宣纸前景 × 四轴正交功能色）：
@@ -72,6 +80,15 @@ export const PAL = {
   staffFill: "#f4e7ef",
   staffStroke: "#873c66",
   staffText: "#52203c",
+  clerkFill: "#e9eef2",
+  clerkStroke: "#5d7282",
+  clerkText: "#2f414f",
+  clerkOuterRing: "#435664",
+  clerkPossibleFill: "#f4f7f9",
+  clerkPresumedFill: "#f1f4f7",
+  clerkPresumedStroke: "#97aab8",
+  clerkWeakFill: "#f7f9fa",
+  clerkWeakStroke: "#bcc9d3",
   bridge: "#9c6b30",
   grid: "#e8e3d9",
   reorgA: "#f5efe1",
@@ -95,14 +112,21 @@ function clip(text, size, maxW, tw) {
   return s.length > 1 ? `${s}…` : "";
 }
 
-/** 在已生成的边线起点处切出一段虚线（起止未载）。 */
-function splitLeadingDash(d, x0, len) {
-  const m = d.match(/^M([-\d.e]+),([-\d.e]+) H([-\d.e]+)/);
-  if (!m) return null;
-  const y = Number(m[2]);
-  const firstH = Number(m[3]);
-  if (firstH - x0 < len + 2) return null;
-  return { dash: `M${x0},${y} H${x0 + len}`, rest: d.replace(/^M[-\d.e]+,[-\d.e]+/, `M${x0 + len},${y}`) };
+/** 生成单调无重复的水平 userSpaceOnUse 线性渐变（专供同色透明度/宣纸过渡，绝不跨色相混脏）。 */
+function makeHorizGradientDef(id, x0, x1, stops) {
+  const safeX0 = Number.isFinite(x0) ? x0 : 0;
+  const safeX1 = Number.isFinite(x1) && x1 > safeX0 + 0.5 ? x1 : safeX0 + 1;
+  const sorted = [...stops]
+    .filter((s) => Number.isFinite(s.offset))
+    .map((s) => ({ ...s, offset: Math.max(0, Math.min(1, s.offset)) }))
+    .sort((a, b) => a.offset - b.offset);
+  const stopMarkup = sorted
+    .map((s) => {
+      const opAttr = s.opacity != null ? ` stop-opacity="${Number(s.opacity).toFixed(3)}"` : "";
+      return `<stop offset="${(s.offset * 100).toFixed(2)}%" stop-color="${s.color}"${opAttr}/>`;
+    })
+    .join("");
+  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${safeX0.toFixed(2)}" y1="0" x2="${safeX1.toFixed(2)}" y2="0">${stopMarkup}</linearGradient>`;
 }
 
 /** 绘制 2026.11.24.md 规定的 8 类官方矢量微标。 */
@@ -260,10 +284,48 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     extraDefs.push(
       `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="0" x2="${x2}" y2="0">`
       + `<stop offset="0%" stop-color="${cA}"/>`
+      + `<stop offset="14%" stop-color="${cA}"/>`
+      + `<stop offset="86%" stop-color="${cB}"/>`
       + `<stop offset="100%" stop-color="${cB}"/>`
       + `</linearGradient>`,
     );
     return `url(#${gid})`;
+  };
+
+  // 方案 A · 内分界线水墨渐隐描边（userSpaceOnUse 梯度，避免水平线段零高坍塌）：
+  // 外轮廓边保持 100% 实线贯通主框；进入/离开主框内部的共享分界边在汇口末段柔和渐隐，彻底消灭双描边硬断黑刺。
+  const edgeFadeGradCache = new Map();
+  const ribbonEdgeStrokeOf = (xs, xe, fadeL, fadeR) => {
+    if (!fadeL && !fadeR) return PAL.ribbonStroke;
+    const x1 = Number.isFinite(xs) ? xs : 0;
+    const x2 = Number.isFinite(xe) && xe > x1 + 0.5 ? xe : x1 + 24;
+    const mode = `${fadeL ? "L" : ""}${fadeR ? "R" : ""}`;
+    const cacheKey = `${x1.toFixed(2)}|${x2.toFixed(2)}|${mode}`;
+    if (edgeFadeGradCache.has(cacheKey)) return edgeFadeGradCache.get(cacheKey);
+    stateGradSeq += 1;
+    const gid = `tv-rb-edge-${stateGradSeq}`;
+    const c = PAL.ribbonStroke;
+    let stops = "";
+    if (fadeL && fadeR) {
+      stops = `<stop offset="2%" stop-color="${c}" stop-opacity="0"/>`
+        + `<stop offset="20%" stop-color="${c}" stop-opacity="0.72"/>`
+        + `<stop offset="80%" stop-color="${c}" stop-opacity="0.72"/>`
+        + `<stop offset="98%" stop-color="${c}" stop-opacity="0"/>`;
+    } else if (fadeR) {
+      stops = `<stop offset="0%" stop-color="${c}" stop-opacity="0.96"/>`
+        + `<stop offset="56%" stop-color="${c}" stop-opacity="0.86"/>`
+        + `<stop offset="85%" stop-color="${c}" stop-opacity="0.22"/>`
+        + `<stop offset="98%" stop-color="${c}" stop-opacity="0"/>`;
+    } else {
+      stops = `<stop offset="2%" stop-color="${c}" stop-opacity="0"/>`
+        + `<stop offset="15%" stop-color="${c}" stop-opacity="0.22"/>`
+        + `<stop offset="44%" stop-color="${c}" stop-opacity="0.86"/>`
+        + `<stop offset="100%" stop-color="${c}" stop-opacity="0.96"/>`;
+    }
+    extraDefs.push(`<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="0" x2="${x2}" y2="0">${stops}</linearGradient>`);
+    const url = `url(#${gid})`;
+    edgeFadeGradCache.set(cacheKey, url);
+    return url;
   };
 
   // ── 1. 绘制次序：统一按隶属容器深度从外到内绘制（顶层容器在最底，内层容器与子机构依次叠加）
@@ -307,135 +369,286 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       "data-t0": Number.isFinite(runT0) ? runT0.toFixed(4) : null,
       "data-t1": Number.isFinite(runT1) ? runT1.toFixed(4) : null,
     }));
-    // 为展开容器（母机构与打开的二级抽屉）增添建筑感顶部题签色带，拉开纵向结构层次
-    if (containerHostIds.has(lin.id) && (lin.role === "root" || lin.role === "peer")) {
+    // 仅对大面积平顶展开容器（根容器 / 平铺打开的二级部门抽屉）绘连续顶部题签色带；
+    // 跨部 Port-Flow 起伏嵌套父框（如原位展开中的盐铁/户部/度支/左计司/右计司）保持通体纯色，避免上下分色与片间竖缝
+    const hasFlatDrawerBody = Boolean(tm.focusContext?.contextByHost?.get(lin.id)?.items?.length);
+    const inSubFocusBay = Boolean(tm.focusContext?.overviewTopologyExpansion?.isDrawerSubFocus);
+    const drawContainerHeader = containerHostIds.has(lin.id)
+      && (lin.role === "root" || (lin.role === "peer" && hasFlatDrawerBody && !inSubFocusBay));
+    if (drawContainerHeader) {
       const hdrH = Math.min(24, Math.max(18, geo.titleHOf(lin)));
       const hdrFill = lin.role === "root" ? PAL.rootHeader : PAL.nestedHeader;
       const hdrLine = lin.role === "root" ? PAL.rootHeaderLine : PAL.nestedHeaderLine;
       const realPcs = rg.pieces.filter((p) => !p.stub && p.h >= hdrH + 14);
+      // 合并相邻同高切片，杜绝逐片绘制产生的 1px 竖向白缝
+      const mergedSpans = [];
       for (const pc of realPcs) {
-        const w = pc.x1 - pc.x0;
+        const prev = mergedSpans.at(-1);
+        if (prev && Math.abs(prev.y - pc.y) < 0.5 && Math.abs(prev.x1 - pc.x0) < 1.5) {
+          prev.x1 = pc.x1;
+        } else {
+          mergedSpans.push({ x0: pc.x0, x1: pc.x1, y: pc.y });
+        }
+      }
+      for (const sp of mergedSpans) {
+        const w = sp.x1 - sp.x0;
         if (w < 16) continue;
         nodes.push(
           el("rect", {
-            x: pc.x0 + 0.5, y: pc.y + 0.5, width: Math.max(1, w - 1), height: hdrH,
+            x: sp.x0 + 0.5, y: sp.y + 0.5, width: Math.max(1, w - 1), height: hdrH,
             fill: hdrFill, "fill-opacity": 0.92, "pointer-events": "none", class: "tv-container-header-fill",
           }),
           el("line", {
-            x1: pc.x0 + 0.5, y1: pc.y + hdrH + 0.5, x2: pc.x1 - 0.5, y2: pc.y + hdrH + 0.5,
+            x1: sp.x0 + 0.5, y1: sp.y + hdrH + 0.5, x2: sp.x1 - 0.5, y2: sp.y + hdrH + 0.5,
             stroke: hdrLine, "stroke-width": 0.75, "pointer-events": "none",
           }),
         );
       }
     }
-    // 含二级下辖但尚未打开的同层变化团核心分署（如户部/盐铁部/度支部）：左端内侧补 2.8px 雅青指示条，一眼识别可展开部门
-    if (!containerHostIds.has(lin.id) && tm.focusContext?.drillBadgesByLin?.has(lin.id)) {
-      const firstReal = rg.pieces.find((p) => !p.stub && (p.x1 - p.x0) >= 18);
-      if (firstReal) {
-        const leftOff = firstReal.seg?.entryKind === "establish" ? 5.6 : 0.8;
-        nodes.push(el("rect", {
-          x: firstReal.x0 + leftOff, y: firstReal.y + 0.8, width: 2.8, height: Math.max(4, firstReal.h - 1.6),
-          rx: 0.8, fill: PAL.hubAccent, "fill-opacity": 0.88, "pointer-events": "none",
-        }));
-      }
-    }
-
-    // 上下边线
-    const uncertainStart = !run.hasStub && !run.startOpen && !run.startReorg &&
+    // 上下边线（统一「墨韵锐度」语法：彻底取消整条蚂蚁虚线，改用同色平滑羽化与方案 B 浅窗端帽）
+    const hasStartCap = !run.hasStub && !run.startOpen && (run.startReorg || run.startSplitInd || first.seg.restored || (first.seg.startAttested && !run.clippedLeft));
+    const startBounded = hasStartCap ? first.seg.startBounded : null;
+    const endBounded = (!run.endOpen && (run.abolished || run.endReorg)) ? last.seg.endBounded : null;
+    const uncertainStart = !run.hasStub && !run.startOpen && !run.startReorg && !hasStartCap &&
       (first.seg.startUncertain || (run.clippedLeft && !first.seg.startAttested));
+    const leftFuzzy = Boolean(run.hasStub || uncertainStart);
+    const rightFuzzyOpen = !run.endOpen && !run.abolished && !run.endReorg && !fade;
+    const bandStrokeCol = selected ? PAL.selectedStroke : stroke;
+    const bandSw = selected ? sw + 0.5 : sw;
     const edgeStart = nodes.length;
     for (const [which, edge] of [["top", rg.top], ["bottom", rg.bottom]]) {
       const dashedList = edge.dashed || (edge.dashedD ? [edge.dashedD] : []);
       const strokeList = edge.strokes || edge.strokeParts || [];
+      // 史前/早期 stub 延伸段不再画蚂蚁虚线，改用柔和实线交由左端平滑羽化遮罩自然淡入
       for (const d of dashedList) {
-        nodes.push(el("path", { d, fill: "none", stroke: selected ? PAL.selectedStroke : stroke, "stroke-width": selected ? sw + 0.5 : sw, "stroke-dasharray": "4.2 2.8", class: "tv-edge-uncertain" }));
+        nodes.push(el("path", { d, fill: "none", stroke: bandStrokeCol, "stroke-width": bandSw, "stroke-opacity": 0.78, class: "tv-edge-uncertain" }));
       }
-      strokeList.forEach((d, idx) => {
-        if (idx === 0 && uncertainStart) {
-          const split = splitLeadingDash(d, rg.x0, 22);
-          if (split) {
-            nodes.push(el("path", { d: split.dash, fill: "none", stroke: selected ? PAL.selectedStroke : stroke, "stroke-width": selected ? sw + 0.5 : sw, "stroke-dasharray": "4.2 2.8" }));
-            nodes.push(el("path", { d: split.rest, fill: "none", stroke: selected ? PAL.selectedStroke : stroke, "stroke-width": selected ? sw + 0.5 : sw, class: `tv-edge tv-edge-${which}` }));
-            return;
-          }
-        }
-        nodes.push(el("path", { d, fill: "none", stroke: selected ? PAL.selectedStroke : stroke, "stroke-width": selected ? sw + 0.5 : sw, class: `tv-edge tv-edge-${which}` }));
-      });
+      for (const d of strokeList) {
+        nodes.push(el("path", { d, fill: "none", stroke: bandStrokeCol, "stroke-width": bandSw, class: `tv-edge tv-edge-${which}` }));
+      }
     }
 
-    // 以证据边界裁剪同一条曲线，避免因确定性变化虚构一次机构分合。
+    // 以连续梯度与语义标注表达证据边界：possible 用柔墨实线（零蚂蚁虚线），presumed/weak 用连续平滑渐淡（零生硬竖切），unframed 保留隶属未定细点
     const ranges = [];
     for (const p of rg.pieces) {
       if (p.stub) continue;
       if (p.unframed) {
         used.add("unframed");
-        ranges.push({ left:p.x0, right:p.x1, state:"unframed" });
+        ranges.push({ left: p.x0, right: p.x1, state: "unframed" });
         continue;
       }
       for (const ex of p.seg.existence || []) {
         if (!["possible", "presumed", "weak"].includes(ex.state)) continue;
-        const a = Math.max(p.t0,ex.start), b = Math.min(p.t1,ex.end);
-        if (b > a) ranges.push({left:x(a),right:x(b),state:ex.state});
+        const a = Math.max(p.t0, ex.start), b = Math.min(p.t1, ex.end);
+        if (b > a) ranges.push({ left: x(a), right: x(b), state: ex.state });
       }
     }
     if (ranges.length) {
-      if (ranges.some(r => r.state !== "unframed")) used.add("possible");
+      const hasBandFuzzy = ranges.some((r) => r.state === "possible" || r.state === "presumed" || r.state === "weak");
+      if (hasBandFuzzy) used.add("fuzzy_fade");
+      const unframedRanges = ranges.filter((r) => r.state === "unframed").sort((a, b) => a.left - b.left);
+      const exRanges = ranges.filter((r) => r.state !== "unframed").sort((a, b) => a.left - b.left);
+      const isWarmFocusBand = lin.role === "root" && !containerHostIds.has(lin.id);
       const edges = nodes.splice(edgeStart);
-      const clipEdges = (left,right,state) => {
-        if (right <= left) return;
-        const id = "tv-proof-" + extraDefs.length;
-        extraDefs.push(`<clipPath id="${id}"><rect x="${left}" width="${right-left}" height="${geo.bottom}"/></clipPath>`);
-        for (const edge of edges) {
-          const attrs = {...edge.attrs, "clip-path":"url(#"+id+")"};
-          if (state === "unframed") {
-            attrs["data-affiliation"] = "unresolved";
-            attrs["stroke-dasharray"] = "2 2";
-          } else attrs["data-existence"] = state;
-          if (state === "possible") attrs["stroke-dasharray"] = "4.2 2.8";
-          if (state === "presumed" || state === "weak") attrs.opacity = state === "weak" ? 0.2 : 0.55;
-          nodes.push({...edge,attrs});
+
+      // 1) 若存在 presumed/weak 或 possible，构造单条连续平滑的水平渐变（零生硬竖向色阶断层）
+      const spanW = Math.max(1, rg.x1 - rg.x0);
+      const hasPresumedOrWeak = exRanges.some((r) => r.state === "presumed" || r.state === "weak");
+      const hasPossible = exRanges.some((r) => r.state === "possible");
+      let edgeStrokeVal = bandStrokeCol;
+      let primaryExState = null;
+      if (exRanges.length && spanW > 2) {
+        const strokeStops = [];
+        const fillStops = [];
+        const opOf = (st) => (st === "possible" ? 0.72 : st === "presumed" ? 0.48 : st === "weak" ? 0.22 : 1.0);
+        const fillOf = (st) => (st === "weak" ? "#f7f4ec" : st === "presumed" ? "#f2ead8" : fill);
+        const addStop = (px, op, fillCol) => {
+          const off = Math.max(0, Math.min(1, (px - rg.x0) / spanW));
+          strokeStops.push({ offset: off, color: bandStrokeCol, opacity: op });
+          if (isWarmFocusBand && hasPresumedOrWeak) fillStops.push({ offset: off, color: fillCol, opacity: 1 });
+        };
+        // 按区间顺序插入平滑过渡（每个状态边界留 16–28px 柔化带，末端 presumed/weak 拉通平滑淡出）
+        const segs = [];
+        let cur = rg.x0;
+        for (const r of exRanges) {
+          const l = Math.max(cur, r.left);
+          const rr = Math.min(rg.x1, r.right);
+          if (l > cur + 0.5) segs.push({ left: cur, right: l, state: "certain" });
+          if (rr > l + 0.5) segs.push({ left: l, right: rr, state: r.state });
+          cur = Math.max(cur, rr);
         }
-      };
-      let cursor = rg.x0 - 1;
-      for (const {left,right,state} of ranges.sort((a,b) => a.left-b.left)) {
-        clipEdges(cursor,left,"certain");
-        clipEdges(Math.max(cursor,left),right,state);
-        cursor = Math.max(cursor,right);
+        if (rg.x1 > cur + 0.5) segs.push({ left: cur, right: rg.x1, state: "certain" });
+        if (segs.length) {
+          const firstSt = segs[0].state;
+          addStop(rg.x0, opOf(firstSt), fillOf(firstSt));
+          for (let i = 0; i < segs.length; i += 1) {
+            const s = segs[i];
+            const next = segs[i + 1];
+            const wSeg = s.right - s.left;
+            if (s.state === "presumed" || s.state === "weak") {
+              const isTailDecay = !next && !run.abolished && !run.endReorg;
+              const startOp = i === 0 ? opOf(s.state) : opOf(segs[i - 1].state);
+              const targetOp = isTailDecay ? (s.state === "weak" ? 0.16 : 0.36) : opOf(s.state);
+              const targetFill = isTailDecay ? (s.state === "weak" ? "#f7f4ec" : "#f3ede0") : fillOf(s.state);
+              if (i > 0 && wSeg > 12) addStop(s.left, startOp, fillOf(segs[i - 1].state));
+              addStop(s.right, targetOp, targetFill);
+            } else if (next && (next.state === "presumed" || next.state === "weak")) {
+              addStop(s.right, opOf(s.state), fillOf(s.state));
+            } else if (next) {
+              const blend = Math.min(18, wSeg * 0.35, (next.right - next.left) * 0.35);
+              addStop(s.right - blend, opOf(s.state), fillOf(s.state));
+              addStop(s.right + blend, opOf(next.state), fillOf(next.state));
+            } else {
+              addStop(s.right, opOf(s.state), fillOf(s.state));
+            }
+          }
+          const egId = "tv-band-ex-s-" + extraDefs.length;
+          extraDefs.push(makeHorizGradientDef(egId, rg.x0, rg.x1, strokeStops));
+          edgeStrokeVal = `url(#${egId})`;
+          if (isWarmFocusBand && fillStops.length >= 2) {
+            const fgId = "tv-band-ex-f-" + extraDefs.length;
+            extraDefs.push(makeHorizGradientDef(fgId, rg.x0, rg.x1, fillStops));
+            nodes.push(el("path", {
+              d: rg.fillD,
+              fill: `url(#${fgId})`,
+              stroke: "none",
+              "pointer-events": "none",
+            }));
+          }
+          primaryExState = hasPresumedOrWeak ? (exRanges.some((r) => r.state === "presumed") ? "presumed" : "weak") : (hasPossible ? "possible" : null);
+        }
       }
-      clipEdges(cursor,rg.x1+1,"certain");
+
+      if (!unframedRanges.length) {
+        for (const edge of edges) {
+          const attrs = { ...edge.attrs, stroke: edgeStrokeVal };
+          if (primaryExState) attrs["data-existence"] = primaryExState;
+          nodes.push({ ...edge, attrs });
+        }
+      } else {
+        const clipEdges = (left, right, isUnframed) => {
+          if (right <= left) return;
+          const id = "tv-proof-" + extraDefs.length;
+          extraDefs.push(`<clipPath id="${id}"><rect x="${left}" width="${right - left}" height="${geo.bottom}"/></clipPath>`);
+          for (const edge of edges) {
+            const attrs = { ...edge.attrs, "clip-path": `url(#${id})` };
+            if (isUnframed) {
+              attrs["data-affiliation"] = "unresolved";
+              attrs["stroke-dasharray"] = "2 2";
+            } else {
+              attrs.stroke = edgeStrokeVal;
+              if (primaryExState) attrs["data-existence"] = primaryExState;
+            }
+            nodes.push({ ...edge, attrs });
+          }
+        };
+        let cursor = rg.x0 - 1;
+        for (const { left, right } of unframedRanges) {
+          clipEdges(cursor, left, false);
+          clipEdges(Math.max(cursor, left), right, true);
+          cursor = Math.max(cursor, right);
+        }
+        clipEdges(cursor, rg.x1 + 1, false);
+      }
     }
-    // 左端帽
+
+    // 左端帽（确切始置用焦茶双竖 ‖；区间模糊用方案 B 暖宣虚边端窗 + 虚双竖；起年未载敞口平滑羽化淡入，不画蚂蚁虚线墙）
     const ly0 = first.y, ly1 = first.y + first.h;
+    const bandBoundedRanges = [];
     if (run.hasStub) {
-      nodes.push(el("line", { x1: rg.x0, y1: ly0, x2: rg.x0, y2: ly1, stroke, "stroke-width": sw, "stroke-dasharray": "4.2 2.8" }));
-      used.add("possible");
+      used.add("fuzzy_fade");
     } else if (run.startOpen) {
       // 由分拆/合成流带平滑接入
-    } else if (run.startReorg || run.startSplitInd || first.seg.restored || (first.seg.startAttested && !run.clippedLeft)) {
-      nodes.push(el("line", { x1: rg.x0 + 1, y1: ly0, x2: rg.x0 + 1, y2: ly1, stroke: PAL.startOuter, "stroke-width": 2.0 }));
-      nodes.push(el("line", { x1: rg.x0 + 4.1, y1: ly0 + 0.4, x2: rg.x0 + 4.1, y2: ly1 - 0.4, stroke: PAL.startInner, "stroke-width": 0.9 }));
-      used.add("start");
+    } else if (hasStartCap) {
+      const sDash = startBounded ? "3 1.8" : null;
+      if (startBounded) {
+        used.add("bounded");
+        bandBoundedRanges.push({ ...startBounded, label: startBounded.rawTime || `${startBounded.t0}–${startBounded.t1}`, kind: "start" });
+        const bandW = rg.x1 - rg.x0;
+        if (bandW >= 22) {
+          const rawX1 = startBounded.oneSided ? (rg.x0 + 16) : x(startBounded.t1);
+          const maxW = Math.min(64, Math.max(14, bandW * 0.35));
+          const winX1 = Math.max(rg.x0 + 12, Math.min(rg.x0 + maxW, rawX1));
+          nodes.push(el("rect", {
+            class: "tv-bounded-window tv-bounded-window-start",
+            x: rg.x0 + 0.5, y: ly0 + 0.5,
+            width: Math.max(10, winX1 - rg.x0 - 0.5),
+            height: Math.max(2, ly1 - ly0 - 1),
+            fill: "#faf4e8", "fill-opacity": 0.72,
+            stroke: PAL.startOuter, "stroke-width": 0.95, "stroke-dasharray": "2.6 1.8",
+            "pointer-events": "none",
+          }));
+        }
+      }
+      nodes.push(el("line", { x1: rg.x0, y1: ly0, x2: rg.x0, y2: ly1, stroke, "stroke-width": sw, "stroke-dasharray": sDash }));
     } else if (uncertainStart) {
-      nodes.push(el("line", { x1: rg.x0, y1: ly0, x2: rg.x0, y2: ly1, stroke, "stroke-width": sw, "stroke-dasharray": "4.2 2.8" }));
-      used.add("possible");
+      // 敞口羽化淡入，不画阻断虚线墙
+      used.add("fuzzy_fade");
     } else {
       nodes.push(el("line", { x1: rg.x0, y1: ly0, x2: rg.x0, y2: ly1, stroke, "stroke-width": sw }));
     }
 
-    // 右端帽（汇入流带时敞口无缝衔接；非流带的罢废 / 暂罢 / 改置旧体打朱砂竖线 |）
+    // 右端帽（汇入流带敞口衔接；确切罢废打朱砂竖线 |；区间模糊罢废用方案 B 浅朱砂虚边端窗 + 虚红竖线；未载端平滑羽化淡出）
     const ry0 = last.y, ry1 = last.y + last.h;
     if (run.endOpen) {
       // 光滑汇入流带，不画阻断竖墙（fig06 #11 / #10 / #07）
     } else if (run.abolished || run.endReorg) {
-      nodes.push(el("line", { x1: rg.x1 - 1, y1: ry0, x2: rg.x1 - 1, y2: ry1, stroke: PAL.stop, "stroke-width": 2.15, "stroke-dasharray":last.seg.endUncertain ? "4 2" : null }));
+      const stopUncertain = Boolean(endBounded || last.seg.endUncertain);
+      if (stopUncertain) used.add("bounded");
+      if (endBounded) {
+        bandBoundedRanges.push({ ...endBounded, label: endBounded.rawTime || `${endBounded.t0}–${endBounded.t1}`, kind: "stop" });
+        const bandW = rg.x1 - rg.x0;
+        if (bandW >= 22) {
+          const rawX0 = endBounded.oneSided ? (rg.x1 - 16) : x(endBounded.t0);
+          const maxW = Math.min(64, Math.max(14, bandW * 0.35));
+          const winX0 = Math.min(rg.x1 - 12, Math.max(rg.x1 - maxW, rawX0));
+          nodes.push(el("rect", {
+            class: "tv-bounded-window tv-bounded-window-stop",
+            x: winX0, y: ry0 + 0.5,
+            width: Math.max(10, rg.x1 - winX0 - 0.5),
+            height: Math.max(2, ry1 - ry0 - 1),
+            fill: "#fdf1ef", "fill-opacity": 0.76,
+            stroke: PAL.stop, "stroke-width": 0.95, "stroke-dasharray": "2.6 1.8",
+            "pointer-events": "none",
+          }));
+        }
+      }
+      nodes.push(el("line", { x1: rg.x1 - 1, y1: ry0, x2: rg.x1 - 1, y2: ry1, stroke: PAL.stop, "stroke-width": 2.15, "stroke-dasharray": stopUncertain ? "3.2 1.8" : null }));
       used.add("abolish");
-    } else if (fade) {
-      // 延至显示范围末端：右端渐隐遮罩
-    } else {
-      nodes.push(el("line", { x1: rg.x1, y1: ry0, x2: rg.x1, y2: ry1, stroke, "stroke-width": sw, "stroke-dasharray": "4.2 2.8" }));
-      used.add("possible");
+    } else if (fade || rightFuzzyOpen) {
+      used.add("fuzzy_fade");
     }
     if (rg.joints.some((j) => j.topChange)) used.add("bend");
+
+    // 组合两端敞口羽化遮罩（仅作用于色带底与边，机构题签与内部子带在独立图层不受影响）
+    let bandMaskAttr = fade ? "url(#tv-right-fade)" : null;
+    if (leftFuzzy || rightFuzzyOpen) {
+      const bandW = Math.max(1, rg.x1 - rg.x0);
+      const lFadeW = leftFuzzy ? Math.min(22, Math.max(8, bandW * 0.14)) : 0;
+      const rFadeW = fade ? 34 : (rightFuzzyOpen ? Math.min(20, Math.max(8, bandW * 0.14)) : 0);
+      const mGradId = "tv-bmask-g-" + extraDefs.length;
+      const mId = "tv-bmask-" + extraDefs.length;
+      const mx0 = Math.max(0, rg.x0 - 2);
+      const mx1 = fade ? Math.max(rg.x1 + 2, plotRight + 2) : (rg.x1 + 2);
+      const mSpan = Math.max(1, mx1 - mx0);
+      const mStops = [];
+      if (lFadeW > 0) {
+        mStops.push({ offset: 0, color: "#1c1c1c" });
+        mStops.push({ offset: Math.min(0.45, (rg.x0 + lFadeW - mx0) / mSpan), color: "#ffffff" });
+      } else {
+        mStops.push({ offset: 0, color: "#ffffff" });
+      }
+      if (rFadeW > 0) {
+        const rStart = fade ? (plotRight - 34) : (rg.x1 - rFadeW);
+        mStops.push({ offset: Math.max(lFadeW > 0 ? 0.5 : 0, Math.min(0.98, (rStart - mx0) / mSpan)), color: "#ffffff" });
+        mStops.push({ offset: 1, color: fade ? "#000000" : "#1c1c1c" });
+      } else {
+        mStops.push({ offset: 1, color: "#ffffff" });
+      }
+      extraDefs.push(makeHorizGradientDef(mGradId, mx0, mx1, mStops));
+      extraDefs.push(`<mask id="${mId}" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="100000"><rect x="${mx0.toFixed(2)}" y="0" width="${mSpan.toFixed(2)}" height="100000" fill="url(#${mGradId})"/></mask>`);
+      bandMaskAttr = `url(#${mId})`;
+    }
 
     const nativeGatherUnit = lin.role !== "root" && lin.role !== "frame" ? String(lin.id) : null;
     layers.bands.push(g({
@@ -444,14 +657,15 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       "data-gather-unit": nativeGatherUnit,
       "data-entity-id": first.seg.entityId,
       "data-member-ids": lin.members.join(","),
-      "data-start": !run.hasStub && !run.startOpen && (run.startReorg || run.startSplitInd || first.seg.restored || (first.seg.startAttested && !run.clippedLeft)) ? "activate" : null,
+      "data-start": hasStartCap ? "activate" : null,
       "data-end": !run.endOpen && (run.abolished || run.endReorg) ? "deactivate" : null,
-      mask: fade ? "url(#tv-right-fade)" : null,
+      mask: bandMaskAttr,
     }, nodes, {
       entityId: first.seg.entityId,
       lineageId: lin.id,
       gatherUnitKey: nativeGatherUnit,
       external: lin.role === "frame",
+      ...(bandBoundedRanges.length ? { boundedHover: bandBoundedRanges } : {}),
       pieces: rg.pieces.map((p) => ({
         x0: p.x0,
         x1: p.x1,
@@ -463,12 +677,42 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       })),
     }));
 
+    // 下属机构进出上级斜坡/弧线（#10 划为下属 / #11 转为独立 / #12 改隶）：在 S-curve 过渡段叠加可点击溯源命中层
+    for (const j of rg.joints || []) {
+      if (j.a.stub || j.half <= 0) continue;
+      if (j.a.seg.container === j.b.seg.container) continue;
+      if (!j.topChange && !j.botChange) continue;
+      const fromParent = j.a.seg.container != null ? tm.lineages.get(j.a.seg.container) || null : null;
+      const toParent = j.b.seg.container != null ? tm.lineages.get(j.b.seg.container) || null : null;
+      const rampFact = buildHierarchyRampFact(tm, { lin, joint: j, fromParent, toParent });
+      if (!rampFact) continue;
+      const rampD = `M${j.wa},${j.leftContTop} ${sCurveD(j.wa, j.leftContTop, j.wb, j.rightContTop)} L${j.wb},${j.rightContBot} ${sCurveD(j.wb, j.rightContBot, j.wa, j.leftContBot)} Z`;
+      layers.ribbons.push(g({
+        class: "tv-hier-ramp",
+        "data-fact-key": rampFact.factKey,
+        "data-lineage": lin.id,
+      }, [
+        el("path", {
+          d: rampD,
+          fill: PAL.bandStroke,
+          "fill-opacity": 0.001,
+          stroke: "transparent",
+          "stroke-width": 1.6,
+          class: "tv-hier-ramp-hit",
+        }),
+      ], {
+        title: rampFact.title,
+        tip: `${rampFact.summary}（点击溯源）`,
+        factInspect: rampFact,
+      }));
+    }
+
     // 机构名称标签（单屏紧凑切片时优先自适应微缩字号以完整显示全名，仅在极窄片下才截断）
     const titleH = geo.titleHOf(lin);
     for (const lab of rg.labels) {
       const narrow = (lab.rawSpan ?? 999) < 52;
       const baseSize = lab.seg.stub ? 11 : lin.role === "root" ? (narrow ? 11.4 : 13) : (narrow ? 10.2 : 11.5);
-      const minSize = lin.role === "root" ? 9.2 : 8.8;
+      const minSize = lin.role === "root" ? (narrow ? 8.0 : 9.2) : (narrow ? 7.8 : 8.8);
       const fullW = tw(lab.text, baseSize);
       const size = fullW > lab.avail && fullW > 0
         ? Math.max(minSize, Math.floor((baseSize * ((lab.avail - 0.5) / fullW)) * 20) / 20)
@@ -709,84 +953,756 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       "data-gather-unit": sm.role !== "root" && sm.role !== "frame" && sm.lineageId != null ? String(sm.lineageId) : null,
     }, nodes, {
       tip: `${sm.label} 改名：${sm.fromTitle} → ${sm.toTitle}`,
+      factInspect: buildRenameSeamFact(tm, sm),
+      ...(!sm.inferred && Number.isFinite(sm.x) ? {
+        snapMoment: { x: sm.x, moment: sm.t, label: sm.label || (Number.isFinite(sm.t) ? (tm.tickLabelOf || tm.labelOf)(sm.t) : "") },
+      } : {}),
     }));
     used.add("rename");
   }
 
-  // ── 4. 职事脉线
+  // ── 4. 职事脉线（带内一律绘花青实线 + 字坐线上不断底；同构复置两段实线之间以花青虚线续连；均带独立悬停高亮与结构化浮窗）
+  const fmtMoment = (t) => (Number.isFinite(t) ? (tm.tickLabelOf || tm.labelOf)(t) : "");
+  const fmtSpan = (t0, t1) => {
+    const a = fmtMoment(t0), b = fmtMoment(t1);
+    if (a && b && a !== b) return `${a}—${b}`;
+    return a || b || "";
+  };
+  const dutyStatsByKey = new Map();
+  const ensureDutyStat = (rawLabel) => {
+    const k = String(rawLabel || "").trim();
+    if (!k) return null;
+    if (!dutyStatsByKey.has(k)) {
+      dutyStatsByKey.set(k, { count: 0, minT: Infinity, maxT: -Infinity, orgs: [], orgSet: new Set(), hostLineages: new Set(), hasFlow: false });
+    }
+    return dutyStatsByKey.get(k);
+  };
   for (const v of geo.veins) {
-    const nodes = [el("path", { d: v.d, fill: "none", stroke: PAL.duty, "stroke-width": 1.5, "stroke-linecap": "round" })];
+    const st = ensureDutyStat(v.label);
+    if (!st) continue;
+    st.count += 1;
+    if (Number.isFinite(v.t0)) st.minT = Math.min(st.minT, v.t0);
+    if (Number.isFinite(v.t1)) st.maxT = Math.max(st.maxT, v.t1);
+    const orgName = v.entityId != null ? tm.titleOf(v.entityId) : "";
+    if (orgName && !st.orgSet.has(orgName)) { st.orgSet.add(orgName); st.orgs.push(orgName); }
+    if (v.lineageId != null) st.hostLineages.add(String(v.lineageId));
+  }
+  for (const rb of geo.ribbons) {
+    if (rb.kind !== "duty" && rb.kind !== "duty_shared") continue;
+    const st = ensureDutyStat(rb.tr?.dutyName);
+    if (!st) continue;
+    st.hasFlow = true;
+    for (const eid of [rb.tr.sourceEntity, rb.tr.targetEntity]) {
+      const nm = eid != null ? tm.titleOf(eid) : "";
+      if (nm && !st.orgSet.has(nm)) { st.orgSet.add(nm); st.orgs.push(nm); }
+    }
+    for (const lid of [rb.tr.source, rb.tr.target]) {
+      if (lid != null) st.hostLineages.add(String(lid));
+    }
+  }
+  const buildDutySummaryLine = (stat) => {
+    if (!stat || (stat.count <= 1 && !stat.hasFlow)) return "";
+    const spanTxt = Number.isFinite(stat.minT) && Number.isFinite(stat.maxT) ? `（${fmtSpan(stat.minT, stat.maxT)}）` : "";
+    const orgTxt = stat.orgs.length ? ` · 涉 ${stat.orgs.slice(0, 4).join("、")}${stat.orgs.length > 4 ? ` 等${stat.orgs.length}司` : ""}` : "";
+    return `全图共 ${stat.count} 段${spanTxt}${orgTxt}`;
+  };
+
+  for (const vb of geo.veinBridges || []) {
+    const lin = lineages.get(vb.lineageId);
+    const dutyKey = String(vb.label || "").trim();
+    const stat = dutyStatsByKey.get(dutyKey);
+    const orgName = vb.entityId != null ? tm.titleOf(vb.entityId) : "";
+    const bridgeNodes = [];
+    for (const d of vb.paths) {
+      bridgeNodes.push(
+        el("path", {
+          class: "tv-vein-hit",
+          d,
+          fill: "none",
+          stroke: "transparent",
+          "stroke-width": 11,
+          "stroke-dasharray": "9999 0",
+        }),
+        el("path", {
+          class: "tv-vein-line",
+          d,
+          fill: "none",
+          stroke: PAL.duty,
+          "stroke-width": 1.25,
+          "stroke-linecap": "round",
+          "stroke-dasharray": "4 3",
+          "stroke-opacity": 0.72,
+        }),
+      );
+    }
+    const gapSpan = fmtSpan(vb.t0, vb.t1);
+    const summaryLine = buildDutySummaryLine(stat);
+    layers.labels.push(g({
+      class: "norm-duty-vein-bridge tv-vein-bridge",
+      "data-lineage": vb.lineageId,
+      "data-host-lineage": vb.lineageId,
+      "data-duty-key": dutyKey || null,
+      "data-gather-unit": lin && lin.role !== "root" && lin.role !== "frame" ? String(vb.lineageId) : null,
+    }, bridgeNodes, {
+      title: vb.label || "职事续连",
+      tip: `原职续连 · ${orgName}${gapSpan ? `（跨越 ${gapSpan}）` : ""}`,
+      tipLines: summaryLine ? [summaryLine] : [],
+      dutyHover: dutyKey ? { keys: [dutyKey] } : null,
+    }));
+    used.add("duty_cont");
+  }
+  for (const v of geo.veins) {
+    const lin = lineages.get(v.lineageId);
+    const isCont = Boolean(v.labelSuppressed);
+    const dutyKey = String(v.label || "").trim();
+    const stat = dutyStatsByKey.get(dutyKey);
+    const orgName = v.entityId != null ? tm.titleOf(v.entityId) : "";
+    const spanTxt = fmtSpan(v.t0, v.t1);
+    const veinStroke = v.isUndated ? "#6494a0" : v.broadAttest ? "#458695" : PAL.duty;
+    const veinSw = v.isUndated ? 1.25 : v.broadAttest ? 1.38 : 1.65;
+    const veinBaseOp = v.isUndated ? 0.68 : v.broadAttest ? 0.82 : 1.0;
+    const veinOpenLeft = !v.startDot && Number.isFinite(v.x0) && Number.isFinite(v.x1) && (v.x1 - v.x0) >= 24;
+    let veinStrokeAttr = veinStroke;
+    let veinOpAttr = veinBaseOp < 1 ? veinBaseOp : null;
+    if (veinOpenLeft) {
+      const vgId = "tv-vein-g-" + extraDefs.length;
+      const vFadeW = Math.min(20, Math.max(8, (v.x1 - v.x0) * 0.14));
+      const vStops = [
+        { offset: 0, color: veinStroke, opacity: 0.08 },
+        { offset: Math.min(0.45, vFadeW / (v.x1 - v.x0)), color: veinStroke, opacity: veinBaseOp },
+        { offset: 1, color: veinStroke, opacity: veinBaseOp },
+      ];
+      extraDefs.push(makeHorizGradientDef(vgId, v.x0, v.x1, vStops));
+      veinStrokeAttr = `url(#${vgId})`;
+      veinOpAttr = null;
+      used.add("fuzzy_fade");
+    }
+    const veinBoundedRanges = [];
+    const nodes = [
+      el("path", {
+        class: "tv-vein-hit",
+        d: v.d,
+        fill: "none",
+        stroke: "transparent",
+        "stroke-width": 12,
+        "stroke-linecap": "round",
+      }),
+      el("path", {
+        class: "tv-vein-line",
+        d: v.d,
+        fill: "none",
+        stroke: veinStrokeAttr,
+        "stroke-width": veinSw,
+        "stroke-opacity": veinOpAttr,
+        "stroke-linecap": "round",
+      }),
+    ];
+    const veinSpanPx = (Number.isFinite(v.x0) && Number.isFinite(v.x1)) ? Math.max(0, v.x1 - v.x0) : 0;
     if (v.startDot && Number.isFinite(v.x0) && Number.isFinite(v.y0)) {
-      nodes.push(el("circle", { cx: v.x0, cy: v.y0, r: 2.5, fill: PAL.duty }));
+      if (v.startBounded) {
+        const rawW = v.startBounded.oneSided ? 14 : Math.max(12, x(v.startBounded.t1) - v.x0);
+        const winW = Math.min(44, Math.max(12, Math.min(veinSpanPx * 0.35, rawW)));
+        if (veinSpanPx >= 20) {
+          nodes.push(el("rect", {
+            class: "tv-bounded-window tv-bounded-window-start",
+            x: v.x0 - 4, y: v.y0 - 4.2, width: winW + 4, height: 8.4, rx: 4.2,
+            fill: "#edf6f8", stroke: PAL.duty, "stroke-width": 0.85, "stroke-dasharray": "2.2 1.4",
+            "pointer-events": "none",
+          }));
+        }
+        const dotX = veinSpanPx >= 20 ? (v.x0 - 2 + (winW + 2) / 2) : v.x0;
+        nodes.push(el("circle", { class: "tv-vein-dot tv-vein-dot-bounded", cx: dotX, cy: v.y0, r: 2.7, fill: PAL.paper, stroke: PAL.duty, "stroke-width": 1.25 }));
+        used.add("bounded");
+        veinBoundedRanges.push({ ...v.startBounded, label: v.startBounded.rawTime || `${v.startBounded.t0}–${v.startBounded.t1}`, kind: "start" });
+      } else {
+        nodes.push(el("circle", { class: "tv-vein-dot", cx: v.x0, cy: v.y0, r: 2.5, fill: PAL.duty }));
+      }
     }
     if (v.endStop && Number.isFinite(v.x1) && Number.isFinite(v.y1)) {
-      nodes.push(el("line", { x1: v.x1, y1: v.y1 - 4.2, x2: v.x1, y2: v.y1 + 4.2, stroke: PAL.stop, "stroke-width": 2.0 }));
+      if (v.endBounded) {
+        const rawW = v.endBounded.oneSided ? 14 : Math.max(12, v.x1 - x(v.endBounded.t0));
+        const winW = Math.min(44, Math.max(12, Math.min(veinSpanPx * 0.35, rawW)));
+        if (veinSpanPx >= 20) {
+          nodes.push(el("rect", {
+            class: "tv-bounded-window tv-bounded-window-stop",
+            x: v.x1 - winW, y: v.y1 - 4.2, width: winW + 4, height: 8.4, rx: 4.2,
+            fill: "#fdf1ef", stroke: PAL.stop, "stroke-width": 0.85, "stroke-dasharray": "2.2 1.4",
+            "pointer-events": "none",
+          }));
+        }
+        const stopX = veinSpanPx >= 20 ? (v.x1 - winW / 2 + 1) : v.x1;
+        nodes.push(el("line", { class: "tv-vein-stop tv-vein-stop-bounded", x1: stopX, y1: v.y1 - 3.6, x2: stopX, y2: v.y1 + 3.6, stroke: PAL.stop, "stroke-width": 1.85, "stroke-dasharray": "2.2 1.4" }));
+        used.add("bounded");
+        veinBoundedRanges.push({ ...v.endBounded, label: v.endBounded.rawTime || `${v.endBounded.t0}–${v.endBounded.t1}`, kind: "stop" });
+      } else {
+        nodes.push(el("line", { class: "tv-vein-stop", x1: v.x1, y1: v.y1 - 4.2, x2: v.x1, y2: v.y1 + 4.2, stroke: PAL.stop, "stroke-width": 2.0 }));
+      }
+    }
+    if (v.broadAttest && v.boundedRange) {
+      used.add("fuzzy_fade");
+      veinBoundedRanges.push({ ...v.boundedRange, label: v.boundedRange.rawTime || `${v.boundedRange.t0}–${v.boundedRange.t1}`, kind: "attest" });
     }
     const labelPlacements = v.labels?.length
       ? v.labels
       : [{ x: v.labelX, y: v.labelY, avail: v.labelAvail, isNested: v.isNested }];
-    const lin = lineages.get(v.lineageId);
-    for (const lp of labelPlacements) {
-      const text = clip(v.label, 9.4, lp.avail, tw);
-      if (text && (text === v.label || text.length >= 4)) {
-        const lw = tw(text, 9.4) + 8;
-        const bg = lin?.role === "root" ? rootFillOf(lin) : (lp.isNested ? nestedFillOf(lin) : PAL.band);
-        nodes.push(el("rect", { x: lp.x - lw / 2, y: lp.y - 6.4, width: lw, height: 12.4, fill: bg, "fill-opacity": 0.96 }));
-        nodes.push(el("text", { x: lp.x, y: lp.y + 3.3, "text-anchor": "middle", "font-size": 9.4, fill: PAL.dutyText, "font-family": FONT }, { text }));
+    if (!isCont) {
+      for (const lp of labelPlacements) {
+        const avail = Math.max(0, lp.avail ?? 0);
+        const baseFs = 8.8;
+        const minFs = 7.2;
+        const fullW = tw(v.label, baseFs);
+        const fs = fullW > avail && fullW > 0
+          ? Math.max(minFs, Math.floor((baseFs * ((avail - 0.5) / fullW)) * 20) / 20)
+          : baseFs;
+        const text = clip(v.label, fs, avail, tw);
+        if (text && (text === v.label || text.length >= 3)) {
+          // 职事名直接坐落于完整贯通的花青脉线正上方，不再用白底遮罩截断线条
+          nodes.push(el("text", { class: "tv-vein-label", x: lp.x, y: lp.y - 3.2, "text-anchor": "middle", "font-size": fs, fill: PAL.dutyText, "fill-opacity": v.isUndated ? 0.72 : (v.broadAttest ? 0.86 : null), "font-family": FONT }, { text }));
+        }
       }
     }
+    const edgeTags = [];
+    if (v.startDot) edgeTags.push(v.startBounded ? `始掌·${v.startBounded.rawTime || `${v.startBounded.t0}–${v.startBounded.t1}`}` : "始见/增设");
+    if (v.endStop) edgeTags.push(v.endBounded ? `罢掌·${v.endBounded.rawTime || `${v.endBounded.t0}–${v.endBounded.t1}`}` : "撤回/罢废");
+    if (v.broadAttest) edgeTags.push(`模糊时期见存${v.rawTime ? `·${v.rawTime}` : ""}`);
+    if (v.isUndated) edgeTags.push("职事时间未载");
+    if (v.fadeRight) edgeTags.push("续存至图末");
+    if (isCont) edgeTags.push("同前延续");
+    const tipLines = [];
+    const summaryLine = buildDutySummaryLine(stat);
+    if (summaryLine) tipLines.push(summaryLine);
+    if (v.overflow.length) tipLines.push(`同带另有：${v.overflow.join("、")}`);
     layers.labels.push(g({
-      class: "norm-duty-vein tv-vein",
+      class: `norm-duty-vein tv-vein${v.broadAttest ? " is-duty-bounded-attest" : ""}${v.isUndated ? " is-duty-undated" : ""}`,
       "data-lineage": v.lineageId,
+      "data-host-lineage": v.lineageId,
+      "data-duty-key": dutyKey || null,
       "data-gather-unit": lin && lin.role !== "root" && lin.role !== "frame" ? String(v.lineageId) : null,
       mask: v.fadeRight ? "url(#tv-right-fade)" : null,
-    }, nodes, { tip: `职掌：${v.label}${v.overflow.length ? `；另有 ${v.overflow.join("、")}` : ""}` }));
+    }, nodes, {
+      title: v.label || "职事",
+      tip: `${orgName || "机构"}${spanTxt ? ` · ${spanTxt}` : ""}${edgeTags.length ? `（${edgeTags.join(" · ")}）` : ""}`,
+      tipLines,
+      factInspect: buildDutyVeinFact(tm, v),
+      dutyHover: dutyKey ? { keys: [dutyKey] } : null,
+      ...(veinBoundedRanges.length ? { boundedHover: veinBoundedRanges } : {}),
+    }));
     used.add("duty");
   }
 
-  // ── 5. 编制胶囊（方案 B · 对称圆徽印：左双环「官」徽起 + 右内嵌朱砂 ✕ 止徽）
+  // ── 5. 编制胶囊（方案 C · 对称圆徽印 + 同机构虚线续连 + 复置窄段瘦身去省略号 + 同机构悬停联动）
+  const staffKeyOf = (hostLinId, officialId) => (hostLinId != null ? `${hostLinId}:${officialId}` : String(officialId));
+  const staffStatsByKey = new Map();
+  const sortedCapsForStat = [...geo.capsules].sort((a, b) => (a.t0 ?? a.span.start ?? 0) - (b.t0 ?? b.span.start ?? 0));
+  for (const c of sortedCapsForStat) {
+    const sk = staffKeyOf(c.host?.id, c.item.official);
+    if (!staffStatsByKey.has(sk)) {
+      staffStatsByKey.set(sk, { count: 0, minT: Infinity, maxT: -Infinity, orgs: [], orgSet: new Set(), quotas: [] });
+    }
+    const st = staffStatsByKey.get(sk);
+    st.count += 1;
+    const ct0 = c.t0 ?? c.span.start, ct1 = c.t1 ?? c.span.end;
+    if (Number.isFinite(ct0)) st.minT = Math.min(st.minT, ct0);
+    if (Number.isFinite(ct1)) st.maxT = Math.max(st.maxT, ct1);
+    const orgName = c.item.org != null ? tm.titleOf(c.item.org) : "";
+    if (orgName && !st.orgSet.has(orgName)) { st.orgSet.add(orgName); st.orgs.push(orgName); }
+    const q = c.span.quota;
+    if (q != null && q !== "" && st.quotas.at(-1) !== String(q)) st.quotas.push(String(q));
+  }
+  const buildStaffSummaryLines = (stat) => {
+    const lines = [];
+    if (stat && stat.count > 1) {
+      const totalSpan = Number.isFinite(stat.minT) && Number.isFinite(stat.maxT) ? `（${fmtSpan(stat.minT, stat.maxT)}）` : "";
+      lines.push(`本司共 ${stat.count} 段${totalSpan}`);
+    }
+    if (stat && stat.quotas.length > 1) {
+      if (stat.quotas.length <= 4) {
+        lines.push(`员额演变：${stat.quotas.map((q) => `${q}员`).join(" → ")}`);
+      } else {
+        const uniqQuotas = [...new Set(stat.quotas)];
+        lines.push(`各段员额：${uniqQuotas.map((q) => `${q}员`).join(" / ")}`);
+      }
+    }
+    return lines;
+  };
+  for (const sb of geo.staffBridges || []) {
+    const staffKey = staffKeyOf(sb.lineageId, sb.official);
+    const stat = staffStatsByKey.get(staffKey);
+    if (sb.kind === "same_org") {
+      const lin = lineages.get(sb.lineageId);
+      const orgName = sb.org != null ? tm.titleOf(sb.org) : "";
+      const gapSpan = fmtSpan(sb.t0, sb.t1);
+      const bridgeNodes = [];
+      for (const d of sb.paths) {
+        bridgeNodes.push(
+          el("path", {
+            class: "tv-staff-hit",
+            d,
+            fill: "none",
+            stroke: "transparent",
+            "stroke-width": 11,
+            "stroke-dasharray": "9999 0",
+          }),
+          el("path", {
+            class: "tv-staff-bridge-line",
+            d,
+            fill: "none",
+            stroke: sb.isClerk ? PAL.clerkStroke : PAL.staffStroke,
+            "stroke-width": 1.25,
+            "stroke-linecap": "round",
+            "stroke-dasharray": "4 3",
+            "stroke-opacity": 0.68,
+          }),
+        );
+      }
+      layers.labels.push(g({
+        class: `tv-staff-bridge tv-staff-bridge-same${sb.isClerk ? " is-clerk" : ""}`,
+        "data-lineage": sb.lineageId,
+        "data-host-lineage": sb.lineageId,
+        "data-staff-key": staffKey,
+        "data-gather-unit": lin && lin.role !== "root" && lin.role !== "frame" ? String(sb.lineageId) : null,
+      }, bridgeNodes, {
+        title: sb.title || "同职续连",
+        tip: `同职续连 · ${orgName}${gapSpan ? `（跨越 ${gapSpan}）` : ""}`,
+        tipLines: buildStaffSummaryLines(stat),
+        entityId: sb.official,
+        staff: true,
+        staffHover: { keys: [staffKey] },
+      }));
+      used.add("staff_cont");
+    }
+  }
   for (const c of geo.capsules) {
     const w = c.strokeWidth ?? 10.2;
     const linecap = c.openStart || c.openEnd ? "butt" : "round";
-    const nodes = [
-      el("path", { d: c.d, fill: "none", stroke: PAL.staffStroke, "stroke-width": w+2, "stroke-linecap": linecap }),
-      el("path", { d: c.d, fill: "none", stroke: PAL.staffFill, "stroke-width": w, "stroke-linecap": linecap }),
+    const staffKey = staffKeyOf(c.host?.id, c.item.official);
+    const stat = staffStatsByKey.get(staffKey);
+    const orgName = c.item.org != null ? tm.titleOf(c.item.org) : "";
+    const spanTxt = fmtSpan(c.t0 ?? c.span.start, c.t1 ?? c.span.end);
+    const hasOneCap = Boolean(c.openStart) !== Boolean(c.openEnd);
+    const capX = c.openStart ? c.x1 : c.x0, capY = c.openStart ? c.yEnd : c.y;
+    const capEx = c.existence || [];
+    const capDur = Math.max(1e-4, (c.t1 ?? c.span.end) - (c.t0 ?? c.span.start));
+    const exDur = (st) => capEx.filter((e) => e.state === st).reduce((s, e) => s + (e.end - e.start), 0);
+    const isPurePossibleCap = capEx.length > 0 && exDur("certain") < 1e-4 && exDur("possible") >= capDur * 0.65 && !c.startAttested && !c.endAbolished;
+    const capPresumedRanges = !isPurePossibleCap
+      ? capEx.filter((e) => e.state === "presumed" || e.state === "weak").sort((a, b) => a.start - b.start)
+      : [];
+    const capPossibleRanges = !isPurePossibleCap && !c.bends
+      ? capEx.filter((e) => e.state === "possible").sort((a, b) => a.start - b.start)
+      : [];
+    const isClerk = Boolean(c.isClerk);
+    const cStroke = isClerk ? PAL.clerkStroke : PAL.staffStroke;
+    const cFill = isClerk ? PAL.clerkFill : PAL.staffFill;
+    const cText = isClerk ? PAL.clerkText : PAL.staffText;
+    const cOuterRing = isClerk ? PAL.clerkOuterRing : "#4e2f4c";
+    const cPossibleText = isClerk ? "#4a5d6b" : "#6d425a";
+    const cBoundedWinFill = isClerk ? "#f6f9fb" : "#fcf7fa";
+    const cBoundedWinStroke = isClerk ? "#7c92a2" : "#a66f8e";
+    const badgeChar = isClerk ? "吏" : "官";
+    const rCap = w / 2 + 0.45;
+    const yTop = c.y - rCap;
+    const yBot = c.y + rCap;
+    const capNodes = [
+      el("path", { class: "tv-staff-hit", d: c.d, fill: "none", stroke: "transparent", "stroke-width": Math.max(16, w + 6), "stroke-linecap": "round" }),
+      ...(Math.abs(c.x1 - c.x0) < 2 ? [el("circle", { class: "tv-staff-hit", cx: c.x0, cy: c.y, r: 8, fill: "transparent" })] : []),
     ];
-    if (Boolean(c.openStart) !== Boolean(c.openEnd)) {
-      const cx = c.openStart ? c.x1 : c.x0, cy = c.openStart ? c.yEnd : c.y;
-      nodes.push(el("circle",{cx,cy,r:w/2+1,fill:PAL.staffStroke}),el("circle",{cx,cy,r:w/2,fill:PAL.staffFill}));
+
+    const canUseStraightModel = !c.bends && (c.x1 - c.x0) >= 2;
+    let startWinX1 = null;
+    let endWinX0 = null;
+    let handledRightFade = false;
+    let capBodyExistence = null;
+
+    if (canUseStraightModel) {
+      const spanPx = c.x1 - c.x0;
+      const hasStartWin = !c.openStart && c.startAttested && Boolean(c.startBounded) && spanPx >= 22;
+      const hasEndWin = !c.openEnd && c.endAbolished && Boolean(c.endBounded) && spanPx >= 22;
+      if (hasStartWin) {
+        const rawX1 = c.startBounded.oneSided ? (c.x0 + 16) : x(c.startBounded.t1);
+        const maxX1 = c.x1 - (hasEndWin ? 34 : 18);
+        if (maxX1 >= c.x0 + 13) {
+          startWinX1 = Math.max(c.x0 + 13, Math.min(maxX1, Math.min(c.x0 + 56, rawX1)));
+        }
+      }
+      if (hasEndWin) {
+        const rawX0 = c.endBounded.oneSided ? (c.x1 - 16) : x(c.endBounded.t0);
+        const minX0 = startWinX1 != null ? (startWinX1 + 16) : (c.x0 + 18);
+        if (minX0 <= c.x1 - 13) {
+          endWinX0 = Math.min(c.x1 - 13, Math.max(minX0, Math.max(c.x1 - 56, rawX0)));
+        }
+      }
+
+      const leftUnattested = !c.openStart && !c.startAttested;
+      const decayStartT = capPresumedRanges.length ? Math.min(...capPresumedRanges.map((s) => s.start)) : null;
+      const decayEndT = capPresumedRanges.length ? Math.max(...capPresumedRanges.map((s) => s.end)) : null;
+      const hasTailDecay = Boolean(decayEndT != null && !c.endAbolished && !c.openEnd && x(decayEndT) >= c.x1 - 6);
+      const rightOpenFade = !c.openEnd && !c.endAbolished && (hasTailDecay || Boolean(c.fadeRight));
+      if (rightOpenFade) handledRightFade = true;
+
+      const leftShape = startWinX1 != null ? "flat" : (c.openStart || leftUnattested) ? "open" : "round";
+      const rightShape = endWinX0 != null ? "flat" : (c.openEnd || rightOpenFade) ? "open" : "round";
+      const bodyX0 = startWinX1 != null ? startWinX1 : c.openStart ? c.x0 : leftUnattested ? (c.x0 - rCap) : c.x0;
+      const bodyX1 = endWinX0 != null ? endWinX0 : c.openEnd ? c.x1 : rightOpenFade ? (c.x1 + rCap) : c.x1;
+      const visX0 = leftShape === "round" ? (bodyX0 - rCap) : bodyX0;
+      const visX1 = rightShape === "round" ? (bodyX1 + rCap) : bodyX1;
+      const visW = Math.max(1, visX1 - visX0);
+
+      // 已由方案 B 起始浅窗覆盖的 possible 区间不再重复淡化
+      const residualPossible = capPossibleRanges
+        .map((seg) => [Math.max(visX0, x(seg.start)), Math.min(visX1, x(seg.end))])
+        .filter(([a, b]) => b - a >= 5);
+      const decayX0 = decayStartT != null ? Math.max(visX0, Math.min(visX1, x(decayStartT))) : null;
+      const weakSeg = capPresumedRanges.find((s) => s.state === "weak");
+      const weakX0 = weakSeg ? Math.max(visX0, Math.min(visX1, x(weakSeg.start))) : null;
+
+      if (isPurePossibleCap || leftUnattested || rightOpenFade || residualPossible.length || capPresumedRanges.length) {
+        used.add("fuzzy_fade");
+      }
+      if (capPresumedRanges.length) {
+        capBodyExistence = capPresumedRanges.some((s) => s.state === "presumed") ? "presumed" : "weak";
+      } else if (isPurePossibleCap || residualPossible.length) {
+        capBodyExistence = "possible";
+      }
+
+      const needsGradient = isPurePossibleCap || leftUnattested || rightOpenFade || residualPossible.length > 0 || capPresumedRanges.length > 0;
+      let bodyFillAttr = cFill;
+      let bodyStrokeAttr = cStroke;
+
+      if (needsGradient && visW > 1) {
+        const fadeInW = leftUnattested ? Math.min(24, Math.max(9, visW * 0.15)) : 0;
+        const fadeOutW = (c.fadeRight && !hasTailDecay) ? Math.min(26, Math.max(10, visW * 0.18)) : 0;
+        const leftRamp = (px) => (fadeInW > 0 ? Math.max(0, Math.min(1, (px - visX0) / fadeInW)) : 1);
+        const rightRamp = (px) => (fadeOutW > 0 ? Math.max(0, Math.min(1, (visX1 - px) / fadeOutW)) : 1);
+
+        const stateAlpha = (px) => {
+          if (isPurePossibleCap) return { f: 0.78, s: 0.70 };
+          if (capPresumedRanges.length && decayX0 != null && px >= decayX0 - 0.5) {
+            if (hasTailDecay) {
+              const decaySpan = Math.max(1, visX1 - decayX0);
+              const t = Math.max(0, Math.min(1, (px - decayX0) / decaySpan));
+              const attestedAtLeft = Boolean(c.openStart || c.startAttested);
+              const startF = (decayX0 <= visX0 + 2 && !attestedAtLeft) ? 0.62 : 0.98;
+              const startS = (decayX0 <= visX0 + 2 && !attestedAtLeft) ? 0.58 : 0.96;
+              if (weakSeg) {
+                const endF = 0.06, endS = 0.14;
+                const midT = (weakX0 != null && weakX0 > decayX0 + 6 && weakX0 < visX1 - 6)
+                  ? (weakX0 - decayX0) / decaySpan
+                  : 0.52;
+                if (t <= midT) {
+                  const u = midT > 0 ? t / midT : 1;
+                  return { f: startF + (0.48 - startF) * u, s: startS + (0.46 - startS) * u };
+                }
+                const u = midT < 1 ? (t - midT) / (1 - midT) : 1;
+                return { f: 0.48 + (endF - 0.48) * u, s: 0.46 + (endS - 0.46) * u };
+              }
+              return { f: startF + (0.26 - startF) * t, s: startS + (0.34 - startS) * t };
+            }
+            const inSeg = capPresumedRanges.find((seg) => px >= x(seg.start) - 0.5 && px <= x(seg.end) + 0.5);
+            if (inSeg) return inSeg.state === "weak" ? { f: 0.24, s: 0.28 } : { f: 0.54, s: 0.52 };
+          }
+          for (const [pa, pb] of residualPossible) {
+            if (px >= pa - 0.5 && px <= pb + 0.5) return { f: 0.78, s: 0.70 };
+          }
+          return { f: 1.0, s: 1.0 };
+        };
+
+        const rawPts = [visX0, visX1];
+        if (fadeInW > 0) rawPts.push(visX0 + fadeInW);
+        if (fadeOutW > 0) rawPts.push(visX1 - fadeOutW);
+        for (const [pa, pb] of residualPossible) {
+          rawPts.push(pa, Math.max(visX0, pa - 7), Math.min(visX1, pa + 7), Math.max(visX0, pb - 7), pb, Math.min(visX1, pb + 7));
+        }
+        if (decayX0 != null) rawPts.push(Math.max(visX0, decayX0 - 4), decayX0);
+        if (weakX0 != null) rawPts.push(weakX0);
+        if (!hasTailDecay) {
+          for (const seg of capPresumedRanges) {
+            const sa = x(seg.start), sb = x(seg.end);
+            rawPts.push(Math.max(visX0, sa - 6), sa, Math.min(visX1, sa + 6), Math.max(visX0, sb - 6), sb, Math.min(visX1, sb + 6));
+          }
+        }
+        const pts = [...new Set(rawPts.map((p) => Math.max(visX0, Math.min(visX1, p))).map((p) => Math.round(p * 10) / 10))].sort((a, b) => a - b);
+        const fStops = [];
+        const sStops = [];
+        for (const px of pts) {
+          const off = (px - visX0) / visW;
+          const lr = leftRamp(px);
+          const rr = rightRamp(px);
+          const st = stateAlpha(px);
+          fStops.push({ offset: off, color: cFill, opacity: lr * st.f * rr });
+          sStops.push({ offset: off, color: cStroke, opacity: lr * st.s * rr });
+        }
+        const fgId = "tv-cap-fg-" + extraDefs.length;
+        extraDefs.push(makeHorizGradientDef(fgId, visX0, visX1, fStops));
+        const sgId = "tv-cap-sg-" + extraDefs.length;
+        extraDefs.push(makeHorizGradientDef(sgId, visX0, visX1, sStops));
+        bodyFillAttr = `url(#${fgId})`;
+        bodyStrokeAttr = `url(#${sgId})`;
+      }
+
+      const rightArc = rightShape === "round" ? `A${rCap},${rCap} 0 0 1 ${bodyX1},${yBot}` : `L${bodyX1},${yBot}`;
+      const leftArc = leftShape === "round" ? `A${rCap},${rCap} 0 0 1 ${bodyX0},${yTop} Z` : "Z";
+      const fillD = `M${bodyX0},${yTop} L${bodyX1},${yTop} ${rightArc} L${bodyX0},${yBot} ${leftArc}`;
+      let strokeD;
+      if (leftShape === "round" && rightShape === "round") {
+        strokeD = fillD;
+      } else if (leftShape === "round") {
+        strokeD = `M${bodyX1},${yTop} L${bodyX0},${yTop} A${rCap},${rCap} 0 0 0 ${bodyX0},${yBot} L${bodyX1},${yBot}`;
+      } else if (rightShape === "round") {
+        strokeD = `M${bodyX0},${yTop} L${bodyX1},${yTop} A${rCap},${rCap} 0 0 1 ${bodyX1},${yBot} L${bodyX0},${yBot}`;
+      } else {
+        strokeD = `M${bodyX0},${yTop} L${bodyX1},${yTop} M${bodyX0},${yBot} L${bodyX1},${yBot}`;
+      }
+
+      // 1) 主体色带（单条连续填充 + 边线，零蚂蚁虚线、零硬切竖墙）
+      capNodes.push(
+        el("path", {
+          class: `tv-staff-body-fill${isPurePossibleCap ? " tv-staff-faded" : ""}`,
+          d: fillD,
+          fill: bodyFillAttr,
+          stroke: "none",
+          "data-existence": capBodyExistence,
+        }),
+        el("path", {
+          class: `tv-staff-border${isPurePossibleCap ? " tv-staff-faded" : ""}`,
+          d: strokeD,
+          fill: "none",
+          stroke: bodyStrokeAttr,
+          "stroke-width": 1.05,
+          "data-existence": capBodyExistence,
+        }),
+      );
+      // 末次确载点微圆标（仅在底边轻点提示衰减起点，不画打断色带的硬竖线）
+      if (hasTailDecay && decayX0 != null && decayX0 > visX0 + 18 && decayX0 < visX1 - 18) {
+        capNodes.push(el("circle", {
+          class: "tv-staff-decay-anchor",
+          cx: decayX0, cy: yBot, r: 1.45,
+          fill: cStroke, "fill-opacity": 0.55,
+          "pointer-events": "none",
+        }));
+      }
+
+      // 2) 方案 B · 起始模糊区间浅窗端帽（实段 + 浅梅/浅灰虚边设窗）
+      if (startWinX1 != null) {
+        const swD = `M${c.x0},${yTop} L${startWinX1},${yTop} L${startWinX1},${yBot} L${c.x0},${yBot} A${rCap},${rCap} 0 0 1 ${c.x0},${yTop} Z`;
+        capNodes.push(
+          el("path", {
+            class: "tv-bounded-window tv-bounded-window-start",
+            d: swD,
+            fill: cBoundedWinFill,
+            stroke: cBoundedWinStroke,
+            "stroke-width": 1.0,
+            "stroke-dasharray": "2.4 1.6",
+          }),
+          el("line", {
+            x1: startWinX1, y1: yTop, x2: startWinX1, y2: yBot,
+            stroke: cStroke, "stroke-width": 0.85, "stroke-opacity": 0.42,
+            "pointer-events": "none",
+          }),
+        );
+      }
+
+      // 3) 方案 B · 终止模糊区间浅窗端帽（实段 + 浅朱砂虚边罢窗）
+      if (endWinX0 != null) {
+        const ewD = `M${endWinX0},${yTop} L${c.x1},${yTop} A${rCap},${rCap} 0 0 1 ${c.x1},${yBot} L${endWinX0},${yBot} Z`;
+        capNodes.push(
+          el("path", {
+            class: "tv-bounded-window tv-bounded-window-stop",
+            d: ewD,
+            fill: "#fdf1ef",
+            stroke: PAL.stop,
+            "stroke-width": 1.0,
+            "stroke-dasharray": "2.4 1.6",
+          }),
+          el("line", {
+            x1: endWinX0, y1: yTop, x2: endWinX0, y2: yBot,
+            stroke: PAL.stop, "stroke-width": 0.85, "stroke-opacity": 0.4,
+            "pointer-events": "none",
+          }),
+        );
+      }
+    } else {
+      // 弯折胶囊或极短点锚：延续厚描边几何，并对其中的推定续存段使用连续渐变淡化
+      let bStrokeAttr = cStroke;
+      let bFillAttr = cFill;
+      if (isPurePossibleCap || capPresumedRanges.length) {
+        used.add("fuzzy_fade");
+        capBodyExistence = capPresumedRanges.length
+          ? (capPresumedRanges.some((s) => s.state === "presumed") ? "presumed" : "weak")
+          : "possible";
+        if (c.x1 - c.x0 > 2 && capPresumedRanges.length) {
+          const bx0 = c.x0 - (c.openStart ? 0 : rCap);
+          const bx1 = c.x1 + (c.openEnd ? 0 : rCap);
+          const d0 = Math.max(bx0, x(capPresumedRanges[0].start));
+          const span = Math.max(1, bx1 - bx0);
+          const t0 = Math.max(0, Math.min(0.95, (d0 - bx0) / span));
+          const endOp = capPresumedRanges.some((s) => s.state === "weak") ? 0.18 : 0.38;
+          const sgId = "tv-bcap-sg-" + extraDefs.length;
+          extraDefs.push(makeHorizGradientDef(sgId, bx0, bx1, [
+            { offset: 0, color: cStroke, opacity: 1 },
+            { offset: t0, color: cStroke, opacity: 1 },
+            { offset: 1, color: cStroke, opacity: endOp },
+          ]));
+          const fgId = "tv-bcap-fg-" + extraDefs.length;
+          extraDefs.push(makeHorizGradientDef(fgId, bx0, bx1, [
+            { offset: 0, color: cFill, opacity: 1 },
+            { offset: t0, color: cFill, opacity: 1 },
+            { offset: 1, color: cFill, opacity: endOp },
+          ]));
+          bStrokeAttr = `url(#${sgId})`;
+          bFillAttr = `url(#${fgId})`;
+        }
+      }
+      capNodes.push(
+        el("path", { class: "tv-staff-border", d: c.d, fill: "none", stroke: bStrokeAttr, "stroke-width": w + 2, "stroke-linecap": linecap, "stroke-opacity": isPurePossibleCap ? 0.72 : null, "data-existence": capBodyExistence }),
+        ...(hasOneCap ? [el("circle", { class: "tv-staff-border", cx: capX, cy: capY, r: w / 2 + 1, fill: bStrokeAttr })] : []),
+        el("path", { class: "tv-staff-fill", d: c.d, fill: "none", stroke: bFillAttr, "stroke-width": w, "stroke-linecap": linecap, "stroke-opacity": isPurePossibleCap ? 0.8 : null }),
+        ...(hasOneCap ? [el("circle", { class: "tv-staff-fill", cx: capX, cy: capY, r: w / 2, fill: bFillAttr })] : []),
+      );
     }
+    const nodes = capNodes;
+    const capBoundedRanges = [];
+    // #18 增置起徽：确切用实双环「官/吏」；bounded 区间模糊用方案 B 浅窗居中虚外环「官/吏」
     if (!c.openStart && c.startAttested) {
-      nodes.push(
-        el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: "#fcfaf5", stroke: "#4e2f4c", "stroke-width": 1.35 }),
-        el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 4.3, fill: PAL.staffStroke }),
-        el("text", { x: c.x0 + 0.5, y: c.y + 2.2, "text-anchor": "middle", "font-size": 5.6, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: "官" }),
-      );
+      if (c.startBounded) {
+        used.add("bounded");
+        capBoundedRanges.push({ ...c.startBounded, label: c.startBounded.rawTime || `${c.startBounded.t0}–${c.startBounded.t1}`, kind: "start" });
+        const startBadgeX = startWinX1 != null
+          ? Math.max(c.x0 + 0.5, Math.min(startWinX1 - 6.5, ((c.x0 - rCap * 0.4) + startWinX1) / 2))
+          : (c.x0 + 0.5);
+        nodes.push(
+          el("circle", { class: "tv-staff-start-bounded", cx: startBadgeX, cy: c.y, r: 5.9, fill: "#fcfaf5", stroke: cStroke, "stroke-width": 1.1, "stroke-dasharray": "2.2 1.3" }),
+          el("circle", { cx: startBadgeX, cy: c.y, r: 3.9, fill: cStroke, "fill-opacity": 0.92 }),
+          el("text", { x: startBadgeX, y: c.y + 2.0, "text-anchor": "middle", "font-size": 5.3, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
+        );
+      } else {
+        nodes.push(
+          el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: "#fcfaf5", stroke: cOuterRing, "stroke-width": 1.35 }),
+          el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 4.3, fill: cStroke }),
+          el("text", { x: c.x0 + 0.5, y: c.y + 2.2, "text-anchor": "middle", "font-size": 5.6, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
+        );
+      }
     } else if (!c.openStart) {
+      // 起年未载 / 既存胶囊：左端自然淡入，内嵌单实心圆「官/吏」身份标（与 #18 双环「官/吏」增置起徽区分）
+      const idX = c.x0 + 2.0;
       nodes.push(
-        el("circle", { cx: c.x0 + 1, cy: c.y, r: 4.6, fill: PAL.staffStroke }),
-        el("text", { x: c.x0 + 1, y: c.y + 2.4, "text-anchor": "middle", "font-size": 5.8, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: "官" }),
+        el("circle", { cx: idX, cy: c.y, r: 4.5, fill: cStroke, "fill-opacity": isPurePossibleCap ? 0.78 : 0.92 }),
+        el("text", { x: idX, y: c.y + 2.3, "text-anchor": "middle", "font-size": 5.7, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
       );
     }
+    // #19 省罢止徽：确切用实红圆白 ×；bounded 区间模糊用方案 B 浅朱砂虚边罢窗 + 居中空心红环 ×
     if (!c.openEnd && c.endAbolished) {
       const ex = c.x1 - 0.5;
       const ey = c.yEnd ?? c.y;
-      nodes.push(
-        el("circle", { cx: ex, cy: ey, r: 4.5, fill: PAL.stop }),
-        el("path", { d: `M${ex - 1.9},${ey - 1.9} L${ex + 1.9},${ey + 1.9} M${ex + 1.9},${ey - 1.9} L${ex - 1.9},${ey + 1.9}`, fill: "none", stroke: "#fff", "stroke-width": 1.25, "stroke-linecap": "round" }),
-      );
+      if (c.endBounded) {
+        used.add("bounded");
+        capBoundedRanges.push({ ...c.endBounded, label: c.endBounded.rawTime || `${c.endBounded.t0}–${c.endBounded.t1}`, kind: "stop" });
+        const stopBadgeX = endWinX0 != null
+          ? Math.min(c.x1 - 0.5, Math.max(endWinX0 + 6.2, (endWinX0 + (c.x1 + rCap * 0.4)) / 2))
+          : ex;
+        nodes.push(
+          el("circle", { class: "tv-staff-stop-bounded", cx: stopBadgeX, cy: ey, r: 4.7, fill: "#fcfaf5", stroke: PAL.stop, "stroke-width": 1.15 }),
+          el("path", { d: `M${stopBadgeX - 1.85},${ey - 1.85} L${stopBadgeX + 1.85},${ey + 1.85} M${stopBadgeX + 1.85},${ey - 1.85} L${stopBadgeX - 1.85},${ey + 1.85}`, fill: "none", stroke: PAL.stop, "stroke-width": 1.25, "stroke-linecap": "round" }),
+        );
+      } else {
+        nodes.push(
+          el("circle", { cx: ex, cy: ey, r: 4.5, fill: PAL.stop }),
+          el("path", { d: `M${ex - 1.9},${ey - 1.9} L${ex + 1.9},${ey + 1.9} M${ex + 1.9},${ey - 1.9} L${ex - 1.9},${ey + 1.9}`, fill: "none", stroke: "#fff", "stroke-width": 1.25, "stroke-linecap": "round" }),
+        );
+      }
     }
-    const label = clip(`${c.item.title}${c.span.quota ? ` ${c.span.quota}员` : ""}`, 9, c.labelAvail ?? (c.x1 - c.x0 - 18), tw);
-    if (label) nodes.push(el("text", { x: c.labelX ?? ((c.x0 + c.x1) / 2 + 4), y: (c.labelY ?? c.y) + 3.1, "text-anchor": "middle", "font-size": 9, fill: PAL.staffText, "font-family": FONT }, { text: label }));
+    let capAvail = Math.max(0, c.labelAvail ?? (c.x1 - c.x0 - 12));
+    let capLabelX = c.labelX ?? ((c.x0 + c.x1) / 2 + 3);
+    if (startWinX1 != null || endWinX0 != null) {
+      const effL = startWinX1 != null ? (startWinX1 + 4) : (c.x0 + (c.openStart ? 1.5 : (c.startAttested ? 7.4 : 6.4)));
+      const effR = endWinX0 != null ? (endWinX0 - 4) : (c.x1 - (c.openEnd ? 1.5 : (c.fadeRight ? 22 : (c.endAbolished ? 7.0 : -1.5))));
+      capAvail = Math.max(0, Math.min(capAvail, effR - effL - 1));
+      capLabelX = (effL + effR) / 2;
+    }
+    const quotaSuffix = c.span.quota ? ` ${c.span.quota}员` : "";
+    const quotaOnly = c.span.quota ? `${c.span.quota}员` : "";
+    const fullCapText = `${c.item.title}${quotaSuffix}`;
+    const capBaseFs = Math.min(9, Math.max(7.4, Math.floor((w - 0.6) * 20) / 20));
+    const capMinFs = 6.6;
+    const fitShort = (txt) => {
+      if (!txt || !(capAvail > 4)) return { text: "", fs: capBaseFs };
+      const w0 = tw(txt, capBaseFs);
+      const fs = w0 > capAvail && w0 > 0
+        ? Math.max(capMinFs, Math.floor((capBaseFs * ((capAvail - 0.5) / w0)) * 20) / 20)
+        : capBaseFs;
+      if (tw(txt, fs) <= capAvail + 1.5) return { text: txt, fs };
+      return { text: clip(txt, fs, capAvail, tw), fs };
+    };
+    let capFs = capBaseFs;
+    let label = "";
+    if (c.labelCompact) {
+      // 方案 C · 同机构虚线串起的窄段：优先干爽显示员额（1员 / 3员）；无员额时保留 2 字简称，避免留空白胶囊
+      if (quotaOnly) {
+        const fitted = fitShort(quotaOnly);
+        label = fitted.text;
+        capFs = fitted.fs;
+      } else if (capAvail >= 11) {
+        const stem = String(c.item.title || "").slice(0, capAvail >= 16 ? 2 : 1);
+        const fitted = fitShort(stem);
+        label = fitted.text;
+        capFs = fitted.fs;
+      }
+    } else {
+      const fullCapW = tw(fullCapText, capBaseFs);
+      capFs = fullCapW > capAvail && fullCapW > 0
+        ? Math.max(7.2, Math.floor((capBaseFs * ((capAvail - 0.5) / fullCapW)) * 20) / 20)
+        : capBaseFs;
+      label = clip(fullCapText, capFs, capAvail, tw);
+      if (quotaSuffix && label !== fullCapText) {
+        const qW = tw(quotaSuffix, capFs);
+        const titleBudget = capAvail - qW;
+        const clippedTitle = titleBudget > capFs * 2.2 ? clip(c.item.title, capFs, titleBudget, tw) : "";
+        if (clippedTitle) label = `${clippedTitle}${quotaSuffix}`;
+      }
+      // 极窄首段若放不下「官名 + 省略号」，有员额必退回显示「N员」，无员额退回 1-2 字简称，绝不留空壳胶囊
+      if (!label && quotaOnly) {
+        const fitted = fitShort(quotaOnly);
+        label = fitted.text;
+        capFs = fitted.fs;
+      } else if (!label && capAvail >= 11) {
+        const stem = String(c.item.title || "").slice(0, capAvail >= 16 ? 2 : 1);
+        const fitted = fitShort(stem);
+        label = fitted.text;
+        capFs = fitted.fs;
+      }
+    }
+    if (label) nodes.push(el("text", { class: "tv-staff-label", x: capLabelX, y: (c.labelY ?? c.y) + capFs * 0.35, "text-anchor": "middle", "font-size": capFs, fill: isPurePossibleCap ? cPossibleText : cText, "font-family": FONT }, { text: label }));
+    const stateTags = [];
+    if (isClerk) stateTags.push("吏员");
+    if (c.startAttested) stateTags.push(c.startBounded ? `增置·${c.startBounded.rawTime || `${c.startBounded.t0}–${c.startBounded.t1}`}` : "增置");
+    if (c.endAbolished) stateTags.push(c.endBounded ? `省罢·${c.endBounded.rawTime || `${c.endBounded.t0}–${c.endBounded.t1}`}` : "省罢");
+    if (isPurePossibleCap) stateTags.push("模糊时期见存");
+    else if (capPresumedRanges.length) stateTags.push("含推定续存段");
+    if (c.fadeRight) stateTags.push("续存至图末");
+    if (c.labelCompact) stateTags.push("同职续连");
+    const tipLines = buildStaffSummaryLines(stat);
     layers.labels.push(g({
-      class: "tv-staff",
+      class: `tv-staff${isClerk ? " is-clerk" : ""}${isPurePossibleCap ? " is-staff-possible" : ""}`,
       "data-entity-id": c.item.official,
-      mask: c.fadeRight ? "url(#tv-right-fade)" : null,
-    }, nodes, { tip: `${c.item.title}${c.span.quota ? `（${c.span.quota}员）` : ""}`, entityId: c.item.official, staff: true }));
-    used.add("staff");
+      "data-staff-key": staffKey,
+      "data-host-lineage": c.host?.id ?? null,
+      "data-gather-unit": c.host && c.host.role !== "root" && c.host.role !== "frame" ? String(c.host.id) : null,
+      mask: (c.fadeRight && !handledRightFade) ? "url(#tv-right-fade)" : null,
+    }, nodes, {
+      title: `${c.item.title}${c.span.quota ? ` · ${c.span.quota}员` : ""}`,
+      tip: `${orgName || "机构"}${spanTxt ? ` · ${spanTxt}` : ""}${stateTags.length ? `（${stateTags.join(" · ")}）` : ""}`,
+      tipLines,
+      entityId: c.item.official,
+      staff: true,
+      factInspect: buildStaffCapsuleFact(tm, c, { part: "body" }),
+      staffHover: { keys: [staffKey] },
+      ...(capBoundedRanges.length ? { boundedHover: capBoundedRanges } : {}),
+    }));
+    used.add(isClerk ? "clerk" : "staff");
   }
 
   // ── 6. 跨谱系 Flow 流带（严格对齐 fig05 视觉编码：#10 上下双向实色同体并入、#05 实色敞口析出、#07/#12 实色端对端拆合、#11 部分并入）
+  const seenPortInnerEdges = new Set();
   for (const rb of geo.ribbons) {
     const rbUnits = ribbonUnits(rb).join(",") || null;
     if (rb.kind === "port_flow") {
@@ -800,11 +1716,26 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const tipText = rb.tr.text
         ? `${rb.tr.label} ${srcName && tgtName ? `${srcName} → ${tgtName}：` : ""}${rb.tr.text}`
         : `${rb.tr.label} ${srcName} → ${tgtName}`;
-      layers.ribbons.push(g({ class: `tv-ribbon tv-port-flow tv-${flowSubtype || "flow"}`, "data-ribbon-units": rbUnits }, [
-        el("path", { d: fillPath, fill: bodyFill, stroke: "none" }),
-        el("path", { d: `M${xs},${sTop} ${topD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 0.96 }),
-        el("path", { d: `M${xs},${sBot} ${botD}`, fill: "none", stroke: PAL.ribbonStroke, "stroke-width": 0.96 }),
-      ], { tip: tipText }));
+      const rbNodes = [el("path", { d: fillPath, fill: bodyFill, stroke: "none" })];
+      const pushPortEdge = (sy, ty, segD, fadeL, fadeR) => {
+        const isInner = Boolean(fadeL || fadeR);
+        if (isInner) {
+          const ek = `${xs.toFixed(1)},${sy.toFixed(1)}->${xe.toFixed(1)},${ty.toFixed(1)}`;
+          if (seenPortInnerEdges.has(ek)) return;
+          seenPortInnerEdges.add(ek);
+        }
+        rbNodes.push(el("path", {
+          class: isInner ? "tv-ribbon-edge tv-ribbon-inner-edge" : "tv-ribbon-edge",
+          d: `M${xs},${sy} ${segD}`,
+          fill: "none",
+          stroke: ribbonEdgeStrokeOf(xs, xe, fadeL, fadeR),
+          "stroke-width": isInner ? 0.88 : 0.96,
+          "stroke-linecap": "round",
+        }));
+      };
+      pushPortEdge(sTop, tTop, topD, Boolean(rb.sTopInternal), Boolean(rb.tTopInternal));
+      pushPortEdge(sBot, tBot, botD, Boolean(rb.sBotInternal), Boolean(rb.tBotInternal));
+      layers.ribbons.push(g({ class: `tv-ribbon tv-port-flow tv-${flowSubtype || "flow"}`, "data-ribbon-units": rbUnits }, rbNodes, { tip: tipText, factInspect: buildRibbonFact(tm, rb) }));
       used.add("merge");
     } else if (rb.kind === "merge_fusion") {
       const { xs, xe, cuspX, sTop, sBot, yOld, yNew, fromBelow = true } = rb;
@@ -949,8 +1880,18 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const d = `M${rb.xs},${rb.sy} ${sCurveD(rb.xs, rb.sy, rb.xe, rb.ty)}`;
       const isDuty = rb.kind === "duty" || rb.kind === "duty_shared";
       const color = isDuty ? PAL.duty : PAL.bridge;
+      const dutyKey = isDuty ? String(rb.tr?.dutyName || "").trim() : "";
       const children = [
+        ...(isDuty ? [el("path", {
+          class: "tv-duty-hit",
+          d,
+          fill: "none",
+          stroke: "transparent",
+          "stroke-width": 11,
+          "stroke-linecap": "round",
+        })] : []),
         el("path", {
+          class: isDuty ? "tv-duty-line" : null,
           d,
           fill: "none",
           stroke: color,
@@ -969,14 +1910,28 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         const dy = 6 * v * u * (rb.ty - rb.sy);
         const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
         children.push(el("polygon", {
+          class: "tv-duty-arrow",
           points: "-3.6,-2.7 3.8,0 -3.6,2.7",
           fill: color,
           transform: `translate(${cx.toFixed(2)},${cy.toFixed(2)}) rotate(${deg.toFixed(1)})`,
         }));
       }
-      const dutyTip = rb.tr.dutyName ? `（${rb.tr.dutyName}）` : "";
-      layers.ribbons.push(g({ class: `tv-connector tv-${rb.kind}`, "data-ribbon-units": rbUnits }, children, {
-        tip: `${rb.tr.label} ${tm.titleOf(rb.tr.sourceEntity)} → ${tm.titleOf(rb.tr.targetEntity)}${dutyTip}${rb.tr.text ? `：${rb.tr.text}` : ""}`,
+      const srcName = tm.titleOf(rb.tr.sourceEntity);
+      const tgtName = tm.titleOf(rb.tr.targetEntity);
+      const dutyStat = dutyKey ? dutyStatsByKey.get(dutyKey) : null;
+      const summaryLine = buildDutySummaryLine(dutyStat);
+      const kindTitle = rb.kind === "duty_shared" ? "职事共掌" : "职事移交";
+      layers.ribbons.push(g({
+        class: `tv-connector tv-${rb.kind}`,
+        "data-ribbon-units": rbUnits,
+        "data-duty-key": dutyKey || null,
+      }, children, isDuty ? {
+        title: dutyKey ? `${kindTitle} · ${dutyKey}` : kindTitle,
+        tip: `${rb.tr.label} · ${srcName} → ${tgtName}${rb.tr.text ? `：${rb.tr.text}` : ""}`,
+        tipLines: summaryLine ? [summaryLine] : [],
+        dutyHover: dutyKey ? { keys: [dutyKey] } : null,
+      } : {
+        tip: `${rb.tr.label} ${srcName} → ${tgtName}${rb.tr.text ? `：${rb.tr.text}` : ""}`,
       }));
       used.add(isDuty ? "duty" : "link");
     }
@@ -1358,7 +2313,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
                 );
               }
             }
-            used.add("possible");
+            used.add("fuzzy_fade");
           } else {
             cardNodes.push(
               el("rect", {
@@ -1504,15 +2459,16 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           x: vb.px - 6, width: 12, ...layout.hit,
           fill: "#000", "fill-opacity": 0,
         }),
-        el("line", {
-          x1: vb.px, x2: vb.px, ...layout.shaft,
+        el("path", {
+          d: layout.shaftPath,
+          fill: "none",
           stroke: col, "stroke-width": 1.35, "stroke-dasharray": dash,
           class: "tv-ov-vlink-shaft",
         }),
       ];
       for (const [i, d] of vb.dots.entries()) {
         bNodes.push(el("circle", {
-          cx: vb.px, cy: layout.dots[i], r: d.hollow ? 2.1 : 2.5,
+          cx: layout.dotXs[i], cy: layout.dots[i], r: d.hollow ? 2.1 : 2.5,
           fill: d.hollow ? "#f5f2eb" : col,
           stroke: d.hollow ? col : "#f5f2eb",
           "stroke-width": d.hollow ? 1.15 : 0.85,
@@ -1701,9 +2657,10 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const { item, pieces, h } = entry;
       const isThin = Boolean(entry.isCompressed ?? ctx.isCompressed ?? ctx.hasSubFocus);
       const children = [];
+      // 将同轨紧邻的改名分段合并为连续外框（避免在「改名」缝处画死两条实心竖墙，与主带单轨不断裂语义统一）
+      const drawRuns = [];
       for (const pc of pieces) {
         const w = pc.x1 - pc.x0;
-        // 选择热区可加宽，实际时段保持原投影宽度。月内起止以点定位，避免画出日差。
         const center = (pc.x0 + pc.x1) / 2;
         const hitW = Math.max(w, 7);
         children.push(el("rect", {
@@ -1723,50 +2680,52 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           }));
           continue;
         }
+        const prevRun = drawRuns.at(-1);
+        if (prevRun && Math.abs(pc.x0 - prevRun.x1) <= 3 && Math.abs(pc.y - prevRun.y) < 1 && Boolean(pc.uncertain) === Boolean(prevRun.uncertain)) {
+          prevRun.x1 = Math.max(prevRun.x1, pc.x1);
+          prevRun.t1 = pc.t1;
+          prevRun.abolished = prevRun.abolished || Boolean(pc.abolished);
+        } else {
+          drawRuns.push({
+            x0: pc.x0, x1: pc.x1, y: pc.y,
+            t0: pc.t0, t1: pc.t1,
+            uncertain: Boolean(pc.uncertain),
+            abolished: Boolean(pc.abolished),
+          });
+        }
+      }
+      for (const run of drawRuns) {
+        const w = run.x1 - run.x0;
+        const center = (run.x0 + run.x1) / 2;
         if (w < 1) {
           children.push(el("line", {
-            x1: center, x2: center, y1: pc.y, y2: pc.y + h,
+            x1: center, x2: center, y1: run.y, y2: run.y + h,
             stroke: PAL.nestedStroke, "stroke-width": 1, class: "tv-ctx-narrow",
           }));
           continue;
         }
         children.push(el("rect", {
-          x: pc.x0,
-          y: pc.y,
+          x: run.x0,
+          y: run.y,
           width: w,
           height: h,
           rx: isThin ? 1 : 1.4,
-          fill: isThin ? PAL.ctxThin : PAL.nested,
+          fill: isThin ? PAL.ctxThin : (run.uncertain ? "#faf7f0" : PAL.nested),
           "fill-opacity": isThin ? 0.56 : 1,
           stroke: isThin ? "none" : PAL.nestedStroke,
           "stroke-width": isThin ? null : 0.95,
-          "stroke-dasharray": !isThin && pc.uncertain ? "3.6 2.2" : null,
-          "data-t0": Number.isFinite(pc.t0) ? pc.t0.toFixed(4) : null,
-          "data-t1": Number.isFinite(pc.t1) ? pc.t1.toFixed(4) : null,
+          "stroke-opacity": !isThin && run.uncertain ? 0.56 : null,
+          "data-t0": Number.isFinite(run.t0) ? run.t0.toFixed(4) : null,
+          "data-t1": Number.isFinite(run.t1) ? run.t1.toFixed(4) : null,
           class: "tv-ctx-bar",
         }));
-        // 含二级下辖的平铺枢纽（如左藏库、三司开拆司、六部）：左端内侧补 2.8px 雅青标示条，快速定位可展开抽屉
-        if (!isThin && item.foldedCount > 0 && pc === pieces[0] && w >= 12) {
-          const leftOff = pc.startAttested ? 4.6 : 0.7;
-          children.push(el("rect", {
-            x: pc.x0 + leftOff, y: pc.y + 0.7, width: 2.6, height: Math.max(4, h - 1.4),
-            rx: 0.7, fill: PAL.hubAccent, "fill-opacity": 0.88, "pointer-events": "none",
-          }));
-        }
-        // 确证始置左端双竖线（与右端朱砂罢废竖线呼应）
-        if (!isThin && pc.startAttested && w >= 8) {
-          children.push(
-            el("line", { x1: pc.x0 + 0.9, y1: pc.y, x2: pc.x0 + 0.9, y2: pc.y + h, stroke: PAL.startOuter, "stroke-width": 1.6, "pointer-events": "none" }),
-            el("line", { x1: pc.x0 + 3.2, y1: pc.y + 0.5, x2: pc.x0 + 3.2, y2: pc.y + h - 0.5, stroke: PAL.startInner, "stroke-width": 0.7, "pointer-events": "none" }),
-          );
-          used.add("start");
-        }
-        if (pc.abolished) {
+        if (!isThin && run.uncertain) used.add("fuzzy_fade");
+        if (run.abolished) {
           children.push(el("line", {
-            x1: pc.x1 - 0.6,
-            y1: pc.y,
-            x2: pc.x1 - 0.6,
-            y2: pc.y + h,
+            x1: run.x1 - 0.6,
+            y1: run.y,
+            x2: run.x1 - 0.6,
+            y2: run.y + h,
             stroke: PAL.stop,
             "stroke-width": isThin ? 1.4 : 1.8,
             "stroke-opacity": isThin ? 0.5 : 0.9,
@@ -1776,16 +2735,62 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         }
       }
 
-      // 相邻异名分段（改名点）补绘细竖虚缝提示精确改名年
+      // 相邻异名分段（#22 改名点）：与主带 100% 统一样式（连续不断裂外框 + 顶边骑缝「改名」微徽 + 单条淡暖灰虚线），并绑定点击溯源
       if (!isThin && pieces.length >= 2) {
+        let lastRenameSx = -Infinity;
         for (let i = 1; i < pieces.length; i += 1) {
           const prev = pieces[i - 1], cur = pieces[i];
           if (prev.label && cur.label && prev.label !== cur.label && Math.abs(cur.x0 - prev.x1) <= 3 && Math.abs(cur.y - prev.y) < 1) {
             const sx = (prev.x1 + cur.x0) / 2;
-            children.push(
-              el("line", { x1: sx, y1: cur.y, x2: sx, y2: cur.y + h, stroke: PAL.bandStroke, "stroke-width": 0.95, "stroke-dasharray": "2 1.8", "pointer-events": "none" }),
-              el("circle", { cx: sx, cy: cur.y, r: 1.6, fill: PAL.bandStroke, "pointer-events": "none" }),
+            if (sx - lastRenameSx < 26) continue;
+            lastRenameSx = sx;
+            const badgeW = 24;
+            const badgeH = 11.2;
+            const seamTop = Math.min(cur.y + h - 1, cur.y + badgeH / 2);
+            const rNodes = [];
+            if (cur.y + h - 1 > seamTop + 1) {
+              rNodes.push(el("line", {
+                class: "rename-seam-line",
+                x1: sx, y1: seamTop, x2: sx, y2: cur.y + h - 1,
+                stroke: PAL.bandStroke, "stroke-width": 0.95, "stroke-opacity": 0.52, "stroke-dasharray": "2.6 2.4",
+              }));
+            }
+            rNodes.push(
+              el("rect", {
+                class: "rename-badge-bg",
+                x: sx - badgeW / 2, y: cur.y - badgeH / 2, width: badgeW, height: badgeH,
+                rx: badgeH / 2, ry: badgeH / 2,
+                fill: "#fff8ed", stroke: "#9a6528", "stroke-width": 0.9,
+              }),
+              el("text", {
+                class: "rename-badge-text",
+                x: sx, y: cur.y + 2.7, "text-anchor": "middle",
+                "font-size": 7.8, "font-weight": 600, fill: "#6e4212", "font-family": FONT, "pointer-events": "none",
+              }, { text: "改名" }),
             );
+            const tMoment = Number.isFinite(cur.t0) ? cur.t0 : prev.t1;
+            const tLabel = Number.isFinite(tMoment) ? (tm.tickLabelOf || tm.labelOf)(tMoment) : "";
+            const smObj = {
+              lineageId: item.lineageId,
+              role: "sub",
+              entityIdBefore: prev.entityId ?? item.entityId,
+              entityIdAfter: cur.entityId ?? item.entityId,
+              fromTitle: prev.label,
+              toTitle: cur.label,
+              t: tMoment,
+              label: tLabel,
+            };
+            layers.labels.push(g({
+              class: "tv-rename-chevron norm-rename-badge",
+              "data-lineage": item.lineageId ?? null,
+            }, rNodes, {
+              tip: `${tLabel ? `${tLabel} ` : ""}改名：${prev.label} → ${cur.label}`,
+              factInspect: buildRenameSeamFact(tm, smObj),
+              ...(Number.isFinite(sx) && Number.isFinite(tMoment) ? {
+                snapMoment: { x: sx, moment: tMoment, label: tLabel },
+              } : {}),
+            }));
+            used.add("rename");
           }
         }
       }
@@ -2123,10 +3128,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             height: ch,
             rx: 2,
             fill: blk.hasSubFocus ? "rgba(251,250,247,0.52)" : PAL.nested,
-            stroke: PAL.nestedStroke,
-            "stroke-width": 0.78,
+            stroke: "#b5a897",
+            "stroke-width": 0.85,
             "stroke-opacity": blk.hasSubFocus ? 0.45 : 0.85,
-            "stroke-dasharray": "3.2 2.2",
             class: "tv-ctx-bar",
           }),
         ], {
@@ -2153,7 +3157,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             "pointer-events": "none",
           }, { text: chipLabel }));
         }
-        used.add("possible");
+        used.add("fuzzy_fade");
       }
     }
   }
@@ -2175,7 +3179,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     }
   }
 
-  // ── 9. 时间未载卡片
+  // ── 9. 时间未载托盘（上下级机构 + 编制官职）
   for (const [cards, kind] of [[geo.supCards, "superior"], [geo.subCards, "sub"]]) {
     if (!cards) continue;
     layers.cards.push(el("text", { x: plotLeft + 6, y: cards.top + 14, "font-size": 10.5, fill: PAL.muted, "font-family": FONT }, { text: cards.prefix }));
@@ -2183,19 +3187,56 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const isSup = kind === "superior";
       const label = isSup && cell.item.id != null ? `${cell.item.title} ↗` : cell.item.title;
       layers.cards.push(g({ class: `band tv-undated-${kind}`, "data-entity-id": cell.item.id ?? "" }, [
-        el("rect", { x: cell.x, y: cell.y, width: cell.w, height: cell.h, fill: isSup ? "rgba(205,216,206,0.55)" : PAL.nested, stroke: isSup ? PAL.frameStroke : PAL.bandStroke, "stroke-width": 0.9, "stroke-dasharray": "4.2 2.8" }),
+        el("rect", { x: cell.x, y: cell.y, width: cell.w, height: cell.h, rx: 3, fill: isSup ? "rgba(220,233,242,0.72)" : PAL.nested, stroke: isSup ? "#7894a8" : "#a89984", "stroke-width": 0.9 }),
         el("text", { x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 + 3.8, "text-anchor": "middle", "font-size": 11, fill: isSup ? PAL.frameInk : PAL.ink, "font-family": FONT }, { text: label }),
       ], { entityId: cell.item.id, title: cell.item.title, tip: isSup ? `${cell.item.text || ""}（隶属起止年份原文未载）` : `${cell.item.title}（时间未载）`, external: isSup }));
-      used.add("possible");
+      used.add("undated_tray");
     }
+  }
+  if (geo.staffCards) {
+    const sc = geo.staffCards;
+    layers.cards.push(el("text", { x: plotLeft + 6, y: sc.top + 14, "font-size": 10.5, fill: PAL.muted, "font-family": FONT }, { text: sc.prefix }));
+    for (const cell of sc.cells) {
+      layers.cards.push(g({ class: "band tv-undated-staff", "data-entity-id": cell.item.id ?? "" }, [
+        el("rect", { x: cell.x, y: cell.y + 1.5, width: cell.w, height: cell.h - 3, rx: (cell.h - 3) / 2, fill: "#f9f3f6", stroke: "#b58ca3", "stroke-width": 0.9 }),
+        el("text", { x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 + 3.5, "text-anchor": "middle", "font-size": 10, fill: PAL.staffText, "font-family": FONT }, { text: cell.label }),
+      ], {
+        entityId: cell.item.id,
+        staff: true,
+        factInspect: buildUndatedStaffFact(tm, cell.item),
+        title: cell.label,
+        tip: `${cell.item.orgTitle || "本司"} · 任职起止年份原文未载（年代未载托盘）`,
+      }));
+    }
+    if (sc.morePill) {
+      const mp = sc.morePill;
+      layers.cards.push(g({ class: "tv-undated-staff-more" }, [
+        el("rect", { x: mp.x, y: mp.y + 1, width: mp.w, height: mp.h - 2, rx: (mp.h - 2) / 2, fill: "#f2e5ed", stroke: PAL.staffStroke, "stroke-width": 0.9 }),
+        el("text", { x: mp.x + mp.w / 2, y: mp.y + mp.h / 2 + 3.5, "text-anchor": "middle", "font-size": 10, "font-weight": 600, fill: PAL.staffText, "font-family": FONT, "pointer-events": "none" }, { text: mp.text }),
+      ], {
+        title: `时间未载官职（共 ${mp.total} 职）`,
+        tip: "点击原地展开全部无纪年官职清单并可查看原典引文",
+        undatedStaffTray: (sc.allItems || []).map((it) => ({
+          ...it,
+          factInspect: buildUndatedStaffFact(tm, it),
+        })),
+      }));
+    }
+    used.add("undated_tray");
   }
 
   const depictedDuties = new Set(geo.veins.flatMap(v => v.ruleKeys || []));
-  for (const mark of geo.ruleMarks) {
+  // 先绘 #16/#17 下挂花青托屉，再绘 #18/#19/#24 等端徽与调额微标，确保同点双环「官」压在托屉顶缝之上。
+  const orderedRuleMarks = [...geo.ruleMarks].sort((a, b) => {
+    const aShelf = (a.code === 16 || a.code === 17) ? 0 : 1;
+    const bShelf = (b.code === 16 || b.code === 17) ? 0 : 1;
+    return aShelf - bShelf;
+  });
+  for (const mark of orderedRuleMarks) {
     const suppressDutyOverlay = depictedDuties.has(mark.key) || (mark.code === 15 && geo.ribbons.some(({kind,tr}) =>
       kind === (mark.rule.kind === "duty_transfer" ? "duty" : mark.rule.kind) && tr.eventId != null && tr.eventId === mark.eventId &&
       tr.moment === mark.moment && mark.rows.some(r => r.targetIds.includes(tr.dutyId))));
-    layers.callouts.push(drawRuleMark(mark, { el, g, palette: PAL, font: FONT, suppressDutyOverlay }));
+    layers.callouts.push(drawRuleMark(mark, { el, g, palette: PAL, font: FONT, suppressDutyOverlay, tw, clipText: clip, fmtMoment, tm }));
   }
   if (drawConcurrentFrames(tm,geo,layers,{x,el,g,palette:PAL,extraDefs}).size) used.add("shared");
 
@@ -2335,6 +3376,8 @@ export function defsMarkup(plotRight, width, extraDefs = "") {
     + `<linearGradient id="tv-flow-down" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${PAL.ribbonWash}" stop-opacity="0.88"/><stop offset="1" stop-color="${PAL.ribbonWash}" stop-opacity="0.45"/></linearGradient>`
     + `<linearGradient id="tv-reorg-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${PAL.reorgA}" stop-opacity="0.88"/><stop offset="1" stop-color="${PAL.reorgB}" stop-opacity="0.88"/></linearGradient>`
     + `<linearGradient id="tv-ov-bridge-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f2ece0" stop-opacity="0.95"/><stop offset="0.55" stop-color="#f8f5ef" stop-opacity="0.96"/><stop offset="1" stop-color="#ffffff" stop-opacity="1"/></linearGradient>`
+    + `<linearGradient id="tv-leg-fade-fill" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${PAL.staffFill}" stop-opacity="1"/><stop offset="0.38" stop-color="${PAL.staffFill}" stop-opacity="0.92"/><stop offset="1" stop-color="${PAL.staffFill}" stop-opacity="0.04"/></linearGradient>`
+    + `<linearGradient id="tv-leg-fade-stroke" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${PAL.staffStroke}" stop-opacity="1"/><stop offset="0.38" stop-color="${PAL.staffStroke}" stop-opacity="0.9"/><stop offset="1" stop-color="${PAL.staffStroke}" stop-opacity="0.08"/></linearGradient>`
     + `<marker id="tv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="${PAL.bridge}"/></marker>`
     + `<marker id="tv-arrow-duty" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="${PAL.duty}"/></marker>`
     + extraDefs;
@@ -2359,8 +3402,13 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     ["ov_reorg", "改置"],
     ["reorganize", "改置"],
     ["duty", "职事脉线"],
-    ["staff", "编制"],
-    ["possible", "起止未载"],
+    ["duty_cont", "原职续连"],
+    ["staff", used.has("clerk") ? "官员" : "编制"],
+    ["clerk", "吏员"],
+    ["staff_cont", "同职续连"],
+    ["bounded", "区间模糊"],
+    ["fuzzy_fade", "未载 / 推定渐淡"],
+    ["undated_tray", "年代未载"],
     ["link", "其他关联"],
   ].filter(([key]) => key.endsWith("_role") || used.has(key));
   const nodes = [];
@@ -2408,9 +3456,32 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
       el("path", { d: `M${sx + 13},${sy + 2.2} L${sx + 18.5},${sy + 5} L${sx + 13},${sy + 7.8} Z`, fill: PAL.reorgStroke }),
     );
     else if (key === "reorganize") nodes.push(el("path", { d: `M${sx},${sy + 2} C${sx + 10},${sy + 2} ${sx + 10},${sy + 9} ${sx + 20},${sy + 9}`, fill: "none", stroke: PAL.reorgStroke, "stroke-width": 1, "stroke-dasharray": "3 2" }));
-    else if (key === "duty") nodes.push(el("line", { x1: sx, y1: sy + 5, x2: sx + 20, y2: sy + 5, stroke: PAL.duty, "stroke-width": 1.6 }));
+    else if (key === "duty") nodes.push(el("line", { x1: sx, y1: sy + 5, x2: sx + 20, y2: sy + 5, stroke: PAL.duty, "stroke-width": 1.65 }));
+    else if (key === "duty_cont") nodes.push(
+      el("line", { x1: sx, y1: sy + 5, x2: sx + 5, y2: sy + 5, stroke: PAL.duty, "stroke-width": 1.65 }),
+      el("line", { x1: sx + 5, y1: sy + 5, x2: sx + 15, y2: sy + 5, stroke: PAL.duty, "stroke-width": 1.25, "stroke-dasharray": "2.6 2", "stroke-opacity": 0.78 }),
+      el("line", { x1: sx + 15, y1: sy + 5, x2: sx + 20, y2: sy + 5, stroke: PAL.duty, "stroke-width": 1.65 }),
+    );
     else if (key === "staff") nodes.push(el("rect", { x: sx, y: sy, width: 20, height: 10, rx: 5, fill: PAL.staffFill, stroke: PAL.staffStroke, "stroke-width": 0.9 }));
-    else if (key === "possible") nodes.push(el("rect", { x: sx, y: sy, width: 20, height: 10, fill: PAL.nested, stroke: PAL.bandStroke, "stroke-width": 0.9, "stroke-dasharray": "3 2" }));
+    else if (key === "clerk") nodes.push(el("rect", { x: sx, y: sy, width: 20, height: 10, rx: 5, fill: PAL.clerkFill, stroke: PAL.clerkStroke, "stroke-width": 0.9 }));
+    else if (key === "staff_cont") nodes.push(
+      el("rect", { x: sx, y: sy + 1.5, width: 6, height: 7, rx: 3.5, fill: PAL.staffFill, stroke: PAL.staffStroke, "stroke-width": 0.9 }),
+      el("line", { x1: sx + 6.2, y1: sy + 5, x2: sx + 13.8, y2: sy + 5, stroke: PAL.staffStroke, "stroke-width": 1.25, "stroke-dasharray": "2.4 1.8", "stroke-opacity": 0.78 }),
+      el("rect", { x: sx + 14, y: sy + 1.5, width: 6, height: 7, rx: 3.5, fill: PAL.staffFill, stroke: PAL.staffStroke, "stroke-width": 0.9 }),
+    );
+    else if (key === "bounded") nodes.push(
+      el("path", { d: `M${sx + 5},${sy} L${sx + 10},${sy} L${sx + 10},${sy + 10} L${sx + 5},${sy + 10} A5,5 0 0 1 ${sx + 5},${sy} Z`, fill: PAL.staffFill, stroke: PAL.staffStroke, "stroke-width": 0.9 }),
+      el("path", { d: `M${sx + 10},${sy} L${sx + 16.5},${sy} A5,5 0 0 1 ${sx + 16.5},${sy + 10} L${sx + 10},${sy + 10} Z`, fill: "#fdf1ef", stroke: PAL.stop, "stroke-width": 0.9, "stroke-dasharray": "2.0 1.3" }),
+      el("path", { d: `M${sx + 13.5},${sy + 3.2} L${sx + 17.1},${sy + 6.8} M${sx + 17.1},${sy + 3.2} L${sx + 13.5},${sy + 6.8}`, fill: "none", stroke: PAL.stop, "stroke-width": 1.1, "stroke-linecap": "round" }),
+    );
+    else if (key === "fuzzy_fade") nodes.push(
+      el("path", { d: `M${sx + 5},${sy} L${sx + 21},${sy} L${sx + 21},${sy + 10} L${sx + 5},${sy + 10} A5,5 0 0 1 ${sx + 5},${sy} Z`, fill: "url(#tv-leg-fade-fill)", stroke: "none" }),
+      el("path", { d: `M${sx + 21},${sy} L${sx + 5},${sy} A5,5 0 0 0 ${sx + 5},${sy + 10} L${sx + 21},${sy + 10}`, fill: "none", stroke: "url(#tv-leg-fade-stroke)", "stroke-width": 1.0 }),
+    );
+    else if (key === "undated_tray") nodes.push(
+      el("rect", { x: sx, y: sy - 0.5, width: 21, height: 11, rx: 2.5, fill: "#f5f2eb", stroke: "#d5ccc0", "stroke-width": 0.8 }),
+      el("rect", { x: sx + 3, y: sy + 2, width: 15, height: 6, rx: 3, fill: "#f9f3f6", stroke: "#b58ca3", "stroke-width": 0.8 }),
+    );
     else nodes.push(el("line", { x1: sx, y1: sy + 5, x2: sx + 20, y2: sy + 5, stroke: PAL.bridge, "stroke-width": 1, "stroke-dasharray": "3 2" }));
     nodes.push(el("text", { x: sx + 24, y: y + 12.5, "font-size": 9.6, fill: PAL.muted, "font-family": FONT }, { text: label }));
     lx += w;

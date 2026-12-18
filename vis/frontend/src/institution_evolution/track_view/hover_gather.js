@@ -151,6 +151,12 @@ export function buildHoverGatherModel(tm, geo) {
       solidRibbonGroups.push(ribbonUnits(rb).filter(key => boundsByUnit.has(key)));
     }
   }
+  // 补齐同层已绘但未生成流带的直接演变边（如南/北作坊同刻分置），确保相关变化机构始终同步高亮
+  for (const tr of tm?.transitions || []) {
+    if (tr.source == null || tr.target == null || tr.source === tr.target) continue;
+    const a = String(tr.source), b = String(tr.target);
+    if (boundsByUnit.has(a) && boundsByUnit.has(b)) addAdj(ribbonAdj, a, b);
+  }
 
   // 3) 并查集构造严格不重叠的顶层原子块 blocks
   const allUnits = [...boundsByUnit.keys()];
@@ -213,12 +219,19 @@ export function buildHoverGatherModel(tm, geo) {
     for (const uk of blk.units) blockIndexByUnit.set(uk, idx);
   });
 
+  const standaloneUnits = new Set();
+  for (const cell of ctx?.broadChipBlock?.cells || []) {
+    const linId = cell?.item?.lineageId;
+    if (linId != null) standaloneUnits.add(String(linId));
+  }
+
   return {
     rootId,
     blocks,
     bundleUnits,
     blockIndexByUnit,
     boundsByUnit,
+    standaloneUnits,
     unitsByLin,
     drawerChildrenByHost,
     drawerHostOfUnit,
@@ -284,6 +297,17 @@ function gatherRows(rows, anchor, peers, shifts, baseDy = 0) {
  */
 export function computeHoverGather(model, hoveredUnitOrLin) {
   if (!model || hoveredUnitOrLin == null) return null;
+  if (typeof hoveredUnitOrLin === "string" && model.standaloneUnits?.has(hoveredUnitOrLin)) {
+    return {
+      hoveredUnitKey: hoveredUnitOrLin,
+      hoveredLinId: Number(hoveredUnitOrLin),
+      vlinkPeers: new Set([hoveredUnitOrLin]),
+      relatedUnits: new Set([hoveredUnitOrLin]),
+      relatedContainers: new Set(),
+      shiftByUnit: new Map(),
+      hasMotion: false,
+    };
+  }
   const uKey = typeof hoveredUnitOrLin === "string" && model.boundsByUnit.has(hoveredUnitOrLin)
     ? hoveredUnitOrLin
     : model.resolveUnitKey(Number(hoveredUnitOrLin), NaN);
@@ -298,8 +322,8 @@ export function computeHoverGather(model, hoveredUnitOrLin) {
   const vPeers = new Set([uKey]);
   for (const nb of model.vlinkAdj.get(uKey) || []) vPeers.add(nb);
 
+  // 悬停任意非容器机构统一生效：始终高亮本机构及其所有直接关联变化的机构，并柔化其余无关机构
   const allRelated = new Set([...vPeers, ...(model.ribbonAdj.get(uKey) || [])]);
-  if (allRelated.size < 2) return null;
 
   const shiftByUnit = new Map();
   gatherRows(model.blocks, anchorIdx, vPeers, shiftByUnit);

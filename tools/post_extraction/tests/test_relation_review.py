@@ -28,10 +28,12 @@ class RelationReviewRunnerTests(unittest.TestCase):
               INSERT INTO Timepoints VALUES(10,1,'宋初','沿置',NULL,NULL),(20,2,'淳化元年','始置',NULL,21),(21,2,'元丰改制后','改隶',20,NULL);
               INSERT INTO Relationships VALUES(30,10,20,'上下级机构','先隶三司'),(31,10,21,'上下级机构','后隶他处');
               INSERT INTO Citations VALUES(40,'Relationships',30,'第361页“水碾磨务”条','先隶三司');
-              INSERT INTO BuildRecords VALUES(50,'Relationships',30,'水碾磨务','旧抽取判断不是史料');''');con.commit();con.close()
+              INSERT INTO BuildRecords VALUES(50,'Relationships',30,'水碾磨务','旧抽取判断不是史料');
+              INSERT INTO BuildRecords VALUES(51,'Timepoints',10,'郊社斋郎','链指针修改 prev 1->2, succ 3->4：插入无关节点');''');con.commit();con.close()
             con=sqlite3.connect(dictionary)
             con.execute('CREATE TABLE chapter1t12(id INTEGER,title TEXT,text TEXT,fields TEXT)')
             con.execute('INSERT INTO chapter1t12 VALUES(?,?,?,?)',(7,'水碾磨务','先隶三司。',json.dumps({'职源与沿革':'淳化元年又设大通门水磨务。'+'原字'*5000})))
+            con.execute('INSERT INTO chapter1t12 VALUES(?,?,?,?)',(8,'郊社斋郎','无关词条。',json.dumps({})))
             con.commit();con.close()
             before=entries.read_bytes()
             bundle=Corpus(entries,dictionary).bundle(30)
@@ -41,7 +43,8 @@ class RelationReviewRunnerTests(unittest.TestCase):
             self.assertEqual(bundle['relations'][0]['object_title'],'大通门水磨务')
             self.assertEqual([r['id'] for r in bundle['context_relationships']],[30,31])
             self.assertGreater(len(bundle['sources'][0]['fields']['职源与沿革']),10000)
-            self.assertEqual(bundle['sources'][0]['id'],7)
+            self.assertEqual([s['id'] for s in bundle['sources']],[7])
+            self.assertEqual([r['id'] for r in bundle['build_records']],[50])
             self.assertNotIn('normalized_times',bundle)
             self.assertEqual(entries.read_bytes(),before)
 

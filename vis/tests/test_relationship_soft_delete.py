@@ -225,6 +225,7 @@ class V2PayloadBuilderReadContractTest(unittest.TestCase):
         # Chronological prev_id / succ_id and dynasty_only clearing on 1860
         tps_1860 = payload["timepoints"][1860]
         self.assertEqual([t["id"] for t in tps_1860], [26540, 26560, 26550])
+        self.assertEqual([t["event_id"] for t in tps_1860], [None, 3246, None])
         self.assertEqual(tps_1860[0]["prev_id"], None)
         self.assertEqual(tps_1860[0]["succ_id"], 26560)
         self.assertEqual(tps_1860[1]["prev_id"], 26540)

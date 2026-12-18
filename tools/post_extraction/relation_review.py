@@ -121,7 +121,13 @@ class Corpus:
         refs = {('Relationships', r['id']) for r in context_relations} | {('Timepoints', i) for i in point_ids} | {('Entities', i) for i in entity_ids}
         refs.add(('Relationships', relation_id))
         citations = [row for ref in sorted(refs) for row in self.citations[ref]]
-        records = [row for ref in sorted(refs) for row in self.records[ref]]
+        _pointer_prefixes = ('链指针修改', '修复时间链', '人工复核重排')
+        records = [
+            row
+            for ref in sorted(refs)
+            for row in self.records[ref]
+            if not any((row.get('decision') or '').strip().startswith(p) for p in _pointer_prefixes)
+        ]
         titles = {self.entities[i]['title'] for i in entity_ids}
         titles.update(row.get('source_entry') for row in records if row.get('source_entry'))
         for row in citations:

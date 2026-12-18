@@ -70,14 +70,15 @@ _TEMPLATE_INPUT2FACTS = """
 [事件类型与存废影响的判断]
 在本阶段提取每个制度时间点时，结合当前实体的完整词条与上下文时间线，同时给出 event_type、lifecycle_effect、逐字原文依据；不确定时在原子事实中说明理由，不另开核对或重判任务。
 - event_type 表示发生何事：establish 始置、restore 复置、abolish 罢废、rename 改名、reorganize 改置、merge 合并、split 分拆、incorporate 并入、duty_transfer 职能移交、affiliation_change 隶属变化、staffing_change 编制变化、record 一般记载。
-- lifecycle_effect 只表示对当前实体的存废影响：activate 从此启用、deactivate 从此罢废、preserve 不改变存废或依据不足、ignore 拟议未行。两字段独立判断，拟议未施行用 record + ignore。
+- lifecycle_effect 只表示对当前实体的存废影响：activate 从此启用、deactivate 从此罢废、attest 见存（原文证明当前实体在该时间或区间内存在，但不表示从此开始或到此结束）、preserve 不改变存废且不能证明当时存在（名称源流、典籍同名官称、依据不足）、ignore 拟议未行。两字段独立判断，拟议未施行用 record + ignore。
+- 见存的时间如实保留原文措辞：“熙宁间”只证明熙宁年间某时存在；“绍兴五年至绍兴末……均用此名”证明整段存在，二者在原子事实中写明，不改写成精确年份。
 - 动作必须作用于当前实体。“罢审刑院归刑部”对刑部是 duty_transfer + preserve；其他实体设置或罢废，不改变当前实体。“掌……废置增减”等职掌描述是 record + preserve；当前实体“罢置”“随某某罢置”“罢归某处”是 abolish + deactivate。
-- 始置必须有原文依据，如“始置”“初置”“新置”或明言新设的建制列举；即使摘要只写职掌，也应依据完整原文判断。首次见载、首次任命、此前无记录均不能单独推出始置。罢后明确重设为 restore + activate；“宋初沿置”“沿唐制”为 record + preserve。
+- 始置必须有原文依据，如“始置”“初置”“新置”或明言新设的建制列举；即使摘要只写职掌，也应依据完整原文判断。首次见载、首次任命、此前无记录均不能单独推出始置，首次见载记 attest。罢后明确重设为 restore + activate；“宋初沿置”“沿唐制”为 record + attest。
 - 前代确属当前实体本身的始置、改为当前名，分别为 establish / rename + activate；仅名称源流、典籍中的同名官称为 record + preserve，不把名称源流当作实体存续。
 - 当前实体已存续时，其下某地区、类别或部门新增，不再次启用整个实体；按事实为 staffing_change 或 record + preserve。别人并入当前实体为 merge + preserve；当前实体自身并入他处才为 incorporate，只有明确终止自身存续才 deactivate。职能移交、隶属或编制变化不自动导致罢废。
 - 改名须区分当前实体身份：当前名为新名且从此启用，rename + activate；当前名为旧名且从此废止，rename + deactivate；只追述改名而不涉及当前名起止为 rename + preserve。不得给改名双方机械填同一影响。
 - 换阶仍不单独提取；若同段还有应提取的制度事件，当前名称以其他身份继续存在时不得据换阶判罢废。原文明言“名存实废”“仅存官印而事废”按本库存废口径为 deactivate。
-- 依据不足时保守用 record + preserve，并明确说明不确定；不能把保守值描述成已证实的存续。保留逐字引文、实际出处和原始纪年，不用摘要代替已有原文。
+- 依据不足时保守用 record + preserve，并明确说明不确定；不能把保守值描述成已证实的存续，原文确能证明当时存在才用 attest。保留逐字引文、实际出处和原始纪年，不用摘要代替已有原文。
 
 [合并原增量补取的内容范围]
 以下内容直接进入本阶段原有的半结构化原子事实，不另作补取任务：

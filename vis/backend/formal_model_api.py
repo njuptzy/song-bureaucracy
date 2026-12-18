@@ -119,6 +119,10 @@ def resolve_data_conflicts_from_conn(
         for tid, eid in conn.execute("SELECT id, entity_id FROM Timepoints"):
             if eid is not None:
                 tp_eid_map[int(tid)] = int(eid)
+    elif has_table(conn, "EntityStates"):
+        for tid, eid in conn.execute("SELECT id, entity_id FROM EntityStates"):
+            if eid is not None:
+                tp_eid_map[int(tid)] = int(eid)
 
     rel_eids_map: dict[int, list[int]] = {}
     if has_table(conn, "Relationships") and has_table(conn, "Timepoints"):
@@ -129,6 +133,10 @@ def resolve_data_conflicts_from_conn(
             if o_tp is not None and int(o_tp) in tp_eid_map and tp_eid_map[int(o_tp)] not in pair:
                 pair.append(tp_eid_map[int(o_tp)])
             rel_eids_map[int(rid)] = pair
+    elif has_table(conn, "Relations"):
+        for rid, se, oe in conn.execute("SELECT id, subject_entity_id, object_entity_id FROM Relations"):
+            pair = [int(x) for x in (se, oe) if x is not None]
+            rel_eids_map[int(rid)] = list(dict.fromkeys(pair))
 
     ao_by_id: dict[int, dict[str, Any]] = {}
     if has_table(conn, "AtomicOperations"):
@@ -137,9 +145,10 @@ def resolve_data_conflicts_from_conn(
 
     dc_cols = {r[1] for r in conn.execute("PRAGMA table_info(DataConflicts)")}
     src_expr = "sources_json" if "sources_json" in dc_cols else "'[]'"
+    tp_col_expr = "timepoint_id" if "timepoint_id" in dc_cols else ("state_id" if "state_id" in dc_cols else "NULL")
     rows = conn.execute(
         f"""
-        SELECT id, entity_id, timepoint_id, relation_id,
+        SELECT id, entity_id, {tp_col_expr}, relation_id,
                conflict_type, summary, {src_expr}, resolution_status
         FROM DataConflicts
         ORDER BY id
@@ -239,6 +248,69 @@ def entity_conflicts_from_conn(conn: sqlite3.Connection, entity_id: int) -> list
 def _duty_flow_rows(conn: sqlite3.Connection, duty_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     if not duty_ids or not has_table(conn, "DutyAssignments"):
         return {}
+    if has_table(conn, "TimeExpressions") and has_column(conn, "DutyAssignments", "time_id"):
+        placeholders = ",".join("?" for _ in duty_ids)
+        rows = list(
+            conn.execute(
+                f"""
+                SELECT da.id, da.event_id, da.duty_id, NULL AS timepoint_id, da.entity_id,
+                       e.title AS holder_title, e.type AS entity_type, da.action,
+                       da.is_shared, da.scope_note,
+                       te.raw_time, te.year_start, te.time_type, te.sort_order
+                FROM DutyAssignments da
+                JOIN Entities e ON e.id = da.entity_id
+                JOIN TimeExpressions te ON te.id = da.time_id
+                WHERE da.duty_id IN ({placeholders})
+                ORDER BY da.duty_id, COALESCE(te.sort_order, 999999999), da.id
+                """,
+                duty_ids,
+            )
+        )
+        if not rows:
+            return {}
+        da_ids = [int(r[0]) for r in rows]
+        ev_ids = sorted({int(r[1]) for r in rows if r[1] is not None})
+        da_cit: dict[int, tuple[int, str, str]] = {}
+        ev_cit: dict[int, tuple[int, str, str]] = {}
+        if has_table(conn, "Citations"):
+            if da_ids:
+                ph = ",".join("?" for _ in da_ids)
+                for cid, tid, cit, quo in conn.execute(
+                    f"SELECT id, target_id, citation, quotation FROM Citations WHERE target_table = 'DutyAssignments' AND target_id IN ({ph}) ORDER BY id",
+                    da_ids,
+                ):
+                    da_cit.setdefault(int(tid), (int(cid), cit or "", quo or ""))
+            if ev_ids:
+                ph = ",".join("?" for _ in ev_ids)
+                for cid, tid, cit, quo in conn.execute(
+                    f"SELECT id, target_id, citation, quotation FROM Citations WHERE target_table = 'Events' AND target_id IN ({ph}) ORDER BY id",
+                    ev_ids,
+                ):
+                    ev_cit.setdefault(int(tid), (int(cid), cit or "", quo or ""))
+        out_v3: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            da_id = int(r[0])
+            ev_id = int(r[1]) if r[1] is not None else None
+            did = int(r[2])
+            cit_tuple = da_cit.get(da_id) or (ev_cit.get(ev_id) if ev_id is not None else None)
+            out_v3[did].append({
+                "id": da_id,
+                "eventId": ev_id,
+                "dutyId": did,
+                "timepointId": None,
+                "holderEntityId": int(r[4]),
+                "holderTitle": r[5] or "",
+                "holderType": r[6] or "",
+                "action": r[7] or "",
+                "isShared": bool(r[8]),
+                "scopeNote": r[9] or "",
+                "time": r[10] or "",
+                "yearStart": int(r[11]) if r[11] is not None else None,
+                "timeType": r[12] or "",
+                "citation": cit_tuple[1] if cit_tuple else "",
+                "quotation": cit_tuple[2] if cit_tuple else "",
+            })
+        return out_v3
     has_nt = has_table(conn, "NormalizedTimes")
     has_ev = has_table(conn, "Events")
     has_cit = has_table(conn, "Citations")
@@ -339,6 +411,42 @@ def _duty_flow_rows(conn: sqlite3.Connection, duty_ids: list[int]) -> dict[int, 
 def _duty_evolution_rows(conn: sqlite3.Connection, duty_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     if not duty_ids or not has_table(conn, "DutyEvolutions"):
         return {}
+    if has_table(conn, "TimeExpressions") and has_column(conn, "DutyEvolutions", "time_id"):
+        placeholders = ",".join("?" for _ in duty_ids)
+        target_set = set(duty_ids)
+        out_v3: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for r in conn.execute(
+            f"""
+            SELECT de.id, de.source_duty_id, ds.canonical_name,
+                   de.target_duty_id, dt.canonical_name,
+                   NULL AS timepoint_id, de.op_type,
+                   te.raw_time, te.year_start
+            FROM DutyEvolutions de
+            JOIN Duties ds ON ds.id = de.source_duty_id
+            JOIN Duties dt ON dt.id = de.target_duty_id
+            JOIN TimeExpressions te ON te.id = de.time_id
+            WHERE de.source_duty_id IN ({placeholders}) OR de.target_duty_id IN ({placeholders})
+            ORDER BY COALESCE(te.year_start, 9999), de.id
+            """,
+            [*duty_ids, *duty_ids],
+        ):
+            src_id, dst_id = int(r[1]), int(r[3])
+            base = {
+                "id": int(r[0]),
+                "sourceDutyId": src_id,
+                "sourceDutyName": r[2] or "",
+                "targetDutyId": dst_id,
+                "targetDutyName": r[4] or "",
+                "timepointId": None,
+                "opType": r[6] or "",
+                "time": r[7] or "",
+                "yearStart": int(r[8]) if r[8] is not None else None,
+            }
+            if src_id in target_set:
+                out_v3[src_id].append({**base, "direction": "outgoing", "otherDutyId": dst_id, "otherDutyName": r[4] or ""})
+            if dst_id in target_set:
+                out_v3[dst_id].append({**base, "direction": "incoming", "otherDutyId": src_id, "otherDutyName": r[2] or ""})
+        return out_v3
     has_nt = has_table(conn, "NormalizedTimes")
     has_ev = has_table(conn, "Events")
     placeholders = ",".join("?" for _ in duty_ids)

@@ -1179,15 +1179,43 @@ class RevisionValidationMixin:
         }
         if new_terminations:
             ended = set()
+            ended_tp_ids = set()
             for ao in state["AtomicOperations"].values():
-                participants = terminated_sources(
-                    ao["op"], _json_load(ao["source_ids_json"], []),
-                    _json_load(ao["target_ids_json"], []), _json_load(ao["payload_json"], {}),
-                )
-                ended.update((token(ao["event_id"]), token(eid)) for eid in participants)
+                srcs = _json_load(ao["source_ids_json"], [])
+                tgts = _json_load(ao["target_ids_json"], [])
+                pl = _json_load(ao["payload_json"], {})
+                participants = set(terminated_sources(ao["op"], srcs, tgts, pl))
+                if not participants and ao["op"] in ("UpdateAttr", "Rename"):
+                    sc = ao.get("subtype_code") or pl.get("subtype_code")
+                    if sc in (22, 23) or pl.get("attr_key") == "name":
+                        participants = set(srcs) - set(tgts)
+                if not participants:
+                    continue
+                part_tokens = {token(eid) for eid in participants}
+                ended.update((token(ao["event_id"]), etok) for etok in part_tokens)
+                if ao.get("timepoint_id") is not None:
+                    tp_row = state["Timepoints"].get(token(ao["timepoint_id"]))
+                    if tp_row and token(tp_row.get("entity_id")) in part_tokens:
+                        ended_tp_ids.add(token(ao["timepoint_id"]))
+                if ao.get("relation_id") is not None:
+                    rel_row = state["Relationships"].get(token(ao["relation_id"]))
+                    if rel_row:
+                        s_tp_id, _ = _rel_tp_ids(rel_row)
+                        s_tp = state["Timepoints"].get(token(s_tp_id))
+                        if s_tp and token(s_tp.get("entity_id")) in part_tokens:
+                            ended_tp_ids.add(token(s_tp_id))
+            rel_events_by_sub_tp: dict[str, set[str]] = {}
+            for rel_row in state["Relationships"].values():
+                if rel_row.get("event_id") is not None:
+                    s_tp_id, _ = _rel_tp_ids(rel_row)
+                    rel_events_by_sub_tp.setdefault(token(s_tp_id), set()).add(token(rel_row["event_id"]))
             for tid in new_terminations:
                 point = state["Timepoints"].get(tid)
-                if point and (token(point.get("event_id")), token(point["entity_id"])) not in ended:
+                if not point:
+                    continue
+                etok = token(point["entity_id"])
+                candidate_ev_toks = {token(point.get("event_id"))} | rel_events_by_sub_tp.get(tid, set())
+                if tid not in ended_tp_ids and not any((ev_tok, etok) in ended for ev_tok in candidate_ev_toks):
                     errors.append(f"时间点 {tid} 标为罢废，请给出本主体罢废或被改置的原文，关联相应变革")
         # Rebinding a timepoint or changing an entity type also changes existing edges.
         rebound = {token(op["target_id"]) for op in operations

@@ -68,7 +68,7 @@ const YEAR_MAX = props.data.meta?.yearMax ?? 1279;
 const TIMELINE_SCALE_END = YEAR_MAX + 1;
 const dataModel = createCanvasData({
   getData: () => toRaw(props.data),
-  selection: {active: timelineSelectionActive, range: selectedRange, moment: intraYearMoment, mode: viewMode},
+  selection: {active: timelineSelectionActive, range: selectedRange, moment: intraYearMoment, mode: viewMode, hideUndated: canvasStore.hideUndatedNodes},
   getObservedId: () => observedEntityId(), yearMin: YEAR_MIN,
 });
 const timelineGeometry = createTimelineGeometry({yearMin:YEAR_MIN,scaleEnd:TIMELINE_SCALE_END});
@@ -154,13 +154,18 @@ export function createCanvasControls({ view, selection, settings, expansion, pan
   function toggleVirtualNodeVisibility() {
     settings.virtual.value = !settings.virtual.value; pan.focusId = selection.id.value; actions.refresh();
   }
+  function toggleUndatedNodeVisibility() {
+    if (!settings.undated) return;
+    settings.undated.value = !settings.undated.value; pan.focusId = selection.id.value; actions.refresh();
+  }
   const settingsControls = createSettingsControls({
     getLayout: headerLayout,
     getState: () => ({ mode: view.mode.value, collapse: settings.collapse.value, animation: settings.animation.value,
-      virtual: settings.virtual.value, reducedMotion: reducedMotion() }),
+      virtual: settings.virtual.value, undated: Boolean(settings.undated?.value), reducedMotion: reducedMotion() }),
     geometry: settingsGeometry,
     actions: { toggle(kind, svg) {
       if (kind === 'virtual') return toggleVirtualNodeVisibility();
+      if (kind === 'undated') return toggleUndatedNodeVisibility();
       if (kind === 'collapse') {
         settings.collapse.value = !settings.collapse.value; getOpenRuns().clear(); pan.x = 0; pan.y = 0; actions.refresh();
       } else if (kind === 'animation' && !reducedMotion()) {
@@ -192,6 +197,7 @@ export function createCanvasControls({ view, selection, settings, expansion, pan
     svg.querySelectorAll('.view-mode-hit-area').forEach(element => element.remove());
     headerControls.ensureEvolutionViewControl(svg); ensureGlobalUndoControl(svg);
     settingsControls.bindVirtualNodeVisibilityControl(svg);
+    settingsControls.bindUndatedNodeVisibilityControl(svg);
     svg.querySelector('.timetree-view-control')?.remove(); svg.querySelector('.comparison-view-control')?.remove();
     headerControls.styleCompactViewTabs(svg); headerControls.bindViewLabels(svg);
     bindCategoryControls(svg, { selectedCategory: sidebar.selectedCategory(),

@@ -382,7 +382,7 @@ export function createLeftPanelController({ viewMode, headerLayout, timelineAbse
     searchBounds.value = active && !state.settingsPanelCollapsed
       ? { x: 88, y: headingY + 24.4, width: 371 + leftExtra(), height: FILTER_SEARCH_HEIGHT }
       : null;
-    for (const selector of [".space-aware-expansion-control", ".hierarchy-animation-control", ".virtual-node-visibility-control"]) {
+    for (const selector of [".space-aware-expansion-control", ".hierarchy-animation-control", ".virtual-node-visibility-control", ".undated-node-visibility-control"]) {
       svg.querySelector(selector)?.setAttribute("visibility",
         active && viewMode.value === "hierarchy" && !state.settingsPanelCollapsed ? "visible" : "hidden");
     }

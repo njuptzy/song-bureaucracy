@@ -632,3 +632,227 @@ test("严格分层 + 抽屉内单击原位跨部流带（总览不越层拉入�
   });
   assert.match(svgDrawerSub, /返回盐铁分部/, "must provide one-click return pill back to open department drawer");
 });
+
+test("方案 A：同父容器内可见 1 对 1 实流衔接的异机构自动错行不粘连，多分支合分叉仍保持紧凑", () => {
+  const raw = {
+    meta: { range: [960, 1080], case: { rootIds: [1], rootTitle: "三司", start: 960, end: 1080 } },
+    orgs: [
+      { id: 1, title: "三司", scopeRole: "root", intervals: [{ start: 960, end: 1080, parents: [], startAttested: true }], events: [] },
+      // 1 对 1 可见实流合并（另一来源未展开）：972-980 盐铁、户部勾院 -> 980-986 三司勾院
+      { id: 10, title: "盐铁、户部勾院", scopeRole: "subordinate", intervals: [{ start: 972, end: 980, parents: [1], startAttested: true }], events: [] },
+      { id: 11, title: "三司勾院", scopeRole: "subordinate", intervals: [{ start: 980, end: 986, parents: [1], startAttested: true }], events: [] },
+      // 2 合 1 多分支合分叉：马军 + 步军 -> 马步军
+      { id: 20, title: "马军粮料院", scopeRole: "subordinate", intervals: [{ start: 980, end: 983, parents: [1] }, { start: 987, end: 1060, parents: [1] }], events: [] },
+      { id: 21, title: "步军粮料院", scopeRole: "subordinate", intervals: [{ start: 980, end: 983, parents: [1] }, { start: 987, end: 1060, parents: [1] }], events: [] },
+      { id: 22, title: "马步军粮料院", scopeRole: "subordinate", intervals: [{ start: 983, end: 987, parents: [1] }], events: [] },
+    ],
+    links: [
+      { id: 100, eventId: 100, source: 10, target: 11, moment: 980, kind: "merge_synth", subtypeCode: 8 },
+      { id: 101, eventId: 101, source: 20, target: 22, moment: 983, kind: "merge_synth", subtypeCode: 8 },
+      { id: 102, eventId: 101, source: 21, target: 22, moment: 983, kind: "merge_synth", subtypeCode: 8 },
+      { id: 103, eventId: 102, source: 22, target: 20, moment: 987, kind: "split_whole", subtypeCode: 5 },
+      { id: 104, eventId: 102, source: 22, target: 21, moment: 987, kind: "split_whole", subtypeCode: 5 },
+    ],
+  };
+  const view = prepareTrackView(raw, {
+    width: 1100,
+    channel: "none",
+    showSubordinates: true,
+    subordinateMode: "lens",
+    focusMode: "overview",
+    showFooterNotes: false,
+  });
+  assert.deepEqual(view.issues, []);
+  const pieceOf = (eid) => view.geo.runGeoms.find((r) => r.band.lineage.members.includes(eid))?.pieces[0];
+  const yOf = (eid) => pieceOf(eid)?.y;
+  const centerYOf = (eid) => {
+    const p = pieceOf(eid);
+    return p ? p.y + p.h / 2 : NaN;
+  };
+  assert.ok(Math.abs(yOf(10) - yOf(11)) > 8, "1-to-1 visible merge_synth pair (10 -> 11) must be placed on separate lanes");
+  // Multi-branch 2-into-1 fork (20 + 21 -> 22) should still pack compactly into 2 centered rows
+  const rowCentersFork = new Set([Math.round(centerYOf(20)), Math.round(centerYOf(21)), Math.round(centerYOf(22))]);
+  assert.equal(rowCentersFork.size, 2, "2-into-1 multi-branch fork should stay compact in 2 rows");
+});
+
+test("关联演变机构的下属绝不越权在单体或母机构 overview 默认展开（无论其是下属分立还是外部后继）", () => {
+  const raw = {
+    meta: { range: [960, 1127], case: { rootIds: [1, 2], rootTitle: "总署", start: 960, end: 1127 } },
+    orgs: [
+      {
+        id: 1,
+        title: "总署",
+        scopeRole: "root",
+        intervals: [{ start: 960, end: 993, parents: [] }, { start: 1003, end: 1082, parents: [] }],
+        events: [],
+      },
+      {
+        id: 2,
+        title: "总计署",
+        intervals: [{ start: 993, end: 995, parents: [] }],
+        events: [],
+      },
+      // 下属分署 10/11：既曾隶属总署，又与总计署存在整体拆分演变边，且 10 自己下辖 3 个二级子司 101/102/103
+      {
+        id: 10,
+        title: "甲分部",
+        scopeRole: "subordinate",
+        intervals: [
+          { start: 960, end: 993, parents: [1] },
+          { start: 995, end: 1003, parents: [] },
+          { start: 1003, end: 1082, parents: [1] },
+        ],
+        events: [],
+      },
+      {
+        id: 11,
+        title: "乙分部",
+        scopeRole: "subordinate",
+        intervals: [
+          { start: 960, end: 993, parents: [1] },
+          { start: 995, end: 1003, parents: [] },
+          { start: 1003, end: 1082, parents: [1] },
+        ],
+        events: [],
+      },
+      { id: 101, title: "甲部一案", scopeRole: "subordinate", intervals: [{ start: 960, end: 1082, parents: [10] }], events: [] },
+      { id: 102, title: "甲部二案", scopeRole: "subordinate", intervals: [{ start: 960, end: 1082, parents: [10] }], events: [] },
+      { id: 103, title: "甲部三案", scopeRole: "subordinate", intervals: [{ start: 960, end: 1082, parents: [10] }], events: [] },
+      // 外部改置后继 20（非总署下属）及其下属 201
+      { id: 20, title: "新置省部", intervals: [{ start: 1082, end: 1127, parents: [] }], events: [] },
+      { id: 201, title: "新置省部属司", intervals: [{ start: 1082, end: 1127, parents: [20] }], events: [] },
+    ],
+    links: [
+      { id: 1, eventId: 1, source: 1, target: 2, moment: 993, kind: "rename", subtypeCode: 22 },
+      { id: 2, eventId: 2, source: 2, target: 10, moment: 995, kind: "split_whole", subtypeCode: 5 },
+      { id: 3, eventId: 2, source: 2, target: 11, moment: 995, kind: "split_whole", subtypeCode: 5 },
+      { id: 4, eventId: 3, source: 1, target: 20, moment: 1082, kind: "reorganize", subtypeCode: 3 },
+    ],
+  };
+
+  // 1) 单体模式（showSubordinates = false）：10/11 与 20 作为自身 1 跳演变伙伴可见，但它们的下属 101/102/103/201 绝不出现
+  const selfView = prepareTrackView(raw, {
+    width: 1200,
+    showSubordinates: false,
+    subordinateMode: "lens",
+    showFooterNotes: false,
+  });
+  assert.deepEqual(selfView.issues, []);
+  const selfRendered = new Set([...selfView.tm.lineages.values()].flatMap((l) => l.members));
+  assert.equal(selfRendered.has(10), true);
+  assert.equal(selfRendered.has(20), true);
+  for (const hiddenId of [101, 102, 103, 201]) {
+    assert.equal(selfRendered.has(hiddenId), false, `level-0 self view must not render evolved partner child ${hiddenId}`);
+  }
+
+  // 2) 辖属总览（showSubordinates = true, focusMode = overview）：
+  //    甲分部 (10) 必须保留为可折叠抽屉（展开 3 司），其下属 101/102/103 绝不被提级默认展开；外部后继下属 201 绝不出现
+  const ovView = prepareTrackView(raw, {
+    width: 1200,
+    showSubordinates: true,
+    subordinateMode: "lens",
+    focusMode: "overview",
+    showFooterNotes: false,
+  });
+  assert.deepEqual(ovView.issues, []);
+  const badge10 = [...ovView.tm.focusContext.drillBadgesByLin.values()].find((b) => b.entityId === 10);
+  assert.ok(badge10, "甲分部 must expose a collapsible drawer badge in overview");
+  assert.equal(badge10.count, 3);
+  assert.equal(badge10.expanded, false);
+  assert.equal(ovView.tm.selfTrunkIds.has(badge10.lineageId), false, "subordinate 甲分部 must not be absorbed into selfTrunkIds");
+  const ovLinMembers = new Set([...ovView.tm.lineages.values()].flatMap((l) => l.members));
+  const ovCtxItems = ovView.geo.contextLayout?.items || [];
+  const ovCtxIds = new Set(ovCtxItems.flatMap((entry) => entry.item?.members || [entry.item?.entityId]));
+  assert.equal(ovLinMembers.has(10) || ovCtxIds.has(10), true, "甲分部 (10) must be visible in overview");
+  for (const hiddenId of [101, 102, 103, 201]) {
+    assert.equal(ovLinMembers.has(hiddenId), false, `overview lineages must keep grandchild/successor-child ${hiddenId} folded`);
+    assert.equal(ovCtxIds.has(hiddenId), false, `overview context items must keep grandchild/successor-child ${hiddenId} folded`);
+  }
+  const ovSvg = sceneToSvgString(ovView.scene, {
+    width: ovView.width,
+    height: ovView.height,
+    plotRight: ovView.plotRight,
+  });
+  assert.match(ovSvg, /甲分部/);
+  assert.match(ovSvg, /展开\s*3\s*司 ▾/);
+  assert.doesNotMatch(ovSvg, /甲部一案|甲部二案|甲部三案|新置省部属司/);
+
+  // 3) 显式点开甲分部抽屉（expandedDrawerIds = {10}）：101/102/103 按需在抽屉内展开，外部后继下属 201 仍不出现
+  const openDrawer = prepareTrackView(raw, {
+    width: 1200,
+    showSubordinates: true,
+    subordinateMode: "lens",
+    expandedDrawerIds: new Set([10]),
+    showFooterNotes: false,
+  });
+  assert.deepEqual(openDrawer.issues, []);
+  const openRendered = new Set([...openDrawer.tm.lineages.values()].flatMap((l) => l.members));
+  for (const id of [101, 102, 103]) {
+    assert.equal(openRendered.has(id), true, `opening 甲分部 drawer must reveal child ${id}`);
+  }
+  assert.equal(openRendered.has(201), false, "external successor child 201 must still stay hidden");
+});
+
+test("母机构含罢废复设空档时：无变化常设司不误入阶段耦合变化群，且空档期合分机构与母框内伙伴保持水平对齐", () => {
+  const raw = {
+    meta: { range: [960, 1082], case: { rootIds: [1, 2], rootTitle: "三司", start: 960, end: 1082 } },
+    orgs: [
+      {
+        id: 1,
+        title: "三司",
+        scopeRole: "root",
+        intervals: [
+          { start: 960, end: 983.2, parents: [] },
+          { start: 993.4, end: 993.8, parents: [] },
+          { start: 1003.5, end: 1082, parents: [] },
+        ],
+        events: [],
+      },
+      { id: 2, title: "总计司", intervals: [{ start: 993.8, end: 994.9, parents: [] }], events: [] },
+      // 真正跨 993.8 内部改名缝互补交替的阶段耦合分部（10/11 <-> 12/13）
+      { id: 10, title: "盐铁部", scopeRole: "subordinate", intervals: [{ start: 960, end: 983.2, parents: [1] }, { start: 993.4, end: 993.8, parents: [1] }, { start: 1003.5, end: 1082, parents: [1] }], events: [] },
+      { id: 11, title: "度支部", scopeRole: "subordinate", intervals: [{ start: 960, end: 983.2, parents: [1] }, { start: 993.4, end: 993.8, parents: [1] }, { start: 1003.5, end: 1082, parents: [1] }], events: [] },
+      { id: 12, title: "左计司", scopeRole: "subordinate", intervals: [{ start: 993.8, end: 994.9, parents: [2] }], events: [] },
+      { id: 13, title: "右计司", scopeRole: "subordinate", intervals: [{ start: 993.8, end: 994.9, parents: [2] }], events: [] },
+      // 独立演变家族：粮料院 -> 马军/步军，并在 983.0-989.0（横跨三司 983.2-993.4 罢废空档）合为马步军粮料院
+      { id: 20, title: "马军粮料院", scopeRole: "subordinate", intervals: [{ start: 980, end: 983.0, parents: [1] }, { start: 993.4, end: 994.9, parents: [1] }, { start: 1003.5, end: 1082, parents: [1] }], events: [] },
+      { id: 21, title: "步军粮料院", scopeRole: "subordinate", intervals: [{ start: 980, end: 983.0, parents: [1] }, { start: 993.4, end: 994.9, parents: [1] }, { start: 1003.5, end: 1082, parents: [1] }], events: [] },
+      { id: 22, title: "马步军粮料院", scopeRole: "subordinate", intervals: [{ start: 983.0, end: 983.2, parents: [1] }, { start: 983.2, end: 989.0, parents: [] }], events: [] },
+      // 无结构演变的常设下属（跨 993.8 连续续存）
+      { id: 30, title: "布库", scopeRole: "subordinate", intervals: [{ start: 960, end: 983.2, parents: [1] }, { start: 993.4, end: 994.9, parents: [1] }, { start: 1003.5, end: 1082, parents: [1] }], events: [] },
+      { id: 31, title: "祗候库", scopeRole: "subordinate", intervals: [{ start: 960, end: 983.2, parents: [1] }, { start: 993.4, end: 994.9, parents: [1] }, { start: 1003.5, end: 1082, parents: [1] }], events: [] },
+    ],
+    links: [
+      { id: 1, eventId: 1, source: 1, target: 2, moment: 993.8, kind: "rename", subtypeCode: 22 },
+      { id: 2, eventId: 2, source: 20, target: 22, moment: 983.0, kind: "merge_synth", subtypeCode: 8 },
+      { id: 3, eventId: 2, source: 21, target: 22, moment: 983.0, kind: "merge_synth", subtypeCode: 8 },
+    ],
+  };
+
+  const view = prepareTrackView(raw, {
+    width: 1200,
+    channel: "none",
+    showSubordinates: true,
+    subordinateMode: "lens",
+    focusMode: "overview",
+    showFooterNotes: false,
+  });
+  assert.deepEqual(view.issues, []);
+
+  // 1) 无变化常设机构布库(30)/祗候库(31)绝不误入顶部变化群，留在下方平铺上下文区
+  const cg = view.tm.focusContext.changeGroupKeyByLin;
+  assert.equal(cg.has(30), false, "steady 布库 must not be captured into stage-coupled change group");
+  assert.equal(cg.has(31), false, "steady 祗候库 must not be captured into stage-coupled change group");
+  // 2) 阶段耦合群 (10/11/12/13) 与粮料院变化群 (20/21/22) 分别归属独立变化群
+  assert.equal(cg.get(10), cg.get(12));
+  assert.notEqual(cg.get(20), cg.get(10), "independent 粮料院 group must be separate from stage-coupled group");
+  assert.equal(cg.get(20), cg.get(21));
+  assert.equal(cg.get(20), cg.get(22));
+  // 3) 马步军粮料院(22)在三司空档期 (983.2-989.0) 的自由段必须与母框内衔接段同高水平延续，绝不飞升至画布顶端
+  const run22 = view.geo.runGeoms.find((r) => r.band.lineage.members.includes(22));
+  assert.ok(run22 && run22.pieces.length >= 2);
+  const innerY = run22.pieces.find((p) => p.seg?.container != null)?.y;
+  const gapY = run22.pieces.find((p) => p.seg?.container == null)?.y;
+  assert.ok(Number.isFinite(innerY) && Number.isFinite(gapY));
+  assert.ok(Math.abs(gapY - innerY) <= 1, `gap segment y=${gapY} must stay horizontally aligned with nested y=${innerY}`);
+});

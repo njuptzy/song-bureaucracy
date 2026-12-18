@@ -142,10 +142,14 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
   }
   const hasSwitchNear = (t) => switchContainerMoments.has(t.toFixed(3));
   const hasFrameStepNear = (t) => frameStepMoments.has(t.toFixed(3));
+  const hasSegNear = (lin, t) => Boolean(
+    lin?.segments?.some((s) => !s.stub && s.start <= t + 1e-3 && t <= s.end + 1e-3),
+  );
   const flowMomentSet = new Set();
   for (const tr of tm.transitions) {
     if (!["merge_into", "merge_synth", "split_whole", "split_out", "reorganize"].includes(tr.shape)) continue;
-    if (tm.lineages.has(tr.source) && tm.lineages.has(tr.target)) {
+    const u = tm.lineages.get(tr.source), v = tm.lineages.get(tr.target);
+    if (u && v && u !== v && hasSegNear(u, tr.moment) && hasSegNear(v, tr.moment)) {
       flowMomentSet.add(tr.moment.toFixed(3));
     }
   }
@@ -158,6 +162,7 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
     // 亚年短过渡片（如粗细粒度 1126..1126.1 仅差 1 个月）默认预留紧凑交界缝宽度；
     // 若紧邻跨框改隶或结构分合端口流，则放宽水平过渡区，避免多条并行流带被挤成陡直竖墙。
     const flowA = hasFlowNear(a), flowB = hasFlowNear(b);
+    const stepA = hasFrameStepNear(a), stepB = hasFrameStepNear(b);
     let desired = span < 0.45
       ? Math.min(42, minSlicePx)
       : span < 2.5
@@ -165,32 +170,50 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
         : minSlicePx;
     if (hasSwitchNear(a) || hasSwitchNear(b)) {
       desired = Math.max(desired, 76);
+    } else if ((flowA && stepB) || (flowB && stepA)) {
+      // 两端分别为结构分合流与进出上级弯道（如 997.11 复分→1003.6 归隶→1003.7 复合）：
+      // 多年稳态片优先保留更宽的排字空间，避免被毗邻短过渡片抢走标签；短过渡片自身也保留双侧弯道呼吸宽，避免把分合流掐成竖墙。
+      desired = Math.max(desired, span >= 0.45 ? 92 : 70);
     } else if (flowA && flowB) {
-      desired = Math.max(desired, 58);
-    } else if (hasFrameStepNear(a) || hasFrameStepNear(b)) {
+      desired = Math.max(desired, 62);
+    } else if (stepA || stepB) {
       desired = Math.max(desired, 54);
     } else if (flowA || flowB) {
-      desired = Math.max(desired, 44);
+      // 紧邻结构分合流的多年稳态片（即使中途夹有员额/属性细断点）也需留足半个交界缝加排字呼吸宽，避免掐扁分合流带
+      desired = Math.max(desired, span >= 0.45 ? 76 : 44);
     }
     const markerSpace = radiusAt(a) + radiusAt(b);
+    const effMarkerDesired = span < 0.45 && ((flowA && stepB) || (flowB && stepA))
+      ? Math.min(desired, markerSpace + 6)
+      : markerSpace + 6;
     const minimum = (hasSwitchNear(a) || hasSwitchNear(b))
       ? 32
-      : (flowA && flowB)
-        ? 44
-        : (flowA || flowB)
-          ? 30
-          : 18;
-    need(a, b, Math.max(desired, markerSpace + 6), Math.max(minimum, markerSpace - 20));
+      : ((flowA && stepB) || (flowB && stepA))
+        ? (span >= 0.45 ? 74 : 62)
+        : (flowA && flowB)
+          ? 46
+          : (flowA || flowB)
+            ? (span >= 0.45 ? 60 : 30)
+            : 18;
+    need(a, b, Math.max(desired, effMarkerDesired), Math.max(minimum, markerSpace - 20));
   }
 
   // 识别多对多改置汇流时刻（M>=2 且 N>=2），为中轴「改置」束腰预留略宽的舒展走廊
   const bundleMoments = new Set(reorganizationBundles(tm.transitions).map(group => group[0].moment));
   const isBundleMoment = (t) => bundleMoments.has(t);
   const flowEnds = new Set(), flowStarts = new Set();
+  const mergeInCounts = new Map();
   for (const tr of tm.transitions) {
     if (!["merge_into", "merge_synth", "split_whole", "split_out", "reorganize"].includes(tr.shape)) continue;
     flowEnds.add(JSON.stringify([tr.source, tr.moment]));
     flowStarts.add(JSON.stringify([tr.target, tr.moment]));
+    if ((tr.shape === "merge_synth" || tr.shape === "merge_into") && tr.source !== tr.target) {
+      const srcLin = tm.lineages.get(tr.source);
+      if (srcLin?.segments.some((s) => !s.stub && Math.abs(s.end - tr.moment) < 1e-4)) {
+        const mk = `${tr.target}@${tr.moment.toFixed(4)}`;
+        mergeInCounts.set(mk, (mergeInCounts.get(mk) || 0) + 1);
+      }
+    }
   }
 
   // 为每条机构的每段连续同名称区间预留全名宽度（多年稳态段兼顾内部常设职事脉线标签宽度）+ 紧凑交界缝退让
@@ -209,7 +232,13 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
       const leftGap = a > r0 + 1e-6 ? (isBundleMoment(a) ? 32 : hasSwitchNear(a) ? 28 : 16) : 4;
       const rightGap = b < r1 - 1e-6 ? (isBundleMoment(b) ? 32 : hasSwitchNear(b) ? 28 : 16) : 6;
       const titleW = Math.ceil(tw(segs[i].label, size));
-      const contentW = (b - a >= 1.5 && maxDutyW > titleW) ? Math.max(titleW, Math.ceil(maxDutyW + 24)) : titleW;
+      const isMergedHub = lin.role !== "frame" && (mergeInCounts.get(`${lin.id}@${a.toFixed(4)}`) || 0) >= 2;
+      const dutyFloorW = (lin.role !== "frame" && showDuty && maxDutyW > titleW && b - a >= 0.5)
+        ? Math.min(72, Math.ceil(maxDutyW * 0.62))
+        : 0;
+      const hubFloorW = isMergedHub ? 64 : 0;
+      const readableW = Math.max(24, titleW, dutyFloorW, hubFloorW);
+      const contentW = (b - a >= 1.5 && maxDutyW > titleW) ? Math.max(readableW, Math.ceil(maxDutyW + 24)) : readableW;
       const fullLabelPx = Math.max(24, contentW) + leftGap + rightGap + 10;
       // 与 shape_builder 的稳态排字区一致：改名徽半宽 12.5，加 3px 留白；
       // 跨框同时改名时，整个徽章移至弯道之后。端口半宽由 port_flow 限为 28px。
@@ -220,9 +249,9 @@ export function buildTrackWarpWithExtent(tm, available, distributeFn = distribut
         : flowStarts.has(JSON.stringify([lin.id, a])) ? 28 : 0;
       const rightInset = renameOut ? (next.container !== segs[j].container ? 42 : 15.5)
         : flowEnds.has(JSON.stringify([lin.id, b])) ? 28 : 0;
-      // 改名后的首个稳态段需完整写出新名，其他段落保留可读缩写和侧距。
-      const minLabelPx = Math.max(Math.max(24, titleW) + 14,
-        leftInset + rightInset + (renameIn ? Math.max(24, titleW) + 6 : 28));
+      // 改名后的首个稳态段需完整写出新名；合并枢纽及携带常设职事的短名稳态段保留均衡可读宽，避免被压缩成极窄条。
+      const minLabelPx = Math.max(readableW + 14,
+        leftInset + rightInset + (renameIn ? Math.max(24, titleW) + 6 : Math.max(28, Math.min(readableW, 68))));
       need(a, b, Math.max(fullLabelPx, minLabelPx), minLabelPx);
       i = j + 1;
     }

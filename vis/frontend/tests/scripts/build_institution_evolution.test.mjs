@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import { buildYearSnapshot, createYearEndHierarchyLiteReader } from '../../src/domain/snapshot.js';
 import { buildInstitutionSkeleton, collectInstitutionScope, dropInheritedRevivals, enrichInstitutionData, resolveInstitutionRange, rootRenameIdentity } from '../../scripts/build_institution_evolution.mjs';
+import { correctDirectData } from '../../scripts/build_evolution_semantics.mjs';
 
 const point = (id, entityId, year, event = '存续记载', eventType = 'record', effect = 'preserve') => ({
   id, entity_id: entityId, time: year == null ? '宋代，年月未载' : `${year}年`, raw_time: year == null ? '宋代，年月未载' : `${year}年`,
@@ -760,4 +761,41 @@ test('导出根与关联机构的 2–3 层上级祖先链、动态隶属区间�
   assert.equal(grand.parentId, 40);
   assert.ok(grand.intervals.some((iv) => iv.start === 1082 && iv.parents.includes(40)));
   assert.ok(Array.isArray(grand.existence) && grand.existence.length > 0);
+});
+
+test('bounded 增置职位(#18)对齐区间下界、省罢职位(#19)对齐区间上界，避免产生重复官徽或漏画红叉', () => {
+  const core = {
+    entities: [{ id: 1, title: '三司', type: '机构' }, { id: 113, title: '判三司事', type: '官职' }],
+    timepoints: {
+      1: [point(10, 1, 960)],
+      113: [
+        { ...point(216, 113, 960, '宋初沿置', 'establish', 'activate'), time: '宋初', raw_time: '宋初', year_end: 963, time_type: 'bounded' },
+        { ...point(217, 113, 1054, '至和间罢', 'abolish', 'deactivate'), time: '至和年间', raw_time: '至和年间', year_end: 1056, time_type: 'bounded' },
+      ],
+    },
+  };
+  const original = {
+    meta: { range: [960, 1085] },
+    orgs: [{ id: 1, title: '三司', intervals: [{ start: 960, end: 1085, parents: [] }], events: [] }],
+    staff: [{ id: '1:113', org: 1, official: 113, title: '判三司事', intervals: [{ start: 960, end: 1056, quota: 1, type: '长官' }], events: [] }],
+    links: [],
+  };
+  const evidence = {
+    timepoints: [],
+    relations: [],
+    citations: {},
+    atomicOperations: [
+      { id: 230, eventId: 105, subtypeCode: 18, subtypeLabel: '增置职位', op: 'Assign', sourceIds: [1], targetIds: [113], time: { raw_time: '宋初', time_type: 'bounded', year_start: 960, year_end: 963 } },
+      { id: 368, eventId: 242, subtypeCode: 19, subtypeLabel: '省罢职位', op: 'Revoke', sourceIds: [1], targetIds: [113], time: { raw_time: '至和年间', time_type: 'bounded', year_start: 1054, year_end: 1056 } },
+    ],
+  };
+  const out = correctDirectData(original, core, evidence);
+  const op18 = out.atomicOperations.find((o) => o.id === 230);
+  const op19 = out.atomicOperations.find((o) => o.id === 368);
+  assert.equal(op18.moment, 960);
+  assert.equal(op18.timeType, 'bounded');
+  assert.deepEqual([op18.yearStart, op18.yearEnd], [960, 963]);
+  assert.equal(op19.moment, 1056);
+  assert.equal(op19.timeType, 'bounded');
+  assert.deepEqual([op19.yearStart, op19.yearEnd], [1054, 1056]);
 });

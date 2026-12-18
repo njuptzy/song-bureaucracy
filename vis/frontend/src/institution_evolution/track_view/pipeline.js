@@ -150,10 +150,11 @@ export function auditTrackGeometry(tm, geo, { plotLeft, plotRight, x = null }) {
   if (geo.portAudit?.seams) {
     for (const seam of geo.portAudit.seams) {
       const { tk, xm, wa, wb, leftAudit, rightAudit, flows } = seam;
-      // (5) 拐点对齐：交界缝中点必须严格对齐事件轴坐标 x(t_k)
+      // (5) 拐点对齐：对称交界缝中点必须严格对齐事件轴坐标 x(t_k)；改名+分出左钉缝左端必须严格对齐 x(t_k)
       const refXm = x ? x(tk) : xm;
-      if (Math.abs((wa + wb) / 2 - refXm) > 0.5) {
-        issues.push({ type: "port_inflection_misaligned", t: +tk.toFixed(3), mid: (wa + wb) / 2, expected: refXm });
+      const expectedAnchor = seam.anchor === "left" ? wa : (wa + wb) / 2;
+      if (Math.abs(expectedAnchor - refXm) > 0.5) {
+        issues.push({ type: "port_inflection_misaligned", t: +tk.toFixed(3), mid: expectedAnchor, expected: refXm });
       }
       // (1) 端口总高守恒 & (2) 端口齐平无间隙/无越界
       for (const side of [...leftAudit, ...rightAudit]) {
