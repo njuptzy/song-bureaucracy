@@ -33,6 +33,7 @@ from v3_dictionary_verify import (
     build_v3_entity_change_judgments,
     collect_v3_verify_claims,
 )
+from v3_queries import get_schema_version
 
 # 引文出处字符串解析，如：《宋代官制辞典》第135页"勾院"条（职源与沿革字段）
 _CITATION_ENTRY_RE = re.compile(
@@ -424,7 +425,7 @@ def build_dictionary_verify_payload(
                         "kind": str(ar["kind"] or "").strip(),
                     })
 
-        is_v3 = "EntityStates" in existing_tables and "Timepoints" not in existing_tables
+        is_v3 = get_schema_version(entries) == 3
         if is_v3:
             (
                 tp_rows,
@@ -1033,7 +1034,7 @@ def build_entity_change_judgments(
         ent_row = entries.execute("SELECT title FROM Entities WHERE id = ?", (entity_id,)).fetchone()
         entity_title = (ent_row[0] or "").strip() if ent_row else ""
 
-        if "EntityStates" in existing_tables and "Timepoints" not in existing_tables:
+        if get_schema_version(entries) == 3:
             return build_v3_entity_change_judgments(entries, entity_id, existing_tables)
 
         has_ev = "Events" in existing_tables

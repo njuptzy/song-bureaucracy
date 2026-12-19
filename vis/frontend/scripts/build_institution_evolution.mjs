@@ -56,7 +56,8 @@ export function rootRenameIdentity(core, rootId) {
     if (edge.source === edge.target || entities.get(edge.source)?.type !== '机构' || entities.get(edge.target)?.type !== '机构') continue;
     for (const state of edge.states || []) {
       const a = points.get(state.subject_timepoint_id), b = points.get(state.object_timepoint_id);
-      const isV3Inline = (!a || !b) && state.time && typeof state.time === 'object';
+      const isV3Inline = (core.schemaVersion === 3 || core.meta?.schemaVersion === 3)
+        && (!a || !b) && state.time && typeof state.time === 'object';
       let source, target;
       if (isV3Inline) {
         const isV3Rename = state.evolve_kind === 'rename'
@@ -64,8 +65,8 @@ export function rootRenameIdentity(core, rootId) {
           || state.change_type === '机构改名'
           || Number(state.subtype_code) === 22;
         if (!isV3Rename) continue;
-        source = { ...state.time, id: `v3s:${state.id ?? edge.id}`, entity_id: edge.source, lifecycle_effect: 'deactivate' };
-        target = { ...state.time, id: `v3t:${state.id ?? edge.id}`, entity_id: edge.target, lifecycle_effect: 'activate' };
+        source = { ...state.time, id: null, virtual: true, entity_id: edge.source, lifecycle_effect: 'ignore' };
+        target = { ...state.time, id: null, virtual: true, entity_id: edge.target, lifecycle_effect: 'ignore' };
       } else {
         source = a?.point;
         target = b?.point;
@@ -208,24 +209,27 @@ export function collectInstitutionScope(core, rootId, { maxDepth = null } = {}) 
   const TRUNK_EVOLVE_KINDS = new Set(['reorganize', 'split_whole', 'merge_new']);
   const isStructuralEvolutionEdge = (edge) => {
     const states = edge.states || [];
-    const labels = states.map((st) => String(st.subtype_label || st.change_type || '')).filter(Boolean);
-    if (labels.length && labels.every((lbl) => /职事分掌|职事合掌|机构职事|官职职事|职事移交|同期共掌/.test(lbl))) return false;
-    if (labels.length && labels.some((lbl) => /改名|改置|拆分|分出|并入|合成|职位/.test(lbl))) return true;
-    if (states.some((st) => st.evolve_kind)) return true;
+    // 优先依据 25 细类规则码判定（避免“增置职位/省罢职位”等标签被正则误判为结构演变边）
     const codes = states.map((st) => Number(st.subtype_code || 0)).filter((c) => c > 0);
-    if (codes.length && codes.every((c) => DUTY_ONLY_SUBTYPES.has(c))) return false;
+    if (codes.length) {
+      if (codes.every((c) => DUTY_ONLY_SUBTYPES.has(c) || c === 18 || c === 19 || c === 24 || c === 25)) return false;
+      return true;
+    }
+    if (states.some((st) => st.evolve_kind)) return true;
+    const labels = states.map((st) => String(st.subtype_label || st.change_type || '')).filter(Boolean);
+    if (labels.length && labels.every((lbl) => /职事分掌|职事合掌|机构职事|官职职事|职事移交|同期共掌|增置职位|省罢职位|员额|品级/.test(lbl))) return false;
+    if (labels.length && labels.some((lbl) => /改名|改置|拆分|分出|并入|合成|职位分拆|职位合并/.test(lbl))) return true;
     return true;
   };
   const isTrunkTransformEdge = (edge) => {
     if (!isStructuralEvolutionEdge(edge)) return false;
     return (edge.states || []).some((st) => {
+      const code = Number(st.subtype_code || 0);
+      if (code > 0) return TRUNK_TRANSFORM_SUBTYPES.has(code);
       if (st.evolve_kind && TRUNK_EVOLVE_KINDS.has(String(st.evolve_kind))) return true;
       const ct = String(st.change_type || '');
       const sl = String(st.subtype_label || '');
-      if (/机构改置|^改置$|整体拆分|合成新机构/.test(ct) || /机构改置|^改置$|整体拆分|合成新机构/.test(sl)) return true;
-      if (ct || sl) return false;
-      const code = Number(st.subtype_code || 0);
-      return TRUNK_TRANSFORM_SUBTYPES.has(code);
+      return /机构改置|^改置$|整体拆分|合成新机构/.test(ct) || /机构改置|^改置$|整体拆分|合成新机构/.test(sl);
     });
   };
   const MAX_RECURSIVE_RELATED = 40;

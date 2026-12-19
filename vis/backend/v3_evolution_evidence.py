@@ -17,12 +17,32 @@ from evolution_atomic import (
     derive_timepoint_classification,
     format_v2_quota,
 )
-from v3_payload_builder import (
-    _build_v3_duty_transfers,
-    _cite_dict,
-    _read_v3_atomic_ops,
-    _time_dict,
+from v3_queries import (
+    build_v3_duty_transfers,
+    fetch_v3_atomic_ops,
+    fetch_v3_citations,
+    fetch_v3_duty_assignments,
+    format_relation_key,
+    is_duty_transfer_id,
+    is_real_relation_id,
+    time_dict,
 )
+from v3_schema import RelationType
+
+
+def _parse_req_rel_id(x: Any) -> int | str | None:
+    if isinstance(x, bool) or x is None:
+        return None
+    if isinstance(x, int):
+        return x
+    s = str(x).strip()
+    if not s:
+        return None
+    if is_duty_transfer_id(s):
+        return s
+    if s.isdigit():
+        return int(s)
+    return None
 
 
 def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any]:
@@ -30,11 +50,11 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
     officials = [int(x) for x in request.get("officials") or []]
     org_set = set(orgs)
     official_set = set(officials)
-    visible = {int(x) for x in request.get("visibleRelations") or [] if isinstance(x, int) or (isinstance(x, str) and x.isdigit())}
-    linked_ids = {int(x) for x in request.get("links") or [] if isinstance(x, int) or (isinstance(x, str) and x.isdigit())}
+    visible = {rid for x in request.get("visibleRelations") or [] if (rid := _parse_req_rel_id(x)) is not None}
+    linked_ids = {rid for x in request.get("links") or [] if (rid := _parse_req_rel_id(x)) is not None}
 
     times_by_id = {
-        int(r["id"]): _time_dict(r)
+        int(r["id"]): time_dict(r)
         for r in con.execute("SELECT * FROM TimeExpressions ORDER BY id")
     }
     events_by_id = {
@@ -55,12 +75,12 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
     }
     canonical_map = {eid: eid for eid in ent_by_id}
 
-    all_ops, ops_by_rel, ops_by_state, ops_by_ev = _read_v3_atomic_ops(con)
+    all_ops, ops_by_rel, ops_by_state, ops_by_da, ops_by_ev = fetch_v3_atomic_ops(con)
 
     # 1. EntityStates for orgs + officials -> point_by_id
     target_eids = sorted(org_set | official_set)
     point_by_id: dict[int, dict[str, Any]] = {}
-    state_by_ev_entity: dict[tuple[int, int], int] = {}
+    states_by_ev_entity: dict[tuple[int, int], list[int]] = defaultdict(list)
     if target_eids:
         ph = ",".join("?" for _ in target_eids)
         for r in con.execute(
@@ -76,7 +96,7 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
             ev_id = int(r["event_id"]) if r["event_id"] is not None else None
             t_obj = times_by_id[int(r["time_id"])]
             if ev_id is not None:
-                state_by_ev_entity.setdefault((ev_id, eid), st_id)
+                states_by_ev_entity[(ev_id, eid)].append(st_id)
             erow = ent_by_id.get(eid) or {}
             st_ops = ops_by_state.get(st_id, [])
             ev_type, cg, ct, rev_status = derive_timepoint_classification(st_ops, r["lifecycle_effect"])
@@ -101,16 +121,39 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
                 "change_review_status": rev_status,
             }
 
-    # 2. Relations relevant to orgs/links/visible
-    relations: dict[int, dict[str, Any]] = {}
-    rel_rows = list(
-        con.execute(
-            """SELECT id, event_id, time_id, subject_entity_id, object_entity_id,
-                      relation_type, edge_action, evolve_kind, control_mode,
-                      staff_role, quota_min, quota_max, quota_text, quota_scope, summary
-               FROM Relations ORDER BY id"""
+    # 仅在 (event_id, entity_id) 唯一对应单个 EntityState 时才绑定，避免同事件多状态误绑
+    state_by_ev_entity: dict[tuple[int, int], int] = {
+        key: sids[0] for key, sids in states_by_ev_entity.items() if len(sids) == 1
+    }
+
+    # 2. Relations relevant to orgs/links/visible (using WHERE filter when scoped)
+    relations: dict[int | str, dict[str, Any]] = {}
+    linked_int_ids = sorted(x for x in linked_ids if is_real_relation_id(x))
+    if target_eids or linked_int_ids:
+        rel_clauses: list[str] = []
+        rel_params: list[Any] = []
+        if target_eids:
+            ph = ",".join("?" for _ in target_eids)
+            rel_clauses.append(f"subject_entity_id IN ({ph}) OR object_entity_id IN ({ph})")
+            rel_params.extend(target_eids)
+            rel_params.extend(target_eids)
+        if linked_int_ids:
+            ph = ",".join("?" for _ in linked_int_ids)
+            rel_clauses.append(f"id IN ({ph})")
+            rel_params.extend(linked_int_ids)
+        rel_rows = list(
+            con.execute(
+                f"""SELECT id, event_id, time_id, subject_entity_id, object_entity_id,
+                           relation_type, edge_action, evolve_kind, control_mode,
+                           staff_role, quota_min, quota_max, quota_text, quota_scope, summary
+                    FROM Relations
+                    WHERE {' OR '.join(rel_clauses)}
+                    ORDER BY id""",
+                rel_params,
+            )
         )
-    )
+    else:
+        rel_rows = []
     for r in rel_rows:
         rid = int(r["id"])
         s_eid = int(r["subject_entity_id"])
@@ -118,9 +161,9 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
         rtype = str(r["relation_type"])
         want = (
             rid in linked_ids
-            or (rtype == "上下级机构" and o_eid in org_set)
-            or (rtype == "编制隶属" and s_eid in org_set and o_eid in official_set)
-            or (rtype in ("前后演变", "兼管") and (s_eid in org_set or o_eid in org_set))
+            or (rtype == RelationType.HIERARCHY and o_eid in org_set)
+            or (rtype == RelationType.STAFFING and s_eid in org_set and o_eid in official_set)
+            or (rtype in (RelationType.EVOLUTION, RelationType.CONCURRENT_CONTROL, RelationType.OFFICE_CONCURRENT) and (s_eid in org_set or o_eid in org_set))
         )
         if not want:
             continue
@@ -161,20 +204,22 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
             "atomic_operations": matched_ops,
         }
 
-    # 3. Dynamic duty transfers directly from DutyAssignments
-    _, duty_change_rels, _ = _build_v3_duty_transfers(
-        con, times_by_id, ent_by_id, canonical_map, state_by_ev_entity
+    # 3. Dynamic duty transfers directly from DutyAssignments + AtomicOperations (stable DT: keys)
+    _, duty_change_rels, _ = build_v3_duty_transfers(
+        con, times_by_id, ent_by_id, canonical_map, state_by_ev_entity, ops_by_ev
     )
     for tr in duty_change_rels:
-        tid = int(tr["id"])
+        tid = tr["id"]
         if visible and tid not in visible and tid not in linked_ids:
             continue
         if tr["source"] not in org_set and tr["target"] not in org_set:
             continue
         ev_id = tr["event_id"]
+        tr_op_ids = set(tr.get("atomicOpIds") or [])
         tr_ops = [
             op for op in ops_by_ev.get(ev_id, [])
-            if op.get("edgeKind") == "E_D" and tr["duty_id"] in (op.get("targetIds") or [])
+            if (tr_op_ids and op["id"] in tr_op_ids)
+            or (not tr_op_ids and op.get("edgeKind") == "E_D" and tr["duty_id"] in (op.get("targetIds") or []))
         ]
         relations[tid] = {
             "id": tid,
@@ -185,8 +230,8 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
             "object_entity_id": tr["target"],
             "time": tr["time"],
             "summary": f"{tr['subtype_label']}：{tr['duty_name']}",
-            "relation_type": "职掌·移交",
-            "relation_subtype": "职掌·移交",
+            "relation_type": RelationType.DUTY_TRANSFER,
+            "relation_subtype": RelationType.DUTY_TRANSFER,
             "edge_action": "evolve",
             "change_group": "职责与职掌变化",
             "change_type": tr["subtype_label"],
@@ -199,6 +244,7 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
             "duty_name": tr["duty_name"],
             "source_da_id": tr["source_da_id"],
             "target_da_id": tr["target_da_id"],
+            "atomicOpIds": [int(op["id"]) for op in tr_ops],
             "staff_quota": None,
             "staff_type": "",
             "atomic_operations": tr_ops,
@@ -224,29 +270,15 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
             op_copy["time"] = ev_info["time"]
         selected_ops.append(op_copy)
 
-    # 5. Citations on EntityStates ('T'), Relations ('R'), DutyAssignments ('DA'), Events ('V')
+    # 5. Citations on EntityStates ('T'), Relations ('R'), DutyAssignments ('DA'), Events ('V', marked scope='event')
     citations: dict[str, list[dict[str, Any]]] = {}
 
-    def fetch_cites(table: str, ids: list[int]) -> dict[int, list[dict[str, Any]]]:
-        out: dict[int, list[dict[str, Any]]] = defaultdict(list)
-        uniq = sorted({int(x) for x in ids if isinstance(x, int)})
-        for i in range(0, len(uniq), 400):
-            part = uniq[i : i + 400]
-            ph = ",".join("?" for _ in part)
-            for row in con.execute(
-                f"SELECT id, target_table, target_id, dict_entry_id, citation, quotation, source_doc_id "
-                f"FROM Citations WHERE target_table = ? AND target_id IN ({ph}) ORDER BY id",
-                [table, *part],
-            ):
-                out[int(row["target_id"])].append(_cite_dict(row))
-        return out
-
-    st_cites = fetch_cites("EntityStates", list(point_by_id.keys()))
+    st_cites = fetch_v3_citations(con, "EntityStates", list(point_by_id.keys()), scope="own")
     for tid, cl in st_cites.items():
         citations[f"T{tid}"] = cl
 
-    real_rids = [rid for rid in relations if rid < 9_000_000]
-    rel_cites = fetch_cites("Relations", real_rids)
+    real_rids = [rid for rid in relations if is_real_relation_id(rid)]
+    rel_cites = fetch_v3_citations(con, "Relations", real_rids, scope="own")
     for rid, cl in rel_cites.items():
         citations[f"R{rid}"] = cl
 
@@ -260,7 +292,7 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
         for op in selected_ops
         if op.get("dutyAssignmentId") is not None
     })
-    da_cites = fetch_cites("DutyAssignments", da_ids)
+    da_cites = fetch_v3_citations(con, "DutyAssignments", da_ids, scope="own")
 
     ev_ids_needed = sorted({
         int(x)
@@ -271,13 +303,14 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
         ]
         if x is not None
     })
-    ev_cites = fetch_cites("Events", ev_ids_needed)
+    ev_cites = fetch_v3_citations(con, "Events", ev_ids_needed, scope="event")
 
     for tid, pt in point_by_id.items():
         if f"T{tid}" not in citations and pt.get("event_id") in ev_cites:
             citations[f"T{tid}"] = list(ev_cites[pt["event_id"]])
     for rid, rel in relations.items():
-        if rid >= 9_000_000:
+        rkey = format_relation_key(rid)
+        if is_duty_transfer_id(rid):
             merged: dict[int, dict[str, Any]] = {}
             for da_id in (rel.get("source_da_id"), rel.get("target_da_id")):
                 for c in da_cites.get(da_id, []):
@@ -286,9 +319,9 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
                 for c in ev_cites[rel["event_id"]]:
                     merged[c["id"]] = c
             if merged:
-                citations[f"R{rid}"] = list(merged.values())
-        elif f"R{rid}" not in citations and rel.get("event_id") in ev_cites:
-            citations[f"R{rid}"] = list(ev_cites[rel["event_id"]])
+                citations[rkey] = list(merged.values())
+        elif rkey not in citations and rel.get("event_id") in ev_cites:
+            citations[rkey] = list(ev_cites[rel["event_id"]])
 
     for op in selected_ops:
         c_list: list[dict[str, Any]] = []
@@ -302,67 +335,73 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
             c_list = list(ev_cites[op["eventId"]])
         op["citations"] = c_list
 
-    # 6. Static & attested org duties directly from DutyAssignments + Duties + TimeExpressions
+    # 6. Static & attested org duties (保留同一 label 的全部 dutyAssignmentIds 与合并引文)
     duty_names = {
         int(r["id"]): str(r["canonical_name"])
         for r in con.execute("SELECT id, canonical_name FROM Duties")
     }
     org_duties: dict[str, list[dict[str, Any]]] = {}
     if orgs:
-        ph = ",".join("?" for _ in orgs)
-        raw_od_rows = list(con.execute(
-            f"""SELECT da.id, da.event_id, da.entity_id, da.duty_id, d.canonical_name, COALESCE(d.category, '') AS cat,
-                       COALESCE(da.is_shared, 0) AS is_shared, COALESCE(da.scope_note, '') AS scope_note,
-                       COALESCE(da.summary, '') AS summary,
-                       te.raw_time, te.year_start, te.year_end, te.month, te.time_type
-                FROM DutyAssignments da
-                JOIN Duties d ON d.id = da.duty_id
-                JOIN TimeExpressions te ON te.id = da.time_id
-                WHERE da.entity_id IN ({ph}) AND da.action = 'attest'
-                ORDER BY COALESCE(da.is_shared, 0) ASC, COALESCE(te.sort_order, 0) ASC, da.id ASC""",
-            orgs,
-        ))
+        raw_od_rows = fetch_v3_duty_assignments(con, orgs, action="attest", order_by_time=True)
         extra_da_ids = sorted({int(r["id"]) for r in raw_od_rows if int(r["id"]) not in da_cites})
         if extra_da_ids:
-            da_cites.update(fetch_cites("DutyAssignments", extra_da_ids))
+            da_cites.update(fetch_v3_citations(con, "DutyAssignments", extra_da_ids, scope="own"))
         extra_ev_ids = sorted({
             int(r["event_id"])
             for r in raw_od_rows
             if r["event_id"] is not None and int(r["event_id"]) not in ev_cites
         })
         if extra_ev_ids:
-            ev_cites.update(fetch_cites("Events", extra_ev_ids))
-        seen_od: set[tuple[int, str]] = set()
+            ev_cites.update(fetch_v3_citations(con, "Events", extra_ev_ids, scope="event"))
+        grouped_od: dict[tuple[int, str], dict[str, Any]] = {}
         for r in raw_od_rows:
-            label = str(r["canonical_name"] or "").strip()
+            label = str(r["duty_name"] or "").strip()
             if not label:
                 continue
             eid = int(r["entity_id"])
-            k = (eid, label)
-            if k in seen_od:
-                continue
-            seen_od.add(k)
             da_id = int(r["id"])
             ev_id = int(r["event_id"]) if r["event_id"] is not None else None
             c_list = list(da_cites.get(da_id) or (ev_cites.get(ev_id) if ev_id is not None else None) or [])
             if c_list:
                 citations[f"DA{da_id}"] = c_list
-            org_duties.setdefault(str(eid), []).append({
-                "dutyId": int(r["duty_id"]),
-                "dutyAssignmentId": da_id,
-                "eventId": ev_id,
-                "label": label,
-                "category": r["cat"],
-                "isShared": bool(r["is_shared"]),
-                "scopeNote": r["scope_note"],
-                "summary": r["summary"],
-                "timepointId": None,
-                "rawTime": r["raw_time"],
-                "timeType": str(r["time_type"] or ""),
-                "yearStart": int(r["year_start"]) if r["year_start"] is not None else None,
-                "yearEnd": int(r["year_end"]) if r["year_end"] is not None else None,
-                "citations": c_list,
-            })
+            k = (eid, label)
+            if k not in grouped_od:
+                entry = {
+                    "dutyId": int(r["duty_id"]),
+                    "dutyAssignmentId": da_id,
+                    "dutyAssignmentIds": [da_id],
+                    "eventId": ev_id,
+                    "eventIds": [ev_id] if ev_id is not None else [],
+                    "label": label,
+                    "category": r["duty_category"],
+                    "isShared": bool(r["is_shared"]),
+                    "scopeNote": r["scope_note"],
+                    "summary": r["summary"],
+                    "timepointId": None,
+                    "rawTime": r["raw_time"],
+                    "timeType": str(r["time_type"] or ""),
+                    "yearStart": int(r["year_start"]) if r["year_start"] is not None else None,
+                    "yearEnd": int(r["year_end"]) if r["year_end"] is not None else None,
+                    "month": int(r["month"]) if r["month"] is not None else None,
+                    "atomicOpIds": [int(op["id"]) for op in ops_by_da.get(da_id, [])],
+                    "citations": list(c_list),
+                }
+                grouped_od[k] = entry
+                org_duties.setdefault(str(eid), []).append(entry)
+            else:
+                existing = grouped_od[k]
+                if da_id not in existing["dutyAssignmentIds"]:
+                    existing["dutyAssignmentIds"].append(da_id)
+                if ev_id is not None and ev_id not in existing["eventIds"]:
+                    existing["eventIds"].append(ev_id)
+                for op in ops_by_da.get(da_id, []):
+                    if int(op["id"]) not in existing["atomicOpIds"]:
+                        existing["atomicOpIds"].append(int(op["id"]))
+                seen_cid = {c["id"] for c in existing["citations"]}
+                for c in c_list:
+                    if c["id"] not in seen_cid:
+                        existing["citations"].append(c)
+                        seen_cid.add(c["id"])
 
     # 7. DataConflicts
     data_conflicts: list[dict[str, Any]] = []
@@ -389,7 +428,10 @@ def read_v3_evolution_evidence(con: sqlite3.Connection, request: dict[str, Any])
         "unresolvedTransferIds": [],
         "atomicOperations": selected_ops,
         "timepoints": sorted(point_by_id.values(), key=lambda r: r["id"]),
-        "relations": sorted(relations.values(), key=lambda r: r["id"]),
+        "relations": sorted(
+            relations.values(),
+            key=lambda r: (0, int(r["id"])) if isinstance(r["id"], int) and not isinstance(r["id"], bool) else (1, str(r["id"])),
+        ),
         "citations": citations,
         "buildRecords": {},
         "dataConflicts": data_conflicts,

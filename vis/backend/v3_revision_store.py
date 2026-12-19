@@ -415,8 +415,16 @@ class V3RevisionStore:
                     else:
                         rid = _resolve_id(tid_str, tmp_map, field_name="target_id")
                         _check_zero_provenance_loss("Entities", rid)
+                        dc_row = conn.execute(
+                            "SELECT id FROM DataConflicts WHERE entity_id = ? LIMIT 1",
+                            (rid,),
+                        ).fetchone()
+                        if dc_row:
+                            raise RevisionError(
+                                f"Entities#{rid} 仍关联未处理的冲突台账 DataConflicts#{dc_row[0]}，请先显式迁出或处置后再删除",
+                                code="PROVENANCE_REMAINING",
+                            )
                         conn.execute("DELETE FROM EntityAliases WHERE entity_id=?", (rid,))
-                        conn.execute("DELETE FROM DataConflicts WHERE entity_id=?", (rid,))
                         conn.execute("DELETE FROM Entities WHERE id=?", (rid,))
                         realized.append({**op, "realized_id": rid})
 
@@ -728,14 +736,45 @@ class V3RevisionStore:
         fk = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk:
             raise RevisionError(f"外键校验失败：{fk[:3]}", code="FK_VIOLATION")
-        # Hierarchy cycle check on positive edges
-        pos = {
-            (int(r[0]), int(r[1]))
-            for r in conn.execute("SELECT DISTINCT subject_entity_id, object_entity_id FROM Relations WHERE relation_type='上下级机构' AND edge_action IN ('attach','attest')").fetchall()
-        }
-        for a, b in pos:
-            if (b, a) in pos:
-                raise RevisionError(f"上下级机构循环套框：实体 #{a} ↔ #{b}", code="HIERARCHY_CYCLE")
+        # Hierarchy cycle check on positive edges (3-color DFS detects cycles of any length >= 2)
+        adj: dict[int, list[int]] = defaultdict(list)
+        nodes: set[int] = set()
+        for a, b in conn.execute(
+            "SELECT DISTINCT subject_entity_id, object_entity_id FROM Relations "
+            "WHERE relation_type='上下级机构' AND edge_action IN ('attach','attest')"
+        ).fetchall():
+            u, v = int(a), int(b)
+            adj[u].append(v)
+            nodes.add(u)
+            nodes.add(v)
+        # 0 = unvisited, 1 = visiting (on stack), 2 = visited
+        color: dict[int, int] = {}
+        stack: list[int] = []
+        for start in sorted(nodes):
+            if color.get(start, 0) != 0:
+                continue
+            call_stack: list[tuple[int, int]] = [(start, 0)]
+            color[start] = 1
+            stack.append(start)
+            while call_stack:
+                node, idx = call_stack[-1]
+                nbrs = adj.get(node, ())
+                if idx < len(nbrs):
+                    call_stack[-1] = (node, idx + 1)
+                    nxt = nbrs[idx]
+                    c = color.get(nxt, 0)
+                    if c == 1:
+                        cyc_start = stack.index(nxt) if nxt in stack else 0
+                        cyc = " → ".join(f"#{x}" for x in [*stack[cyc_start:], nxt])
+                        raise RevisionError(f"上下级机构循环套框：{cyc}", code="HIERARCHY_CYCLE")
+                    if c == 0:
+                        color[nxt] = 1
+                        stack.append(nxt)
+                        call_stack.append((nxt, 0))
+                else:
+                    color[node] = 2
+                    stack.pop()
+                    call_stack.pop()
         # Zero orphan Citations across all 7 base fact tables
         for tbl in ("Entities", "EntityAliases", "Events", "EntityStates", "Relations", "DutyAssignments", "DutyEvolutions"):
             orph = conn.execute(
@@ -993,13 +1032,18 @@ class V3RevisionStore:
             # 1. Mandatory SQLite online backup BEFORE mutating main V3 DB!
             _online_backup(self.entries_db, self.rollback_backup_path)
 
-            # 2. ACID replay directly onto self.entries_db
+            # 2. ACID replay directly onto self.entries_db with invariant gate inside transaction
             with closing(sqlite3.connect(str(self.entries_db), timeout=30)) as econn:
                 econn.row_factory = sqlite3.Row
                 econn.execute("PRAGMA foreign_keys = ON")
                 econn.execute("BEGIN IMMEDIATE")
-                realized = self._replay_on_sqlite(econn, ops)
-                econn.commit()
+                try:
+                    realized = self._replay_on_sqlite(econn, ops)
+                    self._verify_v3_invariants(econn)
+                    econn.commit()
+                except Exception:
+                    econn.rollback()
+                    raise
                 fp = _db_fingerprint(econn)
 
             # 3. Save post-commit snapshot for deterministic restore()

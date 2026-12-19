@@ -47,8 +47,20 @@ from normalize_times import (  # noqa: E402
     REFERENCE_SOURCES,
     SONG_EMPEROR_REIGNS,
 )
+from v3_queries import (  # noqa: E402
+    build_v3_duty_transfers,
+    fetch_v3_atomic_ops,
+    fetch_v3_duty_assignments,
+    format_v3_citation,
+    time_dict,
+)
+from v3_schema import (  # noqa: E402
+    EdgeAction,
+    HIERARCHY_RELATION_TYPES,
+    RelationType,
+)
 
-HIERARCHY_RELATION_TYPES = ("上下级机构", "官职上下级")
+PAYLOAD_SCHEMA_VERSION = 3
 
 V3_CITATION_PREFIX = {
     "Entities": "E",
@@ -60,32 +72,11 @@ V3_CITATION_PREFIX = {
     "EntityAliases": "A",
 }
 
-SYNTHETIC_DUTY_EDGE_BASE = 9_000_000
-
 
 def _connect_ro(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
-
-
-def _time_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": int(row["id"]),
-        "raw_time": str(row["raw_time"] or ""),
-        "time": str(row["raw_time"] or ""),
-        "time_type": str(row["time_type"] or "undated"),
-        "year_start": row["year_start"],
-        "year_end": row["year_end"],
-        "month": row["month"],
-        "day": row["day"],
-        "is_leap_month": bool(row["is_leap_month"]),
-        "end_month": row["end_month"],
-        "end_day": row["end_day"],
-        "end_is_leap_month": bool(row["end_is_leap_month"]),
-        "sort_order": row["sort_order"],
-        "parse_note": row["parse_note"],
-    }
 
 
 def _period_from_time(t: dict[str, Any]) -> list[dict[str, Any]]:
@@ -103,57 +94,13 @@ def _period_from_time(t: dict[str, Any]) -> list[dict[str, Any]]:
     }]
 
 
-def _cite_dict(row: sqlite3.Row) -> dict[str, Any]:
-    did = int(row["dict_entry_id"]) if row["dict_entry_id"] is not None else None
-    return {
-        "id": int(row["id"]),
-        "dict_entry_id": did,
-        "citation": row["citation"] or "",
-        "quotation": row["quotation"] or "",
-        "source_doc_id": row["source_doc_id"],
-        "note": f"dict_entry_id={did}" if did is not None else "",
-    }
-
-
 def _read_v3_atomic_ops(conn: sqlite3.Connection) -> tuple[
     list[dict[str, Any]],
     dict[int, list[dict[str, Any]]],
     dict[int, list[dict[str, Any]]],
     dict[int, list[dict[str, Any]]],
 ]:
-    all_ops: list[dict[str, Any]] = []
-    by_rel: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    by_state: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    by_ev: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for r in conn.execute(
-        """SELECT id, event_id, state_id, relation_id, duty_assignment_id, duty_evolution_id,
-                  axis, op, edge_kind, subtype_code, subtype_label,
-                  source_ids_json, target_ids_json, payload_json
-           FROM AtomicOperations ORDER BY id"""
-    ):
-        op = {
-            "id": int(r["id"]),
-            "eventId": int(r["event_id"]),
-            "timepointId": int(r["state_id"]) if r["state_id"] is not None else None,
-            "stateId": int(r["state_id"]) if r["state_id"] is not None else None,
-            "relationId": int(r["relation_id"]) if r["relation_id"] is not None else None,
-            "dutyAssignmentId": int(r["duty_assignment_id"]) if r["duty_assignment_id"] is not None else None,
-            "dutyEvolutionId": int(r["duty_evolution_id"]) if r["duty_evolution_id"] is not None else None,
-            "axis": r["axis"],
-            "op": r["op"],
-            "edgeKind": r["edge_kind"],
-            "subtypeCode": int(r["subtype_code"]) if r["subtype_code"] is not None else None,
-            "subtypeLabel": r["subtype_label"] or "",
-            "sourceIds": json.loads(r["source_ids_json"] or "[]"),
-            "targetIds": json.loads(r["target_ids_json"] or "[]"),
-            "payload": json.loads(r["payload_json"] or "{}"),
-        }
-        all_ops.append(op)
-        if op["relationId"] is not None:
-            by_rel[op["relationId"]].append(op)
-        if op["stateId"] is not None:
-            by_state[op["stateId"]].append(op)
-        by_ev[op["eventId"]].append(op)
+    all_ops, by_rel, by_state, _by_da, by_ev = fetch_v3_atomic_ops(conn)
     return all_ops, by_rel, by_state, by_ev
 
 
@@ -163,145 +110,17 @@ def _build_v3_duty_transfers(
     entities_by_id: dict[int, dict[str, Any]],
     canonical_map: dict[int, int],
     state_by_ev_entity: dict[tuple[int, int], int],
+    ops_by_ev: dict[int, list[dict[str, Any]]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Build dynamic duty transfer & co-duty edges directly from V3 `DutyAssignments` + `TimeExpressions`."""
-    rows = conn.execute(
-        """SELECT da.id, da.event_id, da.time_id, da.entity_id, da.duty_id,
-                  da.action, da.is_shared, da.scope_note, da.summary,
-                  d.canonical_name AS duty_name, d.category AS duty_category
-           FROM DutyAssignments da
-           JOIN Duties d ON d.id = da.duty_id
-           WHERE da.event_id IS NOT NULL
-           ORDER BY da.id"""
-    ).fetchall()
+    return build_v3_duty_transfers(conn, times_by_id, entities_by_id, canonical_map, state_by_ev_entity, ops_by_ev)
 
-    by_ev_duty: dict[tuple[int, int], list[sqlite3.Row]] = defaultdict(list)
-    for r in rows:
-        by_ev_duty[(int(r["event_id"]), int(r["duty_id"]))].append(r)
 
-    evo_edges: list[dict[str, Any]] = []
-    change_rels: list[dict[str, Any]] = []
-    tl_rels: list[dict[str, Any]] = []
-    seq = 0
+def _time_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return time_dict(row)
 
-    for (ev_id, duty_id), grp in sorted(by_ev_duty.items()):
-        by_ent: dict[int, sqlite3.Row] = {}
-        for r in grp:
-            eid = canonical_map.get(int(r["entity_id"]), int(r["entity_id"]))
-            by_ent.setdefault(eid, r)
-        if len(by_ent) < 2:
-            continue
 
-        is_shared = any(int(r["is_shared"] or 0) == 1 for r in grp)
-        duty_name = str(grp[0]["duty_name"] or "")
-        duty_cat = str(grp[0]["duty_category"] or "")
-        first_eid = next(iter(by_ent))
-        is_office = entities_by_id.get(first_eid, {}).get("type") == "官职"
-        subtype_code = 17 if is_office else 15
-        if is_shared:
-            subtype_label = "官职同期共掌" if is_office else "机构同期共掌"
-            sub_variant = "17b_shared" if is_office else "15b_shared"
-        else:
-            subtype_label = "官职职事移交" if is_office else "机构职事移交"
-            sub_variant = "17a_transfer" if is_office else "15a_transfer"
-
-        pairs: list[tuple[sqlite3.Row, sqlite3.Row]] = []
-        if is_shared:
-            ordered = list(by_ent.values())
-            for i in range(len(ordered) - 1):
-                for j in range(i + 1, len(ordered)):
-                    pairs.append((ordered[i], ordered[j]))
-        else:
-            givers = [r for r in by_ent.values() if r["action"] == "revoke"]
-            receivers = [r for r in by_ent.values() if r["action"] == "assign"]
-            for g in givers:
-                for rc in receivers:
-                    if canonical_map.get(int(g["entity_id"]), int(g["entity_id"])) != canonical_map.get(int(rc["entity_id"]), int(rc["entity_id"])):
-                        pairs.append((g, rc))
-
-        for src_r, tgt_r in pairs:
-            seq += 1
-            syn_id = SYNTHETIC_DUTY_EDGE_BASE + seq
-            s_eid = canonical_map.get(int(src_r["entity_id"]), int(src_r["entity_id"]))
-            t_eid = canonical_map.get(int(tgt_r["entity_id"]), int(tgt_r["entity_id"]))
-            t_obj = times_by_id[int(src_r["time_id"])]
-            periods = _period_from_time(t_obj)
-            sub_st = state_by_ev_entity.get((ev_id, s_eid))
-            obj_st = state_by_ev_entity.get((ev_id, t_eid))
-
-            evo_edges.append({
-                "id": syn_id,
-                "source": s_eid,
-                "target": t_eid,
-                "periods": periods,
-                "states": [{
-                    "id": syn_id,
-                    "event_id": ev_id,
-                    "time": t_obj,
-                    "edge_action": "evolve",
-                    "subject_timepoint_id": sub_st,
-                    "object_timepoint_id": obj_st,
-                    "change_type": subtype_label,
-                    "subtype_code": subtype_code,
-                    "subtype_label": subtype_label,
-                    "relation_subtype": "职掌·移交",
-                    "is_shared": is_shared,
-                    "sub_variant": sub_variant,
-                    "duty_id": duty_id,
-                    "duty_name": duty_name,
-                    "duty_category": duty_cat,
-                    "source_da_id": int(src_r["id"]),
-                    "target_da_id": int(tgt_r["id"]),
-                }],
-            })
-            change_rels.append({
-                "id": syn_id,
-                "event_id": ev_id,
-                "source": s_eid,
-                "target": t_eid,
-                "source_timepoint_id": sub_st,
-                "target_timepoint_id": obj_st,
-                "time": t_obj,
-                "relation_type": "职掌·移交",
-                "relation_subtype": "职掌·移交",
-                "change_group": "职责与职掌变化",
-                "change_type": subtype_label,
-                "change_review_status": "auto_v3",
-                "subtype_code": subtype_code,
-                "subtype_label": subtype_label,
-                "is_shared": is_shared,
-                "sub_variant": sub_variant,
-                "duty_id": duty_id,
-                "duty_name": duty_name,
-                "source_da_id": int(src_r["id"]),
-                "target_da_id": int(tgt_r["id"]),
-            })
-            tl_rels.append({
-                "id": syn_id,
-                "event_id": ev_id,
-                "subject_id": sub_st,
-                "object_id": obj_st,
-                "subject_entity_id": s_eid,
-                "object_entity_id": t_eid,
-                "time": t_obj,
-                "relation_type": "职掌·移交",
-                "relation_subtype": "职掌·移交",
-                "edge_action": "evolve",
-                "axis": "C",
-                "op": "Assign" if is_shared else "Revoke",
-                "edge_kind": "E_D",
-                "subtype_code": subtype_code,
-                "subtype_label": subtype_label,
-                "is_shared": is_shared,
-                "sub_variant": sub_variant,
-                "duty_id": duty_id,
-                "duty_name": duty_name,
-                "change_group": "职责与职掌变化",
-                "change_type": subtype_label,
-                "change_review_status": "auto_v3",
-            })
-
-    return evo_edges, change_rels, tl_rels
+def _cite_dict(row: sqlite3.Row, *, dict_meta_by_id: dict[int, dict[str, Any]] | None = None, scope: str = "own") -> dict[str, Any]:
+    return format_v3_citation(row, dict_meta_by_id=dict_meta_by_id, scope=scope)
 
 
 def build_v3_payload_from_connections(
@@ -404,7 +223,7 @@ def build_v3_payload_from_connections(
 
     # EntityStates -> payload["timepoints"]
     timepoints: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    state_by_ev_entity: dict[tuple[int, int], int] = {}
+    states_by_ev_entity: dict[tuple[int, int], list[int]] = defaultdict(list)
     for r in entries.execute(
         """SELECT id, entity_id, time_id, event_id, summary, lifecycle_effect,
                   duty_state, office_role, personnel_track, grade, appointment_note
@@ -416,13 +235,15 @@ def build_v3_payload_from_connections(
         ev_id = int(r["event_id"]) if r["event_id"] is not None else None
         t_obj = times_by_id[int(r["time_id"])]
         if ev_id is not None:
-            state_by_ev_entity.setdefault((ev_id, ceid), st_id)
+            states_by_ev_entity[(ev_id, ceid)].append(st_id)
         matched_ops = aos_by_state.get(st_id, [])
         ev_type, cg, ct, rev_status = derive_timepoint_classification(matched_ops, r["lifecycle_effect"])
         tp = {
             "id": st_id,
             "entity_id": ceid,
             "event_id": ev_id,
+            "time_id": int(r["time_id"]),
+            "atomicOpIds": [int(op["id"]) for op in matched_ops],
             "time": t_obj["raw_time"],
             "raw_time": t_obj["raw_time"],
             "event": r["summary"] or (events_by_id[ev_id]["summary"] if ev_id in events_by_id else ""),
@@ -457,9 +278,15 @@ def build_v3_payload_from_connections(
     for eid_str, tlist in timepoints.items():
         tlist.sort(key=lambda x: (x["sort_order"] is None, x["sort_order"] or 0, x["id"]))
 
+    # 仅在 (event_id, entity_id) 唯一对应单个 EntityState 时才绑定，多状态时不盲取第一条
+    state_by_ev_entity: dict[tuple[int, int], int] = {
+        key: sids[0] for key, sids in states_by_ev_entity.items() if len(sids) == 1
+    }
+
     # Relations -> hierarchyEdges, staffEdges, evolutionEdges, collectiveInstanceEdges, changeRelations, timelineRelations
     timeline_relations: list[dict[str, Any]] = []
     edges_by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    dropped_self_relations: list[int] = []
 
     for r in entries.execute(
         """SELECT id, event_id, time_id, subject_entity_id, object_entity_id,
@@ -476,6 +303,7 @@ def build_v3_payload_from_connections(
         subj = canonical_map.get(raw_subj, raw_subj)
         obj = canonical_map.get(raw_obj, raw_obj)
         if subj == obj:
+            dropped_self_relations.append(rid)
             continue
 
         rel_type = str(r["relation_type"])
@@ -495,6 +323,8 @@ def build_v3_payload_from_connections(
         tl_row = {
             "id": rid,
             "event_id": ev_id,
+            "time_id": int(r["time_id"]),
+            "atomicOpIds": [int(op["id"]) for op in matched_ops],
             "subject_id": sub_st,
             "object_id": obj_st,
             "subject_entity_id": subj,
@@ -564,6 +394,8 @@ def build_v3_payload_from_connections(
             hierarchy_by_key[key]["states"].append({
                 "id": r["id"],
                 "event_id": r["event_id"],
+                "time_id": r["time_id"],
+                "atomicOpIds": list(r.get("atomicOpIds") or []),
                 "time": r["time"],
                 "edge_action": r["edge_action"],
                 "control_mode": r["control_mode"],
@@ -571,7 +403,7 @@ def build_v3_payload_from_connections(
                 "subject_timepoint_id": r["subject_id"],
                 "object_timepoint_id": r["object_id"],
             })
-            if r["edge_action"] != "detach":
+            if r["edge_action"] != EdgeAction.DETACH:
                 for p in _period_from_time(r["time"]):
                     if p not in hierarchy_by_key[key]["periods"]:
                         hierarchy_by_key[key]["periods"].append(p)
@@ -579,7 +411,7 @@ def build_v3_payload_from_connections(
 
     # Staff edges (preserving edge_action & quota & time natively!)
     staff_by_key: dict[tuple[int, int, str, str], dict[str, Any]] = {}
-    for r in edges_by_type.get("编制隶属", []):
+    for r in edges_by_type.get(RelationType.STAFFING, []):
         sq = r["staff_quota"] if r["staff_quota"] is not None else ""
         st = r["staff_type"] or ""
         key = (r["subject_entity_id"], r["object_entity_id"], sq, st)
@@ -596,13 +428,15 @@ def build_v3_payload_from_connections(
         staff_by_key[key]["states"].append({
             "id": r["id"],
             "event_id": r["event_id"],
+            "time_id": r["time_id"],
+            "atomicOpIds": list(r.get("atomicOpIds") or []),
             "time": r["time"],
             "edge_action": r["edge_action"],
             "summary": r["summary"],
             "subject_timepoint_id": r["subject_id"],
             "object_timepoint_id": r["object_id"],
         })
-        if r["edge_action"] != "revoke":
+        if r["edge_action"] != EdgeAction.REVOKE:
             for p in _period_from_time(r["time"]):
                 if p not in staff_by_key[key]["periods"]:
                     staff_by_key[key]["periods"].append(p)
@@ -611,7 +445,7 @@ def build_v3_payload_from_connections(
     # Evolution edges
     evolution_edges: list[dict[str, Any]] = []
     change_relations: list[dict[str, Any]] = []
-    for r in edges_by_type.get("前后演变", []):
+    for r in edges_by_type.get(RelationType.EVOLUTION, []):
         evolution_edges.append({
             "id": r["id"],
             "source": r["subject_entity_id"],
@@ -620,6 +454,8 @@ def build_v3_payload_from_connections(
             "states": [{
                 "id": r["id"],
                 "event_id": r["event_id"],
+                "time_id": r["time_id"],
+                "atomicOpIds": list(r.get("atomicOpIds") or []),
                 "time": r["time"],
                 "edge_action": r["edge_action"],
                 "evolve_kind": r["evolve_kind"],
@@ -649,9 +485,10 @@ def build_v3_payload_from_connections(
             "change_review_status": r["change_review_status"],
         })
 
-    # Dynamic duty transfers directly from DutyAssignments!
-    duty_evo, duty_change, duty_tl = _build_v3_duty_transfers(
-        entries, times_by_id, entities_by_id, canonical_map, state_by_ev_entity
+    # Dynamic duty transfers directly from DutyAssignments + compiled AtomicOperations (stable DT: keys)
+    _, _, _, _, aos_by_ev_full = fetch_v3_atomic_ops(entries)
+    duty_evo, duty_change, duty_tl = build_v3_duty_transfers(
+        entries, times_by_id, entities_by_id, canonical_map, state_by_ev_entity, aos_by_ev_full
     )
     evolution_edges.extend(duty_evo)
     change_relations.extend(duty_change)
@@ -682,7 +519,7 @@ def build_v3_payload_from_connections(
         ):
             pref = V3_CITATION_PREFIX.get(str(r["target_table"]))
             if pref:
-                citations.setdefault(f"{pref}{int(r['target_id'])}", []).append(_cite_dict(r))
+                citations.setdefault(f"{pref}{int(r['target_id'])}", []).append(_cite_dict(r, dict_meta_by_id=dict_by_id))
 
     # Institution 5-category + virtual group classification
     category_counts: dict[str, int] = {}
@@ -743,40 +580,42 @@ def build_v3_payload_from_connections(
     dictionary_payload = {t: v for t, v in dict_rows.items() if t in entity_titles}
 
     duty_assignments: list[dict[str, Any]] = []
-    for r in entries.execute(
-        """SELECT da.id, da.event_id, da.entity_id, da.duty_id, da.action,
-                  COALESCE(da.is_shared, 0) AS is_shared, COALESCE(da.scope_note, '') AS scope_note,
-                  COALESCE(da.summary, '') AS summary,
-                  d.canonical_name AS duty_name, COALESCE(d.category, '') AS category,
-                  te.raw_time, te.time_type, te.year_start, te.year_end, te.sort_order
-           FROM DutyAssignments da
-           JOIN Duties d ON d.id = da.duty_id
-           JOIN TimeExpressions te ON te.id = da.time_id
-           ORDER BY COALESCE(te.sort_order, 999999999), da.id"""
-    ):
+    ao_ids_by_da: dict[int, list[int]] = defaultdict(list)
+    for op in all_ops:
+        if op.get("dutyAssignmentId") is not None:
+            ao_ids_by_da[int(op["dutyAssignmentId"])].append(int(op["id"]))
+    for r in fetch_v3_duty_assignments(entries, order_by_time=True):
+        da_id = int(r["id"])
         duty_assignments.append({
-            "id": int(r["id"]),
+            "id": da_id,
             "event_id": int(r["event_id"]) if r["event_id"] is not None else None,
+            "time_id": int(r["time_id"]),
             "entity_id": int(r["entity_id"]),
             "duty_id": int(r["duty_id"]),
             "duty_name": str(r["duty_name"] or ""),
-            "category": str(r["category"] or ""),
+            "category": str(r["duty_category"] or ""),
             "action": str(r["action"] or "attest"),
             "is_shared": bool(r["is_shared"]),
             "scope_note": str(r["scope_note"] or ""),
             "summary": str(r["summary"] or ""),
+            "atomicOpIds": ao_ids_by_da.get(da_id, []),
+            "citations": citations.get(f"DA{da_id}", []) if include_details else [],
             "time": {
+                "id": int(r["time_id"]),
                 "raw_time": r["raw_time"] or "",
                 "time": r["raw_time"] or "",
                 "time_type": r["time_type"] or "",
                 "year_start": int(r["year_start"]) if r["year_start"] is not None else None,
                 "year_end": int(r["year_end"]) if r["year_end"] is not None else None,
+                "month": int(r["month"]) if r["month"] is not None else None,
+                "day": int(r["day"]) if r["day"] is not None else None,
+                "is_leap_month": bool(r["is_leap_month"]),
                 "sort_order": int(r["sort_order"]) if r["sort_order"] is not None else None,
             },
         })
 
     return {
-        "schemaVersion": 3,
+        "schemaVersion": PAYLOAD_SCHEMA_VERSION,
         "entities": entities,
         "timepoints": dict(timepoints),
         "timelineRelations": timeline_relations,
@@ -792,7 +631,9 @@ def build_v3_payload_from_connections(
         "dictionary": dictionary_payload,
         "dictionaryDefinitions": {t: v for t, v in dictionary_definitions.items() if t in entity_titles},
         "meta": {
-            "schemaVersion": 3,
+            "schemaVersion": PAYLOAD_SCHEMA_VERSION,
+            "payloadSchemaVersion": PAYLOAD_SCHEMA_VERSION,
+            "droppedSelfRelations": dropped_self_relations,
             "entities": len(entities),
             "hierarchyEdges": len(hierarchy_edges),
             "staffEdges": len(staff_edges),

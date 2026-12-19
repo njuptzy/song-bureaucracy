@@ -145,8 +145,10 @@ export function checkEvolutionData(raw) {
   const linkById = new Map();
   for (const link of [...(raw.allLinks || []), ...(raw.links || [])]) {
     if (!link) continue;
-    const lid = link.id != null ? Number(link.id) : null;
-    const key = lid != null && Number.isFinite(lid) ? `id:${lid}` : `${link.source}->${link.target}@${linkMoment(link)}:${normKind(link)}`;
+    const rawId = link.id;
+    const isDt = typeof rawId === "string" && rawId.startsWith("DT:");
+    const lid = !isDt && rawId != null ? Number(rawId) : null;
+    const key = isDt ? `dt:${rawId}` : (lid != null && Number.isFinite(lid) ? `id:${lid}` : `${link.source}->${link.target}@${linkMoment(link)}:${normKind(link)}`);
     const prev = linkById.get(key);
     if (!prev || (!prev.semanticKind && link.semanticKind)) linkById.set(key, link);
   }

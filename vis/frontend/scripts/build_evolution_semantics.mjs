@@ -667,6 +667,7 @@ export function correctDirectData(original, core, evidence) {
     const t = row.time && typeof row.time === "object" ? row.time : {};
     return {
       id: null,
+      virtual: true,
       entity_id: entityId,
       event_id: row.event_id ?? null,
       time: t.raw_time || t.time || "",
@@ -678,19 +679,21 @@ export function correctDirectData(original, core, evidence) {
       citations: [],
     };
   };
+  const relEvidenceKeyOf = (id) => (typeof id === "string" && id.startsWith("DT:") ? id : `R${id}`);
   const relations = new Map();
   for (const row of evidence.relations) {
     const sourcePoint = (row.subject_id != null ? points.get(row.subject_id) : null)
       || (row.time && row.subject_entity_id != null ? virtualRelationPoint(row, row.subject_entity_id) : null);
     const targetPoint = (row.object_id != null ? points.get(row.object_id) : null)
       || (row.time && row.object_entity_id != null ? virtualRelationPoint(row, row.object_entity_id) : null);
-    if (!sourcePoint || !targetPoint) throw new Error(`R${row.id} 缺少端点时间点`);
+    if (!sourcePoint || !targetPoint) throw new Error(`${relEvidenceKeyOf(row.id)} 缺少端点时间点`);
     const basis = relationTemporalBasis(sourcePoint, targetPoint);
     const actions = (row.atomic_operations || []).map(op => actionsById.get(op.id)).filter(Boolean);
     const eventIds = new Set(actions.map(op => op.eventId).filter(id => id != null));
     const codes = new Set(actions.map(op => op.subtypeCode).filter(code => code != null));
     const code = row.subtype_code ?? (codes.size === 1 ? [...codes][0] : null);
     const first = actions.find(op => op.subtypeCode === code);
+    const rKey = relEvidenceKeyOf(row.id);
     relations.set(row.id, {
       id: row.id, edgeAction: row.edge_action, relationType: row.relation_type, relationSubtype: row.relation_subtype || null,
       changeGroup: row.change_group || "", changeType: row.change_type || "", changeReviewStatus: row.change_review_status || "",
@@ -700,16 +703,19 @@ export function correctDirectData(original, core, evidence) {
       sourcePoint, targetPoint, sourceTime: timeOf(sourcePoint), targetTime: timeOf(targetPoint),
       factVersion: factVersion([row.subject_id ?? row.subject_entity_id, row.object_id ?? row.object_entity_id, row.relation_type, row.edge_action,
         row.relation_subtype, row.event_id, code, pointVersion(sourcePoint), pointVersion(targetPoint)],
-        evidence.citations[`R${row.id}`] || []),
-      citations: evidence.citations[`R${row.id}`] || [],
-      buildRecords: evidence.buildRecords?.[`R${row.id}`] || [], evidenceKey: `R${row.id}`,
+        evidence.citations[rKey] || []),
+      citations: evidence.citations[rKey] || [],
+      buildRecords: evidence.buildRecords?.[rKey] || [], evidenceKey: rKey,
       staffQuota: row.staff_quota, staffType: row.staff_type, dutyName: row.duty_name || "",
-      atomicOperations: actions, eventId: row.event_id ?? (eventIds.size === 1 ? [...eventIds][0] : null), dutyId: row.duty_id ?? null,
+      atomicOperations: actions,
+      atomicOpIds: actions.map((op) => op.id),
+      eventId: row.event_id ?? (eventIds.size === 1 ? [...eventIds][0] : null), dutyId: row.duty_id ?? null,
+      sourceDaId: row.source_da_id ?? null, targetDaId: row.target_da_id ?? null,
       ...(code ? { subtypeCode: Number(code), subtypeLabel: row.subtype_label || first?.subtypeLabel || "", atomicAxis: first?.axis || "", atomicOp: first?.op || "" } : {}),
       timeBasis: basis,
     });
   }
-  out.relationEvidence = Object.fromEntries([...relations].map(([id, relation]) => [`R${id}`, relation]));
+  out.relationEvidence = Object.fromEntries([...relations].map(([id, relation]) => [relEvidenceKeyOf(id), relation]));
   if (Array.isArray(evidence.dataConflicts) && evidence.dataConflicts.length) {
     out.dataConflicts = evidence.dataConflicts;
   }
@@ -885,7 +891,10 @@ export function correctDirectData(original, core, evidence) {
           mergedDuties.push({
             dutyId: item.dutyId,
             ...(item.dutyAssignmentId != null ? { dutyAssignmentId: item.dutyAssignmentId } : {}),
+            ...(Array.isArray(item.dutyAssignmentIds) && item.dutyAssignmentIds.length ? { dutyAssignmentIds: item.dutyAssignmentIds } : {}),
             ...(item.eventId != null ? { eventId: item.eventId } : {}),
+            ...(Array.isArray(item.eventIds) && item.eventIds.length ? { eventIds: item.eventIds } : {}),
+            ...(Array.isArray(item.atomicOpIds) && item.atomicOpIds.length ? { atomicOpIds: item.atomicOpIds } : {}),
             label: item.label,
             category: item.category || "",
             isShared: Boolean(item.isShared),

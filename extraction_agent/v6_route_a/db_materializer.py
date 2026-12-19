@@ -321,8 +321,23 @@ def validate_quotes(
 class RouteAMaterializer:
     """Executes skeleton entities + batch JSON ops into a strict V2 10-table SQLite database."""
 
-    def __init__(self, out_db: Path, dict_entries: dict[int, dict[str, Any]], entry_blobs: dict[int, str]):
-        self.out_db = Path(out_db)
+    def __init__(
+        self,
+        out_db: Path,
+        dict_entries: dict[int, dict[str, Any]],
+        entry_blobs: dict[int, str],
+        *,
+        overwrite: bool = False,
+    ):
+        self.out_db = Path(out_db).resolve()
+        if self.out_db.exists():
+            if not overwrite:
+                raise FileExistsError(f"目标数据库已存在，拒绝覆盖（如需覆盖请显式传 overwrite=True/--overwrite）: {self.out_db}")
+            repo_output = (Path(__file__).resolve().parents[2] / "output").resolve()
+            if repo_output not in self.out_db.parents and "tmp" not in str(self.out_db).lower() and "pytest" not in str(self.out_db).lower():
+                raise PermissionError(f"出于数据保护，仅允许在 output/ 或临时目录下覆盖重建数据库: {self.out_db}")
+            if "baseline_before_curation" in self.out_db.name or self.out_db.name == "song_bureaucracy_v2.db":
+                raise PermissionError(f"拒绝覆盖受保护基线或主工作库: {self.out_db}")
         self.out_db.parent.mkdir(parents=True, exist_ok=True)
         for p in (self.out_db, Path(str(self.out_db) + "-wal"), Path(str(self.out_db) + "-shm")):
             if p.exists():

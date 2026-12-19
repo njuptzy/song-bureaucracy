@@ -255,6 +255,41 @@ CREATE INDEX idx_v3_conflicts_entity ON DataConflicts(entity_id);
 
 # 时间表达统一委托 `vis.backend.normalize_times.parse_v3_raw_time`（单一真源 `vis/shared/era_ranges.json`）。
 
+# 集中枚举常量（与 `vis/shared/v3_enums.js` 严格对齐）
+class RelationType:
+    HIERARCHY = "上下级机构"
+    OFFICE_HIERARCHY = "官职上下级"
+    STAFFING = "编制隶属"
+    EVOLUTION = "前后演变"
+    CONCURRENT_CONTROL = "兼管"
+    OFFICE_CONCURRENT = "官职兼任"
+    COLLECTIVE_INSTANCE = "统称与实例"
+    DUTY_TRANSFER = "职掌·移交"
+
+
+HIERARCHY_RELATION_TYPES: tuple[str, ...] = (
+    RelationType.HIERARCHY,
+    RelationType.OFFICE_HIERARCHY,
+)
+
+
+class EdgeAction:
+    ATTACH = "attach"
+    DETACH = "detach"
+    ASSIGN = "assign"
+    REVOKE = "revoke"
+    EVOLVE = "evolve"
+    ATTEST = "attest"
+
+
+AXIS_LABELS: dict[str, str] = {
+    "A": "A轴·实体演替",
+    "B": "B轴·层级变动",
+    "C": "C轴·权责配置",
+    "D": "D轴·属性变更",
+}
+
+
 SUBTYPE_CODE_TO_EVOLVE_KIND: dict[int, str] = {
     3: "reorganize",
     4: "split_sub",

@@ -7,37 +7,14 @@ from collections import defaultdict
 from typing import Any, Callable
 
 
-def _format_v3_cit(cr: sqlite3.Row, has_conflict: bool = False) -> dict[str, Any]:
-    did = int(cr["dict_entry_id"]) if cr["dict_entry_id"] is not None else None
-    return {
-        "id": int(cr["id"]),
-        "dictEntryId": did,
-        "citation": cr["citation"] or "",
-        "quotation": cr["quotation"] or "",
-        "note": f"dict_entry_id={did}" if did else "",
-        "conflictFlag": has_conflict,
-    }
-
-
-def _fetch_v3_cites(
-    con: sqlite3.Connection,
-    target_table: str,
-    ids: list[int],
-    conflict_ids: set[int] | None = None,
-) -> dict[int, list[dict[str, Any]]]:
-    if not ids:
-        return {}
-    out: dict[int, list[dict[str, Any]]] = {}
-    ph = ",".join("?" for _ in ids)
-    cset = conflict_ids or set()
-    for cr in con.execute(
-        f"SELECT id, target_id, dict_entry_id, citation, quotation "
-        f"FROM Citations WHERE target_table = ? AND target_id IN ({ph}) ORDER BY id",
-        [target_table, *ids],
-    ):
-        tid = int(cr["target_id"])
-        out.setdefault(tid, []).append(_format_v3_cit(cr, tid in cset))
-    return out
+from v3_queries import (
+    duty_owner_ids_for_entity,
+    fetch_entity_titles,
+    fetch_v3_atomic_ops,
+    fetch_v3_citations,
+    fetch_v3_duty_assignments,
+)
+from v3_schema import RelationType
 
 
 def _axis_group(axis: str) -> str:
@@ -131,67 +108,35 @@ def collect_v3_verify_claims(
     ))
     rel_ids = [int(r["id"]) for r in rel_rows]
 
-    # Collect attached office IDs so #16 office-duty citations resolve directly under the institution
-    attached_office_ids = sorted({
-        int(r["object_entity_id"])
-        for r in rel_rows
-        if int(r["subject_entity_id"]) == int(entity_id)
-        and r["relation_type"] == "编制隶属"
-        and r["o_type"] == "官职"
-    })
-    duty_owner_ids = [int(entity_id), *attached_office_ids]
-    ph_owners = ",".join("?" for _ in duty_owner_ids)
-    da_rows = list(entries.execute(
-        f"""
-        SELECT da.id, da.event_id, da.entity_id, da.duty_id, da.action,
-               COALESCE(da.is_shared, 0) AS is_shared, COALESCE(da.scope_note, '') AS scope_note,
-               COALESCE(da.summary, '') AS summary,
-               d.canonical_name AS duty_name, COALESCE(d.category, '') AS duty_cat,
-               e.title AS owner_name, e.type AS owner_type,
-               te.raw_time, te.year_start, te.year_end, te.time_type, te.sort_order
-        FROM DutyAssignments da
-        JOIN Duties d ON d.id = da.duty_id
-        JOIN Entities e ON e.id = da.entity_id
-        JOIN TimeExpressions te ON te.id = da.time_id
-        WHERE da.entity_id IN ({ph_owners})
-        ORDER BY COALESCE(te.sort_order, 999999999), da.id
-        """,
-        duty_owner_ids,
-    ))
+    # Collect attached office IDs via shared helper so #16 office-duty citations & change judgments stay 100% aligned
+    duty_owner_ids = duty_owner_ids_for_entity(entries, entity_id, rel_rows)
+    da_rows = fetch_v3_duty_assignments(entries, duty_owner_ids, order_by_time=True)
     da_ids = [int(r["id"]) for r in da_rows]
 
-    # 3. AtomicOperations lookup by state / relation / duty_assignment
-    ao_by_state: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    ao_by_rel: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    ao_by_da: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    if "AtomicOperations" in existing_tables:
-        for ao in entries.execute(
-            """
-            SELECT id, event_id, state_id, relation_id, duty_assignment_id,
-                   axis, op, edge_kind, subtype_code, subtype_label
-            FROM AtomicOperations
-            ORDER BY id
-            """
-        ):
-            if ao["state_id"] is not None:
-                ao_by_state[int(ao["state_id"])].append(ao)
-            if ao["relation_id"] is not None:
-                ao_by_rel[int(ao["relation_id"])].append(ao)
-            if ao["duty_assignment_id"] is not None:
-                ao_by_da[int(ao["duty_assignment_id"])].append(ao)
+    # 3. AtomicOperations lookup by state / relation / duty_assignment (indexed WHERE IN, zero full-table scan)
+    ao_by_state: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    ao_by_rel: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    ao_by_da: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    if "AtomicOperations" in existing_tables and (state_ids or rel_ids or da_ids):
+        _all_ao, ao_by_rel, ao_by_state, ao_by_da, _ao_by_ev = fetch_v3_atomic_ops(
+            entries,
+            state_ids=state_ids,
+            relation_ids=rel_ids,
+            da_ids=da_ids,
+        )
 
     # 4. Citations across EntityStates / Relations / DutyAssignments / Events / Entities
     has_cites = "Citations" in existing_tables
-    cits_by_state = _fetch_v3_cites(entries, "EntityStates", state_ids, conflict_state_ids) if has_cites else {}
-    cits_by_rel = _fetch_v3_cites(entries, "Relations", rel_ids, conflict_rel_ids) if has_cites else {}
-    cits_by_da = _fetch_v3_cites(entries, "DutyAssignments", da_ids) if has_cites else {}
+    cits_by_state = fetch_v3_citations(entries, "EntityStates", state_ids, conflict_ids=conflict_state_ids, scope="own") if has_cites else {}
+    cits_by_rel = fetch_v3_citations(entries, "Relations", rel_ids, conflict_ids=conflict_rel_ids, scope="own") if has_cites else {}
+    cits_by_da = fetch_v3_citations(entries, "DutyAssignments", da_ids, scope="own") if has_cites else {}
 
     needed_ev_ids = sorted({
         int(r["event_id"])
         for r in [*state_rows, *rel_rows, *da_rows]
         if r["event_id"] is not None
     })
-    cits_by_ev = _fetch_v3_cites(entries, "Events", needed_ev_ids) if (has_cites and needed_ev_ids) else {}
+    cits_by_ev = fetch_v3_citations(entries, "Events", needed_ev_ids, scope="event") if (has_cites and needed_ev_ids) else {}
 
     # Entity source dict_entry_ids
     entity_source_dids: list[int] = []
@@ -230,8 +175,8 @@ def collect_v3_verify_claims(
         first_ao = aos[0] if aos else None
         cg = _axis_group(first_ao["axis"]) if first_ao else "机构/实体沿革"
         ct = (
-            f"#{first_ao['subtype_code']} {first_ao['subtype_label']}"
-            if first_ao and first_ao["subtype_code"]
+            f"#{first_ao['subtypeCode']} {first_ao['subtypeLabel']}"
+            if first_ao and first_ao["subtypeCode"]
             else (st["lifecycle_effect"] or "record")
         )
         has_conflict = (sid in conflict_state_ids) or any(c["conflictFlag"] for c in cits)
@@ -251,9 +196,9 @@ def collect_v3_verify_claims(
             "dutyState": st["duty_state"] or "normal",
             "changeGroup": cg,
             "changeType": ct,
-            "subtypeCode": str(first_ao["subtype_code"]) if first_ao and first_ao["subtype_code"] else "",
+            "subtypeCode": str(first_ao["subtypeCode"]) if first_ao and first_ao["subtypeCode"] else "",
             "atomicOpIds": [int(a["id"]) for a in aos],
-            "changeReviewStatus": "已审",
+            "changeReviewStatus": "auto_v3",
             "hasConflict": has_conflict,
             "citations": cits,
             "modelReasons": [],
@@ -273,11 +218,11 @@ def collect_v3_verify_claims(
         aos = ao_by_rel.get(rid, [])
         first_ao = aos[0] if aos else None
         cg = _axis_group(first_ao["axis"]) if first_ao else (
-            "编制与职事" if rel["relation_type"] == "编制隶属" else "层级隶属"
+            "编制与职事" if rel["relation_type"] == RelationType.STAFFING else "层级隶属"
         )
         ct = (
-            f"#{first_ao['subtype_code']} {first_ao['subtype_label']}"
-            if first_ao and first_ao["subtype_code"]
+            f"#{first_ao['subtypeCode']} {first_ao['subtypeLabel']}"
+            if first_ao and first_ao["subtypeCode"]
             else (rel["evolve_kind"] or rel["edge_action"] or rel["relation_type"])
         )
         staff_quota = rel["quota_text"]
@@ -285,7 +230,7 @@ def collect_v3_verify_claims(
             qmin, qmax = rel["quota_min"], rel["quota_max"]
             staff_quota = f"{qmin}-{qmax}" if qmax is not None and qmax != qmin else str(qmin)
         summary = rel["summary"] or f"{rel['s_name']} → {rel['o_name']}"
-        if rel["relation_type"] == "编制隶属" and staff_quota and str(staff_quota) not in summary:
+        if rel["relation_type"] == RelationType.STAFFING and staff_quota and str(staff_quota) not in summary:
             summary += f"（员额 {staff_quota}）"
         has_conflict = (rid in conflict_rel_ids) or any(c["conflictFlag"] for c in cits)
         claims.append({
@@ -309,9 +254,9 @@ def collect_v3_verify_claims(
             "targetEvent": "",
             "changeGroup": cg,
             "changeType": ct,
-            "subtypeCode": str(first_ao["subtype_code"]) if first_ao and first_ao["subtype_code"] else "",
+            "subtypeCode": str(first_ao["subtypeCode"]) if first_ao and first_ao["subtypeCode"] else "",
             "atomicOpIds": [int(a["id"]) for a in aos],
-            "changeReviewStatus": "已审",
+            "changeReviewStatus": "auto_v3",
             "hasConflict": has_conflict,
             "citations": cits,
             "modelReasons": [],
@@ -327,11 +272,12 @@ def collect_v3_verify_claims(
         aos = ao_by_da.get(daid, [])
         first_ao = aos[0] if aos else None
         ct = (
-            f"#{first_ao['subtype_code']} {first_ao['subtype_label']}"
-            if first_ao and first_ao["subtype_code"]
+            f"#{first_ao['subtypeCode']} {first_ao['subtypeLabel']}"
+            if first_ao and first_ao["subtypeCode"]
             else f"职事·{da['action'] or 'attest'}"
         )
         owner_prefix = f"{da['owner_name']} · " if int(da["entity_id"]) != int(entity_id) else ""
+        has_da_conflict = any(c["conflictFlag"] for c in cits)
         claims.append({
             "claimId": cid,
             "kind": "duty_assignment",
@@ -348,10 +294,10 @@ def collect_v3_verify_claims(
             "event": da["summary"] or f"{owner_prefix}{da['duty_name']}",
             "changeGroup": "编制与职事",
             "changeType": ct,
-            "subtypeCode": str(first_ao["subtype_code"]) if first_ao and first_ao["subtype_code"] else "",
+            "subtypeCode": str(first_ao["subtypeCode"]) if first_ao and first_ao["subtypeCode"] else "",
             "atomicOpIds": [int(a["id"]) for a in aos],
-            "changeReviewStatus": "已审",
-            "hasConflict": False,
+            "changeReviewStatus": "auto_v3",
+            "hasConflict": has_da_conflict,
             "citations": cits,
             "modelReasons": [],
             "modelUncertains": [],
@@ -376,7 +322,6 @@ def build_v3_entity_change_judgments(
     existing_tables: set[str],
 ) -> dict[str, Any]:
     """纯 V3 实体四轴原子操作判定依据，供左栏时间线展开 `▸ 判定依据`。"""
-    ent_names = {int(r["id"]): str(r["title"] or "") for r in entries.execute("SELECT id, title FROM Entities")}
     state_ids = {int(r[0]) for r in entries.execute("SELECT id FROM EntityStates WHERE entity_id = ?", (entity_id,))}
     rel_ids = {
         int(r[0])
@@ -385,36 +330,41 @@ def build_v3_entity_change_judgments(
             (entity_id, entity_id),
         )
     }
-    da_ids = {int(r[0]) for r in entries.execute("SELECT id FROM DutyAssignments WHERE entity_id = ?", (entity_id,))}
+    owner_ids = duty_owner_ids_for_entity(entries, entity_id)
+    ph_owners = ",".join("?" for _ in owner_ids)
+    da_ids = {int(r[0]) for r in entries.execute(f"SELECT id FROM DutyAssignments WHERE entity_id IN ({ph_owners})", owner_ids)}
 
     tp_ops: dict[str, list[dict[str, Any]]] = defaultdict(list)
     rel_ops: dict[str, list[dict[str, Any]]] = defaultdict(list)
     da_ops: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
-    if "AtomicOperations" in existing_tables:
-        for ao in entries.execute(
-            """
-            SELECT id, state_id, relation_id, duty_assignment_id,
-                   axis, op, edge_kind, subtype_code, subtype_label,
-                   source_ids_json, target_ids_json
-            FROM AtomicOperations
-            ORDER BY id
-            """
-        ):
-            sid = int(ao["state_id"]) if ao["state_id"] is not None else None
-            rid = int(ao["relation_id"]) if ao["relation_id"] is not None else None
-            daid = int(ao["duty_assignment_id"]) if ao["duty_assignment_id"] is not None else None
-            if sid not in state_ids and rid not in rel_ids and daid not in da_ids:
-                continue
+    if "AtomicOperations" in existing_tables and (state_ids or rel_ids or da_ids):
+        all_ao, _by_rel, _by_st, _by_da, _by_ev = fetch_v3_atomic_ops(
+            entries,
+            state_ids=state_ids,
+            relation_ids=rel_ids,
+            da_ids=da_ids,
+        )
+        needed_eids = {
+            int(i)
+            for ao in all_ao
+            for i in [*(ao.get("sourceIds") or []), *(ao.get("targetIds") or [])]
+            if isinstance(i, int) or (isinstance(i, str) and i.isdigit())
+        }
+        ent_names = fetch_entity_titles(entries, needed_eids)
+        for ao in all_ao:
+            sid = ao.get("stateId")
+            rid = ao.get("relationId")
+            daid = ao.get("dutyAssignmentId")
             item = {
                 "id": int(ao["id"]),
-                "axis": ao["axis"] or "",
-                "op": ao["op"] or "",
-                "edgeKind": ao["edge_kind"] or "",
-                "subtypeCode": ao["subtype_code"] or "",
-                "subtypeLabel": ao["subtype_label"] or "",
-                "sources": [ent_names.get(i, f"#{i}") for i in _safe_json_ids(ao["source_ids_json"])],
-                "targets": [ent_names.get(i, f"#{i}") for i in _safe_json_ids(ao["target_ids_json"])],
+                "axis": ao.get("axis") or "",
+                "op": ao.get("op") or "",
+                "edgeKind": ao.get("edgeKind") or "",
+                "subtypeCode": str(ao["subtypeCode"]) if ao.get("subtypeCode") is not None else "",
+                "subtypeLabel": ao.get("subtypeLabel") or "",
+                "sources": [ent_names.get(int(i), f"#{i}") for i in ao.get("sourceIds") or []],
+                "targets": [ent_names.get(int(i), f"#{i}") for i in ao.get("targetIds") or []],
             }
             if sid in state_ids:
                 tp_ops[str(sid)].append(item)

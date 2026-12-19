@@ -17,6 +17,7 @@ from evolution_atomic import (
     match_timepoint_atomic_ops,
     read_atomic_operations,
 )
+from v3_queries import get_schema_version
 
 
 def has_table(conn: sqlite3.Connection, table: str) -> bool:
@@ -115,12 +116,12 @@ def resolve_data_conflicts_from_conn(
                     eids_by_source_entry[int(se_id)].append(eid_int)
 
     tp_eid_map: dict[int, int] = {}
-    if has_table(conn, "Timepoints"):
-        for tid, eid in conn.execute("SELECT id, entity_id FROM Timepoints"):
+    if get_schema_version(conn) == 3:
+        for tid, eid in conn.execute("SELECT id, entity_id FROM EntityStates"):
             if eid is not None:
                 tp_eid_map[int(tid)] = int(eid)
-    elif has_table(conn, "EntityStates"):
-        for tid, eid in conn.execute("SELECT id, entity_id FROM EntityStates"):
+    elif has_table(conn, "Timepoints"):
+        for tid, eid in conn.execute("SELECT id, entity_id FROM Timepoints"):
             if eid is not None:
                 tp_eid_map[int(tid)] = int(eid)
 
