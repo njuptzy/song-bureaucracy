@@ -3264,8 +3264,8 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     else if (key === "rename") nodes.push(
       el("rect", { x: sx, y: sy + 2, width: 22, height: 8.5, rx: 2, fill: PAL.band, stroke: PAL.bandStroke, "stroke-width": 0.8 }),
       el("line", { x1: sx + 11, y1: sy + 4.5, x2: sx + 11, y2: sy + 10, stroke: PAL.bandStroke, "stroke-width": 0.85, "stroke-opacity": 0.55, "stroke-dasharray": "2 1.8" }),
-      el("rect", { x: sx + 3, y: sy - 1.5, width: 16, height: 7.6, rx: 3.8, fill: PAL.paperCream, stroke: PAL.bandStroke, "stroke-width": 0.75 }),
-      el("text", { x: sx + 11, y: sy + 4.2, "text-anchor": "middle", "font-size": 5.8, fill: PAL.ink, "font-family": FONT }, { text: "改名" }),
+      el("rect", { x: sx + 3, y: sy - 1.5, width: 16, height: 7.6, rx: 3.8, fill: PAL.renameBg, stroke: PAL.renameStroke, "stroke-width": 0.75 }),
+      el("text", { x: sx + 11, y: sy + 4.2, "text-anchor": "middle", "font-size": 5.8, fill: PAL.renameText, "font-family": FONT }, { text: "改名" }),
     );
     else if (key === "bend") nodes.push(el("path", { d: `M${sx},${sy + 8} C${sx + 10},${sy + 8} ${sx + 10},${sy + 1} ${sx + 20},${sy + 1}`, fill: "none", stroke: PAL.bandStroke, "stroke-width": 1.1 }));
     else if (key === "unframed") nodes.push(el("rect", { x:sx, y:sy, width:18, height:10,

@@ -876,7 +876,7 @@ export function renderEntityTimelineContent({
       }));
     }
     const focusedIdSet = new Set((eventFocused?.ids || []).map(Number));
-    const focusedRelSet = new Set((eventFocused?.relationIds || []).map(Number));
+    const focusedRelSet = new Set((eventFocused?.relationIds || []).filter((id) => id != null && id !== '').map(String));
     const focusedCaseChangeId = eventFocused?.caseChangeId || null;
     const caseKey = `case:${caseChanges.rootId ?? entity?.id ?? ''}`;
     let caseScrollState = null;
@@ -996,7 +996,7 @@ export function renderEntityTimelineContent({
   const matchesFocus = ev => Boolean(
     focused?.ids?.includes(ev.id)
     || (!ev.isV3Relation && !ev.isV3Duty && eventFocused?.ids?.includes(Number(ev.id)))
-    || (ev.relationId != null && (eventFocused?.relationIds || []).map(Number).includes(Number(ev.relationId)))
+    || (ev.relationId != null && (eventFocused?.relationIds || []).filter((id) => id != null && id !== '').map(String).includes(String(ev.relationId)))
     || (ev.dutyAssignmentId != null && (eventFocused?.dutyAssignmentIds || []).map(Number).includes(Number(ev.dutyAssignmentId))),
   );
   const matchesYear = ev => !evolutionActive && yearActive && ev.year != null && Math.round(ev.year) >= rangeStart && Math.round(ev.year) <= rangeEnd;
@@ -1554,7 +1554,7 @@ function renderEntityTimelineStrip(svg) {
       'evolution:event-highlight',
       active && !event.isV3Relation && !event.isV3Duty ? [Number(event.id)] : [],
       active && event.year != null ? Math.round(event.year) : null,
-      active && event.relationId != null ? [Number(event.relationId)] : [],
+      active && event.relationId != null ? [typeof event.relationId === 'string' && event.relationId.startsWith('DT:') ? event.relationId : Number(event.relationId)] : [],
       active && event.dutyAssignmentId != null ? [Number(event.dutyAssignmentId)] : [],
     ),
     onEventFocus: (event, year, options) => actions.focusEvent(entity, event, year, options),

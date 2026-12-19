@@ -409,7 +409,7 @@ export function renderCaseChangesList({
     const isFocused = focusedCaseChangeId
       ? item.id === focusedCaseChangeId
       : ((item.timepointIds || []).some((id) => focusedIds.has(Number(id)))
-        || (item.relationIds || []).some((id) => focusedRelationIds.has(Number(id))));
+        || (item.relationIds || []).some((id) => id != null && id !== '' && (focusedRelationIds.has(String(id)) || focusedRelationIds.has(Number(id)))));
     const row = html(
       'div',
       `position:relative;padding:4px 7px 7px;border-radius:3px;cursor:pointer;${

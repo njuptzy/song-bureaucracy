@@ -604,7 +604,9 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
         const isV3Rel = Boolean(event?.isV3Relation && event?.relationId != null);
         const isV3Duty = Boolean(event?.isV3Duty && event?.dutyAssignmentId != null);
         const tpIds = (isV3Rel || isV3Duty) ? [] : [Number(event.id)].filter(Number.isSafeInteger);
-        const relIds = isV3Rel ? [Number(event.relationId)] : (isV3Duty ? [] : relationIdsAtTimepoint(event.id));
+        const relIds = isV3Rel
+          ? [typeof event.relationId === 'string' && event.relationId.startsWith('DT:') ? event.relationId : Number(event.relationId)]
+          : (isV3Duty ? [] : relationIdsAtTimepoint(event.id));
         const daIds = isV3Duty ? [Number(event.dutyAssignmentId)] : [];
         evolutionHost.state.factFocus = null;
         evolutionHost.state.eventFocus = {
@@ -716,7 +718,9 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
         const tpIds = (item.timepointIds || []).map(Number).filter(Number.isSafeInteger);
         // 严格保留本条变化自身携带的 relationIds，不把同时间点上其他无关编制隶属关系拉进来污染辞典对读
         const relIds = [...new Set(
-          (item.relationIds || []).map(Number).filter(Number.isSafeInteger),
+          (item.relationIds || [])
+            .map((id) => (typeof id === 'string' && id.startsWith('DT:') ? id : toPositiveId(id)))
+            .filter((v) => v != null),
         )];
         const entityIds = (item.entityIds || []).map(Number).filter(Number.isSafeInteger);
         const currentSelected = Number(selectedId.value);

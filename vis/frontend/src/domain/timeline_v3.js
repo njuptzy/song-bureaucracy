@@ -4,7 +4,7 @@
  * 严格按 V3 解耦 Schema（Relations / DutyAssignments）与共享枚举 `v3_enums.js` 构建，
  * 不依赖旧 V2 `ownPointIds` 排除逻辑。
  */
-import { RelationType } from "../../../shared/v3_enums.js";
+import { RelationType, formatRelationKey, isDutyTransferId } from "../../../shared/v3_enums.js";
 
 const v3IndexCache = new WeakMap();
 
@@ -100,16 +100,18 @@ export function buildV3TimelineEvents({ dataset, entityMap, entityId, includeRen
       const quotaSuffix = rel.staff_quota ? `（${rel.staff_quota}员）` : "";
       const relLabel = rel.subtype_label || rel.evolve_kind || rel.relation_type || "关系";
       const text = String(rel.summary || "").trim() || `${sTitle} → ${oTitle}${quotaSuffix}`;
+      const relKey = formatRelationKey(rid);
+      const normRid = isDutyTransferId(rid) ? rid : Number(rid);
       relEvents.push({
-        id: `R${rid}`,
-        relationId: typeof rid === "string" && rid.startsWith("DT:") ? rid : Number(rid),
+        id: relKey,
+        relationId: normRid,
         isV3Relation: true,
         relation: rel,
         year: yr,
         kind: rel.relation_type || "record",
         item: {
-          id: `R${rid}`,
-          relationId: typeof rid === "string" && rid.startsWith("DT:") ? rid : Number(rid),
+          id: relKey,
+          relationId: normRid,
           isV3Relation: true,
           raw_time: tInfo.raw_time || tInfo.time || "",
           time: tInfo.time || tInfo.raw_time || "",

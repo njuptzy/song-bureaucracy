@@ -249,6 +249,7 @@ test("buildV3TimelineEvents 使用 V3 枚举并限定 dutyOwnerIds 作用域", (
     timelineRelations: [
       { id: 1, subject_entity_id: 1, object_entity_id: 10, relation_type: "编制隶属", time: { year_start: 978 } },
       { id: 2, subject_entity_id: 1, object_entity_id: 2, relation_type: "前后演变", evolve_kind: "rename", time: { year_start: 993 } },
+      { id: "DT:287:9:9:10", subject_entity_id: 1, object_entity_id: 12, relation_type: "职掌·移交", time: { year_start: 1003 } },
       { id: 3, subject_entity_id: 99, object_entity_id: 100, relation_type: "编制隶属", time: { year_start: 990 } },
     ],
     dutyAssignments: [
@@ -261,11 +262,16 @@ test("buildV3TimelineEvents 使用 V3 枚举并限定 dutyOwnerIds 作用域", (
     [1, { id: 1, title: "三司", type: "机构" }],
     [2, { id: 2, title: "总计司", type: "机构" }],
     [10, { id: 10, title: "三司推官", type: "官职" }],
+    [12, { id: 12, title: "盐铁", type: "机构" }],
     [100, { id: 100, title: "外司官", type: "官职" }],
   ]);
   const res = buildV3TimelineEvents({ dataset, entityMap, entityId: 1, includeRenames: true });
   assert.deepEqual([...res.lineageEntityIds].sort((a, b) => a - b), [1, 2]);
   assert.deepEqual(res.dutyEvents.map((e) => e.dutyAssignmentId).sort((a, b) => a - b), [10, 11]);
+  const dtEv = res.relEvents.find((e) => e.relationId === "DT:287:9:9:10");
+  assert.ok(dtEv, "DT 职事移交关系应保留字符串键");
+  assert.equal(dtEv.id, "DT:287:9:9:10", "DT 键严禁拼接 R 前缀生成 RDT:");
+  assert.equal(dtEv.item.id, "DT:287:9:9:10");
 });
 
 test("quotationSources parses pure-V3 citation format #id《title》(p.page)", () => {

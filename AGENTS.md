@@ -79,7 +79,7 @@ python3 -m unittest discover -s extraction_agent -p 'test_*.py'
 python3 -m unittest discover -s tools/post_extraction -p 'test_*.py'
 python3 -m unittest discover -s vis/tests -p 'test_*.py'
 python3 -m unittest discover -s source_linking/tests -p 'test_*.py'
-# 运行全部前端与共享模块 Node 单测（当前共 1,354 项）
+# 全部前端与共享模块 Node 单测（当前共 1,373 项）
 find vis/frontend/tests vis/shared -name '*.test.mjs' -print0 | xargs -0 node --test
 # 沿革几何无穿模/端口守恒审计（修改 track_view 时必跑，离线 53 样例 / 159 场景）
 node vis/frontend/scripts/audit_evolution_geometry.mjs --fixtures

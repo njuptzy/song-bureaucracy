@@ -211,7 +211,7 @@ function buildHostContextItems({
       const prev = spans[i - 1], cur = spans[i];
       if (prev.entityId !== cur.entityId && cur.label && prev.label && cur.label !== prev.label
         && Math.abs(cur.start - prev.end) <= 0.6) {
-        const matchedEv = (lin.reaffiliations || []).find((r) => r.subtypeCode === 22 && Math.abs(r.moment - cur.start) <= MOMENT_EPS);
+        const matchedEv = (lin.reaffiliations || []).find((r) => Number(r.subtypeCode) === 22 && Math.abs(r.moment - cur.start) <= MOMENT_EPS);
         renameMoments.push({
           moment: cur.start,
           from: prev.label,
