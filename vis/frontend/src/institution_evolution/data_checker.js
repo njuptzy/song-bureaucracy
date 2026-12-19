@@ -7,7 +7,12 @@
  * 转化为带精确证据编号（E/T/R）的人工校订清单。
  */
 
+import eraRanges from "../../../shared/era_ranges.json" with { type: "json" };
+import { isDutyTransferId, formatRelationKey } from "../../../shared/v3_enums.js";
+
 const EPS_T = 0.02;
+const SONG_START = eraRanges.songBounds?.start ?? 960;
+const SONG_END_EXCL = (eraRanges.songBounds?.end ?? 1279) + 1;
 const TERMINAL_FLOW_KINDS = new Set(["merge", "incorporate", "merge_synth", "split_whole", "reorganize"]);
 const PEER_FLOW_KINDS = new Set(["split", "split_whole", "merge", "incorporate", "merge_synth"]);
 const TRANSITION_KINDS = new Set([
@@ -63,7 +68,7 @@ const SYNTHETIC_TP_ID_BASE = 8_000_000;
 const SYNTHETIC_DUTY_PAIR_ID_BASE = 9_000_000;
 
 function parseTpNum(key) {
-  const m = String(key || "").match(/^T?(\d+)$/i);
+  const m = String(key || "").match(/^[TS]?(\d+)$/i);
   if (!m) return null;
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n > 0 && n < SYNTHETIC_TP_ID_BASE ? n : null;
@@ -74,6 +79,33 @@ function parseRelNum(key) {
   if (!m) return null;
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n > 0 && n < SYNTHETIC_DUTY_PAIR_ID_BASE ? n : null;
+}
+
+function parseRelKey(key) {
+  if (isDutyTransferId(key)) return key;
+  return parseRelNum(key);
+}
+
+function normalizeRelIdList(values) {
+  const out = [];
+  const seen = new Set();
+  for (const v of values || []) {
+    if (isDutyTransferId(v)) {
+      if (!seen.has(v)) { seen.add(v); out.push(v); }
+      continue;
+    }
+    const n = Number(v);
+    if (Number.isSafeInteger(n) && n > 0 && n < SYNTHETIC_DUTY_PAIR_ID_BASE && !seen.has(n)) {
+      seen.add(n);
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+function compareMixedId(a, b) {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b), undefined, { numeric: true });
 }
 
 function realIntervalsOf(org) {
@@ -139,7 +171,7 @@ export function checkEvolutionData(raw) {
   const rootIds = [...new Set([...(caseMeta.rootIds || []), ...(caseMeta.rootIdentityIds || []), ...(raw.roots || [])].map(Number).filter(Number.isFinite))];
   const rootId = rootIds[0] ?? orgs.find((o) => o.scopeRole === "root")?.id ?? null;
   const rootTitle = rootId != null ? titleOf(rootId) : "";
-  const [r0, r1] = raw.meta?.range || [960, 1280];
+  const [r0, r1] = raw.meta?.range || [SONG_START, SONG_END_EXCL];
 
   // 去重汇总演化边（优先保留带结构化 semanticKind 的记录）
   const linkById = new Map();
@@ -163,7 +195,8 @@ export function checkEvolutionData(raw) {
     const y1Raw = item?.yearEnd ?? item?.sourceTime?.year_end ?? item?.year_end;
     const y0 = y0Raw != null && y0Raw !== "" ? Number(y0Raw) : NaN;
     const y1 = y1Raw != null && y1Raw !== "" ? Number(y1Raw) : NaN;
-    const m = Number.isFinite(Number(item?.moment)) ? Number(item.moment) : linkMoment(item);
+    const hasExplicitMoment = item?.moment != null && item.moment !== "" && typeof item.moment !== "boolean" && Number.isFinite(Number(item.moment));
+    const m = hasExplicitMoment ? Number(item.moment) : linkMoment(item);
     if ((tt === "bounded" || tt === "range") && Number.isFinite(y0)) {
       const hi = Number.isFinite(y1) && y1 >= y0 ? y1 : y0;
       const oneSided = tt === "bounded" && hi <= y0;
@@ -177,6 +210,13 @@ export function checkEvolutionData(raw) {
       return { lo: y0, hi, kind: tt || "exact", oneSided: false };
     }
     return { lo: NaN, hi: NaN, kind: tt || "undated", oneSided: false };
+  };
+  const fmtEventTime = (e) => {
+    const iv = intervalOf(e);
+    if ((iv.kind === "bounded" || iv.kind === "range") && Number.isFinite(iv.lo) && Number.isFinite(iv.hi) && iv.hi > iv.lo) {
+      return e?.time ? `${e.time}（${iv.lo}–${iv.hi}）` : `${iv.lo}–${iv.hi}`;
+    }
+    return fmtMoment(e?.moment);
   };
   const lifecycleConflictRecords = [];
   for (const dc of raw.dataConflicts || []) {
@@ -216,10 +256,11 @@ export function checkEvolutionData(raw) {
     const existing = byIssue.get(entry.id);
     if (existing) {
       // 同一条检核提示可能由多组事实触发，结案必须覆盖全部参与者。
-      for (const field of ["relatedEntityIds", "relationIds", "timepointIds"]) {
+      for (const field of ["relatedEntityIds", "timepointIds"]) {
         existing[field] = [...new Set([...existing[field], ...(entry[field] || []).map(Number)
           .filter(n => Number.isSafeInteger(n) && n > 0)])];
       }
+      existing.relationIds = normalizeRelIdList([...existing.relationIds, ...(entry.relationIds || [])]);
       return;
     }
     const codeMatch = String(entry.rule || "").match(/^(R\d+)/);
@@ -243,7 +284,7 @@ export function checkEvolutionData(raw) {
       ruleCode,
       entityId: entry.entityId != null ? Number(entry.entityId) : null,
       relatedEntityIds: [...new Set((entry.relatedEntityIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
-      relationIds: [...new Set((entry.relationIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
+      relationIds: normalizeRelIdList(entry.relationIds),
       timepointIds: [...new Set((entry.timepointIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))],
     };
     byIssue.set(item.id, item);
@@ -252,11 +293,12 @@ export function checkEvolutionData(raw) {
   const bindAdjudication = item => {
     // id 供人核对；结案仅对当时的事实有效。旧台账没有版本键，保留但不自动豁免。
     const points = sorted(item.timepointIds).map(id => [id, eventsById.get(id)]);
-    const relations = sorted(item.relationIds).map(id => {
-      const rel = raw.relationEvidence?.["R" + id] ?? linkById.get("id:" + id);
+    const relations = [...item.relationIds].sort(compareMixedId).map(id => {
+      const rel = raw.relationEvidence?.[formatRelationKey(id)] ?? linkById.get(isDutyTransferId(id) ? "dt:" + id : "id:" + id);
       return [id, rel?.source, rel?.target, rel?.subjectTimepointId, rel?.objectTimepointId,
-        rel?.eventId, rel?.factVersion, rel?.sourceMoment, rel?.targetMoment,
-        rel?.sourceTime?.year_start, rel?.sourceTime?.year_end, rel?.targetTime?.year_start, rel?.targetTime?.year_end];
+        rel?.timeId, rel?.eventId, rel?.factVersion, rel?.sourceMoment, rel?.targetMoment,
+        rel?.sourceTime?.raw_time, rel?.sourceTime?.year_start, rel?.sourceTime?.year_end,
+        rel?.targetTime?.raw_time, rel?.targetTime?.year_start, rel?.targetTime?.year_end];
     });
     item.adjudicationKey = item.id + ":v2:" + JSON.stringify([
       item.rule, item.severity, item.entityId, item.moment, sorted(item.relatedEntityIds), points, relations,
@@ -295,9 +337,9 @@ export function checkEvolutionData(raw) {
 
       const conflictEvs = laterPreserve.length ? laterPreserve : sameMomentPreserve;
       const tpIds = conflictEvs.map((e) => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean);
-      const relId = parseRelNum(link.id ?? link.evidenceKey);
+      const relId = parseRelKey(link.id ?? link.evidenceKey);
       const tgtId = Number(link.target);
-      const previewTimes = conflictEvs.slice(0, 4).map((e) => fmtMoment(e.moment)).join("、");
+      const previewTimes = conflictEvs.slice(0, 4).map((e) => fmtEventTime(e)).join("、");
       const severity = isPossibleOnly ? "warning" : "error";
       const titlePrefix = isPossibleOnly ? "可能存在存续冲突" : "但后续仍有存续记载";
       pushItem({
@@ -308,7 +350,7 @@ export function checkEvolutionData(raw) {
         moment: m,
         timeLabel: fmtMoment(m),
         title: `「${titleOf(org.id)}」在 ${fmtMoment(m)} 存在终止性演化边 →「${titleOf(tgtId)}」，${titlePrefix}`,
-        detail: `关系 ${relId ? `R${relId}` : ""} 标为「${normKind(link)}」（按规范源机构应在此终止），但「${titleOf(org.id)}」无复置事件却在 ${previewTimes}${conflictEvs.length > 4 ? ` 等 ${conflictEvs.length} 处` : ""} 仍有明确存续/见存记载${isPossibleOnly ? "（模糊区间横跨终止年，需核实确切年份）" : ""}。`,
+        detail: `关系 ${relId ? formatRelationKey(relId) : ""} 标为「${normKind(link)}」（按规范源机构应在此终止），但「${titleOf(org.id)}」无复置事件却在 ${previewTimes}${conflictEvs.length > 4 ? ` 等 ${conflictEvs.length} 处` : ""} 仍有明确存续/见存记载${isPossibleOnly ? "（模糊区间横跨终止年，需核实确切年份）" : ""}。`,
         entityId: org.id,
         relatedEntityIds: [tgtId],
         relationIds: relId ? [relId] : [],
@@ -325,7 +367,7 @@ export function checkEvolutionData(raw) {
     if (!Number.isFinite(m) || m < r0 - 1e-6 || m > r1 + 1e-6) continue;
     const srcId = Number(link.source), tgtId = Number(link.target);
     const srcOrg = orgMap.get(srcId), tgtOrg = orgMap.get(tgtId);
-    const relId = parseRelNum(link.id ?? link.evidenceKey);
+    const relId = parseRelKey(link.id ?? link.evidenceKey);
 
     // 情形 A: split / merge 指向的 tgt 在 m⁺ 直接作为下属内嵌于 src 中
     const tgtSpanAfter = realIntervalsOf(tgtOrg).find((s) => s.start <= m + EPS_T && s.end > m + EPS_T);
@@ -342,7 +384,7 @@ export function checkEvolutionData(raw) {
         moment: m,
         timeLabel: fmtMoment(m),
         title: `「${titleOf(srcId)} → ${titleOf(tgtId)}」同刻并存上下级隶属与平级「${kind}」演化边`,
-        detail: `${fmtMoment(m)} 处「${titleOf(tgtId)}」已作为下属机构隶属于「${titleOf(srcId)}」内（${affRels.length ? affRels.map((r) => `R${r}`).join("、") : "隶属区间"}），同时又建有平级演化边 ${relId ? `R${relId}` : ""}（${kind}）。`,
+        detail: `${fmtMoment(m)} 处「${titleOf(tgtId)}」已作为下属机构隶属于「${titleOf(srcId)}」内（${affRels.length ? affRels.map((r) => formatRelationKey(r)).join("、") : "隶属区间"}），同时又建有平级演化边 ${relId ? formatRelationKey(relId) : ""}（${kind}）。`,
         entityId: srcId,
         relatedEntityIds: [tgtId],
         relationIds: [...(relId ? [relId] : []), ...affRels],
@@ -366,7 +408,7 @@ export function checkEvolutionData(raw) {
         moment: m,
         timeLabel: fmtMoment(m),
         title: `内嵌下属「${titleOf(srcId)}」向其宿主上级「${titleOf(tgtId)}」重复建立平级并入边`,
-        detail: `「${titleOf(srcId)}」在 ${fmtMoment(m)} 前已隶属于「${titleOf(tgtId)}」内部，同刻又有 ${relId ? `R${relId}` : ""}（${kind}）指向宿主本身。`,
+        detail: `「${titleOf(srcId)}」在 ${fmtMoment(m)} 前已隶属于「${titleOf(tgtId)}」内部，同刻又有 ${relId ? formatRelationKey(relId) : ""}（${kind}）指向宿主本身。`,
         entityId: srcId,
         relatedEntityIds: [tgtId],
         relationIds: [...(relId ? [relId] : []), ...affRels],
@@ -380,12 +422,12 @@ export function checkEvolutionData(raw) {
     for (const span of realIntervalsOf(org)) {
       for (const aff of span.affiliationRecords || []) {
         const parentId = Number(aff.parent);
-        const relId = parseRelNum(aff.relationId ?? aff.evidenceKey);
+        const relId = parseRelKey(aff.relationId ?? aff.evidenceKey);
         const srcPreSong = aff.sourceTime?.time_type === "pre_song";
         const tgtPreSong = aff.targetTime?.time_type === "pre_song";
         // 两端均为 pre_song（如纯唐代/五代史料 R1023）属于前代源流记载，不是跨朝代误链，跳过误报
         if (srcPreSong && tgtPreSong) continue;
-        if ((srcPreSong !== tgtPreSong) && span.end > 960 + EPS_T) {
+        if ((srcPreSong !== tgtPreSong) && span.end > SONG_START + EPS_T) {
           const rawLabel = srcPreSong ? aff.sourceTime?.raw_time : aff.targetTime?.raw_time;
           pushItem({
             id: `R3:presong:${org.id}:${relId || parentId}`,
@@ -395,7 +437,7 @@ export function checkEvolutionData(raw) {
             moment: span.start,
             timeLabel: fmtMoment(span.start),
             title: `「${titleOf(org.id)}」宋代隶属边误连五代/唐代时间点（${rawLabel || "前代"}）`,
-            detail: `隶属关系 ${relId ? `R${relId}` : ""} 将「${titleOf(org.id)}」（${fmtMoment(span.start)}—${fmtMoment(span.end)}）关联至「${titleOf(parentId)}」的前代时间点「${rawLabel || "pre_song"}」，常见于同名机构跨朝代误链（如北宋三司户部 vs 南宋尚书省户部）。`,
+            detail: `隶属关系 ${relId ? formatRelationKey(relId) : ""} 将「${titleOf(org.id)}」（${fmtMoment(span.start)}—${fmtMoment(span.end)}）关联至「${titleOf(parentId)}」的前代时间点「${rawLabel || "pre_song"}」，常见于同名机构跨朝代误链（如北宋三司户部 vs 南宋尚书省户部）。`,
             entityId: org.id,
             relatedEntityIds: [parentId],
             relationIds: relId ? [relId] : [],
@@ -434,7 +476,7 @@ export function checkEvolutionData(raw) {
   for (const link of links) {
     const kind = normKind(link);
     if (!TRANSITION_KINDS.has(kind)) continue;
-    const relId = parseRelNum(link.id ?? link.evidenceKey);
+    const relId = parseRelKey(link.id ?? link.evidenceKey);
     const srcId = Number(link.source), tgtId = Number(link.target);
     const srcPre = link.sourceTime?.time_type === "pre_song";
     const tgtPre = link.targetTime?.time_type === "pre_song";
@@ -448,7 +490,7 @@ export function checkEvolutionData(raw) {
         moment: m,
         timeLabel: fmtMoment(m),
         title: `演变边「${titleOf(srcId)} → ${titleOf(tgtId)}」一端误挂唐五代时间点`,
-        detail: `${relId ? `R${relId}` : ""}（${kind}）源时间「${link.sourceTime?.raw_time || "?"}」与目标时间「${link.targetTime?.raw_time || "?"}」跨越宋前与宋代边界。`,
+        detail: `${relId ? formatRelationKey(relId) : ""}（${kind}）源时间「${link.sourceTime?.raw_time || "?"}」与目标时间「${link.targetTime?.raw_time || "?"}」跨越宋前与宋代边界。`,
         entityId: srcId,
         relatedEntityIds: [tgtId],
         relationIds: relId ? [relId] : [],
@@ -469,7 +511,7 @@ export function checkEvolutionData(raw) {
         moment: m,
         timeLabel: fmtMoment(m),
         title: `演变边「${titleOf(srcId)} → ${titleOf(tgtId)}」两端时间相差 ${gap} 年`,
-        detail: `${relId ? `R${relId}` : ""}（${kind}）源端时间「${link.sourceTime?.raw_time || fmtMoment(link.sourceMoment)}」与目标端时间「${link.targetTime?.raw_time || fmtMoment(link.targetMoment)}」不重合（瞬时演化算子两端应处于同一事件时刻）。`,
+        detail: `${relId ? formatRelationKey(relId) : ""}（${kind}）源端时间「${link.sourceTime?.raw_time || fmtMoment(link.sourceMoment)}」与目标端时间「${link.targetTime?.raw_time || fmtMoment(link.targetMoment)}」不重合（瞬时演化算子两端应处于同一事件时刻）。`,
         entityId: srcId,
         relatedEntityIds: [tgtId],
         relationIds: relId ? [relId] : [],
@@ -508,7 +550,7 @@ export function checkEvolutionData(raw) {
       const peerEntry = earliestInScopeStartOfPeers(peers);
       if (peerEntry != null && moments.length && moments.at(-1) < peerEntry - 1.0) continue;
     }
-    const relIds = touchedLinks.map((l) => parseRelNum(l.id ?? l.evidenceKey)).filter(Boolean);
+    const relIds = touchedLinks.map((l) => parseRelKey(l.id ?? l.evidenceKey)).filter(Boolean);
     const tpIds = (org.events || []).map((e) => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean);
     pushItem({
       id: `R5:${org.id}`,
@@ -518,7 +560,7 @@ export function checkEvolutionData(raw) {
       moment: moments[0] ?? null,
       timeLabel: fmtMoment(moments[0]),
       title: `「${titleOf(org.id)}」参与 ${touchedLinks.length} 条定年演变关系，但无有效存续区间`,
-      detail: `该机构在 ${moments.map(fmtMoment).filter((v, i, a) => a.indexOf(v) === i).join("、")} 有演变边（${relIds.map((r) => `R${r}`).join("、")}），但因缺少激活/存续起止推导区间，画布只能以虚线短桩或断尾回退表达。`,
+      detail: `该机构在 ${moments.map(fmtMoment).filter((v, i, a) => a.indexOf(v) === i).join("、")} 有演变边（${relIds.map((r) => formatRelationKey(r)).join("、")}），但因缺少激活/存续起止推导区间，画布只能以虚线短桩或断尾回退表达。`,
       entityId: org.id,
       relatedEntityIds: peers,
       relationIds: relIds,
@@ -543,8 +585,8 @@ export function checkEvolutionData(raw) {
     });
     if (!laterEvs.length && !laterLinks.length) continue;
     const relIds = [
-      ...laterLinks.map((l) => parseRelNum(l.id ?? l.evidenceKey)),
-      ...(last.exit?.evidenceIds || []).map(parseRelNum),
+      ...laterLinks.map((l) => parseRelKey(l.id ?? l.evidenceKey)),
+      ...(last.exit?.evidenceIds || []).map(parseRelKey),
     ].filter(Boolean);
     const tpIds = laterEvs.map((e) => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean);
     const laterTimes = [...laterEvs.map((e) => e.moment), ...laterLinks.map(linkMoment)]
@@ -562,7 +604,7 @@ export function checkEvolutionData(raw) {
       moment: last.end,
       timeLabel: fmtMoment(last.end),
       title: `「${titleOf(org.id)}」区间在 ${fmtMoment(last.end)} 提前截断，但 ${laterTimes} 仍有自身记载`,
-      detail: `当前存续段止于 ${fmtMoment(last.end)}（原因为上级截面移出而非自身省罢），导致其后 ${laterTimes} 的事件或演变边（${relIds.map((r) => `R${r}`).join("、") || "时间点记载"}）悬空失联。`,
+      detail: `当前存续段止于 ${fmtMoment(last.end)}（原因为上级截面移出而非自身省罢），导致其后 ${laterTimes} 的事件或演变边（${relIds.map((r) => formatRelationKey(r)).join("、") || "时间点记载"}）悬空失联。`,
       entityId: org.id,
       relatedEntityIds: last.parents || [],
       relationIds: relIds,
@@ -579,7 +621,7 @@ export function checkEvolutionData(raw) {
     if (!Number.isFinite(m) || m < r0 - 1e-6 || m > r1 + 1e-6) continue;
     const key = `${link.source}->${link.target}`;
     if (!pairBuckets.has(key)) pairBuckets.set(key, []);
-    pairBuckets.get(key).push({ link, kind, m, relId: parseRelNum(link.id ?? link.evidenceKey) });
+    pairBuckets.get(key).push({ link, kind, m, relId: parseRelKey(link.id ?? link.evidenceKey) });
   }
   for (const [, list] of pairBuckets) {
     if (list.length < 2) continue;
@@ -603,7 +645,7 @@ export function checkEvolutionData(raw) {
           title: sameKind
             ? `「${titleOf(srcId)} → ${titleOf(tgtId)}」在 ${fmtMoment(a.m)} 与 ${fmtMoment(b.m)} 存在重复「${a.kind}」关系`
             : `「${titleOf(srcId)} → ${titleOf(tgtId)}」同刻并存冲突类别「${a.kind}」与「${b.kind}」`,
-          detail: `涉及关系 ${[a.relId, b.relId].filter(Boolean).map((r) => `R${r}`).join(" 与 ")}：${sameKind ? "同一对前身与后继在相隔不足两年内被重复抽取了两条同类演变边（常见于不同史料纪年异文各建一边）。" : "同一对机构在同一时刻被赋予互斥的演变算子。"}`,
+          detail: `涉及关系 ${[a.relId, b.relId].filter(Boolean).map((r) => formatRelationKey(r)).join(" 与 ")}：${sameKind ? "同一对前身与后继在相隔不足两年内被重复抽取了两条同类演变边（常见于不同史料纪年异文各建一边）。" : "同一对机构在同一时刻被赋予互斥的演变算子。"}`,
           entityId: srcId,
           relatedEntityIds: [tgtId],
           relationIds: [a.relId, b.relId].filter(Boolean),
@@ -620,7 +662,7 @@ export function checkEvolutionData(raw) {
       if (instParents.length < 2) continue;
       const affRels = (span.affiliationRecords || [])
         .filter((a) => instParents.includes(Number(a.parent)))
-        .map((a) => parseRelNum(a.relationId))
+        .map((a) => parseRelKey(a.relationId))
         .filter(Boolean);
       pushItem({
         id: `R8:${org.id}:${span.start.toFixed(1)}`,
@@ -664,8 +706,8 @@ export function checkEvolutionData(raw) {
       const endEvs = evs.filter((e) => Math.abs(e.moment - s.end) <= EPS_T);
       const tpIds = [...startEvs, ...endEvs].map((e) => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean);
       const relIds = [
-        ...endLinks.map((l) => parseRelNum(l.id ?? l.evidenceKey)),
-        ...(s.affiliationRecords || []).map((a) => parseRelNum(a.relationId)),
+        ...endLinks.map((l) => parseRelKey(l.id ?? l.evidenceKey)),
+        ...(s.affiliationRecords || []).map((a) => parseRelKey(a.relationId)),
       ].filter(Boolean);
       const peers = endLinks.map((l) => (Number(l.source) === Number(org.id) ? Number(l.target) : Number(l.source)));
       pushItem({
@@ -692,7 +734,7 @@ export function checkEvolutionData(raw) {
     if (!affs.length) continue;
     const distinctParents = [...new Set(affs.map((a) => Number(a.parent)).filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
     if (distinctParents.length < 2) continue;
-    const allRelIds = affs.map((a) => parseRelNum(a.relationId)).filter(Boolean);
+    const allRelIds = affs.map((a) => parseRelKey(a.relationId)).filter(Boolean);
     const title = titleOf(org.id);
     pushItem({
       id: `R10:multi:${org.id}`,
@@ -702,7 +744,7 @@ export function checkEvolutionData(raw) {
       moment: null,
       timeLabel: "时间未载",
       title: `「${title}」同时隶属于 ${distinctParents.length} 个不同上级（${distinctParents.map(titleOf).join("、")}）`,
-      detail: `时间未载机构「${title}」在库中同时存在多条隶属边（${allRelIds.map((r) => `R${r}`).join("、")}），常见于宋代不同官署下的同名办事机构（如开拆司、杂事案）被错合并为同一实体。`,
+      detail: `时间未载机构「${title}」在库中同时存在多条隶属边（${allRelIds.map((r) => formatRelationKey(r)).join("、")}），常见于宋代不同官署下的同名办事机构（如开拆司、杂事案）被错合并为同一实体。`,
       entityId: org.id,
       relatedEntityIds: distinctParents,
       relationIds: allRelIds,
@@ -747,7 +789,7 @@ export function checkEvolutionData(raw) {
         severity: isPossibleOnly ? "warning" : "error",
         moment: dEv.moment,
         timeLabel: fmtMoment(dEv.moment),
-        title: `「${titleOf(org.id)}」在 ${fmtMoment(dEv.moment)} 标为罢废，但 ${laterAlive.slice(0, 3).map((e) => fmtMoment(e.moment)).join("、")} ${isPossibleOnly ? "模糊区间可能晚于罢废" : "仍有存续记载"}`,
+        title: `「${titleOf(org.id)}」在 ${fmtMoment(dEv.moment)} 标为罢废，但 ${laterAlive.slice(0, 3).map((e) => fmtEventTime(e)).join("、")} ${isPossibleOnly ? "模糊区间可能晚于罢废" : "仍有存续记载"}`,
         detail: `时间点 ${parseTpNum(dEv.id ?? dEv.evidenceKey) ? `T${parseTpNum(dEv.id ?? dEv.evidenceKey)}` : fmtMoment(dEv.moment)} 标为 deactivate（罢废），此后无复置/activate 记录，却仍有 ${laterAlive.length} 条后续存续/见存记载${isPossibleOnly ? "（模糊区间横跨罢废年，需核实确切年份）" : ""}。`,
         entityId: org.id,
         relatedEntityIds: [],
@@ -763,7 +805,7 @@ export function checkEvolutionData(raw) {
     if (!TRANSITION_KINDS.has(kind)) continue;
     const m = linkMoment(link);
     if (!Number.isFinite(m) || m < r0 - 1e-6 || m > r1 + 1e-6) continue;
-    const relId = parseRelNum(link.id ?? link.evidenceKey);
+    const relId = parseRelKey(link.id ?? link.evidenceKey);
     const srcId = Number(link.source), tgtId = Number(link.target);
     for (const [eid, roleLabel] of [[srcId, "源机构"], [tgtId, "目标机构"]]) {
       const org = orgMap.get(eid);
@@ -783,7 +825,7 @@ export function checkEvolutionData(raw) {
         moment: m,
         timeLabel: fmtMoment(m),
         title: `演变边「${titleOf(srcId)} → ${titleOf(tgtId)}」（${fmtMoment(m)}）落在${roleLabel}「${titleOf(eid)}」存续期之外`,
-        detail: `关系 ${relId ? `R${relId}` : ""}（${kind}）发生于 ${fmtMoment(m)}，但${roleLabel}「${titleOf(eid)}」当前已知存续区间为 ${rangeStr}，两者相距超过一年。`,
+        detail: `关系 ${relId ? formatRelationKey(relId) : ""}（${kind}）发生于 ${fmtMoment(m)}，但${roleLabel}「${titleOf(eid)}」当前已知存续区间为 ${rangeStr}，两者相距超过一年。`,
         entityId: eid,
         relatedEntityIds: [eid === srcId ? tgtId : srcId],
         relationIds: relId ? [relId] : [],
@@ -852,7 +894,7 @@ export function checkEvolutionData(raw) {
     const cid = Number(org.id);
     for (const aff of org.affiliationRecords || []) {
       const pid = Number(aff.parent);
-      const relId = parseRelNum(aff.relationId ?? aff.evidenceKey);
+      const relId = parseRelKey(aff.relationId ?? aff.evidenceKey);
       if (!Number.isSafeInteger(pid) || pid <= 0) continue;
       if (pid === cid) {
         pushItem({
@@ -863,7 +905,7 @@ export function checkEvolutionData(raw) {
           moment: null,
           timeLabel: "结构冲突",
           title: `「${titleOf(cid)}」存在指向自身的上下级隶属边`,
-          detail: `隶属关系 ${relId ? `R${relId}` : ""} 将「${titleOf(cid)}」设为自己的上级，套框布局无法自我嵌套。`,
+          detail: `隶属关系 ${relId ? formatRelationKey(relId) : ""} 将「${titleOf(cid)}」设为自己的上级，套框布局无法自我嵌套。`,
           entityId: cid,
           relatedEntityIds: [],
           relationIds: relId ? [relId] : [],
@@ -875,12 +917,18 @@ export function checkEvolutionData(raw) {
       parentAdj.get(cid).push({ pid, relId });
     }
   }
-  for (const [a, edgesA] of parentAdj) {
-    for (const { pid: b, relId: r1Id } of edgesA) {
-      const back = (parentAdj.get(b) || []).find((e) => e.pid === a);
-      if (!back) continue;
-      const lo = Math.min(a, b), hi = Math.max(a, b);
-      const relIds = [r1Id, back.relId].filter(Boolean);
+  const color = new Map();
+  const stack = [];
+  const stackIdx = new Map();
+  const seenCycles = new Set();
+  const recordCycle = (cycleNodes, cycleEdges) => {
+    const sortedNodes = [...new Set(cycleNodes)].sort((a, b) => a - b);
+    const key = sortedNodes.join(":");
+    if (seenCycles.has(key)) return;
+    seenCycles.add(key);
+    const relIds = normalizeRelIdList(cycleEdges.map((e) => e.relId).filter(Boolean));
+    if (sortedNodes.length === 2) {
+      const [lo, hi] = sortedNodes;
       pushItem({
         id: `R14:cycle:${lo}:${hi}`,
         rule: "R14_HIERARCHY_CYCLE",
@@ -889,19 +937,59 @@ export function checkEvolutionData(raw) {
         moment: null,
         timeLabel: "结构冲突",
         title: `「${titleOf(lo)}」与「${titleOf(hi)}」互为上下级，形成循环隶属`,
-        detail: `关系 ${relIds.map((r) => `R${r}`).join(" 与 ")} 导致两机构互为父子，容器嵌套树无法绘制。`,
+        detail: `关系 ${relIds.map((r) => formatRelationKey(r)).join(" 与 ")} 导致两机构互为父子，容器嵌套树无法绘制。`,
         entityId: lo,
         relatedEntityIds: [hi],
         relationIds: relIds,
         timepointIds: [],
       });
+    } else {
+      const chain = [...cycleNodes, cycleNodes[0]].map(titleOf).join(" → ");
+      pushItem({
+        id: `R14:cycle:${key}`,
+        rule: "R14_HIERARCHY_CYCLE",
+        ruleLabel: "上下级循环套框",
+        severity: "error",
+        moment: null,
+        timeLabel: "结构冲突",
+        title: `存在 ${sortedNodes.length} 机构循环隶属：${chain}`,
+        detail: `关系 ${relIds.map((r) => formatRelationKey(r)).join("、") || "（未标编号）"} 构成有向隶属环路（${chain}），容器嵌套树无法绘制。`,
+        entityId: sortedNodes[0],
+        relatedEntityIds: sortedNodes.slice(1),
+        relationIds: relIds,
+        timepointIds: [],
+      });
     }
+  };
+  const edgeStack = [];
+  const dfsCycle = (u) => {
+    color.set(u, 1);
+    stackIdx.set(u, stack.length);
+    stack.push(u);
+    for (const edge of parentAdj.get(u) || []) {
+      const v = edge.pid;
+      const st = color.get(v) || 0;
+      if (st === 1) {
+        const start = stackIdx.get(v);
+        recordCycle(stack.slice(start), [...edgeStack.slice(start), edge]);
+      } else if (st === 0 && parentAdj.has(v)) {
+        edgeStack.push(edge);
+        dfsCycle(v);
+        edgeStack.pop();
+      }
+    }
+    stack.pop();
+    stackIdx.delete(u);
+    color.set(u, 2);
+  };
+  for (const node of [...parentAdj.keys()].sort((a, b) => a - b)) {
+    if ((color.get(node) || 0) === 0) dfsCycle(node);
   }
 
   // ── R15: 演变边自环（A→A）或同刻双向互指（A→B 且 B→A）
   const transitionList = links
     .filter((l) => TRANSITION_KINDS.has(normKind(l)) && !normKind(l).includes("duty"))
-    .map((l) => ({ link: l, kind: normKind(l), m: linkMoment(l), relId: parseRelNum(l.id ?? l.evidenceKey), src: Number(l.source), tgt: Number(l.target) }))
+    .map((l) => ({ link: l, kind: normKind(l), m: linkMoment(l), relId: parseRelKey(l.id ?? l.evidenceKey), src: Number(l.source), tgt: Number(l.target) }))
     .filter((x) => Number.isFinite(x.m) && x.m >= r0 - 1e-6 && x.m <= r1 + 1e-6);
 
   for (const x of transitionList) {
@@ -914,7 +1002,7 @@ export function checkEvolutionData(raw) {
         moment: x.m,
         timeLabel: fmtMoment(x.m),
         title: `「${titleOf(x.src)}」在 ${fmtMoment(x.m)} 存在指向自身的「${x.kind}」演变边`,
-        detail: `演变关系 ${x.relId ? `R${x.relId}` : ""} 源与目标均为「${titleOf(x.src)}」，流带无法指向自身。`,
+        detail: `演变关系 ${x.relId ? formatRelationKey(x.relId) : ""} 源与目标均为「${titleOf(x.src)}」，流带无法指向自身。`,
         entityId: x.src,
         relatedEntityIds: [],
         relationIds: x.relId ? [x.relId] : [],
@@ -938,7 +1026,7 @@ export function checkEvolutionData(raw) {
           moment: Math.min(a.m, b.m),
           timeLabel: fmtMoment(Math.min(a.m, b.m)),
           title: `「${titleOf(lo)}」与「${titleOf(hi)}」在 ${fmtMoment(a.m)} 双向互指演变（${a.kind} / ${b.kind}）`,
-          detail: `关系 ${relIds.map((r) => `R${r}`).join(" 与 ")} 在同一时刻互为前身与后继，演化流带方向死锁。`,
+          detail: `关系 ${relIds.map((r) => formatRelationKey(r)).join(" 与 ")} 在同一时刻互为前身与后继，演化流带方向死锁。`,
           entityId: lo,
           relatedEntityIds: [hi],
           relationIds: relIds,
@@ -967,8 +1055,8 @@ export function checkEvolutionData(raw) {
       for (const rec of sp.affiliationRecords || []) {
         const p = Number(rec.parent), c = Number(rec.child ?? (srcSpans.includes(sp) ? x.src : x.tgt));
         if ((p === Number(x.src) && c === Number(x.tgt)) || (p === Number(x.tgt) && c === Number(x.src))) {
-          const rid = parseRelNum(rec.relationId ?? rec.evidenceKey);
-          if (rid) affRelSet.add(`R${rid}`);
+          const rid = parseRelKey(rec.relationId ?? rec.evidenceKey);
+          if (rid) affRelSet.add(formatRelationKey(rid));
         }
       }
     }
@@ -1012,7 +1100,7 @@ export function checkEvolutionData(raw) {
       moment: x.m,
       timeLabel: fmtMoment(x.m),
       title: `改名关系「${titleOf(x.src)} → ${titleOf(x.tgt)}」两端存续期在 ${fmtMoment(ovStart)}—${fmtMoment(ovEnd)} 重叠`,
-      detail: `关系 ${x.relId ? `R${x.relId}` : ""} 标为改名（rename），按渲染模型同一谱系内新旧机构存续期必须首尾相接互不重叠；当前重叠导致无法合并为单条延续谱系。${clueText}`,
+      detail: `关系 ${x.relId ? formatRelationKey(x.relId) : ""} 标为改名（rename），按渲染模型同一谱系内新旧机构存续期必须首尾相接互不重叠；当前重叠导致无法合并为单条延续谱系。${clueText}`,
       entityId: x.src,
       relatedEntityIds: [x.tgt],
       relationIds: x.relId ? [x.relId] : [],

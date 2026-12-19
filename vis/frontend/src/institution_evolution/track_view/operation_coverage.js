@@ -1,4 +1,5 @@
 // 将原子记录关联到实际描画的节点。透明热区只负责交互，不作为图形证据。
+import { formatRelationKey } from "../../../../shared/v3_enums.js";
 import { ribbonEdges } from "./flow_geometry.js";
 import { dutyRole } from "./rule_events.js";
 
@@ -113,8 +114,8 @@ export function traceOperations(tm, geo, scene, {channel, plotLeft, plotRight, t
     }
     const keys = [...new Set((r.rows || [r]).flatMap(row => [
       row.evidenceKey, ...(row.evidenceIds || []), ...(row.startEvidenceIds || []), ...(row.endEvidenceIds || []),
-      ...(row.evidenceRelationIds || []).map(id => "R" + id),
-      row.timepointId != null && "T" + row.timepointId, row.relationId != null && "R" + row.relationId,
+      ...(row.evidenceRelationIds || []).map((id) => formatRelationKey(id)),
+      row.timepointId != null && "T" + row.timepointId, row.relationId != null && formatRelationKey(row.relationId),
     ]).filter(Boolean))];
     const text = (d.unordered ? "月内记录（先后未详）　" : "月内记录　") + (r.rule ? describe(r) : tm.labelOf(d.moment) + "　" + d.text);
     const quotes = (r.citations || r.quotes || []).map(q => q.quotation);

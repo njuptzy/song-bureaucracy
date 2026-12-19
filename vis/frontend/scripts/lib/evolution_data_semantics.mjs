@@ -192,7 +192,7 @@ const SUBTYPE_KINDS = { "演变·改称": "rename", "演变·改置": "reorganiz
 export function classifyRelationEvidence(relation) {
   const stored = relation.relationSubtype || relation.relation_subtype;
   const explicit = SUBTYPE_KINDS[stored] || stored;
-  if (KINDS.has(explicit) && explicit !== "unclassified") return { kind: explicit, status: "structured", reason: "关系自身已保存结构化类别", evidenceIds: [`R${relation.id}`], passages: [] };
+  if (KINDS.has(explicit) && explicit !== "unclassified") return { kind: explicit, status: "structured", reason: "关系自身已保存结构化类别", evidenceIds: [String(relation.id).startsWith("DT:") ? String(relation.id) : `R${relation.id}`], passages: [] };
   const source = relation.sourcePoint || {};
   const target = relation.targetPoint || {};
   const texts = [relation.quotation, ...(relation.citations || []).map((c) => c.quotation)].filter(Boolean);

@@ -50,6 +50,7 @@ export function buildRevisionAgentTurn({
       contextChips.push(activeSeed.issueBadge);
     }
     if (activeSeed.prompt) context[`${seedKind}_prompt`] = activeSeed.prompt;
+    if (activeSeed.factKey) context.fact_key = activeSeed.factKey;
     if (seedKind === "checker" && activeSeed.issueId) context.checker_issue_id = activeSeed.issueId;
   }
 

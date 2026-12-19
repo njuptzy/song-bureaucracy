@@ -22,6 +22,7 @@ import {
   trimUnattestedStarts, updateFocusSelection,
 } from "./model.js";
 import { buildDynamicEncodingLegendItems } from "./evolution_encoding.js";
+import { isDutyTransferId, formatRelationKey } from "../../../shared/v3_enums.js";
 import { checkEvolutionData } from "./data_checker.js";
 import { staffRowsOf } from "./layout.js";
 import {
@@ -1458,7 +1459,7 @@ function renderPreDrawDataChecker(report, data) {
         entityId: item.entityId,
         entityTitle: item.entityId != null ? orgTitleOf(item.entityId) : "",
         relatedEntityIds: item.relatedEntityIds || [],
-        relationId: relationId != null ? Number(relationId) : null,
+        relationId: relationId != null ? (isDutyTransferId(relationId) ? relationId : Number(relationId)) : null,
         relationIds: item.relationIds || [],
         timepointIds: item.timepointIds || [],
         year,
@@ -1520,9 +1521,11 @@ function renderPreDrawDataChecker(report, data) {
           return;
         }
         const hasRels = (it.relationIds || []).length > 0;
-        const relBtns = (it.relationIds || []).slice(0, 4).map((rid) => (
-          `<button type="button" class="evo-checker-act is-primary" data-idx="${idx}" data-rel="${rid}">✎ 校订关系 R${rid}</button>`
-        )).join("");
+        const relBtns = (it.relationIds || []).slice(0, 4).map((rid) => {
+          const rLabel = escapeHtml(formatRelationKey(rid));
+          const rAttr = escapeHtml(String(rid));
+          return `<button type="button" class="evo-checker-act is-primary" data-idx="${idx}" data-rel="${rAttr}">✎ 校订关系 ${rLabel}</button>`;
+        }).join("");
         const tpLabel = (it.timepointIds || []).slice(0, 3).map((id) => `T${id}`).join("、") + ((it.timepointIds || []).length > 3 ? "…" : "");
         const tpBtn = (it.timepointIds || []).length
           ? `<button type="button" class="evo-checker-act${hasRels ? "" : " is-primary"}" data-idx="${idx}" data-tp="1">${hasRels ? `定位记载 (${tpLabel})` : `✎ 交代理核查 (${tpLabel})`}</button>`
@@ -1599,7 +1602,7 @@ function renderPreDrawDataChecker(report, data) {
         paint();
         const relAttr = act.getAttribute("data-rel");
         if (relAttr) {
-          inspectIssue(item, Number(relAttr), "revise");
+          inspectIssue(item, isDutyTransferId(relAttr) ? relAttr : Number(relAttr), "revise");
         } else if (act.hasAttribute("data-tp")) {
           inspectIssue(item, null, "revise");
         } else if (item.entityId != null) {

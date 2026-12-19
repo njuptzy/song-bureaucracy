@@ -25,6 +25,7 @@ import {
 } from "../domain/timeline_agent_context.js";
 import { updateInlineOfficialPage as refreshOfficialPage } from "../views/composition/renderer.js";
 import { svgElement } from "../design/tokens.js";
+import { formatRelationKey } from "../../../shared/v3_enums.js";
 import { LEFT_COLUMN_NARROW, LEFT_FRAME_TOP, LEFT_FRAME_LEFT, DETAIL_HEADING_BASE, LEFT_PANEL_FONT, CATEGORY_HEADING_SCALE } from "../panels/left_panel.js";
 
 /** Canvas-local analysis state; worker clients own request versions and cancellation. */
@@ -1010,12 +1011,46 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
       timepointOwner,
     });
     if (seed && isFact) {
-      seed.fact = opts.fact;
-      seed.factKey = opts.fact.factKey || "";
-      if (opts.fact.summary || opts.fact.title) {
-        const factLabel = [opts.fact.subtypeLabel, opts.fact.title, opts.fact.rawTime].filter(Boolean).join(" · ");
-        seed.promptHint = `请核查沿革图元：${factLabel}`;
-      }
+      const fact = opts.fact;
+      const factLabel = [fact.subtypeLabel, fact.title, fact.rawTime || fact.eraTime].filter(Boolean).join(" · ") || fact.factKey || "沿革图元";
+      const badgeText = [fact.subtypeLabel, fact.title].filter(Boolean).join(" · ") || fact.factKey || "图元";
+      const entityText = (fact.entities || [])
+        .map((e) => `${e.title || `#${e.id}`} (#${e.id}${e.role ? `，${e.role}` : ""})`)
+        .join("；");
+      const recParts = [
+        ...(fact.relationIds || []).map((id) => formatRelationKey(id)),
+        ...(fact.stateIds || []).map((id) => `S${id}`),
+        ...(fact.dutyAssignmentIds || []).map((id) => `DA${id}`),
+        ...(fact.atomicOpIds || []).map((id) => `AO${id}`),
+      ].filter(Boolean);
+      const citeLines = (fact.citations || []).slice(0, 4).map((c) => {
+        const q = String(c.quotation || "").trim();
+        const ref = String(c.citation || (c.entryTitle ? `《${c.entryTitle}》${c.page ? ` p.${c.page}` : ""}` : "")).trim();
+        return `  - ${q ? `“${q}”` : ""}${ref ? `（${ref}）` : ""}`;
+      }).filter((l) => l.trim() !== "-");
+      const promptLines = [
+        `【沿革图元核查上下文】`,
+        fact.factKey ? `- factKey：${fact.factKey}` : "",
+        `- 类型：${fact.factKind}${fact.subtypeCode ? ` · #${fact.subtypeCode}` : ""}${fact.subtypeLabel ? ` ${fact.subtypeLabel}` : ""}`,
+        fact.title ? `- 标题：${fact.title}` : "",
+        fact.subtitle ? `- 副题：${fact.subtitle}` : "",
+        (fact.rawTime || fact.eraTime || fact.timeType)
+          ? `- 时间：${[fact.rawTime, fact.eraTime].filter(Boolean).join(" / ")}${fact.timeType ? `（${fact.timeType}）` : ""}`
+          : "",
+        entityText ? `- 涉及实体：${entityText}` : "",
+        recParts.length ? `- 关联记录：${recParts.join("、")}` : "",
+        citeLines.length ? `- 原文引文：\n${citeLines.join("\n")}` : "",
+      ].filter(Boolean);
+      seed.fact = fact;
+      seed.factKey = fact.factKey || "";
+      seed.relationIds = fact.relationIds || [];
+      seed.timepointIds = fact.stateIds || [];
+      seed.dutyAssignmentIds = fact.dutyAssignmentIds || [];
+      if (Number.isFinite(fact.year)) seed.year = fact.year;
+      seed.issueBadge = `沿革图元 · ${badgeText}`;
+      seed.defaultMessage = `请结合《宋代官制辞典》，核查沿革图元「${factLabel}」的归属、时间与引文是否准确`;
+      seed.prompt = promptLines.join("\n");
+      seed.promptHint = `请核查沿革图元：${factLabel}`;
     }
     if (seed) onTimelineContext?.(seed);
   }

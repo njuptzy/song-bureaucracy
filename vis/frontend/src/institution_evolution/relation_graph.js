@@ -16,7 +16,7 @@ const JOIN_EPS = 1e-6;
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const near = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= EPS;
-const supportedKinds = new Set(['rename', 'merge', 'split', 'incorporate', 'reorganize', 'duty_transfer', 'affiliation_change']);
+const supportedKinds = new Set(['rename', 'merge', 'split', 'incorporate', 'reorganize', 'duty_transfer', 'duty_shared', 'office_duty_transfer', 'office_duty_shared', 'affiliation_change']);
 const uncertain = new Set(['bounded', 'range', 'undated', 'unresolved', 'anchored', 'unknown']);
 
 // Used for timeline eligibility and identity traversal. A numbered office/duty action
@@ -25,7 +25,7 @@ function relationFamily(link) {
   const rule = resolveEvolutionRule(link);
   if (!rule) return link.semanticKind ?? link.classification?.kind ?? link.kind;
   switch (rule.kind) {
-    case "rename": case "reorganize": case "duty_transfer": return rule.kind;
+    case "rename": case "reorganize": case "duty_transfer": case "duty_shared": case "office_duty_transfer": case "office_duty_shared": return rule.kind;
     case "merge": case "merge_partial": return "incorporate";
     case "merge_synth": return "merge";
     case "split": case "split_sub": case "split_whole": return "split";

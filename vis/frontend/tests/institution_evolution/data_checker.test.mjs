@@ -345,3 +345,72 @@ test("checkEvolutionData 覆盖全部可绘制不变量 R9-R15（粒度拆裂、
   assert.ok(rules.has("R15_TRANSITION_CYCLE_OR_SELF"));
   assert.ok(rules.has("R16_RENAME_OVERLAPPING_LIFESPANS"));
 });
+
+test("checkEvolutionData 处理 DT: 职事边空 moment 防误报 R12，越界时保留 DT: 键（不拼接 RDT:）", () => {
+  const inside = checkEvolutionData({
+    orgs: [
+      { id: 3, title: "左计司", intervals: [{ start: 993.78, end: 994.95 }], events: [] },
+      { id: 4, title: "右计司", intervals: [{ start: 993.78, end: 994.95 }], events: [] },
+    ],
+    allLinks: [
+      { id: "DT:287:9:9:10", source: 3, target: 4, moment: null, sourceMoment: 993.79, targetMoment: 993.79, semanticKind: "duty_transfer" },
+    ],
+  });
+  assert.equal(inside.items.some((it) => it.rule === "R12_TRANSITION_OUTSIDE_LIFESPAN"), false);
+
+  const outside = checkEvolutionData({
+    orgs: [
+      { id: 3, title: "左计司", intervals: [{ start: 993.78, end: 994.95 }], events: [] },
+      { id: 4, title: "右计司", intervals: [{ start: 993.78, end: 994.95 }], events: [] },
+    ],
+    allLinks: [
+      { id: "DT:287:9:9:10", source: 3, target: 4, moment: null, sourceMoment: 1020, targetMoment: 1020, semanticKind: "duty_transfer" },
+    ],
+  });
+  const r12 = outside.items.find((it) => it.rule === "R12_TRANSITION_OUTSIDE_LIFESPAN");
+  assert.ok(r12);
+  assert.deepEqual(r12.relationIds, ["DT:287:9:9:10"]);
+  assert.ok(r12.detail.includes("DT:287:9:9:10"));
+  assert.equal(r12.detail.includes("RDT:"), false);
+});
+
+test("checkEvolutionData R1/R11 模糊区间文案输出区间而非裸右锚点 976", () => {
+  const report = checkEvolutionData({
+    orgs: [{
+      id: 61,
+      title: "盐铁开拆司",
+      intervals: [{ start: 960, end: 972 }],
+      events: [
+        { id: "S146", moment: 972, time: "开宝五年", effect: "deactivate", timeType: "exact", yearStart: 972, yearEnd: 972 },
+        { id: "S143", moment: 976, time: "宋初", effect: "attest", timeType: "bounded", yearStart: 960, yearEnd: 976 },
+      ],
+    }],
+    allLinks: [
+      { id: 235, source: 61, target: 62, moment: 972, semanticKind: "merge" },
+    ],
+  });
+  const r1 = report.items.find((it) => it.ruleCode === "R1");
+  const r11 = report.items.find((it) => it.ruleCode === "R11");
+  assert.ok(r1 && r11);
+  assert.equal(r1.severity, "warning");
+  assert.equal(r11.severity, "warning");
+  assert.ok(r1.detail.includes("宋初（960–976）"));
+  assert.ok(r11.title.includes("宋初（960–976）"));
+  assert.deepEqual(r11.timepointIds, [146, 143]);
+});
+
+test("checkEvolutionData R14 通过三色 DFS 检出 3 节点隶属环且不重复", () => {
+  const report = checkEvolutionData({
+    orgs: [
+      { id: 1, title: "甲司", affiliationRecords: [{ relationId: 11, parent: 2, child: 1 }], events: [] },
+      { id: 2, title: "乙司", affiliationRecords: [{ relationId: 12, parent: 3, child: 2 }], events: [] },
+      { id: 3, title: "丙司", affiliationRecords: [{ relationId: 13, parent: 1, child: 3 }], events: [] },
+    ],
+    allLinks: [],
+  });
+  const r14s = report.items.filter((it) => it.ruleCode === "R14");
+  assert.equal(r14s.length, 1);
+  assert.equal(r14s[0].id, "R14:cycle:1:2:3");
+  assert.deepEqual(r14s[0].relationIds, [11, 12, 13]);
+  assert.ok(r14s[0].title.includes("甲司 → 乙司 → 丙司 → 甲司"));
+});

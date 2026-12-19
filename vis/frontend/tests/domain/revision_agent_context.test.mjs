@@ -171,3 +171,28 @@ test("同意和拒绝都绑定原申请，答复不会传入当前画布目标�
   assert.deepEqual(declined.context, { ancient_request_id: "rx1", ancient_rag_declined: true });
   assert.equal(buildAncientAccessReply(context), null);
 });
+
+test("沿革图元卡片发起的史官核查完整传递 fact_key、徽标、提示词与年份", () => {
+  const turn = buildRevisionAgentTurn({
+    ...canvas,
+    seed: {
+      source: "canvas_view",
+      viewMode: "institution-evolution",
+      entityId: 1,
+      entityTitle: "三司",
+      year: 993,
+      factKey: "duty:DT:287:9:9:10",
+      issueBadge: "沿革图元 · 机构同期共掌 · 分掌十道财赋",
+      defaultMessage: "请结合《宋代官制辞典》，核查沿革图元「机构同期共掌 · 分掌十道财赋」",
+      prompt: "【沿革图元核查上下文】\n- factKey：duty:DT:287:9:9:10",
+      viewSnapshot: "",
+    },
+    getViewSnapshot: () => "",
+  });
+  assert.equal(turn.context.entity_id, 1);
+  assert.equal(turn.context.year, 993);
+  assert.equal(turn.context.fact_key, "duty:DT:287:9:9:10");
+  assert.equal(turn.context.timeline_badge, "沿革图元 · 机构同期共掌 · 分掌十道财赋");
+  assert.ok(turn.context.timeline_prompt.includes("DT:287:9:9:10"));
+  assert.ok(turn.message.includes("分掌十道财赋"));
+});

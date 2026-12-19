@@ -51,6 +51,7 @@
  */
 import ApplicationBoundary from "./app/ApplicationBoundary.vue";
 import { fitDesignCanvas, focusIdsFromCanvas } from "./layout/panel_layout.js";
+import { isDutyTransferId, formatRelationKey } from "../../shared/v3_enums.js";
 import { selectionRelationIds } from "./domain/relation.js";
 import { COMPACT_HEADER_LAYOUT } from "./layout/hierarchy_motion.js";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
@@ -268,8 +269,12 @@ function handleInspectIssue(issue) {
   const related = (issue.relatedEntityIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
   const allEntities = [...new Set([validEntityId, ...related].filter((n) => Number.isSafeInteger(n) && n > 0))];
   for (const id of allEntities) void loadEntityDetails(id);
-  const relIds = [...new Set([issue.relationId, ...(issue.relationIds || [])].map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
-  for (const rid of relIds) void loadRelationDetails(rid);
+  const relIds = [...new Set([issue.relationId, ...(issue.relationIds || [])].map((v) => {
+    if (isDutyTransferId(v)) return v;
+    const n = Number(v);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }).filter((v) => v != null))];
+  for (const rid of relIds) if (typeof rid === "number") void loadRelationDetails(rid);
   if (allEntities.length) cbdbEntityIds.value = allEntities;
 
   const tpIds = (issue.timepointIds || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
@@ -292,7 +297,9 @@ function handleInspectIssue(issue) {
 
   if (issue.mode === "focus") return;
 
-  const targetRelId = Number.isSafeInteger(Number(issue.relationId)) && Number(issue.relationId) > 0 ? Number(issue.relationId) : null;
+  const targetRelId = isDutyTransferId(issue.relationId)
+    ? issue.relationId
+    : (Number.isSafeInteger(Number(issue.relationId)) && Number(issue.relationId) > 0 ? Number(issue.relationId) : null);
   const focusedRelIds = targetRelId != null ? [targetRelId] : relIds;
   const sevLabel = issue.severity === "error" ? "冲突" : issue.severity === "warning" ? "待核" : "检核";
   const ruleDisplay = issue.ruleCode && issue.ruleLabel
@@ -301,7 +308,7 @@ function handleInspectIssue(issue) {
   const badgeParts = [
     sevLabel,
     ruleDisplay,
-    focusedRelIds.length ? focusedRelIds.map((r) => `R${r}`).join("/") : "",
+    focusedRelIds.length ? focusedRelIds.map((r) => formatRelationKey(r)).join("/") : "",
   ].filter(Boolean);
 
   const lines = [
@@ -309,7 +316,7 @@ function handleInspectIssue(issue) {
     issue.title ? `- 问题：${issue.title}` : "",
     ruleDisplay ? `- 规则：${ruleDisplay}${issue.timeLabel ? `（${issue.timeLabel}）` : ""}` : "",
     issue.detail ? `- 说明：${issue.detail}` : "",
-    focusedRelIds.length ? `- 涉及关系：${focusedRelIds.map((r) => `R${r}`).join("、")}` : "",
+    focusedRelIds.length ? `- 涉及关系：${focusedRelIds.map((r) => formatRelationKey(r)).join("、")}` : "",
     tpIds.length ? `- 涉及时间点：${tpIds.map((t) => `#${t}`).join("、")}` : "",
   ].filter(Boolean);
 

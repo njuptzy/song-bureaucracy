@@ -189,7 +189,7 @@ export const EVOLUTION_MESSAGES = Object.freeze({
   'evolution:external-relation': { direction: 'frame-to-host', fields: 'id:number,source:number,target:number', meaning: '关系详情的两端及记录编号' },
   'evolution:selected': { direction: 'frame-to-host', fields: 'id:number|null', meaning: '动画后的详情目标；null 取消待执行选择' },
   'evolution:navigate-root': { direction: 'frame-to-host', fields: 'action:drill|return,entityId:number,crumbIndex?:number,expandedClusterKey?:string|null,fromClusterKey?:string|null,fromClusterLabel?:string|null,fromDirectCount?:number|null', meaning: '三层视图钻取进入下级机构第 3 层详图或经面包屑返回上游机构第 1/2 层' },
-  'evolution:inspect-issue': { direction: 'frame-to-host', fields: 'entityId:number,issueId?:string,relatedEntityIds?:number[],relationId?:number|null,relationIds?:number[],timepointIds?:number[],year?:number|null', meaning: '绘前数据检核项一键定位并打开右侧关系或辞典人工校订面板' },
+  'evolution:inspect-issue': { direction: 'frame-to-host', fields: 'entityId:number,issueId?:string,relatedEntityIds?:number[],relationId?:number|string|null,relationIds?:Array<number|string>,timepointIds?:number[],year?:number|null', meaning: '绘前数据检核项一键定位并打开右侧关系或辞典人工校订面板' },
   'evolution:inspect-fact': { direction: 'frame-to-host', fields: 'fact:FactInspectPayload|null', meaning: '纯 V3 沿革图全图元点击溯源载荷（联动左栏时间线/详情与右栏静默同步）', check: (m) => m.fact === null || (m.fact && typeof m.fact === 'object') },
   'evolution:clear-fact': { direction: 'host-to-frame', fields: '', meaning: '宿主左栏取消当前图元选中，同步清除画布锁定框与标尺高亮' },
   'evolution:breadcrumb': { direction: 'host-to-frame', fields: 'trail:object[],initialExpandedClusterKey?:string|null', meaning: '向子页面同步当前面包屑祖先路径与返回后应恢复展开的簇' },
