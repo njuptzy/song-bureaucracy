@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sqlite3
 from typing import Any
 
 from extraction_agent.v5.runtime.dict_ref import DictionaryIndex
 from vis.backend.institution_categories import classify_institution
-from vis.backend.normalize_times import normalize_time
+from vis.backend.normalize_times import make_sort_order, normalize_time, parse_v3_raw_time
 
-DICT_DB_PATH = Path("/Users/zhanyi/.codex/worktrees/e77f/song-bureaucracy/data/database/song_bureaucracy_dictionary_ch1t12.db")
+_DEFAULT_DICT_DB = Path(__file__).resolve().parents[2] / "data" / "database" / "song_bureaucracy_dictionary_ch1t12.db"
+DICT_DB_PATH = Path(os.environ.get("SONG_DICT_DB", str(_DEFAULT_DICT_DB)))
 
 V2_DDL = """
 PRAGMA foreign_keys = ON;
@@ -227,42 +229,16 @@ CREATE INDEX idx_citations_target ON Citations(target_table, target_id);
 CREATE INDEX idx_citations_entry ON Citations(dict_entry_id);
 """
 
-# General Song calendar expression overrides (not single-entry specific)
-TIME_OVERRIDES: dict[str, tuple[str, int | None, int | None, int | None, int | None, int, int | None, int | None, int, str]] = {
-    "宋初": ("bounded", 960, 976, None, None, 0, None, None, 0, "宋初（太祖朝，960—976）"),
-    "北宋初": ("bounded", 960, 976, None, None, 0, None, None, 0, "北宋初（太祖朝，960—976）"),
-    "国初": ("bounded", 960, 976, None, None, 0, None, None, 0, "国初（太祖朝，960—976）"),
+# 仅保留规则解析器无法从年号直接推导的历史事件特殊表述（其余时期/单侧边界统一读取 vis/shared/era_ranges.json）
+SPECIAL_EVENT_TIME_NOTES: dict[str, tuple[str, int | None, int | None, int | None, int | None, int, int | None, int | None, int, str]] = {
     "宋初至太平兴国八年（960—983）三月": ("range", 960, 983, None, None, 0, 3, None, 0, "宋初(960)至太平兴国八年(983)三月"),
     "宋初至太平兴国八年三月": ("range", 960, 983, None, None, 0, 3, None, 0, "宋初(960)至太平兴国八年(983)三月"),
     "宋初至太平兴国八年": ("range", 960, 983, None, None, 0, None, None, 0, "宋初(960)至太平兴国八年(983)"),
     "太宗淳化、至道年间": ("bounded", 990, 997, None, None, 0, None, None, 0, "太宗淳化至至道年间(990—997)"),
     "淳化、至道年间": ("bounded", 990, 997, None, None, 0, None, None, 0, "淳化至至道年间(990—997)"),
-    "仁宗皇祐三年前": ("bounded", 960, 1051, None, None, 0, None, None, 0, "皇祐三年(1051)以前"),
-    "皇祐三年前": ("bounded", 960, 1051, None, None, 0, None, None, 0, "皇祐三年(1051)以前"),
     "真宗亲征辽军赴澶渊时": ("bounded", 1004, 1005, None, None, 0, None, None, 0, "景德元年澶渊之役"),
-    "宋前期": ("bounded", 960, 1081, None, None, 0, None, None, 0, "宋前期（元丰改制前）"),
-    "北宋前期": ("bounded", 960, 1081, None, None, 0, None, None, 0, "北宋前期（元丰改制前）"),
-    "北宋": ("bounded", 960, 1127, None, None, 0, None, None, 0, "北宋时期(960—1127)"),
-    "南宋": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "南宋时期(1127—1279)"),
-    "南宋初": ("bounded", 1127, 1131, None, None, 0, None, None, 0, "南宋初期"),
-    "南宋建炎以后": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "南宋建炎以后"),
-    "建炎以后": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "建炎以后"),
-    "元丰新制": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰新制按元丰五年五月锚定"),
-    "元丰新制后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰新制按元丰五年五月锚定"),
-    "元丰改制": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰改制按元丰五年五月锚定"),
-    "元丰改制后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰改制按元丰五年五月锚定"),
-    "元丰正名后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰正名按元丰五年五月锚定"),
-    "元丰后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰改制后按元丰五年五月锚定"),
-    "至道二年闰七月": ("exact", 996, 996, 7, None, 1, 7, None, 1, "至道二年闰七月（闰月）"),
-    "北宋太宗至道二年闰七月": ("exact", 996, 996, 7, None, 1, 7, None, 1, "至道二年闰七月（闰月）"),
-    "晋": ("pre_song", 265, 420, None, None, 0, None, None, 0, "宋前源流：晋"),
-    "东汉": ("pre_song", 25, 220, None, None, 0, None, None, 0, "宋前源流：东汉"),
-    "三国魏": ("pre_song", 220, 265, None, None, 0, None, None, 0, "宋前源流：三国魏"),
-    "隋": ("pre_song", 581, 618, None, None, 0, None, None, 0, "宋前源流：隋"),
     "隋文帝三年": ("pre_song", 583, 583, None, None, 0, None, None, 0, "宋前源流：隋开皇三年"),
     "隋开皇三年": ("pre_song", 583, 583, None, None, 0, None, None, 0, "宋前源流：隋开皇三年"),
-    "唐": ("pre_song", 618, 907, None, None, 0, None, None, 0, "宋前源流：唐"),
-    "唐代": ("pre_song", 618, 907, None, None, 0, None, None, 0, "宋前源流：唐"),
     "唐贞观二十三年": ("pre_song", 649, 649, None, None, 0, None, None, 0, "宋前源流：唐贞观二十三年"),
     "贞观二十三年": ("pre_song", 649, 649, None, None, 0, None, None, 0, "宋前源流：唐贞观二十三年"),
     "唐德宗贞元年间": ("pre_song", 785, 805, None, None, 0, None, None, 0, "宋前源流：唐德宗贞元年间"),
@@ -270,9 +246,6 @@ TIME_OVERRIDES: dict[str, tuple[str, int | None, int | None, int | None, int | N
     "唐贞元四年": ("pre_song", 788, 788, None, None, 0, None, None, 0, "宋前源流：唐贞元四年"),
     "唐天祐三年(906)三月": ("pre_song", 906, 906, 3, None, 0, 3, None, 0, "宋前源流：唐天祐三年三月"),
     "唐天祐三年三月": ("pre_song", 906, 906, 3, None, 0, 3, None, 0, "宋前源流：唐天祐三年三月"),
-    "五代": ("pre_song", 907, 960, None, None, 0, None, None, 0, "宋前源流：五代"),
-    "后周": ("pre_song", 951, 960, None, None, 0, None, None, 0, "宋前源流：后周"),
-    "后唐": ("pre_song", 923, 936, None, None, 0, None, None, 0, "宋前源流：后唐"),
 }
 
 VALID_INST_CATS = {"中央机构", "内廷机构", "地方监司机构", "州县机构", "军事机构"}
@@ -309,27 +282,11 @@ def load_dict_blobs(dict_db: Path = DICT_DB_PATH) -> tuple[dict[int, dict[str, A
 
 def parse_raw_time(raw_time: str) -> tuple[str, int | None, int | None, int | None, int | None, int, int | None, int | None, int, int | None, str | None]:
     rt = (raw_time or "").strip() or "原文未载"
-    if rt in ("原文未载", "未载", "无", "不详"):
-        return ("undated", None, None, None, None, 0, None, None, 0, None, None)
-    if rt in TIME_OVERRIDES:
-        tt, ys, ye, mo, dy, lp, emo, edy, elp, note = TIME_OVERRIDES[rt]
-        sort_order = None
-        if ys is not None:
-            m_slot = (mo or 0) * 2 + (1 if lp else 0)
-            sort_order = ys * 10000 + m_slot * 100 + (dy or 0)
+    if rt in SPECIAL_EVENT_TIME_NOTES:
+        tt, ys, ye, mo, dy, lp, emo, edy, elp, note = SPECIAL_EVENT_TIME_NOTES[rt]
+        sort_order = make_sort_order(ys, mo, lp, dy) if ys is not None else None
         return (tt, ys, ye, mo, dy, lp, emo, edy, elp, sort_order, note)
-    # Pre-Song dynasty prefix check
-    for pre in ("东汉", "西汉", "三国", "魏晋", "晋代", "南北朝", "隋代", "隋文帝", "隋炀帝", "唐初", "唐高宗", "唐玄宗", "唐德宗", "唐末", "晚唐", "五代", "后梁", "后唐", "后晋", "后汉", "后周"):
-        if rt.startswith(pre):
-            nt = normalize_time(rt)
-            return ("pre_song", nt.year_start, nt.year_end, nt.month, nt.day, int(bool(nt.is_leap_month)),
-                    nt.end_month, nt.end_day, int(bool(nt.end_is_leap_month)), nt.sort_order, f"宋前源流：{rt}")
-    nt = normalize_time(rt)
-    return (
-        nt.time_type, nt.year_start, nt.year_end, nt.month, nt.day,
-        int(bool(nt.is_leap_month)), nt.end_month, nt.end_day,
-        int(bool(nt.end_is_leap_month)), nt.sort_order, nt.parse_note,
-    )
+    return parse_v3_raw_time(rt)
 
 
 def validate_quotes(

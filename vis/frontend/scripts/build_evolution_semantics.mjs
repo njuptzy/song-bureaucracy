@@ -15,6 +15,9 @@ import { spawnSync } from "node:child_process";
 import { boundaryTemporalStatus, classifyRelationEvidence, relationTemporalBasis, temporalMoment } from "./lib/evolution_data_semantics.mjs";
 import { affiliationMoment } from "../src/domain/snapshot.js";
 
+const ERA_RANGES = JSON.parse(fs.readFileSync(new URL("../../shared/era_ranges.json", import.meta.url), "utf8"));
+const INITIAL_ATTEST_TOKENS = ERA_RANGES.initialAttestTokens || [];
+
 
 
 /**
@@ -636,7 +639,7 @@ export function correctDirectData(original, core, evidence) {
     const inlineTime = op.time && typeof op.time === "object" ? op.time : null;
     const timeSource = point || inlineTime;
     const entityId = point?.entity_id ?? (Array.isArray(op.sourceIds) && op.sourceIds.length === 1 ? op.sourceIds[0] : (Array.isArray(op.targetIds) && op.targetIds.length === 1 ? op.targetIds[0] : null));
-    // 正向增置职位（#18）与编制隶属区间起点统一取 affiliationMoment（bounded 取下界，如「宋初 960–963」对齐 960），
+    // 正向增置职位（#18）与编制隶属区间起点统一取 affiliationMoment（bounded 取下界，如「宋初 960–976」对齐 960），
     // 负向省罢职位（#19）统一取 temporalMoment（bounded 取上界，如「至和年间 1054–1056」对齐 1056），同时保留完整时间精度字段。
     const opMoment = op.subtypeCode === 18 && timeSource?.time_type === "bounded"
       ? affiliationMoment(timeSource)
@@ -865,11 +868,18 @@ export function correctDirectData(original, core, evidence) {
         const timeType = String(item.timeType || tp?.time_type || "").trim();
         const yearStart = item.yearStart ?? (tp?.year_start != null ? Number(tp.year_start) : null);
         const yearEnd = item.yearEnd ?? (tp?.year_end != null ? Number(tp.year_end) : yearStart);
-        const moment = tp ? temporalMoment(tp) : null;
+        const month = item.month ?? tp?.month ?? null;
+        const timeSrc = tp || (timeType || Number.isFinite(yearStart)
+          ? { time_type: timeType || "exact", year_start: yearStart, year_end: yearEnd, month, raw_time: rawTime }
+          : null);
+        const moment = timeSrc
+          ? (timeSrc.time_type === "bounded" ? affiliationMoment(timeSrc) : temporalMoment(timeSrc))
+          : null;
+        const isInitialToken = INITIAL_ATTEST_TOKENS.some((tok) => rawTime.startsWith(tok));
         const isInitialAttest = moment == null
           || !first
           || moment <= first.start + 1e-4
-          || /^(宋初|国初|建隆)/.test(rawTime);
+          || (isInitialToken && !Number.isFinite(yearStart));
         const dutyStart = isInitialAttest ? null : moment;
         if (!mergedDuties.some((d) => String(d?.label || d?.text || "").trim() === item.label)) {
           mergedDuties.push({

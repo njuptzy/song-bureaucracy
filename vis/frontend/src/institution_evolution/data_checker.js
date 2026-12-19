@@ -155,14 +155,55 @@ export function checkEvolutionData(raw) {
 
   const items = [];
   const byIssue = new Map();
-  const lifecycleConflictByEntity = new Map();
+  const intervalOf = (item) => {
+    const tt = String(item?.timeType || item?.sourceTime?.time_type || item?.timeBasis?.status || "").trim();
+    const y0Raw = item?.yearStart ?? item?.sourceTime?.year_start ?? item?.year_start;
+    const y1Raw = item?.yearEnd ?? item?.sourceTime?.year_end ?? item?.year_end;
+    const y0 = y0Raw != null && y0Raw !== "" ? Number(y0Raw) : NaN;
+    const y1 = y1Raw != null && y1Raw !== "" ? Number(y1Raw) : NaN;
+    const m = Number.isFinite(Number(item?.moment)) ? Number(item.moment) : linkMoment(item);
+    if ((tt === "bounded" || tt === "range") && Number.isFinite(y0)) {
+      const hi = Number.isFinite(y1) && y1 >= y0 ? y1 : y0;
+      const oneSided = tt === "bounded" && hi <= y0;
+      return { lo: y0, hi, kind: tt, oneSided };
+    }
+    if (Number.isFinite(m)) {
+      return { lo: m, hi: m, kind: tt || "exact", oneSided: false };
+    }
+    if (Number.isFinite(y0)) {
+      const hi = Number.isFinite(y1) && y1 >= y0 ? y1 : y0;
+      return { lo: y0, hi, kind: tt || "exact", oneSided: false };
+    }
+    return { lo: NaN, hi: NaN, kind: tt || "undated", oneSided: false };
+  };
+  const lifecycleConflictRecords = [];
   for (const dc of raw.dataConflicts || []) {
-    if (String(dc?.conflict_type || dc?.conflictType || "") === "lifecycle_conflict" && dc?.entity_id != null) {
-      const eid = Number(dc.entity_id);
-      if (!lifecycleConflictByEntity.has(eid)) lifecycleConflictByEntity.set(eid, []);
-      lifecycleConflictByEntity.get(eid).push(String(dc.summary || "辞典原文存废缺载"));
+    if (String(dc?.conflict_type || dc?.conflictType || "") === "lifecycle_conflict") {
+      lifecycleConflictRecords.push({
+        entityId: dc?.entity_id != null ? Number(dc.entity_id) : null,
+        stateId: (dc?.timepoint_id ?? dc?.state_id) != null ? Number(dc.timepoint_id ?? dc.state_id) : null,
+        relationId: dc?.relation_id != null ? Number(dc.relation_id) : null,
+        summary: String(dc.summary || "辞典原文存废缺载"),
+      });
     }
   }
+  const matchLifecycleConflicts = (entry) => {
+    const tpSet = new Set((entry.timepointIds || []).map(Number).filter(Number.isFinite));
+    const relSet = new Set((entry.relationIds || []).map(Number).filter(Number.isFinite));
+    const eid = entry.entityId != null ? Number(entry.entityId) : null;
+    const matched = [];
+    for (const dc of lifecycleConflictRecords) {
+      if (dc.stateId != null && tpSet.has(dc.stateId)) {
+        matched.push(dc.summary);
+      } else if (dc.relationId != null && relSet.has(dc.relationId)) {
+        matched.push(dc.summary);
+      } else if (dc.stateId == null && dc.relationId == null && eid != null && dc.entityId === eid) {
+        // 仅当 DataConflicts 本身未绑定具体 state/relation ID 时才按实体级兜底
+        matched.push(dc.summary);
+      }
+    }
+    return matched;
+  };
   const eventsById = new Map();
   for (const org of orgs) for (const ev of org.events || []) {
     const id = parseTpNum(ev.id ?? ev.evidenceKey);
@@ -184,15 +225,13 @@ export function checkEvolutionData(raw) {
     let severity = entry.severity;
     let detail = entry.detail;
     let documentedConflict = false;
-    if (
-      (ruleCode === "R1" || ruleCode === "R11" || ruleCode === "R12")
-      && entry.entityId != null
-      && lifecycleConflictByEntity.has(Number(entry.entityId))
-    ) {
-      const notes = lifecycleConflictByEntity.get(Number(entry.entityId));
+    const matchedConflicts = (ruleCode === "R1" || ruleCode === "R11" || ruleCode === "R12")
+      ? matchLifecycleConflicts(entry)
+      : [];
+    if (matchedConflicts.length) {
       if (severity === "error") severity = "warning";
       documentedConflict = true;
-      detail = `${detail}（已登记辞典真缺口 DataConflicts/lifecycle_conflict：${notes.join("；")}，待查一手古籍补考）`;
+      detail = `${detail}（已登记辞典真缺口 DataConflicts/lifecycle_conflict：${matchedConflicts.join("；")}，待查一手古籍补考）`;
     }
     const item = {
       ...entry,
@@ -232,13 +271,23 @@ export function checkEvolutionData(raw) {
       if (m < r0 - 1e-6 || m > r1 + 1e-6) continue;
       // 若后续存在复置/重新启用区间或事件，则属于「罢而复置」，不构成矛盾
       const hasLaterRestoreSpan = spans.some((s) => s.start >= m - EPS_T && (s.restored || spans.some((prev) => prev.end <= m + 0.5)));
-      // 模糊区间 [y0, y1] 只要最早可能年 y0 <= 终止年 m，就存在早于终止年的合法时刻（如「宋初 960–976」与 972 合并并无矛盾）
-      const earliestMomentOf = (e) => (e.timeType === "bounded" && Number.isFinite(Number(e.yearStart)) ? Number(e.yearStart) : e.moment);
-      const laterPreserve = evs.filter((e) => (e.effect === "preserve" || e.effect === "attest") && earliestMomentOf(e) > m + 0.15);
+      // 确定冲突（lo > m + 0.15）报 error；宽模糊区间横跨终止年（lo <= m + 0.15 < hi）降级报 warning，不静默放过
+      const definitePreserve = evs.filter((e) => (e.effect === "preserve" || e.effect === "attest") && intervalOf(e).lo > m + 0.15);
+      const possiblePreserve = evs.filter((e) => {
+        if (e.effect !== "preserve" && e.effect !== "attest") return false;
+        const iv = intervalOf(e);
+        return Number.isFinite(iv.lo) && Number.isFinite(iv.hi) && iv.hi > iv.lo && iv.lo <= m + 0.15 && iv.hi > m + 0.15;
+      });
+      const laterPreserve = definitePreserve.length ? definitePreserve : possiblePreserve;
+      const isPossibleOnly = !definitePreserve.length && possiblePreserve.length > 0;
       const sameMomentPreserve = evs.filter((e) => e.effect === "preserve" && Math.abs(e.moment - m) <= EPS_T && normKind(link) === "merge");
       if (hasLaterRestoreSpan) continue;
-      const maxPres = laterPreserve.length ? Math.max(...laterPreserve.map((e) => e.moment)) : m;
-      const hasRestoreBetween = evs.some((e) => (e.type === "restore" || e.effect === "activate") && e.moment > m + EPS_T && e.moment <= maxPres + EPS_T);
+      const maxPres = laterPreserve.length ? Math.max(...laterPreserve.map((e) => intervalOf(e).hi)) : m;
+      const hasRestoreBetween = evs.some((e) => {
+        if (e.type !== "restore" && e.effect !== "activate") return false;
+        const iv = intervalOf(e);
+        return Number.isFinite(iv.lo) && iv.lo > m + EPS_T && iv.lo <= maxPres + EPS_T;
+      });
       if (hasRestoreBetween) continue;
       if (!laterPreserve.length && !sameMomentPreserve.length) continue;
 
@@ -247,15 +296,17 @@ export function checkEvolutionData(raw) {
       const relId = parseRelNum(link.id ?? link.evidenceKey);
       const tgtId = Number(link.target);
       const previewTimes = conflictEvs.slice(0, 4).map((e) => fmtMoment(e.moment)).join("、");
+      const severity = isPossibleOnly ? "warning" : "error";
+      const titlePrefix = isPossibleOnly ? "可能存在存续冲突" : "但后续仍有存续记载";
       pushItem({
         id: `R1:${org.id}:${relId || m.toFixed(3)}`,
         rule: "R1_TERMINAL_VS_LATER_PRESERVE",
-        ruleLabel: "终止边与存续实证冲突",
-        severity: "error",
+        ruleLabel: isPossibleOnly ? "终止边与模糊区间存续可能冲突" : "终止边与存续实证冲突",
+        severity,
         moment: m,
         timeLabel: fmtMoment(m),
-        title: `「${titleOf(org.id)}」在 ${fmtMoment(m)} 存在终止性演化边 →「${titleOf(tgtId)}」，但后续仍有存续记载`,
-        detail: `关系 ${relId ? `R${relId}` : ""} 标为「${normKind(link)}」（按规范源机构应在此终止），但「${titleOf(org.id)}」无复置事件却在 ${previewTimes}${conflictEvs.length > 4 ? ` 等 ${conflictEvs.length} 处` : ""} 仍有明确存续/见存记载。`,
+        title: `「${titleOf(org.id)}」在 ${fmtMoment(m)} 存在终止性演化边 →「${titleOf(tgtId)}」，${titlePrefix}`,
+        detail: `关系 ${relId ? `R${relId}` : ""} 标为「${normKind(link)}」（按规范源机构应在此终止），但「${titleOf(org.id)}」无复置事件却在 ${previewTimes}${conflictEvs.length > 4 ? ` 等 ${conflictEvs.length} 处` : ""} 仍有明确存续/见存记载${isPossibleOnly ? "（模糊区间横跨终止年，需核实确切年份）" : ""}。`,
         entityId: org.id,
         relatedEntityIds: [tgtId],
         relationIds: relId ? [relId] : [],
@@ -479,9 +530,15 @@ export function checkEvolutionData(raw) {
     const spans = realIntervalsOf(org).sort((a, b) => a.start - b.start);
     const last = spans.at(-1);
     if (!last || last.exit?.semanticKind !== "scope_exit") continue;
-    const laterEvs = (org.events || []).filter((e) => Number.isFinite(e.moment) && e.moment > last.end + 0.25);
-    const laterLinks = links.filter((l) => (Number(l.source) === Number(org.id) || Number(l.target) === Number(org.id))
-      && Number.isFinite(linkMoment(l)) && linkMoment(l) > last.end + 0.25);
+    const laterEvs = (org.events || []).filter((e) => {
+      const iv = intervalOf(e);
+      return Number.isFinite(iv.lo) && iv.lo > last.end + 0.25;
+    });
+    const laterLinks = links.filter((l) => {
+      if (Number(l.source) !== Number(org.id) && Number(l.target) !== Number(org.id)) return false;
+      const iv = intervalOf(l);
+      return Number.isFinite(iv.lo) && iv.lo > last.end + 0.25;
+    });
     if (!laterEvs.length && !laterLinks.length) continue;
     const relIds = [
       ...laterLinks.map((l) => parseRelNum(l.id ?? l.evidenceKey)),
@@ -658,18 +715,24 @@ export function checkEvolutionData(raw) {
       .sort((a, b) => a.moment - b.moment);
     const deacts = evs.filter((e) => e.effect === "deactivate");
     for (const dEv of deacts) {
-      const earliestMomentOf = (e) => (e.timeType === "bounded" && Number.isFinite(Number(e.yearStart)) ? Number(e.yearStart) : e.moment);
-      const laterAlive = evs.filter((e) =>
+      const definiteAlive = evs.filter((e) =>
         (e.effect === "preserve" || e.effect === "attest")
-        && earliestMomentOf(e) > dEv.moment + 0.5,
+        && intervalOf(e).lo > dEv.moment + 0.5,
       );
+      const possibleAlive = evs.filter((e) => {
+        if (e.effect !== "preserve" && e.effect !== "attest") return false;
+        const iv = intervalOf(e);
+        return Number.isFinite(iv.lo) && Number.isFinite(iv.hi) && iv.hi > iv.lo && iv.lo <= dEv.moment + 0.5 && iv.hi > dEv.moment + 0.5;
+      });
+      const laterAlive = definiteAlive.length ? definiteAlive : possibleAlive;
+      const isPossibleOnly = !definiteAlive.length && possibleAlive.length > 0;
       if (!laterAlive.length) continue;
-      const maxAlive = Math.max(...laterAlive.map((e) => e.moment));
-      const hasRestore = evs.some((e) =>
-        (e.effect === "activate" || e.type === "restore")
-        && e.moment > dEv.moment + EPS_T
-        && e.moment <= maxAlive + EPS_T,
-      );
+      const maxAlive = Math.max(...laterAlive.map((e) => intervalOf(e).hi));
+      const hasRestore = evs.some((e) => {
+        if (e.effect !== "activate" && e.type !== "restore") return false;
+        const iv = intervalOf(e);
+        return Number.isFinite(iv.lo) && iv.lo > dEv.moment + EPS_T && iv.lo <= maxAlive + EPS_T;
+      });
       if (hasRestore) continue;
       const tpIds = [
         parseTpNum(dEv.id ?? dEv.evidenceKey),
@@ -678,12 +741,12 @@ export function checkEvolutionData(raw) {
       pushItem({
         id: `R11:${org.id}:${dEv.moment.toFixed(2)}`,
         rule: "R11_ALIVE_AFTER_DEACTIVATE",
-        ruleLabel: "罢废后无复置却有存续记载",
-        severity: "error",
+        ruleLabel: isPossibleOnly ? "罢废后与模糊区间存续可能冲突" : "罢废后无复置却有存续记载",
+        severity: isPossibleOnly ? "warning" : "error",
         moment: dEv.moment,
         timeLabel: fmtMoment(dEv.moment),
-        title: `「${titleOf(org.id)}」在 ${fmtMoment(dEv.moment)} 标为罢废，但 ${laterAlive.slice(0, 3).map((e) => fmtMoment(e.moment)).join("、")} 仍有存续记载`,
-        detail: `时间点 ${parseTpNum(dEv.id ?? dEv.evidenceKey) ? `T${parseTpNum(dEv.id ?? dEv.evidenceKey)}` : fmtMoment(dEv.moment)} 标为 deactivate（罢废），此后无复置/activate 记录，却仍有 ${laterAlive.length} 条后续存续/见存记载。`,
+        title: `「${titleOf(org.id)}」在 ${fmtMoment(dEv.moment)} 标为罢废，但 ${laterAlive.slice(0, 3).map((e) => fmtMoment(e.moment)).join("、")} ${isPossibleOnly ? "模糊区间可能晚于罢废" : "仍有存续记载"}`,
+        detail: `时间点 ${parseTpNum(dEv.id ?? dEv.evidenceKey) ? `T${parseTpNum(dEv.id ?? dEv.evidenceKey)}` : fmtMoment(dEv.moment)} 标为 deactivate（罢废），此后无复置/activate 记录，却仍有 ${laterAlive.length} 条后续存续/见存记载${isPossibleOnly ? "（模糊区间横跨罢废年，需核实确切年份）" : ""}。`,
         entityId: org.id,
         relatedEntityIds: [],
         relationIds: [],
@@ -704,7 +767,8 @@ export function checkEvolutionData(raw) {
       const org = orgMap.get(eid);
       const spans = realIntervalsOf(org);
       if (!org || !spans.length) continue;
-      const insideAny = spans.some((s) => m >= s.start - 1.0 && m <= s.end + 1.0);
+      const linkIv = intervalOf(link);
+      const insideAny = spans.some((s) => linkIv.hi >= s.start - 1.0 && linkIv.lo <= s.end + 1.0);
       if (insideAny) continue;
       // 非根下属因隶属关系在某时刻才进入当前父视图作用域（scope_entry），其入域之前已发生的历史演变边不属存续期外错误
       if (isNonRootDescendant(org) && spans[0].parents?.length && m < spans[0].start - 1.0) continue;
@@ -732,7 +796,14 @@ export function checkEvolutionData(raw) {
     const acts = evs.filter((e) => e.effect === "activate" && e.moment >= r0 - 1e-6 && e.moment <= r1 + 1e-6);
     const deacts = evs.filter((e) => e.effect === "deactivate" && e.moment >= r0 - 1e-6 && e.moment <= r1 + 1e-6);
     for (const a of acts.sort((x, y) => x.moment - y.moment)) {
-      const clashes = deacts.filter(d => Math.abs(d.moment - a.moment) <= EPS_T);
+      const aIv = intervalOf(a);
+      const clashes = deacts.filter((d) => {
+        const dIv = intervalOf(d);
+        if (Math.abs(d.moment - a.moment) > EPS_T) return false;
+        // 两个不同的模糊区间即使右端点相同，也不视为同刻设废互斥
+        if ((aIv.kind === "bounded" || dIv.kind === "bounded") && (aIv.lo !== dIv.lo || aIv.hi !== dIv.hi)) return false;
+        return true;
+      });
       if (!clashes.length) continue;
       const tpIds = sorted([a, ...clashes].map(e => parseTpNum(e.id ?? e.evidenceKey)).filter(Boolean));
       pushItem({

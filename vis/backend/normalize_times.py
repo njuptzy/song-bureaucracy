@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sqlite3
 import sys
@@ -11,6 +12,43 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+ERA_RANGES_PATH = Path(__file__).resolve().parent.parent / "shared" / "era_ranges.json"
+
+
+def load_era_ranges() -> dict:
+    """加载全仓单一真源 `vis/shared/era_ranges.json`。"""
+    return json.loads(ERA_RANGES_PATH.read_text(encoding="utf-8"))
+
+
+ERA_RANGES_CONFIG = load_era_ranges()
+SONG_YEAR_START = int(ERA_RANGES_CONFIG["songBounds"]["start"])
+SONG_YEAR_END = int(ERA_RANGES_CONFIG["songBounds"]["end"])
+_FUZZY_PERIOD_MAP: dict[str, tuple[int, int, str]] = {
+    tok: (int(entry["yearStart"]), int(entry["yearEnd"]), str(entry["note"]))
+    for entry in ERA_RANGES_CONFIG["fuzzyPeriods"]
+    for tok in entry["tokens"]
+}
+_ONE_SIDED_ANCHOR_MAP: dict[str, tuple[int, str, str]] = {
+    tok: (int(entry["year"]), str(entry["side"]), str(entry["note"]))
+    for entry in ERA_RANGES_CONFIG["oneSidedAnchors"]
+    for tok in entry["tokens"]
+}
+_EXACT_EVENT_ANCHOR_MAP: dict[str, tuple[int, int | None, str]] = {
+    tok: (int(entry["year"]), entry.get("month"), str(entry["note"]))
+    for entry in ERA_RANGES_CONFIG["exactEventAnchors"]
+    for tok in entry["tokens"]
+}
+_PRE_SONG_PERIOD_MAP: dict[str, tuple[int, int, str]] = {
+    tok: (int(entry["yearStart"]), int(entry["yearEnd"]), str(entry["note"]))
+    for entry in ERA_RANGES_CONFIG["preSongPeriods"]
+    for tok in entry["tokens"]
+}
+PRE_SONG_PREFIXES: tuple[str, ...] = tuple(ERA_RANGES_CONFIG["preSongPrefixes"])
+_ONE_SIDED_SUFFIX_RE = re.compile(r"(?:以后|之后|以来|以前|之前|[前后起])$")
+_EXACT_EVENT_ANCHOR_RE = re.compile(r"元丰(?:改制|新制)$")
+_ONE_SIDED_YUANFENG_AFTER_RE = re.compile(r"元丰(?:改制|新制|正名)(?:以后|之后|后)|^(?:北宋)?元丰后$")
+_ONE_SIDED_YUANFENG_BEFORE_RE = re.compile(r"元丰(?:改制|新制|正名)(?:以前|之前|前)|^(?:北宋)?元丰前$")
 
 
 REFERENCE_SOURCES = {
@@ -205,23 +243,25 @@ GENERIC_NAMED_SONG_PERIODS = {
 }
 
 # 模糊时期记为区间（bounded）：只知事件落在区间内某一年，不把原文升级为精确纪年。
-# 起止相同的条目是确定的边界年而非模糊时期（如“元丰改制”指元丰五年、“英宗即位”指即位年），记为 exact。
+# 起止相同的确定边界年（如“元丰改制”指元丰五年、“英宗即位”指即位年）记为 exact；
+# 带“前/后/以前/以后/之前/之后/起/以来”的相对表达统一记为单侧 bounded（不虚构月份）。
 # 规则从具体到一般匹配，避免“北宋元丰改制后”先被“北宋”截获、“南宋前期”被“宋前期”截获。
 TIME_RANGE_PATTERNS: tuple[tuple[re.Pattern[str], int, int, str], ...] = (
     (re.compile(r"五代、宋"), 960, 960, "跨五代、宋的时间按进入宋朝的960年锚定"),
-    (re.compile(r"元丰(?:改制|新制)前"), 960, 1081, "元丰改制前，约束在宋初至元丰改制"),
-    (re.compile(r"元丰(?:改制|新制)(?:后|以后)?"), 1082, 1082, "元丰改制按元丰五年锚定"),
+    (_ONE_SIDED_YUANFENG_BEFORE_RE, 1081, 1081, "元丰改制以前（单侧上界锚定 1081）"),
+    (_ONE_SIDED_YUANFENG_AFTER_RE, 1082, 1082, "元丰改制以后（单侧下界锚定 1082）"),
+    (re.compile(r"元丰(?:改制|新制)$"), 1082, 1082, "元丰改制按元丰五年锚定"),
     (re.compile(r"^(?:官制(?:既)?行|自厘正百司|直至罢三司)$"), 1082, 1082, "元丰五年官制改制与罢三司之年"),
     (re.compile(r"南宋中兴以来"), 1127, 1127, "南宋中兴以来，按南宋起点锚定"),
-    (re.compile(r"北宋末、?南宋初|南宋初|南渡初"), 1127, 1135, "南宋初／南渡初（建炎至绍兴初，1127—1135）"),
-    (re.compile(r"南宋前期"), 1127, 1189, "南宋前期，约取高宗、孝宗朝"),
+    (re.compile(r"北宋末、?南宋初|南宋初|南渡初"), *_FUZZY_PERIOD_MAP["南宋初"]),
+    (re.compile(r"南宋前期"), *_FUZZY_PERIOD_MAP["南宋前期"]),
     (re.compile(r"宋金议和(?:之)?后"), 1141, 1279, "绍兴和议以后，约束在南宋"),
     (re.compile(r"高宗内禅(?:后|以后|之后)?"), 1162, 1279, "高宗内禅（1162）以后，约束在南宋"),
     (re.compile(r"中兴(?:后|以后|之后)|南渡(?:以来|后|以后|之后)|渡江(?:后|以后|之后)|及南渡"), 1127, 1279, "南渡／中兴以后，约束在南宋"),
-    (re.compile(r"宋立国之初|北宋建国之初|宋开国之初|宋初|北宋初|^国初$"), 960, 976, "宋初（太祖朝，960—976）"),
-    (re.compile(r"宋前期|北宋前期"), 960, 1081, "宋前期，约取元丰改制以前"),
-    (re.compile(r"(?:北宋)?熙丰(?:变法)?(?:期间|间|时期|时)"), 1068, 1085, "熙宁、元丰复合时期"),
-    (re.compile(r"(?:北宋)?政宣(?:间|时期|时)"), 1111, 1125, "政和、宣和复合时期"),
+    (re.compile(r"宋立国之初|北宋建国之初|宋开国之初|宋初|北宋初|^国初$"), *_FUZZY_PERIOD_MAP["宋初"]),
+    (re.compile(r"宋前期|北宋前期"), *_FUZZY_PERIOD_MAP["宋前期"]),
+    (re.compile(r"(?:北宋)?熙丰(?:变法)?(?:期间|间|时期|时)"), *_FUZZY_PERIOD_MAP["熙丰"]),
+    (re.compile(r"(?:北宋)?政宣(?:间|时期|时)"), *_FUZZY_PERIOD_MAP["政宣"]),
     (re.compile(r"(?:宋|北宋)?真宗即位(?:时|之初)?"), 997, 997, "真宗即位年"),
     (re.compile(r"(?:北宋)?英宗即位"), 1063, 1063, "英宗即位年"),
     (re.compile(r"(?:北宋)?徽宗即位"), 1100, 1100, "徽宗即位年"),
@@ -748,12 +788,12 @@ def normalize_time(raw: str) -> Normalized:
         start, end, note = named_range
         if (
             re.search(r"(?:朝|间|时期)$", raw)
-            and not re.search(r"(?:后|前|起|以来|以后|以前)$", raw)
+            and not _ONE_SIDED_SUFFIX_RE.search(raw)
         ):
             return make_bounded_range(start, end, note)
-        if "以前" not in note:
-            return make_exact_year(start, f"{note}；自起始边界之年确定")
-        return make_time_anchor(start, f"{note}；按起始边界锚定")
+        if _ONE_SIDED_SUFFIX_RE.search(raw) or "以前" in note or "以后" in note:
+            return make_time_anchor(start, f"{note}；单侧边界锚定", pre_song=start < SONG_YEAR_START)
+        return make_exact_year(start, f"{note}；自起始边界之年确定")
 
     split = range_split(raw)
     if split:
@@ -772,6 +812,8 @@ def normalize_time(raw: str) -> Normalized:
 
     endpoint = parse_endpoint(raw)
     if endpoint:
+        if _ONE_SIDED_SUFFIX_RE.search(raw):
+            return make_time_anchor(endpoint.year, f"{raw}，单侧边界锚定", pre_song=endpoint.year < SONG_YEAR_START)
         return Normalized(
             endpoint.year, endpoint.year,
             endpoint.month, endpoint.is_leap_month, endpoint.day,
@@ -779,7 +821,7 @@ def normalize_time(raw: str) -> Normalized:
             endpoint.month_text, endpoint.day_text,
             endpoint.month_text, endpoint.day_text,
             make_sort_order(endpoint.year, endpoint.month, endpoint.is_leap_month, endpoint.day),
-            "pre_song" if endpoint.year < 960 else "exact",
+            "pre_song" if endpoint.year < SONG_YEAR_START else "exact",
         )
 
     invalid = invalid_era_year(raw)
@@ -799,6 +841,8 @@ def normalize_time(raw: str) -> Normalized:
     for pattern, start, end, note in TIME_RANGE_PATTERNS:
         if pattern.search(raw):
             if start == end:
+                if _ONE_SIDED_SUFFIX_RE.search(raw) or "单侧" in note:
+                    return make_time_anchor(start, note, pre_song=start < SONG_YEAR_START)
                 return make_exact_year(start, note)
             return make_bounded_range(start, end, note)
 
@@ -851,6 +895,53 @@ def normalize_time(raw: str) -> Normalized:
     return Normalized(
         None, None, None, 0, None, None, 0, None,
         None, None, None, None, None, "unresolved",
+    )
+
+
+def parse_v3_raw_time(
+    raw_time: str,
+) -> tuple[
+    str,
+    int | None,
+    int | None,
+    int | None,
+    int | None,
+    int,
+    int | None,
+    int | None,
+    int,
+    int | None,
+    str | None,
+]:
+    """纯 V3 统一时间解析入口（读取 `vis/shared/era_ranges.json` 单一真源，供 v3_schema 与 db_materializer 共用）。"""
+    rt = (raw_time or "").strip() or "原文未载"
+    if rt in ("原文未载", "未载", "无", "不详"):
+        return ("undated", None, None, None, None, 0, None, None, 0, None, None)
+    if rt in _FUZZY_PERIOD_MAP:
+        ys, ye, note = _FUZZY_PERIOD_MAP[rt]
+        return ("bounded", ys, ye, None, None, 0, None, None, 0, make_sort_order(ys, None, 0, None), note)
+    if rt in _ONE_SIDED_ANCHOR_MAP:
+        yr, _side, note = _ONE_SIDED_ANCHOR_MAP[rt]
+        return ("bounded", yr, yr, None, None, 0, None, None, 0, make_sort_order(yr, None, 0, None), note)
+    if rt in _EXACT_EVENT_ANCHOR_MAP:
+        yr, mo, note = _EXACT_EVENT_ANCHOR_MAP[rt]
+        return ("exact", yr, yr, mo, None, 0, mo, None, 0, make_sort_order(yr, mo, 0, None), note)
+    if rt in _PRE_SONG_PERIOD_MAP:
+        ys, ye, note = _PRE_SONG_PERIOD_MAP[rt]
+        return ("pre_song", ys, ye, None, None, 0, None, None, 0, make_sort_order(ys, None, 0, None), note)
+    for pre in PRE_SONG_PREFIXES:
+        if rt.startswith(pre):
+            nt = normalize_time(rt)
+            return (
+                "pre_song", nt.year_start, nt.year_end, nt.month, nt.day,
+                int(bool(nt.is_leap_month)), nt.end_month, nt.end_day,
+                int(bool(nt.end_is_leap_month)), nt.sort_order, f"宋前源流：{rt}",
+            )
+    nt = normalize_time(rt)
+    return (
+        nt.time_type, nt.year_start, nt.year_end, nt.month, nt.day,
+        int(bool(nt.is_leap_month)), nt.end_month, nt.end_day,
+        int(bool(nt.end_is_leap_month)), nt.sort_order, nt.parse_note,
     )
 
 

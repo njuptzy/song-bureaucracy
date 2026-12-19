@@ -25,9 +25,9 @@ import sqlite3
 from typing import Any
 
 try:
-    from vis.backend.normalize_times import normalize_time
+    from vis.backend.normalize_times import normalize_time, parse_v3_raw_time as _parse_v3_raw_time
 except ImportError:
-    from normalize_times import normalize_time
+    from normalize_times import normalize_time, parse_v3_raw_time as _parse_v3_raw_time
 
 PRODUCTION_V3_DDL = """
 PRAGMA foreign_keys = ON;
@@ -253,39 +253,7 @@ CREATE INDEX idx_v3_citations_entry ON Citations(dict_entry_id);
 CREATE INDEX idx_v3_conflicts_entity ON DataConflicts(entity_id);
 """
 
-# General Song historical period expressions (zero single-entry hardcoding)
-TIME_OVERRIDES: dict[
-    str,
-    tuple[str, int | None, int | None, int | None, int | None, int, int | None, int | None, int, str],
-] = {
-    "宋初": ("bounded", 960, 976, None, None, 0, None, None, 0, "宋初（太祖朝，960—976）"),
-    "北宋初": ("bounded", 960, 976, None, None, 0, None, None, 0, "北宋初（太祖朝，960—976）"),
-    "国初": ("bounded", 960, 976, None, None, 0, None, None, 0, "国初（太祖朝，960—976）"),
-    "宋前期": ("bounded", 960, 1081, None, None, 0, None, None, 0, "宋前期（元丰改制前）"),
-    "北宋前期": ("bounded", 960, 1081, None, None, 0, None, None, 0, "北宋前期（元丰改制前）"),
-    "北宋": ("bounded", 960, 1127, None, None, 0, None, None, 0, "北宋时期(960—1127)"),
-    "南宋": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "南宋时期(1127—1279)"),
-    "南宋初": ("bounded", 1127, 1135, None, None, 0, None, None, 0, "南宋初（建炎至绍兴初，1127—1135）"),
-    "南渡初": ("bounded", 1127, 1135, None, None, 0, None, None, 0, "南渡初（建炎至绍兴初，1127—1135）"),
-    "南渡后": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "南渡后(1127—1279)"),
-    "南宋建炎以后": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "南宋建炎以后"),
-    "建炎以后": ("bounded", 1127, 1279, None, None, 0, None, None, 0, "建炎以后"),
-    "元丰新制": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰新制按元丰五年五月锚定"),
-    "元丰新制后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰新制按元丰五年五月锚定"),
-    "元丰改制": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰改制按元丰五年五月锚定"),
-    "元丰改制后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰改制按元丰五年五月锚定"),
-    "元丰正名后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰正名按元丰五年五月锚定"),
-    "元丰后": ("exact", 1082, 1082, 5, None, 0, 5, None, 0, "元丰改制后按元丰五年五月锚定"),
-    "至道二年闰七月": ("exact", 996, 996, 7, None, 1, 7, None, 1, "至道二年闰七月（闰月）"),
-    "北宋太宗至道二年闰七月": ("exact", 996, 996, 7, None, 1, 7, None, 1, "至道二年闰七月（闰月）"),
-    "唐": ("pre_song", 618, 907, None, None, 0, None, None, 0, "宋前源流：唐"),
-    "唐代": ("pre_song", 618, 907, None, None, 0, None, None, 0, "宋前源流：唐"),
-    "五代": ("pre_song", 907, 960, None, None, 0, None, None, 0, "宋前源流：五代"),
-    "后周": ("pre_song", 951, 960, None, None, 0, None, None, 0, "宋前源流：后周"),
-    "后唐": ("pre_song", 923, 936, None, None, 0, None, None, 0, "宋前源流：后唐"),
-    "隋": ("pre_song", 581, 618, None, None, 0, None, None, 0, "宋前源流：隋"),
-    "汉": ("pre_song", -202, 220, None, None, 0, None, None, 0, "宋前源流：汉"),
-}
+# 时间表达统一委托 `vis.backend.normalize_times.parse_v3_raw_time`（单一真源 `vis/shared/era_ranges.json`）。
 
 SUBTYPE_CODE_TO_EVOLVE_KIND: dict[int, str] = {
     3: "reorganize",
@@ -341,33 +309,7 @@ def parse_raw_time(
     int | None,
     str | None,
 ]:
-    rt = (raw_time or "").strip() or "原文未载"
-    if rt in ("原文未载", "未载", "无", "不详"):
-        return ("undated", None, None, None, None, 0, None, None, 0, None, None)
-    if rt in TIME_OVERRIDES:
-        tt, ys, ye, mo, dy, lp, emo, edy, elp, note = TIME_OVERRIDES[rt]
-        sort_order = None
-        if ys is not None:
-            m_slot = (mo or 0) * 2 + (1 if lp else 0)
-            sort_order = ys * 10000 + m_slot * 100 + (dy or 0)
-        return (tt, ys, ye, mo, dy, lp, emo, edy, elp, sort_order, note)
-    for pre in (
-        "东汉", "西汉", "三国", "魏晋", "晋代", "南北朝", "隋代", "隋文帝", "隋炀帝",
-        "唐初", "唐高宗", "唐玄宗", "唐德宗", "唐末", "晚唐", "五代", "后梁", "后唐", "后晋", "后汉", "后周",
-    ):
-        if rt.startswith(pre):
-            nt = normalize_time(rt)
-            return (
-                "pre_song", nt.year_start, nt.year_end, nt.month, nt.day,
-                int(bool(nt.is_leap_month)), nt.end_month, nt.end_day,
-                int(bool(nt.end_is_leap_month)), nt.sort_order, f"宋前源流：{rt}",
-            )
-    nt = normalize_time(rt)
-    return (
-        nt.time_type, nt.year_start, nt.year_end, nt.month, nt.day,
-        int(bool(nt.is_leap_month)), nt.end_month, nt.end_day,
-        int(bool(nt.end_is_leap_month)), nt.sort_order, nt.parse_note,
-    )
+    return _parse_v3_raw_time(raw_time)
 
 
 def ensure_time_expression(conn: sqlite3.Connection, raw_time: str, *, allow_unresolved: bool = False) -> tuple[int, str]:

@@ -110,8 +110,9 @@ class NormalizeTimesTest(unittest.TestCase):
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
                 self.assertEqual((item.year_start, item.year_end), (year, year))
-                # 只有“以前”起点未知，仍为模糊锚点；“以后/起”按确切年。
-                self.assertEqual(item.time_type, "bounded" if raw.endswith("前") else "exact")
+                # “前/以前/后/以后/起”均为单侧边界锚定，统一标记为 bounded，不冒充确切年。
+                self.assertEqual(item.time_type, "bounded")
+                self.assertIsNone(item.month)
 
     def test_invalid_era_year_does_not_fall_back_to_era_range(self):
         item = normalize_time("北宋淳化九年")
@@ -155,27 +156,57 @@ class NormalizeTimesTest(unittest.TestCase):
                 self.assertEqual(item.time_type, "bounded")
 
     def test_boundary_years_are_exact(self):
-        # 起止同年的边界年（改制、即位）是确定年份，不是模糊时期。
+        # 起止同年的确定事件年（即位、元丰改制）为 exact；带“后”的相对表达为单侧 bounded。
         expected = {
             "北宋英宗即位之初": 1063, "北宋徽宗即位": 1100,
-            "北宋元丰改制后": 1082, "北宋元丰新制": 1082, "五代、宋": 960,
+            "北宋元丰新制": 1082, "五代、宋": 960,
         }
         for raw, year in expected.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
                 self.assertEqual((item.year_start, item.year_end), (year, year))
                 self.assertEqual(item.time_type, "exact")
-
-    def test_relative_era_dates_keep_the_boundary_without_claiming_an_exact_year(self):
-        for raw, year in {"元丰以后": 1085, "北宋元祐以后至南宋": 1094, "南宋绍兴之后": 1162}.items():
+        for raw, year in {
+            "元丰后": 1082,
+            "元丰改制后": 1082,
+            "北宋元丰改制后": 1082,
+            "元丰新制后": 1082,
+            "元丰正名后": 1082,
+            "景德元年后": 1004,
+            "大中祥符七年后": 1014,
+        }.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
                 self.assertEqual((item.year_start, item.year_end, item.time_type), (year, year, "bounded"))
-        after = {"北宋元丰后": 1085, "北宋英宗即位后": 1063, "北宋神宗朝起": 1067}
-        for raw, year in after.items():
+                self.assertIsNone(item.month)
+
+    def test_era_ranges_cross_module_parity(self):
+        from vis.backend.normalize_times import parse_v3_raw_time
+        from vis.backend.v3_schema import parse_raw_time as v3_parse
+        from extraction_agent.v6_route_a.db_materializer import parse_raw_time as mat_parse
+        from vis.backend.query_planner import HISTORICAL_PERIOD_ANCHORS
+
+        for raw in (
+            "宋初", "北宋初", "国初", "南宋初", "南渡初", "北宋前期",
+            "元丰后", "元丰改制后", "元丰新制后", "元丰正名后", "元丰改制", "景德元年后",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_v3_raw_time(raw), v3_parse(raw))
+                self.assertEqual(parse_v3_raw_time(raw), mat_parse(raw))
+        anchor_map = {label: (ys, ye) for label, ys, ye, _ in HISTORICAL_PERIOD_ANCHORS}
+        self.assertEqual(anchor_map["宋初"], (960, 976))
+        self.assertEqual(anchor_map["北宋初"], (960, 976))
+        self.assertEqual(anchor_map["南宋初"], (1127, 1135))
+
+    def test_relative_era_dates_keep_the_boundary_without_claiming_an_exact_year(self):
+        for raw, year in {
+            "元丰以后": 1085, "北宋元祐以后至南宋": 1094, "南宋绍兴之后": 1162,
+            "北宋元丰后": 1085, "北宋英宗即位后": 1063, "北宋神宗朝起": 1067,
+        }.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
-                self.assertEqual((item.year_start, item.year_end, item.time_type), (year, year, "exact"))
+                self.assertEqual((item.year_start, item.year_end, item.time_type), (year, year, "bounded"))
+                self.assertIsNone(item.month)
         self.assertEqual(normalize_time("唐贞观后").time_type, "pre_song")
         for raw in ("天圣前", "北宋天圣以前（年月未载）", "北宋英宗即位前"):
             with self.subTest(raw=raw):

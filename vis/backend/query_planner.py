@@ -35,13 +35,19 @@ from evidence_review import (  # noqa: E402
     resolve_llm_config,
 )
 from normalize_times import (  # noqa: E402
-    ERA_PATTERN, ERA_YEARS, SONG_EMPEROR_REIGNS, YEAR_PATTERN, parse_endpoint,
+    ERA_PATTERN, ERA_YEARS, SONG_EMPEROR_REIGNS, YEAR_PATTERN, load_era_ranges, parse_endpoint,
 )
 
 
+_ERA_RANGES = load_era_ranges()
+_FUZZY_PERIOD_LOOKUP = {
+    tok: (int(entry["yearStart"]), int(entry["yearEnd"]))
+    for entry in _ERA_RANGES["fuzzyPeriods"]
+    for tok in entry["tokens"]
+}
 QUERY_SPEC_VERSION = 1
-YEAR_MIN = 960
-YEAR_MAX = 1279
+YEAR_MIN = int(_ERA_RANGES["songBounds"]["start"])
+YEAR_MAX = int(_ERA_RANGES["songBounds"]["end"])
 MAX_QUERY_CHARS = 320
 MAX_RESPONSE_BYTES = 256 * 1024
 
@@ -94,13 +100,13 @@ HISTORICAL_PERIOD_ANCHORS = (
     ("靖康之变", 1126, 1127, "靖康之变"),
     ("靖康", 1126, 1127, "靖康年间"),
     ("绍兴和议", 1141, 1142, "绍兴和议前后"),
-    ("北宋初", 960, 976, "北宋初期"),
-    ("宋初", 960, 976, "宋初"),
+    ("北宋初", *_FUZZY_PERIOD_LOOKUP["北宋初"], "北宋初期"),
+    ("宋初", *_FUZZY_PERIOD_LOOKUP["宋初"], "宋初"),
     ("北宋末", 1118, 1127, "北宋末期"),
-    ("南宋初", 1127, 1135, "南宋初期"),
+    ("南宋初", *_FUZZY_PERIOD_LOOKUP["南宋初"], "南宋初期"),
     ("南宋末", 1260, 1279, "南宋末期"),
-    ("北宋", 960, 1127, "北宋时期"),
-    ("南宋", 1127, 1279, "南宋时期"),
+    ("北宋", *_FUZZY_PERIOD_LOOKUP["北宋"], "北宋时期"),
+    ("南宋", *_FUZZY_PERIOD_LOOKUP["南宋"], "南宋时期"),
 )
 
 SUBTYPE_ALIASES = {

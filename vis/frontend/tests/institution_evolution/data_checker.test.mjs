@@ -228,6 +228,53 @@ test("checkEvolutionData 对两端均为 pre_song 的纯前代隶属边不误报
   assert.equal(report.items.some((it) => it.rule === "R3_AFFILIATION_ERA_MISMATCH"), false);
 });
 
+test("checkEvolutionData R1/R11 对横跨终止年的宽模糊区间降级为 warning，且 DataConflicts 按 state/relation 精确降级", () => {
+  const raw = {
+    rootId: 1,
+    rootTitle: "甲司",
+    yearRange: [960, 1200],
+    orgs: [
+      {
+        id: 1,
+        title: "甲司",
+        scopeRole: "root",
+        intervals: [{ start: 960, end: 1000, parents: [] }],
+        events: [
+          { id: "T1", moment: 1000, effect: "deactivate", timeType: "exact", yearStart: 1000, yearEnd: 1000 },
+          // 宽模糊区间 [960, 1081] 横跨 1000 年 -> warning（可能冲突），不得静默吞掉
+          { id: "T2", moment: 1081, effect: "attest", timeType: "bounded", yearStart: 960, yearEnd: 1081 },
+        ],
+      },
+      {
+        id: 2,
+        title: "乙司",
+        scopeRole: "related",
+        intervals: [{ start: 960, end: 1000, parents: [] }],
+        events: [
+          { id: "T3", moment: 1000, effect: "deactivate", timeType: "exact", yearStart: 1000, yearEnd: 1000 },
+          // T4 在 1020 年，与 T99 上的 conflict 无关，不得被实体级降级掩盖
+          { id: "T4", moment: 1020, effect: "preserve", timeType: "exact", yearStart: 1020, yearEnd: 1020 },
+          // 两个不同模糊区间恰好右端重合于 1050，不得误报 R13 同刻互斥
+          { id: "T5", moment: 1050, effect: "activate", timeType: "bounded", yearStart: 1040, yearEnd: 1050 },
+          { id: "T6", moment: 1050, effect: "deactivate", timeType: "bounded", yearStart: 1045, yearEnd: 1050 },
+        ],
+      },
+    ],
+    dataConflicts: [
+      { id: 1, entity_id: 2, state_id: 9999, relation_id: null, conflict_type: "lifecycle_conflict", summary: "无关记录缺载" },
+    ],
+    allLinks: [],
+  };
+  const report = checkEvolutionData(raw);
+  const r11Wide = report.items.find((it) => it.rule === "R11_ALIVE_AFTER_DEACTIVATE" && it.entityId === 1);
+  assert.ok(r11Wide);
+  assert.equal(r11Wide.severity, "warning");
+  const r11Exact = report.items.find((it) => it.rule === "R11_ALIVE_AFTER_DEACTIVATE" && it.entityId === 2);
+  assert.ok(r11Exact);
+  assert.equal(r11Exact.severity, "error");
+  assert.equal(report.items.some((it) => it.rule === "R13_SAME_MOMENT_LIFECYCLE_CLASH" && it.entityId === 2), false);
+});
+
 test("checkEvolutionData 覆盖全部可绘制不变量 R9-R15（粒度拆裂、未载误合并、罢废后存活、区间外演变、同刻设废互斥、套框环路与演变双向互指）", () => {
   const raw = {
     rootId: 10,

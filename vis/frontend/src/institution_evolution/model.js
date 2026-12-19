@@ -69,7 +69,7 @@ export const NOTE_ROW = 12;
 export const KEY_TYPES = new Set(["establish", "abolish", "rename", "restore", "merge", "split", "reorganize"]);
 
 /**
- * 注记前的年份文字：原文只给出年代区间（如“宋初”960–997、“庆历初”1041–1043）时写出整个区间，
+ * 注记前的年份文字：原文只给出年代区间（如“宋初”960–976、“庆历初”1041–1043）时写出整个区间，
  * 不把区间终点这个计算锚点当成确切年份；确切纪年仍写单一年份。
  * @param {{ moment: number, event?: { sourceTime?: object } }} note 注记
  * @returns {string} 年份文字
