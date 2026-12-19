@@ -1,47 +1,195 @@
 /**
- * 纯 V3 沿革图全图元溯源载荷构造器：
- * 将画布上每一类可点击图元（编制胶囊、职事脉线、规则微标、改名缝、分合流带、续连虚线、年代未载区胶囊）
- * 统一归一化为可序列化 `factInspect` 载荷，供中栏锁定高亮、左栏时间线/详情聚焦与右栏辞典扫描页同步。
+ * 纯 V3 沿革图全图元溯源载荷构造器（严格精确 ID 直通，零模糊匹配、零年份容差、零反向回退）。
+ *
+ * 所有 7 类图元统一经 `makeFact()` 返回完全相同的键集合，供中栏锁定高亮、左栏详情卡片与右栏辞典扫描页同步。
+ */
+import { AXIS_LABELS, CitationScope, formatRelationKey, isDutyTransferId } from "../../../../shared/v3_enums.js";
+import { isDutyCode } from "../evolution_rules.js";
+
+/**
+ * @typedef {Object} FactCitation
+ * @property {number|string|null} id
+ * @property {number|null} dictEntryId
+ * @property {string} citation
+ * @property {string} quotation
+ * @property {string} entryTitle
+ * @property {number|null} page
+ * @property {"own"|"event"|""} scope
  */
 
-function dedupCitations(list = []) {
-  const out = [];
-  const seen = new Set();
-  for (const item of list || []) {
-    if (!item) continue;
-    const quotation = String(item.quotation || item.quote || "").trim();
-    const citation = String(item.citation || item.source || "").trim();
-    const dictEntryId = item.dictEntryId ?? item.dict_entry_id ?? null;
-    if (!quotation && !citation && dictEntryId == null) continue;
-    const key = `${dictEntryId ?? ""}|${citation}|${quotation}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      id: item.id ?? null,
-      dictEntryId: dictEntryId != null && Number.isFinite(Number(dictEntryId)) ? Number(dictEntryId) : null,
-      citation,
-      quotation,
-    });
-  }
-  return out;
+/**
+ * @typedef {Object} FactInspectPayload
+ * @property {string} factKey
+ * @property {"rule_mark"|"staff"|"duty"|"rename"|"ribbon"|"hierarchy_ramp"|"undated_staff"} factKind
+ * @property {string} title
+ * @property {string} subtitle
+ * @property {string} subtypeCode
+ * @property {string} subtypeLabel
+ * @property {number|null} primaryEntityId
+ * @property {number|null} focusEntityId
+ * @property {Array<{id:number,title:string,role:string}>} entities
+ * @property {number|null} year
+ * @property {string} rawTime
+ * @property {string} eraTime
+ * @property {string} timeType
+ * @property {number|null} yearStart
+ * @property {number|null} yearEnd
+ * @property {Array<number|string>} relationIds
+ * @property {number[]} stateIds
+ * @property {number[]} dutyAssignmentIds
+ * @property {number[]} atomicOpIds
+ * @property {number[]} eventIds
+ * @property {FactCitation[]} citations
+ * @property {string} quotaText
+ * @property {string[]} metaTags
+ * @property {string[]} officeDutyNames
+ * @property {string[]} recordIds
+ * @property {string} summary
+ */
+
+function toPosInt(raw) {
+  if (raw == null || raw === "" || typeof raw === "boolean") return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 function uniqIds(list = []) {
   const out = [];
   const seen = new Set();
   for (const raw of list || []) {
-    if (raw == null || raw === "") continue;
-    const n = Number(raw);
-    if (!Number.isSafeInteger(n) || n <= 0 || seen.has(n)) continue;
+    const n = toPosInt(raw);
+    if (n == null || seen.has(n)) continue;
     seen.add(n);
     out.push(n);
   }
   return out;
 }
 
+/** 关系 ID 支持正整数及稳定 `DT:` 职事移交字符串键。 */
+function uniqRelationIds(list = []) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    if (raw == null || raw === "" || typeof raw === "boolean") continue;
+    if (isDutyTransferId(raw)) {
+      if (!seen.has(raw)) {
+        seen.add(raw);
+        out.push(raw);
+      }
+      continue;
+    }
+    const n = toPosInt(raw);
+    if (n == null || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+  }
+  return out;
+}
+
+function normalizeCitation(item) {
+  if (!item) return null;
+  const quotation = String(item.quotation || item.quote || "").trim();
+  const citation = String(item.citation || item.source || "").trim();
+  const dictEntryId = toPosInt(item.dictEntryId ?? item.dict_entry_id);
+  const entryTitle = String(item.entryTitle ?? item.entry_title ?? "").trim();
+  const rawPage = item.page;
+  const page = toPosInt(rawPage);
+  const rawScope = String(item.scope || "").trim();
+  const scope = rawScope === CitationScope.OWN || rawScope === CitationScope.EVENT ? rawScope : "";
+  if (!quotation && !citation && dictEntryId == null) return null;
+  return { id: item.id ?? null, dictEntryId, citation, quotation, entryTitle, page, scope };
+}
+
+function dedupCitations(list = []) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    const item = normalizeCitation(raw);
+    if (!item) continue;
+    const key = `${item.dictEntryId ?? ""}|${item.citation}|${item.quotation}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+const indexCache = new WeakMap();
+
+function getEvidenceIndex(tm) {
+  if (!tm || typeof tm !== "object") {
+    return { opsById: new Map(), opsByEventId: new Map(), opsByRuleKey: new Map(), relEv: {}, citMap: {} };
+  }
+  const cached = indexCache.get(tm);
+  if (cached) return cached;
+  const ev = tm.evidence || {};
+  const opsById = new Map();
+  const opsByEventId = new Map();
+  for (const op of ev.atomicOperations || []) {
+    const oid = toPosInt(op?.id);
+    if (oid != null) opsById.set(oid, op);
+    const eid = toPosInt(op?.eventId);
+    if (eid != null) {
+      if (!opsByEventId.has(eid)) opsByEventId.set(eid, []);
+      opsByEventId.get(eid).push(op);
+    }
+  }
+  const opsByRuleKey = new Map();
+  for (const rev of tm.ruleEvents || []) {
+    if (rev?.key) opsByRuleKey.set(rev.key, rev.rows || []);
+  }
+  const idx = {
+    opsById,
+    opsByEventId,
+    opsByRuleKey,
+    relEv: ev.relationEvidence || {},
+    citMap: ev.citations || {},
+  };
+  indexCache.set(tm, idx);
+  return idx;
+}
+
+function lookupRelationEvidence(idx, id) {
+  if (isDutyTransferId(id)) return idx.relEv[id] || null;
+  const key = formatRelationKey(id);
+  return (key && idx.relEv[key]) || idx.relEv[String(id)] || null;
+}
+
+function citationsForRelationIds(idx, relIds = []) {
+  const list = [];
+  for (const rid of uniqRelationIds(relIds)) {
+    const re = lookupRelationEvidence(idx, rid);
+    if (re?.citations?.length) list.push(...re.citations);
+    if (isDutyTransferId(rid)) {
+      if (idx.citMap[rid]?.length) list.push(...idx.citMap[rid]);
+    } else {
+      const key = formatRelationKey(rid);
+      if (key && idx.citMap[key]?.length) list.push(...idx.citMap[key]);
+      if (idx.citMap[String(rid)]?.length) list.push(...idx.citMap[String(rid)]);
+    }
+  }
+  return dedupCitations(list);
+}
+
+function citationsForDutyAssignmentIds(idx, daIds = []) {
+  const list = [];
+  for (const daid of uniqIds(daIds)) {
+    if (idx.citMap[`DA${daid}`]?.length) list.push(...idx.citMap[`DA${daid}`]);
+  }
+  return dedupCitations(list);
+}
+
+function citationsForStateIds(idx, stateIds = []) {
+  const list = [];
+  for (const sid of uniqIds(stateIds)) {
+    if (idx.citMap[`T${sid}`]?.length) list.push(...idx.citMap[`T${sid}`]);
+  }
+  return dedupCitations(list);
+}
+
 function entityChip(tm, id, role = "") {
-  const n = Number(id);
-  if (!Number.isSafeInteger(n)) return null;
+  const n = toPosInt(id);
+  if (n == null) return null;
   return { id: n, title: tm?.titleOf?.(n) || tm?.evidence?.entityTitles?.[String(n)] || `#${n}`, role };
 }
 
@@ -56,35 +204,6 @@ function dedupEntities(chips = []) {
   return out;
 }
 
-function citationsForRelationIds(tm, relIds = []) {
-  const ev = tm?.evidence || {};
-  const list = [];
-  for (const rid of uniqIds(relIds)) {
-    const re = ev.relationEvidence?.[`R${rid}`] || ev.relationEvidence?.[String(rid)];
-    if (re?.citations?.length) list.push(...re.citations);
-    if (ev.citations?.[`R${rid}`]?.length) list.push(...ev.citations[`R${rid}`]);
-  }
-  return dedupCitations(list);
-}
-
-function citationsForDutyAssignmentIds(tm, daIds = []) {
-  const ev = tm?.evidence || {};
-  const list = [];
-  for (const daid of uniqIds(daIds)) {
-    if (ev.citations?.[`DA${daid}`]?.length) list.push(...ev.citations[`DA${daid}`]);
-  }
-  return dedupCitations(list);
-}
-
-function citationsForStateIds(tm, stateIds = []) {
-  const ev = tm?.evidence || {};
-  const list = [];
-  for (const sid of uniqIds(stateIds)) {
-    if (ev.citations?.[`T${sid}`]?.length) list.push(...ev.citations[`T${sid}`]);
-  }
-  return dedupCitations(list);
-}
-
 function formatYearSpan(start, end, fallback = "") {
   const fmt = (v) => (Number.isFinite(v) ? String(Math.floor(v)) : "");
   const a = fmt(start);
@@ -93,33 +212,80 @@ function formatYearSpan(start, end, fallback = "") {
   return a || b || fallback;
 }
 
+function buildRecordIds({ dutyAssignmentIds = [], relationIds = [], atomicOpIds = [], stateIds = [] }) {
+  return [
+    ...uniqIds(dutyAssignmentIds).map((id) => `DA${id}`),
+    ...uniqRelationIds(relationIds).map((id) => formatRelationKey(id)),
+    ...uniqIds(atomicOpIds).map((id) => `AO${id}`),
+    ...uniqIds(stateIds).map((id) => `T${id}`),
+  ];
+}
+
+/** 统一构造器：确保 7 类图元载荷拥有 100% 相同的键集合。 */
+function makeFact(spec) {
+  const relationIds = uniqRelationIds(spec.relationIds);
+  const stateIds = uniqIds(spec.stateIds);
+  const dutyAssignmentIds = uniqIds(spec.dutyAssignmentIds);
+  const atomicOpIds = uniqIds(spec.atomicOpIds);
+  const eventIds = uniqIds(spec.eventIds);
+  return {
+    factKey: String(spec.factKey || ""),
+    factKind: String(spec.factKind || ""),
+    title: String(spec.title || ""),
+    subtitle: String(spec.subtitle || ""),
+    subtypeCode: String(spec.subtypeCode ?? ""),
+    subtypeLabel: String(spec.subtypeLabel || ""),
+    primaryEntityId: toPosInt(spec.primaryEntityId),
+    focusEntityId: toPosInt(spec.focusEntityId),
+    entities: dedupEntities(spec.entities || []),
+    year: Number.isFinite(spec.year) ? Math.floor(spec.year) : null,
+    rawTime: String(spec.rawTime || ""),
+    eraTime: String(spec.eraTime || ""),
+    timeType: String(spec.timeType || ""),
+    yearStart: Number.isFinite(spec.yearStart) ? Math.floor(spec.yearStart) : null,
+    yearEnd: Number.isFinite(spec.yearEnd) ? Math.floor(spec.yearEnd) : null,
+    relationIds,
+    stateIds,
+    dutyAssignmentIds,
+    atomicOpIds,
+    eventIds,
+    citations: dedupCitations(spec.citations || []),
+    quotaText: String(spec.quotaText || ""),
+    metaTags: [...new Set((spec.metaTags || []).map((t) => String(t || "").trim()).filter(Boolean))],
+    officeDutyNames: [...new Set((spec.officeDutyNames || []).map((t) => String(t || "").trim()).filter(Boolean))],
+    recordIds: buildRecordIds({ dutyAssignmentIds, relationIds, atomicOpIds, stateIds }),
+    summary: String(spec.summary || ""),
+  };
+}
+
 /** 构造规则微标（#16 官职职事、#24 员额、#25 品级、#13b/#20 兼管、#15 职事移交、#6/#9/#21/#23）溯源载荷。 */
 export function buildRuleMarkFact(tm, mark) {
   if (!mark) return null;
+  const idx = getEvidenceIndex(tm);
   const rows = Array.isArray(mark.rows) ? mark.rows : [];
-  const relIds = uniqIds(rows.map((r) => r.relationId));
+  const relIds = uniqRelationIds(rows.map((r) => r.relationId));
   const stateIds = uniqIds(rows.map((r) => r.stateId ?? r.timepointId));
   const daIds = uniqIds(rows.map((r) => r.dutyAssignmentId));
   const atomicOpIds = uniqIds(rows.map((r) => r.id));
   const eventIds = uniqIds([mark.eventId, ...rows.map((r) => r.eventId)]);
 
-  const citations = dedupCitations([
+  const citations = [
     ...rows.flatMap((r) => r.citations || []),
-    ...citationsForDutyAssignmentIds(tm, daIds),
-    ...citationsForRelationIds(tm, relIds),
-    ...citationsForStateIds(tm, stateIds),
-  ]);
+    ...citationsForDutyAssignmentIds(idx, daIds),
+    ...citationsForRelationIds(idx, relIds),
+    ...citationsForStateIds(idx, stateIds),
+  ];
 
-  const isDutyRule = [14, 15, 16, 17].includes(Number(mark.code));
+  const markIsDuty = isDutyCode(mark.code);
   const entityIds = uniqIds([
     ...rows.flatMap((r) => {
-      const rowIsDuty = isDutyRule || r.edgeKind === "E_D" || [14, 15, 16, 17].includes(Number(r.subtypeCode));
+      const rowIsDuty = markIsDuty || r.edgeKind === "E_D" || isDutyCode(r.subtypeCode);
       return [r.entityId, ...(r.sourceIds || []), ...(rowIsDuty ? [] : (r.targetIds || []))];
     }),
     ...(mark.anchors || []).flatMap((a) => (a.domain === "duty" ? [a.host] : [a.host, a.id])),
   ]);
-  const entities = dedupEntities(entityIds.map((id) => entityChip(tm, id)));
-  const primaryHost = mark.anchors?.find((a) => a.host != null)?.host ?? entities[0]?.id ?? tm?.primaryRootId ?? null;
+  const entities = entityIds.map((id) => entityChip(tm, id));
+  const primaryHost = mark.anchors?.find((a) => a.host != null)?.host ?? entityIds[0] ?? tm?.primaryRootId ?? null;
   const focusEntityId = mark.anchors?.find((a) => a.domain === "staff")?.id ?? primaryHost;
 
   const firstRow = rows[0] || {};
@@ -132,33 +298,30 @@ export function buildRuleMarkFact(tm, mark) {
   const yearEnd = Number.isFinite(firstRow.yearEnd) ? Number(firstRow.yearEnd)
     : (Number.isFinite(mark.bounded?.end) ? Math.floor(mark.bounded.end) : yearStart);
   const summary = rows.map((r) => r.summary || r.payload?.duty || "").filter(Boolean).join("；") || mark.rule?.label || "";
-  const axisLabelMap = { A: "A轴·实体演替", B: "B轴·层级变动", C: "C轴·权责配置", D: "D轴·属性变更" };
   const metaTags = [];
-  if (firstRow.axis && axisLabelMap[firstRow.axis]) metaTags.push(axisLabelMap[firstRow.axis]);
+  if (firstRow.axis && AXIS_LABELS[firstRow.axis]) metaTags.push(AXIS_LABELS[firstRow.axis]);
   if (timeType === "exact") metaTags.push("精确纪年");
   else if (timeType === "bounded") metaTags.push("区间模糊");
   if (eventIds.length) {
-    const coOps = (tm?.evidence?.atomicOperations || []).filter((o) => eventIds.includes(Number(o.eventId)));
+    const coOps = eventIds.flatMap((eid) => idx.opsByEventId.get(eid) || []);
     if (coOps.length > rows.length) metaTags.push(`同次变革共 ${coOps.length} 项`);
   }
-  const recordIds = [
-    ...daIds.slice(0, 2).map((id) => `DA${id}`),
-    ...relIds.slice(0, 2).map((id) => `R${id}`),
-    ...atomicOpIds.slice(0, 1).map((id) => `AO${id}`),
-  ];
+  const keyIds = atomicOpIds.length ? atomicOpIds.join(",") : (relIds.length ? relIds.join(",") : daIds.join(","));
+  const factKey = mark.key ? `rule:${mark.key}` : `rule:${subtypeCode}:${keyIds || "none"}`;
 
-  return {
-    factKey: `rule:${mark.key || `${subtypeCode}:${Math.round((mark.moment || 0) * 100)}:${atomicOpIds[0] || ""}`}`,
+  return makeFact({
+    factKey,
     factKind: "rule_mark",
-    title: entities.map((e) => e.title).slice(0, 3).join(" → ") || subtypeLabel,
+    title: dedupEntities(entities).map((e) => e.title).slice(0, 3).join(" → ") || subtypeLabel,
     subtitle: summary,
     subtypeCode,
     subtypeLabel,
-    primaryEntityId: primaryHost != null ? Number(primaryHost) : null,
-    focusEntityId: focusEntityId != null ? Number(focusEntityId) : null,
+    primaryEntityId: primaryHost,
+    focusEntityId,
     entities,
     year: Number.isFinite(mark.moment) ? Math.floor(mark.moment) : yearStart,
     rawTime,
+    eraTime: String(firstRow.rawTime || firstRow.time || ""),
     timeType,
     yearStart,
     yearEnd,
@@ -169,93 +332,49 @@ export function buildRuleMarkFact(tm, mark) {
     eventIds,
     citations,
     metaTags,
-    recordIds,
     summary,
-  };
+  });
 }
 
-/** 构造编制胶囊（本体 / #18 起帽 / #19 罢帽）溯源载荷。 */
+/** 构造编制胶囊（本体 / #18 起帽 / #19 罢帽）溯源载荷——仅用上游精确传入的关系/操作 ID。 */
 export function buildStaffCapsuleFact(tm, capsule, { part = "body" } = {}) {
   if (!capsule?.item) return null;
+  const idx = getEvidenceIndex(tm);
   const item = capsule.item;
   const span = capsule.span || {};
-  const orgId = Number(item.org ?? capsule.host?.id);
-  const offId = Number(item.official);
+  const orgId = toPosInt(item.org ?? capsule.host?.id);
+  const offId = toPosInt(item.official);
 
-  const spanStart = Number.isFinite(span.start) ? Number(span.start) : -Infinity;
-  const spanEnd = Number.isFinite(span.end) ? Number(span.end) : Infinity;
-  const hasSpanWindow = Number.isFinite(span.start) && Number.isFinite(span.end);
-  const overlapsSpan = (y0, y1, momentVal = null) => {
-    if (!hasSpanWindow) return true;
-    // 对精确时刻优先按左闭右开 [start, end) 判定，避免右端变额节点（如 978 →5员、993.5 5↘3）串入前一段胶囊
-    if (Number.isFinite(momentVal)) {
-      if (spanEnd > spanStart + 0.05) {
-        return momentVal >= spanStart - 0.08 && momentVal < spanEnd - 0.05;
-      }
-      return Math.abs(momentVal - spanStart) <= 0.15;
-    }
-    const a = Number.isFinite(y0) ? y0 : y1;
-    const b = Number.isFinite(y1) ? y1 : y0;
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
-    if (spanEnd > spanStart + 0.5) {
-      return b >= Math.floor(spanStart) && a < Math.floor(spanEnd);
-    }
-    return b >= Math.floor(spanStart) && a <= Math.ceil(spanEnd);
-  };
-  const relOverlapsSpan = (re) => {
-    const st = re?.sourceTime || re?.targetTime || {};
-    const m = Number(re?.timeBasis?.sourceMoment);
-    const y0 = Number.isFinite(Number(st.year_start)) ? Number(st.year_start) : m;
-    const y1 = Number.isFinite(Number(st.year_end)) ? Number(st.year_end) : y0;
-    return overlapsSpan(y0, y1, Number.isFinite(m) ? m : null);
-  };
-  const opOverlapsSpan = (op) => {
-    const m = Number(op?.moment);
-    const y0 = Number.isFinite(Number(op?.yearStart)) ? Number(op.yearStart) : m;
-    const y1 = Number.isFinite(Number(op?.yearEnd)) ? Number(op.yearEnd) : y0;
-    return overlapsSpan(y0, y1, Number.isFinite(m) ? m : null);
-  };
+  const partRelIds = part === "start"
+    ? uniqRelationIds(capsule.entryEvidenceIds)
+    : part === "end"
+      ? uniqRelationIds(capsule.exitEvidenceIds)
+      : uniqRelationIds([
+        ...(span.evidenceRelationIds || []),
+        ...(capsule.entryEvidenceIds || []),
+        ...(capsule.exitEvidenceIds || []),
+      ]);
+  const relIds = partRelIds.length ? partRelIds : uniqRelationIds(item.evidenceRelationIds || []);
+  const atomicOpIds = part === "start"
+    ? uniqIds(capsule.entryAtomicOpIds)
+    : part === "end"
+      ? uniqIds(capsule.exitAtomicOpIds)
+      : uniqIds([...(capsule.entryAtomicOpIds || []), ...(capsule.exitAtomicOpIds || [])]);
 
-  // Match atomic operations touching this org + official within this capsule's span
-  const allOps = tm?.evidence?.atomicOperations || [];
-  const allPairOps = allOps.filter((op) => {
-    const ids = new Set([...(op.sourceIds || []), ...(op.targetIds || []), op.entityId].map(Number));
-    if (!ids.has(offId)) return false;
-    if (Number.isSafeInteger(orgId) && ids.size > 1 && !ids.has(orgId) && op.entityId !== orgId) return false;
-    if (part === "start") return String(op.subtypeCode || "") === "18" || op.op === "Assign";
-    if (part === "end") return String(op.subtypeCode || "") === "19" || op.op === "Revoke";
-    return true;
-  });
-  const spanOps = allPairOps.filter(opOverlapsSpan);
-  const matchingOps = spanOps.length ? spanOps : (hasSpanWindow ? [] : allPairOps);
-
-  const allRelEvMatches = Object.values(tm?.evidence?.relationEvidence || {}).filter(
-    (re) => Number(re.source) === orgId && Number(re.target) === offId,
-  );
-  const spanRelEvMatches = allRelEvMatches.filter(relOverlapsSpan);
-  const relEvMatches = spanRelEvMatches.length ? spanRelEvMatches : allRelEvMatches;
-  const scopedRelIds = uniqIds([
-    ...(span.relationIds || []),
-    ...relEvMatches.map((r) => r.id),
-    ...matchingOps.map((o) => o.relationId),
-  ]);
-  const relIds = scopedRelIds.length ? scopedRelIds : uniqIds(item.evidenceRelationIds || []);
-  const stateIds = uniqIds([
-    ...(span.timepointIds || []),
-    ...matchingOps.map((o) => o.stateId ?? o.timepointId),
-  ]);
-  const atomicOpIds = uniqIds(matchingOps.map((o) => o.id));
-  const citations = dedupCitations([
+  const matchingOps = atomicOpIds.map((oid) => idx.opsById.get(oid)).filter(Boolean);
+  const relEvMatches = relIds.map((rid) => lookupRelationEvidence(idx, rid)).filter(Boolean);
+  const stateIds = uniqIds(matchingOps.map((o) => o.stateId ?? o.timepointId));
+  const citations = [
     ...relEvMatches.flatMap((r) => r.citations || []),
     ...matchingOps.flatMap((o) => o.citations || []),
-    ...citationsForRelationIds(tm, relIds),
-    ...citationsForStateIds(tm, stateIds),
-  ]);
+    ...citationsForRelationIds(idx, relIds),
+    ...citationsForStateIds(idx, stateIds),
+  ];
 
-  const entities = dedupEntities([
+  const entities = [
     entityChip(tm, orgId, "机构"),
-    entityChip(tm, offId, item.isClerk ? "吏" : "官职"),
-  ]);
+    entityChip(tm, offId, capsule.isClerk || item.isClerk ? "吏" : "官职"),
+  ];
 
   const subtypeCode = part === "start" ? "18" : part === "end" ? "19" : "";
   const subtypeLabel = part === "start" ? "增置职位" : part === "end" ? "省罢职位" : "编制隶属";
@@ -283,36 +402,29 @@ export function buildStaffCapsuleFact(tm, capsule, { part = "body" } = {}) {
 
   const eraParts = [...new Set(relEvMatches.map((r) => String(r?.sourceTime?.raw_time || "").trim()).filter(Boolean))];
   const eraTime = eraParts.slice(0, 2).join(" → ");
-  const metaTags = [item.isClerk ? "吏员" : "官职"];
+  const metaTags = [capsule.isClerk || item.isClerk ? (capsule.staffRoleInferred ? "吏员(推断)" : "吏员") : "官职"];
   if (quotaText) metaTags.push(`定额 ${quotaText}`);
   const quotaSeq = [...new Set((item.spans || []).map((s) => String(s?.quota ?? "").trim()).filter(Boolean))];
   if (quotaSeq.length > 1) metaTags.push(`员额演变 ${quotaSeq.join("→")}员`);
-  const officeDuties = (tm?.evidence?.atomicOperations || []).filter(
-    (o) => Number(o.subtypeCode) === 16
-      && (o.sourceIds || []).map(Number).includes(offId)
-      && opOverlapsSpan(o),
-  );
+
+  const officeDuties = uniqIds(capsule.officeDutyOpIds || []).map((oid) => idx.opsById.get(oid)).filter(Boolean);
   const officeDutyNames = [...new Set(
     officeDuties.flatMap((o) => [
       o.payload?.duty,
       ...(o.targetIds || []).map((id) => tm?.dutyNames?.[id]),
     ]).map((s) => String(s || "").trim()).filter(Boolean),
   )];
-  const recordIds = [
-    ...relIds.slice(0, 2).map((id) => `R${id}`),
-    ...atomicOpIds.slice(0, 1).map((id) => `AO${id}`),
-  ];
+  const idPart = relIds[0] ?? atomicOpIds[0] ?? (Number.isFinite(span.start) ? Math.floor(span.start) : "base");
 
-  const spanKey = Number.isFinite(span.start) ? Math.floor(span.start) : "base";
-  return {
-    factKey: `staff:${orgId}:${offId}:${part}:${relIds[0] ?? "base"}:${spanKey}`,
+  return makeFact({
+    factKey: `staff:${orgId ?? ""}:${offId ?? ""}:${part}:${idPart}`,
     factKind: "staff",
     title: `${tm?.titleOf?.(orgId) || "机构"} → ${item.title || tm?.titleOf?.(offId) || "官职"}${quotaStr}`,
     subtitle: `${subtypeLabel} · ${rawTime}`,
     subtypeCode,
     subtypeLabel,
-    primaryEntityId: Number.isSafeInteger(orgId) ? orgId : null,
-    focusEntityId: Number.isSafeInteger(offId) ? offId : null,
+    primaryEntityId: orgId,
+    focusEntityId: offId,
     entities,
     year: yearStart,
     rawTime,
@@ -322,50 +434,41 @@ export function buildStaffCapsuleFact(tm, capsule, { part = "body" } = {}) {
     yearEnd,
     relationIds: relIds,
     stateIds,
-    dutyAssignmentIds: [],
     atomicOpIds,
     eventIds: uniqIds(matchingOps.map((o) => o.eventId)),
     citations,
     quotaText,
     metaTags,
     officeDutyNames,
-    recordIds,
-    summary: "",
-  };
+  });
 }
 
-/** 构造机构职事脉线溯源载荷（同时兼容静态 orgDuties 与动态 #14 ruleEvents 职事脉线）。 */
+/** 构造机构职事脉线溯源载荷——仅读取 vein.ruleKeys 与 duty.dutyAssignmentIds / atomicOpIds。 */
 export function buildDutyVeinFact(tm, vein) {
   if (!vein) return null;
+  const idx = getEvidenceIndex(tm);
   const duty = vein.duty || {};
-  const orgId = Number(vein.entityId ?? duty.entityId ?? vein.lineageId);
+  const orgId = toPosInt(vein.entityId ?? duty.entityId ?? vein.lineageId);
   const label = String(vein.label || duty.label || "").trim();
-  const ruleKeySet = new Set(vein.ruleKeys || []);
-  const matchedRuleRows = (tm?.ruleEvents || [])
-    .filter((ev) => ruleKeySet.has(ev.key))
-    .flatMap((ev) => ev.rows || []);
-  const matchedOps = matchedRuleRows.length
-    ? matchedRuleRows
-    : (tm?.evidence?.atomicOperations || []).filter((op) => {
-      const code = Number(op.subtypeCode);
-      if (![14, 15, 16, 17].includes(code)) return false;
-      const opDutyNames = [
-        op.payload?.duty,
-        ...(op.targetIds || []).map((id) => tm?.dutyNames?.[id]),
-      ].filter(Boolean);
-      return label && opDutyNames.includes(label);
-    });
-  const daIds = uniqIds([duty.dutyAssignmentId, ...matchedOps.map((o) => o.dutyAssignmentId)]);
-  const relIds = uniqIds(matchedOps.map((o) => o.relationId));
-  const atomicOpIds = uniqIds(matchedOps.map((o) => o.id));
-  const eventIds = uniqIds([duty.eventId, ...matchedOps.map((o) => o.eventId)]);
-  const citations = dedupCitations([
+  const matchedRuleRows = (vein.ruleKeys || []).flatMap((key) => idx.opsByRuleKey.get(key) || []);
+  const explicitOps = uniqIds(duty.atomicOpIds || []).map((oid) => idx.opsById.get(oid)).filter(Boolean);
+  const matchedOps = matchedRuleRows.length ? matchedRuleRows : explicitOps;
+
+  const daIds = uniqIds([
+    ...(duty.dutyAssignmentIds || []),
+    duty.dutyAssignmentId,
+    ...matchedOps.map((o) => o.dutyAssignmentId),
+  ]);
+  const relIds = uniqRelationIds(matchedOps.map((o) => o.relationId));
+  const atomicOpIds = uniqIds([...(duty.atomicOpIds || []), ...matchedOps.map((o) => o.id)]);
+  const eventIds = uniqIds([...(duty.eventIds || []), duty.eventId, ...matchedOps.map((o) => o.eventId)]);
+  const citations = [
     ...(duty.citations || []),
     ...matchedOps.flatMap((o) => o.citations || []),
-    ...citationsForDutyAssignmentIds(tm, daIds),
-    ...citationsForRelationIds(tm, relIds),
-  ]);
-  const entities = dedupEntities([entityChip(tm, orgId, "机构")]);
+    ...citationsForDutyAssignmentIds(idx, daIds),
+    ...citationsForRelationIds(idx, relIds),
+  ];
+
   const firstOp = matchedOps[0] || {};
   const yearStart = Number.isFinite(duty.yearStart) ? Number(duty.yearStart)
     : (Number.isFinite(firstOp.yearStart) ? Number(firstOp.yearStart)
@@ -381,28 +484,18 @@ export function buildDutyVeinFact(tm, vein) {
   if (timeType === "exact") metaTags.push("精确纪年");
   else if (timeType === "bounded") metaTags.push("区间模糊");
   else if (timeType === "undated") metaTags.push("起止未载");
-  const dutyFlows = (tm?.transitions || []).filter(
-    (tr) => (tr.shape === "duty" || tr.shape === "duty_shared") && tr.dutyName === label,
-  );
-  if (dutyFlows.length) {
-    const f0 = dutyFlows[0];
-    metaTags.push(`流转：${tm?.titleOf?.(f0.sourceEntity) || ""}→${tm?.titleOf?.(f0.targetEntity) || ""}`);
-  }
-  const recordIds = [
-    ...daIds.slice(0, 2).map((id) => `DA${id}`),
-    ...atomicOpIds.slice(0, 1).map((id) => `AO${id}`),
-  ];
 
-  return {
-    factKey: `duty:${orgId}:${daIds[0] ?? label}`,
+  const dutyKey = daIds.length ? daIds.join(",") : (duty.dutyId != null ? `d${duty.dutyId}` : label);
+  return makeFact({
+    factKey: `duty:${orgId ?? ""}:${dutyKey}`,
     factKind: "duty",
     title: `${tm?.titleOf?.(orgId) || "机构"} · 职事`,
     subtitle: label,
     subtypeCode: "14",
     subtypeLabel: "机构职事",
-    primaryEntityId: Number.isSafeInteger(orgId) ? orgId : null,
-    focusEntityId: Number.isSafeInteger(orgId) ? orgId : null,
-    entities,
+    primaryEntityId: orgId,
+    focusEntityId: orgId,
+    entities: [entityChip(tm, orgId, "机构")],
     year: yearStart,
     rawTime,
     eraTime: String(duty.rawTime || firstOp.rawTime || firstOp.time || ""),
@@ -410,226 +503,157 @@ export function buildDutyVeinFact(tm, vein) {
     yearStart,
     yearEnd,
     relationIds: relIds,
-    stateIds: [],
     dutyAssignmentIds: daIds,
     atomicOpIds,
     eventIds,
     citations,
     metaTags,
-    recordIds,
     summary: duty.summary || firstOp.summary || label,
-  };
+  });
 }
 
-/** 构造改名缝（#22 改名）溯源载荷。 */
+/** 构造改名缝（#22 改名）溯源载荷——零反向匹配；无显式证据时标 timeType: "inferred"。 */
 export function buildRenameSeamFact(tm, seam) {
   if (!seam) return null;
-  const fromId = Number(seam.fromEntityId ?? seam.entityIdBefore);
-  const toId = Number(seam.toEntityId ?? seam.entityIdAfter);
+  const idx = getEvidenceIndex(tm);
+  const fromId = toPosInt(seam.fromEntityId ?? seam.entityIdBefore);
+  const toId = toPosInt(seam.toEntityId ?? seam.entityIdAfter);
   const momentVal = seam.moment ?? seam.t;
-  const ev = tm?.evidence || {};
-  const targetYear = Number.isFinite(momentVal) ? Math.floor(momentVal) : null;
-  const allPairRels = Object.values(ev.relationEvidence || {}).filter((re) => {
-    const s = Number(re.source);
-    const t = Number(re.target);
-    return (s === fromId && t === toId) || (s === toId && t === fromId);
-  });
-  const dirYearRels = allPairRels.filter((re) => {
-    const s = Number(re.source);
-    const t = Number(re.target);
-    const dirOk = (s === fromId && t === toId);
-    const y0 = Number(re?.sourceTime?.year_start ?? re?.timeBasis?.sourceMoment);
-    const yOk = targetYear == null || !Number.isFinite(y0) || Math.floor(y0) === targetYear;
-    return dirOk && yOk;
-  });
-  const matchedRels = dirYearRels.length ? dirYearRels : allPairRels;
-  const allPairOps = (ev.atomicOperations || []).filter((op) => {
-    const code = String(op.subtypeCode || "");
-    if (code !== "22" && code !== "3") return false;
-    const ids = new Set([...(op.sourceIds || []), ...(op.targetIds || []), op.entityId].map(Number));
-    return (Number.isSafeInteger(fromId) && ids.has(fromId)) || (Number.isSafeInteger(toId) && ids.has(toId));
-  });
-  const matchedRelSet = new Set(matchedRels.map((r) => Number(r.id)));
-  const yearOps = allPairOps.filter((op) => {
-    if (op.relationId != null && matchedRelSet.size && matchedRelSet.has(Number(op.relationId))) return true;
-    const y0 = Number(op.yearStart ?? op.moment);
-    return targetYear != null && Number.isFinite(y0) && Math.floor(y0) === targetYear;
-  });
-  const matchedOps = yearOps.length ? yearOps : allPairOps;
-  const relIds = uniqIds([...matchedRels.map((r) => r.id), ...matchedOps.map((o) => o.relationId)]);
-  const stateIds = uniqIds(matchedOps.map((o) => o.stateId ?? o.timepointId));
-  const atomicOpIds = uniqIds(matchedOps.map((o) => o.id));
-  const citations = dedupCitations([
+  const relIds = uniqRelationIds(seam.relationIds || []);
+  const atomicOpIds = uniqIds(seam.atomicOpIds || []);
+  const stateIds = uniqIds(seam.stateIds || []);
+  const eventIds = uniqIds(seam.eventIds || []);
+
+  const matchedRels = relIds.map((rid) => lookupRelationEvidence(idx, rid)).filter(Boolean);
+  const matchedOps = atomicOpIds.map((oid) => idx.opsById.get(oid)).filter(Boolean);
+  const citations = [
     ...matchedRels.flatMap((r) => r.citations || []),
     ...matchedOps.flatMap((o) => o.citations || []),
-    ...citationsForRelationIds(tm, relIds),
-    ...citationsForStateIds(tm, stateIds),
-  ]);
-  const entities = dedupEntities([
-    entityChip(tm, fromId, "前称"),
-    entityChip(tm, toId, "新称"),
-  ]);
+    ...citationsForRelationIds(idx, relIds),
+    ...citationsForStateIds(idx, stateIds),
+  ];
+
   const year = Number.isFinite(momentVal) ? Math.floor(momentVal) : null;
-  return {
-    factKey: `rename:${fromId}:${toId}:${Math.round((momentVal || 0) * 100)}`,
+  const inferred = Boolean(seam.inferred) || (!relIds.length && !atomicOpIds.length);
+  const idPart = relIds[0] ?? atomicOpIds[0] ?? (year ?? "na");
+  return makeFact({
+    factKey: `rename:${fromId ?? ""}:${toId ?? ""}:${idPart}`,
     factKind: "rename",
     title: `${seam.fromTitle || tm?.titleOf?.(fromId) || ""} → ${seam.toTitle || tm?.titleOf?.(toId) || ""}`,
     subtitle: `${seam.label || ""} 改名`,
     subtypeCode: "22",
     subtypeLabel: "机构改名",
-    primaryEntityId: Number.isSafeInteger(fromId) ? fromId : (Number.isSafeInteger(toId) ? toId : null),
-    focusEntityId: Number.isSafeInteger(toId) ? toId : null,
-    entities,
+    primaryEntityId: fromId ?? toId,
+    focusEntityId: toId ?? fromId,
+    entities: [entityChip(tm, fromId, "前称"), entityChip(tm, toId, "新称")],
     year,
     rawTime: String(seam.label || ""),
-    timeType: "exact",
+    eraTime: String(matchedRels[0]?.sourceTime?.raw_time || seam.label || ""),
+    timeType: inferred ? "inferred" : "exact",
     yearStart: year,
     yearEnd: year,
     relationIds: relIds,
     stateIds,
-    dutyAssignmentIds: [],
     atomicOpIds,
-    eventIds: uniqIds(matchedOps.map((o) => o.eventId)),
+    eventIds,
     citations,
+    metaTags: [AXIS_LABELS.D, inferred ? "推断接缝" : "精确纪年"],
     summary: `${seam.label || ""}：${seam.fromTitle || ""}改名为${seam.toTitle || ""}`,
-  };
+  });
 }
 
-/** 构造跨带流带（#3/#4/#5/#7/#8/#15 改置/分出/并入/职事移交）溯源载荷。 */
+/** 构造跨带流带（#3/#4/#5/#7/#8/#15）溯源载荷——读取 tr.linkIds / tr.atomicOpIds / tr.eventId。 */
 export function buildRibbonFact(tm, rb) {
   const tr = rb?.tr || rb;
   if (!tr) return null;
-  const srcId = Number(tr.sourceEntity ?? tr.source);
-  const tgtId = Number(tr.targetEntity ?? tr.target);
-  const relIds = uniqIds([tr.relationId, ...(tr.relationIds || []), tr.id]);
-  const ev = tm?.evidence || {};
-  const matchedRels = relIds.length
-    ? relIds.map((rid) => ev.relationEvidence?.[`R${rid}`]).filter(Boolean)
-    : Object.values(ev.relationEvidence || {}).filter((re) => Number(re.source) === srcId && Number(re.target) === tgtId);
-  const allRelIds = uniqIds([...relIds, ...matchedRels.map((r) => r.id)]);
-  const matchedOps = (ev.atomicOperations || []).filter((op) => {
-    if (tr.eventId != null && Number(op.eventId) === Number(tr.eventId)) return true;
-    const srcs = (op.sourceIds || []).map(Number);
-    const tgts = (op.targetIds || []).map(Number);
-    return (Number.isSafeInteger(srcId) && srcs.includes(srcId) && Number.isSafeInteger(tgtId) && tgts.includes(tgtId));
-  });
-  const citations = dedupCitations([
+  const idx = getEvidenceIndex(tm);
+  const srcId = toPosInt(tr.sourceEntity ?? tr.source);
+  const tgtId = toPosInt(tr.targetEntity ?? tr.target);
+  const relIds = uniqRelationIds(tr.linkIds || []);
+  const eventIds = uniqIds(tr.eventId != null ? [tr.eventId] : []);
+  const eventOps = eventIds.flatMap((eid) => idx.opsByEventId.get(eid) || []);
+  const explicitOps = uniqIds(tr.atomicOpIds || []).map((oid) => idx.opsById.get(oid)).filter(Boolean);
+  const matchedOps = explicitOps.length ? explicitOps : eventOps;
+  const matchedRels = relIds.map((rid) => lookupRelationEvidence(idx, rid)).filter(Boolean);
+  const allRelIds = uniqRelationIds([...relIds, ...matchedOps.map((o) => o.relationId)]);
+  const atomicOpIds = uniqIds(matchedOps.map((o) => o.id));
+  const stateIds = uniqIds(matchedOps.map((o) => o.stateId ?? o.timepointId));
+  const daIds = uniqIds(matchedOps.map((o) => o.dutyAssignmentId));
+
+  const citations = [
     ...(tr.citations || []),
     ...matchedRels.flatMap((r) => r.citations || []),
     ...matchedOps.flatMap((o) => o.citations || []),
-    ...citationsForRelationIds(tm, allRelIds),
-  ]);
-  const entities = dedupEntities([
-    entityChip(tm, srcId, "来源"),
-    entityChip(tm, tgtId, "去向"),
-  ]);
+    ...citationsForRelationIds(idx, allRelIds),
+    ...citationsForDutyAssignmentIds(idx, daIds),
+    ...citationsForStateIds(idx, stateIds),
+  ];
+
   const year = Number.isFinite(tr.moment) ? Math.floor(tr.moment) : null;
   const isDuty = tr.shape === "duty" || tr.shape === "duty_shared";
   const subtypeLabel = isDuty
     ? (tr.shape === "duty_shared" ? "职事共掌" : "职事移交")
     : (tr.kind === "merge" || tr.kind === "incorporate" ? "并入/合并"
       : tr.kind === "split" ? "分出/整拆" : "机构改置");
-  return {
-    factKey: `ribbon:${srcId}:${tgtId}:${tr.kind || tr.shape || "flow"}:${Math.round((tr.moment || 0) * 100)}`,
+  const keyId = allRelIds[0] ?? atomicOpIds[0] ?? eventIds[0] ?? (year ?? "na");
+  return makeFact({
+    factKey: `ribbon:${srcId ?? ""}:${tgtId ?? ""}:${tr.kind || tr.shape || "flow"}:${keyId}`,
     factKind: "ribbon",
     title: `${tm?.titleOf?.(srcId) || ""} → ${tm?.titleOf?.(tgtId) || ""}`,
     subtitle: tr.text || `${tr.label || ""} ${subtypeLabel}`,
-    subtypeCode: isDuty ? "15" : "",
+    subtypeCode: tr.subtypeCode != null ? String(tr.subtypeCode) : (isDuty ? "15" : ""),
     subtypeLabel,
-    primaryEntityId: Number.isSafeInteger(srcId) ? srcId : (Number.isSafeInteger(tgtId) ? tgtId : null),
-    focusEntityId: Number.isSafeInteger(tgtId) ? tgtId : null,
-    entities,
+    primaryEntityId: srcId ?? tgtId,
+    focusEntityId: tgtId ?? srcId,
+    entities: [entityChip(tm, srcId, "来源"), entityChip(tm, tgtId, "去向")],
     year,
     rawTime: String(tr.label || ""),
-    timeType: "exact",
+    eraTime: String(matchedRels[0]?.sourceTime?.raw_time || tr.label || ""),
+    timeType: String(tr.timeBasis?.status || "exact"),
     yearStart: year,
     yearEnd: year,
     relationIds: allRelIds,
-    stateIds: [],
-    dutyAssignmentIds: [],
-    atomicOpIds: [],
-    eventIds: [],
+    stateIds,
+    dutyAssignmentIds: daIds,
+    atomicOpIds,
+    eventIds,
     citations,
+    metaTags: [isDuty ? AXIS_LABELS.C : AXIS_LABELS.A],
     summary: tr.text || `${tr.label || ""} ${tm?.titleOf?.(srcId) || ""} → ${tm?.titleOf?.(tgtId) || ""}`,
-  };
+  });
 }
 
-/** 构造下属机构进出上级斜坡/弧线（#10 划为下属 / #11 转为独立 / #12 改隶）溯源载荷。 */
+/** 构造下属机构进出上级斜坡/弧线（#10/#11/#12）溯源载荷——仅消费 joint.rampEvidence 精确 ID。 */
 export function buildHierarchyRampFact(tm, { lin, joint, fromParent = null, toParent = null } = {}) {
   if (!lin || !joint) return null;
-  const childId = Number(joint.b?.seg?.entityId ?? joint.a?.seg?.entityId ?? lin.id);
-  const childMembers = new Set((lin.members || [childId]).map(Number));
-  const fromMembers = new Set((fromParent?.members || (fromParent?.id != null ? [fromParent.id] : [])).map(Number));
-  const toMembers = new Set((toParent?.members || (toParent?.id != null ? [toParent.id] : [])).map(Number));
-  const parentMembers = new Set([...fromMembers, ...toMembers]);
+  const idx = getEvidenceIndex(tm);
+  const childId = toPosInt(joint.b?.seg?.entityId ?? joint.a?.seg?.entityId ?? lin.id);
   const momentVal = Number(joint.b?.t0);
   const targetYear = Number.isFinite(momentVal) ? Math.floor(momentVal) : null;
 
   const isDetachOnly = Boolean(fromParent && !toParent);
-  const isAttachOnly = Boolean(!fromParent && toParent);
   const isReparent = Boolean(fromParent && toParent && fromParent.id !== toParent.id);
   const subtypeCode = isReparent ? "12" : isDetachOnly ? "11" : "10";
   const subtypeLabel = isReparent ? "改隶" : isDetachOnly ? "转为独立" : "划为下属";
-  const wantAction = isDetachOnly ? "detach" : isAttachOnly ? "attach" : null;
 
-  const ev = tm?.evidence || {};
-  const yearMatches = (y0, y1) => {
-    if (targetYear == null) return true;
-    const a = Number.isFinite(Number(y0)) ? Number(y0) : Number(y1);
-    const b = Number.isFinite(Number(y1)) ? Number(y1) : a;
-    if (!Number.isFinite(a)) return false;
-    return targetYear >= a && targetYear <= b;
-  };
-  const momentClose = (m) => Number.isFinite(Number(m)) && Number.isFinite(momentVal) && Math.abs(Number(m) - momentVal) <= 0.35;
+  const ev = joint.rampEvidence || {};
+  const relIds = uniqRelationIds(ev.relationIds || []);
+  const atomicOpIds = uniqIds(ev.atomicOpIds || []);
+  const stateIds = uniqIds(ev.stateIds || []);
+  const eventIds = uniqIds(ev.eventIds || []);
 
-  const allHierRels = Object.values(ev.relationEvidence || {}).filter((re) => {
-    if (re.relationType !== "上下级机构") return false;
-    const s = Number(re.source);
-    const t = Number(re.target);
-    if (!childMembers.has(t)) return false;
-    if (parentMembers.size && !parentMembers.has(s)) return false;
-    if (wantAction && re.edgeAction && re.edgeAction !== wantAction) return false;
-    return true;
-  });
-  const exactMomentRels = allHierRels.filter((re) => momentClose(re?.timeBasis?.sourceMoment));
-  const yearMatchedRels = allHierRels.filter((re) => {
-    const st = re?.sourceTime || re?.targetTime || {};
-    return yearMatches(st.year_start, st.year_end);
-  });
-  const matchedRels = exactMomentRels.length ? exactMomentRels : yearMatchedRels;
-  const relIds = uniqIds(matchedRels.map((r) => r.id));
-
-  const matchedOps = (ev.atomicOperations || []).filter((op) => {
-    const code = Number(op.subtypeCode);
-    if (![10, 11, 12].includes(code)) return false;
-    if (wantAction === "detach" && code === 10) return false;
-    if (wantAction === "attach" && code === 11) return false;
-    if (relIds.length && op.relationId != null && relIds.includes(Number(op.relationId))) return true;
-    const ids = new Set([...(op.sourceIds || []), ...(op.targetIds || []), op.entityId].map(Number));
-    if (![...childMembers].some((cid) => ids.has(cid))) return false;
-    if (parentMembers.size && ![...parentMembers].some((pid) => ids.has(pid))) return false;
-    return yearMatches(op.yearStart, op.yearEnd);
-  });
-
-  const allRelIds = uniqIds([...relIds, ...matchedOps.map((o) => o.relationId)]);
-  const stateIds = uniqIds(matchedOps.map((o) => o.stateId ?? o.timepointId));
-  const atomicOpIds = uniqIds(matchedOps.map((o) => o.id));
-  const eventIds = uniqIds(matchedOps.map((o) => o.eventId));
-  const citations = dedupCitations([
+  const matchedRels = relIds.map((rid) => lookupRelationEvidence(idx, rid)).filter(Boolean);
+  const matchedOps = atomicOpIds.map((oid) => idx.opsById.get(oid)).filter(Boolean);
+  const citations = [
     ...matchedRels.flatMap((r) => r.citations || []),
     ...matchedOps.flatMap((o) => o.citations || []),
-    ...citationsForRelationIds(tm, allRelIds),
-    ...citationsForStateIds(tm, stateIds),
-  ]);
+    ...citationsForRelationIds(idx, relIds),
+    ...citationsForStateIds(idx, stateIds),
+  ];
 
-  const childTitle = joint.b?.seg?.label || tm?.titleOf?.(childId) || `#${childId}`;
+  const childTitle = joint.b?.seg?.label || tm?.titleOf?.(childId) || `#${childId ?? ""}`;
   const fromTitle = fromParent ? (tm?.titleOf?.(fromParent.id) || fromParent.label || "") : "";
   const toTitle = toParent ? (tm?.titleOf?.(toParent.id) || toParent.label || "") : "";
-  const entities = dedupEntities([
-    ...(fromParent ? [entityChip(tm, fromParent.id, isReparent ? "原上级" : "原隶属")] : []),
-    ...(toParent ? [entityChip(tm, toParent.id, "新上级")] : []),
-    entityChip(tm, childId, "下属机构"),
-  ]);
   const eraTime = [...new Set(matchedRels.map((r) => String(r?.sourceTime?.raw_time || "").trim()).filter(Boolean))].slice(0, 2).join(" / ");
   const labelTime = Number.isFinite(momentVal) ? (tm?.labelOf?.(momentVal) || String(targetYear || "")) : "";
   const title = isReparent
@@ -642,80 +666,67 @@ export function buildHierarchyRampFact(tm, { lin, joint, fromParent = null, toPa
     : isDetachOnly
       ? `${labelTime} ${childTitle}脱离「${fromTitle}」转为独立`
       : `${labelTime} ${childTitle}划归「${toTitle}」下属`;
-  const metaTags = ["B轴·层级变动", "精确纪年"];
-  const recordIds = [
-    ...allRelIds.slice(0, 2).map((id) => `R${id}`),
-    ...atomicOpIds.slice(0, 1).map((id) => `AO${id}`),
-  ];
+  const idPart = relIds[0] ?? atomicOpIds[0] ?? (targetYear ?? "na");
 
-  return {
-    factKey: `ramp:${lin.id}:${fromParent?.id ?? "none"}:${toParent?.id ?? "none"}:${Math.round((momentVal || 0) * 100)}`,
+  return makeFact({
+    factKey: `ramp:${lin.id}:${fromParent?.id ?? "none"}:${toParent?.id ?? "none"}:${idPart}`,
     factKind: "hierarchy_ramp",
     title,
     subtitle: `${subtypeLabel} · ${labelTime}`,
     subtypeCode,
     subtypeLabel,
-    primaryEntityId: Number.isSafeInteger(toParent?.id ?? fromParent?.id) ? Number(toParent?.id ?? fromParent?.id) : childId,
-    focusEntityId: Number.isSafeInteger(childId) ? childId : null,
-    entities,
+    primaryEntityId: toPosInt(toParent?.id ?? fromParent?.id) ?? childId,
+    focusEntityId: childId,
+    entities: [
+      ...(fromParent ? [entityChip(tm, fromParent.id, isReparent ? "原上级" : "原隶属")] : []),
+      ...(toParent ? [entityChip(tm, toParent.id, "新上级")] : []),
+      entityChip(tm, childId, "下属机构"),
+    ],
     year: targetYear,
     rawTime: labelTime,
     eraTime,
-    timeType: "exact",
+    timeType: relIds.length || atomicOpIds.length ? "exact" : "inferred",
     yearStart: targetYear,
     yearEnd: targetYear,
-    relationIds: allRelIds,
+    relationIds: relIds,
     stateIds,
-    dutyAssignmentIds: [],
     atomicOpIds,
     eventIds,
     citations,
-    metaTags,
-    recordIds,
+    metaTags: [AXIS_LABELS.B, relIds.length || atomicOpIds.length ? "精确纪年" : "推断接缝"],
     summary,
-  };
+  });
 }
 
-/** 构造年代未载官职胶囊溯源载荷。 */
+/** 构造年代未载官职胶囊溯源载荷——严格使用 item.evidenceRelationIds。 */
 export function buildUndatedStaffFact(tm, item) {
   if (!item) return null;
-  const orgId = Number(item.org);
-  const offId = Number(item.official);
-  const ev = tm?.evidence || {};
-  const matchedRels = Object.values(ev.relationEvidence || {}).filter(
-    (re) => Number(re.source) === orgId && Number(re.target) === offId,
-  );
-  const relIds = uniqIds(matchedRels.map((r) => r.id));
-  const citations = dedupCitations([
+  const idx = getEvidenceIndex(tm);
+  const orgId = toPosInt(item.org);
+  const offId = toPosInt(item.official ?? item.id);
+  const relIds = uniqRelationIds(item.evidenceRelationIds || []);
+  const matchedRels = relIds.map((rid) => lookupRelationEvidence(idx, rid)).filter(Boolean);
+  const citations = [
     ...matchedRels.flatMap((r) => r.citations || []),
-    ...citationsForRelationIds(tm, relIds),
-  ]);
-  const entities = dedupEntities([
-    entityChip(tm, orgId, "机构"),
-    entityChip(tm, offId, "官职"),
-  ]);
+    ...citationsForRelationIds(idx, relIds),
+  ];
   const quotaStr = item.quota ? `（${item.quota}）` : "";
-  return {
-    factKey: `undated-staff:${orgId}:${offId}`,
+  return makeFact({
+    factKey: `undated-staff:${orgId ?? ""}:${offId ?? ""}:${relIds[0] ?? "base"}`,
     factKind: "undated_staff",
     title: `${item.orgTitle || tm?.titleOf?.(orgId) || "本司"} → ${item.title || tm?.titleOf?.(offId) || "官职"}${quotaStr}`,
     subtitle: "编制隶属 · 年代未载",
     subtypeCode: "",
     subtypeLabel: "编制隶属",
-    primaryEntityId: Number.isSafeInteger(orgId) ? orgId : null,
-    focusEntityId: Number.isSafeInteger(offId) ? offId : null,
-    entities,
-    year: null,
+    primaryEntityId: orgId,
+    focusEntityId: offId,
+    entities: [entityChip(tm, orgId, "机构"), entityChip(tm, offId, "官职")],
     rawTime: "年代未载",
     timeType: "undated",
-    yearStart: null,
-    yearEnd: null,
     relationIds: relIds,
-    stateIds: [],
-    dutyAssignmentIds: [],
-    atomicOpIds: [],
-    eventIds: [],
     citations,
+    quotaText: item.quota ? String(item.quota) : "",
+    metaTags: ["年代未载"],
     summary: `${item.orgTitle || ""}：${item.title || ""}${quotaStr}（任职起止年份原文未载）`,
-  };
+  });
 }

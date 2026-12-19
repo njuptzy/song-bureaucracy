@@ -544,11 +544,11 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
     };
     const codeTag = factFocus.subtypeCode ? `#${factFocus.subtypeCode} ` : "";
     const badge = `${codeTag}${factFocus.subtypeLabel || "溯源事实"}`;
-    const tone = factFocus.factKind === "duty" || factFocus.subtypeCode === "14" || factFocus.subtypeCode === "15" || factFocus.subtypeCode === "16" || factFocus.subtypeCode === "17"
+    const tone = factFocus.factKind === "duty"
       ? "duty"
-      : factFocus.factKind === "rename" || factFocus.subtypeCode === "22" || factFocus.timeType === "bounded"
+      : factFocus.factKind === "rename"
         ? "rename"
-        : factFocus.factKind === "ribbon"
+        : factFocus.factKind === "ribbon" || factFocus.factKind === "hierarchy_ramp"
           ? "flow"
           : "staff";
     const entityChips = (factFocus.entities || []).slice(0, 3).map((chip) => ({
@@ -570,20 +570,34 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
       return { page: pg ? Number(pg) : null, title };
     };
     const activeQuoteIdx = selection.factQuoteIdx?.() || 0;
-    const quotes = (factFocus.citations || []).slice(0, 4).map((c, idx) => {
-      const parsed = parseCitePage(c.citation);
-      return {
-        quotation: String(c.quotation || "").trim(),
-        shortSource: shortCite(c.citation, c.dictEntryId),
-        fullSource: String(c.citation || "").trim(),
-        page: parsed.page,
-        entryTitle: parsed.title,
-        isActive: idx === activeQuoteIdx,
-        onSelect: actions.selectFactQuote ? () => actions.selectFactQuote(idx) : null,
-      };
-    }).filter((q) => q.quotation || q.shortSource);
-    const activeQ = quotes[activeQuoteIdx] || quotes[0] || null;
-    const scanPages = [...new Set(quotes.map((q) => q.page).filter(Number.isFinite))];
+    const rawCitations = factFocus.citations || [];
+    const quotes = rawCitations
+      .map((c, origIdx) => {
+        const parsed = (c.page != null && c.entryTitle) ? { page: Number(c.page), title: c.entryTitle } : parseCitePage(c.citation);
+        const page = Number.isFinite(Number(c.page)) && Number(c.page) > 0 ? Number(c.page) : parsed.page;
+        const entryTitle = String(c.entryTitle || parsed.title || "").trim();
+        const shortSource = (entryTitle ? `《${entryTitle}》${page ? ` p.${page}` : ""}` : shortCite(c.citation, c.dictEntryId));
+        return {
+          origIdx,
+          dictEntryId: c.dictEntryId ?? null,
+          quotation: String(c.quotation || "").trim(),
+          shortSource,
+          fullSource: String(c.citation || "").trim(),
+          page,
+          entryTitle,
+          scope: c.scope || "",
+          isActive: origIdx === activeQuoteIdx,
+          onSelect: actions.selectFactQuote ? () => actions.selectFactQuote(origIdx) : null,
+        };
+      })
+      .filter((q) => q.quotation || q.shortSource)
+      .slice(0, 6);
+    const activeQ = quotes.find((q) => q.origIdx === activeQuoteIdx) || quotes[0] || null;
+    const scanPagesFromQuotes = quotes.map((q) => q.page).filter(Number.isFinite);
+    const dictScanFallback = (!scanPagesFromQuotes.length && activeQ?.dictEntryId != null && dictionary?.entryById)
+      ? (dictionary.entryById(activeQ.dictEntryId)?.imagePages || [])
+      : [];
+    const scanPages = [...new Set([...scanPagesFromQuotes, ...dictScanFallback])];
     const onOpenScan = actions.openScan && scanPages.length
       ? () => actions.openScan({
         title: activeQ?.entryTitle || factFocus.title || entity.title,
@@ -610,9 +624,9 @@ function updateDetails(svg, { refreshTimeline = true } = {}) {
         officeDutyNames: Array.isArray(factFocus.officeDutyNames) ? factFocus.officeDutyNames : [],
         recordIds,
         quotes,
-        totalCitations: (factFocus.citations || []).length,
+        totalCitations: rawCitations.length,
         onOpenScan,
-        onAskScribe: actions.openScribeAgent ? () => actions.openScribeAgent({ kind: "entity", entity }) : null,
+        onAskScribe: actions.openScribeAgent ? () => actions.openScribeAgent({ kind: "fact", entity, fact: factFocus }) : null,
         onClear: actions.clearFactFocus ? () => actions.clearFactFocus() : null,
       },
     });

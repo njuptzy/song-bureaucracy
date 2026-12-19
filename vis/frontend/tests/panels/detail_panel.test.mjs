@@ -10,16 +10,20 @@ import { detailContentBinding, createDetailPanelHost, createDictionaryReader, cr
 await (async () => {
   const filename = new URL('../../src/panels/DetailPanel.vue', import.meta.url);
 
-  const { descriptor, errors } = parse(readFileSync(filename, 'utf8'), { filename: filename.pathname });
+  const compileSfcToDataUrl = (fileUrl, id) => {
+    const { descriptor, errors } = parse(readFileSync(fileUrl, 'utf8'), { filename: fileUrl.pathname });
+    assert.deepEqual(errors, []);
+    const compiled = compileScript(descriptor, { id, inlineTemplate: true });
+    const code = compiled.content.replace(/from (['"])([^'"]+)\1/g, (_all, _quote, specifier) => {
+      if (specifier.startsWith('.') && specifier.endsWith('.vue')) {
+        return `from ${JSON.stringify(compileSfcToDataUrl(new URL(specifier, fileUrl), `${id}-child`))}`;
+      }
+      return `from ${JSON.stringify(specifier.startsWith('.') ? new URL(specifier, fileUrl).href : import.meta.resolve(specifier))}`;
+    });
+    return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+  };
 
-  assert.deepEqual(errors, []);
-
-  const compiled = compileScript(descriptor, { id: 'detail-panel-test', inlineTemplate: true });
-
-  const code = compiled.content.replace(/from (['"])([^'"]+)\1/g, (_all, _quote, specifier) =>
-    `from ${JSON.stringify(specifier.startsWith('.') ? new URL(specifier, filename).href : import.meta.resolve(specifier))}`);
-
-  const { default: DetailPanel } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  const { default: DetailPanel } = await import(compileSfcToDataUrl(filename, 'detail-panel-test'));
 
   const render = (sections, bounds = { x: 88, y: 512.81, width: 335, height: 300 }) => renderToString(createSSRApp(DetailPanel, {
     bounds, sections,

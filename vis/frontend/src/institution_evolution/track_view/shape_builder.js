@@ -14,6 +14,7 @@ import { solvePortFlows, sCurve, sCurveYAt } from "./port_flow.js";
 import { gatherUnitKeyOf, ribbonEdges } from "./flow_geometry.js";
 import { classifyStaffClerk } from "./row_packing.js";
 import { endCapOf, startCapOf } from "./transition_semantics.js";
+import { RelationType } from "../../../../shared/v3_enums.js";
 import { GEO } from "./layout.js";
 
 export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, textWidth, xray = false, showFooterNotes = true, GEO: G = GEO }) {
@@ -204,10 +205,54 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
         const botChange = Math.abs(yaBot - ybBot) > 0.01 || Math.abs(yaBot - leftContBot) > 0.01 || Math.abs(ybBot - rightContBot) > 0.01;
         const rename = a.seg.entityId !== b.seg.entityId;
 
+        const relEvList = Object.values(tm.evidence?.relationEvidence || {});
+        const matchedOp = rename
+          ? (tm.ruleEvents || []).find((ev) => ev.code === 22 && Math.abs(ev.moment - b.t0) <= EPS_T
+            && ev.rows.some((r) => (r.sourceIds || []).includes(a.seg.entityId) && (r.targetIds || []).includes(b.seg.entityId)))
+          : null;
+        const matchedRenameRels = rename
+          ? relEvList.filter((re) => Number(re.source) === Number(a.seg.entityId)
+            && Number(re.target) === Number(b.seg.entityId)
+            && Number.isFinite(Number(re.timeBasis?.sourceMoment))
+            && Math.abs(Number(re.timeBasis.sourceMoment) - b.t0) <= EPS_T)
+          : [];
+        const rampParentChanged = a.seg.container !== b.seg.container;
+        const rampOps = rampParentChanged
+          ? (tm.ruleEvents || []).filter((ev) => [10, 11, 12].includes(ev.code) && Math.abs(ev.moment - b.t0) <= EPS_T
+            && ev.rows.some((r) => {
+              const all = [...(r.sourceIds || []), ...(r.targetIds || []), r.entityId];
+              return all.includes(b.seg.entityId) || all.includes(a.seg.entityId);
+            }))
+          : [];
+        const childMemberSet = rampParentChanged ? new Set((lin.members || [b.seg.entityId, a.seg.entityId]).map(Number)) : null;
+        const rampParentIds = rampParentChanged ? new Set(
+          [a.seg.container, b.seg.container]
+            .filter((cid) => cid != null)
+            .flatMap((cid) => lineages.get(cid)?.members || [cid])
+            .map(Number),
+        ) : null;
+        const matchedRampRels = rampParentChanged
+          ? relEvList.filter((re) => re.relationType === RelationType.HIERARCHY
+            && childMemberSet.has(Number(re.target))
+            && (!rampParentIds.size || rampParentIds.has(Number(re.source)))
+            && Number.isFinite(Number(re.timeBasis?.sourceMoment))
+            && Math.abs(Number(re.timeBasis.sourceMoment) - b.t0) <= EPS_T)
+          : [];
+        const rampEvidence = rampParentChanged ? {
+          relationIds: [...new Set([
+            ...rampOps.flatMap((ev) => (ev.rows || []).map((r) => r.relationId)),
+            ...matchedRampRels.map((r) => r.id),
+          ].filter((v) => v != null && v !== ""))],
+          atomicOpIds: [...new Set(rampOps.flatMap((ev) => (ev.rows || []).map((r) => r.id)).filter((v) => v != null && v !== ""))],
+          stateIds: [...new Set(rampOps.flatMap((ev) => (ev.rows || []).map((r) => r.stateId ?? r.timepointId)).filter((v) => v != null && v !== ""))],
+          eventIds: [...new Set(rampOps.map((ev) => ev.eventId).filter((v) => v != null && v !== ""))],
+        } : null;
+
         joints.push({
           xm, half: hw, wa, wb, anchor, topChange, botChange, rename, a, b,
           yaTop, ybTop, yaBot, ybBot,
           leftContTop, leftContBot, rightContTop, rightContBot,
+          ...(rampEvidence ? { rampEvidence } : {}),
         });
 
         if (rename) {
@@ -225,9 +270,14 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const seamX = !topChange
             ? (containerStartsHere ? Math.min(b.x1 - halfBadge - 1, xm + halfBadge + 5) : xm)
             : Math.max(wb + 2, Math.min(b.x1 - halfBadge - 1, wb + halfBadge + 2));
+          const renameRelIds = [...new Set([
+            ...(matchedOp ? (matchedOp.rows || []).map((r) => r.relationId) : []),
+            ...matchedRenameRels.map((r) => r.id),
+          ].filter((v) => v != null && v !== ""))];
           renameSeams.push({
             lineageId: lin.id,
             role: lin.role,
+            entityIdBefore: a.seg.entityId,
             entityIdAfter: b.seg.entityId,
             t: b.t0,
             x: seamX,
@@ -235,10 +285,14 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             compact,
             y0: b.y,
             y1: b.y + ownH,
-            inferred: Boolean(a.stub),
+            inferred: Boolean(a.stub || (!matchedOp && !matchedRenameRels.length)),
             fromTitle: a.seg.label,
             toTitle: b.seg.label,
             label: tm.labelOf(b.t0),
+            relationIds: renameRelIds,
+            atomicOpIds: matchedOp ? [...new Set((matchedOp.rows || []).map((r) => r.id).filter((v) => v != null && v !== ""))] : [],
+            stateIds: matchedOp ? [...new Set((matchedOp.rows || []).map((r) => r.stateId ?? r.timepointId).filter((v) => v != null && v !== ""))] : [],
+            eventIds: matchedOp?.eventId != null ? [matchedOp.eventId] : [],
           });
         }
       }
@@ -1042,6 +1096,15 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             startBounded: capStartAttested ? boundedFromEvents(starts) : null,
             endBounded: endAbolished ? boundedFromEvents(stops) : null,
             existence: capExistence,
+            entryEvidenceIds: starts.flatMap((ev) => (ev.rows || []).map((r) => r.relationId).filter((v) => v != null && v !== "")),
+            exitEvidenceIds: stops.flatMap((ev) => (ev.rows || []).map((r) => r.relationId).filter((v) => v != null && v !== "")),
+            entryAtomicOpIds: starts.flatMap((ev) => (ev.rows || []).map((r) => r.id).filter((v) => v != null && v !== "")),
+            exitAtomicOpIds: stops.flatMap((ev) => (ev.rows || []).map((r) => r.id).filter((v) => v != null && v !== "")),
+            officeDutyOpIds: (tm.ruleEvents || [])
+              .filter((ev) => (ev.code === 16 || ev.code === 17)
+                && ev.moment >= capT0 - EPS_T && ev.moment <= capT1 + EPS_T
+                && (ev.rows || []).some((r) => (r.sourceIds || []).includes(item.official)))
+              .flatMap((ev) => (ev.rows || []).map((r) => r.id).filter((v) => v != null && v !== "")),
             ruleKeys: [...(capStartAttested ? starts : []), ...(endAbolished ? stops : [])].map(ev => ev.key),
           });
         }

@@ -4,6 +4,109 @@ import { browserStorage, readJSON, writeJSON } from "../../state/persistence.js"
 import { searchNavigationYear } from "../../domain/entity_detail.js";
 import { svgElement } from "../../design/tokens.js";
 import { t } from "../../text/dict.js";
+import { isDutyTransferId } from "../../../../shared/v3_enums.js";
+
+function toPosIntOrNull(raw) {
+  if (raw == null || raw === '' || typeof raw === 'boolean') return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function sanitizeRelationIdList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    if (raw == null || raw === '' || typeof raw === 'boolean') continue;
+    if (isDutyTransferId(raw)) {
+      if (!seen.has(raw)) { seen.add(raw); out.push(raw); }
+      continue;
+    }
+    const n = toPosIntOrNull(raw);
+    if (n != null && !seen.has(n)) { seen.add(n); out.push(n); }
+  }
+  return out;
+}
+
+function sanitizeIntIdList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const n = toPosIntOrNull(raw);
+    if (n != null && !seen.has(n)) { seen.add(n); out.push(n); }
+  }
+  return out;
+}
+
+const VALID_FACT_KINDS = new Set(['rule_mark', 'staff', 'duty', 'rename', 'ribbon', 'hierarchy_ramp', 'undated_staff']);
+const VALID_CIT_SCOPES = new Set(['own', 'event', '']);
+
+/**
+ * 严格白名单净化 iframe 上报的 `evolution:inspect-fact` 载荷，
+ * 拒绝非法键、非正整数 ID 与越界引用；允许正整数及 `DT:...` 稳定键。
+ */
+export function sanitizeFact(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const factKey = typeof raw.factKey === 'string' ? raw.factKey.trim().slice(0, 200) : '';
+  const factKind = VALID_FACT_KINDS.has(raw.factKind) ? raw.factKind : '';
+  if (!factKey || !factKind) return null;
+  const entities = Array.isArray(raw.entities)
+    ? raw.entities
+      .map((e) => {
+        const id = toPosIntOrNull(e?.id);
+        if (id == null) return null;
+        return { id, title: String(e.title || '').slice(0, 120), role: String(e.role || '').slice(0, 40) };
+      })
+      .filter(Boolean)
+      .slice(0, 24)
+    : [];
+  const citations = Array.isArray(raw.citations)
+    ? raw.citations
+      .map((c) => {
+        if (!c || typeof c !== 'object') return null;
+        const quotation = String(c.quotation || '').trim().slice(0, 4000);
+        const citation = String(c.citation || '').trim().slice(0, 500);
+        const dictEntryId = toPosIntOrNull(c.dictEntryId);
+        const entryTitle = String(c.entryTitle || '').trim().slice(0, 160);
+        const page = toPosIntOrNull(c.page);
+        const scope = VALID_CIT_SCOPES.has(c.scope) ? c.scope : '';
+        if (!quotation && !citation && dictEntryId == null) return null;
+        return { id: c.id ?? null, dictEntryId, citation, quotation, entryTitle, page, scope };
+      })
+      .filter(Boolean)
+      .slice(0, 60)
+    : [];
+  const strList = (arr, max = 32) => Array.isArray(arr) ? arr.map((v) => String(v ?? '').trim()).filter(Boolean).slice(0, max) : [];
+  return {
+    factKey,
+    factKind,
+    title: String(raw.title || '').slice(0, 300),
+    subtitle: String(raw.subtitle || '').slice(0, 300),
+    subtypeCode: String(raw.subtypeCode ?? '').slice(0, 16),
+    subtypeLabel: String(raw.subtypeLabel || '').slice(0, 80),
+    primaryEntityId: toPosIntOrNull(raw.primaryEntityId),
+    focusEntityId: toPosIntOrNull(raw.focusEntityId),
+    entities,
+    year: Number.isFinite(raw.year) ? Math.floor(raw.year) : null,
+    rawTime: String(raw.rawTime || '').slice(0, 120),
+    eraTime: String(raw.eraTime || '').slice(0, 160),
+    timeType: String(raw.timeType || '').slice(0, 32),
+    yearStart: Number.isFinite(raw.yearStart) ? Math.floor(raw.yearStart) : null,
+    yearEnd: Number.isFinite(raw.yearEnd) ? Math.floor(raw.yearEnd) : null,
+    relationIds: sanitizeRelationIdList(raw.relationIds),
+    stateIds: sanitizeIntIdList(raw.stateIds),
+    dutyAssignmentIds: sanitizeIntIdList(raw.dutyAssignmentIds),
+    atomicOpIds: sanitizeIntIdList(raw.atomicOpIds),
+    eventIds: sanitizeIntIdList(raw.eventIds),
+    citations,
+    quotaText: String(raw.quotaText || '').slice(0, 60),
+    metaTags: strList(raw.metaTags, 16),
+    officeDutyNames: strList(raw.officeDutyNames, 32),
+    recordIds: strList(raw.recordIds, 64),
+    summary: String(raw.summary || '').slice(0, 1000),
+  };
+}
 
 /** 同标签页刷新缓存键（写入 sessionStorage，刷新后无损恢复当前聚焦机构、下钻抽屉与职事/编制通道，关闭标签页自动清理）。 */
 export const EVOLUTION_REFRESH_CACHE_KEY = 'song-bureaucracy:evolution-refresh-cache:v1';
@@ -87,7 +190,7 @@ export const EVOLUTION_MESSAGES = Object.freeze({
   'evolution:selected': { direction: 'frame-to-host', fields: 'id:number|null', meaning: '动画后的详情目标；null 取消待执行选择' },
   'evolution:navigate-root': { direction: 'frame-to-host', fields: 'action:drill|return,entityId:number,crumbIndex?:number,expandedClusterKey?:string|null,fromClusterKey?:string|null,fromClusterLabel?:string|null,fromDirectCount?:number|null', meaning: '三层视图钻取进入下级机构第 3 层详图或经面包屑返回上游机构第 1/2 层' },
   'evolution:inspect-issue': { direction: 'frame-to-host', fields: 'entityId:number,issueId?:string,relatedEntityIds?:number[],relationId?:number|null,relationIds?:number[],timepointIds?:number[],year?:number|null', meaning: '绘前数据检核项一键定位并打开右侧关系或辞典人工校订面板' },
-  'evolution:inspect-fact': { direction: 'frame-to-host', fields: 'fact:object|null', meaning: '纯 V3 沿革图全图元点击溯源载荷（联动左栏时间线/详情与右栏静默同步）' },
+  'evolution:inspect-fact': { direction: 'frame-to-host', fields: 'fact:FactInspectPayload|null', meaning: '纯 V3 沿革图全图元点击溯源载荷（联动左栏时间线/详情与右栏静默同步）', check: (m) => m.fact === null || (m.fact && typeof m.fact === 'object') },
   'evolution:clear-fact': { direction: 'host-to-frame', fields: '', meaning: '宿主左栏取消当前图元选中，同步清除画布锁定框与标尺高亮' },
   'evolution:breadcrumb': { direction: 'host-to-frame', fields: 'trail:object[],initialExpandedClusterKey?:string|null', meaning: '向子页面同步当前面包屑祖先路径与返回后应恢复展开的簇' },
 });
@@ -101,6 +204,7 @@ export function createEvolutionChannel({ getWindow, origin, onMessage, eventTarg
     if (!event.data || typeof event.data !== 'object') return false;
     const spec = EVOLUTION_MESSAGES[event.data.type];
     if (!spec || spec.direction === 'host-to-frame') return false;
+    if (typeof spec.check === 'function' && !spec.check(event.data)) return false;
     onMessage(event.data, event);
     return true;
   }
@@ -447,7 +551,7 @@ export function useEvolutionHost({ initialState = {}, yearMin = 960, versions, s
     if(message.type==='evolution:warp'){state.warp=message.warp||null;if(active.value)timeline.refreshWarp();return;}
     if(message.type==='evolution:external-relation'){details.onExternalRelation(message);return;}
     if(message.type==='evolution:inspect-issue'){details.onInspectIssue?.(message);return;}
-    if(message.type==='evolution:inspect-fact'){details.onInspectFact?.(message.fact || null);return;}
+    if(message.type==='evolution:inspect-fact'){details.onInspectFact?.(message.fact ? sanitizeFact(message.fact) : null);return;}
     if(message.type==='evolution:navigate-root'){navigateToRoot(message);return;}
     if(message.type==='evolution:selected'){
       const id=message.id??null;state.lastReceived=id;state.lastSent=id;selectionScheduler.schedule(id);

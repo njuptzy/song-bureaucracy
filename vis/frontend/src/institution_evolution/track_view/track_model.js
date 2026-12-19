@@ -384,7 +384,10 @@ export function buildTrackModel(raw, {
             entityId: id,
             dutyId: item.dutyId ?? null,
             dutyAssignmentId: item.dutyAssignmentId ?? null,
+            dutyAssignmentIds: Array.isArray(item.dutyAssignmentIds) ? [...item.dutyAssignmentIds] : (item.dutyAssignmentId != null ? [item.dutyAssignmentId] : []),
+            atomicOpIds: Array.isArray(item.atomicOpIds) ? [...item.atomicOpIds] : [],
             eventId: item.eventId ?? null,
+            eventIds: Array.isArray(item.eventIds) ? [...item.eventIds] : (item.eventId != null ? [item.eventId] : []),
             summary: item.summary || "",
             citations: Array.isArray(item.citations) ? item.citations : [],
             start: item.start,
@@ -393,6 +396,8 @@ export function buildTrackModel(raw, {
             timeType: item.timeType || "",
             yearStart: item.yearStart ?? null,
             yearEnd: item.yearEnd ?? null,
+            isShared: Boolean(item.isShared),
+            category: item.category || "",
           });
         }
       }
@@ -542,14 +547,24 @@ export function buildTrackModel(raw, {
       else if (kind === "duty_shared" || kind === "office_duty_shared") shape = "duty_shared";
       const key = JSON.stringify([ev.eventId ?? link.id ?? link.evidenceKey, link.source, link.target, kind, link.subtypeCode, link.dutyId ?? link.duty_id ?? link.dutyName, m]);
       if (seenTransition.has(key)) {
-        transitions.find((tr) => tr.key === key)?.linkIds.push(link.id);
+        const prevTr = transitions.find((tr) => tr.key === key);
+        if (prevTr) {
+          if (link.id != null && !prevTr.linkIds.includes(link.id)) prevTr.linkIds.push(link.id);
+          if (Array.isArray(link.atomicOpIds)) {
+            for (const oid of link.atomicOpIds) if (!prevTr.atomicOpIds.includes(oid)) prevTr.atomicOpIds.push(oid);
+          }
+        }
         continue;
       }
       seenTransition.add(key);
       transitions.push({
         key, shape, kind, eventId: ev.eventId, moment: m, label: labelOf(m),
         source: src.id, target: tgt.id, sourceEntity: link.source, targetEntity: link.target,
-        subtypeCode: Number(link.subtypeCode) || null, linkIds: [link.id], text: link.event || "",
+        subtypeCode: Number(link.subtypeCode) || null,
+        linkIds: link.id != null ? [link.id] : [],
+        atomicOpIds: Array.isArray(link.atomicOpIds) ? [...link.atomicOpIds] : [],
+        timeBasis: link.timeBasis || null,
+        text: link.event || "",
         dutyId: link.dutyId ?? link.duty_id ?? null,
         dutyName: link.dutyName || "",
       });
@@ -1256,6 +1271,7 @@ export function buildTrackModel(raw, {
         title: item.title,
         quota: displayIv.quota ?? "",
         type: displayIv.type || "",
+        evidenceRelationIds: Array.isArray(item.evidenceRelationIds) ? [...item.evidenceRelationIds] : [],
       });
     }
   }

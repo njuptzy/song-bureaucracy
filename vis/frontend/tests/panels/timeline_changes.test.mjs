@@ -183,9 +183,9 @@ test('renderCaseChangesList returns { list, focusRow } matching both timepointId
     focusedRelationIds: new Set(),
   });
   assert.equal(singleRes.focusRow, singleRes.list.children[1]);
-  assert.equal(singleRes.list.children[0].attrs.style.includes('box-shadow:inset 1px 0'), false);
-  assert.equal(singleRes.list.children[1].attrs.style.includes('box-shadow:inset 1px 0'), true);
-  assert.equal(singleRes.list.children[2].attrs.style.includes('box-shadow:inset 1px 0'), false);
+  assert.equal(singleRes.list.children[0].attrs.style.includes('box-shadow:inset'), false);
+  assert.equal(singleRes.list.children[1].attrs.style.includes('box-shadow:inset'), true);
+  assert.equal(singleRes.list.children[2].attrs.style.includes('box-shadow:inset'), false);
 });
 
 test('formatJudgmentDetails formats 4-axis atomicOps cleanly even without legacy batch actions', () => {

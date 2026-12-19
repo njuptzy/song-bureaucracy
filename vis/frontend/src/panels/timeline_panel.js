@@ -6,6 +6,7 @@ import { primaryChangeKind } from "../domain/change_analysis.js";
 import { nodeChangeGlyph, NODE_CHANGE_AXIS_Y, drawIntraYearStages, drawNodeChangeCard, drawNodeChangeCaption } from "./change_controls.js";
 import { drawSelectedYearHeader } from "./top_controls.js";
 import { formatTimelineSelectionHeader, createEntityTimelineCache, compareTimelineEvents, timelineChainPositions, groupTimelineRecords } from "../domain/timeline.js";
+import { buildV3TimelineEvents, scrollRowIntoViewIfNeeded } from "../domain/timeline_v3.js";
 import { hierarchyMonthLabel } from "../domain/hierarchy_model.js";
 import { renderTimepointEditor, timepointFormValues } from "./timepoint_editor.js";
 import { filterTimelineEvents, renderTimelineKindFilter, timelineKindOptions } from "./timeline_filter.js";
@@ -909,13 +910,7 @@ export function renderEntityTimelineContent({
     scroll.scrollTop = keepCase?.top ?? 0;
     const scrollCaseRowIntoView = () => {
       if (!caseFocusRow || !viewport.isConnected) return;
-      let top = 0;
-      let cur = caseFocusRow;
-      while (cur && cur !== scroll) {
-        top += cur.offsetTop || 0;
-        cur = cur.offsetParent;
-      }
-      scroll.scrollTop = Math.max(0, top - 8);
+      scrollRowIntoViewIfNeeded(scroll, caseFocusRow, { margin: 8 });
     };
     if (caseList && caseFocusRow && !keepCase?.fromClick && keepCase?.focusKey !== caseFocusKey) {
       scrollCaseRowIntoView();
@@ -1219,13 +1214,7 @@ export function renderEntityTimelineContent({
   scroll.scrollTop = keep?.top ?? 0;
   const scrollFocusRowIntoView = () => {
     if (!focusRow || !viewport.isConnected) return;
-    let top = 0;
-    let cur = focusRow;
-    while (cur && cur !== scroll) {
-      top += cur.offsetTop || 0;
-      cur = cur.offsetParent;
-    }
-    scroll.scrollTop = Math.max(0, top - 8);
+    scrollRowIntoViewIfNeeded(scroll, focusRow, { margin: 8 });
   };
   if (focusRow && !keep?.fromClick && keep?.focusKey !== focusKey) {
     scrollFocusRowIntoView();
@@ -1491,128 +1480,17 @@ function renderEntityTimelineStrip(svg) {
   if (layout.state.timelinePanelCollapsed || absent) return;
   const entity = selection.entity();
   const yearOf = (item) => (item.year_start == null || item.year_start === '' || !Number.isFinite(Number(item.year_start)) ? null : Number(item.year_start));
-  // 草稿里删掉的记载、改动前的旧版本仍留在数据中供对照，左栏只列现行记载（与关系的处理一致）
-  // 沿革视图下，同一改名谱系（如 三司 ↔ 总计司、御药院 ↔ 内药局）在画布上同属一条连续色带，左栏时间线同步纳入同谱系成员的记载与关系
-  const lineageEntityIds = new Set();
-  if (entity) {
-    lineageEntityIds.add(Number(entity.id));
-    if (selection.institutionEvolutionActive()) {
-      const renameRels = (data.get().timelineRelations || []).filter(
-        (rel) => rel && rel._revision_status !== "deleted" && rel._revision_status !== "before"
-          && (rel.evolve_kind === "rename" || String(rel.subtype_code || "") === "22" || rel.relation_subtype === "改名"),
-      );
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const rel of renameRels) {
-          const s = Number(rel.subject_entity_id);
-          const o = Number(rel.object_entity_id);
-          if (lineageEntityIds.has(s) && Number.isSafeInteger(o) && !lineageEntityIds.has(o)) {
-            lineageEntityIds.add(o);
-            grew = true;
-          } else if (lineageEntityIds.has(o) && Number.isSafeInteger(s) && !lineageEntityIds.has(s)) {
-            lineageEntityIds.add(s);
-            grew = true;
-          }
-        }
-      }
-    }
-  }
+  const { lineageEntityIds, relEvents: v3RelEvents, dutyEvents: v3DutyEvents } = entity
+    ? buildV3TimelineEvents({
+      dataset: data.get(),
+      entityMap: data.entities(),
+      entityId: entity.id,
+      includeRenames: selection.institutionEvolutionActive(),
+    })
+    : { lineageEntityIds: new Set(), relEvents: [], dutyEvents: [] };
   const ownPoints = entity ? [...lineageEntityIds].flatMap((eid) => (data.get().timepoints[String(eid)] || [])
     .filter((point) => point._revision_status !== "deleted" && point._revision_status !== "before")) : [];
   const chainPositions = timelineChainPositions(ownPoints);
-  const ownPointIds = new Set(ownPoints.map((p) => Number(p.id)).filter(Number.isFinite));
-  // 纯 V3 解耦关系：凡牵涉本机构（含同改名谱系）且未挂在自身时间点上的关系，直接纳入本机构时间线
-  const v3RelEvents = entity
-    ? (data.get().timelineRelations || [])
-      .filter((rel) => rel
-        && rel._revision_status !== "deleted" && rel._revision_status !== "before"
-        && (lineageEntityIds.has(Number(rel.subject_entity_id)) || lineageEntityIds.has(Number(rel.object_entity_id)))
-        && !ownPointIds.has(Number(rel.subject_id))
-        && !ownPointIds.has(Number(rel.object_id)))
-      .map((rel) => {
-        const tInfo = rel.time || {};
-        const yr = tInfo.year_start != null && Number.isFinite(Number(tInfo.year_start)) ? Number(tInfo.year_start) : null;
-        const sId = Number(rel.subject_entity_id);
-        const oId = Number(rel.object_entity_id);
-        const sTitle = data.entities().get(sId)?.title || `#${sId}`;
-        const oTitle = data.entities().get(oId)?.title || `#${oId}`;
-        const quotaSuffix = rel.staff_quota ? `（${rel.staff_quota}员）` : "";
-        const relLabel = rel.subtype_label || rel.evolve_kind || rel.relation_type || "关系";
-        const text = String(rel.summary || "").trim() || `${sTitle} → ${oTitle}${quotaSuffix}`;
-        return {
-          id: `R${rel.id}`,
-          relationId: Number(rel.id),
-          isV3Relation: true,
-          relation: rel,
-          year: yr,
-          kind: rel.relation_type || "record",
-          item: {
-            id: `R${rel.id}`,
-            relationId: Number(rel.id),
-            isV3Relation: true,
-            raw_time: tInfo.raw_time || tInfo.time || "",
-            time: tInfo.time || tInfo.raw_time || "",
-            time_type: tInfo.time_type || "",
-            year_start: yr,
-            year_end: tInfo.year_end != null && Number.isFinite(Number(tInfo.year_end)) ? Number(tInfo.year_end) : yr,
-            sort_order: tInfo.sort_order ?? null,
-            event: text,
-            event_type: rel.relation_type || "record",
-            change_type: relLabel,
-            change_review_status: rel.change_review_status || "",
-          },
-        };
-      })
-    : [];
-  // 纯 V3 职事归属（含同改名谱系机构及其直属编制官职的 #14/#16 职事），纳入时间线以实现全图元 100% 双向定位
-  const dutyOwnerIds = new Set(lineageEntityIds);
-  if (entity) {
-    for (const rel of data.get().timelineRelations || []) {
-      if (rel && rel.relation_type === "编制隶属" && lineageEntityIds.has(Number(rel.subject_entity_id))) {
-        const offId = Number(rel.object_entity_id);
-        if (Number.isSafeInteger(offId)) dutyOwnerIds.add(offId);
-      }
-    }
-  }
-  const v3DutyEvents = entity
-    ? (data.get().dutyAssignments || [])
-      .filter((da) => da && dutyOwnerIds.has(Number(da.entity_id)))
-      .map((da) => {
-        const tInfo = da.time || {};
-        const yr = tInfo.year_start != null && Number.isFinite(Number(tInfo.year_start)) ? Number(tInfo.year_start) : null;
-        const ownerId = Number(da.entity_id);
-        const ownerEnt = data.entities().get(ownerId);
-        const isOfficeDuty = ownerEnt?.type === "官职";
-        const ownerPrefix = isOfficeDuty || !lineageEntityIds.has(ownerId) ? `${ownerEnt?.title || `#${ownerId}`} · ` : "";
-        const actionTag = da.action === "revoke" ? "罢掌" : da.action === "assign" ? "增掌" : "";
-        const label = isOfficeDuty ? "官职职事" : "机构职事";
-        const text = String(da.summary || "").trim() || `${ownerPrefix}${actionTag}${da.duty_name || ""}`;
-        return {
-          id: `DA${da.id}`,
-          dutyAssignmentId: Number(da.id),
-          isV3Duty: true,
-          dutyAssignment: da,
-          year: yr,
-          kind: label,
-          item: {
-            id: `DA${da.id}`,
-            dutyAssignmentId: Number(da.id),
-            isV3Duty: true,
-            raw_time: tInfo.raw_time || tInfo.time || "",
-            time: tInfo.time || tInfo.raw_time || "",
-            time_type: tInfo.time_type || "",
-            year_start: yr,
-            year_end: tInfo.year_end != null && Number.isFinite(Number(tInfo.year_end)) ? Number(tInfo.year_end) : yr,
-            sort_order: tInfo.sort_order ?? null,
-            event: text,
-            event_type: label,
-            change_type: label,
-            change_review_status: "",
-          },
-        };
-      })
-    : [];
   const events = entity ? [
     ...[...ownPoints, ...(cache.inherited().get(entity.id) || [])]
       .map((item) => ({ id: item.id, year: yearOf(item), kind: item.event_type, item })),

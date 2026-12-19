@@ -827,7 +827,6 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     if (state.quoteFocus) {
       state.quoteFocus = {
         ...state.quoteFocus,
-        keys: [],
         fallback: ordered[0]?.quotation || '',
         extraQuotes: ordered.map((c) => ({
           text: c.quotation || '',
@@ -835,6 +834,9 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
           citation: c.citation || '',
           source: c.citation || '',
           dict_entry_id: c.dictEntryId ?? null,
+          entryTitle: c.entryTitle || '',
+          page: c.page ?? null,
+          scope: c.scope || '',
         })),
         index: 0,
         scroll: true,
@@ -844,7 +846,13 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     if (svg) updateDetails(svg, { refreshTimeline: false });
   }
 
-  function clearFactFocus() {
+  function toPositiveId(raw) {
+    if (raw == null || raw === '' || typeof raw === 'boolean') return null;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+
+  function clearFactFocus({ notifyFrame = true } = {}) {
     evolutionHost.state.factFocus = null;
     state.factQuoteIdx = 0;
     if (evolutionHost.state.eventFocus?.fromFactInspect) {
@@ -853,35 +861,35 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     state.quoteFocus = null;
     state.pendingQuote = null;
     state.scrollOffset = 0;
-    evolutionHost.post({ type: 'evolution:clear-fact' });
+    if (notifyFrame) evolutionHost.post({ type: 'evolution:clear-fact' });
     const svg = svgMountRef.value?.querySelector('svg.live-design-svg');
     if (svg) updateDetails(svg, { refreshTimeline: true });
   }
 
   function inspectEvolutionFact(fact) {
     if (!fact) {
-      clearFactFocus();
+      clearFactFocus({ notifyFrame: false });
       return;
     }
-    const currentEntityId = Number.isSafeInteger(Number(selectedId.value))
-      ? Number(selectedId.value)
-      : (fact.primaryEntityId ?? evolutionCase.value?.rootId ?? null);
-    const stateIds = (fact.stateIds || []).map(Number).filter(Number.isSafeInteger);
-    const relIds = (fact.relationIds || []).map(Number).filter(Number.isSafeInteger);
-    const daIds = (fact.dutyAssignmentIds || []).map(Number).filter(Number.isSafeInteger);
-    const dictEntryIds = [...new Set((fact.citations || []).map((c) => Number(c.dictEntryId)).filter(Number.isSafeInteger))];
+    const currentEntityId = toPositiveId(selectedId.value)
+      ?? toPositiveId(fact.primaryEntityId)
+      ?? toPositiveId(evolutionCase.value?.rootId);
+    const stateIds = (fact.stateIds || []).map(toPositiveId).filter((v) => v != null);
+    const relIds = (fact.relationIds || []).filter((v) => (typeof v === 'string' && v.startsWith('DT:')) || toPositiveId(v) != null);
+    const daIds = (fact.dutyAssignmentIds || []).map(toPositiveId).filter((v) => v != null);
+    const dictEntryIds = [...new Set((fact.citations || []).map((c) => toPositiveId(c.dictEntryId)).filter((v) => v != null))];
     const quotes = (fact.citations || []).map((c) => String(c.quotation || '').trim()).filter(Boolean);
     const label = [fact.rawTime, fact.subtypeLabel, fact.title].filter(Boolean).join(' · ');
 
     evolutionHost.state.factFocus = fact;
     state.factQuoteIdx = 0;
     evolutionHost.state.eventFocus = {
-      entityId: currentEntityId ?? fact.primaryEntityId ?? null,
+      entityId: currentEntityId ?? toPositiveId(fact.primaryEntityId),
       ids: stateIds,
       relationIds: relIds,
       evidenceRelationIds: relIds,
       dutyAssignmentIds: daIds,
-      atomicOpIds: (fact.atomicOpIds || []).map(Number).filter(Number.isSafeInteger),
+      atomicOpIds: (fact.atomicOpIds || []).map(toPositiveId).filter((v) => v != null),
       dictEntryIds,
       fromTimeline: true,
       fromFactInspect: true,
@@ -892,15 +900,15 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
     };
     const keys = [
       ...daIds.map((id) => `DA${id}`),
-      ...relIds.map((id) => `R${id}`),
+      ...relIds.map((id) => (typeof id === 'string' && id.startsWith('DT:') ? id : `R${id}`)),
       ...stateIds.map((id) => `T${id}`),
     ];
     const relatedEntityIds = [...new Set([
       currentEntityId,
-      fact.primaryEntityId,
-      fact.focusEntityId,
-      ...(fact.entities || []).map((e) => Number(e.id)),
-    ].filter(Number.isSafeInteger))];
+      toPositiveId(fact.primaryEntityId),
+      toPositiveId(fact.focusEntityId),
+      ...(fact.entities || []).map((e) => toPositiveId(e.id)),
+    ].filter((v) => v != null))];
     state.quoteFocus = {
       entityId: currentEntityId,
       year: null,
@@ -913,7 +921,10 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
         quotation: c.quotation || '',
         citation: c.citation || '',
         source: c.citation || '',
-        dict_entry_id: c.dictEntryId ?? null,
+        dict_entry_id: toPositiveId(c.dictEntryId),
+        entryTitle: c.entryTitle || '',
+        page: toPositiveId(c.page),
+        scope: c.scope || '',
       })),
       relatedEntityIds,
       label,
@@ -985,14 +996,23 @@ export function createCanvasDetailFeature({state,data,selection,layout,instituti
   function openScribeAgentFromDetail(opts = {}) {
     const context = currentViewContext(opts.hierarchyEdge?.child ?? opts.entity);
     if (!context) return;
+    const isFact = opts.kind === "fact" && opts.fact;
     const seed = buildCanvasViewAgentSeed({
       ...context,
-      kind: opts.kind || "entity",
+      kind: isFact ? "entity" : (opts.kind || "entity"),
       hierarchyEdge: opts.hierarchyEdge || null,
       relation: opts.relation || null,
       data: data.get(),
       timepointOwner,
     });
+    if (seed && isFact) {
+      seed.fact = opts.fact;
+      seed.factKey = opts.fact.factKey || "";
+      if (opts.fact.summary || opts.fact.title) {
+        const factLabel = [opts.fact.subtypeLabel, opts.fact.title, opts.fact.rawTime].filter(Boolean).join(" · ");
+        seed.promptHint = `请核查沿革图元：${factLabel}`;
+      }
+    }
     if (seed) onTimelineContext?.(seed);
   }
 

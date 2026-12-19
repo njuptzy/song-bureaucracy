@@ -21,6 +21,12 @@ const GATHER_ENTER_MS = 140;
 const GATHER_LEAVE_MS = 150;
 const GATHER_DURATION = 360;
 
+function toEntityId(raw) {
+  if (raw == null || raw === "" || typeof raw === "boolean") return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 function appendNode(parent, node) {
   const sel = parent.append(node.tag);
   for (const [key, value] of Object.entries(node.attrs || {})) if (value != null && value !== "") sel.attr(key, value);
@@ -1037,15 +1043,39 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
             hideTooltip();
             if (typeof document === "undefined") return;
             const existing = document.querySelector(".tv-undated-popover");
-            if (existing) { existing.remove(); return; }
+            if (existing) { existing._dismissAbort?.abort?.(); existing.remove(); return; }
             const pop = document.createElement("div");
             pop.className = "tv-undated-popover";
+            const dismissAbort = new AbortController();
+            pop._dismissAbort = dismissAbort;
+            const closePop = () => { dismissAbort.abort(); pop.remove(); };
             const items = meta.undatedStaffTray || [];
-            pop.innerHTML = `<div class="tv-undated-pop-head"><span>时间未载官职（共 ${items.length} 职）</span><button type="button" class="tv-undated-pop-close" aria-label="关闭">×</button></div>`
-              + `<div class="tv-undated-pop-list">${items.map((it, idx) => {
-                const lbl = `${it.title}${it.quota ? ` ${it.quota}员` : ""}`;
-                return `<button type="button" class="tv-undated-pop-chip" data-item-idx="${idx}" data-entity-id="${escapeHtml(String(it.id ?? ""))}" title="${escapeHtml(`${it.orgTitle || "本司"} · ${lbl}（起止年份未载，点击溯源）`)}">${escapeHtml(lbl)}</button>`;
-              }).join("")}</div>`;
+            const head = document.createElement("div");
+            head.className = "tv-undated-pop-head";
+            const headTitle = document.createElement("span");
+            headTitle.textContent = `时间未载官职（共 ${items.length} 职）`;
+            const closeBtn = document.createElement("button");
+            closeBtn.type = "button";
+            closeBtn.className = "tv-undated-pop-close";
+            closeBtn.setAttribute("aria-label", "关闭");
+            closeBtn.textContent = "×";
+            closeBtn.addEventListener("click", closePop);
+            head.append(headTitle, closeBtn);
+            const list = document.createElement("div");
+            list.className = "tv-undated-pop-list";
+            items.forEach((it, idx) => {
+              const lbl = `${it.title || ""}${it.quota ? ` ${it.quota}员` : ""}`;
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "tv-undated-pop-chip";
+              btn.setAttribute("data-item-idx", String(idx));
+              const eid = toEntityId(it.id);
+              if (eid != null) btn.setAttribute("data-entity-id", String(eid));
+              btn.title = `${it.orgTitle || "本司"} · ${lbl}（起止年份未载，点击溯源）`;
+              btn.textContent = lbl;
+              list.appendChild(btn);
+            });
+            pop.append(head, list);
             document.body.appendChild(pop);
             const vw = window.innerWidth || 1280;
             const vh = window.innerHeight || 800;
@@ -1054,7 +1084,6 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
             const top = Math.max(12, Math.min(vh - popRect.height - 12, event.clientY - popRect.height - 12));
             pop.style.left = `${left}px`;
             pop.style.top = `${top}px`;
-            pop.querySelector(".tv-undated-pop-close")?.addEventListener("click", () => pop.remove());
             pop.addEventListener("click", (ev) => {
               const btn = ev.target?.closest?.(".tv-undated-pop-chip");
               if (!btn) return;
@@ -1062,22 +1091,19 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
               const item = Number.isInteger(idx) ? items[idx] : null;
               if (item?.factInspect && typeof actions.inspectFact === "function") {
                 actions.inspectFact(item.factInspect);
-                pop.remove();
+                closePop();
                 return;
               }
-              const eid = Number(btn.getAttribute("data-entity-id"));
-              if (Number.isFinite(eid)) {
+              const eid = toEntityId(btn.getAttribute("data-entity-id"));
+              if (eid != null) {
                 if (typeof actions.selectExternalEntity === "function") actions.selectExternalEntity(eid);
                 else actions.selectOrg?.(eid);
               }
             });
             const dismiss = (ev) => {
-              if (!pop.contains(ev.target)) {
-                pop.remove();
-                document.removeEventListener("mousedown", dismiss);
-              }
+              if (!pop.contains(ev.target)) closePop();
             };
-            setTimeout(() => document.addEventListener("mousedown", dismiss), 0);
+            setTimeout(() => document.addEventListener("mousedown", dismiss, { signal: dismissAbort.signal }), 0);
           });
         continue;
       }
@@ -1315,31 +1341,44 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
   runtime.prevTrackIsCompressed = Boolean(view.tm.focusContext?.isCompressed);
   runtime.prevTrackHasSubFocus = Boolean(view.tm.focusContext?.hasSubFocus);
   runtime.zoomCtx = { width, axisY, plotLeft, plotRight, x, invert, root, paintHistory, hint: svg.append("text").style("display", "none") };
+  // 重绘后若原先锁定的 factKey 已不在新场景中，立即清除锁定并通知宿主收起卡片。
+  if (runtime.pinnedFact?.factKey && !pinnedFactNode) {
+    runtime.pinnedFact = null;
+    clearPinnedFact();
+    actions.inspectFact?.(null);
+  }
   const highlightFact = (evidence = null, pin = false) => {
     for (const entry of factEntries) entry.node.classList.remove("is-fact-remote-hover");
     if (!evidence) {
-      if (pin) clearPinnedFact();
-      else restorePinnedSpotlight();
+      if (pin) {
+        runtime.pinnedFact = null;
+        clearPinnedFact();
+      } else {
+        restorePinnedSpotlight();
+      }
       return;
     }
-    const relSet = new Set((evidence.relationIds || []).map(Number).filter(Number.isFinite));
-    const daSet = new Set((evidence.dutyAssignmentIds || []).map(Number).filter(Number.isFinite));
-    const stSet = new Set((evidence.timepointIds || evidence.stateIds || []).map(Number).filter(Number.isFinite));
+    const relSet = new Set((evidence.relationIds || []).filter((v) => v != null && v !== "").map(String));
+    const daSet = new Set((evidence.dutyAssignmentIds || []).filter((v) => v != null && v !== "").map(String));
+    const stSet = new Set((evidence.timepointIds || evidence.stateIds || []).filter((v) => v != null && v !== "").map(String));
     const targetFactKey = evidence.factKey || "";
     const matched = factEntries.filter(({ meta }) => {
       const f = meta.factInspect;
       if (!f) return false;
       if (targetFactKey && f.factKey === targetFactKey) return true;
-      if (daSet.size && (f.dutyAssignmentIds || []).some((id) => daSet.has(Number(id)))) return true;
-      if (relSet.size && (f.relationIds || []).some((id) => relSet.has(Number(id)))) return true;
-      if (stSet.size && (f.stateIds || []).some((id) => stSet.has(Number(id)))) return true;
+      if (daSet.size && (f.dutyAssignmentIds || []).some((id) => daSet.has(String(id)))) return true;
+      if (relSet.size && (f.relationIds || []).some((id) => relSet.has(String(id)))) return true;
+      if (stSet.size && (f.stateIds || []).some((id) => stSet.has(String(id)))) return true;
       return false;
     });
-    const kindPriority = { rule_mark: 0, hierarchy_ramp: 1, rename: 2, ribbon: 3, duty: 4, staff: 5, undated_staff: 6 };
-    matched.sort((a, b) => (kindPriority[a.meta?.factInspect?.factKind] ?? 9) - (kindPriority[b.meta?.factInspect?.factKind] ?? 9));
     if (pin) {
-      if (matched.length) pinFactNode(matched[0].node, matched[0].meta);
-      else clearPinnedFact();
+      if (matched.length) {
+        runtime.pinnedFact = matched[0].meta?.factInspect || null;
+        pinFactNode(matched[0].node, matched[0].meta);
+      } else {
+        runtime.pinnedFact = null;
+        clearPinnedFact();
+      }
     } else {
       for (const m of matched) m.node.classList.add("is-fact-remote-hover");
       if (matched[0]?.meta?.boundedHover) applyBoundedRulerSpotlight(matched[0].meta.boundedHover);
