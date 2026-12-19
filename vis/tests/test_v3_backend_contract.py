@@ -213,6 +213,47 @@ class V3BackendContractTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             RouteAMaterializer(self.entries_db, {}, {})
 
+    def test_v3_search_verify_entities_and_evidence_review_and_dict_fallback(self) -> None:
+        from dictionary_entries import _resolve_target_dict_entry_ids
+        from dictionary_verify import search_verify_entities
+        from evidence_review import load_evidence
+
+        def _connect(path: Path) -> sqlite3.Connection:
+            c = sqlite3.connect(str(path))
+            c.row_factory = sqlite3.Row
+            return c
+
+        # 1. search_verify_entities on pure V3 (both keyword and empty query)
+        res_q = search_verify_entities(self.entries_db, connect_fn=_connect, query="甲司")
+        self.assertGreaterEqual(len(res_q["items"]), 1)
+        jia = next(it for it in res_q["items"] if it["id"] == 1)
+        self.assertEqual(jia["timepointCount"], 3)
+        res_all = search_verify_entities(self.entries_db, connect_fn=_connect, query="")
+        self.assertEqual(len(res_all["items"]), 4)
+
+        # 2. load_evidence on pure V3 EntityStates + Events citation
+        ev = load_evidence(
+            self.entries_db,
+            2,
+            1,
+            dictionary_db_path=self.dict_db,
+            dictionary_table="chapter1t12",
+        )
+        self.assertEqual(ev.timepoint_id, 2)
+        self.assertEqual(ev.entity, "甲司")
+        self.assertIn("甲司移交乙司财赋", ev.quotation)
+
+        # 3. _resolve_target_dict_entry_ids fallback on V3 entity with NULL source_entry_id
+        con = _connect(self.entries_db)
+        try:
+            con.execute("UPDATE Entities SET source_entry_id = NULL WHERE id = 1")
+            ids = _resolve_target_dict_entry_ids(con, "Entities", 1)
+            self.assertEqual(ids, [10])
+            self.assertEqual(_resolve_target_dict_entry_ids(con, "Timepoints", 2), [10])
+            self.assertEqual(_resolve_target_dict_entry_ids(con, "Relationships", 1), [10])
+        finally:
+            con.close()
+
 
 if __name__ == "__main__":
     unittest.main()

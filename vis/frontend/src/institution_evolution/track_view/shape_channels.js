@@ -228,6 +228,7 @@ export function buildShapeChannels({
             d,
             duty: matchedDuty,
             ruleKeys: [...(hasIn ? [] : span.startKeys || []), ...(hasOut ? [] : span.endKeys || [])],
+            transferTrs: [...(span.inTrs || []), ...(span.outTrs || [])],
             label: rowObj.label,
             overflow: isLastRow ? plan.overflow : [],
             lineageId: lin.id,

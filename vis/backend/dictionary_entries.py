@@ -315,6 +315,11 @@ def _resolve_target_dict_entry_ids(
                 out.append(did)
         return out
 
+    existing_tables = {
+        r[0] for r in entries.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    is_v3 = "EntityStates" in existing_tables and "Timepoints" not in existing_tables
+
     if target_table == "Entities":
         ent = entries.execute(
             "SELECT source_entry_id FROM Entities WHERE id = ?",
@@ -332,67 +337,70 @@ def _resolve_target_dict_entry_ids(
         ))
         if ent_cites:
             return ent_cites
+        state_tbl = "EntityStates" if is_v3 else "Timepoints"
         tp_cites = _dedupe(entries.execute(
-            """
+            f"""
             SELECT c.dict_entry_id
             FROM Citations c
-            JOIN Timepoints t ON t.id = c.target_id
-            WHERE c.target_table = 'Timepoints' AND t.entity_id = ? AND c.dict_entry_id IS NOT NULL
+            JOIN {state_tbl} t ON t.id = c.target_id
+            WHERE c.target_table = ? AND t.entity_id = ? AND c.dict_entry_id IS NOT NULL
             ORDER BY t.id, c.id
             """,
-            (target_id,),
+            (state_tbl, target_id),
         ))
         if tp_cites:
             return tp_cites
         return _dedupe(entries.execute(
-            """
+            f"""
             SELECT c.dict_entry_id
             FROM Citations c
-            JOIN Timepoints t ON t.event_id = c.target_id
+            JOIN {state_tbl} t ON t.event_id = c.target_id
             WHERE c.target_table = 'Events' AND t.entity_id = ? AND c.dict_entry_id IS NOT NULL
             ORDER BY t.id, c.id
             """,
             (target_id,),
         ))
 
-    if target_table == "Timepoints":
+    if target_table in ("Timepoints", "EntityStates"):
+        state_tbl = "EntityStates" if (is_v3 or target_table == "EntityStates") else "Timepoints"
         direct = _dedupe(entries.execute(
             """
             SELECT dict_entry_id FROM Citations
-            WHERE target_table = 'Timepoints' AND target_id = ? AND dict_entry_id IS NOT NULL
+            WHERE target_table = ? AND target_id = ? AND dict_entry_id IS NOT NULL
             ORDER BY id
             """,
-            (target_id,),
+            (state_tbl, target_id),
         ))
         if direct:
             return direct
         return _dedupe(entries.execute(
-            """
+            f"""
             SELECT c.dict_entry_id
             FROM Citations c
-            JOIN Timepoints t ON t.event_id = c.target_id
+            JOIN {state_tbl} t ON t.event_id = c.target_id
             WHERE c.target_table = 'Events' AND t.id = ? AND c.dict_entry_id IS NOT NULL
             ORDER BY c.id
             """,
             (target_id,),
         ))
 
-    if target_table == "Relationships":
+    if target_table in ("Relationships", "Relations"):
+        rel_tbl = "Relations" if (is_v3 or target_table == "Relations") else "Relationships"
         direct = _dedupe(entries.execute(
             """
             SELECT dict_entry_id FROM Citations
-            WHERE target_table = 'Relationships' AND target_id = ? AND dict_entry_id IS NOT NULL
+            WHERE target_table = ? AND target_id = ? AND dict_entry_id IS NOT NULL
             ORDER BY id
             """,
-            (target_id,),
+            (rel_tbl, target_id),
         ))
         if direct:
             return direct
         return _dedupe(entries.execute(
-            """
+            f"""
             SELECT c.dict_entry_id
             FROM Citations c
-            JOIN Relationships r ON r.event_id = c.target_id
+            JOIN {rel_tbl} r ON r.event_id = c.target_id
             WHERE c.target_table = 'Events' AND r.id = ? AND c.dict_entry_id IS NOT NULL
             ORDER BY c.id
             """,

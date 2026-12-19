@@ -354,50 +354,93 @@ def load_evidence(
         existing_tables = {
             r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-        tp_cols = {r[1] for r in conn.execute("PRAGMA table_info(Timepoints)")}
-        cit_cols = {r[1] for r in conn.execute("PRAGMA table_info(Citations)")}
-        ev_id_expr = "t.event_id" if "event_id" in tp_cols else "NULL AS event_id"
-        did_expr = "c.dict_entry_id" if "dict_entry_id" in cit_cols else "NULL AS dict_entry_id"
-        has_ev = "Events" in existing_tables
-        has_nt = "NormalizedTimes" in existing_tables
-        ev_join = "LEFT JOIN Events ev ON ev.id = t.event_id" if has_ev and "event_id" in tp_cols else ""
-        ev_cols = "ev.raw_time AS ev_raw_time, ev.summary AS ev_summary" if ev_join else "NULL AS ev_raw_time, NULL AS ev_summary"
-        nt_join = "LEFT JOIN NormalizedTimes nt ON nt.timepoint_id = t.id" if has_nt else ""
-        nt_col = "nt.time_type AS nt_time_type" if has_nt else "NULL AS nt_time_type"
-        cite_match = (
-            "(c.target_table = 'Timepoints' AND c.target_id = t.id) "
-            "OR (t.event_id IS NOT NULL AND c.target_table = 'Events' AND c.target_id = t.event_id)"
-            if "event_id" in tp_cols
-            else "c.target_table = 'Timepoints' AND c.target_id = t.id"
-        )
-        row = conn.execute(
-            f"""
-            SELECT t.id AS timepoint_id, t.entity_id, {ev_id_expr},
-                   t.raw_time, t.summary, t.lifecycle_effect,
-                   e.title AS entity,
-                   c.id AS citation_row_id, {did_expr}, c.citation, c.quotation,
-                   {ev_cols}, {nt_col}
-            FROM Timepoints t
-            JOIN Entities e ON e.id = t.entity_id
-            JOIN Citations c ON ({cite_match})
-            {ev_join}
-            {nt_join}
-            WHERE t.id = ? AND c.id = ?
-            """,
-            (timepoint_id, citation_row_id),
-        ).fetchone()
-        if row is None:
-            raise EvidenceReviewError("未找到该时间点对应的引文", code="not_found", status=404)
-        all_aos = read_atomic_operations(conn) if "AtomicOperations" in existing_tables else []
-        _, aos_by_tp, aos_by_ev = index_atomic_operations(all_aos)
-        matched_ops = match_timepoint_atomic_ops(
-            int(row["timepoint_id"]),
-            int(row["entity_id"]),
-            row["event_id"],
-            aos_by_tp,
-            aos_by_ev,
-        )
-        ev_type, _, _, _ = derive_timepoint_classification(matched_ops, row["lifecycle_effect"])
+        is_v3 = "EntityStates" in existing_tables and "Timepoints" not in existing_tables
+        if is_v3:
+            row = conn.execute(
+                """
+                SELECT s.id AS timepoint_id, s.entity_id, s.event_id,
+                       COALESCE(te.raw_time, '') AS raw_time,
+                       s.summary, s.lifecycle_effect,
+                       e.title AS entity,
+                       c.id AS citation_row_id, c.dict_entry_id, c.citation, c.quotation,
+                       COALESCE(tev.raw_time, '') AS ev_raw_time,
+                       ev.summary AS ev_summary,
+                       COALESCE(te.time_type, tev.time_type, '') AS nt_time_type
+                FROM EntityStates s
+                JOIN Entities e ON e.id = s.entity_id
+                LEFT JOIN TimeExpressions te ON te.id = s.time_id
+                LEFT JOIN Events ev ON ev.id = s.event_id
+                LEFT JOIN TimeExpressions tev ON tev.id = ev.time_id
+                JOIN Citations c ON (
+                    (c.target_table = 'EntityStates' AND c.target_id = s.id)
+                    OR (s.event_id IS NOT NULL AND c.target_table = 'Events' AND c.target_id = s.event_id)
+                )
+                WHERE s.id = ? AND c.id = ?
+                """,
+                (timepoint_id, citation_row_id),
+            ).fetchone()
+            if row is None:
+                raise EvidenceReviewError("未找到该时间点对应的引文", code="not_found", status=404)
+            matched_ops = []
+            if "AtomicOperations" in existing_tables:
+                ao_cols = {r[1] for r in conn.execute("PRAGMA table_info(AtomicOperations)")}
+                all_aos = read_atomic_operations(conn)
+                state_col_match = "state_id" if "state_id" in ao_cols else "timepoint_id"
+                for op in all_aos:
+                    if op.get(state_col_match) == int(row["timepoint_id"]) or (
+                        row["event_id"] is not None and op.get("event_id") == int(row["event_id"])
+                    ):
+                        matched_ops.append(op)
+            if matched_ops:
+                ev_type, _, _, _ = derive_timepoint_classification(matched_ops, row["lifecycle_effect"])
+            else:
+                eff = str(row["lifecycle_effect"] or "").strip()
+                ev_type = "establish" if eff == "activate" else ("abolish" if eff == "deactivate" else "record")
+        else:
+            tp_cols = {r[1] for r in conn.execute("PRAGMA table_info(Timepoints)")}
+            cit_cols = {r[1] for r in conn.execute("PRAGMA table_info(Citations)")}
+            ev_id_expr = "t.event_id" if "event_id" in tp_cols else "NULL AS event_id"
+            did_expr = "c.dict_entry_id" if "dict_entry_id" in cit_cols else "NULL AS dict_entry_id"
+            has_ev = "Events" in existing_tables
+            has_nt = "NormalizedTimes" in existing_tables
+            ev_join = "LEFT JOIN Events ev ON ev.id = t.event_id" if has_ev and "event_id" in tp_cols else ""
+            ev_cols = "ev.raw_time AS ev_raw_time, ev.summary AS ev_summary" if ev_join else "NULL AS ev_raw_time, NULL AS ev_summary"
+            nt_join = "LEFT JOIN NormalizedTimes nt ON nt.timepoint_id = t.id" if has_nt else ""
+            nt_col = "nt.time_type AS nt_time_type" if has_nt else "NULL AS nt_time_type"
+            cite_match = (
+                "(c.target_table = 'Timepoints' AND c.target_id = t.id) "
+                "OR (t.event_id IS NOT NULL AND c.target_table = 'Events' AND c.target_id = t.event_id)"
+                if "event_id" in tp_cols
+                else "c.target_table = 'Timepoints' AND c.target_id = t.id"
+            )
+            row = conn.execute(
+                f"""
+                SELECT t.id AS timepoint_id, t.entity_id, {ev_id_expr},
+                       t.raw_time, t.summary, t.lifecycle_effect,
+                       e.title AS entity,
+                       c.id AS citation_row_id, {did_expr}, c.citation, c.quotation,
+                       {ev_cols}, {nt_col}
+                FROM Timepoints t
+                JOIN Entities e ON e.id = t.entity_id
+                JOIN Citations c ON ({cite_match})
+                {ev_join}
+                {nt_join}
+                WHERE t.id = ? AND c.id = ?
+                """,
+                (timepoint_id, citation_row_id),
+            ).fetchone()
+            if row is None:
+                raise EvidenceReviewError("未找到该时间点对应的引文", code="not_found", status=404)
+            all_aos = read_atomic_operations(conn) if "AtomicOperations" in existing_tables else []
+            _, aos_by_tp, aos_by_ev = index_atomic_operations(all_aos)
+            matched_ops = match_timepoint_atomic_ops(
+                int(row["timepoint_id"]),
+                int(row["entity_id"]),
+                row["event_id"],
+                aos_by_tp,
+                aos_by_ev,
+            )
+            ev_type, _, _, _ = derive_timepoint_classification(matched_ops, row["lifecycle_effect"])
 
     quotation = row["quotation"] or ""
     if not quotation:

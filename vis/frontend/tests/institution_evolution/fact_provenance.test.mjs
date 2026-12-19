@@ -312,3 +312,55 @@ test("EVOLUTION_MESSAGES allowlist accepts evolution:inspect-fact and evolution:
   assert.equal(ch.post({ type: "evolution:clear-fact" }), true);
   assert.equal(posted.length, 1);
 });
+
+test("buildDutyVeinFact recovers citations, DT key, DA/AO ids, and 共掌 tag on cross-band #15 target vein", () => {
+  const tm = {
+    titleOf: (id) => (id === 4 ? "右计司" : id === 3 ? "左计司" : `#${id}`),
+    ruleEvents: [],
+    evidence: {
+      atomicOperations: [],
+      citations: {
+        "DT:287:9:9:10": [{
+          id: 2524,
+          dictEntryId: 984,
+          entryTitle: "右计司",
+          page: 126,
+          citation: "《中国历代官制大辞典·宋代卷》#984《右计司》(p.126)",
+          quotation: "右计置司于西京（今河南洛阳），与左计分管十道财谷事。",
+          scope: "event",
+        }],
+      },
+      relationEvidence: {
+        "DT:287:9:9:10": {
+          id: "DT:287:9:9:10",
+          kind: "duty_shared",
+          subtypeLabel: "机构同期共掌",
+          sourceTime: { raw_time: "淳化四年十月十六日", year_start: 993, year_end: 993, time_type: "exact" },
+          atomicOperations: [
+            { id: 498, eventId: 287, entityId: 3, dutyAssignmentId: 9, payload: { duty: "分掌十道财赋", duty_category: "财赋", is_shared: true } },
+            { id: 499, eventId: 287, entityId: 4, dutyAssignmentId: 10, payload: { duty: "分掌十道财赋", duty_category: "财赋", is_shared: true } },
+          ],
+        },
+      },
+    },
+  };
+  const fact = buildDutyVeinFact(tm, {
+    entityId: 4,
+    lineageId: 4,
+    label: "分掌十道财赋",
+    duty: null,
+    ruleKeys: [],
+    transferTrs: [{ key: "DT:287:9:9:10", shape: "duty_shared", eventId: 287 }],
+    t0: 993.78,
+    t1: 994.95,
+  });
+  assert.equal(fact.subtypeCode, "15");
+  assert.equal(fact.subtypeLabel, "机构同期共掌");
+  assert.deepEqual(fact.relationIds, ["DT:287:9:9:10"]);
+  assert.deepEqual(fact.dutyAssignmentIds, [10]);
+  assert.deepEqual(fact.atomicOpIds, [499]);
+  assert.ok(fact.metaTags.includes("共掌"));
+  assert.ok(fact.metaTags.includes("财赋"));
+  assert.equal(fact.citations.length, 1);
+  assert.ok(fact.citations[0].quotation.includes("右计置司于西京"));
+});

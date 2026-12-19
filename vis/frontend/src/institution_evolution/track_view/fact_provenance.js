@@ -443,7 +443,7 @@ export function buildStaffCapsuleFact(tm, capsule, { part = "body" } = {}) {
   });
 }
 
-/** 构造机构职事脉线溯源载荷——仅读取 vein.ruleKeys 与 duty.dutyAssignmentIds / atomicOpIds。 */
+/** 构造机构职事脉线溯源载荷——读取 vein.ruleKeys、duty 元数据与跨带 #15 transferTrs 精确 ID。 */
 export function buildDutyVeinFact(tm, vein) {
   if (!vein) return null;
   const idx = getEvidenceIndex(tm);
@@ -454,33 +454,84 @@ export function buildDutyVeinFact(tm, vein) {
   const explicitOps = uniqIds(duty.atomicOpIds || []).map((oid) => idx.opsById.get(oid)).filter(Boolean);
   const matchedOps = matchedRuleRows.length ? matchedRuleRows : explicitOps;
 
+  const transferTrs = Array.isArray(vein.transferTrs) ? vein.transferTrs.filter(Boolean) : [];
+  const transferRelIds = uniqRelationIds(transferTrs.flatMap((tr) => [
+    tr.key, tr.id, tr.evidenceKey, ...(tr.evidenceRelationIds || []),
+  ]));
+  const transferRelEvs = transferRelIds.map((rid) => lookupRelationEvidence(idx, rid)).filter(Boolean);
+  const allTransferOps = [
+    ...transferTrs.flatMap((tr) => tr.atomicOperations || []),
+    ...transferRelEvs.flatMap((re) => re.atomicOperations || []),
+    ...uniqIds(transferTrs.map((tr) => tr.eventId)).flatMap((eid) => idx.opsByEventId.get(eid) || []),
+  ].filter((op) => {
+    if (!op) return false;
+    if (label && op.payload?.duty && String(op.payload.duty).trim() !== label) return false;
+    return true;
+  });
+  const orgTransferOps = orgId != null
+    ? allTransferOps.filter((op) => (
+      toPosInt(op.entityId) === orgId
+      || (op.sourceIds || []).map(toPosInt).includes(orgId)
+      || (op.targetIds || []).map(toPosInt).includes(orgId)
+    ))
+    : [];
+  const transferOps = orgTransferOps.length ? orgTransferOps : allTransferOps;
+
   const daIds = uniqIds([
     ...(duty.dutyAssignmentIds || []),
     duty.dutyAssignmentId,
     ...matchedOps.map((o) => o.dutyAssignmentId),
+    ...transferOps.map((o) => o.dutyAssignmentId),
   ]);
-  const relIds = uniqRelationIds(matchedOps.map((o) => o.relationId));
-  const atomicOpIds = uniqIds([...(duty.atomicOpIds || []), ...matchedOps.map((o) => o.id)]);
-  const eventIds = uniqIds([...(duty.eventIds || []), duty.eventId, ...matchedOps.map((o) => o.eventId)]);
+  const relIds = uniqRelationIds([
+    ...matchedOps.map((o) => o.relationId),
+    ...transferRelIds,
+    ...transferOps.map((o) => o.relationId),
+  ]);
+  const atomicOpIds = uniqIds([
+    ...(duty.atomicOpIds || []),
+    ...matchedOps.map((o) => o.id),
+    ...transferOps.map((o) => o.id),
+  ]);
+  const eventIds = uniqIds([
+    ...(duty.eventIds || []),
+    duty.eventId,
+    ...matchedOps.map((o) => o.eventId),
+    ...transferTrs.map((tr) => tr.eventId),
+    ...transferOps.map((o) => o.eventId),
+  ]);
   const citations = [
     ...(duty.citations || []),
     ...matchedOps.flatMap((o) => o.citations || []),
+    ...transferTrs.flatMap((tr) => tr.citations || tr.quotes || []),
+    ...transferRelEvs.flatMap((re) => re.citations || re.quotes || []),
+    ...transferOps.flatMap((o) => o.citations || []),
     ...citationsForDutyAssignmentIds(idx, daIds),
     ...citationsForRelationIds(idx, relIds),
   ];
 
-  const firstOp = matchedOps[0] || {};
+  const firstOp = matchedOps[0] || transferOps[0] || {};
+  const firstRelTime = transferRelEvs[0]?.sourceTime || transferTrs[0]?.sourceTime || {};
   const yearStart = Number.isFinite(duty.yearStart) ? Number(duty.yearStart)
     : (Number.isFinite(firstOp.yearStart) ? Number(firstOp.yearStart)
-      : (Number.isFinite(vein.t0 ?? vein.start) ? Math.floor(vein.t0 ?? vein.start) : null));
+      : (Number.isFinite(firstRelTime.year_start) ? Number(firstRelTime.year_start)
+        : (Number.isFinite(vein.t0 ?? vein.start) ? Math.floor(vein.t0 ?? vein.start) : null)));
   const yearEnd = Number.isFinite(duty.yearEnd) ? Number(duty.yearEnd)
     : (Number.isFinite(firstOp.yearEnd) ? Number(firstOp.yearEnd)
-      : (Number.isFinite(vein.t1 ?? vein.end) ? Math.floor(vein.t1 ?? vein.end) : yearStart));
-  const rawTime = String(duty.rawTime || firstOp.rawTime || firstOp.time || vein.rawTime || formatYearSpan(vein.t0 ?? vein.start, vein.t1 ?? vein.end, "起止未载"));
-  const timeType = String(duty.timeType || firstOp.timeType || (vein.startBounded || vein.endBounded ? "bounded" : ""));
+      : (Number.isFinite(firstRelTime.year_end) ? Number(firstRelTime.year_end)
+        : (Number.isFinite(vein.t1 ?? vein.end) ? Math.floor(vein.t1 ?? vein.end) : yearStart)));
+  const rawTime = String(duty.rawTime || firstOp.rawTime || firstOp.time || firstRelTime.raw_time || vein.rawTime || formatYearSpan(vein.t0 ?? vein.start, vein.t1 ?? vein.end, "起止未载"));
+  const timeType = String(duty.timeType || firstOp.timeType || firstRelTime.time_type || (vein.startBounded || vein.endBounded ? "bounded" : ""));
+  const category = String(duty.category || transferOps.find((o) => o.payload?.duty_category)?.payload?.duty_category || "");
+  const isShared = Boolean(
+    duty.isShared
+    || transferTrs.some((t) => t.shape === "duty_shared" || t.kind === "duty_shared" || t.semanticKind === "duty_shared")
+    || transferOps.some((o) => o.payload?.is_shared)
+    || transferRelEvs.some((re) => re.subtypeLabel === "机构同期共掌" || re.kind === "duty_shared" || re.semanticKind === "duty_shared"),
+  );
   const metaTags = [];
-  if (duty.category) metaTags.push(duty.category);
-  metaTags.push(duty.isShared ? "共掌" : "独掌");
+  if (category) metaTags.push(category);
+  metaTags.push(isShared ? "共掌" : "独掌");
   if (timeType === "exact") metaTags.push("精确纪年");
   else if (timeType === "bounded") metaTags.push("区间模糊");
   else if (timeType === "undated") metaTags.push("起止未载");
@@ -491,14 +542,14 @@ export function buildDutyVeinFact(tm, vein) {
     factKind: "duty",
     title: `${tm?.titleOf?.(orgId) || "机构"} · 职事`,
     subtitle: label,
-    subtypeCode: "14",
-    subtypeLabel: "机构职事",
+    subtypeCode: transferTrs.length ? "15" : "14",
+    subtypeLabel: transferTrs.length ? (isShared ? "机构同期共掌" : "机构职事移交") : "机构职事",
     primaryEntityId: orgId,
     focusEntityId: orgId,
     entities: [entityChip(tm, orgId, "机构")],
     year: yearStart,
     rawTime,
-    eraTime: String(duty.rawTime || firstOp.rawTime || firstOp.time || ""),
+    eraTime: String(duty.rawTime || firstOp.rawTime || firstOp.time || firstRelTime.raw_time || ""),
     timeType,
     yearStart,
     yearEnd,
@@ -508,7 +559,7 @@ export function buildDutyVeinFact(tm, vein) {
     eventIds,
     citations,
     metaTags,
-    summary: duty.summary || firstOp.summary || label,
+    summary: duty.summary || firstOp.summary || transferOps[0]?.payload?.scope_note || label,
   });
 }
 

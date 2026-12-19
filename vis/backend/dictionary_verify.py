@@ -307,6 +307,7 @@ def search_verify_entities(
         }
         has_aliases = "EntityAliases" in existing_tables
         has_dc = "DataConflicts" in existing_tables
+        state_table = "EntityStates" if ("EntityStates" in existing_tables and "Timepoints" not in existing_tables) else "Timepoints"
         pending_expr = (
             "(SELECT COUNT(*) FROM DataConflicts dc WHERE dc.entity_id = e.id AND dc.resolution_status = 'open')"
             if has_dc else "0"
@@ -320,7 +321,7 @@ def search_verify_entities(
             )
             sql = f"""
                 SELECT e.id, e.title, e.type,
-                       (SELECT COUNT(*) FROM Timepoints t WHERE t.entity_id = e.id) AS tp_count,
+                       (SELECT COUNT(*) FROM {state_table} t WHERE t.entity_id = e.id) AS tp_count,
                        {pending_expr} AS pending_count
                 FROM Entities e
                 WHERE (e.title LIKE ? {alias_clause}) {type_clause}
@@ -338,7 +339,7 @@ def search_verify_entities(
         else:
             sql = f"""
                 SELECT e.id, e.title, e.type,
-                       (SELECT COUNT(*) FROM Timepoints t WHERE t.entity_id = e.id) AS tp_count,
+                       (SELECT COUNT(*) FROM {state_table} t WHERE t.entity_id = e.id) AS tp_count,
                        {pending_expr} AS pending_count
                 FROM Entities e
                 WHERE 1=1 {type_clause}
