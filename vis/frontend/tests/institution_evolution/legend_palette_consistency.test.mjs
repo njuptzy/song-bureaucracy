@@ -6,9 +6,13 @@ import { GLYPH_LEGEND_REGISTRY, drawRenameSeam, drawStopCap, drawBoundedWindow }
 import { buildLegend } from "../../src/institution_evolution/track_view/scene.js";
 import { OFFICE_DUTY_SUB_H } from "../../src/institution_evolution/track_view/row_packing.js";
 
-test("scene.js、rule_marks.js、glyphs.js 与 view.js 零非注释硬编码十六进制色值", () => {
+test("scene*.js、rule_marks.js、glyphs.js 与 view.js 零非注释硬编码十六进制色值", () => {
   for (const rel of [
     "../../src/institution_evolution/track_view/scene.js",
+    "../../src/institution_evolution/track_view/scene_channels.js",
+    "../../src/institution_evolution/track_view/scene_ribbons.js",
+    "../../src/institution_evolution/track_view/scene_context.js",
+    "../../src/institution_evolution/track_view/scene_overlays.js",
     "../../src/institution_evolution/track_view/rule_marks.js",
     "../../src/institution_evolution/track_view/glyphs.js",
     "../../src/institution_evolution/track_view/view.js",
