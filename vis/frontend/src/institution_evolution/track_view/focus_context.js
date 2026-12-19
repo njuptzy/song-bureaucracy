@@ -17,13 +17,11 @@
  */
 import { buildOverviewClusters } from "./overview_tracks.js";
 export { buildOverviewClusters };
-import { MOMENT_EPS, isStructural } from "./transition_semantics.js";
+import { MOMENT_EPS, isAbolishExitKind, isStructural } from "./transition_semantics.js";
 
 export const DEFAULT_FOCUS_CONTEXT_THRESHOLD = 12;
 
 const byId = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
-
-const isAbolishExit = (kind) => /abolish|remove|deactivate|incorporate|merge|reorganize|split_whole/.test(String(kind || ""));
 
 const expandSeedKeys = (iter) => {
   const keys = new Set();
@@ -182,7 +180,7 @@ function buildHostContextItems({
     }
 
     const lastSpan = spans.at(-1);
-    const abolished = isAbolishExit(lastSpan?.exitKind);
+    const abolished = isAbolishExitKind(lastSpan?.exitKind);
     const destKey = destTitle ? `dest:${destEntityId}` : "__self__";
     destGroupCounts.set(destKey, (destGroupCounts.get(destKey) || 0) + 1);
 
@@ -210,9 +208,20 @@ function buildHostContextItems({
     }
     const renameMoments = [];
     for (let i = 1; i < spans.length; i += 1) {
-      if (spans[i].label && spans[i - 1].label && spans[i].label !== spans[i - 1].label
-        && Math.abs(spans[i].start - spans[i - 1].end) <= 0.6) {
-        renameMoments.push({ moment: spans[i].start, from: spans[i - 1].label, to: spans[i].label });
+      const prev = spans[i - 1], cur = spans[i];
+      if (prev.entityId !== cur.entityId && cur.label && prev.label && cur.label !== prev.label
+        && Math.abs(cur.start - prev.end) <= 0.6) {
+        const matchedEv = (lin.reaffiliations || []).find((r) => r.subtypeCode === 22 && Math.abs(r.moment - cur.start) <= MOMENT_EPS);
+        renameMoments.push({
+          moment: cur.start,
+          from: prev.label,
+          to: cur.label,
+          entityIdBefore: prev.entityId ?? null,
+          entityIdAfter: cur.entityId ?? null,
+          inferred: !matchedEv,
+          relationIds: matchedEv?.relationIds ? [...matchedEv.relationIds] : [],
+          atomicOpIds: matchedEv?.atomicOpIds ? [...matchedEv.atomicOpIds] : [],
+        });
       }
     }
     const startAttested = Boolean(spans[0]?.startAttested && !spans[0]?.startUncertain);

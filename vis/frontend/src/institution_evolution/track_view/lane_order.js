@@ -9,6 +9,7 @@
  *      所有 #10 并入的 fromBelow 与 #05 析出的 toBelow，彻底切断「高度 ↔ 方向」循环依赖。
  */
 import { MOMENT_EPS as EPS_T } from "./track_model.js";
+import { STRUCT_FLOW_SHAPES } from "./transition_semantics.js";
 import { wholeTransforms } from "./center_transforms.js";
 
 export const realSegsOf = (lin) => (lin?.segments || []).filter((s) => !s.stub);
@@ -289,7 +290,6 @@ export function computeTopologicalOrder(tm, { x, bendW = 36 }) {
     // 方案 A：同一父容器内，若两不同谱系之间存在可见 1 对 1 实流衔接（如 盐铁、户部勾院 → 三司勾院、
     // 三司都凭由司 → 三司都理欠、凭由司），禁止排在同一行，避免流带被压成水平直杠而看起来像同一个机构；
     // 多分支合分叉（如马军+步军→马步军、粮料院一分三）与虚线改置（户部→左计司）仍可紧凑复行。
-    const STRUCT_FLOW_SHAPES = new Set(["merge_synth", "merge_into", "merge_partial", "split_whole", "split_out"]);
     const visStructTr = tm.transitions.filter((tr) => (
       tr.source !== tr.target
       && STRUCT_FLOW_SHAPES.has(tr.shape)

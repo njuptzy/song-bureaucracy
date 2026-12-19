@@ -8,6 +8,8 @@
  * 3. #07 并入既有机构：并入后目标机构在吸纳存续期加厚 MERGE_RESERVE_STEP（暂并复置时析回）。
  */
 import { MOMENT_EPS as EPS_T } from "./track_model.js";
+import { PORT_CONTINUATION_SHAPES } from "./transition_semantics.js";
+import { isDutyCode, isOfficeDutyCode } from "../evolution_rules.js";
 import { MERGE_RESERVE_STEP, classifyTransitionPortRule } from "./port_rules.js";
 import { realSegsOf, segAtTime, runIntervalsOf, optimizeLaneOrder } from "./lane_order.js";
 import { centerTransforms, wholeTransforms } from "./center_transforms.js";
@@ -254,7 +256,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
   const extraRuleDutyMoments = new Map();
   if (showDuty) {
     for (const ev of tm.ruleEvents || []) {
-      if ((ev.code !== 14 && ev.code !== 15) || ev.monthOnly) continue;
+      if (!isDutyCode(ev.code) || isOfficeDutyCode(ev.code) || ev.monthOnly) continue;
       for (const row of ev.rows || []) {
         const holderId = row.sourceIds?.[0] ?? row.entityId;
         const u = [...lineages.values()].find((l) => l.members.includes(holderId));
@@ -293,7 +295,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     return planRows + (extraRuleDutyRow.has(lin.id) ? 1 : 0);
   };
   // 职事版仅为 #16、#17 的参与官职预留定位行，不显示整套编制。
-  const dutyOffices = new Set((tm.ruleEvents || []).filter(ev => ev.code === 16 || ev.code === 17)
+  const dutyOffices = new Set((tm.ruleEvents || []).filter(ev => isOfficeDutyCode(ev.code))
     .flatMap(ev => ev.rows.flatMap(row => row.sourceIds || [])));
   const staffOf = (lin) => lin.role === "frame" ? [] : tm.staff.filter(s =>
     lin.members.includes(s.org) && (showStaff || (showDuty && dutyOffices.has(s.official))));
@@ -413,7 +415,7 @@ export function computeSliceThickness(tm, topo, { x, plotLeft, plotRight, channe
     );
     const momentsMap = new Map();
     for (const tr of tm.transitions) {
-      if (!["merge_synth", "split_whole", "reorganize"].includes(tr.shape)) continue;
+      if (!PORT_CONTINUATION_SHAPES.has(tr.shape)) continue;
       if (tr.source === tr.target) continue;
       const mk = Math.round(tr.moment * 10000);
       if (!momentsMap.has(mk)) momentsMap.set(mk, { moment: tr.moment, trs: [] });

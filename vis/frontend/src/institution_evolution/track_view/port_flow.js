@@ -14,6 +14,7 @@
  */
 import { reorganizationBundles } from "./rule_events.js";
 import { MERGE_RESERVE_STEP, classifyTransitionPortRule } from "./port_rules.js";
+import { PORT_CONTINUATION_SHAPES } from "./transition_semantics.js";
 
 /** 两端水平零斜率三次 Hermite 曲线 SVG 片段。 */
 export const sCurve = (xa, ya, xb, yb) => {
@@ -135,7 +136,7 @@ export function solvePortFlows(tm, st, { x, GEO }) {
       const sa = segAt(lin, tk - 1e-4), sb = segAt(lin, tk + 1e-4);
       return sa && sb && sa.container !== sb.container;
     });
-    const structural = trsAtTk.some(tr => ["reorganize", "split_whole", "merge_synth"].includes(tr.shape));
+    const structural = trsAtTk.some(tr => PORT_CONTINUATION_SHAPES.has(tr.shape));
     const hasRenamedSplitSource = trsAtTk.some((tr) => {
       const u = lineages.get(tr.source), v = lineages.get(tr.target);
       if (!u || !v || u.id === v.id) return false;

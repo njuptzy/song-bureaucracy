@@ -1,4 +1,5 @@
 import { dutyRole } from "./rule_events.js";
+import { isDutyCode, isOfficeDutyCode, isStaffOpCode } from "../evolution_rules.js";
 import { sCurve } from "./port_flow.js";
 import { buildRuleMarkFact } from "./fact_provenance.js";
 
@@ -181,7 +182,7 @@ export function placeRuleMarks(tm, { x, segAt, posAt, capsules, runGeoms = [], s
   // 职事脉线限于当前持有者的可见区段和下一条同职事操作，不穿越空窗。
   const byHolder = new Map();
   for (const mark of marks) {
-    if (![14,15,16,17].includes(mark.code)) continue;
+    if (!isDutyCode(mark.code)) continue;
     for (const a of mark.anchors.filter(a => a.domain === "duty")) {
       const key = JSON.stringify([a.host,a.owner.host,a.id]);
       if (!byHolder.has(key)) byHolder.set(key,[]);
@@ -271,7 +272,7 @@ export function placeRuleMarks(tm, { x, segAt, posAt, capsules, runGeoms = [], s
       const pts = staffAnchors.length ? staffAnchors : mark.anchors;
       y0 = Math.min(...pts.map(a => a.y)) - 7;
       y1 = Math.max(...pts.map(a => a.y)) + 7;
-    } else if ([14, 15, 16, 17].includes(mark.code)) {
+    } else if (isDutyCode(mark.code)) {
       const dutyAnchors = mark.anchors.filter(a => a.domain === "duty");
       const pts = dutyAnchors.length ? dutyAnchors : mark.anchors;
       const ys = mark.code === 17
@@ -290,9 +291,9 @@ export function placeRuleMarks(tm, { x, segAt, posAt, capsules, runGeoms = [], s
       ? Math.max(18, Math.min(34, joinW / 2))
       : mark.code === 24 || mark.code === 25
       ? 12 + Math.max(mark.code === 24 ? 22 : 12, ...mark.rows.flatMap(row => attrLabels(row, mark.code).map(v => String(v ?? "").length * 9 + 4)))
-      : mark.code === 16 || mark.code === 17 || mark.rule.variant === "shared" ? 54
+      : isOfficeDutyCode(mark.code) || mark.rule.variant === "shared" ? 54
       : mark.code === 20 || mark.rule.kind === "concurrent_control" ? 40 : 16;
-    if (!showStaff && (mark.code === 16 || mark.code === 17)) {
+    if (!showStaff && isOfficeDutyCode(mark.code)) {
       const duties = mark.anchors.filter(a => a.domain === "duty");
       for (const a of mark.anchors.filter(a => a.domain === "staff")) {
         a.caption = [a.label, ...duties.filter(d => d.host === a.id).map(d => d.label)].join("·");
@@ -452,12 +453,13 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
   const caps = (a,at,start) => {
     if (a.domain === "staff") {
       const isClerk = Boolean(a.capsule?.isClerk);
+      const isInferredClerk = isClerk && Boolean(a.capsule?.staffRoleInferred);
       const sStroke = isClerk ? (p.clerkStroke || "#5d7282") : p.staffStroke;
       const sOuter = isClerk ? (p.clerkOuterRing || "#435664") : "#4e2f4c";
       const badgeChar = isClerk ? "吏" : "官";
       if (start) {
         nodes.push(
-          el("circle",{cx:at,cy:a.y,r:6.0,fill:"#fcfaf5",stroke:sOuter,"stroke-width":1.35}),
+          el("circle",{cx:at,cy:a.y,r:6.0,fill:"#fcfaf5",stroke:sOuter,"stroke-width":1.35,...(isInferredClerk ? {"stroke-dasharray":"2.2 1.3"} : {})}),
           el("circle",{cx:at,cy:a.y,r:4.2,fill:sStroke}),
           el("text",{x:at,y:a.y+2.1,"text-anchor":"middle","font-size":5.5,fill:"#fff","font-family":font,"font-weight":700},{text:badgeChar}),
         );
@@ -574,7 +576,7 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
         if(rule.variant==="multi_parent") stroke(`M${x+1},${b.top+1} h10 v${b.bottom-b.top-2} h-10 Z`, color,0.8);
       }
     }
-  } else if ([14,15,16,17].includes(code)) {
+  } else if (isDutyCode(code)) {
     if (!suppressDutyOverlay || kind.startsWith("office_duty_")) {
       const shared = rule.variant === "shared";
       const from = duties.filter(a => a.op === "Revoke");
@@ -899,7 +901,7 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
       label: eventDateLabel || momentTxt || String(Math.round(mark.moment)),
     };
   }
-  if (dutyHoverKeys.length && [14, 15, 16, 17].includes(code)) meta.dutyHover = { keys: dutyHoverKeys };
-  if (staffHoverKeys.length && [6, 9, 18, 19, 20, 21, 23, 24, 25].includes(code)) meta.staffHover = { keys: staffHoverKeys };
+  if (dutyHoverKeys.length && isDutyCode(code)) meta.dutyHover = { keys: dutyHoverKeys };
+  if (staffHoverKeys.length && isStaffOpCode(code)) meta.staffHover = { keys: staffHoverKeys };
   return g(attrs, nodes, meta);
 }

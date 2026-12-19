@@ -11,6 +11,7 @@
  */
 import { drawRuleMark } from "./rule_marks.js";
 import { drawConcurrentFrames } from "./concurrent_frames.js";
+import { isOfficeDutyCode } from "../evolution_rules.js";
 import { GEO } from "./layout.js";
 import { sCurve as sCurveD, sCurveYAt } from "./port_flow.js";
 import { gatherUnitKeyOf, ribbonUnits, verticalGeometry } from "./flow_geometry.js";
@@ -56,7 +57,8 @@ export const PAL = {
   nestedContainerStroke: "#536f62",
   nested: "#fdfbf6",
   nestedStroke: "#8a7965",
-  hubAccent: "#3b6e82",
+  ovMerge: "#8b6432",
+  ovSplit: "#b85d2b",
   ctxThin: "#bdb3a4",
   pillFill: "#e9f3f7",
   pillStroke: "#4d778c",
@@ -73,7 +75,6 @@ export const PAL = {
   frameInk: "#1a3548",
   destText: "#256080",
   startOuter: "#7c4e14",
-  startInner: "#b88e52",
   stop: "#c0392b",
   duty: "#15687a",
   dutyText: "#0f4e5c",
@@ -406,13 +407,12 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       }
     }
     // 上下边线（统一「墨韵锐度」语法：彻底取消整条蚂蚁虚线，改用同色平滑羽化与方案 B 浅窗端帽）
-    const hasStartCap = !run.hasStub && !run.startOpen && (run.startReorg || run.startSplitInd || first.seg.restored || (first.seg.startAttested && !run.clippedLeft));
+    const hasStartCap = Boolean(run.hasStartCap);
     const startBounded = hasStartCap ? first.seg.startBounded : null;
-    const endBounded = (!run.endOpen && (run.abolished || run.endReorg)) ? last.seg.endBounded : null;
-    const uncertainStart = !run.hasStub && !run.startOpen && !run.startReorg && !hasStartCap &&
-      (first.seg.startUncertain || (run.clippedLeft && !first.seg.startAttested));
+    const endBounded = run.endCap === "stop" ? last.seg.endBounded : null;
+    const uncertainStart = Boolean(run.uncertainStart);
     const leftFuzzy = Boolean(run.hasStub || uncertainStart);
-    const rightFuzzyOpen = !run.endOpen && !run.abolished && !run.endReorg && !fade;
+    const rightFuzzyOpen = run.endCap === "fade" && !fade;
     const bandStrokeCol = selected ? PAL.selectedStroke : stroke;
     const bandSw = selected ? sw + 0.5 : sw;
     const edgeStart = nodes.length;
@@ -581,6 +581,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         }
       }
       nodes.push(el("line", { x1: rg.x0, y1: ly0, x2: rg.x0, y2: ly1, stroke, "stroke-width": sw, "stroke-dasharray": sDash }));
+      used.add("start");
     } else if (uncertainStart) {
       // 敞口羽化淡入，不画阻断虚线墙
       used.add("fuzzy_fade");
@@ -590,9 +591,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
 
     // 右端帽（汇入流带敞口衔接；确切罢废打朱砂竖线 |；区间模糊罢废用方案 B 浅朱砂虚边端窗 + 虚红竖线；未载端平滑羽化淡出）
     const ry0 = last.y, ry1 = last.y + last.h;
-    if (run.endOpen) {
-      // 光滑汇入流带，不画阻断竖墙（fig06 #11 / #10 / #07）
-    } else if (run.abolished || run.endReorg) {
+    if (run.endCap === "open") {
+      // 光滑汇入流带/改置/并入/整拆敞口衔接，不画阻断竖墙
+    } else if (run.endCap === "stop") {
       const stopUncertain = Boolean(endBounded || last.seg.endUncertain);
       if (stopUncertain) used.add("bounded");
       if (endBounded) {
@@ -658,7 +659,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       "data-entity-id": first.seg.entityId,
       "data-member-ids": lin.members.join(","),
       "data-start": hasStartCap ? "activate" : null,
-      "data-end": !run.endOpen && (run.abolished || run.endReorg) ? "deactivate" : null,
+      "data-end": run.endCap === "stop" ? "deactivate" : null,
       mask: bandMaskAttr,
     }, nodes, {
       entityId: first.seg.entityId,
@@ -1282,9 +1283,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const hasOneCap = Boolean(c.openStart) !== Boolean(c.openEnd);
     const capX = c.openStart ? c.x1 : c.x0, capY = c.openStart ? c.yEnd : c.y;
     const capEx = c.existence || [];
-    const capDur = Math.max(1e-4, (c.t1 ?? c.span.end) - (c.t0 ?? c.span.start));
-    const exDur = (st) => capEx.filter((e) => e.state === st).reduce((s, e) => s + (e.end - e.start), 0);
-    const isPurePossibleCap = capEx.length > 0 && exDur("certain") < 1e-4 && exDur("possible") >= capDur * 0.65 && !c.startAttested && !c.endAbolished;
+    const isPurePossibleCap = Boolean(c.isPurePossible);
     const capPresumedRanges = !isPurePossibleCap
       ? capEx.filter((e) => e.state === "presumed" || e.state === "weak").sort((a, b) => a.start - b.start)
       : [];
@@ -1292,6 +1291,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       ? capEx.filter((e) => e.state === "possible").sort((a, b) => a.start - b.start)
       : [];
     const isClerk = Boolean(c.isClerk);
+    const isInferredClerk = isClerk && Boolean(c.staffRoleInferred);
     const cStroke = isClerk ? PAL.clerkStroke : PAL.staffStroke;
     const cFill = isClerk ? PAL.clerkFill : PAL.staffFill;
     const cText = isClerk ? PAL.clerkText : PAL.staffText;
@@ -1577,7 +1577,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         );
       } else {
         nodes.push(
-          el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: "#fcfaf5", stroke: cOuterRing, "stroke-width": 1.35 }),
+          el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: "#fcfaf5", stroke: cOuterRing, "stroke-width": 1.35, ...(isInferredClerk ? { "stroke-dasharray": "2.2 1.3", class: "tv-staff-role-inferred" } : {}) }),
           el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 4.3, fill: cStroke }),
           el("text", { x: c.x0 + 0.5, y: c.y + 2.2, "text-anchor": "middle", "font-size": 5.6, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
         );
@@ -1586,7 +1586,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       // 起年未载 / 既存胶囊：左端自然淡入，内嵌单实心圆「官/吏」身份标（与 #18 双环「官/吏」增置起徽区分）
       const idX = c.x0 + 2.0;
       nodes.push(
-        el("circle", { cx: idX, cy: c.y, r: 4.5, fill: cStroke, "fill-opacity": isPurePossibleCap ? 0.78 : 0.92 }),
+        el("circle", { cx: idX, cy: c.y, r: 4.5, fill: cStroke, "fill-opacity": isPurePossibleCap ? 0.78 : 0.92, ...(isInferredClerk ? { stroke: cOuterRing, "stroke-width": 1.0, "stroke-dasharray": "2.0 1.2", class: "tv-staff-role-inferred" } : {}) }),
         el("text", { x: idX, y: c.y + 2.3, "text-anchor": "middle", "font-size": 5.7, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
       );
     }
@@ -2450,7 +2450,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     for (const vb of ctx.clusterVerticalBundles || []) {
       const isReorg = vb.kind === "reorg";
       const isSplit = vb.kind === "split";
-      const col = isReorg ? PAL.reorgStroke : isSplit ? "#1e6878" : "#9a6324";
+      const col = isReorg ? PAL.reorgStroke : isSplit ? PAL.ovSplit : PAL.ovMerge;
       const dash = isReorg ? "2.6 2" : isSplit ? "3.2 2.2" : null;
       const layout = verticalGeometry(vb);
       const bNodes = [
@@ -2507,7 +2507,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       }));
       if (vb.kind === "merge") used.add("ov_merge");
       else if (vb.kind === "split") used.add("ov_split");
-      else if (vb.kind === "reorg") used.add("ov_reorg");
+      else if (vb.kind === "reorg") used.add("reorganize");
     }
 
     for (const bundle of ctx.destBundles) {
@@ -2735,63 +2735,61 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         }
       }
 
-      // 相邻异名分段（#22 改名点）：与主带 100% 统一样式（连续不断裂外框 + 顶边骑缝「改名」微徽 + 单条淡暖灰虚线），并绑定点击溯源
-      if (!isThin && pieces.length >= 2) {
-        let lastRenameSx = -Infinity;
-        for (let i = 1; i < pieces.length; i += 1) {
-          const prev = pieces[i - 1], cur = pieces[i];
-          if (prev.label && cur.label && prev.label !== cur.label && Math.abs(cur.x0 - prev.x1) <= 3 && Math.abs(cur.y - prev.y) < 1) {
-            const sx = (prev.x1 + cur.x0) / 2;
-            if (sx - lastRenameSx < 26) continue;
-            lastRenameSx = sx;
-            const badgeW = 24;
-            const badgeH = 11.2;
-            const seamTop = Math.min(cur.y + h - 1, cur.y + badgeH / 2);
-            const rNodes = [];
-            if (cur.y + h - 1 > seamTop + 1) {
-              rNodes.push(el("line", {
-                class: "rename-seam-line",
-                x1: sx, y1: seamTop, x2: sx, y2: cur.y + h - 1,
-                stroke: PAL.bandStroke, "stroke-width": 0.95, "stroke-opacity": 0.52, "stroke-dasharray": "2.6 2.4",
-              }));
-            }
-            rNodes.push(
-              el("rect", {
-                class: "rename-badge-bg",
-                x: sx - badgeW / 2, y: cur.y - badgeH / 2, width: badgeW, height: badgeH,
-                rx: badgeH / 2, ry: badgeH / 2,
-                fill: "#fff8ed", stroke: "#9a6528", "stroke-width": 0.9,
-              }),
-              el("text", {
-                class: "rename-badge-text",
-                x: sx, y: cur.y + 2.7, "text-anchor": "middle",
-                "font-size": 7.8, "font-weight": 600, fill: "#6e4212", "font-family": FONT, "pointer-events": "none",
-              }, { text: "改名" }),
-            );
-            const tMoment = Number.isFinite(cur.t0) ? cur.t0 : prev.t1;
-            const tLabel = Number.isFinite(tMoment) ? (tm.tickLabelOf || tm.labelOf)(tMoment) : "";
-            const smObj = {
-              lineageId: item.lineageId,
-              role: "sub",
-              entityIdBefore: prev.entityId ?? item.entityId,
-              entityIdAfter: cur.entityId ?? item.entityId,
-              fromTitle: prev.label,
-              toTitle: cur.label,
-              t: tMoment,
-              label: tLabel,
-            };
-            layers.labels.push(g({
-              class: "tv-rename-chevron norm-rename-badge",
-              "data-lineage": item.lineageId ?? null,
-            }, rNodes, {
-              tip: `${tLabel ? `${tLabel} ` : ""}改名：${prev.label} → ${cur.label}`,
-              factInspect: buildRenameSeamFact(tm, smObj),
-              ...(Number.isFinite(sx) && Number.isFinite(tMoment) ? {
-                snapMoment: { x: sx, moment: tMoment, label: tLabel },
-              } : {}),
+      // 事件驱动从属机构 #22 改名接缝（由 shape_builder 预计算，不再在渲染层比对字符串猜测）
+      if (!isThin && entry.ctxRenameSeams?.length) {
+        for (const sm of entry.ctxRenameSeams) {
+          const sx = sm.x;
+          const badgeW = 24;
+          const badgeH = 11.2;
+          const seamTop = Math.min(sm.y + sm.h - 1, sm.y + badgeH / 2);
+          const rNodes = [];
+          if (sm.y + sm.h - 1 > seamTop + 1) {
+            rNodes.push(el("line", {
+              class: "rename-seam-line",
+              x1: sx, y1: seamTop, x2: sx, y2: sm.y + sm.h - 1,
+              stroke: PAL.bandStroke, "stroke-width": 0.95, "stroke-opacity": 0.52, "stroke-dasharray": "2.6 2.4",
             }));
-            used.add("rename");
           }
+          rNodes.push(
+            el("rect", {
+              class: "rename-badge-bg",
+              x: sx - badgeW / 2, y: sm.y - badgeH / 2, width: badgeW, height: badgeH,
+              rx: badgeH / 2, ry: badgeH / 2,
+              fill: "#fff8ed", stroke: "#9a6528", "stroke-width": 0.9,
+              ...(sm.inferred ? { "stroke-dasharray": "2.2 1.4" } : {}),
+            }),
+            el("text", {
+              class: "rename-badge-text",
+              x: sx, y: sm.y + 2.7, "text-anchor": "middle",
+              "font-size": 7.8, "font-weight": 600, fill: "#6e4212", "font-family": FONT, "pointer-events": "none",
+            }, { text: "改名" }),
+          );
+          const tMoment = sm.t;
+          const tLabel = Number.isFinite(tMoment) ? (tm.tickLabelOf || tm.labelOf)(tMoment) : "";
+          const smObj = {
+            lineageId: sm.lineageId,
+            role: sm.role || "sub",
+            entityIdBefore: sm.entityIdBefore,
+            entityIdAfter: sm.entityIdAfter,
+            fromTitle: sm.fromTitle,
+            toTitle: sm.toTitle,
+            t: tMoment,
+            label: tLabel,
+            inferred: Boolean(sm.inferred),
+            relationIds: sm.relationIds || [],
+            atomicOpIds: sm.atomicOpIds || [],
+          };
+          layers.labels.push(g({
+            class: "tv-rename-chevron norm-rename-badge",
+            "data-lineage": sm.lineageId ?? null,
+          }, rNodes, {
+            tip: `${tLabel ? `${tLabel} ` : ""}改名：${sm.fromTitle} → ${sm.toTitle}`,
+            factInspect: buildRenameSeamFact(tm, smObj),
+            ...(Number.isFinite(sx) && Number.isFinite(tMoment) ? {
+              snapMoment: { x: sx, moment: tMoment, label: tLabel },
+            } : {}),
+          }));
+          used.add("rename");
         }
       }
 
@@ -3225,18 +3223,10 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     used.add("undated_tray");
   }
 
-  const depictedDuties = new Set(geo.veins.flatMap(v => v.ruleKeys || []));
   // 先绘 #16/#17 下挂花青托屉，再绘 #18/#19/#24 等端徽与调额微标，确保同点双环「官」压在托屉顶缝之上。
-  const orderedRuleMarks = [...geo.ruleMarks].sort((a, b) => {
-    const aShelf = (a.code === 16 || a.code === 17) ? 0 : 1;
-    const bShelf = (b.code === 16 || b.code === 17) ? 0 : 1;
-    return aShelf - bShelf;
-  });
+  const orderedRuleMarks = [...geo.ruleMarks].sort((a, b) => (isOfficeDutyCode(a.code) ? 0 : 1) - (isOfficeDutyCode(b.code) ? 0 : 1));
   for (const mark of orderedRuleMarks) {
-    const suppressDutyOverlay = depictedDuties.has(mark.key) || (mark.code === 15 && geo.ribbons.some(({kind,tr}) =>
-      kind === (mark.rule.kind === "duty_transfer" ? "duty" : mark.rule.kind) && tr.eventId != null && tr.eventId === mark.eventId &&
-      tr.moment === mark.moment && mark.rows.some(r => r.targetIds.includes(tr.dutyId))));
-    layers.callouts.push(drawRuleMark(mark, { el, g, palette: PAL, font: FONT, suppressDutyOverlay, tw, clipText: clip, fmtMoment, tm }));
+    layers.callouts.push(drawRuleMark(mark, { el, g, palette: PAL, font: FONT, suppressDutyOverlay: Boolean(mark.suppressDutyOverlay), tw, clipText: clip, fmtMoment, tm }));
   }
   if (drawConcurrentFrames(tm,geo,layers,{x,el,g,palette:PAL,extraDefs}).size) used.add("shared");
 
@@ -3399,7 +3389,6 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     ["merge", "并入 / 分出流带"],
     ["ov_merge", "合并 / 并入"],
     ["ov_split", "分拆 / 分出"],
-    ["ov_reorg", "改置"],
     ["reorganize", "改置"],
     ["duty", "职事脉线"],
     ["duty_cont", "原职续连"],
@@ -3423,9 +3412,8 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     if (key === "focus_role") nodes.push(el("rect", { x: sx, y: sy, width: 18, height: 10, fill: PAL.band, stroke: PAL.bandStroke, "stroke-width": 1.0 }));
     else if (key === "peer_role") nodes.push(el("rect", { x: sx, y: sy, width: 18, height: 10, fill: PAL.peer, stroke: PAL.peerStroke, "stroke-width": 0.9 }));
     else if (key === "frame_role") nodes.push(el("rect", { x: sx, y: sy, width: 18, height: 10, fill: PAL.frameL1, stroke: PAL.frameStroke, "stroke-width": 0.95 }));
-    else if (key === "start") nodes.push(el("rect", { x: sx, y: sy, width: 18, height: 10, fill: PAL.band }), el("line", { x1: sx + 1, y1: sy, x2: sx + 1, y2: sy + 10, stroke: PAL.startOuter, "stroke-width": 2 }), el("line", { x1: sx + 4, y1: sy, x2: sx + 4, y2: sy + 10, stroke: PAL.startInner, "stroke-width": 0.9 }));
+    else if (key === "start") nodes.push(el("rect", { x: sx, y: sy, width: 18, height: 10, fill: PAL.band }), el("line", { x1: sx + 1, y1: sy, x2: sx + 1, y2: sy + 10, stroke: PAL.bandStroke, "stroke-width": 1.6 }));
     else if (key === "abolish") nodes.push(el("rect", { x: sx, y: sy, width: 18, height: 10, fill: PAL.band }), el("line", { x1: sx + 17, y1: sy, x2: sx + 17, y2: sy + 10, stroke: PAL.stop, "stroke-width": 2.1 }));
-    else if (key === "restore") nodes.push(el("line", { x1: sx, y1: sy + 3, x2: sx + 18, y2: sy + 3, stroke: PAL.bridge, "stroke-width": 1, "stroke-dasharray": "3 2" }), el("line", { x1: sx, y1: sy + 7, x2: sx + 18, y2: sy + 7, stroke: PAL.bridge, "stroke-width": 1, "stroke-dasharray": "3 2" }));
     else if (key === "rename") nodes.push(
       el("rect", { x: sx, y: sy + 2, width: 22, height: 8.5, rx: 2, fill: PAL.band, stroke: PAL.bandStroke, "stroke-width": 0.8 }),
       el("line", { x1: sx + 11, y1: sy + 4.5, x2: sx + 11, y2: sy + 10, stroke: PAL.bandStroke, "stroke-width": 0.85, "stroke-opacity": 0.55, "stroke-dasharray": "2 1.8" }),
@@ -3441,14 +3429,14 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
       el("path", { d: `M${sx},${sy + 6} L${sx},${sy + 10} C${sx + 9},${sy + 10} ${sx + 9},${sy + 9} ${sx + 20},${sy + 9} L${sx + 20},${sy + 1} L${sx + 6},${sy + 1} L${sx + 6},${sy + 4} C${sx + 4},${sy + 4} ${sx + 3},${sy + 6} ${sx},${sy + 6} Z`, fill: PAL.band, stroke: PAL.bandStroke, "stroke-width": 0.85 }),
     );
     else if (key === "ov_merge") nodes.push(
-      el("circle", { cx: sx + 3, cy: sy + 5, r: 2.2, fill: "#8b6432" }),
-      el("line", { x1: sx + 3, y1: sy + 5, x2: sx + 15, y2: sy + 5, stroke: "#8b6432", "stroke-width": 1.35 }),
-      el("path", { d: `M${sx + 13},${sy + 2.2} L${sx + 18.5},${sy + 5} L${sx + 13},${sy + 7.8} Z`, fill: "#8b6432" }),
+      el("circle", { cx: sx + 3, cy: sy + 5, r: 2.2, fill: PAL.ovMerge }),
+      el("line", { x1: sx + 3, y1: sy + 5, x2: sx + 15, y2: sy + 5, stroke: PAL.ovMerge, "stroke-width": 1.35 }),
+      el("path", { d: `M${sx + 13},${sy + 2.2} L${sx + 18.5},${sy + 5} L${sx + 13},${sy + 7.8} Z`, fill: PAL.ovMerge }),
     );
     else if (key === "ov_split") nodes.push(
-      el("circle", { cx: sx + 3, cy: sy + 5, r: 2.2, fill: "#8b6432" }),
-      el("line", { x1: sx + 3, y1: sy + 5, x2: sx + 15, y2: sy + 5, stroke: "#8b6432", "stroke-width": 1.35, "stroke-dasharray": "3 2" }),
-      el("path", { d: `M${sx + 13},${sy + 2.2} L${sx + 18.5},${sy + 5} L${sx + 13},${sy + 7.8} Z`, fill: "#8b6432" }),
+      el("circle", { cx: sx + 3, cy: sy + 5, r: 2.2, fill: PAL.ovSplit }),
+      el("line", { x1: sx + 3, y1: sy + 5, x2: sx + 15, y2: sy + 5, stroke: PAL.ovSplit, "stroke-width": 1.35, "stroke-dasharray": "3 2" }),
+      el("path", { d: `M${sx + 13},${sy + 2.2} L${sx + 18.5},${sy + 5} L${sx + 13},${sy + 7.8} Z`, fill: PAL.ovSplit }),
     );
     else if (key === "ov_reorg") nodes.push(
       el("circle", { cx: sx + 3, cy: sy + 5, r: 2.2, fill: PAL.reorgStroke }),

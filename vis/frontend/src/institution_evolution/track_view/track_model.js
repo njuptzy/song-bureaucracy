@@ -11,10 +11,10 @@
  * 3. 跨轨流转 Flow(L1@t_k^- → L2@t_k^+, shape)：仅在事件分界时刻 t_k 连接两条不同谱系，绝不篡改目标谱系后续高度。
  */
 
-import { MOMENT_EPS, isStructural as isStructuralTransition } from "./transition_semantics.js";
+import { MOMENT_EPS, PORT_CONTINUATION_SHAPES, isStructural as isStructuralTransition } from "./transition_semantics.js";
 import { monthAnchor } from "./month_projection.js";
 import { collectRuleEvents, hostIdsForEvent } from "./rule_events.js";
-import { resolveEvolutionRule } from "../evolution_rules.js";
+import { isOfficeDutyCode, resolveEvolutionRule } from "../evolution_rules.js";
 import { DEFAULT_FOCUS_CONTEXT_THRESHOLD, partitionFocusContext } from "./focus_context.js";
 
 // EPS_T 仅供旧布局兼容。快照中相邻两日仅相差 1 / (26 × 32) 年。
@@ -571,14 +571,13 @@ export function buildTrackModel(raw, {
       }
     }
   }
-  const trunkShapes = new Set(["reorganize", "split_whole", "merge_synth"]);
   const traceTerminalTrunk = (seedSet, { excludeSet = null } = {}) => {
     const fwd = new Set(seedSet);
     let fwdGrew = true;
     while (fwdGrew) {
       fwdGrew = false;
       for (const tr of transitions) {
-        if (!trunkShapes.has(tr.shape)) continue;
+        if (!PORT_CONTINUATION_SHAPES.has(tr.shape)) continue;
         const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
         if (!hasBody(src) || !hasBody(tgt) || tgt.isPureExternal) continue;
         if (excludeSet?.has(tr.target)) continue;
@@ -593,7 +592,7 @@ export function buildTrackModel(raw, {
     while (bwdGrew) {
       bwdGrew = false;
       for (const tr of transitions) {
-        if (!trunkShapes.has(tr.shape)) continue;
+        if (!PORT_CONTINUATION_SHAPES.has(tr.shape)) continue;
         const src = lineages.get(tr.source), tgt = lineages.get(tr.target);
         if (!hasBody(src) || !hasBody(tgt) || src.isPureExternal) continue;
         if (excludeSet?.has(tr.source)) continue;
@@ -781,7 +780,7 @@ export function buildTrackModel(raw, {
         if (!lin.isPureExternal && hasBody(lin)) {
           actorSet.add(lin.id);
           if (event.rule?.channel === "duty") dutyScope.add(lin.id);
-          if (event.rule?.channel === "staff" || event.code === 16 || event.code === 17) staffScope.add(lin.id);
+          if (event.rule?.channel === "staff" || isOfficeDutyCode(event.code)) staffScope.add(lin.id);
         }
       }
     }

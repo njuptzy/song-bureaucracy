@@ -12,7 +12,8 @@ import { computeTopologicalOrder, realSegsOf } from "./lane_order.js";
 import { computeSliceThickness } from "./slice_thickness.js";
 import { solvePortFlows, sCurve, sCurveYAt } from "./port_flow.js";
 import { gatherUnitKeyOf, ribbonEdges } from "./flow_geometry.js";
-import { isClerkStaff } from "./row_packing.js";
+import { classifyStaffClerk } from "./row_packing.js";
+import { endCapOf, startCapOf } from "./transition_semantics.js";
 import { GEO } from "./layout.js";
 
 export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, textWidth, xray = false, showFooterNotes = true, GEO: G = GEO }) {
@@ -103,7 +104,22 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
       run.endReorg = reorgEndKeys.has(ek);
       run.clippedLeft = firstSeg.rawStart != null && firstSeg.rawStart < r0 - 1e-6;
       run.continuesRight = lastSeg.end >= r1 - 0.5;
-      run.abolished = /abolish|remove|deactivate|incorporate|merge/.test(String(lastSeg.exitKind || ""));
+      const startInfo = startCapOf(firstSeg, {
+        hasStub: run.hasStub,
+        startOpen: run.startOpen,
+        startReorg: run.startReorg,
+        startSplitInd: run.startSplitInd,
+        clippedLeft: run.clippedLeft,
+      });
+      run.startCap = startInfo.kind;
+      run.hasStartCap = startInfo.hasStartCap;
+      run.uncertainStart = startInfo.uncertainStart;
+      run.endCap = endCapOf(lastSeg.exitKind, {
+        endOpen: run.endOpen,
+        endReorg: run.endReorg,
+        continuesRight: run.continuesRight,
+      });
+      run.abolished = run.endCap === "stop";
     }
     bands.push({ lineage: lin, role: lin.role, nested: nestedEver.has(lin.id), runs, contentH: contentH.get(lin.id) || 0 });
   }
@@ -757,8 +773,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const nextJt = lastIdx < g.pieces.length - 1 ? g.joints[lastIdx] : null;
           const hasIn = span.inTrs?.some((tr) => Math.abs(tr.moment - span.start) < 1e-3);
           const hasOut = span.outTrs?.some((tr) => Math.abs(tr.moment - span.end) < 1e-3);
-          const hasStartCap = firstIdx === 0 && span.start <= sub[0].t0 + 1e-4 && !g.run.hasStub && !g.run.startOpen
-            && (g.run.startReorg || sub[0].seg.restored || (sub[0].seg.startAttested && !g.run.clippedLeft));
+          const hasStartCap = firstIdx === 0 && span.start <= sub[0].t0 + 1e-4 && g.run.hasStartCap;
           const hasLaterRun = g.band.runs.indexOf(g.run) < g.band.runs.length - 1;
           const bandFadeRight = lastIdx === g.pieces.length - 1 && g.run.continuesRight && !g.run.endOpen && !g.run.endReorg && !hasLaterRun;
           const fadeRight = !hasOut && bandFadeRight && span.end >= sub.at(-1).t1 - 1e-4;
@@ -944,7 +959,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const lastIdx = g.pieces.indexOf(sub.at(-1));
           const prevJt = firstIdx > 0 ? g.joints[firstIdx - 1] : null;
           const nextJt = lastIdx < g.pieces.length - 1 ? g.joints[lastIdx] : null;
-          const hasStartCap = firstIdx === 0 && !g.run.hasStub && !g.run.startOpen && (g.run.startReorg || sub[0].seg.restored || (sub[0].seg.startAttested && !g.run.clippedLeft));
+          const hasStartCap = firstIdx === 0 && g.run.hasStartCap;
           const hasLaterRun = g.band.runs.indexOf(g.run) < g.band.runs.length - 1;
           const bandFadeRight = lastIdx === g.pieces.length - 1 && g.run.continuesRight && !g.run.endOpen && !g.run.endReorg && !hasLaterRun;
           // 只有本机构对本官职的增置/省罢才是起止证据。员额变化、改隶和裁剪也会产生分段。
@@ -1007,18 +1022,27 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
           const capExistence = (item.existence || [])
             .map((ex) => ({ state: ex.state, start: Math.max(capT0, ex.start), end: Math.min(capT1, ex.end) }))
             .filter((ex) => ex.end > ex.start + 1e-4);
+          const capDur = Math.max(1e-4, capT1 - capT0);
+          const exDur = (st) => capExistence.filter((ex) => ex.state === st).reduce((sum, ex) => sum + (ex.end - ex.start), 0);
+          const capStartAttested = startAttested && cx1 > cx0;
+          const isPurePossible = capExistence.length > 0 && exDur("certain") < 1e-4 && exDur("possible") >= capDur * 0.65 && !capStartAttested && !endAbolished;
+          const clerkMeta = classifyStaffClerk(item);
           capsules.push({
-            bends, item, span, off, dutySubOffs, dutySubRows, isClerk: isClerkStaff(item), host, x0: cx0, x1: cx1, y: cY(sub[0]) + off, yEnd: cY(sub.at(-1)) + off, fadeRight,
+            bends, item, span, off, dutySubOffs, dutySubRows,
+            isClerk: clerkMeta.isClerk,
+            staffRoleInferred: clerkMeta.staffRoleInferred,
+            isPurePossible,
+            host, x0: cx0, x1: cx1, y: cY(sub[0]) + off, yEnd: cY(sub.at(-1)) + off, fadeRight,
             t0: capT0,
             t1: capT1,
             labelX: (lx0 + lx1) / 2, labelY: widest.y + off, labelAvail: Math.max(0, lx1 - lx0 - 1),
             flatSpanX0: widest.x0, flatSpanX1: widest.x1,
-            startAttested: startAttested && cx1 > cx0,
+            startAttested: capStartAttested,
             endAbolished,
-            startBounded: startAttested && cx1 > cx0 ? boundedFromEvents(starts) : null,
+            startBounded: capStartAttested ? boundedFromEvents(starts) : null,
             endBounded: endAbolished ? boundedFromEvents(stops) : null,
             existence: capExistence,
-            ruleKeys: [...(startAttested && cx1 > cx0 ? starts : []), ...(endAbolished ? stops : [])].map(ev => ev.key),
+            ruleKeys: [...(capStartAttested ? starts : []), ...(endAbolished ? stops : [])].map(ev => ev.key),
           });
         }
       }
@@ -1198,6 +1222,15 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
   }
 
   const ruleMarks = placeRuleMarks(tm, { x, segAt, posAt, capsules, runGeoms, showDuty, showStaff, titleHOf, plotLeft, plotRight });
+  const depictedDuties = new Set(veins.flatMap((v) => v.ruleKeys || []));
+  for (const mark of ruleMarks) {
+    mark.suppressDutyOverlay = depictedDuties.has(mark.key) || (mark.code === 15 && ribbons.some(({ kind, tr }) =>
+      kind === (mark.rule.kind === "duty_transfer" ? "duty" : mark.rule.kind)
+      && tr.eventId != null
+      && tr.eventId === mark.eventId
+      && tr.moment === mark.moment
+      && mark.rows.some((r) => r.targetIds.includes(tr.dutyId))));
+  }
 
   // 最后统一以实际交接曲线与事件微标避让文字，避免横跨多行的线条划过官名和机构标题。
   const obstacles = [...ribbonBoxes, ...ruleMarks.map(m => m.bounds).filter(Boolean)];
@@ -1278,6 +1311,7 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
               official: c.item.official,
               title: c.item.title,
               isClerk: Boolean(c.isClerk),
+              staffRoleInferred: Boolean(c.staffRoleInferred),
               t0: prevEndT,
               t1: curStartT,
               paths,
@@ -1717,6 +1751,40 @@ export function buildTrackShapes(tm, topo, st, pf, { x, plotLeft, plotRight, tex
             if (sp.monthOnly) break;
           }
         }
+        // 事件驱动生成从属机构 #22 改名接缝元数据（替代渲染层字符串比对猜测）。
+        const ctxRenameSeams = [];
+        let lastRenameSx = -Infinity;
+        for (const rn of item.renameMoments || []) {
+          let prev = null, cur = null;
+          for (let i = 1; i < entry.pieces.length; i += 1) {
+            const p0 = entry.pieces[i - 1], p1 = entry.pieces[i];
+            if (Math.abs(p1.t0 - rn.moment) <= 0.6 && p0.entityId !== p1.entityId && Math.abs(p1.x0 - p0.x1) <= 3 && Math.abs(p1.y - p0.y) < 1) {
+              prev = p0;
+              cur = p1;
+              break;
+            }
+          }
+          if (!prev || !cur) continue;
+          const sx = (prev.x1 + cur.x0) / 2;
+          if (sx - lastRenameSx < 26) continue;
+          lastRenameSx = sx;
+          ctxRenameSeams.push({
+            lineageId: item.lineageId,
+            role: "sub",
+            entityIdBefore: rn.entityIdBefore ?? prev.entityId ?? item.entityId,
+            entityIdAfter: rn.entityIdAfter ?? cur.entityId ?? item.entityId,
+            fromTitle: rn.from || prev.label,
+            toTitle: rn.to || cur.label,
+            t: rn.moment,
+            x: sx,
+            y: cur.y,
+            h: cur.h,
+            inferred: Boolean(rn.inferred),
+            relationIds: rn.relationIds || [],
+            atomicOpIds: rn.atomicOpIds || [],
+          });
+        }
+        entry.ctxRenameSeams = ctxRenameSeams;
       };
 
       // ── 分支 A：纯拓扑叠卡总览与原位 Port-Flow 拓扑展开（仅顶层大枢纽非压缩态）

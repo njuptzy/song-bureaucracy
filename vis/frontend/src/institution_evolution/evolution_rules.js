@@ -28,11 +28,58 @@ const styles = [
   [24, "staff_quota", "staff"],
   [25, "staff_retype", "staff"],
 ];
+const AXIS_LABELS = Object.freeze({
+  A: "实体演替",
+  B: "层级变动",
+  C: "权责配置",
+  D: "属性变更",
+});
+
+export const axisLabelOf = (axis) => AXIS_LABELS[axis] || String(axis || "");
+
+const DUTY_CODES = new Set([14, 15, 16, 17]);
+const OFFICE_DUTY_CODES = new Set([16, 17]);
+const TRUNK_TRANSFORM_CODES = new Set([3, 5, 8]);
+const STAFF_OP_CODES = new Set([6, 9, 18, 19, 20, 21, 23, 24, 25]);
+const DRAW_LAYER_BY_CHANNEL = Object.freeze({
+  entity: "band",
+  institution: "band",
+  duty: "vein",
+  staff: "capsule",
+});
+const EDGE_KIND_BY_CODE = Object.freeze({
+  1: "V_I", 2: "V_I", 3: "E_T", 4: "E_T", 5: "E_T", 6: "E_S", 7: "E_T", 8: "E_T", 9: "E_S",
+  10: "E_H", 11: "E_H", 12: "E_H", 13: "E_H",
+  14: "E_D", 15: "E_D", 16: "E_D", 17: "E_D",
+  18: "E_S", 19: "E_S", 20: "E_S", 21: "E_S",
+  22: "attr", 23: "attr", 24: "attr", 25: "attr",
+});
+
 const official = new Map(FORMAL_TAXONOMY_25.map(row => [row.code, row]));
 export const EVOLUTION_RULES = Object.freeze(Object.fromEntries(styles.map(([code, kind, channel]) => {
   const { type: label, axis } = official.get(code);
-  return [code, Object.freeze({ code, label, axis, kind, channel, variant: null })];
+  return [code, Object.freeze({
+    code,
+    label,
+    axis,
+    axisLabel: axisLabelOf(axis),
+    kind,
+    channel,
+    edgeKind: EDGE_KIND_BY_CODE[code] || "attr",
+    isDutyOnly: DUTY_CODES.has(code),
+    isTrunkTransform: TRUNK_TRANSFORM_CODES.has(code),
+    isShelf: OFFICE_DUTY_CODES.has(code),
+    isStaffOp: STAFF_OP_CODES.has(code),
+    drawLayer: DRAW_LAYER_BY_CHANNEL[channel] || "callout",
+    variant: null,
+  })];
 })));
+
+export const ruleMetaOf = (code) => EVOLUTION_RULES[Number(code)] || null;
+export const isDutyCode = (code) => DUTY_CODES.has(Number(code));
+export const isOfficeDutyCode = (code) => OFFICE_DUTY_CODES.has(Number(code));
+export const isTrunkTransformCode = (code) => TRUNK_TRANSFORM_CODES.has(Number(code));
+export const isStaffOpCode = (code) => STAFF_OP_CODES.has(Number(code));
 
 const byLabel = new Map(FORMAL_TAXONOMY_25.map(row => [row.type, row.code]));
 for (const [label, code] of Object.entries({

@@ -11,6 +11,7 @@
  */
 import { MOMENT_EPS as EPS_T } from "./track_model.js";
 import { dutyRole } from "./rule_events.js";
+import { isOfficeDutyCode } from "../evolution_rules.js";
 
 export const SAME_ENTITY_MIN_GAP_PX = 28;
 export const DIFF_ENTITY_MIN_GAP_PX = 4;
@@ -107,10 +108,25 @@ export function packDutyInternalRows(rows, hostRuns, x, { sameEntityMinGapPx = S
   return { laneCount: lanes.length, lanes };
 }
 
-export function isClerkStaff(item) {
+const CLERK_TYPE_RE = /吏|胥|役|卒|兵|匠/;
+const CLERK_TITLE_RE = /吏人?$|书手$|孔目官?$|贴司$|兵士$|工匠$/;
+
+/**
+ * 识别编制条目是否为吏员：
+ * - 显式 type 字段命中时 staffRoleInferred = false；
+ * - 无 type 字段时回退至称谓后缀推断，并显式标记 staffRoleInferred = true。
+ */
+export function classifyStaffClerk(item) {
   const types = (item?.spans || []).map((s) => String(s?.type || "").trim()).filter(Boolean);
-  if (types.length) return types.some((t) => /吏|胥|役|卒|兵|匠/.test(t));
-  return /吏人?$|书手$|孔目官?$|贴司$|兵士$|工匠$/.test(String(item?.title || "").trim());
+  if (types.length) {
+    return { isClerk: types.some((t) => CLERK_TYPE_RE.test(t)), staffRoleInferred: false };
+  }
+  const titleMatch = CLERK_TITLE_RE.test(String(item?.title || "").trim());
+  return { isClerk: titleMatch, staffRoleInferred: titleMatch };
+}
+
+export function isClerkStaff(item) {
+  return classifyStaffClerk(item).isClerk;
 }
 
 function classifyStaffRoleTier(item) {
@@ -261,7 +277,7 @@ export function packStaffLanes(staff, hostRuns, x, { tm, showDuty = false, showS
     }
     const perHolderDuty = new Map();
     for (const ev of tm.ruleEvents) {
-      if ((ev.code !== 16 && ev.code !== 17) || ev.monthOnly) continue;
+      if (!isOfficeDutyCode(ev.code) || ev.monthOnly) continue;
       for (const row of ev.rows || []) {
         const dutySide = dutyRole(row, "target") ? "target" : (dutyRole(row, "source") ? "source" : null);
         if (!dutySide) continue;

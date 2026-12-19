@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { cases, fixtureFor } from "../../scripts/fixtures/evolution_rule_cases.mjs";
 import { prepareTrackView } from "../../src/institution_evolution/track_view/pipeline.js";
 import { PAL } from "../../src/institution_evolution/track_view/scene.js";
+import { endCapOf, isAbolishExitKind, startCapOf } from "../../src/institution_evolution/track_view/transition_semantics.js";
+import { axisLabelOf, isDutyCode, isOfficeDutyCode, isStaffOpCode, isTrunkTransformCode } from "../../src/institution_evolution/evolution_rules.js";
 
 const sample = key => fixtureFor(cases.find(c => c.key === key));
 const draw = (raw, channel = "both") => prepareTrackView(raw, { width: 780, channel });
@@ -93,7 +95,8 @@ test("设置与罢废：色带在实际时刻启闭，起端封口实边与终�
   assert.equal(start.geo.runGeoms[0].x0, start.x(1020));
   assert.equal(stop.geo.runGeoms[0].x1, stop.x(1020));
   assert.ok(lines(start).some(n => Math.abs(Number(n.attrs.x1) - start.geo.runGeoms[0].x0) < 1 && !n.attrs["stroke-dasharray"]));
-  assert.ok(!lines(start).some(n => n.attrs.stroke === PAL.startInner));
+  assert.ok(lines(start).filter(n => Math.abs(Number(n.attrs.x1) - start.geo.runGeoms[0].x0) < 1).length === 1);
+  assert.ok(start.scene.used.has("start"), "出现始置封口线时图例必须注册 start");
   assert.ok(lines(stop).some(n => n.attrs.stroke === PAL.stop));
 });
 
@@ -317,4 +320,39 @@ test("变换不变量：输入行逆序、年份平移、实体重编号与改�
       for (const s of lin.segments) assert.equal(s.label, "新称" + s.entityId);
     }
   }
+});
+
+test("阶段 4 · 端帽与规则语义单一真源：并入/改置/整拆/改名绝不出红杠罢废", () => {
+  for (const kind of ["abolish", "remove", "deactivate", "lifecycle_end"]) {
+    assert.equal(isAbolishExitKind(kind), true, kind);
+    assert.equal(endCapOf(kind), "stop", kind);
+  }
+  for (const kind of ["merge", "incorporate", "split_whole", "reorganize", "rename"]) {
+    assert.equal(isAbolishExitKind(kind), false, kind);
+    assert.equal(endCapOf(kind), "open", kind);
+  }
+  assert.equal(endCapOf("abolish", { endOpen: true }), "open");
+  assert.equal(endCapOf("abolish", { endReorg: true }), "open");
+  assert.equal(endCapOf("", { continuesRight: true }), "fade");
+  assert.equal(endCapOf("duty_transfer"), "fade");
+
+  assert.equal(startCapOf({ startAttested: true }, {}).kind, "attested");
+  assert.equal(startCapOf({ startAttested: true }, { clippedLeft: true }).kind, "plain");
+  assert.equal(startCapOf({ startUncertain: true }, {}).kind, "uncertain");
+  assert.equal(startCapOf({ startAttested: true }, { startOpen: true }).kind, "open");
+  assert.equal(startCapOf({}, { hasStub: true }).kind, "stub");
+
+  assert.equal(isDutyCode(14), true);
+  assert.equal(isDutyCode(17), true);
+  assert.equal(isDutyCode(18), false);
+  assert.equal(isOfficeDutyCode(16), true);
+  assert.equal(isOfficeDutyCode(17), true);
+  assert.equal(isOfficeDutyCode(14), false);
+  assert.equal(isTrunkTransformCode(3), true);
+  assert.equal(isTrunkTransformCode(5), true);
+  assert.equal(isTrunkTransformCode(8), true);
+  assert.equal(isTrunkTransformCode(4), false);
+  assert.equal(isStaffOpCode(24), true);
+  assert.equal(axisLabelOf("A"), "实体演替");
+  assert.equal(axisLabelOf("C"), "权责配置");
 });
