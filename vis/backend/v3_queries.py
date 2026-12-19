@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import sqlite3
 from typing import Any, Iterable
+from urllib.parse import quote as _url_quote
 
 try:
     from vis.backend.v3_schema import (
@@ -64,7 +65,8 @@ def get_schema_version(target: sqlite3.Connection | Path | str) -> int:
     cached = _SCHEMA_VERSION_CACHE.get(key)
     if cached and cached[0] == sig[0] and cached[1] == sig[1]:
         return cached[2]
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+    uri = f"file:{_url_quote(str(path), safe='/:')}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
         ver = detect_schema_version(conn)
     _SCHEMA_VERSION_CACHE[key] = (sig[0], sig[1], ver)
     return ver
@@ -424,7 +426,8 @@ def build_v3_duty_transfers(
             dt_id = make_duty_transfer_id(ev_id, duty_id, src_da_id, tgt_da_id)
             s_eid = canonical_map.get(int(src_r["entity_id"]), int(src_r["entity_id"]))
             t_eid = canonical_map.get(int(tgt_r["entity_id"]), int(tgt_r["entity_id"]))
-            t_obj = times_by_id[int(src_r["time_id"])]
+            t_id = src_r["time_id"]
+            t_obj = times_by_id.get(int(t_id), {}) if t_id is not None else {}
             ys = t_obj.get("year_start")
             periods = (
                 [{

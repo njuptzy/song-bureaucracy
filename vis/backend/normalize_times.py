@@ -376,7 +376,7 @@ NAMED_TIME_RANGES: dict[str, tuple[int, int, str]] = {
     # 有明确朝代上下文的相对时间。边界年保留重叠以反映年粒度。
     "元祐后": (1094, 1127, "元祐以后，约束在北宋"),
     "元祐后（约北宋哲宗元祐年间及以后）": (1094, 1127, "元祐以后，约束在北宋"),
-    "北宋元丰后": (1085, 1127, "元丰以后，约束在北宋"),
+    "北宋元丰后": (1082, 1082, "元丰改制以后（单侧下界锚定 1082）"),
     "北宋太宗朝后": (997, 1127, "太宗朝以后，约束在北宋"),
     "北宋徽宗朝后": (1125, 1127, "徽宗朝以后，约束在北宋"),
     "北宋景德后": (1007, 1127, "景德以后，约束在北宋"),
@@ -843,7 +843,14 @@ def normalize_time(raw: str) -> Normalized:
             if start == end:
                 if _ONE_SIDED_SUFFIX_RE.search(raw) or "单侧" in note:
                     return make_time_anchor(start, note, pre_song=start < SONG_YEAR_START)
-                return make_exact_year(start, note)
+                mo = _EXACT_EVENT_ANCHOR_MAP.get(raw, (None, None, None))[1]
+                return make_exact_year(start, note) if mo is None else Normalized(
+                    start, start, mo, 0, None, mo, 0, None,
+                    None, None, None, None,
+                    make_sort_order(start, mo, 0, None),
+                    "pre_song" if start < SONG_YEAR_START else "exact",
+                    note,
+                )
             return make_bounded_range(start, end, note)
 
     era_matches = list(ERA_PATTERN.finditer(raw))
@@ -853,10 +860,10 @@ def normalize_time(raw: str) -> Normalized:
         suffix = raw[era_match.end():]
         start, end = ERA_YEARS[era]
         if "以前" in raw or "之前" in suffix or re.search(rf"{re.escape(era)}前", raw):
-            anchor = 960 if any(marker in raw for marker in SONG_MARKERS) else start
-            return make_time_anchor(anchor, f"{era}以前，按可用时间范围起点锚定", pre_song=anchor < 960)
+            anchor = SONG_YEAR_START if any(marker in raw for marker in SONG_MARKERS) else start
+            return make_time_anchor(anchor, f"{era}以前，按可用时间范围起点锚定", pre_song=anchor < SONG_YEAR_START)
         if "以后" in raw or "之后" in suffix or re.search(rf"{re.escape(era)}后", raw):
-            return make_time_anchor(end, f"{era}以后，按年号末年锚定", pre_song=end < 960)
+            return make_time_anchor(end, f"{era}以后，按年号末年锚定", pre_song=end < SONG_YEAR_START)
         # 初/末/中 必须出现在年号之后，避免“大中祥符间”“建中之前”“唐初武德年间”误判为年号初/中/末
         if "初" in suffix:
             return make_bounded_range(start, min(start + 2, end), f"{era}初，约取年号前三年")

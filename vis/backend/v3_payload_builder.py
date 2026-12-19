@@ -146,7 +146,7 @@ def build_v3_payload_from_connections(
         for r in entries.execute("SELECT id, time_id, summary FROM Events ORDER BY id")
     }
 
-    all_ops, aos_by_rel, aos_by_state, _ = _read_v3_atomic_ops(entries)
+    all_ops, aos_by_rel, aos_by_state, aos_by_ev_full = _read_v3_atomic_ops(entries)
 
     # Entities & canonical_map (note: distinct rename entities stay distinct unless canonical_entity_id points elsewhere)
     raw_entities = list(
@@ -486,7 +486,6 @@ def build_v3_payload_from_connections(
         })
 
     # Dynamic duty transfers directly from DutyAssignments + compiled AtomicOperations (stable DT: keys)
-    _, _, _, _, aos_by_ev_full = fetch_v3_atomic_ops(entries)
     duty_evo, duty_change, duty_tl = build_v3_duty_transfers(
         entries, times_by_id, entities_by_id, canonical_map, state_by_ev_entity, aos_by_ev_full
     )

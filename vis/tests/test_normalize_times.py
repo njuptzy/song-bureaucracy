@@ -201,7 +201,7 @@ class NormalizeTimesTest(unittest.TestCase):
     def test_relative_era_dates_keep_the_boundary_without_claiming_an_exact_year(self):
         for raw, year in {
             "元丰以后": 1085, "北宋元祐以后至南宋": 1094, "南宋绍兴之后": 1162,
-            "北宋元丰后": 1085, "北宋英宗即位后": 1063, "北宋神宗朝起": 1067,
+            "北宋元丰后": 1082, "北宋英宗即位后": 1063, "北宋神宗朝起": 1067,
         }.items():
             with self.subTest(raw=raw):
                 item = normalize_time(raw)
@@ -311,6 +311,21 @@ class NormalizeTimesTest(unittest.TestCase):
                 self.assertIsNone(item.year_start)
                 self.assertIsNone(item.year_end)
                 self.assertEqual(item.time_type, "undated")
+
+    def test_yuanfeng_parity_between_normalize_and_v3(self):
+        from normalize_times import parse_v3_raw_time
+        for raw, expected in [
+            ("元丰后", ("bounded", 1082, 1082, None)),
+            ("北宋元丰后", ("bounded", 1082, 1082, None)),
+            ("元丰改制后", ("bounded", 1082, 1082, None)),
+            ("元丰以后", ("bounded", 1085, 1085, None)),
+            ("元丰改制", ("exact", 1082, 1082, 5)),
+        ]:
+            with self.subTest(raw=raw):
+                nt = normalize_time(raw)
+                v3 = parse_v3_raw_time(raw)
+                self.assertEqual((nt.time_type, nt.year_start, nt.year_end, nt.month), expected)
+                self.assertEqual((v3[0], v3[1], v3[2], v3[3]), expected)
 
 
 if __name__ == "__main__":

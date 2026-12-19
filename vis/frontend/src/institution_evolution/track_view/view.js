@@ -329,7 +329,7 @@ function runTrackFlipTransition({
         .attr("width", lb.w)
         .attr("height", lb.h)
         .attr("rx", gRec.isCtx ? 1.4 : 0)
-        .attr("fill", isSolidColor(gRec.fill) ? gRec.fill : "#ebe0cd")
+        .attr("fill", isSolidColor(gRec.fill) ? gRec.fill : PAL.bandCompact)
         .attr("fill-opacity", gRec.fillOpacity ?? (gRec.isCtx ? 0.8 : 0.72))
         .attr("stroke", isSolidColor(gRec.stroke) ? gRec.stroke : "none")
         .attr("stroke-width", isSolidColor(gRec.stroke) ? 0.8 : null)
@@ -387,7 +387,7 @@ function runTrackFlipTransition({
           .attr("class", "tv-hero-focus-halo")
           .attr("d", pulseD)
           .attr("fill", "none")
-          .attr("stroke", "#b53d2e")
+          .attr("stroke", PAL.stop)
           .attr("stroke-width", 2.4)
           .attr("stroke-opacity", 0)
           .style("pointer-events", "none");
@@ -573,13 +573,13 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
     const rulerY = GEO.RULER_TOP + 12;
     const bodyBottom = view.geo?.contentBottom ?? (axisY - 24);
     const cx = Math.max(plotLeft, Math.min(plotRight, snap.x));
-    const col = "#873c66";
+    const col = PAL.staffStroke;
     boundedSpotlightLayer.append("line")
       .attr("x1", cx).attr("y1", rulerY + 3).attr("x2", cx).attr("y2", bodyBottom)
       .attr("stroke", col).attr("stroke-width", 0.9).attr("stroke-opacity", 0.42).attr("stroke-dasharray", "2 2.4");
     boundedSpotlightLayer.append("circle")
       .attr("cx", cx).attr("cy", rulerY).attr("r", 3.2)
-      .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 1.35);
+      .attr("fill", PAL.paperCream).attr("stroke", col).attr("stroke-width", 1.35);
     const pillTxt = String(snap.label || "").trim();
     if (pillTxt) {
       const pillW = Math.max(44, textWidth(pillTxt, 8.8) + 14);
@@ -587,7 +587,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       boundedSpotlightLayer.append("rect")
         .attr("x", px - pillW / 2).attr("y", rulerY - 17)
         .attr("width", pillW).attr("height", 13).attr("rx", 6.5)
-        .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 0.95);
+        .attr("fill", PAL.paperCream).attr("stroke", col).attr("stroke-width", 0.95);
       boundedSpotlightLayer.append("text")
         .attr("x", px).attr("y", rulerY - 7.8)
         .attr("text-anchor", "middle").attr("font-size", 8.8).attr("font-weight", 600)
@@ -644,7 +644,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       boundedSpotlightLayer.append("rect")
         .attr("x", px - pillW / 2).attr("y", rulerY - 17)
         .attr("width", pillW).attr("height", 13).attr("rx", 6.5)
-        .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 0.95);
+        .attr("fill", PAL.paperCream).attr("stroke", col).attr("stroke-width", 0.95);
       boundedSpotlightLayer.append("text")
         .attr("x", px).attr("y", rulerY - 7.8)
         .attr("text-anchor", "middle").attr("font-size", 8.8).attr("font-weight", 600)
