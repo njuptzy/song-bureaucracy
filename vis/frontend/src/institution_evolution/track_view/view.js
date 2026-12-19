@@ -5,9 +5,10 @@
 import { t } from "../../text/dict.js";
 import { bindHierarchyHistory } from "../../utils/hierarchy_history.js";
 import { HISTORY_GEOMETRY } from "../../layout/timeline_layout.js";
-import { d3, escapeHtml, hideTooltip, runtime, showTooltip } from "../model.js";
+import { d3, escapeHtml, hideTooltip, runtime, showTooltip, textWidth } from "../model.js";
 import { GEO } from "./layout.js";
 import { defsMarkup } from "./scene.js";
+import { PAL, applyPaletteCssVars } from "./palette.js";
 import { warpAt } from "./time_axis.js";
 import { verticalGeometry } from "./flow_geometry.js";
 import { buildHoverGatherModel, computeHoverGather } from "./hover_gather.js";
@@ -544,6 +545,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
     .attr("height", height - TOP_TRIM)
     .attr("viewBox", `0 ${TOP_TRIM} ${width} ${height - TOP_TRIM}`);
   svg.selectAll("*").remove();
+  applyPaletteCssVars(svg.node());
   svg.append("defs").html(defsMarkup(plotRight, width, scene.extraDefs));
 
   const root = svg.append("g").attr("class", "chart-zoom single-entity-root track-view-root");
@@ -580,7 +582,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       .attr("fill", "#fcfaf5").attr("stroke", col).attr("stroke-width", 1.35);
     const pillTxt = String(snap.label || "").trim();
     if (pillTxt) {
-      const pillW = Math.max(44, pillTxt.length * 7.2 + 14);
+      const pillW = Math.max(44, textWidth(pillTxt, 8.8) + 14);
       const px = Math.max(plotLeft + pillW / 2, Math.min(plotRight - pillW / 2, cx));
       boundedSpotlightLayer.append("rect")
         .attr("x", px - pillW / 2).attr("y", rulerY - 17)
@@ -608,7 +610,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
       if (!Number.isFinite(r?.t0)) continue;
       const t0 = r.t0;
       const t1 = Number.isFinite(r.t1) ? r.t1 : t0;
-      const col = r.kind === "stop" ? "#c0392b" : r.kind === "start" ? "#7c4e14" : r.kind === "attest" ? "#15687a" : "#873c66";
+    const col = r.kind === "stop" ? PAL.stop : r.kind === "start" ? PAL.startOuter : r.kind === "attest" ? PAL.duty : PAL.staffStroke;
       const x0 = Math.max(plotLeft, Math.min(plotRight, x(t0)));
       const x1 = Math.max(plotLeft, Math.min(plotRight, x(t1)));
       const left = Math.min(x0, x1);
@@ -637,7 +639,7 @@ export function renderTrackView({ svg, view, width, TOP_TRIM = 0, EMBED_AXIS = n
         .attr("fill", col).attr("fill-opacity", 0.28).attr("stroke", col).attr("stroke-width", 1.0);
       const rangeStr = r.oneSided ? `约 ${t0}` : `${t0}–${t1}`;
       const pillTxt = r.label && r.label !== rangeStr ? `${r.label} (${rangeStr})` : rangeStr;
-      const pillW = Math.max(48, pillTxt.length * 6.8 + 14);
+      const pillW = Math.max(48, textWidth(pillTxt, 8.8) + 14);
       const px = Math.max(plotLeft + pillW / 2, Math.min(plotRight - pillW / 2, cx));
       boundedSpotlightLayer.append("rect")
         .attr("x", px - pillW / 2).attr("y", rulerY - 17)

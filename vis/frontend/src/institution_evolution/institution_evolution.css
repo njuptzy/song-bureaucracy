@@ -1451,40 +1451,40 @@ body.is-embedded .relation-judgments:not([hidden]) { display: block; right: 8px;
 }
 #chart .tv-staff.is-fact-pinned .tv-staff-body-fill,
 #chart .tv-staff.is-fact-remote-hover .tv-staff-body-fill {
-  fill: #fbeae7;
+  fill: var(--tv-stop-win-fill, #fbeae7);
   fill-opacity: 0.96;
 }
 #chart .tv-staff.is-fact-pinned .tv-staff-border,
 #chart .tv-staff.is-fact-remote-hover .tv-staff-border,
 #chart .tv-rule.is-fact-pinned .tv-quota-join-fill,
 #chart .tv-rule.is-fact-remote-hover .tv-quota-join-fill {
-  stroke: #c0392b;
+  stroke: var(--tv-stop, #c0392b);
   stroke-width: 1.7px;
 }
 #chart .tv-vein.is-fact-pinned .tv-vein-line,
 #chart .tv-vein.is-fact-remote-hover .tv-vein-line {
-  stroke: #c0392b;
+  stroke: var(--tv-stop, #c0392b);
   stroke-width: 2.9px;
 }
 #chart .tv-rename-chevron.is-fact-pinned rect,
 #chart .tv-rename-chevron.is-fact-remote-hover rect {
-  stroke: #c0392b;
+  stroke: var(--tv-stop, #c0392b);
   stroke-width: 1.8px;
 }
 #chart .tv-ribbon.is-fact-pinned path,
 #chart .tv-ribbon.is-fact-remote-hover path {
-  stroke: #c0392b;
+  stroke: var(--tv-stop, #c0392b);
 }
 #chart .tv-hier-ramp:hover .tv-hier-ramp-hit {
-  fill: #6a4c1d;
+  fill: var(--tv-band-stroke, #6b471e);
   fill-opacity: 0.14;
-  stroke: #6a4c1d;
+  stroke: var(--tv-band-stroke, #6b471e);
   stroke-width: 1.4px;
 }
 #chart .tv-hier-ramp.is-fact-pinned .tv-hier-ramp-hit,
 #chart .tv-hier-ramp.is-fact-remote-hover .tv-hier-ramp-hit {
-  fill: #c0392b;
+  fill: var(--tv-stop, #c0392b);
   fill-opacity: 0.16;
-  stroke: #c0392b;
+  stroke: var(--tv-stop, #c0392b);
   stroke-width: 2px;
 }

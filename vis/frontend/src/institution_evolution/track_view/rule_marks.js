@@ -2,6 +2,7 @@ import { dutyRole } from "./rule_events.js";
 import { isDutyCode, isOfficeDutyCode, isStaffOpCode } from "../evolution_rules.js";
 import { sCurve } from "./port_flow.js";
 import { buildRuleMarkFact } from "./fact_provenance.js";
+import { OFFICE_DUTY_SUB_H } from "./row_packing.js";
 
 // #20a 只有同一事件中明确省罢/恢复的专官才可作为兼领线落点。
 // 多名候选或无配套证据时仍连接机构，不猜测哪一个职位被替代。
@@ -219,7 +220,7 @@ export function placeRuleMarks(tm, { x, segAt, posAt, capsules, runGeoms = [], s
           // 仅在 #16/#17 职事生效区间紧贴胶囊外底边下挂淡花青附属托屉（高 14.5px）。
           const sr = c.dutySubRows?.get(String(a.id)) ?? 0;
           const capOuterBot = a.y + (c.strokeWidth ?? 10.2) / 2 + 1.0;
-          const shelfH = 14.5;
+          const shelfH = OFFICE_DUTY_SUB_H;
           const shelfTop = capOuterBot + sr * shelfH;
           const shelfBot = shelfTop + shelfH;
           a.lineY = shelfTop + shelfH / 2;
@@ -454,19 +455,19 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
     if (a.domain === "staff") {
       const isClerk = Boolean(a.capsule?.isClerk);
       const isInferredClerk = isClerk && Boolean(a.capsule?.staffRoleInferred);
-      const sStroke = isClerk ? (p.clerkStroke || "#5d7282") : p.staffStroke;
-      const sOuter = isClerk ? (p.clerkOuterRing || "#435664") : "#4e2f4c";
+      const sStroke = isClerk ? p.clerkStroke : p.staffStroke;
+      const sOuter = isClerk ? p.clerkOuterRing : p.staffOuterRing;
       const badgeChar = isClerk ? "吏" : "官";
       if (start) {
         nodes.push(
-          el("circle",{cx:at,cy:a.y,r:6.0,fill:"#fcfaf5",stroke:sOuter,"stroke-width":1.35,...(isInferredClerk ? {"stroke-dasharray":"2.2 1.3"} : {})}),
+          el("circle",{cx:at,cy:a.y,r:6.0,fill:p.paperCream,stroke:sOuter,"stroke-width":1.35,...(isInferredClerk ? {"stroke-dasharray":"2.2 1.3"} : {})}),
           el("circle",{cx:at,cy:a.y,r:4.2,fill:sStroke}),
-          el("text",{x:at,y:a.y+2.1,"text-anchor":"middle","font-size":5.5,fill:"#fff","font-family":font,"font-weight":700},{text:badgeChar}),
+          el("text",{x:at,y:a.y+2.1,"text-anchor":"middle","font-size":5.5,fill:p.white,"font-family":font,"font-weight":700},{text:badgeChar}),
         );
       } else {
         nodes.push(
           el("circle",{cx:at,cy:a.y,r:4.6,fill:p.stop}),
-          el("path",{d:`M${at-1.9},${a.y-1.9} L${at+1.9},${a.y+1.9} M${at+1.9},${a.y-1.9} L${at-1.9},${a.y+1.9}`,fill:"none",stroke:"#fff","stroke-width":1.25,"stroke-linecap":"round"}),
+          el("path",{d:`M${at-1.9},${a.y-1.9} L${at+1.9},${a.y+1.9} M${at+1.9},${a.y-1.9} L${at-1.9},${a.y+1.9}`,fill:"none",stroke:p.white,"stroke-width":1.25,"stroke-linecap":"round"}),
         );
       }
       return;
@@ -482,8 +483,8 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
     const shapeIsClerk = joinCaps.length
       ? joinCaps.every(c => c.isClerk)
       : ([...from, ...to].length > 0 && [...from, ...to].every(a => a.capsule?.isClerk));
-    const sStroke = shapeIsClerk ? (p.clerkStroke || "#5d7282") : p.staffStroke;
-    const sFill = shapeIsClerk ? (p.clerkFill || "#e9eef2") : p.staffFill;
+    const sStroke = shapeIsClerk ? p.clerkStroke : p.staffStroke;
+    const sFill = shapeIsClerk ? p.clerkFill : p.staffFill;
     if (mark.join) {
       if (code === 24) {
         const a = mark.join.left[0].capsule, b = mark.join.right[0].capsule;
@@ -531,7 +532,7 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
     if(kind === "staff_rename" && staffTargets.length) {
       const cy = staffTargets[0].top - 2;
       stroke(`M${x},${cy} v13`,p.staffStroke,.9,{"stroke-dasharray":"2 1.5"});
-      nodes.push(el("rect",{x:x-12,y:cy-5,width:24,height:10,rx:5,fill:"#fcfaf5",stroke:p.staffStroke,"stroke-width":0.85}));
+      nodes.push(el("rect",{x:x-12,y:cy-5,width:24,height:10,rx:5,fill:p.paperCream,stroke:p.staffStroke,"stroke-width":0.85}));
       nodes.push(el("text",{x,y:cy+2.4,"font-size":7.4,"text-anchor":"middle","font-family":font,fill:p.ink,"pointer-events":"none"},{text:"改称"}));
     }
   } else if (kind === "duty_split" || kind === "duty_merge") {
@@ -607,7 +608,7 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
         };
         const drawShelfDot = (atX, isBounded = false) => {
           if (isBounded) {
-            nodes.push(el("circle", { cx: atX, cy: y, r: 2.25, fill: "#e9f4f7", stroke: p.duty, "stroke-width": 1.3 }));
+            nodes.push(el("circle", { cx: atX, cy: y, r: 2.25, fill: p.dutyShelfFill, stroke: p.duty, "stroke-width": 1.3 }));
           } else {
             nodes.push(el("circle", { cx: atX, cy: y, r: 2.05, fill: p.duty }));
           }
@@ -629,8 +630,8 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
             const fillD = `M${sx0},${sTop} L${sx1},${sTop} L${sx1},${sBot - rx} A${rx},${rx} 0 0 1 ${sx1 - rx},${sBot} L${sx0 + rx},${sBot} A${rx},${rx} 0 0 1 ${sx0},${sBot - rx} Z`;
             const borderD = `M${sx0},${sTop} L${sx0},${sBot - rx} A${rx},${rx} 0 0 0 ${sx0 + rx},${sBot} L${sx1 - rx},${sBot} A${rx},${rx} 0 0 0 ${sx1},${sBot - rx} L${sx1},${sTop}`;
             nodes.push(
-              el("path", { class: "tv-duty-shelf-fill", d: fillD, fill: "#e9f4f7", stroke: "none" }),
-              el("path", { class: "tv-duty-shelf-border", d: borderD, fill: "none", stroke: "#7eb0be", "stroke-width": 0.9 }),
+              el("path", { class: "tv-duty-shelf-fill", d: fillD, fill: p.dutyShelfFill, stroke: "none" }),
+              el("path", { class: "tv-duty-shelf-border", d: borderD, fill: "none", stroke: p.dutyShelfBorder, "stroke-width": 0.9 }),
             );
           }
         }
@@ -702,7 +703,7 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
                   width: shownW + padX * 2,
                   height: fs * 1.24,
                   rx: 2,
-                  fill: "#e9f4f7",
+                  fill: p.dutyShelfFill,
                   "pointer-events": "none",
                 }),
                 el("text", {
@@ -758,12 +759,12 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
     const info = resolveQuotaTransition(mark, staffTargets[0]?.row ?? mark.rows?.[0]);
     if (info && !info.redundantMidSpan) {
       const isClerkQuota = Boolean(aCap?.isClerk || bCap?.isClerk || staffTargets[0]?.capsule?.isClerk);
-      const qStroke = isClerkQuota ? (p.clerkStroke || "#5d7282") : p.staffStroke;
-      const qText = isClerkQuota ? (p.clerkText || "#2f414f") : (p.staffText || p.ink);
+      const qStroke = isClerkQuota ? p.clerkStroke : p.staffStroke;
+      const qText = isClerkQuota ? p.clerkText : p.staffText;
       const isRegime = info.mode === "regime_set" || info.mode === "regime_unset";
       const isDown = info.dir === "down";
-      const pillBorder = isDown ? "#964036" : qStroke;
-      const pillTextFill = isDown ? "#7a2b24" : qText;
+      const pillBorder = isDown ? p.stopBorderDark : qStroke;
+      const pillTextFill = isDown ? p.stopTextDark : qText;
       const rawText = isRegime && info.shortBadge && joinW > 0 && joinW < 36 ? info.shortBadge : info.badge;
       let fs = 7.4;
       let textW = measure(rawText, fs);
@@ -786,7 +787,7 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
           width: pillW,
           height: pillH,
           rx: pillH / 2,
-          fill: isRegime ? "#f5f2eb" : "#fcfaf5",
+          fill: isRegime ? p.paperTray : p.paperCream,
           stroke: pillBorder,
           "stroke-width": 0.9,
           // 虚边专归区间模糊（bounded）；精确单点 #24b 改用暖宣底实边＋中缝，杜绝与方案 B 模糊浅窗混淆
@@ -812,10 +813,10 @@ export function drawRuleMark(mark, {el, g, palette:p, font, suppressDutyOverlay 
       for (const [sign, value] of [[-1, before], [1, after]]) if (value != null) {
         const w = Math.max(12, String(value).length * 9 + 4);
         const dx = sign * (w / 2 + 7);
-        const fill = sign < 0 ? "#deede2" : p.staffStroke;
+        const fill = sign < 0 ? p.staffAttrPrev : p.staffStroke;
         nodes.push(el("rect", { x: x + dx - w / 2, y: a.y - 6, width: w, height: 12, rx: 6, fill, stroke: p.staffStroke }));
         nodes.push(el("text", { x: x + dx, y: a.y + 3, "text-anchor": "middle", "font-size": 9, "font-family": font,
-          fill: fill === p.staffStroke ? "#fff" : p.ink }, { text: String(value) }));
+          fill: fill === p.staffStroke ? p.white : p.ink }, { text: String(value) }));
       }
       if (before != null && after != null) {
         stroke(`M${x - 5},${a.y} h8`, p.staffStroke);

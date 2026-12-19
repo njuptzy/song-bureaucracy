@@ -368,8 +368,8 @@ export function packStaffLanes(staff, hostRuns, x, { tm, showDuty = false, showS
     if (subMap && subMap.size) {
       const offMap = new Map();
       for (const [dKey, sr] of subMap) {
-        // B2 淡花青附属托屉紧贴标准细梅紫胶囊下沿，每子行高 14.5px（留 ~5px 呼吸距给下一官职行）。
-        offMap.set(dKey, top + G.STAFF_ROW + sr * 14.5 + 5.8);
+        // B2 淡花青附属托屉紧贴标准细梅紫胶囊下沿，每子行高与 OFFICE_DUTY_SUB_H 保持一致。
+        offMap.set(dKey, top + G.STAFF_ROW + sr * OFFICE_DUTY_SUB_H + 5.8);
       }
       itemDutySubOffsets.set(it, offMap);
       itemDutySubRows.set(it, new Map(subMap));

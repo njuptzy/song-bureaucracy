@@ -36,68 +36,9 @@ import {
  *    - 内层叶子辖属（nested）           ：#ffffff（纯净素白）
  * 3. 四类正交功能色（小面积高清晰点缀）：青黛职事、雅梅紫编制、焦茶始置/选中、宋朱砂罢废/警示。
  */
-export const PAL = {
-  ink: "#2b1c0e",
-  muted: "#64594d",
-  paper: "#faf8f2",
-  rootContainer: "#eee9df",
-  rootHeader: "#e2d8c5",
-  rootHeaderLine: "#c8bba4",
-  band: "#ebdcb9",
-  bandStroke: "#6b471e",
-  changeGroup: "#fdfbf6",
-  changeGroupStroke: "#8a7965",
-  ribbonWash: "#f5e9d2",
-  ribbonStroke: "#8a7965",
-  peer: "#fdfbf6",
-  peerStroke: "#8a7965",
-  nestedContainer: "#e3eae5",
-  nestedHeader: "#d3dfd8",
-  nestedHeaderLine: "#afc2b7",
-  nestedContainerStroke: "#536f62",
-  nested: "#fdfbf6",
-  nestedStroke: "#8a7965",
-  ovMerge: "#8b6432",
-  ovSplit: "#b85d2b",
-  ctxThin: "#bdb3a4",
-  pillFill: "#e9f3f7",
-  pillStroke: "#4d778c",
-  pillText: "#1c4a60",
-  pillOpenFill: "#d1e5ee",
-  pillOpenStroke: "#2b5b73",
-  pillOpenText: "#133547",
-  frame: "#dce9f2",
-  frameL0: "#c6dae7",
-  frameL1: "#dce9f2",
-  frameL2: "#edf4f9",
-  frameL3: "#f5f9fc",
-  frameStroke: "#466a82",
-  frameInk: "#1a3548",
-  destText: "#256080",
-  startOuter: "#7c4e14",
-  stop: "#c0392b",
-  duty: "#15687a",
-  dutyText: "#0f4e5c",
-  staffFill: "#f4e7ef",
-  staffStroke: "#873c66",
-  staffText: "#52203c",
-  clerkFill: "#e9eef2",
-  clerkStroke: "#5d7282",
-  clerkText: "#2f414f",
-  clerkOuterRing: "#435664",
-  clerkPossibleFill: "#f4f7f9",
-  clerkPresumedFill: "#f1f4f7",
-  clerkPresumedStroke: "#97aab8",
-  clerkWeakFill: "#f7f9fa",
-  clerkWeakStroke: "#bcc9d3",
-  bridge: "#9c6b30",
-  grid: "#e8e3d9",
-  reorgA: "#f5efe1",
-  reorgB: "#d4e5f0",
-  reorgStroke: "#486e87",
-  selectedStroke: "#1b5d78",
-  accent: "#c0392b",
-};
+import { PAL, STOP_CAP, EXISTENCE_ALPHA, BOUNDED_STYLE } from "./palette.js";
+import { drawRenameSeam, drawStopCap, drawBoundedWindow, GLYPH_LEGEND_REGISTRY } from "./glyphs.js";
+export { PAL, STOP_CAP, EXISTENCE_ALPHA, BOUNDED_STYLE, GLYPH_LEGEND_REGISTRY };
 
 const FONT = "FZQingKeBenYueSongS, Songti SC, serif";
 const YEAR_FONT = "\"Times New Roman\", \"Songti SC\", serif";
@@ -461,7 +402,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         const strokeStops = [];
         const fillStops = [];
         const opOf = (st) => (st === "possible" ? 0.72 : st === "presumed" ? 0.48 : st === "weak" ? 0.22 : 1.0);
-        const fillOf = (st) => (st === "weak" ? "#f7f4ec" : st === "presumed" ? "#f2ead8" : fill);
+        const fillOf = (st) => (st === "weak" ? PAL.paperWeak : st === "presumed" ? PAL.bandParchment : fill);
         const addStop = (px, op, fillCol) => {
           const off = Math.max(0, Math.min(1, (px - rg.x0) / spanW));
           strokeStops.push({ offset: off, color: bandStrokeCol, opacity: op });
@@ -489,7 +430,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
               const isTailDecay = !next && !run.abolished && !run.endReorg;
               const startOp = i === 0 ? opOf(s.state) : opOf(segs[i - 1].state);
               const targetOp = isTailDecay ? (s.state === "weak" ? 0.16 : 0.36) : opOf(s.state);
-              const targetFill = isTailDecay ? (s.state === "weak" ? "#f7f4ec" : "#f3ede0") : fillOf(s.state);
+              const targetFill = isTailDecay ? (s.state === "weak" ? PAL.paperWeak : PAL.paperDecay) : fillOf(s.state);
               if (i > 0 && wSeg > 12) addStop(s.left, startOp, fillOf(segs[i - 1].state));
               addStop(s.right, targetOp, targetFill);
             } else if (next && (next.state === "presumed" || next.state === "weak")) {
@@ -569,14 +510,9 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           const rawX1 = startBounded.oneSided ? (rg.x0 + 16) : x(startBounded.t1);
           const maxW = Math.min(64, Math.max(14, bandW * 0.35));
           const winX1 = Math.max(rg.x0 + 12, Math.min(rg.x0 + maxW, rawX1));
-          nodes.push(el("rect", {
-            class: "tv-bounded-window tv-bounded-window-start",
-            x: rg.x0 + 0.5, y: ly0 + 0.5,
-            width: Math.max(10, winX1 - rg.x0 - 0.5),
-            height: Math.max(2, ly1 - ly0 - 1),
-            fill: "#faf4e8", "fill-opacity": 0.72,
-            stroke: PAL.startOuter, "stroke-width": 0.95, "stroke-dasharray": "2.6 1.8",
-            "pointer-events": "none",
+          nodes.push(drawBoundedWindow(el, {
+            kind: "start", x: rg.x0 + 0.5, y: ly0 + 0.5,
+            width: winX1 - rg.x0 - 0.5, height: ly1 - ly0 - 1,
           }));
         }
       }
@@ -603,18 +539,13 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           const rawX0 = endBounded.oneSided ? (rg.x1 - 16) : x(endBounded.t0);
           const maxW = Math.min(64, Math.max(14, bandW * 0.35));
           const winX0 = Math.min(rg.x1 - 12, Math.max(rg.x1 - maxW, rawX0));
-          nodes.push(el("rect", {
-            class: "tv-bounded-window tv-bounded-window-stop",
-            x: winX0, y: ry0 + 0.5,
-            width: Math.max(10, rg.x1 - winX0 - 0.5),
-            height: Math.max(2, ry1 - ry0 - 1),
-            fill: "#fdf1ef", "fill-opacity": 0.76,
-            stroke: PAL.stop, "stroke-width": 0.95, "stroke-dasharray": "2.6 1.8",
-            "pointer-events": "none",
+          nodes.push(drawBoundedWindow(el, {
+            kind: "stop", x: winX0, y: ry0 + 0.5,
+            width: rg.x1 - winX0 - 0.5, height: ry1 - ry0 - 1,
           }));
         }
       }
-      nodes.push(el("line", { x1: rg.x1 - 1, y1: ry0, x2: rg.x1 - 1, y2: ry1, stroke: PAL.stop, "stroke-width": 2.15, "stroke-dasharray": stopUncertain ? "3.2 1.8" : null }));
+      nodes.push(drawStopCap(el, { x: rg.x1 - 1, y0: ry0, y1: ry1, width: STOP_CAP.bandWidth, uncertain: stopUncertain }));
       used.add("abolish");
     } else if (fade || rightFuzzyOpen) {
       used.add("fuzzy_fade");
@@ -627,24 +558,25 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const bandW = Math.max(1, rg.x1 - rg.x0);
       const lFadeW = leftFuzzy ? Math.min(22, Math.max(8, bandW * 0.14)) : 0;
       const rFadeW = fade ? 34 : (rightFuzzyOpen ? Math.min(20, Math.max(8, bandW * 0.14)) : 0);
-      const mGradId = "tv-bmask-g-" + extraDefs.length;
-      const mId = "tv-bmask-" + extraDefs.length;
+      stateGradSeq += 1;
+      const mGradId = `tv-bmask-g-${stateGradSeq}`;
+      const mId = `tv-bmask-${stateGradSeq}`;
       const mx0 = Math.max(0, rg.x0 - 2);
       const mx1 = fade ? Math.max(rg.x1 + 2, plotRight + 2) : (rg.x1 + 2);
       const mSpan = Math.max(1, mx1 - mx0);
       const mStops = [];
       if (lFadeW > 0) {
-        mStops.push({ offset: 0, color: "#1c1c1c" });
-        mStops.push({ offset: Math.min(0.45, (rg.x0 + lFadeW - mx0) / mSpan), color: "#ffffff" });
+        mStops.push({ offset: 0, color: PAL.maskDim });
+        mStops.push({ offset: Math.min(0.45, (rg.x0 + lFadeW - mx0) / mSpan), color: PAL.white });
       } else {
-        mStops.push({ offset: 0, color: "#ffffff" });
+        mStops.push({ offset: 0, color: PAL.white });
       }
       if (rFadeW > 0) {
         const rStart = fade ? (plotRight - 34) : (rg.x1 - rFadeW);
-        mStops.push({ offset: Math.max(lFadeW > 0 ? 0.5 : 0, Math.min(0.98, (rStart - mx0) / mSpan)), color: "#ffffff" });
-        mStops.push({ offset: 1, color: fade ? "#000000" : "#1c1c1c" });
+        mStops.push({ offset: Math.max(lFadeW > 0 ? 0.5 : 0, Math.min(0.98, (rStart - mx0) / mSpan)), color: PAL.white });
+        mStops.push({ offset: 1, color: fade ? PAL.maskBlack : PAL.maskDim });
       } else {
-        mStops.push({ offset: 1, color: "#ffffff" });
+        mStops.push({ offset: 1, color: PAL.white });
       }
       extraDefs.push(makeHorizGradientDef(mGradId, mx0, mx1, mStops));
       extraDefs.push(`<mask id="${mId}" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="100000"><rect x="${mx0.toFixed(2)}" y="0" width="${mSpan.toFixed(2)}" height="100000" fill="url(#${mGradId})"/></mask>`);
@@ -906,48 +838,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const isCompact = Boolean(sm.compact || h < 18);
     const badgeW = isCompact ? 14 : 25;
     const badgeH = isCompact ? 10 : 12.4;
-    const stroke = sm.role === "frame" ? PAL.frameStroke : PAL.bandStroke;
-    const seamTop = Math.min(sm.y1 - 1, sm.y0 + badgeH / 2);
-    const nodes = [];
-    if (sm.y1 - 1 > seamTop + 1) {
-      nodes.push(el("line", {
-        class: "rename-seam-line",
-        x1: sm.x,
-        y1: seamTop,
-        x2: sm.x,
-        y2: sm.y1 - 1,
-        stroke,
-        "stroke-width": 0.95,
-        "stroke-opacity": 0.52,
-        "stroke-dasharray": sm.inferred ? "1.8 2.4" : "2.6 2.4",
-      }));
-    }
-    nodes.push(
-      el("rect", {
-        class: "rename-badge-bg",
-        x: sm.x - badgeW / 2,
-        y: sm.y0 - badgeH / 2,
-        width: badgeW,
-        height: badgeH,
-        rx: badgeH / 2,
-        ry: badgeH / 2,
-        fill: sm.role === "frame" ? "#f2f7fa" : "#fff8ed",
-        stroke: sm.role === "frame" ? PAL.frameStroke : "#9a6528",
-        "stroke-width": 0.9,
-        "stroke-dasharray": sm.inferred ? "2.2 1.6" : null,
-      }),
-      el("text", {
-        class: "rename-badge-text",
-        x: sm.x,
-        y: sm.y0 + (isCompact ? 2.7 : 2.9),
-        "text-anchor": "middle",
-        "font-size": isCompact ? 7.8 : 8.2,
-        "font-weight": 600,
-        fill: sm.role === "frame" ? PAL.frameInk : "#6e4212",
-        "font-family": FONT,
-        "pointer-events": "none",
-      }, { text: isCompact ? "→" : "改名" }),
-    );
+    const nodes = drawRenameSeam(el, sm, { font: FONT, compact: isCompact, badgeH });
     layers.labels.push(g({
       class: "tv-rename-chevron norm-rename-badge",
       "data-lineage": sm.lineageId ?? null,
@@ -1059,14 +950,15 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const stat = dutyStatsByKey.get(dutyKey);
     const orgName = v.entityId != null ? tm.titleOf(v.entityId) : "";
     const spanTxt = fmtSpan(v.t0, v.t1);
-    const veinStroke = v.isUndated ? "#6494a0" : v.broadAttest ? "#458695" : PAL.duty;
+    const veinStroke = v.isUndated ? PAL.dutyStrokeSoft : v.broadAttest ? PAL.dutyStrokeMid : PAL.duty;
     const veinSw = v.isUndated ? 1.25 : v.broadAttest ? 1.38 : 1.65;
     const veinBaseOp = v.isUndated ? 0.68 : v.broadAttest ? 0.82 : 1.0;
     const veinOpenLeft = !v.startDot && Number.isFinite(v.x0) && Number.isFinite(v.x1) && (v.x1 - v.x0) >= 24;
     let veinStrokeAttr = veinStroke;
     let veinOpAttr = veinBaseOp < 1 ? veinBaseOp : null;
     if (veinOpenLeft) {
-      const vgId = "tv-vein-g-" + extraDefs.length;
+      stateGradSeq += 1;
+      const vgId = `tv-vein-g-${stateGradSeq}`;
       const vFadeW = Math.min(20, Math.max(8, (v.x1 - v.x0) * 0.14));
       const vStops = [
         { offset: 0, color: veinStroke, opacity: 0.08 },
@@ -1107,7 +999,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           nodes.push(el("rect", {
             class: "tv-bounded-window tv-bounded-window-start",
             x: v.x0 - 4, y: v.y0 - 4.2, width: winW + 4, height: 8.4, rx: 4.2,
-            fill: "#edf6f8", stroke: PAL.duty, "stroke-width": 0.85, "stroke-dasharray": "2.2 1.4",
+            fill: PAL.dutySoftFill, stroke: PAL.duty, "stroke-width": 0.85, "stroke-dasharray": "2.2 1.4",
             "pointer-events": "none",
           }));
         }
@@ -1127,7 +1019,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           nodes.push(el("rect", {
             class: "tv-bounded-window tv-bounded-window-stop",
             x: v.x1 - winW, y: v.y1 - 4.2, width: winW + 4, height: 8.4, rx: 4.2,
-            fill: "#fdf1ef", stroke: PAL.stop, "stroke-width": 0.85, "stroke-dasharray": "2.2 1.4",
+            fill: PAL.stopWinFill, stroke: PAL.stop, "stroke-width": 0.85, "stroke-dasharray": "2.2 1.4",
             "pointer-events": "none",
           }));
         }
@@ -1295,10 +1187,10 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const cStroke = isClerk ? PAL.clerkStroke : PAL.staffStroke;
     const cFill = isClerk ? PAL.clerkFill : PAL.staffFill;
     const cText = isClerk ? PAL.clerkText : PAL.staffText;
-    const cOuterRing = isClerk ? PAL.clerkOuterRing : "#4e2f4c";
-    const cPossibleText = isClerk ? "#4a5d6b" : "#6d425a";
-    const cBoundedWinFill = isClerk ? "#f6f9fb" : "#fcf7fa";
-    const cBoundedWinStroke = isClerk ? "#7c92a2" : "#a66f8e";
+    const cOuterRing = isClerk ? PAL.clerkOuterRing : PAL.staffOuterRing;
+    const cPossibleText = isClerk ? PAL.clerkPossibleText : PAL.staffPossibleText;
+    const cBoundedWinFill = isClerk ? PAL.clerkWinFill : PAL.staffWinFill;
+    const cBoundedWinStroke = isClerk ? PAL.clerkWinStroke : PAL.staffWinStroke;
     const badgeChar = isClerk ? "吏" : "官";
     const rCap = w / 2 + 0.45;
     const yTop = c.y - rCap;
@@ -1509,7 +1401,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           el("path", {
             class: "tv-bounded-window tv-bounded-window-stop",
             d: ewD,
-            fill: "#fdf1ef",
+            fill: PAL.stopWinFill,
             stroke: PAL.stop,
             "stroke-width": 1.0,
             "stroke-dasharray": "2.4 1.6",
@@ -1571,15 +1463,15 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           ? Math.max(c.x0 + 0.5, Math.min(startWinX1 - 6.5, ((c.x0 - rCap * 0.4) + startWinX1) / 2))
           : (c.x0 + 0.5);
         nodes.push(
-          el("circle", { class: "tv-staff-start-bounded", cx: startBadgeX, cy: c.y, r: 5.9, fill: "#fcfaf5", stroke: cStroke, "stroke-width": 1.1, "stroke-dasharray": "2.2 1.3" }),
+          el("circle", { class: "tv-staff-start-bounded", cx: startBadgeX, cy: c.y, r: 5.9, fill: PAL.paperCream, stroke: cStroke, "stroke-width": 1.1, "stroke-dasharray": "2.2 1.3" }),
           el("circle", { cx: startBadgeX, cy: c.y, r: 3.9, fill: cStroke, "fill-opacity": 0.92 }),
-          el("text", { x: startBadgeX, y: c.y + 2.0, "text-anchor": "middle", "font-size": 5.3, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
+          el("text", { x: startBadgeX, y: c.y + 2.0, "text-anchor": "middle", "font-size": 5.3, fill: PAL.white, "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
         );
       } else {
         nodes.push(
-          el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: "#fcfaf5", stroke: cOuterRing, "stroke-width": 1.35, ...(isInferredClerk ? { "stroke-dasharray": "2.2 1.3", class: "tv-staff-role-inferred" } : {}) }),
+          el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 6.1, fill: PAL.paperCream, stroke: cOuterRing, "stroke-width": 1.35, ...(isInferredClerk ? { "stroke-dasharray": "2.2 1.3", class: "tv-staff-role-inferred" } : {}) }),
           el("circle", { cx: c.x0 + 0.5, cy: c.y, r: 4.3, fill: cStroke }),
-          el("text", { x: c.x0 + 0.5, y: c.y + 2.2, "text-anchor": "middle", "font-size": 5.6, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
+          el("text", { x: c.x0 + 0.5, y: c.y + 2.2, "text-anchor": "middle", "font-size": 5.6, fill: PAL.white, "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
         );
       }
     } else if (!c.openStart) {
@@ -1587,7 +1479,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const idX = c.x0 + 2.0;
       nodes.push(
         el("circle", { cx: idX, cy: c.y, r: 4.5, fill: cStroke, "fill-opacity": isPurePossibleCap ? 0.78 : 0.92, ...(isInferredClerk ? { stroke: cOuterRing, "stroke-width": 1.0, "stroke-dasharray": "2.0 1.2", class: "tv-staff-role-inferred" } : {}) }),
-        el("text", { x: idX, y: c.y + 2.3, "text-anchor": "middle", "font-size": 5.7, fill: "#fff", "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
+        el("text", { x: idX, y: c.y + 2.3, "text-anchor": "middle", "font-size": 5.7, fill: PAL.white, "font-family": FONT, "font-weight": 700 }, { text: badgeChar }),
       );
     }
     // #19 省罢止徽：确切用实红圆白 ×；bounded 区间模糊用方案 B 浅朱砂虚边罢窗 + 居中空心红环 ×
@@ -1601,13 +1493,13 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           ? Math.min(c.x1 - 0.5, Math.max(endWinX0 + 6.2, (endWinX0 + (c.x1 + rCap * 0.4)) / 2))
           : ex;
         nodes.push(
-          el("circle", { class: "tv-staff-stop-bounded", cx: stopBadgeX, cy: ey, r: 4.7, fill: "#fcfaf5", stroke: PAL.stop, "stroke-width": 1.15 }),
+          el("circle", { class: "tv-staff-stop-bounded", cx: stopBadgeX, cy: ey, r: 4.7, fill: PAL.paperCream, stroke: PAL.stop, "stroke-width": 1.15 }),
           el("path", { d: `M${stopBadgeX - 1.85},${ey - 1.85} L${stopBadgeX + 1.85},${ey + 1.85} M${stopBadgeX + 1.85},${ey - 1.85} L${stopBadgeX - 1.85},${ey + 1.85}`, fill: "none", stroke: PAL.stop, "stroke-width": 1.25, "stroke-linecap": "round" }),
         );
       } else {
         nodes.push(
           el("circle", { cx: ex, cy: ey, r: 4.5, fill: PAL.stop }),
-          el("path", { d: `M${ex - 1.9},${ey - 1.9} L${ex + 1.9},${ey + 1.9} M${ex + 1.9},${ey - 1.9} L${ex - 1.9},${ey + 1.9}`, fill: "none", stroke: "#fff", "stroke-width": 1.25, "stroke-linecap": "round" }),
+          el("path", { d: `M${ex - 1.9},${ey - 1.9} L${ex + 1.9},${ey + 1.9} M${ex + 1.9},${ey - 1.9} L${ex - 1.9},${ey + 1.9}`, fill: "none", stroke: PAL.white, "stroke-width": 1.25, "stroke-linecap": "round" }),
         );
       }
     }
@@ -1857,7 +1749,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       nodes.push(
         el("rect", {
           x: w.x, y: w.y, width: w.w, height: w.h, rx: 4.5, ry: 4.5,
-          fill: "#fbfaf5", stroke: PAL.reorgStroke, "stroke-width": 1.05, "stroke-dasharray": "2.8 1.8",
+          fill: PAL.paperGhost, stroke: PAL.reorgStroke, "stroke-width": 1.05, "stroke-dasharray": "2.8 1.8",
         }),
         el("text", { x: w.cx, y: w.cy - 2.5, "text-anchor": "middle", "font-size": 8.4, fill: PAL.frameInk, "font-family": FONT, "pointer-events": "none" }, { text: "改" }),
         el("text", { x: w.cx, y: w.cy + 8.5, "text-anchor": "middle", "font-size": 8.4, fill: PAL.frameInk, "font-family": FONT, "pointer-events": "none" }, { text: "置" }),
@@ -2004,11 +1896,11 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         ribbonChildren.push(
           el("rect", {
             x: barX0 + 2, y: by0 + 4.4, width: Math.max(12, barW - 4), height: barH, rx: 2,
-            fill: "#ebe6dc", stroke: "#b5a998", "stroke-width": 0.7, "pointer-events": "none",
+            fill: PAL.bandBeige, stroke: PAL.borderMuted, "stroke-width": 0.7, "pointer-events": "none",
           }),
           el("rect", {
             x: barX0 + 1, y: by0 + 2.2, width: Math.max(14, barW - 2), height: barH, rx: 2,
-            fill: "#f5f2eb", stroke: "#9c8f7d", "stroke-width": 0.78, "pointer-events": "none",
+            fill: PAL.paperTray, stroke: PAL.textMuted, "stroke-width": 0.78, "pointer-events": "none",
           }),
         );
       }
@@ -2240,14 +2132,14 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             cardNodes.push(
               el("rect", {
                 x: sg.x0 + inset2, y: sg.y + 4.2, width: Math.max(8, sw - inset2 * 2), height: h, rx: 2.3, ry: 2.3,
-                fill: "#ebe6dc", stroke: "#b5a998", "stroke-width": 0.72,
+                fill: PAL.bandBeige, stroke: PAL.borderMuted, "stroke-width": 0.72,
               }),
             );
           }
           cardNodes.push(
             el("rect", {
               x: sg.x0 + inset1, y: sg.y + 2.1, width: Math.max(8, sw - inset1 * 2), height: h, rx: 2.3, ry: 2.3,
-              fill: "#f5f2eb", stroke: "#9c8f7d", "stroke-width": 0.82,
+              fill: PAL.paperTray, stroke: PAL.textMuted, "stroke-width": 0.82,
             }),
           );
 
@@ -2266,14 +2158,14 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             cardNodes.push(
               el("rect", {
                 x: sg.x0, y: y0, width: sw, height: h, rx: 2.4, ry: 2.4,
-                fill: "#f5f1e8", stroke: "none", class: "tv-ov-card-stagger",
+                fill: PAL.paperMid, stroke: "none", class: "tv-ov-card-stagger",
               }),
             );
             if (coreX1 - coreX0 >= 14) {
               cardNodes.push(
                 el("rect", {
                   x: coreX0, y: y0 + 0.4, width: coreX1 - coreX0 - 0.4, height: h - 0.8, rx: 1.8, ry: 1.8,
-                  fill: isDiv ? "#faf7f0" : PAL.nested, stroke: "none", class: "tv-ov-card-face",
+                  fill: isDiv ? PAL.paperSoft : PAL.nested, stroke: "none", class: "tv-ov-card-face",
                 }),
               );
             }
@@ -2318,7 +2210,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             cardNodes.push(
               el("rect", {
                 x: sg.x0, y: sg.y, width: sw, height: h, rx: 2.4, ry: 2.4,
-                fill: isDiv ? "#faf7f0" : PAL.nested,
+                fill: isDiv ? PAL.paperSoft : PAL.nested,
                 stroke: isDiv ? PAL.bandStroke : PAL.nestedStroke,
                 "stroke-width": isDiv ? 1.05 : 0.98,
                 "stroke-dasharray": trk.uncertainStart ? "4.2 2.4" : null,
@@ -2340,7 +2232,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         for (const gp of trk.cardGapsPx || []) {
           layers.ribbons.push(g({ class: "tv-ov-hiatus-bridge" }, [
             el("line", { x1: gp.x0, y1: gp.yMid, x2: gp.x1, y2: gp.yMid, stroke: PAL.bridge, "stroke-width": 1.1, "stroke-opacity": 0.78, "stroke-dasharray": "3.4 2.8" }),
-            el("rect", { x: gp.x0, y: gp.yMid - 5, width: gp.x1 - gp.x0, height: 10, fill: "#000", "fill-opacity": 0 }),
+            el("rect", { x: gp.x0, y: gp.yMid - 5, width: gp.x1 - gp.x0, height: 10, fill: PAL.maskBlack, "fill-opacity": 0 }),
           ], {
             toggleOverviewClusterKey: cardToggleKey,
             title: `${trk.title} · 期间暂合/断档`,
@@ -2457,7 +2349,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         // 透明悬停命中带（便于悬停查看演变详情并高亮整束）
         el("rect", {
           x: vb.px - 6, width: 12, ...layout.hit,
-          fill: "#000", "fill-opacity": 0,
+          fill: PAL.maskBlack, "fill-opacity": 0,
         }),
         el("path", {
           d: layout.shaftPath,
@@ -2469,8 +2361,8 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       for (const [i, d] of vb.dots.entries()) {
         bNodes.push(el("circle", {
           cx: layout.dotXs[i], cy: layout.dots[i], r: d.hollow ? 2.1 : 2.5,
-          fill: d.hollow ? "#f5f2eb" : col,
-          stroke: d.hollow ? col : "#f5f2eb",
+          fill: d.hollow ? PAL.paperTray : col,
+          stroke: d.hollow ? col : PAL.paperTray,
           "stroke-width": d.hollow ? 1.15 : 0.85,
           class: "tv-ov-vlink-dot",
         }));
@@ -2585,7 +2477,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             d: areaD, fill: "rgba(92, 67, 38, 0.095)", stroke: "none",
           }),
           el("path", {
-            d: lineD, fill: "none", stroke: "#7a6b59", "stroke-width": 1.05,
+            d: lineD, fill: "none", stroke: PAL.textMeta, "stroke-width": 1.05,
           }),
         ];
         // 密集变革年份脉冲竖刻（青黛色，提示 980 / 991-997 / 1003 等重组高峰）
@@ -2668,7 +2560,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           y: pc.y - 2.2,
           width: hitW,
           height: h + 4.4,
-          fill: "#000",
+          fill: PAL.maskBlack,
           "fill-opacity": 0,
           class: "tv-ctx-hit",
         }));
@@ -2710,7 +2602,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           width: w,
           height: h,
           rx: isThin ? 1 : 1.4,
-          fill: isThin ? PAL.ctxThin : (run.uncertain ? "#faf7f0" : PAL.nested),
+          fill: isThin ? PAL.ctxThin : (run.uncertain ? PAL.paperSoft : PAL.nested),
           "fill-opacity": isThin ? 0.56 : 1,
           stroke: isThin ? "none" : PAL.nestedStroke,
           "stroke-width": isThin ? null : 0.95,
@@ -2739,31 +2631,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       if (!isThin && entry.ctxRenameSeams?.length) {
         for (const sm of entry.ctxRenameSeams) {
           const sx = sm.x;
-          const badgeW = 24;
-          const badgeH = 11.2;
-          const seamTop = Math.min(sm.y + sm.h - 1, sm.y + badgeH / 2);
-          const rNodes = [];
-          if (sm.y + sm.h - 1 > seamTop + 1) {
-            rNodes.push(el("line", {
-              class: "rename-seam-line",
-              x1: sx, y1: seamTop, x2: sx, y2: sm.y + sm.h - 1,
-              stroke: PAL.bandStroke, "stroke-width": 0.95, "stroke-opacity": 0.52, "stroke-dasharray": "2.6 2.4",
-            }));
-          }
-          rNodes.push(
-            el("rect", {
-              class: "rename-badge-bg",
-              x: sx - badgeW / 2, y: sm.y - badgeH / 2, width: badgeW, height: badgeH,
-              rx: badgeH / 2, ry: badgeH / 2,
-              fill: "#fff8ed", stroke: "#9a6528", "stroke-width": 0.9,
-              ...(sm.inferred ? { "stroke-dasharray": "2.2 1.4" } : {}),
-            }),
-            el("text", {
-              class: "rename-badge-text",
-              x: sx, y: sm.y + 2.7, "text-anchor": "middle",
-              "font-size": 7.8, "font-weight": 600, fill: "#6e4212", "font-family": FONT, "pointer-events": "none",
-            }, { text: "改名" }),
-          );
+          const rNodes = drawRenameSeam(el, { ...sm, y0: sm.y, y1: sm.y + sm.h }, { font: FONT, compact: false, badgeH: 11.2 });
           const tMoment = sm.t;
           const tLabel = Number.isFinite(tMoment) ? (tm.tickLabelOf || tm.labelOf)(tMoment) : "";
           const smObj = {
@@ -2801,7 +2669,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             el("line", { x1: br.x0, y1: br.yMid, x2: br.x1, y2: br.yMid, stroke: PAL.bridge, "stroke-width": 1.25, "stroke-opacity": 0.86, "stroke-dasharray": "3.6 2.6" }),
             el("circle", { cx: br.x0 + 0.5, cy: br.yMid, r: 1.8, fill: PAL.bridge }),
             el("circle", { cx: br.x1 - 0.5, cy: br.yMid, r: 1.8, fill: PAL.bridge }),
-            el("rect", { x: br.x0, y: br.yMid - 5, width: gw, height: 10, fill: "#000", "fill-opacity": 0 }),
+            el("rect", { x: br.x0, y: br.yMid - 5, width: gw, height: 10, fill: PAL.maskBlack, "fill-opacity": 0 }),
           ];
           layers.ribbons.push(g({ class: "tv-ov-hiatus-bridge" }, bNodes, {
             entityId: item.entityId,
@@ -3039,7 +2907,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
           el("text", {
             x: fpX + fpW / 2, y: fpY + fpH / 2 + 3.1,
             "text-anchor": "middle", "font-size": 9.2, "font-weight": 600,
-            fill: "#fcfbf8", "font-family": FONT, "pointer-events": "none",
+            fill: PAL.paperWarm, "font-family": FONT, "pointer-events": "none",
           }, { text: fpText }),
         ], {
           focusSubEntityId: isInsideSubDrawer ? null : item.entityId,
@@ -3126,7 +2994,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
             height: ch,
             rx: 2,
             fill: blk.hasSubFocus ? "rgba(251,250,247,0.52)" : PAL.nested,
-            stroke: "#b5a897",
+            stroke: PAL.borderStone,
             "stroke-width": 0.85,
             "stroke-opacity": blk.hasSubFocus ? 0.45 : 0.85,
             class: "tv-ctx-bar",
@@ -3167,7 +3035,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const iconX = c.alignRight ? c.cx - 4 : c.cx + 4;
       const textX = c.alignRight ? c.cx - 11 : c.cx + 11;
       const leader = c.anchorY != null && c.y - 8 > c.anchorY + 4
-        ? [el("line", { x1: c.cx, y1: c.anchorY + 2, x2: c.cx, y2: c.y - 7, stroke: "#d4cdc0", "stroke-width": 0.75, "stroke-dasharray": "2 2.2" })]
+        ? [el("line", { x1: c.cx, y1: c.anchorY + 2, x2: c.cx, y2: c.y - 7, stroke: PAL.borderWarm, "stroke-width": 0.75, "stroke-dasharray": "2 2.2" })]
         : [];
       layers.callouts.push(g({ class: "tv-callout" }, [
         ...leader,
@@ -3185,7 +3053,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       const isSup = kind === "superior";
       const label = isSup && cell.item.id != null ? `${cell.item.title} ↗` : cell.item.title;
       layers.cards.push(g({ class: `band tv-undated-${kind}`, "data-entity-id": cell.item.id ?? "" }, [
-        el("rect", { x: cell.x, y: cell.y, width: cell.w, height: cell.h, rx: 3, fill: isSup ? "rgba(220,233,242,0.72)" : PAL.nested, stroke: isSup ? "#7894a8" : "#a89984", "stroke-width": 0.9 }),
+        el("rect", { x: cell.x, y: cell.y, width: cell.w, height: cell.h, rx: 3, fill: isSup ? "rgba(220,233,242,0.72)" : PAL.nested, stroke: isSup ? PAL.frameStrokeSoft : PAL.borderMid, "stroke-width": 0.9 }),
         el("text", { x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 + 3.8, "text-anchor": "middle", "font-size": 11, fill: isSup ? PAL.frameInk : PAL.ink, "font-family": FONT }, { text: label }),
       ], { entityId: cell.item.id, title: cell.item.title, tip: isSup ? `${cell.item.text || ""}（隶属起止年份原文未载）` : `${cell.item.title}（时间未载）`, external: isSup }));
       used.add("undated_tray");
@@ -3196,7 +3064,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     layers.cards.push(el("text", { x: plotLeft + 6, y: sc.top + 14, "font-size": 10.5, fill: PAL.muted, "font-family": FONT }, { text: sc.prefix }));
     for (const cell of sc.cells) {
       layers.cards.push(g({ class: "band tv-undated-staff", "data-entity-id": cell.item.id ?? "" }, [
-        el("rect", { x: cell.x, y: cell.y + 1.5, width: cell.w, height: cell.h - 3, rx: (cell.h - 3) / 2, fill: "#f9f3f6", stroke: "#b58ca3", "stroke-width": 0.9 }),
+        el("rect", { x: cell.x, y: cell.y + 1.5, width: cell.w, height: cell.h - 3, rx: (cell.h - 3) / 2, fill: PAL.staffFillPale, stroke: PAL.staffStrokeSoft, "stroke-width": 0.9 }),
         el("text", { x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 + 3.5, "text-anchor": "middle", "font-size": 10, fill: PAL.staffText, "font-family": FONT }, { text: cell.label }),
       ], {
         entityId: cell.item.id,
@@ -3209,7 +3077,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     if (sc.morePill) {
       const mp = sc.morePill;
       layers.cards.push(g({ class: "tv-undated-staff-more" }, [
-        el("rect", { x: mp.x, y: mp.y + 1, width: mp.w, height: mp.h - 2, rx: (mp.h - 2) / 2, fill: "#f2e5ed", stroke: PAL.staffStroke, "stroke-width": 0.9 }),
+        el("rect", { x: mp.x, y: mp.y + 1, width: mp.w, height: mp.h - 2, rx: (mp.h - 2) / 2, fill: PAL.staffFillSoft, stroke: PAL.staffStroke, "stroke-width": 0.9 }),
         el("text", { x: mp.x + mp.w / 2, y: mp.y + mp.h / 2 + 3.5, "text-anchor": "middle", "font-size": 10, "font-weight": 600, fill: PAL.staffText, "font-family": FONT, "pointer-events": "none" }, { text: mp.text }),
       ], {
         title: `时间未载官职（共 ${mp.total} 职）`,
@@ -3235,10 +3103,10 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     const xr = geo.xray;
     const SLICE_BG = "rgba(58, 107, 148, 0.05)";
     const SLICE_HEAD = "rgba(58, 107, 148, 0.14)";
-    const SLICE_STROKE = "#3a6b94";
+    const SLICE_STROKE = PAL.frameAccent;
     const GAP_BG = "rgba(198, 102, 34, 0.11)";
     const GAP_HEAD = "rgba(198, 102, 34, 0.22)";
-    const GAP_STROKE = "#b85818";
+    const GAP_STROKE = PAL.warnStroke;
 
     for (const sl of xr.slices) {
       const w = sl.x1 - sl.x0;
@@ -3257,7 +3125,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       if (headLabel) {
         headNodes.push(el("text", {
           x: (sl.x0 + sl.x1) / 2, y: xr.barY + 13.6, "text-anchor": "middle",
-          "font-size": w >= 88 ? 9.6 : 9.2, "font-weight": 600, fill: "#214868", "font-family": FONT,
+          "font-size": w >= 88 ? 9.6 : 9.2, "font-weight": 600, fill: PAL.frameInkMid, "font-family": FONT,
           "pointer-events": "none",
         }, { text: headLabel }));
       }
@@ -3299,7 +3167,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
       if (w >= 16) {
         headNodes.push(el("text", {
           x: (gp.x0 + gp.x1) / 2, y: xr.barY + 13.6, "text-anchor": "middle",
-          "font-size": 9.0, "font-weight": 700, fill: "#8f3d08", "font-family": YEAR_FONT,
+          "font-size": 9.0, "font-weight": 700, fill: PAL.warnAccent, "font-family": YEAR_FONT,
           "pointer-events": "none",
         }, { text: `Δ${gp.index}` }));
       }
@@ -3320,7 +3188,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
     for (const pt of xr.tangentDots) {
       layers.ruler.push(el("circle", {
         cx: pt.x, cy: pt.y, r: 2.3,
-        fill: "#fff", stroke: GAP_STROKE, "stroke-width": 1.2,
+        fill: PAL.white, stroke: GAP_STROKE, "stroke-width": 1.2,
         class: "tv-xray-tangent-dot", "pointer-events": "none",
       }));
     }
@@ -3332,7 +3200,7 @@ export function buildScene(tm, geo, { plotLeft, plotRight, width, x, textWidth, 
         fill: "rgba(58, 107, 148, 0.08)", stroke: "rgba(58, 107, 148, 0.35)", "stroke-width": 0.8,
       }),
       el("text", {
-        x: plotLeft + 8, y: xr.bannerY + 13.2, "font-size": 9.8, fill: "#233c52", "font-family": FONT,
+        x: plotLeft + 8, y: xr.bannerY + 13.2, "font-size": 9.8, fill: PAL.frameInkDeep, "font-family": FONT,
       }, {
         text: "【模型透视】 蓝列 S_k = 稳态时间片（四元组恒定，仅排水平方案B套框，高度仅由当前内嵌下属决定） ｜ 橙廊 Δ_k = [x⁻, x⁺] 共享交界缝（所有 S 弯、扩缩框与 Flow 严格约束在缝内，圆点 ● 为水平相切端点）",
       }),
@@ -3360,12 +3228,12 @@ export function sceneToSvgString(scene, { width, height, plotRight }) {
 }
 
 export function defsMarkup(plotRight, width, extraDefs = "") {
-  return `<linearGradient id="tv-fade-grad" gradientUnits="userSpaceOnUse" x1="${plotRight - 34}" y1="0" x2="${plotRight + 2}" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>`
-    + `<mask id="tv-right-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="100000"><rect x="0" y="0" width="${plotRight - 34}" height="100000" fill="#fff"/><rect x="${plotRight - 34}" y="0" width="${width - plotRight + 34}" height="100000" fill="url(#tv-fade-grad)"/></mask>`
+  return `<linearGradient id="tv-fade-grad" gradientUnits="userSpaceOnUse" x1="${plotRight - 34}" y1="0" x2="${plotRight + 2}" y2="0"><stop offset="0" stop-color="${PAL.white}"/><stop offset="1" stop-color="${PAL.maskBlack}"/></linearGradient>`
+    + `<mask id="tv-right-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="100000"><rect x="0" y="0" width="${plotRight - 34}" height="100000" fill="${PAL.white}"/><rect x="${plotRight - 34}" y="0" width="${width - plotRight + 34}" height="100000" fill="url(#tv-fade-grad)"/></mask>`
     + `<linearGradient id="tv-flow-up" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${PAL.ribbonWash}" stop-opacity="0.88"/><stop offset="1" stop-color="${PAL.ribbonWash}" stop-opacity="0.45"/></linearGradient>`
     + `<linearGradient id="tv-flow-down" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${PAL.ribbonWash}" stop-opacity="0.88"/><stop offset="1" stop-color="${PAL.ribbonWash}" stop-opacity="0.45"/></linearGradient>`
     + `<linearGradient id="tv-reorg-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${PAL.reorgA}" stop-opacity="0.88"/><stop offset="1" stop-color="${PAL.reorgB}" stop-opacity="0.88"/></linearGradient>`
-    + `<linearGradient id="tv-ov-bridge-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f2ece0" stop-opacity="0.95"/><stop offset="0.55" stop-color="#f8f5ef" stop-opacity="0.96"/><stop offset="1" stop-color="#ffffff" stop-opacity="1"/></linearGradient>`
+    + `<linearGradient id="tv-ov-bridge-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${PAL.bandGradL}" stop-opacity="0.95"/><stop offset="0.55" stop-color="${PAL.paperPale}" stop-opacity="0.96"/><stop offset="1" stop-color="${PAL.white}" stop-opacity="1"/></linearGradient>`
     + `<linearGradient id="tv-leg-fade-fill" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${PAL.staffFill}" stop-opacity="1"/><stop offset="0.38" stop-color="${PAL.staffFill}" stop-opacity="0.92"/><stop offset="1" stop-color="${PAL.staffFill}" stop-opacity="0.04"/></linearGradient>`
     + `<linearGradient id="tv-leg-fade-stroke" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${PAL.staffStroke}" stop-opacity="1"/><stop offset="0.38" stop-color="${PAL.staffStroke}" stop-opacity="0.9"/><stop offset="1" stop-color="${PAL.staffStroke}" stop-opacity="0.08"/></linearGradient>`
     + `<marker id="tv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="${PAL.bridge}"/></marker>`
@@ -3376,30 +3244,9 @@ export function defsMarkup(plotRight, width, extraDefs = "") {
 /** 底部图例（仅列出本图实际用到的编码；凡出现青绿外框或参演伙伴时首部清晰交代底色角色）。 */
 export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
   const showRoleSwatches = used.has("frame") || used.has("peer");
-  const items = [
-    ...(showRoleSwatches ? [["focus_role", "当前焦点"]] : []),
-    ...(used.has("peer") ? [["peer_role", "参演机构"]] : []),
-    ...(used.has("frame") ? [["frame_role", "外部上级"]] : []),
-    ["start", "始置 / 重设"],
-    ["abolish", "罢废 / 暂止"],
-    ["rename", "改名"],
-    ["bend", "进出上级"],
-    ["shared", "两上级共同统辖"],
-    ["unframed", "隶属时间未定"],
-    ["merge", "并入 / 分出流带"],
-    ["ov_merge", "合并 / 并入"],
-    ["ov_split", "分拆 / 分出"],
-    ["reorganize", "改置"],
-    ["duty", "职事脉线"],
-    ["duty_cont", "原职续连"],
-    ["staff", used.has("clerk") ? "官员" : "编制"],
-    ["clerk", "吏员"],
-    ["staff_cont", "同职续连"],
-    ["bounded", "区间模糊"],
-    ["fuzzy_fade", "未载 / 推定渐淡"],
-    ["undated_tray", "年代未载"],
-    ["link", "其他关联"],
-  ].filter(([key]) => key.endsWith("_role") || used.has(key));
+  const items = GLYPH_LEGEND_REGISTRY
+    .map(([key, label]) => (key === "staff" ? [key, used.has("clerk") ? "官员" : "编制"] : [key, label]))
+    .filter(([key]) => (key === "focus_role" ? showRoleSwatches : key.endsWith("_role") ? used.has(key.replace("_role", "")) : used.has(key)));
   const nodes = [];
   if (!items.length) return nodes;
   let lx = plotLeft + 2;
@@ -3417,7 +3264,7 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     else if (key === "rename") nodes.push(
       el("rect", { x: sx, y: sy + 2, width: 22, height: 8.5, rx: 2, fill: PAL.band, stroke: PAL.bandStroke, "stroke-width": 0.8 }),
       el("line", { x1: sx + 11, y1: sy + 4.5, x2: sx + 11, y2: sy + 10, stroke: PAL.bandStroke, "stroke-width": 0.85, "stroke-opacity": 0.55, "stroke-dasharray": "2 1.8" }),
-      el("rect", { x: sx + 3, y: sy - 1.5, width: 16, height: 7.6, rx: 3.8, fill: "#fcfaf5", stroke: PAL.bandStroke, "stroke-width": 0.75 }),
+      el("rect", { x: sx + 3, y: sy - 1.5, width: 16, height: 7.6, rx: 3.8, fill: PAL.paperCream, stroke: PAL.bandStroke, "stroke-width": 0.75 }),
       el("text", { x: sx + 11, y: sy + 4.2, "text-anchor": "middle", "font-size": 5.8, fill: PAL.ink, "font-family": FONT }, { text: "改名" }),
     );
     else if (key === "bend") nodes.push(el("path", { d: `M${sx},${sy + 8} C${sx + 10},${sy + 8} ${sx + 10},${sy + 1} ${sx + 20},${sy + 1}`, fill: "none", stroke: PAL.bandStroke, "stroke-width": 1.1 }));
@@ -3459,7 +3306,7 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
     );
     else if (key === "bounded") nodes.push(
       el("path", { d: `M${sx + 5},${sy} L${sx + 10},${sy} L${sx + 10},${sy + 10} L${sx + 5},${sy + 10} A5,5 0 0 1 ${sx + 5},${sy} Z`, fill: PAL.staffFill, stroke: PAL.staffStroke, "stroke-width": 0.9 }),
-      el("path", { d: `M${sx + 10},${sy} L${sx + 16.5},${sy} A5,5 0 0 1 ${sx + 16.5},${sy + 10} L${sx + 10},${sy + 10} Z`, fill: "#fdf1ef", stroke: PAL.stop, "stroke-width": 0.9, "stroke-dasharray": "2.0 1.3" }),
+      el("path", { d: `M${sx + 10},${sy} L${sx + 16.5},${sy} A5,5 0 0 1 ${sx + 16.5},${sy + 10} L${sx + 10},${sy + 10} Z`, fill: PAL.stopWinFill, stroke: PAL.stop, "stroke-width": 0.9, "stroke-dasharray": "2.0 1.3" }),
       el("path", { d: `M${sx + 13.5},${sy + 3.2} L${sx + 17.1},${sy + 6.8} M${sx + 17.1},${sy + 3.2} L${sx + 13.5},${sy + 6.8}`, fill: "none", stroke: PAL.stop, "stroke-width": 1.1, "stroke-linecap": "round" }),
     );
     else if (key === "fuzzy_fade") nodes.push(
@@ -3467,8 +3314,8 @@ export function buildLegend(used, { plotLeft, plotRight, y, textWidth }) {
       el("path", { d: `M${sx + 21},${sy} L${sx + 5},${sy} A5,5 0 0 0 ${sx + 5},${sy + 10} L${sx + 21},${sy + 10}`, fill: "none", stroke: "url(#tv-leg-fade-stroke)", "stroke-width": 1.0 }),
     );
     else if (key === "undated_tray") nodes.push(
-      el("rect", { x: sx, y: sy - 0.5, width: 21, height: 11, rx: 2.5, fill: "#f5f2eb", stroke: "#d5ccc0", "stroke-width": 0.8 }),
-      el("rect", { x: sx + 3, y: sy + 2, width: 15, height: 6, rx: 3, fill: "#f9f3f6", stroke: "#b58ca3", "stroke-width": 0.8 }),
+      el("rect", { x: sx, y: sy - 0.5, width: 21, height: 11, rx: 2.5, fill: PAL.paperTray, stroke: PAL.borderSoft, "stroke-width": 0.8 }),
+      el("rect", { x: sx + 3, y: sy + 2, width: 15, height: 6, rx: 3, fill: PAL.staffFillPale, stroke: PAL.staffStrokeSoft, "stroke-width": 0.8 }),
     );
     else nodes.push(el("line", { x1: sx, y1: sy + 5, x2: sx + 20, y2: sy + 5, stroke: PAL.bridge, "stroke-width": 1, "stroke-dasharray": "3 2" }));
     nodes.push(el("text", { x: sx + 24, y: y + 12.5, "font-size": 9.6, fill: PAL.muted, "font-family": FONT }, { text: label }));
